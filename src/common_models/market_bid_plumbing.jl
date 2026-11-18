@@ -15,6 +15,25 @@ const IEC_TYPES = Union{PSY.ImportExportCost, PSY.ImportExportTimeSeriesCost}
 const TS_OFFER_CURVE_COST_TYPES =
     Union{PSY.MarketBidTimeSeriesCost, PSY.ImportExportTimeSeriesCost}
 
+"""
+Components that price a cleared award against an offer curve. `PSY.VirtualParticipant` and
+`PSY.PointToPointBid` are `MarketTransaction`s rather than devices, so the bound is an
+explicit Union: widening to `PSY.Component` would make these methods ambiguous with the
+`PSY.AbstractReserve` service methods. Every member resolves its cost through
+[`get_operation_cost`](@ref), which is the field `operation_cost` for all of them except
+`PSY.PointToPointBid`, whose curve lives on `spread_bid`.
+"""
+const OFFER_CURVE_COMPONENTS =
+    Union{PSY.StaticInjection, PSY.VirtualParticipant, PSY.PointToPointBid}
+
+"""
+The cost a component's offer curve is priced from: `PSY.get_operation_cost` for every
+component except a `PSY.PointToPointBid`, which has no `operation_cost` field and carries its
+curve on `spread_bid`.
+"""
+get_operation_cost(c::PSY.Component) = PSY.get_operation_cost(c)
+get_operation_cost(c::PSY.PointToPointBid) = PSY.get_spread_bid(c)
+
 #################################################################################
 # Section 1: Offer Curve Accessor Wrappers
 # Map PSY cost types (MarketBidCost, ImportExportCost) to a unified interface.
@@ -29,10 +48,10 @@ get_input_offer_curves(cost::MBC_TYPES) = PSY.get_decremental_offer_curves(cost)
 
 ######################### get_pwl_cost_curve ##############################
 
-get_pwl_cost_curve(::DecrementalOffer, device::PSY.StaticInjection) =
-    get_input_offer_curves(PSY.get_operation_cost(device))
-get_pwl_cost_curve(::IncrementalOffer, device::PSY.StaticInjection) =
-    get_output_offer_curves(PSY.get_operation_cost(device))
+get_pwl_cost_curve(::DecrementalOffer, device::OFFER_CURVE_COMPONENTS) =
+    get_input_offer_curves(get_operation_cost(device))
+get_pwl_cost_curve(::IncrementalOffer, device::OFFER_CURVE_COMPONENTS) =
+    get_output_offer_curves(get_operation_cost(device))
 
 # The ORDC curve is on the `variable` field of the reserve, not split by direction.
 get_pwl_cost_curve(::OfferDirection, service::PSY.AbstractReserve) =
@@ -97,6 +116,24 @@ get_offer_curves(::DecrementalOffer, op_cost::PSY.OfferCurveCost) =
 get_offer_curves(::IncrementalOffer, op_cost::PSY.OfferCurveCost) =
     get_output_offer_curves(op_cost)
 
+# `IncrementalBidOffer` reads the same incremental side as `IncrementalOffer`; only the
+# objective sign, and so the curvature the curve needs, differ (see the type's docstring).
+get_pwl_cost_curve(::IncrementalBidOffer, device::OFFER_CURVE_COMPONENTS) =
+    get_output_offer_curves(get_operation_cost(device))
+get_offer_curves(::IncrementalBidOffer, op_cost::PSY.OfferCurveCost) =
+    get_output_offer_curves(op_cost)
+
+# The bid direction shares the incremental parameter, variable and constraint types, and
+# enters the objective as a benefit.
+Base.string(::IncrementalBidOffer) = "incremental bid"
+IOM.get_slope_parameter(::IncrementalBidOffer) = IncrementalPiecewiseLinearSlopeParameter
+IOM.get_breakpoint_parameter(::IncrementalBidOffer) =
+    IncrementalPiecewiseLinearBreakpointParameter
+IOM.get_block_variable(::IncrementalBidOffer) = PiecewiseLinearBlockIncrementalOffer
+IOM.get_block_constraint(::IncrementalBidOffer) =
+    PiecewiseLinearBlockIncrementalOfferConstraint
+IOM.get_objective_sign(::IncrementalBidOffer) = IOM.OBJECTIVE_FUNCTION_NEGATIVE
+
 #################################################################################
 # Section 3: get_parameter_field Dispatch Table
 # Maps parameter types to PSY getter functions.
@@ -142,8 +179,8 @@ get_parameter_field(
 # Section 4: Device Cost Detection Predicates (generic)
 #################################################################################
 
-_has_market_bid_cost(device::PSY.StaticInjection) =
-    _has_market_bid_cost(PSY.get_operation_cost(device))
+_has_market_bid_cost(device::OFFER_CURVE_COMPONENTS) =
+    _has_market_bid_cost(get_operation_cost(device))
 _has_market_bid_cost(::MBC_TYPES) = true
 _has_market_bid_cost(::PSY.OperationalCost) = false
 
@@ -175,8 +212,8 @@ _has_offer_curve_cost(device::IS.InfrastructureSystemsComponent) =
 
 # With the static/TS type split, time-series parameters are determined by cost type:
 # TS cost types always have time-series parameters; static types never do.
-_has_parameter_time_series(device::PSY.StaticInjection) =
-    _has_parameter_time_series(PSY.get_operation_cost(device))
+_has_parameter_time_series(device::OFFER_CURVE_COMPONENTS) =
+    _has_parameter_time_series(get_operation_cost(device))
 
 _has_parameter_time_series(::TS_OFFER_CURVE_COST_TYPES) = true
 _has_parameter_time_series(::PSY.OperationalCost) = false
@@ -225,6 +262,7 @@ end
 expected_curvature(::IncrementalOffer) = "convex"
 expected_curvature(::DecrementalOffer) = "concave"
 expected_curvature(::CostCurveSense) = "convex"
+expected_curvature(::IncrementalBidOffer) = "concave"
 
 "Throw an `ArgumentError` for a PWL cost curve whose curvature does not fit `dir`."
 function throw_pwl_curvature_error(
@@ -249,7 +287,7 @@ objective needs: convex for an incremental offer, concave for a decremental offe
 must be static; the parameter code checks a time series curve at each time step. Throw
 `ArgumentError` on a wrong curvature.
 """
-function validate_pwl_cost_curve(dir::OfferDirection, device::PSY.StaticInjection)
+function validate_pwl_cost_curve(dir::OfferDirection, device::OFFER_CURVE_COMPONENTS)
     _validate_pwl_cost_curve(dir, device, get_pwl_cost_curve(dir, device))
     return
 end
@@ -280,8 +318,8 @@ function _validate_pwl_cost_series(
     return
 end
 
-function _validate_offer_breakpoints(dir::OfferDirection, device::PSY.StaticInjection)
-    op_cost = PSY.get_operation_cost(device)
+function _validate_offer_breakpoints(dir::OfferDirection, device::OFFER_CURVE_COMPONENTS)
+    op_cost = get_operation_cost(device)
     # A time series curve is checked at each time step when its parameter is filled.
     if !_has_parameter_time_series(op_cost)
         _validate_static_offer(dir, device, op_cost)
@@ -291,14 +329,14 @@ end
 
 _validate_static_offer(
     dir::OfferDirection,
-    device::PSY.StaticInjection,
+    device::OFFER_CURVE_COMPONENTS,
     ::PSY.MarketBidCost,
 ) =
     validate_pwl_cost_curve(dir, device)
 
 function _validate_static_offer(
     dir::OfferDirection,
-    device::PSY.StaticInjection,
+    device::OFFER_CURVE_COMPONENTS,
     ::PSY.ImportExportCost,
 )
     validate_pwl_cost_curve(dir, device)
@@ -359,12 +397,12 @@ end
 
 validate_occ_component(
     ::Type{<:IncrementalPiecewiseLinearBreakpointParameter},
-    device::PSY.StaticInjection,
+    device::OFFER_CURVE_COMPONENTS,
 ) = _validate_offer_breakpoints(IncrementalOffer(), device)
 
 validate_occ_component(
     ::Type{<:DecrementalPiecewiseLinearBreakpointParameter},
-    device::PSY.StaticInjection,
+    device::OFFER_CURVE_COMPONENTS,
 ) = _validate_offer_breakpoints(DecrementalOffer(), device)
 
 """
@@ -606,6 +644,13 @@ end
 # Default: most formulations use incremental offers
 _vom_offer_direction(::Type{<:AbstractDeviceFormulation}) = IncrementalOffer()
 
+# Most formulations carry a single cost-bearing variable, so the offer direction is a
+# function of the formulation alone. A two-sided formulation with distinct incremental and
+# decremental variables (the Out/In pair of `VirtualBidDispatch`) overrides this method per
+# variable type, because the formulation alone cannot say which side `T` is on.
+_vom_offer_direction(::Type{<:VariableType}, ::Type{U}) where {U <: AbstractDeviceFormulation} =
+    _vom_offer_direction(U)
+
 function add_vom_cost_to_objective!(
     container::OptimizationContainer,
     ::Type{T},
@@ -613,7 +658,7 @@ function add_vom_cost_to_objective!(
     op_cost::PSY.OfferCurveCost,
     ::Type{U},
 ) where {T <: VariableType, U <: AbstractDeviceFormulation}
-    dir = _vom_offer_direction(U)
+    dir = _vom_offer_direction(T, U)
     cost_curves = get_offer_curves(dir, op_cost)
     if IOM.is_time_variant(cost_curves)
         @warn "$(typeof(dir)) curves are time variant, there is no VOM cost source. Skipping VOM cost."

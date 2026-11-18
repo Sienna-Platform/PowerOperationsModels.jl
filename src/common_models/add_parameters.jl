@@ -689,7 +689,7 @@ function _device_offer_curve_ts_key(
         AbstractPiecewiseLinearBreakpointParameter,
     },
 }
-    curve = get_parameter_field(T, PSY.get_operation_cost(device))
+    curve = get_parameter_field(T, get_operation_cost(device))
     return IS.get_time_series_key(PSY.get_value_curve(curve))
 end
 
@@ -824,6 +824,10 @@ _initial_cost_parameter_values(
 ) = IOM.get_time_series_initial_values!(
     container, ts_type, device, ts_name; interval = interval)
 
+# The sense a component's curve is checked against: the parameter's own sense, unless the
+# component prices that parameter's curve under another sense.
+_pwl_cost_sense(::Type{T}, ::PSY.Component) where {T} = get_pwl_cost_sense(T)
+
 # Slopes and breakpoints share one series. Check it once, on the breakpoint parameter.
 function _initial_cost_parameter_values(
     ::Type{T},
@@ -835,7 +839,7 @@ function _initial_cost_parameter_values(
 ) where {T <: AbstractPiecewiseLinearBreakpointParameter}
     values = IOM.get_time_series_initial_values!(
         container, ts_type, device, ts_name; interval = interval)
-    _validate_pwl_cost_series(get_pwl_cost_sense(T), device, values)
+    _validate_pwl_cost_series(_pwl_cost_sense(T, device), device, values)
     return values
 end
 
