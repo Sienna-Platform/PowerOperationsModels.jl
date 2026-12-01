@@ -792,13 +792,8 @@ _nz_entries(ptdf_col::SparseArrays.SparseVector{Float64, Int}) =
 """
 Number of terms of every nodal balance expression, indexed like the expression matrix.
 """
-function _nodal_term_counts(nodal_balance_expressions::Matrix{JuMP.AffExpr})
-    counts = Matrix{Int}(undef, size(nodal_balance_expressions)...)
-    for i in eachindex(nodal_balance_expressions)
-        counts[i] = length(nodal_balance_expressions[i].terms)
-    end
-    return counts
-end
+_nodal_term_counts(nodal_balance_expressions::Matrix{JuMP.AffExpr}) =
+    map(e -> length(e.terms), nodal_balance_expressions)
 
 """
 Upper bound on the terms of a flow expression at step `t`: the summed term counts of the
