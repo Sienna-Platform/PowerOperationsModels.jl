@@ -915,12 +915,12 @@ end
 # arguments, so the loops compile for the concrete array types.
 function _add_commitment_constraints!(
     jump_model::JuMP.Model,
-    constraint,
-    aux_constraint,
-    varon,
-    varstart,
-    varstop,
-    initial_conditions,
+    constraint::JuMPConstraintArray,
+    aux_constraint::JuMPConstraintArray,
+    varon::JuMPVariableArray,
+    varstart::JuMPVariableArray,
+    varstop::JuMPVariableArray,
+    initial_conditions::Vector{<:InitialCondition{DeviceStatus}},
     time_steps::UnitRange{Int},
 )
     for ic in initial_conditions
@@ -1283,9 +1283,9 @@ end
 
 # Kernel behind a function barrier: the container getters return abstractly typed arrays.
 function _calculate_time_duration_on!(
-    aux_variable_container,
-    on_variable_output,
-    ini_cond,
+    aux_variable_container::JuMPFloatMatrix,
+    on_variable_output::JuMPFloatMatrix,
+    ini_cond::Vector{<:InitialCondition{InitialTimeDurationOn}},
     time_steps::UnitRange{Int},
 )
     for ix in eachindex(JuMP.axes(aux_variable_container)[1])
@@ -1345,9 +1345,9 @@ end
 
 # Kernel behind a function barrier: the container getters return abstractly typed arrays.
 function _calculate_time_duration_off!(
-    aux_variable_container,
-    on_variable_output,
-    ini_cond,
+    aux_variable_container::JuMPFloatMatrix,
+    on_variable_output::JuMPFloatMatrix,
+    ini_cond::Vector{<:InitialCondition{InitialTimeDurationOff}},
     time_steps::UnitRange{Int},
 )
     for ix in eachindex(JuMP.axes(aux_variable_container)[1])
