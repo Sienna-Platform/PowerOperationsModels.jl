@@ -27,6 +27,9 @@ jobs:
       - uses: julia-actions/julia-buildpkg@latest
         env:
           PYTHON: ""
+      - name: Raise the test worker memory limit
+        if: runner.os == 'macOS'
+        run: echo "JULIA_TEST_MAXRSS_MB=4000" >> "$GITHUB_ENV"
       - uses: julia-actions/julia-runtest@latest
         continue-on-error: ${{ matrix.julia-version == 'nightly' }}
         env:
