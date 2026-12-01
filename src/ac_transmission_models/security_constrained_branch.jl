@@ -298,6 +298,115 @@ _add_slack_term!(row::JuMP.AffExpr, ::Nothing, ::Float64) = row
 _add_slack_term!(row::JuMP.AffExpr, slack::JuMP.VariableRef, coefficient::Float64) =
     JuMP.add_to_expression!(row, coefficient, slack)
 
+# Upper and lower relaxation slacks of the rating rows of `(outage_id, name, t)`.
+_rating_row_slacks(
+    ::Val{false},
+    ::OptimizationContainer,
+    ::SparseAxisArray,
+    ::SparseAxisArray,
+    ::Float64,
+    ::Type{<:PSY.ACTransmission},
+    ::String,
+    ::String,
+    ::Int,
+) = (nothing, nothing)
+
+function _rating_row_slacks(
+    ::Val{true},
+    container::OptimizationContainer,
+    slack_ub::SparseAxisArray,
+    slack_lb::SparseAxisArray,
+    slack_cost::Float64,
+    ::Type{V},
+    outage_id::String,
+    name::String,
+    t::Int,
+) where {V <: PSY.ACTransmission}
+    jump_model = get_jump_model(container)
+    upper = _make_post_contingency_slack!(
+        container, jump_model, slack_ub,
+        PostContingencyFlowActivePowerSlackUpperBound, V,
+        outage_id, name, t, slack_cost,
+    )
+    lower = _make_post_contingency_slack!(
+        container, jump_model, slack_lb,
+        PostContingencyFlowActivePowerSlackLowerBound, V,
+        outage_id, name, t, slack_cost,
+    )
+    return upper, lower
+end
+
+# Rating rows of a monitored arc under one outage, bounded by the post-contingency rating
+# parameter scaled to the arc's share of the rating in service.
+function _add_rating_rows!(
+    container::OptimizationContainer,
+    con_ub::SparseAxisArray,
+    con_lb::SparseAxisArray,
+    slacks::Val,
+    slack_ub::SparseAxisArray,
+    slack_lb::SparseAxisArray,
+    slack_cost::Float64,
+    expressions::SparseAxisArray,
+    ::Type{V},
+    outage_id::String,
+    name::String,
+    time_steps::UnitRange{Int},
+    param::AbstractVector,
+    multiplier::AbstractVector,
+    share::Float64,
+) where {V <: PSY.ACTransmission}
+    jump_model = get_jump_model(container)
+    for t in time_steps
+        expression = expressions[outage_id, name, t]
+        upper_slack, lower_slack = _rating_row_slacks(
+            slacks, container, slack_ub, slack_lb, slack_cost, V, outage_id, name, t,
+        )
+        limit = share * param[t] * multiplier[t]
+        con_ub[outage_id, name, t] = _add_rating_row!(
+            jump_model, expression, upper_slack, -1.0, JuMP.MOI.LessThan{Float64}, limit,
+        )
+        con_lb[outage_id, name, t] = _add_rating_row!(
+            jump_model, expression, lower_slack, 1.0, JuMP.MOI.GreaterThan{Float64},
+            -1.0 * limit,
+        )
+    end
+    return
+end
+
+# Rating rows of a monitored arc under one outage, bounded by fixed emergency limits.
+function _add_rating_rows!(
+    container::OptimizationContainer,
+    con_ub::SparseAxisArray,
+    con_lb::SparseAxisArray,
+    slacks::Val,
+    slack_ub::SparseAxisArray,
+    slack_lb::SparseAxisArray,
+    slack_cost::Float64,
+    expressions::SparseAxisArray,
+    ::Type{V},
+    outage_id::String,
+    name::String,
+    time_steps::UnitRange{Int},
+    limits::NamedTuple{(:min, :max)},
+) where {V <: PSY.ACTransmission}
+    jump_model = get_jump_model(container)
+    for t in time_steps
+        expression = expressions[outage_id, name, t]
+        upper_slack, lower_slack = _rating_row_slacks(
+            slacks, container, slack_ub, slack_lb, slack_cost, V, outage_id, name, t,
+        )
+        con_ub[outage_id, name, t] = _add_rating_row!(
+            jump_model, expression, upper_slack, -1.0, JuMP.MOI.LessThan{Float64},
+            limits.max,
+        )
+        con_lb[outage_id, name, t] = _add_rating_row!(
+            jump_model, expression, lower_slack, 1.0, JuMP.MOI.GreaterThan{Float64},
+            limits.min,
+        )
+    end
+    return
+end
+
 function _tripped_branches(sys::PSY.System, outage_id::Int)
     outage = PSY.get_supplemental_attribute(sys, outage_id)
     return Set{PSY.ACTransmission}(
@@ -328,6 +437,7 @@ function add_constraints!(
     con_ub = _add_post_contingency_sparse_constraints!(container, T, V; meta = "ub")
 
     use_slacks = get_use_slacks(device_model)
+    slacks = Val(use_slacks)
     slack_cost = _branch_slack_cost(container, device_model)
     # Local relaxation-slack containers keyed by `(outage_id, name, t)`. Built
     # here (not via `add_variables!`) because the post-contingency axes are only
@@ -336,7 +446,6 @@ function add_constraints!(
     slack_lb = SparseAxisArray(Dict{Tuple{String, String, Int}, JuMP.VariableRef}())
 
     expressions = get_expression(container, PostContingencyBranchFlow, V)
-    jump_model = get_jump_model(container)
 
     has_other_v = _has_other_v_container(get_constraints(container), T, V)
     for (uuid, reps) in resolved
@@ -388,66 +497,17 @@ function add_constraints!(
             if _has_post_contingency_rate(container, _monitored_type(rep), name)
                 param, multiplier =
                     _post_contingency_rate_columns(container, _monitored_type(rep), name)
-                share = _post_contingency_share(rep.branch, tripped)
-                for t in time_steps
-                    sub = if use_slacks
-                        _make_post_contingency_slack!(
-                            container, jump_model, slack_ub,
-                            PostContingencyFlowActivePowerSlackUpperBound, V,
-                            outage_id, name, t, slack_cost,
-                        )
-                    else
-                        nothing
-                    end
-                    slb = if use_slacks
-                        _make_post_contingency_slack!(
-                            container, jump_model, slack_lb,
-                            PostContingencyFlowActivePowerSlackLowerBound, V,
-                            outage_id, name, t, slack_cost,
-                        )
-                    else
-                        nothing
-                    end
-                    con_ub[outage_id, name, t] = _add_rating_row!(
-                        jump_model, expressions[outage_id, name, t], sub, -1.0,
-                        JuMP.MOI.LessThan{Float64}, share * param[t] * multiplier[t],
-                    )
-                    con_lb[outage_id, name, t] = _add_rating_row!(
-                        jump_model, expressions[outage_id, name, t], slb, 1.0,
-                        JuMP.MOI.GreaterThan{Float64},
-                        -1.0 * share * param[t] * multiplier[t],
-                    )
-                end
+                _add_rating_rows!(
+                    container, con_ub, con_lb, slacks, slack_ub, slack_lb, slack_cost,
+                    expressions, V, outage_id, name, time_steps,
+                    param, multiplier, _post_contingency_share(rep.branch, tripped),
+                )
             else
-                limits = _emergency_flow_limits(rep, tripped)
-                for t in time_steps
-                    sub = if use_slacks
-                        _make_post_contingency_slack!(
-                            container, jump_model, slack_ub,
-                            PostContingencyFlowActivePowerSlackUpperBound, V,
-                            outage_id, name, t, slack_cost,
-                        )
-                    else
-                        nothing
-                    end
-                    slb = if use_slacks
-                        _make_post_contingency_slack!(
-                            container, jump_model, slack_lb,
-                            PostContingencyFlowActivePowerSlackLowerBound, V,
-                            outage_id, name, t, slack_cost,
-                        )
-                    else
-                        nothing
-                    end
-                    con_ub[outage_id, name, t] = _add_rating_row!(
-                        jump_model, expressions[outage_id, name, t], sub, -1.0,
-                        JuMP.MOI.LessThan{Float64}, limits.max,
-                    )
-                    con_lb[outage_id, name, t] = _add_rating_row!(
-                        jump_model, expressions[outage_id, name, t], slb, 1.0,
-                        JuMP.MOI.GreaterThan{Float64}, limits.min,
-                    )
-                end
+                _add_rating_rows!(
+                    container, con_ub, con_lb, slacks, slack_ub, slack_lb, slack_cost,
+                    expressions, V, outage_id, name, time_steps,
+                    _emergency_flow_limits(rep, tripped),
+                )
             end
         end
     end

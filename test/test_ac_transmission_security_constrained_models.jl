@@ -2544,7 +2544,11 @@ function _pc_rating_ts_system()
     return sys, lines_with_ts
 end
 
-function _build_pc_rating_ts_model(sys; built_for_recurrent_solves = false)
+function _build_pc_rating_ts_model(
+    sys;
+    built_for_recurrent_solves = false,
+    use_slacks = false,
+)
     template = get_thermal_dispatch_template_network(
         NetworkModel(
             PTDFNetworkModel;
@@ -2556,6 +2560,7 @@ function _build_pc_rating_ts_model(sys; built_for_recurrent_solves = false)
         DeviceModel(
             PSY.Line,
             POM.SecurityConstrainedStaticBranch;
+            use_slacks = use_slacks,
             time_series_names = Dict(
                 POM.PostContingencyBranchRatingTimeSeriesParameter =>
                     _PC_RATING_TS_NAME,
@@ -2674,6 +2679,107 @@ end
         n_checked += 1
     end
     @test n_checked > 0
+end
+
+# Limit a rating row places on its flow expression: the row's RHS plus the expression
+# constant, minus the parameter term when the limit is held as a JuMP parameter.
+_rating_row_parameter_shift(::JuMP.ConstraintRef, ::Float64) = 0.0
+_rating_row_parameter_shift(con::JuMP.ConstraintRef, p::JuMP.VariableRef) =
+    JuMP.normalized_coefficient(con, p) * JuMP.fix_value(p)
+_rating_row_limit(con, expression, p) =
+    JuMP.normalized_rhs(con) + JuMP.constant(expression) -
+    _rating_row_parameter_shift(con, p)
+_rating_row_limit(con, expression) =
+    JuMP.normalized_rhs(con) + JuMP.constant(expression)
+
+function _test_rating_row_flow_terms(con, expression)
+    for (variable, coefficient) in expression.terms
+        @test JuMP.normalized_coefficient(con, variable) ≈ coefficient
+    end
+end
+
+@testset "rating rows of parameter-rated and fixed-rated branches, with and without slacks" begin
+    sys, lines_with_ts = _pc_rating_ts_system()
+    n_factors = length(_PC_RATING_FACTORS)
+    for use_slacks in (false, true), recurrent in (false, true)
+        model, status = _build_pc_rating_ts_model(
+            sys;
+            built_for_recurrent_solves = recurrent,
+            use_slacks = use_slacks,
+        )
+        @test status == IOM.ModelBuildStatus.BUILT
+        container = IOM.get_optimization_container(model)
+        param_container = IOM.get_parameter(
+            container, POM.PostContingencyBranchRatingTimeSeriesParameter, PSY.Line,
+        )
+        pcbf = IOM.get_expression(container, POM.PostContingencyBranchFlow, PSY.Line)
+        con_ub = IOM.get_constraints(container)[IOM.ConstraintKey(
+            POM.PostContingencyFlowRateConstraint, PSY.Line, "ub",
+        )]
+        con_lb = IOM.get_constraints(container)[IOM.ConstraintKey(
+            POM.PostContingencyFlowRateConstraint, PSY.Line, "lb",
+        )]
+        n_rows = length(pcbf.data)
+        @test n_rows > 0
+        @test length(con_ub.data) == n_rows
+        @test length(con_lb.data) == n_rows
+        @test IOM.has_container_key(
+            container, POM.PostContingencyFlowActivePowerSlackUpperBound, PSY.Line,
+        ) == use_slacks
+        @test IOM.has_container_key(
+            container, POM.PostContingencyFlowActivePowerSlackLowerBound, PSY.Line,
+        ) == use_slacks
+
+        lines_with_param = axes(IOM.get_multiplier_array(param_container))[1]
+        rated_keys = sort!([k for k in keys(pcbf.data) if k[2] in lines_with_param])
+        fixed_keys = sort!([k for k in keys(pcbf.data) if !(k[2] in lines_with_ts)])
+        @test !isempty(rated_keys)
+        @test !isempty(fixed_keys)
+
+        # One parameter-rated row: the limit follows the rating forecast.
+        rated = last(rated_keys)
+        (_, rated_name, rated_t) = rated
+        rated_branch = PSY.get_component(PSY.ACTransmission, sys, rated_name)
+        rated_limit =
+            branch_rating_b_su(rated_branch) * _PC_RATING_FACTORS[mod1(rated_t, n_factors)]
+        p = IOM.get_parameter_column_refs(param_container, rated_name)[rated_t]
+        @test _rating_row_limit(con_ub[rated...], pcbf[rated...], p) ≈ rated_limit
+        @test _rating_row_limit(con_lb[rated...], pcbf[rated...], p) ≈ -rated_limit
+        _test_rating_row_flow_terms(con_ub[rated...], pcbf[rated...])
+        _test_rating_row_flow_terms(con_lb[rated...], pcbf[rated...])
+
+        # One fixed-rated row: the limit is the emergency rating.
+        fixed = last(fixed_keys)
+        fixed_branch = PSY.get_component(PSY.ACTransmission, sys, fixed[2])
+        fixed_limit = POM._emergency_flow_limits(fixed_branch).max
+        @test _rating_row_limit(con_ub[fixed...], pcbf[fixed...]) ≈ fixed_limit
+        @test _rating_row_limit(con_lb[fixed...], pcbf[fixed...]) ≈ -fixed_limit
+        _test_rating_row_flow_terms(con_ub[fixed...], pcbf[fixed...])
+        _test_rating_row_flow_terms(con_lb[fixed...], pcbf[fixed...])
+
+        if use_slacks
+            slack_ub = IOM.get_variable(
+                container,
+                IOM.VariableKey(
+                    POM.PostContingencyFlowActivePowerSlackUpperBound,
+                    PSY.Line,
+                ),
+            )
+            slack_lb = IOM.get_variable(
+                container,
+                IOM.VariableKey(
+                    POM.PostContingencyFlowActivePowerSlackLowerBound,
+                    PSY.Line,
+                ),
+            )
+            @test length(slack_ub.data) == n_rows
+            @test length(slack_lb.data) == n_rows
+            for k in (rated, fixed)
+                @test JuMP.normalized_coefficient(con_ub[k...], slack_ub[k...]) == -1.0
+                @test JuMP.normalized_coefficient(con_lb[k...], slack_lb[k...]) == 1.0
+            end
+        end
+    end
 end
 
 @testset "a branch without a post-contingency rating forecast keeps the static limit" begin
