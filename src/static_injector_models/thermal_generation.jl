@@ -898,15 +898,40 @@ function add_constraints!(
         meta = "aux",
     )
 
+    _add_commitment_constraints!(
+        get_jump_model(container),
+        constraint,
+        aux_constraint,
+        varon,
+        varstart,
+        varstop,
+        initial_conditions,
+        time_steps,
+    )
+    return
+end
+
+# The container getters return abstractly typed arrays. This kernel takes them as
+# arguments, so the loops compile for the concrete array types.
+function _add_commitment_constraints!(
+    jump_model::JuMP.Model,
+    constraint,
+    aux_constraint,
+    varon,
+    varstart,
+    varstop,
+    initial_conditions,
+    time_steps::UnitRange{Int},
+)
     for ic in initial_conditions
         name = IOM.get_component_name(ic)
         if !_is_must_run(IOM.get_component(ic))
             constraint[name, 1] = JuMP.@constraint(
-                get_jump_model(container),
+                jump_model,
                 varon[name, 1] == get_value(ic) + varstart[name, 1] - varstop[name, 1]
             )
             aux_constraint[name, 1] = JuMP.@constraint(
-                get_jump_model(container),
+                jump_model,
                 varstart[name, 1] + varstop[name, 1] <= 1.0
             )
         end
@@ -919,12 +944,12 @@ function add_constraints!(
             name = IOM.get_component_name(ic)
             for t in time_steps[2:end]
                 constraint[name, t] = JuMP.@constraint(
-                    get_jump_model(container),
+                    jump_model,
                     varon[name, t] ==
                     varon[name, t - 1] + varstart[name, t] - varstop[name, t]
                 )
                 aux_constraint[name, t] = JuMP.@constraint(
-                    get_jump_model(container),
+                    jump_model,
                     varstart[name, t] + varstop[name, t] <= 1.0
                 )
             end
@@ -1247,9 +1272,22 @@ function calculate_aux_variable_value!(
     on_variable_output = lookup_value(container, OnVariable, T)
     aux_variable_container = get_aux_variable(container, TimeDurationOn, T)
     ini_cond = get_initial_condition(container, InitialTimeDurationOn(), T)
+    _calculate_time_duration_on!(
+        aux_variable_container,
+        on_variable_output,
+        ini_cond,
+        get_time_steps(container),
+    )
+    return
+end
 
-    time_steps = get_time_steps(container)
-
+# Kernel behind a function barrier: the container getters return abstractly typed arrays.
+function _calculate_time_duration_on!(
+    aux_variable_container,
+    on_variable_output,
+    ini_cond,
+    time_steps::UnitRange{Int},
+)
     for ix in eachindex(JuMP.axes(aux_variable_container)[1])
         # if its nothing it means the thermal unit is must run, so it is on for
         # every time step and its count starts from zero prior hours; the count
@@ -1296,8 +1334,22 @@ function calculate_aux_variable_value!(
     on_variable_output = lookup_value(container, OnVariable, T)
     aux_variable_container = get_aux_variable(container, TimeDurationOff, T)
     ini_cond = get_initial_condition(container, InitialTimeDurationOff(), T)
+    _calculate_time_duration_off!(
+        aux_variable_container,
+        on_variable_output,
+        ini_cond,
+        get_time_steps(container),
+    )
+    return
+end
 
-    time_steps = get_time_steps(container)
+# Kernel behind a function barrier: the container getters return abstractly typed arrays.
+function _calculate_time_duration_off!(
+    aux_variable_container,
+    on_variable_output,
+    ini_cond,
+    time_steps::UnitRange{Int},
+)
     for ix in eachindex(JuMP.axes(aux_variable_container)[1])
         # if its nothing it means the thermal unit is must run, so it is never
         # off and its off count is zero for every time step
