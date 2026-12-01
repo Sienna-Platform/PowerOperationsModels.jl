@@ -97,13 +97,17 @@ function _add_ancillary_services!(
             network_model,
         )
 
-        add_constraints!(
-            container,
-            ReserveCoverageConstraintEndOfPeriod,
-            devices,
-            model,
-            network_model,
-        )
+        # Without the reservation binary the ReserveCoverageConstraint rows already check
+        # every step boundary a deployment reaches.
+        if get_attribute(model, "reservation")
+            add_constraints!(
+                container,
+                ReserveCoverageConstraintEndOfPeriod,
+                devices,
+                model,
+                network_model,
+            )
+        end
     end
 
     add_constraints!(
