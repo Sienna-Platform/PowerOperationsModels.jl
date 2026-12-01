@@ -27,7 +27,14 @@ struct AreaParticipationAssignmentConstraint <: ConstraintType end
 struct BalanceAuxConstraint <: ConstraintType end
 # Links a device's per-service reserve OFFER blocks to its reserve award:
 # `Σ_k δ[(service, device, k, t)] == ActivePowerReserveVariable[(service, device, t)]`.
-struct ReserveOfferLinkingConstraint <: ConstraintType end
+struct ReserveOfferLinkingConstraint <: IOM.AbstractPiecewiseLinearBlockConstraint end
+
+"""
+Limits each block of a per-device reserve offer to the width of its offer curve step.
+Sparse, keyed `(service_name, device_name, block, time_step)`:
+`PiecewiseLinearBlockReserveOffer` at most `P_{k+1} - P_k`.
+"""
+struct ReserveOfferBlockWidthConstraint <: IOM.AbstractPiecewiseLinearBlockWidthConstraint end
 
 """
 Sells a device's reserve offer block once across the services it is linked into. Built when

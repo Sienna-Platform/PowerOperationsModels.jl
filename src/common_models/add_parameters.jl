@@ -873,30 +873,13 @@ _validate_offer_curve_values(
     ::Type{IncrementalPiecewiseLinearBreakpointParameter},
     device::PSY.StaticInjection,
     raw_ts_vals,
-) = _validate_offer_curve_values(IOM.IncrementalOffer(), device, raw_ts_vals)
+) = IOM.validate_pwl_cost_data(IncrementalOffer(), device, raw_ts_vals)
 
 _validate_offer_curve_values(
     ::Type{DecrementalPiecewiseLinearBreakpointParameter},
     device::PSY.StaticInjection,
     raw_ts_vals,
-) = _validate_offer_curve_values(IOM.DecrementalOffer(), device, raw_ts_vals)
-
-function _validate_offer_curve_values(
-    dir::IOM.OfferDirection,
-    device::PSY.StaticInjection,
-    raw_ts_vals,
-)
-    cost_curve_name = nameof(typeof(PSY.get_operation_cost(device)))
-    for (t, curve) in enumerate(raw_ts_vals)
-        IOM.curvity_check(dir, curve) ||
-            throw(
-                ArgumentError(
-                    "$(uppercasefirst(string(dir))) $cost_curve_name for component $(IS.get_name(device)) is non-$(IOM.expected_curvity(dir)) at time step $t",
-                ),
-            )
-    end
-    return
-end
+) = IOM.validate_pwl_cost_data(DecrementalOffer(), device, raw_ts_vals)
 
 # Device entry: batch all components of a type into one names-axis container
 # (`meta` defaults to empty, reproducing the prior key exactly).

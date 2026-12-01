@@ -49,7 +49,7 @@ _decr_mbc(initial_input::Float64, xs::Vector{Float64}, slopes::Vector{Float64}) 
 
     # Decremental sign = -1, dt = 1 hr, SYSTEM_BASE ⇒ coefficient == -slope.
     @test pwl_delta_coefs(
-        container, IOM.DecrementalOffer(), PSY.InterruptiblePowerLoad, _LOAD_NAME, 1,
+        container, POM.DecrementalOffer(), PSY.InterruptiblePowerLoad, _LOAD_NAME, 1,
     ) ≈ [-3.0, -7.0]
 end
 
@@ -74,10 +74,10 @@ end
         container, IOM.ActivePowerVariable, load, cost, POM.PowerLoadDispatch)
 
     @test pwl_delta_coefs(
-        container, IOM.DecrementalOffer(), PSY.InterruptiblePowerLoad, _LOAD_NAME, 1,
+        container, POM.DecrementalOffer(), PSY.InterruptiblePowerLoad, _LOAD_NAME, 1,
     ) ≈ [-75.0]
     @test pwl_delta_widths(
-        container, IOM.DecrementalOffer(), PSY.InterruptiblePowerLoad, _LOAD_NAME, 1,
+        container, POM.DecrementalOffer(), PSY.InterruptiblePowerLoad, _LOAD_NAME, 1,
     ) ≈ [2.0]
 end
 
@@ -102,23 +102,23 @@ end
     setup_delta_pwl_parameters!(
         container, PSY.InterruptiblePowerLoad, [_LOAD_NAME],
         slopes_mat, breakpoints_mat, 1:2;
-        dir = IOM.DecrementalOffer())
+        dir = POM.DecrementalOffer())
 
     POM.add_variable_cost_to_objective!(
         container, IOM.ActivePowerVariable, load, cost, POM.PowerLoadDispatch)
 
     variant = IOM.get_variant_terms(IOM.get_objective_expression(container))
     pwl = IOM.get_variable(
-        container, IOM.PiecewiseLinearBlockDecrementalOffer,
+        container, POM.PiecewiseLinearBlockDecrementalOffer,
         PSY.InterruptiblePowerLoad)
     @test [JuMP.coefficient(variant, pwl[(_LOAD_NAME, s, 1)]) for s in 1:2] ≈ [-3.0, -7.0]
     @test [JuMP.coefficient(variant, pwl[(_LOAD_NAME, s, 2)]) for s in 1:2] ≈ [-13.0, -17.0]
 
     @test pwl_delta_widths(
-        container, IOM.DecrementalOffer(), PSY.InterruptiblePowerLoad, _LOAD_NAME, 1,
+        container, POM.DecrementalOffer(), PSY.InterruptiblePowerLoad, _LOAD_NAME, 1,
     ) ≈ [0.5, 0.5]
     @test pwl_delta_widths(
-        container, IOM.DecrementalOffer(), PSY.InterruptiblePowerLoad, _LOAD_NAME, 2,
+        container, POM.DecrementalOffer(), PSY.InterruptiblePowerLoad, _LOAD_NAME, 2,
     ) ≈ [0.2, 0.5]
 end
 
@@ -146,7 +146,7 @@ end
 
     # PWL decremental: slope × sign × dt = -slope (dt=1, SYSTEM_BASE).
     @test pwl_delta_coefs(
-        container, IOM.DecrementalOffer(), PSY.InterruptiblePowerLoad, _LOAD_NAME, 1,
+        container, POM.DecrementalOffer(), PSY.InterruptiblePowerLoad, _LOAD_NAME, 1,
     ) ≈ [-3.0, -7.0]
 end
 
@@ -170,9 +170,9 @@ end
         reshape([[3.0, 7.0], [13.0, 17.0]], 1, 2),
         reshape([[0.0, 0.5, 1.0], [0.0, 0.2, 0.7]], 1, 2),
         1:2;
-        dir = IOM.DecrementalOffer())
+        dir = POM.DecrementalOffer())
     add_test_parameter!(
-        container, IOM.DecrementalCostAtMinParameter, PSY.InterruptiblePowerLoad,
+        container, POM.DecrementalCostAtMinParameter, PSY.InterruptiblePowerLoad,
         [_LOAD_NAME], 1:2, reshape([2.5, 4.5], 1, 2))
 
     IOM.add_variable_cost!(
@@ -183,7 +183,7 @@ end
     variant = IOM.get_variant_terms(IOM.get_objective_expression(container))
     on_var = IOM.get_variable(container, IOM.OnVariable, PSY.InterruptiblePowerLoad)
     pwl = IOM.get_variable(
-        container, IOM.PiecewiseLinearBlockDecrementalOffer,
+        container, POM.PiecewiseLinearBlockDecrementalOffer,
         PSY.InterruptiblePowerLoad)
 
     # OnVariable: param × OBJECTIVE_FUNCTION_NEGATIVE.
@@ -259,7 +259,7 @@ end
     ) ≈ 2.5
     # Incremental PWL slopes (positive sign for supply, dt=1, SYSTEM_BASE).
     @test pwl_delta_coefs(
-        container, IOM.IncrementalOffer(), PSY.ThermalStandard, _THERMAL_NAME, 1,
+        container, POM.IncrementalOffer(), PSY.ThermalStandard, _THERMAL_NAME, 1,
     ) ≈ [3.0, 7.0]
 end
 
@@ -282,9 +282,9 @@ end
         reshape([[3.0, 7.0], [13.0, 17.0]], 1, 2),
         reshape([[0.1, 0.5, 1.0], [0.1, 0.3, 0.9]], 1, 2),
         1:2;
-        dir = IOM.IncrementalOffer())
+        dir = POM.IncrementalOffer())
     add_test_parameter!(
-        container, IOM.IncrementalCostAtMinParameter, PSY.ThermalStandard,
+        container, POM.IncrementalCostAtMinParameter, PSY.ThermalStandard,
         [_THERMAL_NAME], 1:2, reshape([2.5, 4.5], 1, 2))
     # Scalar Float64 startup — covers the basic path. A separate testset below covers
     # the Tuple-valued path used by multi-start formulations.
@@ -315,7 +315,7 @@ end
         @test JuMP.coefficient(variant, var[_THERMAL_NAME, 2]) ≈ expected_t2
     end
     pwl = IOM.get_variable(
-        container, IOM.PiecewiseLinearBlockIncrementalOffer, PSY.ThermalStandard)
+        container, POM.PiecewiseLinearBlockIncrementalOffer, PSY.ThermalStandard)
     @test [JuMP.coefficient(variant, pwl[(_THERMAL_NAME, s, 1)]) for s in 1:2] ≈ [3.0, 7.0]
     @test [JuMP.coefficient(variant, pwl[(_THERMAL_NAME, s, 2)]) for s in 1:2] ≈
           [13.0, 17.0]
@@ -387,11 +387,11 @@ end
         container, devs = _dispatch_container(_thermal_offer(x1), F)
         IOM.add_variable_cost!(container, IOM.ActivePowerVariable, devs, F)
         @test pwl_delta_coefs(
-            container, IOM.IncrementalOffer(), PSY.ThermalStandard, _THERMAL_NAME, 1,
+            container, POM.IncrementalOffer(), PSY.ThermalStandard, _THERMAL_NAME, 1,
         ) ≈ [3.0, 7.0]
         con = IOM.get_constraint(
             container,
-            IOM.PiecewiseLinearBlockIncrementalOfferConstraint,
+            POM.PiecewiseLinearBlockIncrementalOfferConstraint,
             PSY.ThermalStandard,
         )[
             _THERMAL_NAME,
@@ -416,7 +416,7 @@ end
         reshape([[3.0, 7.0], [3.0, 7.0]], 1, 2),
         reshape([[0.0, 0.5, 1.0], [0.2, 0.5, 1.0]], 1, 2),
         1:2;
-        dir = IOM.IncrementalOffer())
+        dir = POM.IncrementalOffer())
     @test_throws "start at zero power" IOM.add_variable_cost!(
         container, IOM.ActivePowerVariable, devs, POM.ThermalDispatchNoMin)
 end
@@ -461,7 +461,7 @@ end
         base = IOM.get_model_base_power(container)
         p = IOM.get_variable(container, IOM.ActivePowerVariable, PSY.ThermalStandard)
         blocks = IOM.get_variable(
-            container, IOM.PiecewiseLinearBlockIncrementalOffer, PSY.ThermalStandard)
+            container, POM.PiecewiseLinearBlockIncrementalOffer, PSY.ThermalStandard)
         for t in axes(p)[2]
             δ = sum(
                 JuMP.value(v) for (k, v) in blocks.data if k[1] == "Park City" && k[3] == t
@@ -547,7 +547,7 @@ end
         # Blocks start at x1 in absolute power: p == x1·on + Σδ.
         on = _park_city_status(container, F)
         blocks = IOM.get_variable(
-            container, IOM.PiecewiseLinearBlockIncrementalOffer, PSY.ThermalStandard)
+            container, POM.PiecewiseLinearBlockIncrementalOffer, PSY.ThermalStandard)
         for t in eachindex(p)
             δ = sum(
                 JuMP.value(v) for (k, v) in blocks.data if k[1] == "Park City" && k[3] == t
@@ -628,7 +628,7 @@ end
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     container = IOM.get_optimization_container(model)
     con = IOM.get_constraint(
-        container, IOM.PiecewiseLinearBlockIncrementalOfferConstraint, PSY.HydroTurbine,
+        container, POM.PiecewiseLinearBlockIncrementalOfferConstraint, PSY.HydroTurbine,
     )
     base = IOM.get_model_base_power(container)
     @test JuMP.normalized_rhs(con[PSY.get_name(h), 1]) ≈ x1 / base

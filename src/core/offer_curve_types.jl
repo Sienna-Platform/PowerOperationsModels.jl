@@ -1,0 +1,133 @@
+#################################################################################
+# Offer Curve Types
+# Cost senses, and parameter, variable and constraint types, for MarketBidCost and
+# ImportExportCost piecewise linear offer curves.
+#################################################################################
+
+"Abstract type for the direction of an offer curve"
+abstract type OfferDirection <: IOM.AbstractPiecewiseLinearCostSense end
+
+"Offer direction of a power source. The offer cost enters the objective with a positive sign."
+struct IncrementalOffer <: OfferDirection end
+
+"Offer direction of a power sink. The offer cost enters the objective with a negative sign."
+struct DecrementalOffer <: OfferDirection end
+
+Base.string(::IncrementalOffer) = "incremental"
+Base.string(::DecrementalOffer) = "decremental"
+
+#################################################################################
+# Parameter types: cost at minimum power
+#################################################################################
+
+"[`AbstractCostAtMinParameter`](@ref) for the incremental case (power source)"
+struct IncrementalCostAtMinParameter <: IOM.AbstractCostAtMinParameter end
+
+"[`AbstractCostAtMinParameter`](@ref) for the decremental case (power sink)"
+struct DecrementalCostAtMinParameter <: IOM.AbstractCostAtMinParameter end
+
+#################################################################################
+# Parameter types: piecewise linear slopes
+#################################################################################
+
+"[`AbstractPiecewiseLinearSlopeParameter`](@ref) for the incremental case (power source)"
+struct IncrementalPiecewiseLinearSlopeParameter <:
+       IOM.AbstractPiecewiseLinearSlopeParameter end
+
+"[`AbstractPiecewiseLinearSlopeParameter`](@ref) for the decremental case (power sink)"
+struct DecrementalPiecewiseLinearSlopeParameter <:
+       IOM.AbstractPiecewiseLinearSlopeParameter end
+
+#################################################################################
+# Parameter types: piecewise linear breakpoints
+#################################################################################
+
+"[`AbstractPiecewiseLinearBreakpointParameter`](@ref) for the incremental case (power source)"
+struct IncrementalPiecewiseLinearBreakpointParameter <:
+       IOM.AbstractPiecewiseLinearBreakpointParameter end
+
+"[`AbstractPiecewiseLinearBreakpointParameter`](@ref) for the decremental case (power sink)"
+struct DecrementalPiecewiseLinearBreakpointParameter <:
+       IOM.AbstractPiecewiseLinearBreakpointParameter end
+
+#################################################################################
+# Variable types: block offer
+#################################################################################
+
+"""
+Struct to dispatch the creation of piecewise linear block incremental offer variables for objective function
+
+Docs abbreviation: ``\\delta``
+"""
+struct PiecewiseLinearBlockIncrementalOffer <: IOM.AbstractPiecewiseLinearBlockVariable end
+
+"""
+Struct to dispatch the creation of piecewise linear block decremental offer variables for objective function
+
+Docs abbreviation: ``\\delta_d``
+"""
+struct PiecewiseLinearBlockDecrementalOffer <: IOM.AbstractPiecewiseLinearBlockVariable end
+
+#################################################################################
+# Constraint types: block offer
+#################################################################################
+
+"""
+Struct to create the PiecewiseLinearBlockIncrementalOfferConstraint associated with a specified variable.
+
+See the piecewise linear cost functions section for more information.
+"""
+struct PiecewiseLinearBlockIncrementalOfferConstraint <:
+       IOM.AbstractPiecewiseLinearBlockConstraint end
+
+"""
+Struct to create the PiecewiseLinearBlockDecrementalOfferConstraint associated with a specified variable.
+
+See the piecewise linear cost functions section for more information.
+"""
+struct PiecewiseLinearBlockDecrementalOfferConstraint <:
+       IOM.AbstractPiecewiseLinearBlockConstraint end
+
+#################################################################################
+# Constraint types: block width
+#################################################################################
+
+"""
+Struct to create the block-width limit associated with a piecewise-linear incremental offer.
+"""
+struct PiecewiseLinearBlockIncrementalWidthConstraint <:
+       IOM.AbstractPiecewiseLinearBlockWidthConstraint end
+
+"""
+Struct to create the block-width limit associated with a piecewise-linear decremental offer.
+"""
+struct PiecewiseLinearBlockDecrementalWidthConstraint <:
+       IOM.AbstractPiecewiseLinearBlockWidthConstraint end
+
+#################################################################################
+# Interface methods
+#################################################################################
+
+IOM.get_slope_parameter(::IncrementalOffer) = IncrementalPiecewiseLinearSlopeParameter
+IOM.get_slope_parameter(::DecrementalOffer) = DecrementalPiecewiseLinearSlopeParameter
+
+IOM.get_breakpoint_parameter(::IncrementalOffer) =
+    IncrementalPiecewiseLinearBreakpointParameter
+IOM.get_breakpoint_parameter(::DecrementalOffer) =
+    DecrementalPiecewiseLinearBreakpointParameter
+
+IOM.get_block_variable(::IncrementalOffer) = PiecewiseLinearBlockIncrementalOffer
+IOM.get_block_variable(::DecrementalOffer) = PiecewiseLinearBlockDecrementalOffer
+
+IOM.get_block_constraint(::IncrementalOffer) =
+    PiecewiseLinearBlockIncrementalOfferConstraint
+IOM.get_block_constraint(::DecrementalOffer) =
+    PiecewiseLinearBlockDecrementalOfferConstraint
+
+IOM.get_block_width_constraint(::Type{PiecewiseLinearBlockIncrementalOfferConstraint}) =
+    PiecewiseLinearBlockIncrementalWidthConstraint
+IOM.get_block_width_constraint(::Type{PiecewiseLinearBlockDecrementalOfferConstraint}) =
+    PiecewiseLinearBlockDecrementalWidthConstraint
+
+IOM.get_objective_sign(::IncrementalOffer) = IOM.OBJECTIVE_FUNCTION_POSITIVE
+IOM.get_objective_sign(::DecrementalOffer) = IOM.OBJECTIVE_FUNCTION_NEGATIVE

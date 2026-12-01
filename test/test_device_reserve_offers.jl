@@ -136,11 +136,21 @@ end
         slope1 = base_slope[gname]
         @test JuMP.coefficient(obj, seg1) ≈ slope1 * base_p * dt
         @test JuMP.coefficient(obj, seg2) ≈ 1.5 * slope1 * base_p * dt
-        # Linking constraint sum(segments) == award: normalized to sum(delta) - award == 0.
+        # Row form is award == Σ blocks since the IOM driver writes every PWL link row this way.
         lc = cons[(sname, gname, 1)]
-        @test JuMP.normalized_coefficient(lc, seg1) ≈ 1.0
-        @test JuMP.normalized_coefficient(lc, seg2) ≈ 1.0
-        @test JuMP.normalized_coefficient(lc, award[(sname, gname, 1)]) ≈ -1.0
+        @test JuMP.normalized_coefficient(lc, seg1) ≈ -1.0
+        @test JuMP.normalized_coefficient(lc, seg2) ≈ -1.0
+        @test JuMP.normalized_coefficient(lc, award[(sname, gname, 1)]) ≈ 1.0
+    end
+
+    # One width row per block key, with the block width as right-hand side.
+    width = IOM.get_constraint(
+        container, POM.ReserveOfferBlockWidthConstraint, ThermalStandard)
+    @test Set(keys(width.data)) == Set(keys(blk.data))
+    for g in contributors
+        gname = PSY.get_name(g)
+        @test JuMP.normalized_rhs(width[(sname, gname, 1, 1)]) ≈ 50.0 / base_p
+        @test JuMP.normalized_rhs(width[(sname, gname, 2, 1)]) ≈ 50.0 / base_p
     end
 end
 
@@ -470,6 +480,12 @@ end
     @test IOM.has_container_key(
         container, POM.PiecewiseLinearBlockReserveOffer, PSY.InterruptiblePowerLoad,
     )
+
+    blocks = IOM.get_variable(
+        container, POM.PiecewiseLinearBlockReserveOffer, ThermalStandard)
+    block_names = [JuMP.name(v) for v in values(blocks.data)]
+    @test length(unique(block_names)) == length(block_names)
+    @test length(unique(k[1] for k in keys(blocks.data))) > 1
 
     res = IOM.OptimizationProblemOutputs(model)
     elastic_dem = read_variable(

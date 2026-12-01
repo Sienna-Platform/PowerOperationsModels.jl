@@ -13,7 +13,7 @@
 _has_market_bid_cost(::PSY.RenewableNonDispatch) = false
 _has_market_bid_cost(::PSY.PowerLoad) = false
 _has_market_bid_cost(device::PSY.ControllableLoad) =
-    PSY.get_operation_cost(device) isa MBC_TYPES
+    _has_market_bid_cost(PSY.get_operation_cost(device))
 
 #################################################################################
 # Section 1b: Generic MarketBidCost OnVariable proportional cost
@@ -39,7 +39,7 @@ proportional_cost(
     comp::Union{PSY.Generator, PSY.ControllableLoad},
     ::Type{<:AbstractDeviceFormulation},
     ::Int,
-) = IOM.get_initial_input(_onvar_offer_direction(comp), comp)
+) = get_initial_input(_onvar_offer_direction(comp), comp)
 
 # Time-series MarketBidCost: read from parameter container populated by add_parameters!.
 function proportional_cost(
@@ -75,7 +75,7 @@ _consider_parameter(
 #################################################################################
 
 # ThermalMultiStart: accept NTuple{3, Float64} and PSY.StartUpStages without warning
-function IOM.validate_occ_component(
+function validate_occ_component(
     ::Type{StartupCostParameter},
     device::PSY.ThermalMultiStart,
 )
@@ -101,57 +101,65 @@ end
 
 # Renewable / Storage: warn on nonzero startup, shutdown, and no-load costs
 
-function IOM.validate_occ_component(
+function validate_occ_component(
     ::Type{StartupCostParameter},
     device::Union{PSY.RenewableDispatch, PSY.Storage},
 )
     startup = PSY.get_start_up(PSY.get_operation_cost(device))
-    apply_maybe_across_time_series(device, startup) do x
-        # x may be Float64 (TGC), PSY.StartUpStages (static MBC), or NTuple{3, Float64}
-        # (elements of a TS-backed startup key). `values` normalizes both NamedTuple
-        # and Tuple.
-        if any(!iszero, x isa Number ? (x,) : values(x))
-            @warn "Nonzero startup cost detected for renewable generation or storage device $(get_name(device))."
-        end
+    has_nonzero = apply_maybe_across_time_series(_has_nonzero_cost, device, startup)
+    if _any_true(has_nonzero)
+        @warn "Nonzero startup cost detected for renewable generation or storage device $(get_name(device))."
     end
+    return
 end
+
+# A startup element is a Float64 (TGC), PSY.StartUpStages (static MBC), or NTuple{3, Float64}
+# (element of a TS-backed startup key). `values` normalizes NamedTuple and Tuple.
+_has_nonzero_cost(x::Number) = !iszero(x)
+_has_nonzero_cost(x::Union{Tuple, NamedTuple}) = any(!iszero, values(x))
+
+_any_true(x::Bool) = x
+_any_true(x::AbstractArray) = any(_any_true, x)
 
 # LinearCurve (static) and TimeSeriesLinearCurve (TS) are the only types carried in
 # MBC/ImportExportCost shutdown and no-load fields. Only the static case is meaningfully
 # comparable to zero at validation time — for TS we'd need to iterate the series, which
 # the time-series store may not even have populated yet.
 # FIXME better solution?
-_scalar_if_static(x::IS.LinearCurve) = IS.get_proportional_term(x)
-_scalar_if_static(::IS.TimeSeriesLinearCurve) = nothing
+_has_nonzero_static_cost(x::IS.LinearCurve) = !iszero(IS.get_proportional_term(x))
+_has_nonzero_static_cost(::IS.TimeSeriesLinearCurve) = false
 
-function IOM.validate_occ_component(
+function validate_occ_component(
     ::Type{ShutdownCostParameter},
     device::Union{PSY.RenewableDispatch, PSY.Storage},
 )
-    x = _scalar_if_static(PSY.get_shut_down(PSY.get_operation_cost(device)))
-    if !isnothing(x) && x != 0.0
+    shut_down = PSY.get_shut_down(PSY.get_operation_cost(device))
+    if _has_nonzero_static_cost(shut_down)
         @warn "Nonzero shutdown cost detected for renewable generation or storage device $(get_name(device))."
     end
+    return
 end
 
-function IOM.validate_occ_component(
+function validate_occ_component(
     ::Type{IncrementalCostAtMinParameter},
     device::Union{PSY.RenewableDispatch, PSY.Storage},
 )
-    x = _scalar_if_static(PSY.get_minimum_energy_offer(PSY.get_operation_cost(device)))
-    if !isnothing(x) && x != 0.0
+    offer = PSY.get_minimum_energy_offer(PSY.get_operation_cost(device))
+    if _has_nonzero_static_cost(offer)
         @warn "Nonzero minimum-energy offer detected for renewable generation or storage device $(get_name(device))."
     end
+    return
 end
 
-function IOM.validate_occ_component(
+function validate_occ_component(
     ::Type{DecrementalCostAtMinParameter},
     device::PSY.Storage,
 )
-    x = _scalar_if_static(PSY.get_minimum_energy_offer(PSY.get_operation_cost(device)))
-    if !isnothing(x) && x != 0.0
+    offer = PSY.get_minimum_energy_offer(PSY.get_operation_cost(device))
+    if _has_nonzero_static_cost(offer)
         @warn "Nonzero minimum-energy offer detected for storage device $(get_name(device))."
     end
+    return
 end
 
 #################################################################################
@@ -237,9 +245,8 @@ _include_constant_min_gen_power_in_constraint(
 
 # ThermalDispatchNoMin lets power reach zero, so an offer starting above zero would
 # silently impose that start as a minimum. Thermal dispatch is incremental-only.
-_validate_offer_start(::IOM.OfferDirection, component, ::Type, breakpoints) = nothing
-function _validate_offer_start(
-    ::IOM.IncrementalOffer,
+function validate_pwl_breakpoints(
+    ::IncrementalOffer,
     component::PSY.ThermalGen,
     ::Type{ThermalDispatchNoMin},
     breakpoints,
@@ -254,8 +261,8 @@ function _validate_offer_start(
 end
 
 # Storage has no minimum-power offset: an offer starting above zero would shift every block.
-function _validate_offer_start(
-    ::IOM.OfferDirection,
+function validate_pwl_breakpoints(
+    ::OfferDirection,
     component::PSY.Storage,
     ::Type,
     breakpoints,
@@ -279,12 +286,11 @@ function add_variable_cost_to_objective!(
     cost_function::IEC_TYPES,
     ::Type{ImportExportSourceModel},
 )
-    IOM.is_nontrivial_offer(get_output_offer_curves(cost_function)) || return
-    add_pwl_term_delta!(
+    IOM.is_nontrivial_curve(get_output_offer_curves(cost_function)) || return
+    IOM.add_pwl_cost_term!(
         IncrementalOffer(),
         container,
         component,
-        cost_function,
         ActivePowerOutVariable,
         ImportExportSourceModel,
     )
@@ -298,12 +304,11 @@ function add_variable_cost_to_objective!(
     cost_function::IEC_TYPES,
     ::Type{ImportExportSourceModel},
 )
-    IOM.is_nontrivial_offer(get_input_offer_curves(cost_function)) || return
-    add_pwl_term_delta!(
+    IOM.is_nontrivial_curve(get_input_offer_curves(cost_function)) || return
+    IOM.add_pwl_cost_term!(
         DecrementalOffer(),
         container,
         component,
-        cost_function,
         ActivePowerInVariable,
         ImportExportSourceModel,
     )
@@ -324,12 +329,11 @@ function add_variable_cost_to_objective!(
     cost_function::PSY.OfferCurveCost,
     ::Type{U},
 ) where {U <: AbstractStorageFormulation}
-    IOM.is_nontrivial_offer(get_output_offer_curves(cost_function)) || return
-    add_pwl_term_delta!(
+    IOM.is_nontrivial_curve(get_output_offer_curves(cost_function)) || return
+    IOM.add_pwl_cost_term!(
         IncrementalOffer(),
         container,
         component,
-        cost_function,
         ActivePowerOutVariable,
         U,
     )
@@ -343,12 +347,11 @@ function add_variable_cost_to_objective!(
     cost_function::PSY.OfferCurveCost,
     ::Type{U},
 ) where {U <: AbstractStorageFormulation}
-    IOM.is_nontrivial_offer(get_input_offer_curves(cost_function)) || return
-    add_pwl_term_delta!(
+    IOM.is_nontrivial_curve(get_input_offer_curves(cost_function)) || return
+    IOM.add_pwl_cost_term!(
         DecrementalOffer(),
         container,
         component,
-        cost_function,
         ActivePowerInVariable,
         U,
     )
@@ -371,18 +374,17 @@ function add_variable_cost_to_objective!(
     # Build-context form: the 1-argument predicate is presence-only and reports every
     # time-series-backed side as nontrivial, so it rejects the inert all-zero-span series a
     # one-sided bid stores on its unoffered side.
-    if IOM.is_nontrivial_offer(container, component, get_output_offer_curves(cost_function))
+    if IOM.is_nontrivial_curve(container, component, get_output_offer_curves(cost_function))
         throw(
             ArgumentError(
                 "Component $(component_name) is not allowed to participate as a supply.",
             ),
         )
     end
-    add_pwl_term_delta!(
+    IOM.add_pwl_cost_term!(
         DecrementalOffer(),
         container,
         component,
-        cost_function,
         T,
         U,
     )
@@ -391,60 +393,3 @@ end
 
 _vom_offer_direction(::Type{<:AbstractControllablePowerLoadFormulation}) =
     DecrementalOffer()
-
-#################################################################################
-# Section 7: Service-specific PWL (ORDC on a reserve, StepwiseCostReserve)
-#################################################################################
-
-"""
-Add the delta PWL objective terms for an operating reserve demand curve (ORDC) service
-(`StepwiseCostReserve` over an `OnlineReserve`/`OfflineReserve` carrying a demand curve).
-"""
-function add_pwl_term_delta!(
-    container::OptimizationContainer,
-    component::T,
-    ::PSY.CostCurve,
-    ::Type{U},
-    ::Type{V},
-) where {
-    T <: PSY.AbstractReserve,
-    U <: VariableType,
-    V <: AbstractServiceFormulation,
-}
-    dir = _reserve_offer_direction(component)
-    # objective_function_multiplier(U, V) == IOM._objective_sign(dir) for the
-    # decremental ORDC offer (OBJECTIVE_FUNCTION_NEGATIVE); kept as the service-side
-    # multiplier API.
-    multiplier = objective_function_multiplier(U, V)
-    resolution = get_resolution(container)
-    dt = Dates.value(Dates.Second(resolution)) / SECONDS_IN_HOUR
-    name = PSY.get_name(component)
-    time_steps = get_time_steps(container)
-    pwl_cost_expressions = Vector{JuMP.AffExpr}(undef, time_steps[end])
-    for t in time_steps
-        # Name-keyed slope/breakpoint params, same as the device offer path.
-        break_points, slopes = IOM._get_pwl_data(dir, container, component, t)
-        pwl_vars = add_pwl_variables_delta!(
-            container,
-            IOM._block_offer_var(dir),
-            T,
-            name,
-            t,
-            length(slopes);
-            upper_bound = Inf,
-        )
-        add_pwl_constraint_delta!(
-            container,
-            component,
-            U,
-            V,
-            break_points,
-            pwl_vars,
-            t,
-            IOM._block_offer_constraint(dir),
-        )
-        pwl_cost_expressions[t] =
-            get_pwl_cost_expression_delta(pwl_vars, slopes, multiplier * dt)
-    end
-    return pwl_cost_expressions
-end

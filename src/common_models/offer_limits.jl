@@ -414,7 +414,7 @@ function _add_energy_offer_cap_rows!(
         pmax = PSY.get_active_power_limits(d, u"SU").max
         min_power = _min_power_series(container, F, d)
         for t in get_time_steps(container)
-            breakpoints, _ = IOM._get_pwl_data(IOM.IncrementalOffer(), container, d, t)
+            breakpoints, _ = IOM.get_pwl_data(IncrementalOffer(), container, d, t)
             top = last(breakpoints)
             (top <= first(breakpoints) || top >= pmax) && continue
             rows[(name, t)] =

@@ -170,23 +170,16 @@ import InfrastructureOptimizationModels:
 # Market bid cost: import IOM functions that POM extends with device-specific methods
 import InfrastructureOptimizationModels:
     _consider_parameter,
-    validate_occ_component,
     _include_min_gen_power_in_constraint,
     _include_constant_min_gen_power_in_constraint,
     add_variable_cost_to_objective!,
-    _vom_offer_direction,
-    add_pwl_constraint_delta!,
-    add_pwl_term_delta!,
     # Internal utilities used by market bid overrides and proportional_cost
     is_time_variant,
     apply_maybe_across_time_series,
     _validate_eltype,
     objective_function_multiplier,
-    get_piecewise_curve_per_system_unit,
-    add_pwl_block_offer_constraints!,
     has_service_model,
-    IncrementalOffer,
-    DecrementalOffer,
+    validate_pwl_breakpoints,
     add_constraint_dual!,
     assign_dual_variable!,
     _calculate_dual_variable_value!,
@@ -239,6 +232,7 @@ import InfrastructureOptimizationModels:
 # and extend should_write_resulting_value/convert_output_to_natural_units
 #################################################################################
 include("core/definitions.jl")
+include("core/offer_curve_types.jl")
 include("core/problem_types.jl")
 include("core/interfaces.jl")
 include("core/default_interface_methods.jl")
@@ -286,6 +280,7 @@ include("common_models/converter_control.jl")
 
 # Market bid cost plumbing (PSY orchestration moved out of IOM). Must be included
 # before device-specific files that reference MBC_TYPES / IEC_TYPES.
+include("core/iom_psy_bridges.jl")
 include("common_models/market_bid_plumbing.jl")
 
 include("event_models/event_arguments.jl")
@@ -869,6 +864,20 @@ export ActivePowerOutVariableTimeSeriesLimitsConstraint
 export ActivePowerInVariableTimeSeriesLimitsConstraint
 export PiecewiseLinearBlockIncrementalOfferConstraint
 export PiecewiseLinearBlockDecrementalOfferConstraint
+export PiecewiseLinearBlockIncrementalWidthConstraint
+export PiecewiseLinearBlockDecrementalWidthConstraint
+export ReserveOfferBlockWidthConstraint
+export OfferDirection
+export IncrementalOffer
+export DecrementalOffer
+export IncrementalCostAtMinParameter
+export DecrementalCostAtMinParameter
+export IncrementalPiecewiseLinearSlopeParameter
+export DecrementalPiecewiseLinearSlopeParameter
+export IncrementalPiecewiseLinearBreakpointParameter
+export DecrementalPiecewiseLinearBreakpointParameter
+export PiecewiseLinearBlockIncrementalOffer
+export PiecewiseLinearBlockDecrementalOffer
 export RampConstraint
 export RampLimitConstraint
 export CopperPlateBalanceConstraint

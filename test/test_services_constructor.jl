@@ -547,7 +547,7 @@ end
     dir = POM._reserve_offer_direction(
         first(get_components(PSY.has_demand_curve, PSY.OnlineReserve, c_sys5_uc)),
     )
-    for P in (IOM._slope_param(dir), IOM._breakpoint_param(dir))
+    for P in (IOM.get_slope_parameter(dir), IOM.get_breakpoint_parameter(dir))
         @test IOM.get_parameter(container, P, OnlineReserve{ReserveUp}) !==
               nothing
     end

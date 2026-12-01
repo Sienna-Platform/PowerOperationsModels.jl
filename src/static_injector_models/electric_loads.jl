@@ -727,7 +727,7 @@ function _is_costless_offer(d::PSY.Component, cost::MBC_TYPES)
 end
 _is_costless_offer(::PSY.Component, ::PSY.OperationalCost) = false
 
-_has_offer_in_any_window(::PSY.Component, curve) = IOM.is_nontrivial_offer(curve)
+_has_offer_in_any_window(::PSY.Component, curve) = IOM.is_nontrivial_curve(curve)
 
 # The pin holds for the full simulation, so a real bid in any later window makes the side an
 # offer. `!iszero` keeps a NaN-first curve as an offer, the same as the IOM check.
@@ -735,7 +735,7 @@ function _has_offer_in_any_window(
     d::PSY.Component,
     curve::PSY.CostCurve{<:IS.TimeSeriesPiecewiseIncrementalCurve},
 )
-    IOM.is_nontrivial_offer(curve) || return false
+    IOM.is_nontrivial_curve(curve) || return false
     forecast = IS.get_time_series(d, IS.get_time_series_key(curve))
     for it in IS.get_initial_times(forecast),
         fd in IS.get_time_series_values(d, forecast; start_time = it)

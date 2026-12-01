@@ -114,7 +114,7 @@ get_multiplier_value(::Type{<:AbstractPiecewiseLinearSlopeParameter}, ::PSY.Abst
 # Routes the reserve PWL cost path through IOM's OfferDirection dispatch; making
 # this incremental is a one-line change here. Mirrors `_onvar_offer_direction` /
 # `_vom_offer_direction` in market_bid_overrides.jl.
-_reserve_offer_direction(::PSY.AbstractReserve) = IOM.DecrementalOffer()
+_reserve_offer_direction(::PSY.AbstractReserve) = DecrementalOffer()
 #! format: on
 
 function get_initial_conditions_service_model(
@@ -672,50 +672,39 @@ function add_reserves_variable_cost!(
     return
 end
 
+function _require_ordc_cost_curve(::PSY.AbstractReserve, ::PSY.CostCurve, ::Type)
+    return
+end
+
+function _require_ordc_cost_curve(component::PSY.AbstractReserve, ::Nothing, ::Type)
+    error(
+        "Operating reserve demand curve $(PSY.get_name(component)) does not have cost data.",
+    )
+end
+
+function _require_ordc_cost_curve(
+    component::PSY.AbstractReserve,
+    variable_cost,
+    ::Type{U},
+) where {U}
+    error(
+        "Operating reserve demand curve $(PSY.get_name(component)) has cost data of type \
+        $(typeof(variable_cost)), \
+        but a `PSY.CostCurve` is required for the $(U) formulation.",
+    )
+end
+
 function _add_reserves_variable_cost_to_objective!(
     container::OptimizationContainer,
     ::Type{T},
     component::PSY.AbstractReserve,
     ::Type{U},
 ) where {T <: VariableType, U <: Union{StepwiseCostReserve, GroupStepwiseCostReserve}}
-    component_name = PSY.get_name(component)
-    @debug "PWL Variable Cost" _group = LOG_GROUP_COST_FUNCTIONS component_name
-    # If array is full of tuples with zeros return 0.0
-    time_steps = get_time_steps(container)
-    # FIXME clashes with name of a function...ick.
-    variable_cost = PSY.get_variable(component)
-    if variable_cost isa Nothing
-        error(
-            "Operating reserve demand curve $(component_name) does not have cost data.",
-        )
-    elseif !(variable_cost isa PSY.CostCurve)
-        error(
-            "Operating reserve demand curve $(component_name) has cost data of type \
-            $(typeof(variable_cost)), \
-            but a `PSY.CostCurve` is required for the $(U) formulation.",
-        )
-    end
-
-    # A time-varying curve enters the objective as a variant expression, a static curve as an
-    # invariant one. The curve type is the source of truth, read via `is_time_variant`;
-    # its per-timestep parameters are populated only for TS-backed ORDCs (see
-    # `process_stepwise_cost_reserve_parameters!`, gated on `_ordc_is_ts`).
-    is_t_variant = is_time_variant(variable_cost)
-
-    pwl_cost_expressions =
-        add_pwl_term_delta!(container, component, variable_cost, T, U)
-    for t in time_steps
-        if is_t_variant
-            IOM.add_variant_cost_to_expression!(
-                container, ProductionCostExpression, pwl_cost_expressions[t],
-                typeof(component), component_name, t)
-            IOM.add_to_objective_variant_expression!(container, pwl_cost_expressions[t])
-        else
-            add_to_expression!(
-                container, ProductionCostExpression, pwl_cost_expressions[t], component, t)
-            add_to_objective_invariant_expression!(container, pwl_cost_expressions[t])
-        end
-    end
+    @debug "PWL Variable Cost" _group = LOG_GROUP_COST_FUNCTIONS PSY.get_name(component)
+    dir = _reserve_offer_direction(component)
+    IS.@assert_op objective_function_multiplier(T, U) == IOM.get_objective_sign(dir)
+    _require_ordc_cost_curve(component, PSY.get_variable(component), U)
+    IOM.add_pwl_cost_term!(dir, container, component, T, U)
     return
 end
 
@@ -734,7 +723,7 @@ function process_stepwise_cost_reserve_parameters!(
     isempty(ts_services) && return
     # These share one offer direction, so the slope/breakpoint param containers are built once.
     dir = _reserve_offer_direction(first(ts_services))
-    for param in (IOM._breakpoint_param(dir), IOM._slope_param(dir))
+    for param in (IOM.get_breakpoint_parameter(dir), IOM.get_slope_parameter(dir))
         add_parameters!(container, param, ts_services, model)
     end
     return
