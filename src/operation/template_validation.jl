@@ -640,13 +640,13 @@ _has_unsupported_phase(::DeviceModel) = false
 # branch type (`requires_all_branch_models`), so every transformer is in some model's cache.
 function _check_security_constrained_phase_control(
     branch_models::IOM.BranchModelContainer,
-    network_model::NetworkModel{<:Union{DCPNetworkModel, AbstractDCPLLNetworkModel}},
+    network_model::NetworkModel{<:AbstractDCPLLNetworkModel},
 )
     any(_is_security_constrained(m) for m in values(branch_models)) || return
     any(_has_unsupported_phase(m) for m in values(branch_models)) && throw(
         IS.ConflictingInputsError(
-            "N-1 on DCP or DCPLL networks does not support transformers with phase " *
-            "control or a nonzero phase shift. Use a PTDF network model.",
+            "N-1 on DCPLL networks does not support transformers with phase " *
+            "control or a nonzero phase shift. Use a PTDF or DCP network model.",
         ),
     )
     return
