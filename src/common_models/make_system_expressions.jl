@@ -20,7 +20,7 @@ function make_system_expressions!(
     else
         ac_bus_numbers = collect(keys(bus_reduction_map))
     end
-    container.expressions = Dict(
+    container.expressions = IOM.OrderedDict(
         ExpressionKey(ActivePowerBalance, PSY.ACBus) =>
             make_container_array(ac_bus_numbers, time_steps),
         ExpressionKey(ReactivePowerBalance, PSY.ACBus) =>
@@ -46,7 +46,7 @@ function make_system_expressions!(
     else
         ac_bus_numbers = collect(keys(bus_reduction_map))
     end
-    container.expressions = Dict(
+    container.expressions = IOM.OrderedDict(
         ExpressionKey(ActivePowerBalance, PSY.ACBus) =>
             make_container_array(ac_bus_numbers, time_steps),
     )
@@ -62,7 +62,7 @@ function make_system_expressions!(
 )
     time_steps = get_time_steps(container)
     subnetworks_ref_buses = collect(keys(subnetworks))
-    container.expressions = Dict(
+    container.expressions = IOM.OrderedDict(
         ExpressionKey(ActivePowerBalance, PSY.System) =>
             make_container_array(subnetworks_ref_buses, time_steps),
     )
@@ -83,7 +83,7 @@ function make_system_expressions!(
         ac_bus_numbers = collect(keys(bus_reduction_map))
     end
     subnetworks = collect(keys(subnetworks))
-    container.expressions = Dict(
+    container.expressions = IOM.OrderedDict(
         ExpressionKey(ActivePowerBalance, PSY.System) =>
             make_container_array(subnetworks, time_steps),
         ExpressionKey(ActivePowerBalance, PSY.ACBus) =>
@@ -101,7 +101,7 @@ function make_system_expressions!(
     areas::Vector{PSY.Area},
 )
     time_steps = get_time_steps(container)
-    container.expressions = Dict(
+    container.expressions = IOM.OrderedDict(
         ExpressionKey(ActivePowerBalance, PSY.Area) =>
             make_container_array(PSY.get_name.(areas), time_steps),
     )
@@ -122,7 +122,7 @@ function make_system_expressions!(
     else
         ac_bus_numbers = collect(keys(bus_reduction_map))
     end
-    container.expressions = Dict(
+    container.expressions = IOM.OrderedDict(
         ExpressionKey(ActivePowerBalance, PSY.Area) =>
             make_container_array(PSY.get_name.(areas), time_steps),
         ExpressionKey(ActivePowerBalance, PSY.ACBus) =>
