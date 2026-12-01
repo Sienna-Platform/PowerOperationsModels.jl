@@ -1725,16 +1725,16 @@ function add_constraints!(
     con_ub = add_constraints_container!(container, StartupInitialConditionConstraint,
         T,
         device_name_set,
-        time_steps,
-        1:(MAX_START_STAGES - 1);
+        1:(MAX_START_STAGES - 1),
+        time_steps;
         sparse = true,
         meta = "ub",
     )
     con_lb = add_constraints_container!(container, StartupInitialConditionConstraint,
         T,
         device_name_set,
-        time_steps,
-        1:(MAX_START_STAGES - 1);
+        1:(MAX_START_STAGES - 1),
+        time_steps;
         sparse = true,
         meta = "lb",
     )
@@ -1804,11 +1804,11 @@ function _add_startup_ic_device_rows!(
         JuMP.add_to_expression!(offtime, 1.0)
         JuMP.add_to_expression!(offtime, -1.0, varbin[name, t])
         row = copy(offtime)
-        con_ub[name, t, stage] = JuMP.@constraint(
+        con_ub[name, stage, t] = JuMP.@constraint(
             jump_model,
             (next_limit - 1) * var[name, t] + (1 - var[name, t]) * M_VALUE >= row
         )
-        con_lb[name, t, stage] = JuMP.@constraint(
+        con_lb[name, stage, t] = JuMP.@constraint(
             jump_model,
             stage_limit * var[name, t] <= row
         )

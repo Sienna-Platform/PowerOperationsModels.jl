@@ -1973,7 +1973,28 @@ end
     # The step before the first hot temperature row has no look-back window inside the
     # horizon, so the initial-condition row must cover it.
     t_first = minimum(t for (n, t) in keys(hot.data) if n == "115_STEAM_1")
-    @test haskey(ic_ub.data, ("115_STEAM_1", t_first - 1, 1))
+    @test haskey(ic_ub.data, ("115_STEAM_1", 1, t_first - 1))
+end
+
+@testset "Multi-start initial-condition outputs have one row per time step" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_pglib")
+    container = _mock_container(sys, ThermalMultiStart, ThermalMultiStartUnitCommitment)
+    time_steps = IOM.get_time_steps(container)
+    for meta in ("ub", "lb")
+        key = IOM.ConstraintKey(
+            POM.StartupInitialConditionConstraint,
+            ThermalMultiStart,
+            meta,
+        )
+        con = IOM.get_constraint(container, key)
+        @test !isempty(con.data)
+        values = JuMP.Containers.SparseAxisArray(Dict(k => 1.0 for k in keys(con.data)))
+        df = IOM.to_dataframe(values, key)
+        # Columns are (unit, stage) pairs and rows are the time steps up to the last row.
+        @test DataFrames.nrow(df) == maximum(k -> k[end], keys(con.data))
+        @test "115_STEAM_1__1" in names(df)
+        @test all(k -> k[2] in 1:(POM.MAX_START_STAGES - 1), keys(con.data))
+    end
 end
 
 # Each row of one temperature stage holds its own start variable and no other.
@@ -2033,7 +2054,7 @@ const _START_TYPE_COEFFICIENTS = (
                 meta,
             ),
         )
-        for ((name, t, stage), c) in con.data
+        for ((name, stage, t), c) in con.data
             _check_ic_stage_row(c, stage, hot[name, t], warm[name, t])
         end
     end
