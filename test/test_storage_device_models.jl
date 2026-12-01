@@ -315,6 +315,100 @@ end
     moi_tests(model, 434, 0, 526, 286, 125, false)
 end
 
+# Without the reservation binary a battery can charge and discharge in the same step and offer
+# the charging it could stop as up reserve. Deploying that reserve raises its net discharge, so
+# the coverage row must hold energy behind the net output after deployment, not behind the
+# discharge-side award alone. With the binary the rows keep the one-sided form.
+_is_up_reserve(::PSY.Reserve{PSY.ReserveUp}) = true
+_is_up_reserve(::PSY.Reserve{PSY.ReserveDown}) = false
+
+@testset "Storage reserve coverage rows on the net position without reservation" begin
+    c_sys5_bat = PSB.build_system(PSITestSystems, "c_sys5_bat"; add_reserves = true)
+    _deactivate_unmodeled_ordc!(c_sys5_bat)
+    bat = first(get_components(EnergyReservoirStorage, c_sys5_bat))
+    eff = get_efficiency(bat)
+    for reservation in (false, true)
+        template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+        set_device_model!(
+            template,
+            DeviceModel(
+                EnergyReservoirStorage,
+                StorageDispatchWithReserves;
+                attributes = Dict{String, Any}(
+                    "reservation" => reservation,
+                    "cycling_limits" => false,
+                    "energy_target" => false,
+                    "complete_coverage" => false,
+                    "regularization" => false,
+                ),
+            ),
+        )
+        set_device_model!(template, RenewableDispatch, FixedOutput)
+        set_service_model!(template, ServiceModel(OnlineReserve{ReserveUp}, RangeReserve))
+        set_service_model!(template, ServiceModel(OnlineReserve{ReserveDown}, RangeReserve))
+        model = DecisionModel(template, c_sys5_bat)
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              ModelBuildStatus.BUILT
+        container = IOM.get_optimization_container(model)
+        V = EnergyReservoirStorage
+        name = get_name(bat)
+        p_in = IOM.get_variable(container, ActivePowerInVariable, V)
+        p_out = IOM.get_variable(container, ActivePowerOutVariable, V)
+        n_rows = 0
+        for service in PSY.get_services(bat)
+            meta = POM._service_container_meta(service)
+            IOM.has_container_key(container, AncillaryServiceVariableDischarge, V, meta) ||
+                continue
+            r_dis = IOM.get_variable(container, AncillaryServiceVariableDischarge, V, meta)
+            r_ch = IOM.get_variable(container, AncillaryServiceVariableCharge, V, meta)
+            up = _is_up_reserve(service)
+            side = if up
+                "discharge"
+            else
+                "charge"
+            end
+            # Sustained hours over the discharge efficiency (up) or times the charge
+            # efficiency (down).
+            k = get_sustained_time(service) / 3600
+            if up
+                k /= eff.out
+            else
+                k *= eff.in
+            end
+            for T in (ReserveCoverageConstraint, ReserveCoverageConstraintEndOfPeriod)
+                rows = IOM.get_constraint(container, T(), V, "$(meta)_$(side)")
+                for t in axes(rows)[2]
+                    f = JuMP.constraint_object(rows[name, t]).func
+                    award, other = if up
+                        (r_dis[name, t], r_ch[name, t])
+                    else
+                        (r_ch[name, t], r_dis[name, t])
+                    end
+                    @test JuMP.coefficient(f, award) ≈ k
+                    if reservation
+                        @test iszero(JuMP.coefficient(f, other))
+                        @test iszero(JuMP.coefficient(f, p_out[name, t]))
+                        @test iszero(JuMP.coefficient(f, p_in[name, t]))
+                    else
+                        # Both sides of the award and the net output, signed by direction.
+                        sign = if up
+                            1.0
+                        else
+                            -1.0
+                        end
+                        @test JuMP.coefficient(f, r_dis[name, t]) ≈ k
+                        @test JuMP.coefficient(f, r_ch[name, t]) ≈ k
+                        @test JuMP.coefficient(f, p_out[name, t]) ≈ sign * k
+                        @test JuMP.coefficient(f, p_in[name, t]) ≈ -sign * k
+                    end
+                    n_rows += 1
+                end
+            end
+        end
+        @test n_rows > 0
+    end
+end
+
 @testset "OfflineReserve (non-spin) as ORDC supplied by storage" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_bat"; add_reserves = false)
     nspin = OfflineReserve(;

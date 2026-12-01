@@ -973,6 +973,42 @@ time_offset(::Type{ReserveCoverageConstraintEndOfPeriod}) = 0
 time_offset(::Type{ReserveCompleteCoverageConstraint}) = -1
 time_offset(::Type{ReserveCompleteCoverageConstraintEndOfPeriod}) = 0
 
+"""
+The MW an up-reserve coverage row holds stored energy behind. With the reservation binary a
+device either charges or discharges, so its discharge-side award is the discharge a deployment
+adds. Without it a device can charge and discharge in the same step; stopping its charging then
+raises its net discharge too, so the row covers its net output once the service is deployed.
+"""
+function _up_coverage_power(
+    net::Bool,
+    reserve_discharge::JuMP.VariableRef,
+    reserve_charge::JuMP.VariableRef,
+    power_out::JuMP.VariableRef,
+    power_in::JuMP.VariableRef,
+)
+    if net
+        return reserve_discharge + reserve_charge + power_out - power_in
+    end
+    return 1.0 * reserve_discharge
+end
+
+"""
+The MW a down-reserve coverage row holds headroom behind; the mirror of
+[`_up_coverage_power`](@ref).
+"""
+function _down_coverage_power(
+    net::Bool,
+    reserve_discharge::JuMP.VariableRef,
+    reserve_charge::JuMP.VariableRef,
+    power_out::JuMP.VariableRef,
+    power_in::JuMP.VariableRef,
+)
+    if net
+        return reserve_charge + reserve_discharge + power_in - power_out
+    end
+    return 1.0 * reserve_charge
+end
+
 function add_constraints!(
     container::OptimizationContainer,
     ::Type{T},
@@ -990,6 +1026,9 @@ function add_constraints!(
     names = [PSY.get_name(x) for x in devices]
     initial_conditions = get_initial_condition(container, InitialEnergyLevel(), V)
     energy_var = get_variable(container, EnergyVariable, V)
+    powerin_var = get_variable(container, ActivePowerInVariable, V)
+    powerout_var = get_variable(container, ActivePowerOutVariable, V)
+    net = !get_attribute(model, "reservation")
 
     services_set = Set{PSY.Service}()
     for ic in initial_conditions
@@ -1052,16 +1091,23 @@ function add_constraints!(
                     "$(_service_container_meta(service))_discharge",
                 )
 
+                covered = [
+                    _up_coverage_power(net,
+                        reserve_var_discharge[ci_name, t],
+                        reserve_var_charge[ci_name, t],
+                        powerout_var[ci_name, t], powerin_var[ci_name, t])
+                    for t in time_steps
+                ]
                 if time_offset(T) == -1
                     con_discharge[ci_name, 1] = JuMP.@constraint(
                         get_jump_model(container),
-                        sustained_param_discharge * reserve_var_discharge[ci_name, 1] <=
+                        sustained_param_discharge * covered[1] <=
                         get_value(ic) - soc_limits.min
                     )
                 elseif time_offset(T) == 0
                     con_discharge[ci_name, 1] = JuMP.@constraint(
                         get_jump_model(container),
-                        sustained_param_discharge * reserve_var_discharge[ci_name, 1] <=
+                        sustained_param_discharge * covered[1] <=
                         energy_var[ci_name, 1] - soc_limits.min
                     )
                 else
@@ -1070,7 +1116,7 @@ function add_constraints!(
                 for t in time_steps[2:end]
                     con_discharge[ci_name, t] = JuMP.@constraint(
                         get_jump_model(container),
-                        sustained_param_discharge * reserve_var_discharge[ci_name, t] <=
+                        sustained_param_discharge * covered[t] <=
                         energy_var[ci_name, t + time_offset(T)] - soc_limits.min
                     )
                 end
@@ -1081,16 +1127,23 @@ function add_constraints!(
                     V,
                     "$(_service_container_meta(service))_charge",
                 )
+                covered = [
+                    _down_coverage_power(net,
+                        reserve_var_discharge[ci_name, t],
+                        reserve_var_charge[ci_name, t],
+                        powerout_var[ci_name, t], powerin_var[ci_name, t])
+                    for t in time_steps
+                ]
                 if time_offset(T) == -1
                     con_charge[ci_name, 1] = JuMP.@constraint(
                         get_jump_model(container),
-                        sustained_param_charge * reserve_var_charge[ci_name, 1] <=
+                        sustained_param_charge * covered[1] <=
                         soc_limits.max - get_value(ic)
                     )
                 elseif time_offset(T) == 0
                     con_charge[ci_name, 1] = JuMP.@constraint(
                         get_jump_model(container),
-                        sustained_param_charge * reserve_var_charge[ci_name, 1] <=
+                        sustained_param_charge * covered[1] <=
                         soc_limits.max - energy_var[ci_name, 1]
                     )
                 else
@@ -1100,7 +1153,7 @@ function add_constraints!(
                 for t in time_steps[2:end]
                     con_charge[ci_name, t] = JuMP.@constraint(
                         get_jump_model(container),
-                        sustained_param_charge * reserve_var_charge[ci_name, t] <=
+                        sustained_param_charge * covered[t] <=
                         soc_limits.max - energy_var[ci_name, t + time_offset(T)]
                     )
                 end
