@@ -20,21 +20,21 @@ Base.string(::DecrementalOffer) = "decremental"
 # Parameter types: cost at minimum power
 #################################################################################
 
-"[`AbstractCostAtMinParameter`](@ref) for the incremental case (power source)"
+"`IOM.AbstractCostAtMinParameter` for the incremental case (power source)"
 struct IncrementalCostAtMinParameter <: IOM.AbstractCostAtMinParameter end
 
-"[`AbstractCostAtMinParameter`](@ref) for the decremental case (power sink)"
+"`IOM.AbstractCostAtMinParameter` for the decremental case (power sink)"
 struct DecrementalCostAtMinParameter <: IOM.AbstractCostAtMinParameter end
 
 #################################################################################
 # Parameter types: piecewise linear slopes
 #################################################################################
 
-"[`AbstractPiecewiseLinearSlopeParameter`](@ref) for the incremental case (power source)"
+"`IOM.AbstractPiecewiseLinearSlopeParameter` for the incremental case (power source)"
 struct IncrementalPiecewiseLinearSlopeParameter <:
        IOM.AbstractPiecewiseLinearSlopeParameter end
 
-"[`AbstractPiecewiseLinearSlopeParameter`](@ref) for the decremental case (power sink)"
+"`IOM.AbstractPiecewiseLinearSlopeParameter` for the decremental case (power sink)"
 struct DecrementalPiecewiseLinearSlopeParameter <:
        IOM.AbstractPiecewiseLinearSlopeParameter end
 
@@ -42,11 +42,11 @@ struct DecrementalPiecewiseLinearSlopeParameter <:
 # Parameter types: piecewise linear breakpoints
 #################################################################################
 
-"[`AbstractPiecewiseLinearBreakpointParameter`](@ref) for the incremental case (power source)"
+"`IOM.AbstractPiecewiseLinearBreakpointParameter` for the incremental case (power source)"
 struct IncrementalPiecewiseLinearBreakpointParameter <:
        IOM.AbstractPiecewiseLinearBreakpointParameter end
 
-"[`AbstractPiecewiseLinearBreakpointParameter`](@ref) for the decremental case (power sink)"
+"`IOM.AbstractPiecewiseLinearBreakpointParameter` for the decremental case (power sink)"
 struct DecrementalPiecewiseLinearBreakpointParameter <:
        IOM.AbstractPiecewiseLinearBreakpointParameter end
 
