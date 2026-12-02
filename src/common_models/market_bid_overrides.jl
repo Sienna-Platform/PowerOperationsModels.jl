@@ -242,37 +242,43 @@ _include_constant_min_gen_power_in_constraint(
     ::Type{PowerAboveMinimumVariable},
     ::Type{ThermalCompactDispatch},
 ) = true
-
-# ThermalDispatchNoMin lets power reach zero, so an offer starting above zero would
-# silently impose that start as a minimum. Thermal dispatch is incremental-only.
-function validate_pwl_breakpoints(
-    ::IncrementalOffer,
-    component::PSY.ThermalGen,
+# ThermalDispatchNoMin lets power reach zero: an offset would impose the start as a minimum.
+# Both traits are false, or the row would look for an OnVariable that does not exist.
+_include_constant_min_gen_power_in_constraint(
+    ::Type{<:PSY.ThermalGen},
+    ::Type{ActivePowerVariable},
     ::Type{ThermalDispatchNoMin},
-    breakpoints,
-)
-    iszero(IOM.jump_fixed_value(first(breakpoints))) && return
-    throw(
-        ArgumentError(
-            "$(PSY.get_name(component)): ThermalDispatchNoMin needs market offers that \
-            start at zero power. Start the offer at zero or use ThermalBasicDispatch.",
-        ),
-    )
-end
+) = false
+_include_min_gen_power_in_constraint(
+    ::Type{<:PSY.ThermalGen},
+    ::Type{ActivePowerVariable},
+    ::Type{ThermalDispatchNoMin},
+) = false
 
-# Storage has no minimum-power offset: an offer starting above zero would shift every block.
+# A row with no offset cannot carry the start of the curve: an offer that starts off the
+# anchor point would shift every block.
 function validate_pwl_breakpoints(
     ::OfferDirection,
-    component::PSY.Storage,
-    ::Type,
-    breakpoints,
-)
-    iszero(IOM.jump_fixed_value(first(breakpoints))) && return
-    throw(
-        ArgumentError(
-            "$(PSY.get_name(component)): storage market offers must start at zero power.",
-        ),
-    )
+    container::OptimizationContainer,
+    component::C,
+    ::Type{V},
+    ::Type{F},
+    breakpoints::Vector{Float64},
+    t::Int,
+) where {C <: PSY.Component, V <: VariableType, F}
+    if has_pwl_offset(C, V, F)
+        return
+    end
+    anchor_point = get_pwl_anchor_point(container, component, V, t)
+    if !validate_pwl_breakpoints_data(breakpoints, anchor_point)
+        throw(
+            ArgumentError(
+                "The offer curve of $(summary(component)) with $(nameof(F)) starts at " *
+                "$(first(breakpoints)). It must start at $(anchor_point).",
+            ),
+        )
+    end
+    return
 end
 
 #################################################################################

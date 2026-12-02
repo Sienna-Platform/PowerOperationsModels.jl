@@ -241,7 +241,7 @@ end
         storage = PSY.get_component(PSY.EnergyReservoirStorage, sys, "storage1")
         container = build_test_container(sys, 1:1)
         add_jump_var!(container, V, PSY.EnergyReservoirStorage, "storage1", 1)
-        @test_throws "must start at zero power" POM.add_variable_cost_to_objective!(
+        @test_throws "It must start at 0.0" POM.add_variable_cost_to_objective!(
             container, V, storage, cost, POM.StorageDispatchWithReserves)
     end
 
@@ -261,7 +261,7 @@ end
         reshape([[0.0, 0.25, 1.0], [0.1, 0.35, 0.8]], 1, 2),
         1:2;
         dir = POM.IncrementalOffer())
-    @test_throws "must start at zero power" POM.add_variable_cost_to_objective!(
+    @test_throws "It must start at 0.0" POM.add_variable_cost_to_objective!(
         container, IOM.ActivePowerOutVariable, storage, cost,
         POM.StorageDispatchWithReserves)
 end

@@ -405,7 +405,7 @@ end
 
 @testset "ThermalDispatchNoMin rejects offers starting above zero" begin
     container, devs = _dispatch_container(_thermal_offer(0.1), POM.ThermalDispatchNoMin)
-    @test_throws "start at zero power" IOM.add_variable_cost!(
+    @test_throws "It must start at 0.0" IOM.add_variable_cost!(
         container, IOM.ActivePowerVariable, devs, POM.ThermalDispatchNoMin)
 
     # Time-series offers are checked per step: only t = 2 starts above zero.
@@ -417,7 +417,7 @@ end
         reshape([[0.0, 0.5, 1.0], [0.2, 0.5, 1.0]], 1, 2),
         1:2;
         dir = POM.IncrementalOffer())
-    @test_throws "start at zero power" IOM.add_variable_cost!(
+    @test_throws "It must start at 0.0" IOM.add_variable_cost!(
         container, IOM.ActivePowerVariable, devs, POM.ThermalDispatchNoMin)
 end
 
@@ -476,7 +476,7 @@ end
         _dispatch_offer_model(_dispatch_offer_system(65.0, 5.0), POM.ThermalDispatchNoMin)
     @test build!(model; output_dir = dir) == IOM.ModelBuildStatus.FAILED
     @test occursin(
-        "start at zero power",
+        "It must start at 0.0",
         read(joinpath(dir, "operation_problem.log"), String),
     )
 end
