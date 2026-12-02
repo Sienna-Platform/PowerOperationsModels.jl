@@ -277,6 +277,13 @@ _zeros(steps) = zeros(length(steps))
 # Static MarketBidCost, incremental thermal
 # ---------------------------------------------------------------------------------------------
 
+@testset "get_offer_direction is the inverse of the parameter traits" begin
+    for dir in (POM.IncrementalOffer(), POM.DecrementalOffer())
+        @test POM.get_offer_direction(IOM.get_slope_parameter(dir)()) == dir
+        @test POM.get_offer_direction(IOM.get_breakpoint_parameter(dir)()) == dir
+    end
+end
+
 @testset "PWL characterization: static MarketBidCost thermal (incremental)" begin
     sys = load_sys_incr()
     model = build_generic_mbc_model(sys)

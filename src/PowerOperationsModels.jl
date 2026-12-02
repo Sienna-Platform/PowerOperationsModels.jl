@@ -870,6 +870,7 @@ export ReserveOfferBlockWidthConstraint
 export OfferDirection
 export IncrementalOffer
 export DecrementalOffer
+export get_offer_direction
 export IncrementalCostAtMinParameter
 export DecrementalCostAtMinParameter
 export IncrementalPiecewiseLinearSlopeParameter

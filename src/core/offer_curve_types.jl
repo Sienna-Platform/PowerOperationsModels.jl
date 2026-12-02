@@ -131,3 +131,16 @@ IOM.get_block_width_constraint(::Type{PiecewiseLinearBlockDecrementalOfferConstr
 
 IOM.get_objective_sign(::IncrementalOffer) = IOM.OBJECTIVE_FUNCTION_POSITIVE
 IOM.get_objective_sign(::DecrementalOffer) = IOM.OBJECTIVE_FUNCTION_NEGATIVE
+
+"""
+    get_offer_direction(parameter)
+
+Return the [`OfferDirection`](@ref) of a piecewise linear slope or breakpoint `parameter`.
+It is the inverse of `get_slope_parameter` and `get_breakpoint_parameter`.
+"""
+function get_offer_direction end
+
+get_offer_direction(::IncrementalPiecewiseLinearSlopeParameter) = IncrementalOffer()
+get_offer_direction(::DecrementalPiecewiseLinearSlopeParameter) = DecrementalOffer()
+get_offer_direction(::IncrementalPiecewiseLinearBreakpointParameter) = IncrementalOffer()
+get_offer_direction(::DecrementalPiecewiseLinearBreakpointParameter) = DecrementalOffer()
