@@ -1,18 +1,3 @@
-@testset "flow expressions are sized by the terms of the nodal expressions" begin
-    m = JuMP.Model()
-    x = JuMP.@variable(m, [1:3])
-    nodal = JuMP.AffExpr[
-        JuMP.AffExpr(0.0, x[1] => 1.0) JuMP.AffExpr(0.0)
-        JuMP.AffExpr(1.0, x[1] => 1.0, x[2] => 2.0, x[3] => 3.0) JuMP.AffExpr(0.0, x[2] => 1.0)
-    ]
-    counts = POM._nodal_term_counts(nodal)
-    @test counts == [1 0; 3 1]
-    @test POM._term_hint(counts, [1, 2], 1) == 4
-    @test POM._term_hint(counts, [1, 2], 2) == 1
-    @test POM._term_hint(counts, [2], 1) == 3
-    @test POM._term_hint(counts, Int[], 1) == 0
-end
-
 @testset "rating rows keep the function and set of the macro form" begin
     m = JuMP.Model()
     x = JuMP.@variable(m, [1:2])

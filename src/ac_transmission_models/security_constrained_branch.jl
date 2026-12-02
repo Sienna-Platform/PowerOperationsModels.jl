@@ -626,7 +626,6 @@ function _build_post_contingency_flow_expressions_for_outage(
     outage_id::String,
     modf_cols::Dict{Tuple{String, Tuple{Int64, Int64}}, Vector{Float64}},
     nodal_balance_expressions::Matrix{JuMP.AffExpr},
-    term_counts::Matrix{Int},
     reps::Vector{RepresentativeBranch},
     phase_vars::Dict{String, Vector{JuMP.VariableRef}},
     adjustments::Vector{OutageShiftAdjustment},
@@ -636,20 +635,13 @@ function _build_post_contingency_flow_expressions_for_outage(
         modf_col = modf_cols[(outage_id, rep.arc)]
         phase_row = get(phase_vars, rep.name, nothing)
         _, expressions = if isnothing(phase_row)
-            _ptdf_branch_flow(
-                rep,
-                time_steps,
-                modf_col,
-                nodal_balance_expressions,
-                term_counts,
-            )
+            _ptdf_branch_flow(rep, time_steps, modf_col, nodal_balance_expressions)
         else
             _ptdf_branch_flow(
                 rep,
                 time_steps,
                 modf_col,
                 nodal_balance_expressions,
-                term_counts,
                 phase_row,
             )
         end
@@ -737,7 +729,6 @@ function _add_modf_post_contingency_flow_expressions!(
     end
 
     phase_vars = _phase_variables(container)
-    term_counts = _nodal_term_counts(nodal_injection_expressions)
 
     # Parallel JuMP `AffExpr` build (no libklu): tasks return results, the main
     # thread does the serial writes. The try/catch surfaces the inner exception.
@@ -749,7 +740,6 @@ function _add_modf_post_contingency_flow_expressions!(
                 outage_id,
                 modf_cols,
                 nodal_injection_expressions,
-                term_counts,
                 reps,
                 phase_vars,
                 adjustments[outage_id],

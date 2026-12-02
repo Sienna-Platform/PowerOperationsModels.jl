@@ -724,18 +724,9 @@ end
 _nz_entries(ptdf_col::SparseArrays.SparseVector{Float64, Int}) =
     (SparseArrays.nonzeroinds(ptdf_col), SparseArrays.nonzeros(ptdf_col))
 
-"""
-Number of terms of every nodal balance expression, indexed like the expression matrix.
-"""
-_nodal_term_counts(nodal_balance_expressions::Matrix{JuMP.AffExpr}) =
-    map(e -> length(e.terms), nodal_balance_expressions)
-
-"""
-Upper bound on the terms of a flow expression at step `t`: the summed term counts of the
-nodal balance expressions of the buses in `nz_idx`.
-"""
-_term_hint(term_counts::Matrix{Int}, nz_idx::AbstractVector{Int}, t::Int) =
-    sum(term_counts[i, t] for i in nz_idx; init = 0)
+# Upper bound on the merged term count: one variable can appear at several buses.
+_flow_term_hint(nodal::Matrix{JuMP.AffExpr}, nz_idx::Vector{Int}, t::Int) =
+    sum(k -> length(nodal[k, t].terms), nz_idx; init = 0)
 
 # The flow is not rounded here: the MODF path adds outage adjustments first, then rounds.
 # Static shift path
@@ -744,7 +735,6 @@ function _ptdf_branch_flow(
     time_steps::UnitRange{Int},
     ptdf_col::Union{Vector{Float64}, SparseArrays.SparseVector{Float64, Int}},
     nodal_balance_expressions::Matrix{JuMP.AffExpr},
-    term_counts::Matrix{Int},
 )
     @debug "Making Flow Expression on thread $(Threads.threadid()) for branch $(rep.name)"
     _assert_flow_expression_dimensions(
@@ -756,7 +746,7 @@ function _ptdf_branch_flow(
     expressions = Vector{JuMP.AffExpr}(undef, length(time_steps))
     shift_injection = _dc_shift_injection(rep)
     for t in time_steps
-        acc = IOM.get_hinted_aff_expr(_term_hint(term_counts, nz_idx, t))
+        acc = IOM.get_hinted_aff_expr(_flow_term_hint(nodal_balance_expressions, nz_idx, t))
         @inbounds for k in eachindex(nz_idx)
             JuMP.add_to_expression!(
                 acc,
@@ -780,7 +770,6 @@ function _ptdf_branch_flow(
     time_steps::UnitRange{Int},
     ptdf_col::Union{Vector{Float64}, SparseArrays.SparseVector{Float64, Int}},
     nodal_balance_expressions::Matrix{JuMP.AffExpr},
-    term_counts::Matrix{Int},
     phase_row::Vector{JuMP.VariableRef},
 )
     @debug "Making Flow Expression on thread $(Threads.threadid()) for branch $(rep.name)"
@@ -793,7 +782,9 @@ function _ptdf_branch_flow(
     expressions = Vector{JuMP.AffExpr}(undef, length(time_steps))
     b = _dc_susceptance(rep)
     for t in time_steps
-        acc = IOM.get_hinted_aff_expr(_term_hint(term_counts, nz_idx, t) + 1)
+        acc = IOM.get_hinted_aff_expr(
+            _flow_term_hint(nodal_balance_expressions, nz_idx, t) + 1,
+        )
         @inbounds for k in eachindex(nz_idx)
             JuMP.add_to_expression!(
                 acc,
@@ -825,7 +816,6 @@ function add_ptdf_branch_flow_expressions!(
 
     ptdf = get_network_matrix(network_model)
     nodal_balance_expressions = get_expression(container, ActivePowerBalance, PSY.ACBus)
-    term_counts = _nodal_term_counts(nodal_balance_expressions.data)
     # `ptdf[arc, :]` is a KLU solve; libklu is not concurrency-safe, so the solves run
     # serially on the dispatcher and only the JuMP `AffExpr` build is parallelized via
     # `Threads.@spawn`. The try/catch below surfaces the inner exception -- the default
@@ -847,7 +837,6 @@ function add_ptdf_branch_flow_expressions!(
                     time_steps,
                     ptdf_col,
                     nodal_balance_expressions.data,
-                    term_counts,
                 )
             else
                 flow = _ptdf_branch_flow(
@@ -855,7 +844,6 @@ function add_ptdf_branch_flow_expressions!(
                     time_steps,
                     ptdf_col,
                     nodal_balance_expressions.data,
-                    term_counts,
                     phase_row,
                 )
             end
