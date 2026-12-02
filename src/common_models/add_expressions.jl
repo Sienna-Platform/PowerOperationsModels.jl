@@ -21,7 +21,7 @@ _get_cost_if_exists(cost::PSY.OperationalCost) = PSY.get_variable_operation_cost
 # `_get_cost_if_exists` so callers can avoid `isa` checks.
 _is_fuel_curve(::Nothing) = false
 _is_fuel_curve(::PSY.CostCurve) = false
-_is_fuel_curve(::PSY.FuelCurve) = true
+_is_fuel_curve(::PSY.EnergyInputCurve) = true
 
 # Predicates for value-curve shape. Used to decide whether a FuelConsumptionExpression
 # container needs JuMP.QuadExpr storage (vs the cheaper GAE).
@@ -127,8 +127,9 @@ end
 Thermal generators get the full constituent decomposition. Constituent expressions
 auto-propagate into `ProductionCostExpression` (see IOM `_propagate_to_production_cost!`),
 so we register the aggregate as well as the parts. `FuelConsumptionExpression` is added
-only when at least one device has a `FuelCurve`, mirroring the existing FuelConsumption
-specialization.
+only when at least one device has an `EnergyInputCurve`, mirroring the existing FuelConsumption
+specialization. A device whose curve takes heat rather than fuel is refused: heat input is
+not modeled yet.
 """
 function add_cost_expressions!(
     container::OptimizationContainer,
@@ -148,6 +149,7 @@ function add_cost_expressions!(
         all_names[i] = name
         fuel_curve = _get_cost_if_exists(PSY.get_operation_cost(d))
         _is_fuel_curve(fuel_curve) || continue
+        IOM._check_fuel_input(d, fuel_curve)
         push!(fuel_names, name)
         if !has_quad_fuel
             has_quad_fuel = _value_curve_is_quadratic(PSY.get_value_curve(fuel_curve))

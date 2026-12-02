@@ -10,19 +10,22 @@ function create_temporary_cost_function_in_system_per_unit(
 end
 
 function create_temporary_cost_function_in_system_per_unit(
-    original_cost_function::PSY.FuelCurve,
+    original_cost_function::PSY.EnergyInputCurve,
     new_data::PSY.PiecewiseLinearData,
 )
     # Keyword form: the fixed and time-series fuel cost are separate, mutually
     # exclusive fields, so carry both through unchanged.
-    return PSY.FuelCurve(;
+    return PSY.EnergyInputCurve(;
         value_curve = PSY.PiecewisePointCurve(new_data),
         power_units = PSY.SU,
-        fuel_units = IS.get_fuel_units(original_cost_function),
-        fuel_cost = PSY.get_fuel_cost(original_cost_function),
-        fuel_cost_time_series = IS.get_fuel_cost_time_series(original_cost_function),
-        startup_fuel_offtake = IS.LinearCurve(0.0),  # default of 0
+        energy_input_units = IS.get_energy_input_units(original_cost_function),
+        energy_input_cost = PSY.get_energy_input_cost(original_cost_function),
+        energy_input_cost_time_series = IS.get_energy_input_cost_time_series(
+            original_cost_function,
+        ),
+        startup_energy_input_offtake = IS.LinearCurve(0.0),  # default of 0
         vom_cost = PSY.get_vom_cost(original_cost_function),
+        energy_input_type = IS.get_energy_input_type(original_cost_function),
     )
 end
 
@@ -132,7 +135,7 @@ function proportional_cost(container::OptimizationContainer, cost::PSY.ThermalGe
 end
 # Is the OnVariable proportional term's *rate* time-varying? For ThermalGenerationCost
 # that rate is `onvar_cost + vom_constant + fixed`; only `onvar_cost` can vary, and
-# only for FuelCurve{Linear/Quadratic} (static or TS), where it equals
+# only for EnergyInputCurve{Linear/Quadratic} (static or TS), where it equals
 # `constant_term * fuel_cost_at_t`. PWL FuelCurves have `onvar_cost ≡ 0`, and
 # CostCurves have no `_onvar_cost` overload — both statically invariant here.
 IOM.is_time_variant_proportional(cost::PSY.ThermalGenerationCost) =
@@ -140,18 +143,18 @@ IOM.is_time_variant_proportional(cost::PSY.ThermalGenerationCost) =
 
 _onvar_is_time_variant(::PSY.ProductionVariableCostCurve) = false
 _onvar_is_time_variant(
-    curve::PSY.FuelCurve{<:Union{
+    curve::PSY.EnergyInputCurve{<:Union{
         PSY.LinearCurve, PSY.QuadraticCurve,
         PSY.TimeSeriesLinearCurve, PSY.TimeSeriesQuadraticCurve,
     }},
 ) = IS.is_time_series_backed(curve)
 
-# Only a time-series-backed `FuelCurve` reads `FuelCostParameter`, so only its unit gets a row.
+# Only a time-series-backed `EnergyInputCurve` reads `FuelCostParameter`, so only its unit gets a row.
 _reads_fuel_cost_parameter(d::PSY.ThermalGen) =
     _reads_fuel_cost_parameter(PSY.get_operation_cost(d))
 _reads_fuel_cost_parameter(cost::PSY.ThermalGenerationCost) =
     _reads_fuel_cost_parameter(PSY.get_variable_operation_cost(cost))
-_reads_fuel_cost_parameter(curve::PSY.FuelCurve) = IS.is_time_series_backed(curve)
+_reads_fuel_cost_parameter(curve::PSY.EnergyInputCurve) = IS.is_time_series_backed(curve)
 _reads_fuel_cost_parameter(::PSY.ProductionVariableCostCurve) = false
 _reads_fuel_cost_parameter(::PSY.OperationalCost) = false
 
@@ -194,19 +197,19 @@ function onvar_cost(container::OptimizationContainer, cost::PSY.ThermalGeneratio
     return _onvar_cost(container, PSY.get_variable_operation_cost(cost), d, t)
 end
 
-function _onvar_cost(::OptimizationContainer, cost_function::PSY.FuelCurve{PSY.PiecewisePointCurve}, d::PSY.ThermalGen, ::Int)
+function _onvar_cost(::OptimizationContainer, cost_function::PSY.EnergyInputCurve{PSY.PiecewisePointCurve}, d::PSY.ThermalGen, ::Int)
     # OnVariableCost is included in the Point itself for PiecewisePointCurve
     return 0.0
 end
 
-function _onvar_cost(::OptimizationContainer, cost_function::PSY.FuelCurve{PSY.PiecewiseIncrementalCurve}, d::PSY.ThermalGen, ::Int)
+function _onvar_cost(::OptimizationContainer, cost_function::PSY.EnergyInputCurve{PSY.PiecewiseIncrementalCurve}, d::PSY.ThermalGen, ::Int)
     # Input at min is used to transform to InputOutputCurve
     return 0.0
 end
 
 # this one implementation is thermal-specific, and requires the component.
 # (well, really just the name of the component.)
-function _onvar_cost(container::OptimizationContainer, cost_function::Union{PSY.FuelCurve{PSY.LinearCurve}, PSY.FuelCurve{PSY.QuadraticCurve}}, d::T, t::Int) where {T <: PSY.ThermalGen}
+function _onvar_cost(container::OptimizationContainer, cost_function::Union{PSY.EnergyInputCurve{PSY.LinearCurve}, PSY.EnergyInputCurve{PSY.QuadraticCurve}}, d::T, t::Int) where {T <: PSY.ThermalGen}
     value_curve = PSY.get_value_curve(cost_function)
     cost_component = PSY.get_function_data(value_curve)
     # In Unit/h
@@ -218,7 +221,7 @@ function _onvar_cost(container::OptimizationContainer, cost_function::Union{PSY.
         name = PSY.get_name(d)
         return constant_term * parameter_array[name, t] * parameter_multiplier[name, t]
     else
-        return constant_term * PSY.get_fuel_cost(cost_function)
+        return constant_term * PSY.get_energy_input_cost(cost_function)
     end
 end
 
@@ -2134,7 +2137,7 @@ function IOM.add_pwl_term_lambda!(
     component::T,
     cost_function::Union{
         PSY.CostCurve{PSY.PiecewisePointCurve},
-        PSY.FuelCurve{PSY.PiecewisePointCurve},
+        PSY.EnergyInputCurve{PSY.PiecewisePointCurve},
     },
     ::Type{U},
     ::Type{V},

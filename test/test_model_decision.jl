@@ -200,7 +200,8 @@ end
     PSY.set_operation_cost!(
         gen,
         PSY.ThermalGenerationCost(
-            PSY.FuelCurve(PSY.LinearCurve(1.0), PSY.MMBtu, original_key), 0.0, 0.0, 0.0,
+            PSY.EnergyInputCurve(PSY.LinearCurve(1.0), PSY.MMBtu, original_key), 0.0, 0.0,
+            0.0,
         ),
     )
 
@@ -237,8 +238,11 @@ end
     restored = PSY.from_file(sys_dir)
     gen2 = get_component(PSY.ThermalStandard, restored, PSY.get_name(gen))
     # The cost copy is re-windowed to the run: the model's single window, not the System's two.
-    @test TimeSeries.values(PSY.get_fuel_cost(gen2)) == fuel_window_1
-    @test_throws Exception PSY.get_fuel_cost(gen2; start_time = init_time + Dates.Hour(24))
+    @test TimeSeries.values(PSY.get_energy_input_cost(gen2)) == fuel_window_1
+    @test_throws Exception PSY.get_energy_input_cost(
+        gen2;
+        start_time = init_time + Dates.Hour(24),
+    )
     # ThermalStandardUnitCommitment gives ThermalStandard only a FuelCostParameter (not an
     # input-recast type); the input recast in this run lands on PowerLoad's
     # ActivePowerTimeSeriesParameter instead, exercised by the rebuild-equality check below.

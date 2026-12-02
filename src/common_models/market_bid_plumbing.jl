@@ -175,7 +175,7 @@ _has_parameter_time_series(::PSY.OperationalCost) = false
 IOM._is_time_series_cost(::PSY.MarketBidTimeSeriesCost) = true
 
 # MBC / IEC cleanly split static vs TS by type, so `is_time_variant_proportional` is a flat
-# type dispatch — no instance lookup (unlike FuelCurve-backed ThermalGenerationCost).
+# type dispatch — no instance lookup (unlike EnergyInputCurve-backed ThermalGenerationCost).
 IOM.is_time_variant_proportional(::PSY.MarketBidCost) = false
 IOM.is_time_variant_proportional(::PSY.MarketBidTimeSeriesCost) = true
 

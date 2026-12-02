@@ -2580,7 +2580,7 @@ skip_proportional_cost(d::PSY.HydroPumpTurbine) = _is_must_run(d)
 # common_models/market_bid_overrides.jl (Section 1b), and static HydroGenerationCost
 # to the 6-arg method just below.
 #
-# Non-MBC path: HydroGenerationCost's OnVariable rate is always static (no FuelCurve-onvar
+# Non-MBC path: HydroGenerationCost's OnVariable rate is always static (no EnergyInputCurve-onvar
 # term is modeled for hydro, unlike thermal) - just the fixed cost, matching the static
 # 4-arg behavior but through the 6-arg signature `add_proportional_cost_maybe_time_variant!`
 # requires.

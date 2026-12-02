@@ -2784,7 +2784,7 @@ function _add_fuel_consumption_term!(
     ::Type{C},
     variable,
     name::String,
-    var_cost::PSY.FuelCurve,
+    var_cost::PSY.EnergyInputCurve,
     value_curve::PSY.LinearCurve,
     base_power::Float64,
     device_base_power::Float64,
@@ -2812,7 +2812,7 @@ function _add_fuel_consumption_term!(
     ::Type{C},
     variable,
     name::String,
-    var_cost::PSY.FuelCurve,
+    var_cost::PSY.EnergyInputCurve,
     value_curve::PSY.QuadraticCurve,
     base_power::Float64,
     device_base_power::Float64,
@@ -2842,15 +2842,15 @@ end
 # objective paths; no contribution to FuelConsumptionExpression here.
 _add_fuel_consumption_term!(
     ::OptimizationContainer, ::Type{<:PSY.ThermalGen}, _, ::String,
-    ::PSY.FuelCurve, ::PSY.PiecewisePointCurve,
+    ::PSY.EnergyInputCurve, ::PSY.PiecewisePointCurve,
     ::Float64, ::Float64, ::Float64, _) = nothing
 _add_fuel_consumption_term!(
     ::OptimizationContainer, ::Type{<:PSY.ThermalGen}, _, ::String,
-    ::PSY.FuelCurve, ::PSY.IncrementalCurve,
+    ::PSY.EnergyInputCurve, ::PSY.IncrementalCurve,
     ::Float64, ::Float64, ::Float64, _) = nothing
 _add_fuel_consumption_term!(
     ::OptimizationContainer, ::Type{<:PSY.ThermalGen}, _, ::String,
-    ::PSY.FuelCurve, ::PSY.AverageRateCurve,
+    ::PSY.EnergyInputCurve, ::PSY.AverageRateCurve,
     ::Float64, ::Float64, ::Float64, _) = nothing
 
 function add_to_expression!(
@@ -2892,7 +2892,7 @@ function _add_compact_fuel_consumption_term!(
     expression,
     variable,
     d::V,
-    var_cost::PSY.FuelCurve,
+    var_cost::PSY.EnergyInputCurve,
     value_curve::PSY.LinearCurve,
     base_power::Float64,
     device_base_power::Float64,
@@ -2922,22 +2922,22 @@ end
 # Compact formulation does not accept QuadraticCurve fuel — the SOS gating breaks down
 # for quadratic terms.
 _add_compact_fuel_consumption_term!(
-    ::OptimizationContainer, ::Type{W}, _, _, ::PSY.ThermalGen, ::PSY.FuelCurve,
+    ::OptimizationContainer, ::Type{W}, _, _, ::PSY.ThermalGen, ::PSY.EnergyInputCurve,
     ::PSY.QuadraticCurve, ::Float64, ::Float64, ::Float64, _,
 ) where {W <: AbstractDeviceFormulation} =
     error("Quadratic Curves are not accepted with Compact Formulation: $W")
 
 _add_compact_fuel_consumption_term!(
     ::OptimizationContainer, ::Type{<:AbstractDeviceFormulation},
-    _, _, ::PSY.ThermalGen, ::PSY.FuelCurve, ::PSY.PiecewisePointCurve,
+    _, _, ::PSY.ThermalGen, ::PSY.EnergyInputCurve, ::PSY.PiecewisePointCurve,
     ::Float64, ::Float64, ::Float64, _) = nothing
 _add_compact_fuel_consumption_term!(
     ::OptimizationContainer, ::Type{<:AbstractDeviceFormulation},
-    _, _, ::PSY.ThermalGen, ::PSY.FuelCurve, ::PSY.IncrementalCurve,
+    _, _, ::PSY.ThermalGen, ::PSY.EnergyInputCurve, ::PSY.IncrementalCurve,
     ::Float64, ::Float64, ::Float64, _) = nothing
 _add_compact_fuel_consumption_term!(
     ::OptimizationContainer, ::Type{<:AbstractDeviceFormulation},
-    _, _, ::PSY.ThermalGen, ::PSY.FuelCurve, ::PSY.AverageRateCurve,
+    _, _, ::PSY.ThermalGen, ::PSY.EnergyInputCurve, ::PSY.AverageRateCurve,
     ::Float64, ::Float64, ::Float64, _) = nothing
 
 function add_to_expression!(
