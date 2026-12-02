@@ -106,20 +106,32 @@ function _expected_block_keys(name::String, steps)
     return expected
 end
 
-# Rows `v <= rhs` over one variable, as `Dict(v => rhs)`. Reserve offer widths are anonymous.
-function _single_variable_upper_rows(jump_model::JuMP.Model)
-    rows = Dict{JuMP.VariableRef, Float64}()
-    for con in JuMP.all_constraints(jump_model, JuMP.AffExpr, MOI.LessThan{Float64})
-        terms = collect(JuMP.linear_terms(JuMP.jump_function(JuMP.constraint_object(con))))
-        if length(terms) == 1 && _close(first(terms)[1], 1.0)
-            rows[first(terms)[2]] = JuMP.normalized_rhs(con)
+_is_equality(::MOI.EqualTo) = true
+_is_equality(::MOI.AbstractScalarSet) = false
+
+function _nonzero_term_count(row)
+    n = 0
+    for (coef, _) in JuMP.linear_terms(JuMP.jump_function(JuMP.constraint_object(row)))
+        if !iszero(coef)
+            n += 1
         end
     end
-    for con in JuMP.all_constraints(jump_model, JuMP.VariableRef, MOI.LessThan{Float64})
-        con_object = JuMP.constraint_object(con)
-        rows[JuMP.jump_function(con_object)] = MOI.constant(JuMP.moi_set(con_object))
+    return n
+end
+
+_anchor_term_count(::Nothing, offset) = 0
+_anchor_term_count(anchor_var, offset) = Int(!iszero(offset))
+
+# Add to `bad` when the link `row` is not an equality over exactly `want_terms` variables.
+function _check_link_shape!(bad, row, want_terms::Int, label::String)
+    if !_is_equality(JuMP.moi_set(JuMP.constraint_object(row)))
+        push!(bad, "$label is not an equality")
     end
-    return rows
+    got_terms = _nonzero_term_count(row)
+    if got_terms != want_terms
+        push!(bad, "$label has $got_terms terms want $want_terms")
+    end
+    return
 end
 
 """
@@ -178,6 +190,9 @@ function _check_blocks(
         if !_close(got_width, want_width)
             push!(bad_width, "(k=$k, t=$t) got $got_width want $want_width")
         end
+        if !_close(JuMP.normalized_coefficient(widths[(name, k, t)], var), 1.0)
+            push!(bad_width, "(k=$k, t=$t) row does not limit its block")
+        end
     end
     @test isempty(bad_objective)
     @test isempty(bad_width)
@@ -232,6 +247,12 @@ function _check_link_rows(
             end
         end
         _check_anchor!(bad, row, anchor_var, name, t, offsets[t])
+        _check_link_shape!(
+            bad,
+            row,
+            1 + length(step.slopes) + _anchor_term_count(anchor_var, offsets[t]),
+            "t=$t link",
+        )
         if !_close(JuMP.normalized_rhs(row), rhs_const[t])
             push!(bad, "t=$t rhs $(JuMP.normalized_rhs(row)) want $(rhs_const[t])")
         end
@@ -678,12 +699,15 @@ function _check_reserve_offer_pair(
         ActivePowerReserveVariable,
         IOM.ComponentPairKey{PSY.ThermalStandard, typeof(service)},
     )
-    jump_model = IOM.get_jump_model(container)
-    obj = JuMP.objective_function(jump_model)
+    widths = IOM.get_constraint(
+        container,
+        POM.ReserveOfferBlockWidthConstraint,
+        PSY.ThermalStandard,
+    )
+    obj = JuMP.objective_function(IOM.get_jump_model(container))
     objective = IOM.get_objective_expression(container)
     invariant = IOM.get_invariant_terms(objective)
     variant = IOM.get_variant_terms(objective)
-    upper = _single_variable_upper_rows(jump_model)
     bad = String[]
     for (t, step) in enumerate(steps)
         for k in eachindex(step.slopes)
@@ -702,10 +726,13 @@ function _check_reserve_offer_pair(
                 push!(bad, "expression (k=$k, t=$t) holds the block")
             end
             want_width = step.breakpoints[k + 1] - step.breakpoints[k]
-            if !haskey(upper, var)
-                push!(bad, "width (k=$k, t=$t) missing")
-            elseif !_close(upper[var], want_width)
-                push!(bad, "width (k=$k, t=$t) got $(upper[var]) want $want_width")
+            width_row = widths[(sname, gname, k, t)]
+            got_width = JuMP.normalized_rhs(width_row)
+            if !_close(got_width, want_width)
+                push!(bad, "width (k=$k, t=$t) got $got_width want $want_width")
+            end
+            if !_close(JuMP.normalized_coefficient(width_row, var), 1.0)
+                push!(bad, "width (k=$k, t=$t) row does not limit its block")
             end
         end
         row = links[(sname, gname, t)]
@@ -721,6 +748,7 @@ function _check_reserve_offer_pair(
         if !_close(JuMP.normalized_rhs(row), 0.0)
             push!(bad, "link t=$t rhs")
         end
+        _check_link_shape!(bad, row, 1 + length(step.slopes), "link t=$t")
     end
     @test isempty(bad)
     return
