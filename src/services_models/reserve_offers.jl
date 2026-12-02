@@ -36,7 +36,7 @@ function IOM.add_pwl_term_to_objective!(
     ::Type{C},
     ::String,
     ::Int,
-    cost_expr,
+    cost_expr::JuMP.AffExpr,
     ::Bool,
 ) where {C <: IS.InfrastructureSystemsComponent}
     add_to_objective_invariant_expression!(container, cost_expr)
