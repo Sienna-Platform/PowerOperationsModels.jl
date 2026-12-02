@@ -2296,31 +2296,35 @@ end
     line_b = PNM.get_equivalent_emergency_rating(line)
     chain_b = PNM.get_equivalent_emergency_rating(chain_line)
     zero_msg = "has a zero emergency rating"
+    outage = "7"
 
     # A zero rating is rejected wherever it alone rates the arc after the outage. Beside an
     # intact line it only adds nothing to the group, which the parser placeholder and the
-    # data-model warning cover.
+    # data-model warning cover. The error names the outage that leaves it alone.
     zero = add_switch!("sw_zero", 0.0, nothing)
     @test_throws zero_msg POM._emergency_flow_limits(zero)
-    @test_throws zero_msg POM._emergency_flow_limits(chain(zero), none)
-    @test POM._emergency_flow_limits(pair(zero), none).max ≈ line_b
-    @test_throws zero_msg POM._emergency_flow_limits(pair(zero), line_trips)
+    @test_throws zero_msg POM._emergency_flow_limits(chain(zero), none, outage)
+    @test POM._emergency_flow_limits(pair(zero), none, outage).max ≈ line_b
+    @test_throws(
+        "has a zero emergency rating after contingency outage 7 (Line \"1\")",
+        POM._emergency_flow_limits(pair(zero), line_trips, outage),
+    )
 
     # The parser's placeholder never binds.
     unbounded = add_switch!("sw_unbounded", PSY.INFINITE_BOUND, nothing)
     @test POM._emergency_flow_limits(unbounded).max ≈ PSY.INFINITE_BOUND
-    @test POM._emergency_flow_limits(chain(unbounded), none).max ≈ chain_b
-    @test POM._emergency_flow_limits(pair(unbounded), none).max ≈
+    @test POM._emergency_flow_limits(chain(unbounded), none, outage).max ≈ chain_b
+    @test POM._emergency_flow_limits(pair(unbounded), none, outage).max ≈
           line_b + PSY.INFINITE_BOUND
-    @test POM._emergency_flow_limits(pair(unbounded), line_trips).max ≈
+    @test POM._emergency_flow_limits(pair(unbounded), line_trips, outage).max ≈
           PSY.INFINITE_BOUND
 
     # A switch's own rating_b takes precedence over its rating.
     rated = add_switch!("sw_rated", 2.0, 0.05)
     @test POM._emergency_flow_limits(rated).max ≈ 0.05
-    @test POM._emergency_flow_limits(chain(rated), none).max ≈ min(0.05, chain_b)
-    @test POM._emergency_flow_limits(pair(rated), none).max ≈ line_b + 0.05
-    @test POM._emergency_flow_limits(pair(rated), line_trips).max ≈ 0.05
+    @test POM._emergency_flow_limits(chain(rated), none, outage).max ≈ min(0.05, chain_b)
+    @test POM._emergency_flow_limits(pair(rated), none, outage).max ≈ line_b + 0.05
+    @test POM._emergency_flow_limits(pair(rated), line_trips, outage).max ≈ 0.05
 end
 
 @testset "Security Constrained branch slacks reach post-contingency flow constraints" begin
@@ -3186,7 +3190,7 @@ end
     for (names, rating) in expected
         tripped =
             Set{PSY.ACTransmission}(PSY.get_component(PSY.Line, sys, n) for n in names)
-        @test POM._post_contingency_rating(chain, tripped) ≈ rating
+        @test POM._post_contingency_rating(chain, tripped, "1") ≈ rating
     end
 end
 

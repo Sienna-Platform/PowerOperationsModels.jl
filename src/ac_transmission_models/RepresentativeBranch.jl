@@ -363,7 +363,8 @@ end
 
 """
 `rating`, rejecting a zero or missing rating, for the post-contingency flow limits that
-would otherwise pin the flow on `entry` after an outage to zero or leave it unrated.
+would otherwise pin the flow on `entry` after an outage to zero or leave it unrated. A
+zero-rated member of a parallel group is accepted until an outage leaves it alone on the arc.
 """
 function _nonzero_emergency_rating(entry, rating::Real)
     iszero(rating) && error(
@@ -380,6 +381,30 @@ _nonzero_emergency_rating(entry, ::Nothing) = error(
      `rating` when `rating_b` is unset, to it or its member branches, or use a formulation \
      without post-contingency limits.",
 )
+
+# `rating` of `entry` once contingency outage `outage_id` takes the components in `tripped`
+# out of service, rejecting zero with an error that names the outage.
+function _nonzero_emergency_rating(
+    entry,
+    rating::Real,
+    outage_id::String,
+    tripped::Set{PSY.ACTransmission},
+)
+    iszero(rating) && error(
+        "Branch $(PNM.get_name(entry)) has a zero emergency rating after \
+         $(_contingency_label(outage_id, tripped)); the post-contingency flow limit would \
+         force zero flow. Assign a non-zero `rating_b`, or a non-zero `rating` when \
+         `rating_b` is unset, to its member branches in service after the outage, or use a \
+         formulation without post-contingency limits.",
+    )
+    return rating
+end
+
+# Contingency outage `outage_id` and the components it trips, for error messages.
+function _contingency_label(outage_id::String, tripped::Set{PSY.ACTransmission})
+    names = sort!(["$(nameof(typeof(c))) \"$(PSY.get_name(c))\"" for c in tripped])
+    return "contingency outage $(outage_id) ($(join(names, ", ")))"
+end
 
 """
 Emergency rating of `entry`. `PNM.get_equivalent_emergency_rating` covers raw devices,
@@ -399,23 +424,31 @@ _emergency_flow_limits(rep::RepresentativeBranch) = _emergency_flow_limits(rep.b
 
 """
 Post-contingency (emergency) flow limits of `entry`, the entry conducting on a monitored arc,
-when the components in `tripped` are out of service. An aggregate keeps the emergency rating
-of its members in service.
+when contingency outage `outage_id` takes the components in `tripped` out of service. An
+aggregate keeps the emergency rating of its members in service.
 """
-function _emergency_flow_limits(entry::PSY.ACTransmission, tripped::Set{PSY.ACTransmission})
-    rating = _post_contingency_rating(entry, tripped)
+function _emergency_flow_limits(
+    entry::PSY.ACTransmission,
+    tripped::Set{PSY.ACTransmission},
+    outage_id::String,
+)
+    rating = _post_contingency_rating(entry, tripped, outage_id)
     return (min = -rating, max = rating)
 end
-_emergency_flow_limits(rep::RepresentativeBranch, tripped::Set{PSY.ACTransmission}) =
-    _emergency_flow_limits(rep.branch, tripped)
+_emergency_flow_limits(
+    rep::RepresentativeBranch,
+    tripped::Set{PSY.ACTransmission},
+    outage_id::String,
+) = _emergency_flow_limits(rep.branch, tripped, outage_id)
 
-_post_contingency_rating(branch::PSY.ACTransmission, ::Set{PSY.ACTransmission}) =
+_post_contingency_rating(branch::PSY.ACTransmission, ::Set{PSY.ACTransmission}, ::String) =
     _emergency_rating(branch)
 
 # When the outage opens the arc, its MODF row is zero, so the intact limit stays.
 function _post_contingency_rating(
     entry::PNM.AbstractReductionAggregate,
     tripped::Set{PSY.ACTransmission},
+    outage_id::String,
 )::Float64
     if PNM.is_open_after_outage(entry, tripped)
         return _emergency_rating(entry)
@@ -423,18 +456,21 @@ function _post_contingency_rating(
     return _nonzero_emergency_rating(
         entry,
         PNM.get_post_outage_emergency_rating(entry, tripped),
+        outage_id,
+        tripped,
     )
 end
 
 # Factor on the arc's post-contingency rating series under one outage. The series
 # multiplier of an aggregate is its intact emergency rating.
-_post_contingency_share(::PSY.ACTransmission, ::Set{PSY.ACTransmission}) = 1.0
+_post_contingency_share(::PSY.ACTransmission, ::Set{PSY.ACTransmission}, ::String) = 1.0
 
 function _post_contingency_share(
     entry::PNM.AbstractReductionAggregate,
     tripped::Set{PSY.ACTransmission},
+    outage_id::String,
 )::Float64
-    return _post_contingency_rating(entry, tripped) / _emergency_rating(entry)
+    return _post_contingency_rating(entry, tripped, outage_id) / _emergency_rating(entry)
 end
 
 function _min_endpoint_voltage_limit(branch::PSY.ACTransmission)

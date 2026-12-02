@@ -500,13 +500,14 @@ function add_constraints!(
                 _add_rating_rows!(
                     container, con_ub, con_lb, slacks, slack_ub, slack_lb, slack_cost,
                     expressions, V, outage_id, name, time_steps,
-                    param, multiplier, _post_contingency_share(rep.branch, tripped),
+                    param, multiplier,
+                    _post_contingency_share(rep.branch, tripped, outage_id),
                 )
             else
                 _add_rating_rows!(
                     container, con_ub, con_lb, slacks, slack_ub, slack_lb, slack_cost,
                     expressions, V, outage_id, name, time_steps,
-                    _emergency_flow_limits(rep, tripped),
+                    _emergency_flow_limits(rep, tripped, outage_id),
                 )
             end
         end
