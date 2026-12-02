@@ -279,8 +279,8 @@ _zeros(steps) = zeros(length(steps))
 
 @testset "get_offer_direction is the inverse of the parameter traits" begin
     for dir in (POM.IncrementalOffer(), POM.DecrementalOffer())
-        @test POM.get_offer_direction(IOM.get_slope_parameter(dir)()) == dir
-        @test POM.get_offer_direction(IOM.get_breakpoint_parameter(dir)()) == dir
+        @test POM.get_offer_direction(IOM.get_slope_parameter(dir)) == dir
+        @test POM.get_offer_direction(IOM.get_breakpoint_parameter(dir)) == dir
     end
 end
 

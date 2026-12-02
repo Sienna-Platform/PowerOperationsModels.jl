@@ -133,14 +133,16 @@ IOM.get_objective_sign(::IncrementalOffer) = IOM.OBJECTIVE_FUNCTION_POSITIVE
 IOM.get_objective_sign(::DecrementalOffer) = IOM.OBJECTIVE_FUNCTION_NEGATIVE
 
 """
-    get_offer_direction(parameter)
+    get_offer_direction(::Type{P})
 
-Return the [`OfferDirection`](@ref) of a piecewise linear slope or breakpoint `parameter`.
-It is the inverse of `get_slope_parameter` and `get_breakpoint_parameter`.
+Return the [`OfferDirection`](@ref) of the piecewise linear slope or breakpoint parameter
+type `P`. It is the inverse of `get_slope_parameter` and `get_breakpoint_parameter`.
 """
 function get_offer_direction end
 
-get_offer_direction(::IncrementalPiecewiseLinearSlopeParameter) = IncrementalOffer()
-get_offer_direction(::DecrementalPiecewiseLinearSlopeParameter) = DecrementalOffer()
-get_offer_direction(::IncrementalPiecewiseLinearBreakpointParameter) = IncrementalOffer()
-get_offer_direction(::DecrementalPiecewiseLinearBreakpointParameter) = DecrementalOffer()
+get_offer_direction(::Type{IncrementalPiecewiseLinearSlopeParameter}) = IncrementalOffer()
+get_offer_direction(::Type{DecrementalPiecewiseLinearSlopeParameter}) = DecrementalOffer()
+get_offer_direction(::Type{IncrementalPiecewiseLinearBreakpointParameter}) =
+    IncrementalOffer()
+get_offer_direction(::Type{DecrementalPiecewiseLinearBreakpointParameter}) =
+    DecrementalOffer()
