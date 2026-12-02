@@ -150,10 +150,9 @@ function _has_other_v_container(
 end
 
 """
-Pre-allocate a `SparseAxisArray` keyed by
-`(outage_id::String, monitored_name::String, t::Int)` holding `JuMP.AffExpr`
-zeros for every entry produced by `_resolve_monitored_branches`. The pre-fill is
-required so the parallel PTDF expression build below cannot race on Dict resize.
+Register an empty `SparseAxisArray` keyed by
+`(outage_id::String, monitored_name::String, t::Int)`, sized for every entry produced
+by `_resolve_monitored_branches`. Only the main thread writes to it.
 """
 function _add_post_contingency_sparse_expression!(
     container::OptimizationContainer,
@@ -163,12 +162,7 @@ function _add_post_contingency_sparse_expression!(
     time_steps::UnitRange{Int},
 ) where {T <: PostContingencyExpressions, V <: PSY.ACTransmission}
     contents = Dict{Tuple{String, String, Int}, JuMP.AffExpr}()
-    for (uuid, reps) in resolved
-        outage_id = string(uuid)
-        for rep in reps, t in time_steps
-            contents[(outage_id, rep.name, t)] = zero(JuMP.AffExpr)
-        end
-    end
+    sizehint!(contents, sum(p -> length(last(p)), resolved; init = 0) * length(time_steps))
     expr_container = SparseAxisArray(contents)
     IOM._assign_container!(container.expressions, ExpressionKey(T, V), expr_container)
     return expr_container
@@ -234,6 +228,7 @@ function _make_post_contingency_slack!(
     outage_id::String,
     name::String,
     t::Int,
+    cost::Float64,
 ) where {S <: VariableType, V <: PSY.ACTransmission}
     slack = JuMP.@variable(
         jump_model,
@@ -241,10 +236,7 @@ function _make_post_contingency_slack!(
         base_name = "$(S)_$(V)_{$(outage_id), $(name), $(t)}",
     )
     slack_container[outage_id, name, t] = slack
-    add_to_objective_invariant_expression!(
-        container,
-        slack * (CONSTRAINT_VIOLATION_SLACK_COST * IOM.get_resolution_in_hours(container)),
-    )
+    add_to_objective_invariant_expression!(container, slack * cost)
     return slack
 end
 
@@ -278,6 +270,7 @@ function add_constraints!(
     con_ub = _add_post_contingency_sparse_constraints!(container, T, V; meta = "ub")
 
     use_slacks = get_use_slacks(device_model)
+    slack_cost = _branch_slack_cost(container, device_model)
     # Local relaxation-slack containers keyed by `(outage_id, name, t)`. Built
     # here (not via `add_variables!`) because the post-contingency axes are only
     # known after `_resolve_monitored_branches`; registered after the loop iff used.
@@ -343,7 +336,7 @@ function add_constraints!(
                         _make_post_contingency_slack!(
                             container, jump_model, slack_ub,
                             PostContingencyFlowActivePowerSlackUpperBound, V,
-                            outage_id, name, t,
+                            outage_id, name, t, slack_cost,
                         )
                     else
                         0.0
@@ -352,7 +345,7 @@ function add_constraints!(
                         _make_post_contingency_slack!(
                             container, jump_model, slack_lb,
                             PostContingencyFlowActivePowerSlackLowerBound, V,
-                            outage_id, name, t,
+                            outage_id, name, t, slack_cost,
                         )
                     else
                         0.0
@@ -375,7 +368,7 @@ function add_constraints!(
                         _make_post_contingency_slack!(
                             container, jump_model, slack_ub,
                             PostContingencyFlowActivePowerSlackUpperBound, V,
-                            outage_id, name, t,
+                            outage_id, name, t, slack_cost,
                         )
                     else
                         0.0
@@ -384,7 +377,7 @@ function add_constraints!(
                         _make_post_contingency_slack!(
                             container, jump_model, slack_lb,
                             PostContingencyFlowActivePowerSlackLowerBound, V,
-                            outage_id, name, t,
+                            outage_id, name, t, slack_cost,
                         )
                     else
                         0.0
@@ -459,8 +452,8 @@ function _controlled_arc_rows(container::OptimizationContainer, network_model::N
 end
 
 """
-The shift-injection adjustments of one registered contingency. On PTDF networks the nodal
-balance carries every arc's `±b·α` pair, so a tripped shifter's pair must be taken back
+The shift-injection adjustments of one registered contingency. The nodal injection
+vector carries every arc's `±b·α` pair, so a tripped shifter's pair must be taken back
 out before the MODF row multiplies the injections:
 
     expr[m, k, t] += Σ_adj delta[t] · (MODF[m, k][from_pos] − MODF[m, k][to_pos])
@@ -547,6 +540,7 @@ function _build_post_contingency_flow_expressions_for_outage(
                 JuMP.add_to_expression!(expressions[t], sensitivity + own, adj.delta[t])
             end
         end
+        foreach(IOM.round_to_zero_or_one!, expressions)
         results[i] = (rep.name, expressions)
     end
     return results
@@ -563,10 +557,8 @@ and registered outage `k`,
 bus order as the MODF columns. On PTDF networks the `ActivePowerBalance` expression IS the
 injection vector (flows are not variables there), and it already includes every arc's
 shift-injection pair — the adjustments remove the pairs of the arcs the outage trips. On
-DCP the injections are recovered from the balance's branch-flow terms (see
-[`_dcp_nodal_injection_expressions`](@ref)) and carry no shift pairs at all; that is
-consistent only because security-constrained DCP models reject every shifted transformer
-at validation.
+DCP the injections are recovered from the branch flows, and
+[`_dcp_nodal_injection_expressions`](@ref) adds the same shift-injection pairs.
 """
 function _add_modf_post_contingency_flow_expressions!(
     container::OptimizationContainer,
@@ -773,6 +765,40 @@ function _add_btheta_flow_injections!(
     return
 end
 
+# Each arc's DC shift-injection pair on the MODF bus rows: `+b·α` at `from`, `-b·α` at `to`.
+# The DCP counterpart of `_add_shift_injections!`, which fills the PTDF nodal balance.
+function _add_dcp_shift_injections!(
+    injections::Matrix{JuMP.AffExpr},
+    container::OptimizationContainer,
+    network_model::NetworkModel{DCPNetworkModel},
+    row_of_bus::Dict{Int, Int},
+    time_steps::UnitRange{Int},
+)
+    controlled_rows = _controlled_arc_rows(container, network_model)
+    for (arc, (rep, phase_row)) in controlled_rows
+        b = _dc_susceptance(rep)
+        from_row = row_of_bus[arc[1]]
+        to_row = row_of_bus[arc[2]]
+        for t in time_steps
+            JuMP.add_to_expression!(injections[from_row, t], b, phase_row[t])
+            JuMP.add_to_expression!(injections[to_row, t], -b, phase_row[t])
+        end
+    end
+    network_reduction = get_network_reduction(network_model)
+    for arc in PNM.get_arc_axis(network_reduction)
+        haskey(controlled_rows, arc) && continue
+        injection = PNM.arc_dc_shift_injection(network_reduction, arc)
+        iszero(injection) && continue
+        from_row = row_of_bus[arc[1]]
+        to_row = row_of_bus[arc[2]]
+        for t in time_steps
+            JuMP.add_to_expression!(injections[from_row, t], injection)
+            JuMP.add_to_expression!(injections[to_row, t], -injection)
+        end
+    end
+    return
+end
+
 """
 Nodal active-power injection expressions on a DCP network, with rows ordered by
 `bus_axis` (the MODF bus axis) so that row `i` multiplies MODF column entry `i`.
@@ -784,6 +810,9 @@ balance, or a `BThetaBranchFlow` expression for a `StaticBranch` branch.
 
 The balance bus axis comes from Dict-ordered reduction-map keys. The code resolves rows by
 bus number and does not assume that the balance axis and the MODF axis have the same order.
+
+The function then adds each arc's DC shift-injection pair (`+b·α` at `from`, `-b·α` at
+`to`), so the vector equals the PTDF nodal balance.
 """
 function _dcp_nodal_injection_expressions(
     container::OptimizationContainer,
@@ -813,6 +842,7 @@ function _dcp_nodal_injection_expressions(
             injections, key, flow_expressions, network_model, row_of_bus, time_steps,
         )
     end
+    _add_dcp_shift_injections!(injections, container, network_model, row_of_bus, time_steps)
     return injections
 end
 
@@ -892,7 +922,7 @@ function construct_device!(
     end
 
     _add_transformer_control_variables!(container, devices, device_model, network_model)
-    add_feedforward_arguments!(container, device_model, devices)
+    add_feedforward_arguments!(container, sys, device_model, devices)
     return
 end
 
@@ -911,9 +941,8 @@ function construct_device!(
 
     # The flows copy the nodal balance, so they are built here, after the network
     # ArgumentConstructStage has added the phase-shift injections to it.
-    add_expressions!(
+    add_ptdf_branch_flow_expressions!(
         container,
-        PTDFBranchFlow,
         devices,
         device_model,
         network_model,
@@ -922,7 +951,7 @@ function construct_device!(
     _add_transformer_control_constraints!(
         container, sys, devices, device_model, network_model,
     )
-    add_feedforward_constraints!(container, device_model, devices)
+    add_feedforward_constraints!(container, sys, device_model, devices)
     add_to_objective_function!(container, devices, device_model, X)
 
     add_post_contingency_flow_expressions!(
@@ -963,6 +992,7 @@ function construct_device!(
     add_variables!(
         container, FlowActivePowerVariable, devices, device_model, network_model,
     )
+    _add_transformer_control_variables!(container, devices, device_model, network_model)
     if get_use_slacks(device_model)
         _add_flow_slacks!(container, devices, device_model, network_model)
     end
@@ -998,7 +1028,7 @@ function construct_device!(
         )
     end
 
-    add_feedforward_arguments!(container, device_model, devices)
+    add_feedforward_arguments!(container, sys, device_model, devices)
     return
 end
 
@@ -1023,7 +1053,7 @@ function construct_device!(
     _add_transformer_control_constraints!(
         container, sys, devices, device_model, network_model,
     )
-    add_feedforward_constraints!(container, device_model, devices)
+    add_feedforward_constraints!(container, sys, device_model, devices)
     add_to_objective_function!(container, devices, device_model, DCPNetworkModel)
 
     add_post_contingency_flow_expressions!(

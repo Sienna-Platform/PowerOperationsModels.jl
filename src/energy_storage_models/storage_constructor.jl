@@ -181,6 +181,16 @@ function _active_power_variables_and_expressions(
             U,
             get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
         )
+        # Only devices carrying the series get the parameter; none means no parameter.
+        series_devices = _storage_target_series_devices(container, devices, model)
+        if !isempty(series_devices)
+            add_parameters!(
+                container,
+                EnergyTargetTimeSeriesParameter,
+                series_devices,
+                model,
+            )
+        end
     end
 
     if get_attribute(model, "cycling_limits")
@@ -360,7 +370,7 @@ function construct_device!(
     end
     process_market_bid_parameters!(container, devices, model, true, true)
 
-    add_feedforward_arguments!(container, model, devices)
+    add_feedforward_arguments!(container, sys, model, devices)
     add_event_arguments!(container, devices, model, network_model)
     return
 end
@@ -448,7 +458,7 @@ function _energy_constraints_and_objective!(
         )
     end
 
-    add_feedforward_constraints!(container, model, devices)
+    add_feedforward_constraints!(container, sys, model, devices)
 
     # TODO issue with time varying MBC.
     add_to_objective_function!(container, devices, model, S)
@@ -524,7 +534,7 @@ function construct_device!(
 
     process_market_bid_parameters!(container, devices, model, true, true)
 
-    add_feedforward_arguments!(container, model, devices)
+    add_feedforward_arguments!(container, sys, model, devices)
     add_event_arguments!(container, devices, model, network_model)
     return
 end

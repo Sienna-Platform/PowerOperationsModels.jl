@@ -64,8 +64,6 @@ objective_function_multiplier(::Type{StorageEnergyShortageVariable}, ::Type{<:Ab
 
 proportional_cost(cost::PSY.StorageCost, ::Type{StorageEnergySurplusVariable}, ::PSY.EnergyReservoirStorage, ::Type{<:AbstractStorageFormulation})=PSY.get_energy_surplus_cost(cost)
 proportional_cost(cost::PSY.StorageCost, ::Type{StorageEnergyShortageVariable}, ::PSY.EnergyReservoirStorage, ::Type{<:AbstractStorageFormulation})=PSY.get_energy_shortage_cost(cost)
-proportional_cost(::PSY.StorageCost, ::Type{StorageChargeCyclingSlackVariable}, ::PSY.EnergyReservoirStorage, ::Type{<:AbstractStorageFormulation})=CYCLE_VIOLATION_COST
-proportional_cost(::PSY.StorageCost, ::Type{StorageDischargeCyclingSlackVariable}, ::PSY.EnergyReservoirStorage, ::Type{<:AbstractStorageFormulation})=CYCLE_VIOLATION_COST
 
 
 IOM.variable_cost(cost::PSY.StorageCost, ::Type{ActivePowerOutVariable}, ::Type{<:PSY.Storage}, ::Type{<:AbstractStorageFormulation})=PSY.get_discharge_variable_cost(cost)
@@ -77,6 +75,8 @@ get_parameter_multiplier(::Type{EnergyTargetParameter}, ::PSY.Storage, ::Type{<:
 get_parameter_multiplier(::Type{EnergyLimitParameter}, ::PSY.Storage, ::Type{<:AbstractStorageFormulation}) = 1.0
 get_parameter_multiplier(::Type{LowerBoundValueParameter}, ::PSY.Storage, ::Type{<:AbstractStorageFormulation}) = 1.0
 get_parameter_multiplier(::Type{UpperBoundValueParameter}, ::PSY.Storage, ::Type{<:AbstractStorageFormulation}) = 1.0
+# The storage_target series converts to energy in system base; PSY applies the capacity and the conversion factor to a CU series.
+time_series_quantity(::Type{EnergyTargetTimeSeriesParameter}, ::PSY.EnergyReservoirStorage, ::Type{StorageDispatchWithReserves}) = :Energy
 
 ############## ReservationVariable, Storage ####################
 get_variable_binary(::Type{<:StorageRegularizationVariable}, ::Type{<:PSY.Storage}, ::Type{<:AbstractStorageFormulation}) = false
@@ -99,6 +99,39 @@ function get_default_time_series_names(
     ::Type{<:Union{FixedOutput, AbstractStorageFormulation}},
 ) where {D <: PSY.Storage}
     return Dict{Type{<:TimeSeriesParameter}, String}()
+end
+
+function get_default_time_series_names(
+    ::Type{PSY.EnergyReservoirStorage},
+    ::Type{StorageDispatchWithReserves},
+)
+    return Dict{Type{<:TimeSeriesParameter}, String}(
+        EnergyTargetTimeSeriesParameter => "storage_target",
+    )
+end
+
+"""
+Return the devices whose energy target comes from the `storage_target` time series. Devices
+without the series use the static `storage_target` field. A series stored only under a type
+the model does not read is an error, so it never falls back to the static field silently.
+"""
+function _storage_target_series_devices(
+    container::OptimizationContainer,
+    devices::Vector{V},
+    model::DeviceModel{V, <:AbstractStorageFormulation},
+) where {V <: PSY.Storage}
+    ts_names = get_time_series_names(model)
+    haskey(ts_names, EnergyTargetTimeSeriesParameter) || return V[]
+    ts_name = ts_names[EnergyTargetTimeSeriesParameter]
+    ts_type = get_default_time_series_type(container)
+    series_devices = V[]
+    for d in devices
+        PSY.has_time_series(d, ts_name) || continue
+        PSY.has_time_series(d, ts_type, ts_name) ||
+            throw(_time_series_type_mismatch(d, ts_name, ts_type))
+        push!(series_devices, d)
+    end
+    return series_devices
 end
 
 function get_default_attributes(
@@ -599,28 +632,7 @@ function add_to_expression!(
     V <: PSY.Storage,
     W <: AbstractDeviceFormulation,
 }
-    variable = get_variable(container, U, V)
-    area_expr = get_expression(container, T, PSY.Area)
-    nodal_expr = get_expression(container, T, PSY.ACBus)
-    network_reduction = get_network_reduction(network_model)
-    for d in devices
-        name = PSY.get_name(d)
-        device_bus = PSY.get_bus(d)
-        area_name = PSY.get_name(PSY.get_area(device_bus))
-        bus_no = PNM.get_mapped_bus_number(network_reduction, device_bus)
-        for t in get_time_steps(container)
-            add_proportional_to_jump_expression!(
-                area_expr[area_name, t],
-                variable[name, t],
-                get_variable_multiplier(U, V, W),
-            )
-            add_proportional_to_jump_expression!(
-                nodal_expr[bus_no, t],
-                variable[name, t],
-                get_variable_multiplier(U, V, W),
-            )
-        end
-    end
+    _add_variable_to_balance!(container, T, U, devices, network_model, device_model)
     return
 end
 
@@ -1314,9 +1326,27 @@ function add_constraints!(
             [time_steps[end]],
         )
 
+    # The parameter exists only for the devices with a storage_target series.
+    if has_container_key(container, EnergyTargetTimeSeriesParameter, V)
+        param_container = get_parameter(container, EnergyTargetTimeSeriesParameter, V)
+        multiplier =
+            get_parameter_multiplier_array(container, EnergyTargetTimeSeriesParameter, V)
+        series_names = Set(axes(multiplier)[1])
+    else
+        series_names = Set{String}()
+    end
+    t_end = time_steps[end]
+
     for d in devices
         name = PSY.get_name(d)
-        target = PSY.get_storage_target(d)
+        # storage_target is a ratio of capacity; EnergyVariable is energy in system base.
+        target = if name in series_names
+            get_parameter_column_refs(param_container, name)[t_end] * multiplier[name, t_end]
+        else
+            PSY.get_storage_target(d) *
+            PSY.get_storage_capacity(d, u"SU") *
+            PSY.get_conversion_factor(d)
+        end
         constraint_container[name, time_steps[end]] = JuMP.@constraint(
             get_jump_model(container),
             energy_var[name, time_steps[end]] - surplus_var[name, time_steps[end]] +
@@ -1625,21 +1655,21 @@ function add_to_objective_function!(
     add_variable_cost!(container, ActivePowerOutVariable, devices, T)
     add_variable_cost!(container, ActivePowerInVariable, devices, T)
     if get_attribute(model, "energy_target")
-        add_proportional_cost!(container, StorageEnergySurplusVariable, devices, T)
-        add_proportional_cost!(container, StorageEnergyShortageVariable, devices, T)
+        add_proportional_cost!(container, StorageEnergySurplusVariable, devices, model)
+        add_proportional_cost!(container, StorageEnergyShortageVariable, devices, model)
     end
     if get_attribute(model, "cycling_limits")
         add_proportional_cost!(
             container,
             StorageChargeCyclingSlackVariable,
             devices,
-            T,
+            model,
         )
         add_proportional_cost!(
             container,
             StorageDischargeCyclingSlackVariable,
             devices,
-            T,
+            model,
         )
     end
     if get_attribute(model, "regularization")
@@ -1659,15 +1689,40 @@ function add_to_objective_function!(
     return
 end
 
-# Storage cycling/energy-target slack penalties are applied only at the final timestep
-# (a single horizon-end accumulator), not per-timestep — so we can't delegate to the
-# IOM default `add_proportional_cost!`, which loops over all timesteps.
-# no test coverage
+# Final-step slack penalties apply at the last time step only, so the IOM default
+# `add_proportional_cost!`, which loops over all time steps, does not fit.
+final_step_cost(
+    model::DeviceModel,
+    ::Any,
+    ::Type{
+        <:Union{StorageChargeCyclingSlackVariable, StorageDischargeCyclingSlackVariable},
+    },
+    ::PSY.EnergyReservoirStorage,
+) = get_slack_penalty(model)
+# The energy target slacks take the costs of a `StorageCost`. Any other cost type has no
+# such costs, so both slacks take the model's slack penalty and the target binds in both
+# directions, like an equality constraint with slacks.
+final_step_cost(
+    model::DeviceModel{U, F},
+    ::Any,
+    ::Type{T},
+    ::PSY.EnergyReservoirStorage,
+) where {U, F, T <: Union{StorageEnergySurplusVariable, StorageEnergyShortageVariable}} =
+    get_slack_penalty(model)
+final_step_cost(
+    ::DeviceModel{U, F},
+    cost::PSY.StorageCost,
+    ::Type{T},
+    d::PSY.EnergyReservoirStorage,
+) where {U, F, T <: Union{StorageEnergySurplusVariable, StorageEnergyShortageVariable}} =
+    proportional_cost(cost, T, d, F)
+
+# Horizon-end energy slack: do not scale the penalty by the step length.
 function add_proportional_cost!(
     container::OptimizationContainer,
     ::Type{T},
     devices::Vector{U},
-    ::Type{F},
+    model::DeviceModel{U, F},
 ) where {
     T <: Union{
         StorageChargeCyclingSlackVariable, StorageDischargeCyclingSlackVariable,
@@ -1680,13 +1735,13 @@ function add_proportional_cost!(
     variable = get_variable(container, T, U)
     for d in devices
         name = PSY.get_name(d)
-        op_cost_data = PSY.get_operation_cost(d)
-        cost_term = proportional_cost(op_cost_data, T, d, F)
+        cost_term = final_step_cost(model, PSY.get_operation_cost(d), T, d)
         IOM.add_cost_term_invariant!(
             container, variable[name, t_end], cost_term,
             ProductionCostExpression, U, name, t_end,
         )
     end
+    return
 end
 
 function calculate_aux_variable_value!(

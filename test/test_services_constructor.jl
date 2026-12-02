@@ -106,7 +106,7 @@ end
     # created and left dangling): its objective coefficient should be the penalty cost.
     obj = JuMP.objective_function(get_jump_model(model))
     @test all(
-        JuMP.coefficient(obj, slack_var["Reserve1", t]) == POM.SERVICES_SLACK_COST for
+        JuMP.coefficient(obj, slack_var["Reserve1", t]) == IOM.SERVICES_SLACK_COST for
         t in time_steps
     )
 end
@@ -166,6 +166,57 @@ end
     end
 end
 
+@testset "service_filter selects the modeled services" begin
+    c_sys5_uc = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
+    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    set_service_model!(
+        template,
+        ServiceModel(
+            OnlineReserve{ReserveUp},
+            RangeReserve;
+            attributes = Dict{String, Any}(
+                "service_filter" => make_selector(OnlineReserve{ReserveUp}, "Reserve1"),
+            ),
+        ),
+    )
+    model = DecisionModel(template, c_sys5_uc; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    container = get_optimization_container(model)
+    rv = IOM.get_variable(
+        container,
+        ActivePowerReserveVariable,
+        IOM.ComponentPairKey{ThermalStandard, OnlineReserve{ReserveUp}},
+    )
+    @test Set(k[1] for k in keys(rv.data)) == Set(["Reserve1"])
+    con = IOM.get_constraint(container, RequirementConstraint, OnlineReserve{ReserveUp})
+    @test Set(axes(con)[1]) == Set(["Reserve1"])
+end
+
+@testset "Service models reject filter_function and a service_filter of another type" begin
+    c_sys5_uc = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
+    for (key, value) in (
+        ("filter_function", x -> PSY.get_name(x) == "Reserve1"),
+        ("service_filter", x -> PSY.get_name(x) == "Reserve1"),
+    )
+        template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+        set_service_model!(
+            template,
+            ServiceModel(
+                OnlineReserve{ReserveUp},
+                RangeReserve;
+                attributes = Dict{String, Any}(key => value),
+            ),
+        )
+        @test_throws IS.ConflictingInputsError DecisionModel(
+            template,
+            c_sys5_uc;
+            optimizer = HiGHS_optimizer,
+        )
+    end
+end
+
 @testset "Services sharing one requirement forecast share a parameter row" begin
     # Bulk `add_time_series!` stores one array for both services, so both resolve to the same
     # UUID. The UUID parameter axis must dedupe or JuMP rejects the repeated axis element.
@@ -203,9 +254,9 @@ end
     vals11 = jump_value.(IOM.get_parameter_column_refs(param_container, "Reserve11"))
     @test vals1 == vals11
 
-    # Sharing the profile does not merge the services: each keeps its own requirement scale.
+    # The series carries the requirement in MW, so the `requirement` field does not scale it.
     multipliers = IOM.get_multiplier_array(param_container)
-    @test multipliers["Reserve11", 1] == 2 * multipliers["Reserve1", 1]
+    @test multipliers["Reserve11", 1] == multipliers["Reserve1", 1]
 end
 
 @testset "Service requirement time series must match the model resolution" begin
@@ -335,7 +386,7 @@ end
     for name in reserve_names
         @test all(JuMP.lower_bound(slack_var[name, t]) == 0.0 for t in time_steps)
         @test all(
-            JuMP.coefficient(obj, slack_var[name, t]) == POM.SERVICES_SLACK_COST for
+            JuMP.coefficient(obj, slack_var[name, t]) == IOM.SERVICES_SLACK_COST for
             t in time_steps
         )
     end
@@ -910,6 +961,68 @@ end
     end
 end
 
+# Lines "4" and "5" of c_sys5_uc have PTDF rows that cancel to ~1e-16 on three buses
+# when summed in opposite directions.
+@testset "PTDF interface sum drops cancellation residue" begin
+    c_sys5_uc = PSB.build_system(PSITestSystems, "c_sys5_uc")
+    interface = TransmissionInterface(;
+        name = "cancel",
+        available = true,
+        active_power_flow_limits = (min = -400.0, max = 400.0),
+        direction_mapping = Dict("4" => 1, "5" => -1),
+        input_basis = u"CU",
+    )
+    interface_lines = [
+        get_component(Line, c_sys5_uc, "4"),
+        get_component(Line, c_sys5_uc, "5"),
+    ]
+    add_service!(c_sys5_uc, interface, interface_lines)
+    template = get_thermal_dispatch_template_network(PTDFNetworkModel)
+    set_service_model!(template, ServiceModel(TransmissionInterface, MaxInterfaceFlow))
+    model = DecisionModel(template, c_sys5_uc; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    expression =
+        IOM.get_expression(container, POM.InterfaceTotalFlow, TransmissionInterface)
+    coefficients = [
+        abs(c) for e in expression["cancel", :] for (c, _) in JuMP.linear_terms(e)
+    ]
+    @test !isempty(coefficients)
+    @test minimum(coefficients) > IOM.EXPRESSION_ROUNDING_TOL
+end
+
+# Lines "1" and "2" of c_sys5_uc share bus 1. With equal reactance and opposite directions,
+# the bus 1 angle coefficient of the DCP interface sum cancels to a near-zero residue.
+@testset "DCP interface sum drops cancellation residue" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
+    line_1 = get_component(Line, sys, "1")
+    line_2 = get_component(Line, sys, "2")
+    PSY.set_x!(line_2, PSY.get_x(line_1, u"SU") * (1 + 1e-12) * u"SU")
+    PSY.set_r!(line_2, PSY.get_r(line_1, u"SU") * u"SU")
+    interface = TransmissionInterface(;
+        name = "cancel",
+        available = true,
+        active_power_flow_limits = (min = -400.0, max = 400.0),
+        direction_mapping = Dict("1" => 1, "2" => -1),
+        input_basis = u"CU",
+    )
+    add_service!(sys, interface, [line_1, line_2])
+    template = get_thermal_dispatch_template_network(DCPNetworkModel)
+    set_service_model!(template, ServiceModel(TransmissionInterface, MaxInterfaceFlow))
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    expression =
+        IOM.get_expression(container, POM.InterfaceTotalFlow, TransmissionInterface)
+    coefficients = [
+        abs(c) for e in expression["cancel", :] for (c, _) in JuMP.linear_terms(e)
+    ]
+    @test !isempty(coefficients)
+    @test minimum(coefficients) > IOM.EXPRESSION_ROUNDING_TOL
+end
+
 @testset "Test Transmission Interface with TimeSeries" begin
     c_sys5_uc = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
     interface = TransmissionInterface(;
@@ -929,10 +1042,12 @@ end
         DateTime("2024-01-01T00:00:00") => zeros(24),
         DateTime("2024-01-02T00:00:00") => zeros(24),
     )
+    limit_mw = PSY.get_active_power_flow_limits(interface, u"MW").max
     forecast_minflow = Deterministic(
         "min_active_power_flow_limit",
         data_minflow,
-        Hour(1),
+        Hour(1);
+        PSB.natural_units("active_power", "MW")...,
     )
     maxflow_day = [
         0.9, 0.85, 0.95, 0.2, 0.15, 0.2,
@@ -941,13 +1056,14 @@ end
         0.9, 0.85, 0.95, 0.2, 0.6, 0.6,
     ]
     data_maxflow = Dict(
-        DateTime("2024-01-01T00:00:00") => maxflow_day,
-        DateTime("2024-01-02T00:00:00") => maxflow_day,
+        DateTime("2024-01-01T00:00:00") => limit_mw .* maxflow_day,
+        DateTime("2024-01-02T00:00:00") => limit_mw .* maxflow_day,
     )
     forecast_maxflow = Deterministic(
         "max_active_power_flow_limit",
         data_maxflow,
-        Hour(1),
+        Hour(1);
+        PSB.natural_units("active_power", "MW")...,
     )
     add_time_series!(c_sys5_uc, interface, forecast_minflow)
     add_time_series!(c_sys5_uc, interface, forecast_maxflow)
@@ -1002,6 +1118,26 @@ end
     @test all(JuMP.coefficient(obj, slack_up["west_east", t]) == 1e5 for t in time_steps)
 end
 
+# The series is the limit in MW: `factor` times the static limit the name picks.
+function _add_interface_limit_ts!(sys, interface, ts_name, factor)
+    limits = PSY.get_active_power_flow_limits(interface, u"MW")
+    if startswith(ts_name, "min")
+        limit = limits.min
+    else
+        limit = limits.max
+    end
+    data = Dict(
+        DateTime("2024-01-01T00:00:00") => fill(factor * limit, 24),
+        DateTime("2024-01-02T00:00:00") => fill(factor * limit, 24),
+    )
+    add_time_series!(
+        sys,
+        interface,
+        Deterministic(ts_name, data, Hour(1); PSB.natural_units("active_power", "MW")...),
+    )
+    return
+end
+
 @testset "Interface flow-limit params are one container per type" begin
     # MaxInterfaceFlow builds Min/MaxInterfaceFlowLimitParameter as one container per type
     # over all interface names; the 3-arg fetch below proves the per-type container.
@@ -1014,15 +1150,7 @@ end
     )
     add_service!(sys, interface, [get_component(Line, sys, l) for l in ("1", "2", "6")])
     for ts_name in ("min_active_power_flow_limit", "max_active_power_flow_limit")
-        data = Dict(
-            DateTime("2024-01-01T00:00:00") => fill(0.5, 24),
-            DateTime("2024-01-02T00:00:00") => fill(0.5, 24),
-        )
-        add_time_series!(
-            sys,
-            interface,
-            Deterministic(ts_name, data, Hour(1)),
-        )
+        _add_interface_limit_ts!(sys, interface, ts_name, 0.5)
     end
 
     template = get_thermal_dispatch_template_network(DCPNetworkModel)
@@ -1044,15 +1172,6 @@ end
     @test size(
         IOM.get_constraint(container, POM.InterfaceFlowLimit, TransmissionInterface, "ub"),
     ) == (1, 24)
-end
-
-function _add_interface_limit_ts!(sys, interface, ts_name, factor)
-    data = Dict(
-        DateTime("2024-01-01T00:00:00") => fill(factor, 24),
-        DateTime("2024-01-02T00:00:00") => fill(factor, 24),
-    )
-    add_time_series!(sys, interface, Deterministic(ts_name, data, Hour(1)))
-    return
 end
 
 function _add_test_interface!(sys, name, lines)
@@ -1725,6 +1844,60 @@ end
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 end
 
+@testset "Two GroupReserves of one type each get their own requirement row" begin
+    # Regression for #324: every group of the type gets its own row, summing only its members.
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true))
+    members = Dict("group_a" => "Reserve1", "group_b" => "Reserve11")
+    requirements = Dict("group_a" => 0.1, "group_b" => 0.2)
+    for (name, member) in members
+        group = GroupReserve{ReserveUp}(;
+            name = name,
+            available = true,
+            requirement = requirements[name] * get_base_power(sys),
+        )
+        add_service!(
+            sys,
+            group,
+            Service[PSY.get_component(OnlineReserve{ReserveUp}, sys, member)],
+        )
+    end
+
+    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    set_service_model!(template, ServiceModel(OnlineReserve{ReserveUp}, RangeReserve))
+    set_service_model!(
+        template,
+        ServiceModel(GroupReserve{ReserveUp}, GroupRangeReserve),
+    )
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+
+    container = get_optimization_container(model)
+    rv = IOM.get_variable(
+        container,
+        ActivePowerReserveVariable,
+        IOM.ComponentPairKey{ThermalStandard, OnlineReserve{ReserveUp}},
+    )
+    con = IOM.get_constraint(container, RequirementConstraint, GroupReserve{ReserveUp})
+    @test Set(axes(con)[1]) == Set(keys(members))
+    for (name, member) in members, t in IOM.get_time_steps(container)
+        c = con[name, t]
+        @test JuMP.normalized_rhs(c) ≈ requirements[name]
+        n_member = 0
+        for (key, var) in rv.data
+            key[3] == t || continue
+            expected = 0.0
+            if key[1] == member
+                expected = 1.0
+                n_member += 1
+            end
+            @test JuMP.normalized_coefficient(c, var) == expected
+        end
+        @test n_member > 0
+        @test length(JuMP.constraint_object(c).func.terms) == n_member
+    end
+end
+
 @testset "GroupReserve builds and solves for ReserveDown" begin
     # Direction parity: a GroupReserve{ReserveDown} over a down reserve.
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true))
@@ -1763,7 +1936,7 @@ end
     group = GroupReserve{ReserveUp}(;
         name = "group_up",
         available = true,
-        requirement = req,
+        requirement = req * get_base_power(sys),
     )
     add_service!(sys, group, Service[r1])
 
@@ -2233,14 +2406,14 @@ end
         [get_component(Line, c_sys5_uc, n) for n in interface_line_names],
     )
 
-    function _filtered_template(net, filter_selector)
+    function _filtered_template(net, device_filter)
         template = get_thermal_dispatch_template_network(net)
         set_device_model!(
             template,
             DeviceModel(
                 Line,
                 StaticBranch;
-                attributes = Dict("filter_selector" => filter_selector),
+                attributes = Dict("device_filter" => device_filter),
             ),
         )
         set_service_model!(
@@ -2262,7 +2435,7 @@ end
         @test err isa IS.ConflictingInputsError
         message = err.msg
         @test occursin("west_east", message)
-        @test occursin("filter_selector", message)
+        @test occursin("device_filter", message)
         @test occursin("\"2\", \"6\"", message)
         @test !occursin("\"1\"", message)
     end
@@ -2378,7 +2551,7 @@ end
             AreaInterchange,
             StaticBranch;
             attributes = Dict(
-                "filter_selector" => make_selector(AreaInterchange, "interchange1_2"),
+                "device_filter" => make_selector(AreaInterchange, "interchange1_2"),
             ),
         ),
     )

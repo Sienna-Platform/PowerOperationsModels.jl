@@ -272,24 +272,415 @@ end
     @test n_checked >= 1
 end
 
-@testset "Security-constrained formulation rejected for ThreeWindingTransformer" begin
-    # SC branch formulations are not implemented for ThreeWindingTransformer.
-    # Configuring one must raise at template validation.
-    branch_models = IOM.BranchModelContainer()
-    branch_models[nameof(PSY.ThreeWindingTransformer)] =
-        DeviceModel(PSY.ThreeWindingTransformer, POM.SecurityConstrainedStaticBranch)
-    @test_throws IS.ConflictingInputsError POM._check_security_constrained_three_winding_transformer(
-        branch_models,
+# A line contingency that monitors every branch, the three-winding transformer included,
+# on a model that keeps the transformer on StaticBranch.
+function _t3w_monitored_line_outage_model(sys::PSY.System)
+    outage = PSY.GeometricDistributionForcedOutage(;
+        mean_time_to_recovery = 10,
+        outage_transition_probability = 0.9999,
+        monitored_components = collect(get_components(PSY.ACTransmission, sys)),
     )
+    PSY.add_supplemental_attribute!(sys, get_component(PSY.Line, sys, "1"), outage)
+    template = get_thermal_dispatch_template_network(
+        NetworkModel(
+            PTDFNetworkModel;
+            network_source = PrebuiltMatrixSource(PNM.VirtualPTDF(sys)),
+        ),
+    )
+    set_device_model!(template, PSY.Line, POM.SecurityConstrainedStaticBranch)
+    set_device_model!(template, PSY.ThreeWindingTransformer, StaticBranch)
+    return DecisionModel(template, sys; optimizer = HiGHS_optimizer), outage
+end
 
-    # Allowed combinations must pass.
-    ok_models = IOM.BranchModelContainer()
-    ok_models[nameof(PSY.ThreeWindingTransformer)] =
-        DeviceModel(PSY.ThreeWindingTransformer, POM.StaticBranch)
-    ok_models[nameof(PSY.Line)] =
-        DeviceModel(PSY.Line, POM.SecurityConstrainedStaticBranch)
-    @test isnothing(
-        POM._check_security_constrained_three_winding_transformer(ok_models),
+@testset "A monitored ThreeWindingTransformer is monitored per winding" begin
+    sys = _sys5_with_3w()
+    ps_model, outage = _t3w_monitored_line_outage_model(sys)
+    @test build!(ps_model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+
+    container = IOM.get_optimization_container(ps_model)
+    network_model = IOM.get_network_model(IOM.get_template(ps_model))
+    net_reduction_data = POM.get_branch_catalog(network_model)
+    winding_arcs = PNM.get_name_to_arc_map(net_reduction_data, PSY.ThreeWindingTransformer)
+    windings = ["$(T3W_NAME)_winding_$(i)" for i in 1:3]
+    pcbf = IOM.get_expression(container, POM.PostContingencyBranchFlow, PSY.Line)
+    @test issubset(windings, Set(name for (_, name, _) in keys(pcbf.data)))
+
+    ground_truth_modf = PNM.VirtualMODF(sys)
+    ctg = PNM.get_registered_contingencies(ground_truth_modf)[IS.get_id(outage)]
+    nodal_balance = IOM.get_expression(container, POM.ActivePowerBalance, PSY.ACBus).data
+    con_ub = IOM.get_constraints(container)[IOM.ConstraintKey(
+        POM.PostContingencyFlowRateConstraint, PSY.Line, "ub",
+    )]
+    con_lb = IOM.get_constraints(container)[IOM.ConstraintKey(
+        POM.PostContingencyFlowRateConstraint, PSY.Line, "lb",
+    )]
+    n_checked = 0
+    for (outage_id_str, name, t) in keys(pcbf.data)
+        name in windings || continue
+        arc = winding_arcs[name]
+        modf_col = ground_truth_modf[arc, ctg]
+        nz_idx = [i for i in eachindex(modf_col) if abs(modf_col[i]) > POM.PTDF_ZERO_TOL]
+        expected = IOM.get_hinted_aff_expr(length(nz_idx))
+        for i in nz_idx
+            JuMP.add_to_expression!(expected, modf_col[i], nodal_balance[i, t])
+        end
+        actual = pcbf[outage_id_str, name, t]
+        @test _affexpr_approx_equal(actual, expected)
+        limits =
+            POM._emergency_flow_limits(PNM.get_reduction_entry(net_reduction_data, arc))
+        expr_const = JuMP.constant(actual)
+        @test JuMP.normalized_rhs(con_ub[outage_id_str, name, t]) + expr_const ≈ limits.max
+        @test JuMP.normalized_rhs(con_lb[outage_id_str, name, t]) + expr_const ≈ limits.min
+        n_checked += 1
+    end
+    @test n_checked == 3 * length(IOM.get_time_steps(container))
+end
+
+@testset "An unavailable winding of a monitored ThreeWindingTransformer is skipped" begin
+    sys = _sys5_with_3w()
+    transformer = get_component(PSY.ThreeWindingTransformer, sys, T3W_NAME)
+    PSY.set_available!(PSY.get_tertiary_circuit(transformer), false)
+    # The tertiary winding is its terminal's only connection, so a line keeps that bus in
+    # the network once the winding is out.
+    _tie_t3w_terminal!(sys, 2)
+    ps_model, _ = _t3w_monitored_line_outage_model(sys)
+    @test build!(ps_model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+
+    container = IOM.get_optimization_container(ps_model)
+    pcbf = IOM.get_expression(container, POM.PostContingencyBranchFlow, PSY.Line)
+    monitored_windings =
+        Set(name for (_, name, _) in keys(pcbf.data) if startswith(name, T3W_NAME))
+    @test monitored_windings == Set(T3W_WINDINGS[1:2])
+    @test occursin(
+        r"1 monitored component\(s\) across 1 outage\(s\) are unavailable",
+        read(IOM.get_log_file(ps_model), String),
+    )
+end
+
+# An outage of the three-winding transformer that monitors every branch.
+function _add_t3w_outage!(sys::PSY.System)
+    outage = PSY.GeometricDistributionForcedOutage(;
+        mean_time_to_recovery = 10,
+        outage_transition_probability = 0.9999,
+        monitored_components = collect(get_components(PSY.ACTransmission, sys)),
+    )
+    transformer = get_component(PSY.ThreeWindingTransformer, sys, T3W_NAME)
+    PSY.add_supplemental_attribute!(sys, transformer, outage)
+    return outage
+end
+
+# Adds one outage of the transformer and a model with `Line` and the transformer on
+# `SecurityConstrainedStaticBranch`. `device_kwargs` go to the transformer's DeviceModel.
+function _t3w_outage_model(
+    sys::PSY.System;
+    network = PTDFNetworkModel,
+    network_kwargs = (;),
+    transformer_formulation = POM.SecurityConstrainedStaticBranch,
+    device_kwargs...,
+)
+    outage = _add_t3w_outage!(sys)
+    template =
+        get_thermal_dispatch_template_network(NetworkModel(network; network_kwargs...))
+    set_device_model!(template, PSY.Line, POM.SecurityConstrainedStaticBranch)
+    set_device_model!(
+        template,
+        DeviceModel(PSY.ThreeWindingTransformer, transformer_formulation; device_kwargs...),
+    )
+    return DecisionModel(template, sys; optimizer = HiGHS_optimizer), outage
+end
+
+function _build_t3w_model!(model)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    return IOM.get_optimization_container(model)
+end
+
+# Catalog name => arc for every branch of `sys`; a three-winding transformer appears as its
+# windings.
+function _t3w_branch_arcs(model, sys::PSY.System)
+    catalog = POM.get_branch_catalog(IOM.get_network_model(IOM.get_template(model)))
+    arcs = Dict{String, Tuple{Int, Int}}()
+    for T in unique(typeof.(get_components(PSY.ACTransmission, sys)))
+        merge!(arcs, PNM.get_name_to_arc_map(catalog, T))
+    end
+    return arcs
+end
+
+_t3w_rows(container, T = PSY.ThreeWindingTransformer) =
+    IOM.get_expression(container, POM.PostContingencyBranchFlow, T)
+
+_t3w_row_names(container) = Set(name for (_, name, _) in keys(_t3w_rows(container).data))
+
+# Checks every post-contingency row of the `T` model against an independently built
+# `VirtualMODF` applied to the nodal balance, and its bounds against the monitored entry's
+# emergency rating. Returns the number of rows checked.
+function _check_t3w_ground_truth(
+    model,
+    sys::PSY.System,
+    outage;
+    T = PSY.ThreeWindingTransformer,
+    modf_kwargs = (;),
+)
+    container = IOM.get_optimization_container(model)
+    catalog = POM.get_branch_catalog(IOM.get_network_model(IOM.get_template(model)))
+    arcs = _t3w_branch_arcs(model, sys)
+    modf = PNM.VirtualMODF(sys; modf_kwargs...)
+    ctg = PNM.get_registered_contingencies(modf)[IS.get_id(outage)]
+    nodal_balance = IOM.get_expression(container, POM.ActivePowerBalance, PSY.ACBus).data
+    con_ub = IOM.get_constraint(
+        container, IOM.ConstraintKey(POM.PostContingencyFlowRateConstraint, T, "ub"),
+    )
+    con_lb = IOM.get_constraint(
+        container, IOM.ConstraintKey(POM.PostContingencyFlowRateConstraint, T, "lb"),
+    )
+    rows = _t3w_rows(container, T)
+    n_checked = 0
+    for (outage_id, name, t) in keys(rows.data)
+        arc = arcs[name]
+        modf_col = modf[arc, ctg]
+        nz_idx = [i for i in eachindex(modf_col) if abs(modf_col[i]) > POM.PTDF_ZERO_TOL]
+        expected = IOM.get_hinted_aff_expr(length(nz_idx))
+        for i in nz_idx
+            JuMP.add_to_expression!(expected, modf_col[i], nodal_balance[i, t])
+        end
+        actual = rows[outage_id, name, t]
+        @test _affexpr_approx_equal(actual, expected)
+        limits = POM._emergency_flow_limits(PNM.get_reduction_entry(catalog, arc))
+        expr_const = JuMP.constant(actual)
+        @test JuMP.normalized_rhs(con_ub[outage_id, name, t]) + expr_const ≈ limits.max
+        @test JuMP.normalized_rhs(con_lb[outage_id, name, t]) + expr_const ≈ limits.min
+        n_checked += 1
+    end
+    return n_checked
+end
+
+_t3w_contingency(sys::PSY.System, outage) =
+    PNM.get_registered_contingencies(PNM.VirtualMODF(sys))[IS.get_id(outage)]
+
+@testset "Full ThreeWindingTransformer outage matches MODF ground truth (islanding)" begin
+    sys = _sys5_with_3w()
+    model, outage = _t3w_outage_model(sys)
+    container = _build_t3w_model!(model)
+
+    modf = PNM.VirtualMODF(sys)
+    ctg = PNM.get_registered_contingencies(modf)[IS.get_id(outage)]
+    @test ctg.modification.is_islanding
+    @test length(ctg.modification.arc_modifications) == 3
+
+    arcs = _t3w_branch_arcs(model, sys)
+    @test issubset(T3W_WINDINGS, keys(arcs))
+    @test _t3w_row_names(container) == Set(keys(arcs))
+    n_steps = length(IOM.get_time_steps(container))
+    @test _check_t3w_ground_truth(model, sys, outage) == length(arcs) * n_steps
+
+    # Both terminal buses connect only through the transformer, so the outage leaves no
+    # monitored flow sensitive to their injections.
+    bus_lookup = PNM.get_bus_lookup(modf)
+    for arc in values(arcs), bus in T3W_TERMINALS
+        @test modf[arc, ctg][bus_lookup[bus]] == 0.0
+    end
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+end
+
+@testset "Full ThreeWindingTransformer outage matches MODF ground truth (no islanding)" begin
+    sys = _sys5_with_3w()
+    _tie_t3w_terminals!(sys)
+    model, outage = _t3w_outage_model(sys)
+    container = _build_t3w_model!(model)
+
+    ctg = _t3w_contingency(sys, outage)
+    @test !ctg.modification.is_islanding
+    @test length(ctg.modification.arc_modifications) == 3
+
+    arcs = _t3w_branch_arcs(model, sys)
+    @test _t3w_row_names(container) == Set(keys(arcs))
+    n_steps = length(IOM.get_time_steps(container))
+    @test _check_t3w_ground_truth(model, sys, outage) == length(arcs) * n_steps
+
+    # The transformer is both outaged and monitored: a tripped winding carries no flow.
+    rows = _t3w_rows(container)
+    outage_id = string(IS.get_id(outage))
+    for winding in T3W_WINDINGS, t in 1:n_steps
+        row = rows[outage_id, winding, t]
+        @test isempty(JuMP.linear_terms(row))
+        @test iszero(JuMP.constant(row))
+    end
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+end
+
+@testset "Outage of a ThreeWindingTransformer with a winding already out of service" begin
+    sys = _sys5_with_3w()
+    _tie_t3w_terminals!(sys)
+    transformer = get_component(PSY.ThreeWindingTransformer, sys, T3W_NAME)
+    PSY.set_available!(PSY.get_tertiary_circuit(transformer), false)
+    model, outage = _t3w_outage_model(sys)
+    container = _build_t3w_model!(model)
+
+    @test length(_t3w_contingency(sys, outage).modification.arc_modifications) == 2
+    windings = filter(name -> startswith(name, T3W_NAME), _t3w_row_names(container))
+    @test windings == Set(T3W_WINDINGS[1:2])
+    n_steps = length(IOM.get_time_steps(container))
+    @test _check_t3w_ground_truth(model, sys, outage) ==
+          length(_t3w_branch_arcs(model, sys)) * n_steps
+    @test occursin(
+        r"1 monitored component\(s\) across 1 outage\(s\) are unavailable",
+        read(IOM.get_log_file(model), String),
+    )
+end
+
+@testset "DCP ThreeWindingTransformer outage matches MODF x injection ground truth" begin
+    sys = _sys5_with_3w()
+    _tie_t3w_terminals!(sys)
+    model, outage = _t3w_outage_model(sys; network = POM.DCPNetworkModel)
+    container = _build_t3w_model!(model)
+    time_steps = IOM.get_time_steps(container)
+
+    # Independent oracle: the nodal injections are the branch flows by KCL over the
+    # catalog arcs, f leaving its from-bus and arriving at its to-bus.
+    modf = PNM.VirtualMODF(sys)
+    ctg = PNM.get_registered_contingencies(modf)[IS.get_id(outage)]
+    bus_axis = PNM.get_bus_axis(modf)
+    arcs = _t3w_branch_arcs(model, sys)
+    injection = Dict((bus, t) => zero(JuMP.AffExpr) for bus in bus_axis, t in time_steps)
+    for T in (PSY.Line, PSY.ThreeWindingTransformer)
+        flows = IOM.get_variable(container, POM.FlowActivePowerVariable, T)
+        for name in axes(flows)[1], t in time_steps
+            from_bus, to_bus = arcs[name]
+            JuMP.add_to_expression!(injection[(from_bus, t)], 1.0, flows[name, t])
+            JuMP.add_to_expression!(injection[(to_bus, t)], -1.0, flows[name, t])
+        end
+    end
+
+    rows = _t3w_rows(container)
+    @test _t3w_row_names(container) == Set(keys(arcs))
+    n_checked = 0
+    for (outage_id, name, t) in keys(rows.data)
+        modf_col = modf[arcs[name], ctg]
+        expected = zero(JuMP.AffExpr)
+        for i in eachindex(modf_col)
+            abs(modf_col[i]) > POM.PTDF_ZERO_TOL || continue
+            JuMP.add_to_expression!(expected, modf_col[i], injection[(bus_axis[i], t)])
+        end
+        @test _affexpr_approx_equal(rows[outage_id, name, t], expected)
+        n_checked += 1
+    end
+    @test n_checked == length(arcs) * length(time_steps)
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+end
+
+@testset "Radial ThreeWindingTransformer terminals survive reduction under an outage" begin
+    # Both terminals connect only through the transformer, so a radial reduction would
+    # eliminate them, and then the star bus, unless the outage pins them.
+    sys = _sys5_with_3w()
+    model, outage = _t3w_outage_model(
+        sys;
+        network_kwargs = (network_source = SystemNetworkSource(PNM.RadialReduction()),),
+    )
+    container = _build_t3w_model!(model)
+    network_model = IOM.get_network_model(IOM.get_template(model))
+    bus_axis = PNM.get_bus_axis(IOM.get_contingency_matrix(network_model))
+    @test issubset((T3W_TERMINALS..., T3W_STAR_NUMBER), bus_axis)
+    @test bus_axis == PNM.get_bus_axis(PNM.VirtualMODF(sys))
+    @test length(_t3w_contingency(sys, outage).modification.arc_modifications) == 3
+    n_steps = length(IOM.get_time_steps(container))
+    @test _check_t3w_ground_truth(model, sys, outage) ==
+          length(_t3w_branch_arcs(model, sys)) * n_steps
+end
+
+@testset "An outage of a ThreeWindingTransformer and a Line together matches MODF ground truth" begin
+    sys = _sys5_with_3w()
+    _tie_t3w_terminals!(sys)
+    model, outage = _t3w_outage_model(sys)
+    PSY.add_supplemental_attribute!(sys, get_component(PSY.Line, sys, "1"), outage)
+    container = _build_t3w_model!(model)
+
+    @test length(_t3w_contingency(sys, outage).modification.arc_modifications) == 4
+    arcs = _t3w_branch_arcs(model, sys)
+    n_rows = length(arcs) * length(IOM.get_time_steps(container))
+    # Both models claim the outage; each holds every monitored row.
+    for T in (PSY.Line, PSY.ThreeWindingTransformer)
+        @test Set(name for (_, name, _) in keys(_t3w_rows(container, T).data)) ==
+              Set(keys(arcs))
+        @test _check_t3w_ground_truth(model, sys, outage; T = T) == n_rows
+    end
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+end
+
+@testset "An outaged winding with a fixed phase shift removes its shift injection" begin
+    sys = _sys5_with_3w()
+    _tie_t3w_terminals!(sys)
+    transformer = get_component(PSY.ThreeWindingTransformer, sys, T3W_NAME)
+    alpha = 0.1
+    PSY.set_alpha!(PSY.get_secondary_circuit(transformer), alpha)
+    model, outage = _t3w_outage_model(sys)
+    container = _build_t3w_model!(model)
+
+    modf = PNM.VirtualMODF(sys)
+    ctg = PNM.get_registered_contingencies(modf)[IS.get_id(outage)]
+    arcs = _t3w_branch_arcs(model, sys)
+    shifted_arc = arcs[T3W_WINDINGS[2]]
+    # A lossless winding with unit tap injects α / x; every star leg has x = 0.1.
+    injection =
+        PNM.arc_dc_shift_injection(PNM.get_network_reduction_data(modf), shifted_arc)
+    @test injection ≈ alpha / 0.1
+    bus_lookup = PNM.get_bus_lookup(modf)
+    from_pos, to_pos = bus_lookup[shifted_arc[1]], bus_lookup[shifted_arc[2]]
+    nodal_balance = IOM.get_expression(container, POM.ActivePowerBalance, PSY.ACBus).data
+
+    rows = _t3w_rows(container)
+    rows_with_shift = 0
+    for (outage_id, name, t) in keys(rows.data)
+        col = modf[arcs[name], ctg]
+        expected = zero(JuMP.AffExpr)
+        for i in eachindex(col)
+            JuMP.add_to_expression!(expected, col[i], nodal_balance[i, t])
+        end
+        # The nodal balance still carries the tripped winding's `±b·α` pair; the post-
+        # contingency network has no such winding, so the pair comes back out.
+        shift = injection * (col[from_pos] - col[to_pos])
+        JuMP.add_to_expression!(expected, -shift)
+        @test _affexpr_approx_equal(rows[outage_id, name, t], expected)
+        abs(shift) > 1e-8 && (rows_with_shift += 1)
+    end
+    @test rows_with_shift > 0
+end
+
+@testset "ThreeWindingTransformer outage slacks cover every post-contingency row" begin
+    sys = _sys5_with_3w()
+    model, _ = _t3w_outage_model(sys; use_slacks = true)
+    container = _build_t3w_model!(model)
+    row_keys = Set(keys(_t3w_rows(container).data))
+    @test !isempty(row_keys)
+    for S in (
+        POM.PostContingencyFlowActivePowerSlackUpperBound,
+        POM.PostContingencyFlowActivePowerSlackLowerBound,
+    )
+        slack = IOM.get_variable(container, S, PSY.ThreeWindingTransformer)
+        @test Set(keys(slack.data)) == row_keys
+    end
+end
+
+@testset "ThreeWindingTransformer model models only the selected outage" begin
+    sys = _sys5_with_3w()
+    selected = _add_t3w_outage!(sys)
+    model, _ = _t3w_outage_model(sys; selected_outages = [selected])
+    container = _build_t3w_model!(model)
+    @test Set(k[1] for k in keys(_t3w_rows(container).data)) ==
+          Set([string(IS.get_id(selected))])
+end
+
+@testset "ThreeWindingTransformer outage without a transformer SC model is dropped" begin
+    sys = _sys5_with_3w()
+    model, _ = _t3w_outage_model(sys; transformer_formulation = StaticBranch)
+    container = _build_t3w_model!(model)
+    @test !IOM.has_container_key(
+        container, POM.PostContingencyBranchFlow, PSY.ThreeWindingTransformer,
+    )
+    @test occursin(
+        r"no DeviceModel with\s+an AbstractSecurityConstrainedStaticBranch formulation\s+covers those types",
+        read(IOM.get_log_file(model), String),
     )
 end
 
@@ -378,77 +769,230 @@ end
     @test n_checked >= 1
 end
 
-@testset "SecurityConstrainedStaticBranch auto-discovers all supplemental-attribute outages" begin
-    # ADAPTED from the upstream "respects user-supplied outages on DeviceModel"
-    # testset. The explicit `outages = [...]` kwarg path could NOT be ported:
-    # the IOM `DeviceModel(...; outages)` kwarg is typed
-    # `AbstractVector{<:IS.InfrastructureSystemsComponent}`, but outage objects
-    # (`GeometricDistributionForcedOutage`) are `IS.SupplementalAttribute`s, a
-    # sibling branch of `InfrastructureSystemsType`, so they are rejected at
-    # construction (TypeError). The auto-discover path (empty kwarg) is the
-    # portable, exercised path and is asserted here in full: every outage in
-    # the system's supplemental attributes must land in the DeviceModel and in
-    # the post-contingency constraint container's outage-id axis.
-    c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
-    all_branches = collect(get_components(PSY.ACTransmission, c_sys5))
-    outage_components = ["1", "2", "3"]
-    outage_ids = Int[]
-    for line_name in outage_components
-        component = get_component(PSY.ACTransmission, c_sys5, line_name)
-        transition_data = PSY.GeometricDistributionForcedOutage(;
-            mean_time_to_recovery = 10,
-            outage_transition_probability = 0.9999,
-            monitored_components = all_branches,
-        )
-        PSY.add_supplemental_attribute!(c_sys5, component, transition_data)
-        push!(outage_ids, IS.get_id(transition_data))
-    end
+function _add_line_outage!(sys::PSY.System, line_name::String)
+    outage = PSY.GeometricDistributionForcedOutage(;
+        mean_time_to_recovery = 10,
+        outage_transition_probability = 0.9999,
+        monitored_components = collect(get_components(PSY.ACTransmission, sys)),
+    )
+    line = get_component(PSY.ACTransmission, sys, line_name)
+    PSY.add_supplemental_attribute!(sys, line, outage)
+    return outage
+end
 
-    auto_template = get_thermal_dispatch_template_network(
-        NetworkModel(PTDFNetworkModel),
-    )
-    set_device_model!(auto_template, PSY.Line, POM.SecurityConstrainedStaticBranch)
+function _sc_branch_template(line_model::DeviceModel)
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    set_device_model!(template, line_model)
     set_device_model!(
-        auto_template,
+        template,
         PSY.TwoWindingTransformer,
         POM.SecurityConstrainedStaticBranch,
     )
-    set_device_model!(
-        auto_template,
-        PSY.TwoWindingTransformer,
-        POM.SecurityConstrainedStaticBranch,
-    )
-    auto_model = DecisionModel(auto_template, c_sys5; optimizer = HiGHS_optimizer)
-    @test build!(auto_model; output_dir = mktempdir(; cleanup = true)) ==
+    return template
+end
+
+function _build_sc_model(template, sys::PSY.System)
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
-    auto_line_outages =
-        IOM.get_outages(IOM.get_model(IOM.get_template(auto_model), PSY.Line))
-    @test Set(keys(auto_line_outages)) == Set(outage_ids)
+    return model
+end
 
-    container = IOM.get_optimization_container(auto_model)
+_resolved_line_outages(model) =
+    Set(keys(IOM.get_outages(IOM.get_model(IOM.get_template(model), PSY.Line))))
+
+function _post_contingency_outage_axis(model)
+    container = IOM.get_optimization_container(model)
     con_ub = IOM.get_constraint(
         container,
         IOM.ConstraintKey(POM.PostContingencyFlowRateConstraint, PSY.Line, "ub"),
     )
-    ub_outages = Set(k[1] for k in keys(con_ub.data))
-    @test ub_outages == Set(string(u) for u in outage_ids)
+    return Set(k[1] for k in keys(con_ub.data))
 end
 
-@testset "DeviceModel.outages kwarg is dropped with a warning for non-SC formulations" begin
-    # ADAPTED: upstream passes `GeometricDistributionForcedOutage` objects to the
-    # `outages` kwarg, but IOM types it `AbstractVector{<:InfrastructureSystemsComponent}`
-    # and outage objects are `SupplementalAttribute`s, which the kwarg rejects at
-    # construction. The warn-and-drop branch in `_add_device_model_outages`
-    # triggers on *any* non-empty `InfrastructureSystemsComponent` vector when
-    # the formulation is not security-constrained, so we exercise it with a real
-    # `PSY.Line` component (only `IS.get_id` is called on each entry). The
-    # warning is emitted by the `DeviceModel` constructor itself (before any
-    # `build!`/`with_logger` wrapping), so `@test_logs` captures it directly.
+_registered_outages(model) = Set(
+    keys(
+        PNM.get_registered_contingencies(
+            IOM.get_contingency_matrix(IOM.get_network_model(IOM.get_template(model))),
+        ),
+    ),
+)
+
+@testset "SecurityConstrainedStaticBranch auto-discovers all supplemental-attribute outages" begin
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
-    line = first(get_components(PSY.ACTransmission, c_sys5))
+    outage_ids = Set(IS.get_id(_add_line_outage!(c_sys5, name)) for name in ["1", "2", "3"])
+    model = _build_sc_model(
+        _sc_branch_template(DeviceModel(PSY.Line, POM.SecurityConstrainedStaticBranch)),
+        c_sys5,
+    )
+    @test _resolved_line_outages(model) == outage_ids
+    @test _post_contingency_outage_axis(model) == Set(string.(outage_ids))
+end
+
+@testset "SecurityConstrainedStaticBranch models only the selected outages" begin
+    c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
+    outages = [_add_line_outage!(c_sys5, name) for name in ["1", "2", "3"]]
+    selected = [outages[1], outages[3]]
+    selected_ids = Set(IS.get_id.(selected))
+    model = _build_sc_model(
+        _sc_branch_template(
+            DeviceModel(
+                PSY.Line,
+                POM.SecurityConstrainedStaticBranch;
+                selected_outages = selected,
+            ),
+        ),
+        c_sys5,
+    )
+    @test _resolved_line_outages(model) == selected_ids
+    @test _post_contingency_outage_axis(model) == Set(string.(selected_ids))
+    @test _registered_outages(model) == selected_ids
+end
+
+@testset "SecurityConstrainedStaticBranch with an empty outage selection models no outages" begin
+    c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
+    for name in ["1", "2", "3"]
+        _add_line_outage!(c_sys5, name)
+    end
+    model = _build_sc_model(
+        _sc_branch_template(
+            DeviceModel(
+                PSY.Line,
+                POM.SecurityConstrainedStaticBranch;
+                selected_outages = PSY.Outage[],
+            ),
+        ),
+        c_sys5,
+    )
+    @test isempty(_resolved_line_outages(model))
+    @test isempty(_post_contingency_outage_axis(model))
+    @test isempty(_registered_outages(model))
+end
+
+function _add_unmonitored_line_outage!(sys::PSY.System, line_name::String)
+    outage = PSY.GeometricDistributionForcedOutage(;
+        mean_time_to_recovery = 10,
+        outage_transition_probability = 0.9999,
+    )
+    line = get_component(PSY.ACTransmission, sys, line_name)
+    PSY.add_supplemental_attribute!(sys, line, outage)
+    return outage
+end
+
+function _selection_only_sc_template(line_outages::Vector{<:PSY.Outage})
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    set_device_model!(
+        template,
+        DeviceModel(
+            PSY.Line,
+            POM.SecurityConstrainedStaticBranch;
+            selected_outages = line_outages,
+        ),
+    )
+    set_device_model!(
+        template,
+        DeviceModel(
+            PSY.TwoWindingTransformer,
+            POM.SecurityConstrainedStaticBranch;
+            selected_outages = PSY.Outage[],
+        ),
+    )
+    return template
+end
+
+const _EMPTY_MONITORED_WARNING = (:warn, r"has empty\s+monitored_components")
+
+@testset "An outage no SC model selects is skipped without warnings" begin
+    c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
+    selected = _add_line_outage!(c_sys5, "1")
+    _add_unmonitored_line_outage!(c_sys5, "2")
+    PSY.add_supplemental_attribute!(
+        c_sys5,
+        get_component(PSY.ACTransmission, c_sys5, "3"),
+        PSY.GeometricDistributionForcedOutage(;
+            mean_time_to_recovery = 10,
+            outage_transition_probability = 0.9999,
+            monitored_components = [first(get_components(PSY.ThermalStandard, c_sys5))],
+        ),
+    )
+    model = DecisionModel(
+        _selection_only_sc_template([selected]),
+        c_sys5;
+        optimizer = HiGHS_optimizer,
+    )
+    @test_logs min_level = Logging.Warn POM.validate_template(model)
+end
+
+@testset "A selected outage with empty monitored_components still warns" begin
+    c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
+    selected = _add_unmonitored_line_outage!(c_sys5, "1")
+    model = DecisionModel(
+        _selection_only_sc_template([selected]),
+        c_sys5;
+        optimizer = HiGHS_optimizer,
+    )
+    @test_logs _EMPTY_MONITORED_WARNING (:warn, r"listed on DeviceModel") min_level =
+        Logging.Warn POM.validate_template(model)
+end
+
+@testset "Auto-discovery warns for an outage with empty monitored_components" begin
+    c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
+    _add_unmonitored_line_outage!(c_sys5, "1")
+    model = DecisionModel(
+        _sc_branch_template(DeviceModel(PSY.Line, POM.SecurityConstrainedStaticBranch)),
+        c_sys5;
+        optimizer = HiGHS_optimizer,
+    )
+    @test_logs _EMPTY_MONITORED_WARNING min_level = Logging.Warn POM.validate_template(
+        model,
+    )
+end
+
+@testset "Rebuilding a model includes outages added to the system between builds" begin
+    c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
+    first_ids = Set(IS.get_id(_add_line_outage!(c_sys5, name)) for name in ["1", "2"])
+    model = _build_sc_model(
+        _sc_branch_template(DeviceModel(PSY.Line, POM.SecurityConstrainedStaticBranch)),
+        c_sys5,
+    )
+    @test _resolved_line_outages(model) == first_ids
+
+    added_id = IS.get_id(_add_line_outage!(c_sys5, "3"))
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    @test _resolved_line_outages(model) == union(first_ids, added_id)
+    @test _post_contingency_outage_axis(model) ==
+          Set(string.(union(first_ids, added_id)))
+end
+
+@testset "SecurityConstrainedStaticBranch rejects a selected attribute that is not an outage" begin
+    c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
+    _add_line_outage!(c_sys5, "1")
+    geo = PSY.GeographicInfo(;
+        geo_json = Dict("type" => "Point", "coordinates" => [0.0, 0.0]),
+    )
+    PSY.add_supplemental_attribute!(
+        c_sys5,
+        get_component(PSY.ACTransmission, c_sys5, "1"),
+        geo,
+    )
+    template = _sc_branch_template(
+        DeviceModel(
+            PSY.Line,
+            POM.SecurityConstrainedStaticBranch;
+            selected_outages = [geo],
+        ),
+    )
+    model = DecisionModel(template, c_sys5; optimizer = HiGHS_optimizer)
+    @test_throws IS.ConflictingInputsError POM.validate_template(model)
+end
+
+@testset "DeviceModel outage selection is dropped with a warning for non-SC formulations" begin
+    c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
+    outage = _add_line_outage!(c_sys5, "1")
     @test_logs (:warn, r"does not support") match_mode = :any begin
-        dm = DeviceModel(PSY.Line, POM.StaticBranch; outages = [line])
-        @test isempty(IOM.get_outages(dm))
+        dm = DeviceModel(PSY.Line, POM.StaticBranch; selected_outages = [outage])
+        @test IOM.get_selected_outage_ids(dm) === nothing
     end
 end
 
@@ -911,18 +1455,6 @@ end
         end
         @test n_checked >= 1
     end
-end
-
-@testset "DCP N-1 rejects a StaticBranch transformer with a phase shift" begin
-    # `_dcp_nodal_injection_expressions` would carry the shift, but validation blocks the case.
-    c_sys14 = PSB.build_system(PSITestSystems, "c_sys14")
-    transformer = get_component(PSY.TwoWindingTransformer, c_sys14, "Trans1")
-    PSY.set_α!(PSY.get_circuit(transformer), 0.1)
-    template = get_thermal_dispatch_template_network(NetworkModel(POM.DCPNetworkModel))
-    set_device_model!(template, PSY.Line, POM.SecurityConstrainedStaticBranch)
-    set_device_model!(template, PSY.TwoWindingTransformer, StaticBranch)
-    model = DecisionModel(template, c_sys14; optimizer = HiGHS_optimizer)
-    @test_throws IS.ConflictingInputsError POM.validate_template(model)
 end
 
 @testset "Security-constrained branches are blocked on AC and lossy network models" begin
@@ -1910,6 +2442,7 @@ function _pc_rating_ts_system()
     add_branch_rating_time_series_to_system!(
         sys, lines_with_ts, 2, _PC_RATING_FACTORS;
         initial_date = "2024-01-01", ts_name = _PC_RATING_TS_NAME,
+        rating_su = branch_rating_b_su,
     )
     branches = collect(get_components(PSY.ACTransmission, sys))
     for line_name in ("Line1", "Line2", "Line3")
@@ -2105,6 +2638,7 @@ end
     add_branch_rating_time_series_to_system!(
         sys, branches_with_ts, 2, _PC_RATING_FACTORS;
         initial_date = "2024-01-01", ts_name = _PC_RATING_TS_NAME,
+        rating_su = branch_rating_b_su,
     )
     PSY.add_supplemental_attribute!(
         sys,
@@ -2291,7 +2825,40 @@ end
     end
 end
 
-@testset "post-contingency limit of a mixed parallel pair counts only the circuit in service" begin
+@testset "parallel rating method changes only the pre-contingency limit of a pair" begin
+    sys, outages = _n1_parallel_system()
+    pre_limits = Dict{String, Float64}()
+    for method in (
+        POM.SINGLE_ELEMENT_CONTINGENCY_RATING,
+        POM.SUM_OF_MAX_RATING,
+        POM.IMPEDANCE_AVERAGED_RATING,
+    )
+        template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+        set_device_model!(
+            template,
+            DeviceModel(
+                PSY.Line,
+                POM.SecurityConstrainedStaticBranch;
+                attributes = Dict{String, Any}(
+                    POM.PARALLEL_BRANCH_MAX_RATING_KEY => method,
+                ),
+            ),
+        )
+        container, pair = _build_sc_container(template, sys)
+        _test_pair_limits(container, outages, pair, [1.0])
+        con_ub = IOM.get_constraint(
+            container,
+            IOM.ConstraintKey(FlowRateConstraint, PSY.Line, "ub"),
+        )
+        pre_limits[method] = JuMP.normalized_rhs(con_ub[pair, 1])
+    end
+    @test !isapprox(
+        pre_limits[POM.SUM_OF_MAX_RATING],
+        pre_limits[POM.SINGLE_ELEMENT_CONTINGENCY_RATING],
+    )
+end
+
+@testset "post-contingency limit of a mixed parallel pair counts only the circuits in service" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     line = PSY.get_component(PSY.Line, sys, "1")
     add_equivalent_ac_transmission_with_parallel_circuits!(
@@ -2303,11 +2870,25 @@ end
     transformer = PSY.get_component(PSY.TwoWindingTransformer, sys, "1_copy")
     _set_rating_b!(line, _N1_LINE_RATING_B * u"SU")
     _set_rating_b!(transformer, _N1_COPY_RATING_B * u"SU")
-    outage = PSY.FixedForcedOutage(;
-        outage_status = 1.0,
-        monitored_components = [line, transformer],
-    )
-    PSY.add_supplemental_attribute!(sys, transformer, outage)
+    # A full trip keeps the intact limit because the MODF row is zero.
+    intact = _N1_LINE_RATING_B + _N1_COPY_RATING_B
+    expected =
+        Dict(("1_copy",) => _N1_LINE_RATING_B, ("2",) => intact, ("1", "1_copy") => intact)
+    outages = Dict{Tuple, PSY.FixedForcedOutage}()
+    for names in keys(expected)
+        outage = PSY.FixedForcedOutage(;
+            outage_status = 1.0,
+            monitored_components = [line, transformer],
+        )
+        for name in names
+            PSY.add_supplemental_attribute!(
+                sys,
+                PSY.get_component(PSY.ACTransmission, sys, name),
+                outage,
+            )
+        end
+        outages[names] = outage
+    end
     template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
     set_device_model!(template, PSY.Line, POM.SecurityConstrainedStaticBranch)
     set_device_model!(
@@ -2316,22 +2897,55 @@ end
         POM.SecurityConstrainedStaticBranch,
     )
     container, pair = _build_sc_container(template, sys)
-    outage_id = string(IS.get_id(outage))
-    n_checked = 0
-    for V in (PSY.Line, PSY.TwoWindingTransformer)
-        con_ub = IOM.get_constraint(
-            container,
-            IOM.ConstraintKey(POM.PostContingencyFlowRateConstraint, V, "ub"),
-        )
-        for t in IOM.get_time_steps(container)
-            if !haskey(con_ub.data, (outage_id, pair, t))
-                continue
+    for (names, outage) in outages
+        outage_id = string(IS.get_id(outage))
+        n_checked = 0
+        for V in (PSY.Line, PSY.TwoWindingTransformer)
+            con_ub = IOM.get_constraint(
+                container,
+                IOM.ConstraintKey(POM.PostContingencyFlowRateConstraint, V, "ub"),
+            )
+            for t in IOM.get_time_steps(container)
+                if !haskey(con_ub.data, (outage_id, pair, t))
+                    continue
+                end
+                @test _pc_upper_limit(container, V, outage, pair, t) ≈ expected[names]
+                n_checked += 1
             end
-            @test _pc_upper_limit(container, V, outage, pair, t) ≈ _N1_LINE_RATING_B
-            n_checked += 1
         end
+        @test n_checked > 0
     end
-    @test n_checked > 0
+end
+
+# A modeled outage pins the buses of its components, so a series chain never carries a
+# post-contingency constraint at build. Check the rating of the chain entry directly.
+@testset "post-contingency rating of a series chain counts only the circuits in service" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5")
+    add_equivalent_ac_transmission_with_series_parallel_circuits!(
+        sys,
+        PSY.get_component(PSY.Line, sys, "4"),
+        PSY.Line,
+    )
+    for (name, rating_b) in (("4", 0.6), ("4_copy", 0.4), ("4_copy_copy", 0.8))
+        _set_rating_b!(PSY.get_component(PSY.Line, sys, name), rating_b * u"SU")
+    end
+    ybus =
+        PNM.Ybus(sys; network_reductions = PNM.NetworkReduction[PNM.DegreeTwoReduction()])
+    chain = only(values(PNM.get_series_branch_map(PNM.get_network_reduction_data(ybus))))
+    # The chain keeps the minimum over its segments: min(0.6 + 0.4, 0.8).
+    intact = 0.8
+    expected = Dict(
+        ("1",) => intact,
+        ("4",) => 0.4,
+        ("4_copy",) => 0.6,
+        ("4_copy_copy",) => intact,
+        ("4", "4_copy") => intact,
+    )
+    for (names, rating) in expected
+        tripped =
+            Set{PSY.ACTransmission}(PSY.get_component(PSY.Line, sys, n) for n in names)
+        @test POM._post_contingency_rating(chain, tripped) ≈ rating
+    end
 end
 
 @testset "post-contingency rating series of a parallel pair scales to the circuits in service" begin
@@ -2339,6 +2953,7 @@ end
     add_branch_rating_time_series_to_system!(
         sys, ["1"], 2, _PC_RATING_FACTORS;
         initial_date = "2024-01-01", ts_name = _PC_RATING_TS_NAME,
+        rating_su = branch_rating_b_su,
     )
     template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
     set_device_model!(

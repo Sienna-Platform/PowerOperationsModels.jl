@@ -8,12 +8,19 @@
 
 function add_feedforward_constraints!(
     container::OptimizationContainer,
+    sys::PSY.System,
     model::DeviceModel,
     devices::Vector{V},
 ) where {V <: PSY.Component}
     for ff in get_feedforwards(model)
         @debug "constraints" ff V _group = IOM.LOG_GROUP_FEEDFORWARDS_CONSTRUCTION
-        add_feedforward_constraints!(container, model, devices, ff)
+        ff_devices = feedforward_devices(ff, devices, sys)
+        if isempty(ff_devices)
+            @debug "$(nameof(typeof(ff))) selects no device of the model" V _group =
+                IOM.LOG_GROUP_FEEDFORWARDS_CONSTRUCTION
+            continue
+        end
+        add_feedforward_constraints!(container, model, ff_devices, ff)
     end
     return
 end
@@ -125,6 +132,12 @@ function _add_sc_feedforward_constraints!(
     return
 end
 
+_semicontinuous_lower_bound(
+    U::Type{<:VariableType},
+    d::PSY.Component,
+    W::Type{<:AbstractDeviceFormulation},
+) = get_variable_lower_bound(U, d, W)
+
 function _add_sc_feedforward_constraints!(
     container::OptimizationContainer,
     ::Type{T},
@@ -144,7 +157,7 @@ function _add_sc_feedforward_constraints!(
     variable = get_variable(container, U, V)
     parameter = get_parameter_array(container, P, V)
     upper_bounds = [get_variable_upper_bound(U, d, W) for d in devices]
-    lower_bounds = [get_variable_lower_bound(U, d, W) for d in devices]
+    lower_bounds = [_semicontinuous_lower_bound(U, d, W) for d in devices]
     if any(isnothing, upper_bounds) || any(isnothing, lower_bounds)
         throw(IS.InvalidValue("Bounds for variable $U $V not defined correctly"))
     end
@@ -293,7 +306,7 @@ quantity read from the system state.
 ``` variable[name, t] <= param[name, t] * multiplier[name, t] ```
 
 With `add_slacks = true` the bound is relaxed by a non-negative slack penalized at
-`BALANCE_SLACK_COST` per hour of the step on a power variable, else at
+`IOM.BALANCE_SLACK_COST` per hour of the step on a power variable, else at
 `FEEDFORWARD_SLACK_COST` per step:
 
 ``` variable[name, t] - slack[name, t] <= param[name, t] * multiplier[name, t] ```
@@ -315,7 +328,7 @@ quantity read from the system state.
 ``` variable[name, t] >= param[name, t] * multiplier[name, t] ```
 
 With `add_slacks = true` the bound is relaxed by a non-negative slack penalized at
-`BALANCE_SLACK_COST` per hour of the step on a power variable, else at
+`IOM.BALANCE_SLACK_COST` per hour of the step on a power variable, else at
 `FEEDFORWARD_SLACK_COST` per step:
 
 ``` variable[name, t] + slack[name, t] >= param[name, t] * multiplier[name, t] ```
@@ -351,11 +364,9 @@ function add_feedforward_constraints!(
 ) where {T <: PSY.Component}
     time_steps = get_time_steps(container)
     parameter_type = get_default_parameter_type(ff, T)
-    source_key = get_optimization_container_key(ff)
-    var_type = get_entry_type(source_key)
-    param = get_parameter_array(container, parameter_type, T, "$(nameof(var_type))")
-    multiplier =
-        get_parameter_multiplier_array(container, parameter_type, T, "$(nameof(var_type))")
+    meta = _fix_value_container_meta(get_optimization_container_key(ff))
+    param = get_parameter_array(container, parameter_type, T, meta)
+    multiplier = get_parameter_multiplier_array(container, parameter_type, T, meta)
     jump_model = get_jump_model(container)
     devices_names = PSY.get_name.(devices)
     for var in get_affected_values(ff)
@@ -372,14 +383,13 @@ function add_feedforward_constraints!(
         variable = get_variable(container, var)
         device_name_set = _check_device_time_axes(variable, devices_names, time_steps)
 
-        affected_var_type = get_entry_type(var)
         con = add_constraints_container!(
             container,
             FeedforwardFixValueConstraint,
             T,
             device_name_set,
             time_steps;
-            meta = "$(nameof(affected_var_type))",
+            meta = _fix_value_container_meta(var),
         )
         for t in time_steps, name in device_name_set
             con[name, t] = JuMP.@constraint(

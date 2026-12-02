@@ -172,6 +172,81 @@ end
 end
 =#
 
+# A "fuel_cost" Deterministic shaped like the load forecast of `sys`.
+function _add_fuel_cost_series!(sys::PSY.System, unit::PSY.ThermalStandard)
+    load = first(get_components(PSY.PowerLoad, sys))
+    load_ts = PSY.get_time_series(PSY.Deterministic, load, "max_active_power")
+    data = OrderedDict(
+        dt => Float64.(10 * i .+ eachindex(v)) for
+        (i, (dt, v)) in enumerate(PSY.get_data(load_ts))
+    )
+    return PSY.add_time_series!(
+        sys,
+        unit,
+        PSY.Deterministic(;
+            name = "fuel_cost",
+            data = data,
+            resolution = IS.get_resolution(load_ts),
+            interval = IS.get_interval(load_ts),
+        ),
+    )
+end
+
+_static_cost(curve) = PSY.ThermalGenerationCost(;
+    variable_operation_cost = curve, fixed = 0.0, start_up = 0.0, shut_down = 0.0)
+
+@testset "FuelCostParameter rows only for a FuelCurve with a fuel cost series" begin
+    # Every unit carries a "fuel_cost" series, but only the first unit's cost reads it.
+    for with_time_series_cost in (true, false)
+        sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
+        units = collect(get_components(PSY.ThermalStandard, sys))
+        keys = [_add_fuel_cost_series!(sys, unit) for unit in units[1:4]]
+        first_cost = if with_time_series_cost
+            PSY.FuelCurve(PSY.LinearCurve(1.0, 5.0), PSY.MMBtu, keys[1])
+        else
+            PSY.FuelCurve(PSY.LinearCurve(1.0, 5.0), PSY.MMBtu, 4.0)
+        end
+        PSY.set_operation_cost!(units[1], _static_cost(first_cost))
+        PSY.set_operation_cost!(
+            units[2],
+            _static_cost(PSY.FuelCurve(PSY.LinearCurve(1.0, 5.0), PSY.MMBtu, 3.0)),
+        )
+        PSY.set_operation_cost!(
+            units[3],
+            _static_cost(PSY.CostCurve(PSY.LinearCurve(15.0))),
+        )
+        mbc = PSY.MarketBidCost(;
+            start_up = (hot = 0.0, warm = 0.0, cold = 0.0),
+            shut_down = PSY.LinearCurve(0.0),
+        )
+        p_max = PSY.get_active_power_limits(units[4], u"MW").max
+        PSY.set_incremental_offer_curves!(
+            mbc,
+            PSY.CostCurve(
+                PSY.PiecewiseIncrementalCurve(0.0, [0.0, 0.5, 1.0] .* p_max, [10.0, 20.0]),
+            ),
+        )
+        PSY.set_operation_cost!(units[4], mbc)
+
+        model = DecisionModel(
+            get_thermal_standard_uc_template(), sys; optimizer = HiGHS_optimizer,
+        )
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+        container = IOM.get_optimization_container(model)
+        if with_time_series_cost
+            rows = axes(
+                IOM.get_parameter_array(container, FuelCostParameter, ThermalStandard),
+                1,
+            )
+            @test rows == [PSY.get_name(units[1])]
+        else
+            @test !IOM.has_container_key(container, FuelCostParameter, ThermalStandard)
+        end
+        @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    end
+end
+
 ################################### Unit Commitment tests ##################################
 @testset "Thermal UC With DC - PF" begin
     bin_variable_keys = [
@@ -1266,6 +1341,9 @@ end
         time_series_names = Dict(ActivePowerTimeSeriesParameter => "max_active_power"))
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
 
+    solitude = get_component(ThermalStandard, c_sys5, "Solitude")
+    # The series is the derated maximum in MW: 0.8 of the static maximum.
+    derated_mw = 0.8 * get_max_active_power(solitude, u"MW")
     derate_data = SortedDict{Dates.DateTime, TimeSeries.TimeArray}()
     data_ts = collect(
         DateTime("1/1/2024  0:00:00", "d/m/y  H:M:S"):Hour(1):DateTime(
@@ -1276,13 +1354,16 @@ end
     for t in 1:2
         ini_time = data_ts[1] + Day(t - 1)
         derate_data[ini_time] =
-            TimeArray(data_ts + Day(t - 1), fill!(Vector{Float64}(undef, 24), 0.8))
+            TimeArray(data_ts + Day(t - 1), fill(derated_mw, 24))
     end
-    solitude = get_component(ThermalStandard, c_sys5, "Solitude")
     PSY.add_time_series!(
         c_sys5,
         solitude,
-        PSY.Deterministic("max_active_power", derate_data),
+        PSY.Deterministic(
+            "max_active_power",
+            derate_data;
+            PSB.natural_units("active_power", "MW")...,
+        ),
     )
 
     model = DecisionModel(
@@ -1762,15 +1843,26 @@ end
     sys = PSB.build_system(PSITestSystems, "c_sys5_pglib")
     stamps =
         collect(DateTime("2024-01-01T00:00:00"):Hour(1):DateTime("2024-01-01T23:00:00"))
-    derate = SortedDict{Dates.DateTime, TimeSeries.TimeArray}()
-    for day in 1:2
-        derate[stamps[1] + Day(day - 1)] = TimeArray(stamps .+ Day(day - 1), fill(0.8, 24))
-    end
     unit = get_component(ThermalMultiStart, sys, "115_STEAM_1")
     must_run = get_component(ThermalMultiStart, sys, "101_CT_1")
     set_commitment_mode!(must_run, CommitmentModes.MUST_RUN)
     for g in (unit, must_run)
-        PSY.add_time_series!(sys, g, PSY.Deterministic("max_active_power", derate))
+        # The series is the derated maximum in MW: 0.8 of the static maximum.
+        derated_mw = 0.8 * get_max_active_power(g, u"MW")
+        derate = SortedDict{Dates.DateTime, TimeSeries.TimeArray}()
+        for day in 1:2
+            derate[stamps[1] + Day(day - 1)] =
+                TimeArray(stamps .+ Day(day - 1), fill(derated_mw, 24))
+        end
+        PSY.add_time_series!(
+            sys,
+            g,
+            PSY.Deterministic(
+                "max_active_power",
+                derate;
+                PSB.natural_units("active_power", "MW")...,
+            ),
+        )
     end
     device_model = DeviceModel(
         ThermalMultiStart,
@@ -2074,7 +2166,7 @@ end
     for V in (RateofChangeConstraintSlackUp, RateofChangeConstraintSlackDown)
         for d in (mustrun, other)
             @test obj_coef(container, V, ThermalStandard, get_name(d), 1) ≈
-                  POM.CONSTRAINT_VIOLATION_SLACK_COST * dt
+                  IOM.CONSTRAINT_VIOLATION_SLACK_COST * dt
         end
     end
 end
@@ -2099,4 +2191,84 @@ end
     end
     @test err isa IS.ConflictingInputsError
     @test occursin("[\"Solitude\"] lack the max_active_power time series", err.msg)
+end
+
+@testset "ThermalGen FixedOutput reactive power is opt-in" begin
+    c_sys5_uc = PSB.build_system(PSITestSystems, "c_sys5_uc")
+    forecast = PSY.get_time_series(
+        Deterministic,
+        first(PSY.get_components(PSY.PowerLoad, c_sys5_uc)),
+        "max_active_power",
+    )
+    for device in PSY.get_components(PSY.ThermalStandard, c_sys5_uc)
+        PSY.add_time_series!(c_sys5_uc, device, forecast)
+    end
+    unit = first(PSY.get_components(PSY.ThermalStandard, c_sys5_uc))
+
+    # No reactive series by default, so FixedOutput injects no reactive power.
+    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_uc)
+    @test_logs (:warn, r"inject no reactive power") match_mode = :any mock_construct_device!(
+        model,
+        DeviceModel(PSY.ThermalStandard, FixedOutput),
+    )
+    container = IOM.get_optimization_container(model)
+    @test !IOM.has_container_key(
+        container,
+        ReactivePowerTimeSeriesParameter,
+        PSY.ThermalStandard,
+    )
+
+    # A mapped reactive series is scaled by the max reactive power.
+    device_model = DeviceModel(
+        PSY.ThermalStandard,
+        FixedOutput;
+        time_series_names = Dict(
+            ActivePowerTimeSeriesParameter => "max_active_power",
+            ReactivePowerTimeSeriesParameter => "max_active_power",
+        ),
+    )
+    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_uc)
+    mock_construct_device!(model, device_model)
+    mult = IOM.get_parameter_multiplier_array(
+        IOM.get_optimization_container(model),
+        ReactivePowerTimeSeriesParameter,
+        PSY.ThermalStandard,
+    )
+    @test all(
+        mult[PSY.get_name(unit), :] .≈
+        PSY.get_reactive_power_limits(unit, u"SU").max *
+        PSY.get_base_power(unit, u"NU") /
+        (PSY.get_max_active_power(unit, u"SU") * PSY.get_base_power(c_sys5_uc)),
+    )
+end
+
+@testset "Must-run units get finite time-duration aux values" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
+    must_run = PSY.get_component(PSY.ThermalStandard, sys, "Alta")
+    PSY.set_commitment_mode!(must_run, PSY.CommitmentModes.MUST_RUN)
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    set_device_model!(template, ThermalStandard, ThermalStandardUnitCommitment)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    model = DecisionModel(
+        template,
+        sys;
+        name = "UC_must_run_durations",
+        optimizer = HiGHS_optimizer,
+    )
+    @test build!(model; output_dir = mktempdir()) == IOM.ModelBuildStatus.BUILT
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    outputs = OptimizationProblemOutputs(model)
+    time_on = read_aux_variable(
+        outputs,
+        "TimeDurationOn__ThermalStandard";
+        table_format = TableFormat.WIDE,
+    )
+    time_off = read_aux_variable(
+        outputs,
+        "TimeDurationOff__ThermalStandard";
+        table_format = TableFormat.WIDE,
+    )
+    @test all(isfinite, Matrix(time_on[!, ["Alta"]]))
+    @test time_on[!, "Alta"] == collect(1.0:24.0)
+    @test all(==(0.0), time_off[!, "Alta"])
 end

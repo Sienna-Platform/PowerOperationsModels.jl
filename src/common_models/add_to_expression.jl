@@ -26,45 +26,65 @@ short. Dispatch is on disjoint network-model subtrees, so no ambiguity:
   - `CopperPlateNetworkModel` — system reference bus only
   - `AreaBalanceNetworkModel` — area only
   - `PTDFNetworkModel` / `AreaPTDFNetworkModel` — system/area entry plus nodal bus
+
+When the container has a balance contribution expression for the device type, the targets
+also hold the `(expression, device name)` pair of that contribution.
 """
 function _balance_expression_targets(
     container::OptimizationContainer,
     ::Type{T},
     network_model::NetworkModel{<:AbstractNetworkModel},
-    d::PSY.Component,
+    d::V,
+) where {T <: ExpressionType, V <: PSY.Component}
+    targets = _bus_balance_targets(container, T, network_model, PSY.get_bus(d))
+    contribution_type = _balance_contribution_type(T)
+    if has_container_key(container, contribution_type, V)
+        contribution = get_expression(container, contribution_type, V)
+        return (targets..., (contribution, PSY.get_name(d)))
+    end
+    return targets
+end
+
+"""
+The `(expression_matrix, row_index)` entries that an injection at `bus` contributes to.
+[`_balance_expression_targets`](@ref) resolves a device's bus and calls this method.
+"""
+function _bus_balance_targets(
+    container::OptimizationContainer,
+    ::Type{T},
+    network_model::NetworkModel{<:AbstractNetworkModel},
+    bus::PSY.ACBus,
 ) where {T <: ExpressionType}
-    bus_no =
-        PNM.get_mapped_bus_number(get_network_reduction(network_model), PSY.get_bus(d))
+    bus_no = PNM.get_mapped_bus_number(get_network_reduction(network_model), bus)
     return ((get_expression(container, T, PSY.ACBus), bus_no),)
 end
 
-function _balance_expression_targets(
+function _bus_balance_targets(
     container::OptimizationContainer,
     ::Type{T},
     network_model::NetworkModel{CopperPlateNetworkModel},
-    d::PSY.Component,
+    bus::PSY.ACBus,
 ) where {T <: ExpressionType}
-    ref_bus = get_reference_bus(network_model, PSY.get_bus(d))
+    ref_bus = get_reference_bus(network_model, bus)
     return ((get_expression(container, T, PSY.System), ref_bus),)
 end
 
-function _balance_expression_targets(
+function _bus_balance_targets(
     container::OptimizationContainer,
     ::Type{T},
     ::NetworkModel{AreaBalanceNetworkModel},
-    d::PSY.Component,
+    bus::PSY.ACBus,
 ) where {T <: ExpressionType}
-    area_name = PSY.get_name(PSY.get_area(PSY.get_bus(d)))
+    area_name = PSY.get_name(PSY.get_area(bus))
     return ((get_expression(container, T, PSY.Area), area_name),)
 end
 
-function _balance_expression_targets(
+function _bus_balance_targets(
     container::OptimizationContainer,
     ::Type{T},
     network_model::NetworkModel{X},
-    d::PSY.Component,
+    bus::PSY.ACBus,
 ) where {T <: ExpressionType, X <: Union{PTDFNetworkModel, AreaPTDFNetworkModel}}
-    bus = PSY.get_bus(d)
     bus_no = PNM.get_mapped_bus_number(get_network_reduction(network_model), bus)
     ref_index = _ref_index(network_model, bus)
     return (
@@ -77,12 +97,11 @@ const _BalanceTermValue = Union{Float64, JuMP.AbstractJuMPScalar}
 
 """
 Apply a `value * multiplier` term to each `(expression_matrix, row_index)` target a device
-contributes to, as resolved by [`_balance_expression_targets`](@ref): one target for
-single-bus/area/system network models, two for PTDF/AreaPTDF (a nodal entry plus a
-system/area entry).
+contributes to, as resolved by [`_balance_expression_targets`](@ref). A device has one to
+three targets: a nodal entry, a system or area entry, and a balance contribution entry.
 
-Tail recursion keeps the heterogeneous length-1/length-2 tuples type stable; the compiler
-unrolls it.
+The tuple length is known only at run time. The call dispatches one time at run time. The
+recursion then unrolls for the concrete tuple.
 """
 _apply_term_to_targets!(::Tuple{}, ::_BalanceTermValue, ::Float64, ::Int) = nothing
 
@@ -204,11 +223,24 @@ function _add_compact_on_to_balance!(
     return
 end
 
+# Names of the devices whose series `add_parameters!` read into the `U` parameter. A device
+# missing from it lacks the series or uses its static value instead.
+function _series_device_names(
+    container::OptimizationContainer,
+    ::Type{U},
+    ::Type{V},
+) where {U <: TimeSeriesParameter, V <: PSY.Component}
+    has_container_key(container, U, V) || return Set{String}()
+    return Set{String}(axes(get_multiplier_array(get_parameter(container, U, V)))[1])
+end
+
 """
 Add a device time-series parameter to a balance expression. The contributed term is
 `multiplier[name, t] * parameter[name, t]`, with targets from
-[`_balance_expression_targets`](@ref). Every device must carry the series: `add_parameters!`
-skips devices without it, and there is no value to fall back on.
+[`_balance_expression_targets`](@ref). A device that uses its static value instead of the
+series (see `_uses_static_value`) contributes `_static_parameter_value(U, d, W)`. Every other
+device must carry the series: `add_parameters!` skips devices without it, and there is no
+value to fall back on.
 """
 function _add_ts_parameter_to_balance!(
     container::OptimizationContainer,
@@ -218,24 +250,43 @@ function _add_ts_parameter_to_balance!(
     network_model::NetworkModel,
     model::DeviceModel{V, W},
 ) where {T <: ExpressionType, U <: TimeSeriesParameter, V <: PSY.Device, W}
-    param_container = get_parameter(container, U, V)
-    multiplier = get_multiplier_array(param_container)
-    names_with_series = Set(axes(multiplier)[1])
-    missing_names =
-        [PSY.get_name(d) for d in devices if PSY.get_name(d) ∉ names_with_series]
+    ts_name = get_time_series_names(model)[U]
+    ts_type = get_default_time_series_type(container)
+    names_with_series = _series_device_names(container, U, V)
+    static_devices = [
+        d for d in devices if PSY.get_name(d) ∉ names_with_series &&
+        PSY.has_time_series(d, ts_type, ts_name) &&
+        _uses_static_value(container, U, d, W, ts_type, ts_name)
+    ]
+    static_names = Set(PSY.get_name.(static_devices))
+    missing_names = [
+        PSY.get_name(d) for d in devices if
+        PSY.get_name(d) ∉ names_with_series && PSY.get_name(d) ∉ static_names
+    ]
     if !isempty(missing_names)
         throw(
             IS.ConflictingInputsError(
                 "$(nameof(V)) devices $(missing_names) lack the \
-                $(get_time_series_names(model)[U]) time series that $(nameof(U)) reads. \
+                $ts_name time series that $(nameof(U)) reads. \
                 Under $(nameof(W)), every $(nameof(V)) needs it.",
             ),
         )
     end
     time_steps = get_time_steps(container)
-    for d in devices
+    for d in static_devices
         targets = _balance_expression_targets(container, T, network_model, d)
+        value = _static_parameter_value(U, d, W)
+        for t in time_steps
+            _apply_term_to_targets!(targets, 1.0, value, t)
+        end
+    end
+    isempty(names_with_series) && return
+    param_container = get_parameter(container, U, V)
+    multiplier = get_multiplier_array(param_container)
+    for d in devices
         name = PSY.get_name(d)
+        name in names_with_series || continue
+        targets = _balance_expression_targets(container, T, network_model, d)
         refs = get_parameter_column_refs(param_container, name)
         _apply_ts_terms_to_targets!(targets, refs, multiplier, name, time_steps)
     end
@@ -245,7 +296,9 @@ end
 """
 Add an electric-load time-series parameter to a balance expression. Mirrors
 [`_add_ts_parameter_to_balance!`](@ref) but falls back to a unit value scaled by
-`get_multiplier_value(U, d, W)` (with a warning) when a device lacks the time series.
+`_unscheduled_load_multiplier(U, d, W)` when a device's series is not in the parameter:
+with a warning when the device lacks the series, and silently when it uses its static value
+instead (`add_parameters!` already warned).
 """
 function _add_load_ts_parameter_to_balance!(
     container::OptimizationContainer,
@@ -255,23 +308,38 @@ function _add_load_ts_parameter_to_balance!(
     network_model::NetworkModel,
     model::DeviceModel{V, W},
 ) where {T <: ExpressionType, U <: TimeSeriesParameter, V <: PSY.ElectricLoad, W}
-    param_container = get_parameter(container, U, V)
-    multiplier = get_multiplier_array(param_container)
+    names_with_series = _series_device_names(container, U, V)
     ts_name = get_time_series_names(model)[U]
     ts_type = get_default_time_series_type(container)
     time_steps = get_time_steps(container)
     for d in devices
         targets = _balance_expression_targets(container, T, network_model, d)
         name = PSY.get_name(d)
-        if PSY.has_time_series(d, ts_type, ts_name)
+        if name in names_with_series
+            param_container = get_parameter(container, U, V)
+            multiplier = get_multiplier_array(param_container)
             refs = get_parameter_column_refs(param_container, name)
             _apply_ts_terms_to_targets!(targets, refs, multiplier, name, time_steps)
+            record_zip_load_term!(
+                network_model,
+                U,
+                d,
+                [multiplier[name, t] * refs[t] for t in time_steps],
+            )
         else
-            @warn "Device $(name) does not have time series of type $(ts_type) with name $(ts_name). Using default value of 1.0 for all time steps."
-            fallback_multiplier = get_multiplier_value(U, d, W)
+            if !PSY.has_time_series(d, ts_type, ts_name)
+                @warn "Device $(name) does not have time series of type $(ts_type) with name $(ts_name). Using default value of 1.0 for all time steps."
+            end
+            fallback_multiplier = _unscheduled_load_multiplier(U, d, W)
             for t in time_steps
                 _apply_term_to_targets!(targets, 1.0, fallback_multiplier, t)
             end
+            record_zip_load_term!(
+                network_model,
+                U,
+                d,
+                fill(fallback_multiplier, length(time_steps)),
+            )
         end
     end
     return
@@ -348,11 +416,9 @@ end
 # Which terminal a directional flow variable lands on is fixed by the variable
 # name (`FromTo`/`ReceivedFrom`/VSC `From` -> from-bus; `ToFrom`/`ReceivedTo`/VSC
 # `To` -> to-bus), so it is resolved by dispatch on the variable type rather than
-# passed as an argument. This invariant holds for the branch and HVDC paths below;
-# the exception is `_add_hvdc_copperplate_flow!`, which hardcodes `sys_expr[ref_bus_to]`
-# for both flow directions (the copperplate subnetwork balance requires the to-side
-# reference bus regardless of variable direction). The sign is physics, not naming
-# (e.g. LCC converters consume reactive at both ends), so `multiplier` stays explicit.
+# passed as an argument. This invariant holds for every branch and HVDC path below.
+# The sign is physics, not naming (e.g. LCC converters consume reactive at both ends),
+# so `multiplier` stays explicit.
 # (Longer term, a PSY branch-directionality type could replace these `_terminal_bus`
 # selectors.)
 #################################################################################
@@ -652,9 +718,8 @@ function _add_terminal_flow_to_ptdf_balance!(
 end
 
 """
-Add an HVDC flow variable to a CopperPlate system balance. The flow only matters
-across subnetworks (it leaves one reference bus and arrives at another), so it
-contributes `multiplier` at the to-side reference bus for inter-subnetwork arcs.
+Add a directional HVDC flow variable to the CopperPlate island row of its own terminal.
+A link inside one island nets to its loss in that row.
 """
 function _add_hvdc_copperplate_flow!(
     container::OptimizationContainer,
@@ -664,18 +729,15 @@ function _add_hvdc_copperplate_flow!(
     network_model::NetworkModel{CopperPlateNetworkModel},
     multiplier::Float64,
 ) where {T <: ExpressionType, U <: VariableType, V <: PSY.Component}
-    has_subnetworks(network_model) || return
     var = get_variable(container, U, V)
     sys_expr = get_expression(container, T, PSY.System)
     time_steps = get_time_steps(container)
     for d in devices
         name = PSY.get_name(d)
-        ref_bus_from = get_reference_bus(network_model, PSY.get_from(PSY.get_arc(d)))
-        ref_bus_to = get_reference_bus(network_model, PSY.get_to(PSY.get_arc(d)))
-        ref_bus_from == ref_bus_to && continue
+        ref_bus = get_reference_bus(network_model, _terminal_bus(U, PSY.get_arc(d)))
         for t in time_steps
             add_proportional_to_jump_expression!(
-                sys_expr[ref_bus_to, t],
+                sys_expr[ref_bus, t],
                 var[name, t],
                 multiplier,
             )
@@ -910,7 +972,7 @@ function add_to_expression!(
     U <: HVDCLosses,
     V <: PSY.TwoTerminalHVDC,
     W <: HVDCTwoTerminalDispatch,
-    X <: Union{PTDFNetworkModel, CopperPlateNetworkModel},
+    X <: PTDFNetworkModel,
 }
     variable = get_variable(container, U, V)
     expression = get_expression(container, T, PSY.System)
@@ -1229,7 +1291,7 @@ function add_to_expression!(
     W <: AbstractTwoTerminalDCLineFormulation,
     X <: CopperPlateNetworkModel,
 }
-    _add_hvdc_copperplate_flow!(container, T, U, devices, network_model, 1.0)
+    _add_hvdc_copperplate_flow!(container, T, U, devices, network_model, -1.0)
     return
 end
 
@@ -1642,27 +1704,7 @@ function add_to_expression!(
     W <: StaticPowerLoad,
     X <: AbstractPTDFNetworkModel,
 }
-    sys_expr = get_expression(container, T, PSY.System)
-    nodal_expr = get_expression(container, T, PSY.ACBus)
-    network_reduction = get_network_reduction(network_model)
-    time_steps = get_time_steps(container)
-    for d in devices
-        device_bus = PSY.get_bus(d)
-        bus_no = PNM.get_mapped_bus_number(network_reduction, device_bus)
-        ref_index = _ref_index(network_model, device_bus)
-        for t in time_steps
-            add_proportional_to_jump_expression!(
-                sys_expr[ref_index, t],
-                PSY.get_active_power(d, u"SU"),
-                -1.0,
-            )
-            add_proportional_to_jump_expression!(
-                nodal_expr[bus_no, t],
-                PSY.get_active_power(d, u"SU"),
-                -1.0,
-            )
-        end
-    end
+    _add_constant_power_to_balance!(container, T, devices, network_model)
     return
 end
 
@@ -1967,12 +2009,26 @@ function add_to_expression!(
     expression = get_expression(container, InterfaceTotalFlow, PSY.TransmissionInterface)
     service_name = PSY.get_name(service)
     variable = get_variable(container, T, PSY.TransmissionInterface)
-    time_steps = get_time_steps(container)
-    for t in time_steps
+    _add_interface_slack_to_expression!(
+        expression,
+        variable,
+        service_name,
+        get_variable_multiplier(T, S, U),
+    )
+    return
+end
+
+function _add_interface_slack_to_expression!(
+    expression::DenseAxisArray,
+    variable::DenseAxisArray,
+    service_name::String,
+    multiplier::Float64,
+)
+    for t in axes(expression, 2)
         add_proportional_to_jump_expression!(
             expression[service_name, t],
             variable[service_name, t],
-            get_variable_multiplier(T, S, U),
+            multiplier,
         )
     end
     return
@@ -1984,7 +2040,8 @@ function _handle_nodal_or_zonal_interfaces(
     direction_map::Dict{String, Int},
     contributing_devices::Vector{V},
     # A `JuMPVariableArray` (StaticBranchBounds) or an `AffExpr` container (DCP StaticBranch's
-    # BThetaBranchFlow); `add_proportional_to_jump_expression!` handles either scalar.
+    # BThetaBranchFlow, or PTDFBranchFlow); `add_proportional_to_jump_expression!` handles
+    # either scalar.
     variable::DenseAxisArray,
     expression::DenseAxisArray, # There is no good type for a DenseAxisArray slice
 ) where {V <: PSY.ACTransmission}
@@ -2000,13 +2057,13 @@ function _handle_nodal_or_zonal_interfaces(
                     reduction_entry,
                     direction_map,
                     net_reduction_data,
-                )
+                )::Float64
             end
             for t in axes(variable, 2)
                 add_proportional_to_jump_expression!(
                     expression[t],
                     variable[name, t],
-                    Float64(direction),
+                    direction,
                 )
             end
         end
@@ -2027,13 +2084,13 @@ function _handle_nodal_or_zonal_interfaces(
         if isempty(direction_map)
             direction = 1.0
         else
-            direction = direction_map[name]
+            direction = Float64(direction_map[name])
         end
         for t in axes(variable, 2)
             add_proportional_to_jump_expression!(
                 expression[t],
                 variable[name, t],
-                Float64(direction),
+                direction,
             )
         end
     end
@@ -2048,7 +2105,6 @@ function add_to_expression!(
     model::ServiceModel{PSY.TransmissionInterface, V},
     network_model::NetworkModel{<:AbstractActivePowerModel},
 ) where {V <: MaxInterfaceFlow}
-    net_reduction_data = get_network_reduction(network_model)
     expression = get_expression(container, InterfaceTotalFlow, PSY.TransmissionInterface)
     service_name = PSY.get_name(service)
     direction_map = PSY.get_direction_mapping(service)
@@ -2064,6 +2120,7 @@ function add_to_expression!(
             expression[service_name, :],
         )
     end
+    _round_interface_expression!(expression, service_name)
     return
 end
 
@@ -2078,7 +2135,6 @@ function add_to_expression!(
     model::ServiceModel{PSY.TransmissionInterface, V},
     network_model::NetworkModel{DCPNetworkModel},
 ) where {V <: MaxInterfaceFlow}
-    net_reduction_data = get_network_reduction(network_model)
     expression = get_expression(container, InterfaceTotalFlow, PSY.TransmissionInterface)
     service_name = PSY.get_name(service)
     direction_map = PSY.get_direction_mapping(service)
@@ -2098,6 +2154,7 @@ function add_to_expression!(
             expression[service_name, :],
         )
     end
+    _round_interface_expression!(expression, service_name)
     return
 end
 
@@ -2119,7 +2176,6 @@ function add_to_expression!(
     model::ServiceModel{PSY.TransmissionInterface, V},
     network_model::NetworkModel{AreaPTDFNetworkModel},
 ) where {V <: MaxInterfaceFlow}
-    net_reduction_data = get_network_reduction(network_model)
     expression = get_expression(container, InterfaceTotalFlow, PSY.TransmissionInterface)
     service_name = PSY.get_name(service)
     direction_map = PSY.get_direction_mapping(service)
@@ -2137,6 +2193,14 @@ function add_to_expression!(
         variable,
         expression[service_name, :],
     )
+    _round_interface_expression!(expression, service_name)
+    return
+end
+
+function _round_interface_expression!(expression::DenseAxisArray, service_name::String)
+    for t in axes(expression, 2)
+        IOM.round_to_zero_or_one!(expression[service_name, t])
+    end
     return
 end
 
@@ -2148,7 +2212,6 @@ function add_to_expression!(
     model::ServiceModel{PSY.TransmissionInterface, V},
     network_model::NetworkModel{<:AbstractPTDFNetworkModel},
 ) where {V <: MaxInterfaceFlow}
-    net_reduction_data = get_network_reduction(network_model)
     expression = get_expression(container, InterfaceTotalFlow, PSY.TransmissionInterface)
     service_name = PSY.get_name(service)
     direction_map = PSY.get_direction_mapping(service)
@@ -2160,32 +2223,16 @@ function add_to_expression!(
 
     for (br_type, contributing_devices) in contributing_devices_map
         flow_expression = get_expression(container, PTDFBranchFlow, br_type)
-        # nearly identical to _handle_nodal_or_zonal_interfaces: differences are
-        # expression[service_name, t] vs expression[t], flow_expression[name, t] vs variable[name, t]
-        catalog = get_branch_catalog(network_model)
-        for (name, arc) in PNM.get_name_to_arc_map(catalog, br_type)
-            reduction_entry = PNM.get_reduction_entry(catalog, arc)
-            if _reduced_entry_in_interface(reduction_entry, contributing_devices)
-                if isempty(direction_map)
-                    direction = 1.0
-                else
-                    direction = _get_direction(
-                        arc,
-                        reduction_entry,
-                        direction_map,
-                        net_reduction_data,
-                    )
-                end
-                for t in axes(flow_expression, 2)
-                    JuMP.add_to_expression!(
-                        expression[service_name, t],
-                        flow_expression[name, t],
-                        Float64(direction),
-                    )
-                end
-            end
-        end
+        _handle_nodal_or_zonal_interfaces(
+            br_type,
+            get_branch_catalog(network_model),
+            direction_map,
+            contributing_devices,
+            flow_expression,
+            expression[service_name, :],
+        )
     end
+    _round_interface_expression!(expression, service_name)
     return
 end
 
@@ -2269,7 +2316,7 @@ function _get_direction(
         @warn "Direction not found for $(summary(reduction_entry)). Will use the default from -> to direction"
         return 1.0
     else
-        return direction_map[name]
+        return Float64(direction_map[name])
     end
 end
 

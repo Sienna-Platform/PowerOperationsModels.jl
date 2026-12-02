@@ -2,9 +2,20 @@
 # Base expression types (SystemBalanceExpressions, CostExpressions, etc.) are imported from IOM
 
 # POM-specific concrete types
-struct ComponentReserveUpBalanceExpression <: ExpressionType end
-struct ComponentReserveDownBalanceExpression <: ExpressionType end
+"""
+Total flow through a [`PowerSystems.TransmissionInterface`](@extref), indexed
+`[interface name, time]`. It sums the branch flows of the interface, weighted by the direction
+mapping, plus the interface flow slack variables when the model uses slacks. Under
+`MaxInterfaceFlow`, the `InterfaceFlowLimit` constraint bounds it.
+"""
 struct InterfaceTotalFlow <: ExpressionType end
+
+"""
+Branch active-power flow expression for the PTDF network models. The flow is the PTDF row of the
+branch applied to the nodal `ActivePowerBalance` expressions, minus the phase-shift term for a
+phase-controlled branch. It is not a decision variable. `FlowRateConstraint` rows are written
+on it. Reportable as an output.
+"""
 struct PTDFBranchFlow <: ExpressionType end
 
 """
@@ -15,7 +26,27 @@ variable); `FlowRateConstraint` rows are written directly on it. Reportable as a
 mirroring `PTDFBranchFlow`.
 """
 struct BThetaBranchFlow <: ExpressionType end
+"""
+Realized active power of a [`PowerSystems.ShiftablePowerLoad`](@extref) under `PowerLoadShift`:
+the `ActivePowerTimeSeriesParameter` value, plus `ShiftUpActivePowerVariable`, minus
+`ShiftDownActivePowerVariable`. It enters `ActivePowerBalance` with multiplier `-1.0`.
+"""
 struct RealizedShiftedLoad <: ExpressionType end
+
+"""
+Active power that one device adds to `ActivePowerBalance`, indexed `[device name, time]`. The
+sign is the sign of the balance term: an injection is positive. The container exists only
+when a power flow evaluator of the template reads it.
+"""
+struct ActivePowerBalanceContribution <: ExpressionType end
+
+"""
+Reactive power that one device adds to `ReactivePowerBalance`, indexed `[device name, time]`.
+The sign is the sign of the balance term: an injection is positive. The container exists only
+when a power flow evaluator of the template reads it and the network model has a reactive
+power balance.
+"""
+struct ReactivePowerBalanceContribution <: ExpressionType end
 
 #################################################################################
 # Hydro Expressions

@@ -473,7 +473,7 @@ function _copy_cost_time_series!(
         windows.interval;
         units = IS.get_units(ts),
         quantity_kind = IS.get_quantity_kind(ts),
-        unit_system = IS.get_unit_system(ts),
+        per_unit_of = IS.get_per_unit_of(ts),
     )
     return _add_row!(store, c, copy)
 end
@@ -613,6 +613,13 @@ parameters reading one series would make two rows and an ambiguous read.
 """
 const INPUT_ROW_FEATURES = Dict{String, Any}("source" => "parameter")
 
+"The units labels of a time series, which the recast copies from the owner's own series."
+const SeriesLabels = @NamedTuple{
+    units::Union{Nothing, String},
+    quantity_kind::Union{Nothing, String},
+    per_unit_of::Union{Nothing, String},
+}
+
 """
 What one time-series parameter needs to come back as component series: the series name and type
 the model read, and each parameter label's owner `(id, type name)`. Labels that are not components
@@ -623,7 +630,10 @@ struct InputSeriesDescriptor
     name::String
     time_series_type::Type
     owners::Dict{String, Tuple{Int64, String}}
+    labels::Dict{String, SeriesLabels}
     unresolved::Vector{String}
+    value_axes::Dict{String, Vector{IS.TimeSeriesAxis}}
+    value_types::Dict{String, DataType}
 end
 
 _is_input_attributes(::IOM.TimeSeriesAttributes) = true
@@ -637,20 +647,92 @@ decides it.
 is_input_parameter(::IOM.ParameterKey, pc::IOM.ParameterContainer)::Bool =
     _is_input_attributes(IOM.get_attributes(pc))
 
+# The value axes and element type of `owner`'s own series, read from its metadata, when that
+# series has value axes: the recast writes a parameter row back in this layout. Only the 3-D
+# recast reads the layout, so 2-D parameters skip the metadata query.
+_add_value_layout!(
+    ::OptimizationContainer,
+    ::JuMP.Containers.DenseAxisArray{<:Any, 2},
+    value_axes,
+    value_types,
+    name,
+    owner,
+    attributes,
+) = nothing
+
+function _add_value_layout!(
+    container::OptimizationContainer, raw, value_axes, value_types, name, owner, attributes,
+)
+    rows = list_model_series_metadata(
+        container,
+        owner,
+        IOM.get_time_series_type(attributes),
+        IOM.get_time_series_name(attributes),
+    )
+    # Several transforms of one series (other intervals or horizons) are legal and carry no
+    # value axes. Only series with value axes define a layout, and two of them are ambiguous.
+    layered = [md for md in rows if IS.get_value_axes(md) !== nothing]
+    if length(layered) > 1
+        error(
+            "$(summary(owner)) carries $(length(layered)) series named " *
+            "$(IOM.get_time_series_name(attributes)) with value axes; the bundle recast needs one.",
+        )
+    end
+    # No such series: the 3-D `_write_input!` warns for the missing label.
+    isempty(layered) && return
+    md = only(layered)
+    owner_axes = IS.get_value_axes(md)
+    value_axes[name] = owner_axes
+    value_types[name] = eltype(md)
+    return
+end
+
+function _series_labels(
+    container::OptimizationContainer,
+    owner::IS.InfrastructureSystemsComponent,
+    attributes::IOM.TimeSeriesAttributes,
+)::SeriesLabels
+    rows = list_model_series_metadata(
+        container,
+        owner,
+        IOM.get_time_series_type(attributes),
+        IOM.get_time_series_name(attributes),
+    )
+    if isempty(rows)
+        error(
+            "$(summary(owner)) has no $(IOM.get_time_series_type(attributes)) series " *
+            "\"$(IOM.get_time_series_name(attributes))\" to copy the units labels from.",
+        )
+    end
+    md = first(rows)
+    return (
+        units = IS.get_units(md),
+        quantity_kind = IS.get_quantity_kind(md),
+        per_unit_of = IS.get_per_unit_of(md),
+    )
+end
+
 function input_series_descriptor(
     sys::PSY.System,
+    container::OptimizationContainer,
     key::IOM.ParameterKey,
     pc::IOM.ParameterContainer,
 )::InputSeriesDescriptor
     attributes = IOM.get_attributes(pc)
+    raw = IOM.get_parameter_values(pc)
     D = IOM.get_component_type(key)
     owners = Dict{String, Tuple{Int64, String}}()
+    labels = Dict{String, SeriesLabels}()
     unresolved = String[]
+    value_axes = Dict{String, Vector{IS.TimeSeriesAxis}}()
+    value_types = Dict{String, DataType}()
     for label in IOM.get_component_names(attributes)
         name = String(label)
         if PSY.has_component(sys, D, name)
             c = PSY.get_component(D, sys, name)
             owners[name] = (IS.get_id(c), string(nameof(typeof(c))))
+            labels[name] = _series_labels(container, c, attributes)
+            _add_value_layout!(container, raw, value_axes, value_types, name, c, attributes)
         else
             push!(unresolved, name)
         end
@@ -664,7 +746,10 @@ function input_series_descriptor(
         IOM.get_time_series_name(attributes),
         IOM.get_time_series_type(attributes),
         owners,
+        labels,
         unresolved,
+        value_axes,
+        value_types,
     )
 end
 
@@ -699,16 +784,20 @@ function write_input_forecast_row!(
     owner_id::Int64,
     owner_type::String,
     name::String,
-    data::AbstractDict{Dates.DateTime, <:AbstractVector},
+    data::AbstractDict{Dates.DateTime, <:AbstractArray},
     resolution::Dates.Period,
-    interval::Dates.Period,
+    interval::Dates.Period;
+    value_axes = nothing,
+    labels = (;),
 )::Bool
     _input_row_exists(store, PSY.Deterministic, owner_id, name) && return false
     _add_row!(
         store,
         owner_id,
         owner_type,
-        PSY.Deterministic(name, Dict(data), resolution, interval),
+        PSY.Deterministic(
+            name, Dict(data), resolution, interval; value_axes = value_axes, labels...,
+        ),
         INPUT_ROW_FEATURES,
     )
     return true
@@ -725,9 +814,11 @@ function write_input_series_row!(
     owner_id::Int64,
     owner_type::String,
     name::String,
-    values::AbstractVector{Float64},
+    values::AbstractArray,
     initial_timestamp::Dates.DateTime,
-    resolution::Dates.Period,
+    resolution::Dates.Period;
+    value_axes = nothing,
+    labels = (;),
 )::Bool
     _input_row_exists(store, PSY.SingleTimeSeries, owner_id, name) && return false
     _add_row!(
@@ -739,6 +830,8 @@ function write_input_series_row!(
             data = collect(values),
             initial_timestamp = initial_timestamp,
             resolution = resolution,
+            value_axes = value_axes,
+            labels...,
         ),
         INPUT_ROW_FEATURES,
     )
@@ -765,7 +858,8 @@ function write_input_forecasts!(
             d.name,
             data,
             resolution,
-            interval,
+            interval;
+            labels = d.labels[label],
         )
     end
     return nothing
@@ -782,7 +876,7 @@ function write_input_series!(
     for (label, (owner_id, owner_type)) in d.owners
         write_input_series_row!(
             store, owner_id, owner_type, d.name, vec(array[label, :]), first(timestamps),
-            resolution,
+            resolution; labels = d.labels[label],
         )
     end
     return nothing
@@ -807,17 +901,71 @@ _write_input!(
     windows::RunWindows,
 ) = write_input_series!(store, d, raw, _window_timestamps(windows), windows.resolution)
 
-"""A 3-D parameter has no input-series counterpart in this store; warn and skip it."""
+"""
+Recast a 3-D parameter: each owner's row goes back in the layout of its own series, with the
+value axes and element type read from that series' metadata. An owner whose series has no
+value axes has no such layout and is skipped with a warning.
+"""
 function _write_input!(
-    ::ParameterTimeSeriesStore,
-    ::Type{<:IS.TimeSeriesData},
+    store::ParameterTimeSeriesStore,
+    ::Type{T},
     d::InputSeriesDescriptor,
-    ::JuMP.Containers.DenseAxisArray{Float64, 3},
-    ::RunWindows,
-)
-    @warn "input series \"$(d.name)\" comes from a 3-D parameter array; not recast into the bundle"
+    raw::JuMP.Containers.DenseAxisArray{Float64, 3},
+    windows::RunWindows,
+) where {T <: IS.TimeSeriesData}
+    for (label, (owner_id, owner_type)) in d.owners
+        if !haskey(d.value_axes, label)
+            @warn "input series \"$(d.name)\" of $label has no value axes; not recast into the bundle"
+            continue
+        end
+        window = _labeled_window(raw, label, d.value_axes[label], d.value_types[label])
+        _write_labeled_input!(
+            store, T, d.name, owner_id, owner_type, window, d.value_axes[label], windows,
+            d.labels[label],
+        )
+    end
     return nothing
 end
+
+# `label`'s row of a `(owner, position, time)` array as `(time, value dims...)` in `value_type`.
+function _labeled_window(raw, label, value_axes, value_type)
+    rows = raw[label, :, :].data[1:IOM.get_value_length(value_axes), :]
+    dims = Tuple(length(axis.labels) for axis in value_axes)
+    shaped = reshape(rows, dims..., size(rows, 2))
+    return convert.(value_type, permutedims(shaped, (length(dims) + 1, 1:length(dims)...)))
+end
+
+_write_labeled_input!(
+    store,
+    ::Type{<:IS.Forecast},
+    name,
+    id,
+    type,
+    window,
+    axes,
+    windows,
+    labels,
+) =
+    write_input_forecast_row!(
+        store, id, type, name, Dict(first(windows.initial_times) => window),
+        windows.resolution, windows.interval; value_axes = axes, labels = labels,
+    )
+
+_write_labeled_input!(
+    store,
+    ::Type{<:IS.StaticTimeSeries},
+    name,
+    id,
+    type,
+    window,
+    axes,
+    windows,
+    labels,
+) =
+    write_input_series_row!(
+        store, id, type, name, window, first(_window_timestamps(windows)),
+        windows.resolution; value_axes = axes, labels = labels,
+    )
 
 """
 Recast every time-series parameter of a standalone model as component-owned input series, one
@@ -833,7 +981,7 @@ function write_model_inputs!(
     windows.horizon_count < 2 && return nothing
     for (key, pc) in IOM.get_parameters(container)
         is_input_parameter(key, pc) || continue
-        d = input_series_descriptor(sys, key, pc)
+        d = input_series_descriptor(sys, container, key, pc)
         _write_input!(store, d.time_series_type, d, IOM.get_parameter_values(pc), windows)
     end
     return nothing

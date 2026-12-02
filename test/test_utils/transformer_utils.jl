@@ -74,9 +74,9 @@ function _controlled_sys14(
     circuit = PSY.get_circuit(transformer)
     # PSB ships no phase shifter: every c_sys14 circuit has α = 0, so a fixture that needs
     # a non-zero static shift has to set one.
-    isnothing(alpha) || PSY.set_α!(circuit, alpha)
+    isnothing(alpha) || PSY.set_alpha!(circuit, alpha)
     PSY.set_control_objective!(circuit, objective)
-    PSY.set_regulated_bus_number!(circuit, regulated)
+    PSY.set_regulated_bus!(circuit, PSY.get_bus(sys, regulated))
     _set_control_bands!(circuit, objective, quantity_limits, control_limits)
     return (
         sys = sys,
@@ -206,6 +206,38 @@ function _sys5_with_3w()
     return sys
 end
 
+# A line from terminal `k` of `_sys5_with_3w()`'s transformer to `nodeD`, so that terminal
+# stays connected when the transformer or its winding is out.
+function _tie_t3w_terminal!(sys::PSY.System, k::Int)
+    PSY.add_component!(
+        sys,
+        PSY.Line(;
+            name = "Line_Bus3WT_$k",
+            available = true,
+            active_power_flow = 0.0,
+            reactive_power_flow = 0.0,
+            arc = PSY.Arc(;
+                from = PSY.get_bus(sys, T3W_TERMINALS[k]),
+                to = PSY.get_component(PSY.ACBus, sys, "nodeD"),
+            ),
+            r = 0.01,
+            x = 0.1,
+            b = (from = 0.0, to = 0.0),
+            rating = 1.0,
+            angle_limits = (min = -π / 2, max = π / 2),
+            input_basis = u"CU",
+        ),
+    )
+    return
+end
+
+function _tie_t3w_terminals!(sys::PSY.System)
+    for k in eachindex(T3W_TERMINALS)
+        _tie_t3w_terminal!(sys, k)
+    end
+    return
+end
+
 function _controlled_sys3w(
     objective;
     circuit_index = 1,
@@ -217,7 +249,7 @@ function _controlled_sys3w(
     sys = _sys5_with_3w()
     transformer = PSY.get_component(PSY.ThreeWindingTransformer, sys, T3W_NAME)
     circuit = PSY.get_circuits(transformer)[circuit_index]
-    isnothing(alpha) || PSY.set_α!(circuit, alpha)
+    isnothing(alpha) || PSY.set_alpha!(circuit, alpha)
     # Each winding arcs terminal -> star, so the from-bus is this winding's own terminal.
     number = if isnothing(regulated)
         PSY.get_number(PSY.get_from(PSY.get_arc(circuit)))
@@ -225,7 +257,7 @@ function _controlled_sys3w(
         regulated
     end
     PSY.set_control_objective!(circuit, objective)
-    PSY.set_regulated_bus_number!(circuit, number)
+    PSY.set_regulated_bus!(circuit, PSY.get_bus(sys, number))
     _set_control_bands!(circuit, objective, quantity_limits, control_limits)
     return (
         sys = sys,

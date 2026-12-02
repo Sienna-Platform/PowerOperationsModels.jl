@@ -55,6 +55,23 @@ coefficients. A model holding one is rebuilt every simulation step.
 struct DeployedFractionParameter <: LeftHandSideTimeSeriesParameter end
 
 """
+Name of the series that carries the distribution factors of a `LoadZone`: one
+`[time step, bus]` matrix owned by the zone, with
+`value_axes = [IS.TimeSeriesAxis("bus", bus numbers)]`. The factors are read at build as
+`Float64` coefficients (see `get_distribution_factors`), never as JuMP parameters.
+"""
+const DISTRIBUTION_FACTOR_TS_NAME = "distribution_factor"
+
+"""
+Distribution factors of a `LoadZone`. The zone owns one `distribution_factor` series, a
+`[time step, bus]` matrix with `value_axes = [IS.TimeSeriesAxis("bus", bus numbers)]`. The
+container holds the factors of each zone along one positional axis. The bus labels stay in
+the series metadata. The factors multiply a load, so they are fixed coefficients and the
+container holds `Float64`.
+"""
+struct DistributionFactorParameter <: IOM.LeftHandSideTimeSeriesParameter end
+
+"""
 Abstract type for the per-step minimum active power parameters.
 """
 abstract type AbstractMinActivePowerParameter <: LeftHandSideTimeSeriesParameter end
@@ -71,6 +88,49 @@ Per-step minimum pump input power of a `HydroPumpTurbine`, as a fraction of its 
 power. Default time series name: `"min_active_power_pump"`.
 """
 struct MinActivePowerInTimeSeriesParameter <: AbstractMinActivePowerParameter end
+
+"Per-step enum series that bound `OnVariable` of a unit commitment `ThermalGen`."
+abstract type StatusScheduleTimeSeriesParameter <: TimeSeriesParameter end
+
+"""
+Per-step commitment mode of a `ThermalGen` under a unit commitment formulation. Each value
+is the integer of a `PSY.CommitmentModes` value and bounds `OnVariable` in that step through
+[`CommitmentStatusConstraint`](@ref):
+
+| Value                                   | Bound on `OnVariable` |
+|:--------------------------------------- |:--------------------- |
+| `UNCOMMITTED`, `SELF_SCHEDULED`         | free                  |
+| `COMMITTED`, `RELIABILITY`, `MUST_RUN`  | forced on             |
+
+A step is forced off through [`OperationalStatusTimeSeriesParameter`](@ref), not here.
+The parameter is opt-in: it is built only for devices that carry the series, so a model where
+no device has it is unchanged. A unit with a static `commitment_mode` of `MUST_RUN` has no
+`OnVariable`, so its series is ignored with a warning.
+Default time series name: `"commitment_status"`.
+"""
+struct CommitmentStatusTimeSeriesParameter <: StatusScheduleTimeSeriesParameter end
+
+"""
+Per-step operational state of a `ThermalGen` under a unit commitment formulation, for example
+a planned outage. Each value is the integer of a `PSY.OperationalStates` value and bounds
+`OnVariable` in that step through [`OperationalStatusConstraint`](@ref):
+
+| Value                           | Bound on `OnVariable` |
+|:------------------------------- |:--------------------- |
+| `OFFLINE`                       | forced off            |
+| `ONLINE`, `STARTUP`, `SHUTDOWN` | free                  |
+
+In this series `ONLINE` means "not forced off", not "synchronized": a unit that is off but
+committable carries `ONLINE`. A step is forced on through
+[`CommitmentStatusTimeSeriesParameter`](@ref), not here.
+An `OFFLINE` step must be `UNCOMMITTED` in [`CommitmentStatusTimeSeriesParameter`](@ref);
+any other pairing fails the build, naming the device and the step.
+An `OFFLINE` step only forces the unit off: it may still supply `OfflineReserve` up to its
+`ActivePowerTimeSeriesParameter`, so a unit on outage also needs that series at 0.
+The parameter is opt-in, and a static `MUST_RUN` unit ignores it with a warning.
+Default time series name: `"status"`.
+"""
+struct OperationalStatusTimeSeriesParameter <: StatusScheduleTimeSeriesParameter end
 
 """
 Abstract type for dynamic ratings of AC branches
@@ -109,12 +169,20 @@ Parameter to define Min Flow limit for interface time series
 """
 struct MinInterfaceFlowLimitParameter <: TimeSeriesParameter end
 
+"""
+Parameter to define the scheduled net interchange of an `Area` as a time series. The
+default time series name is `"scheduled_net_interchange"`. The values are in MW and
+positive when the area exports. POM converts them to system base.
+"""
+struct ScheduledNetInterchangeParameter <: TimeSeriesParameter end
+
 #################################################################################
 # Hydro Parameters
 #################################################################################
 
 """
-Parameter to define energy storage target level time series for hydro generators
+Parameter to define energy storage target level time series for hydro reservoirs and
+`EnergyReservoirStorage`
 """
 struct EnergyTargetTimeSeriesParameter <: TimeSeriesParameter end
 
@@ -161,6 +229,15 @@ struct OutflowTimeSeriesParameter <: TimeSeriesParameter end
 Parameter to define energy capacity limits for hydro pump-turbine time series
 """
 struct EnergyCapacityTimeSeriesParameter <: TimeSeriesParameter end
+
+"""
+Reserve offer links of a device: its `reserve_offer_links` series, Int64 `[time step, block,
+product]` steps with `value_axes` `"block"` and `"product"`. The container holds each device's
+links flattened column-major along one positional axis, so it stays 3-D and reuses the 3-D
+parameter code; the labels stay in the series metadata. A link selects the offer step a row
+sums, so the container holds `Float64`.
+"""
+struct ReserveOfferLinkParameter <: IOM.LeftHandSideTimeSeriesParameter end
 
 """
 Reservoir energy target read from the system state

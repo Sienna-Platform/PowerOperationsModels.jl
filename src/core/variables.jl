@@ -97,14 +97,14 @@ struct AdditionalDeltaActivePowerDownVariable <: VariableType end
 struct SmoothACE <: VariableType end
 
 """
-Struct to dispatch the creation of System-wide slack up variables. Used when there is not enough generation.
+Struct to dispatch the creation of System-wide slack up variables. Used when there is not enough generation. Constrained to be non-negative.
 
 Docs abbreviation: ``p^\\text{sl,up}``
 """
 struct SystemBalanceSlackUp <: VariableType end
 
 """
-Struct to dispatch the creation of System-wide slack down variables. Used when there is not enough load curtailment.
+Struct to dispatch the creation of System-wide slack down variables. Used when there is not enough load to balance excess generation. Constrained to be non-negative.
 
 Docs abbreviation: ``p^\\text{sl,dn}``
 """
@@ -144,6 +144,16 @@ under ACP the network `VoltageMagnitude` is regulated directly.
 Docs abbreviation: ``v^\\text{reg}``
 """
 struct RegulatedVoltageMagnitude <: VariableType end
+
+"""
+Bus voltage magnitude under rectangular AC formulations (ACR/IVR), created only at buses
+with a constant-current ZIP load part and tied to the bus by `VoltageMagnitudeConstraint`
+(meta `"zip"`): `vm² == vr² + vi²`. It stands in for `sqrt(vr² + vi²)`, which has no
+derivative at `vr = vi = 0`.
+
+Docs abbreviation: ``v^\\text{zip}``
+"""
+struct ZipVoltageMagnitude <: VariableType end
 
 """
 Struct to dispatch the creation of Voltage Real-Component Variables for rectangular-coordinate AC formulations
@@ -594,7 +604,7 @@ struct InterfaceFlowSlackDown <: VariableType end
 
 """
 Struct to dispatch the creation of Slack variables that relax an `UpperBoundFeedforward`
-constraint. On a power variable the objective penalty is `BALANCE_SLACK_COST` per hour of
+constraint. On a power variable the objective penalty is `IOM.BALANCE_SLACK_COST` per hour of
 the step; on any other variable it is `FEEDFORWARD_SLACK_COST` per step.
 
 Docs abbreviation: ``p^\\text{ff,ubsl}``
@@ -602,7 +612,7 @@ Docs abbreviation: ``p^\\text{ff,ubsl}``
 struct UpperBoundFeedForwardSlack <: VariableType end
 """
 Struct to dispatch the creation of Slack variables that relax a `LowerBoundFeedforward`
-constraint. On a power variable the objective penalty is `BALANCE_SLACK_COST` per hour of
+constraint. On a power variable the objective penalty is `IOM.BALANCE_SLACK_COST` per hour of
 the step; on any other variable it is `FEEDFORWARD_SLACK_COST` per step.
 
 Docs abbreviation: ``p^\\text{ff,lbsl}``
@@ -932,6 +942,14 @@ convert_output_to_natural_units(::Type{FlowActivePowerFromToVariable}) = true
 convert_output_to_natural_units(::Type{FlowActivePowerToFromVariable}) = true
 convert_output_to_natural_units(::Type{FlowReactivePowerFromToVariable}) = true
 convert_output_to_natural_units(::Type{FlowReactivePowerToFromVariable}) = true
+convert_output_to_natural_units(::Type{FlowActivePowerSlackUpperBound}) = true
+convert_output_to_natural_units(::Type{FlowActivePowerSlackLowerBound}) = true
+convert_output_to_natural_units(::Type{PostContingencyFlowActivePowerSlackUpperBound}) =
+    true
+convert_output_to_natural_units(::Type{PostContingencyFlowActivePowerSlackLowerBound}) =
+    true
+convert_output_to_natural_units(::Type{PostGeneratorContingencyFlowSlackUpperBound}) = true
+convert_output_to_natural_units(::Type{PostGeneratorContingencyFlowSlackLowerBound}) = true
 convert_output_to_natural_units(::Type{HVDCLosses}) = true
 convert_output_to_natural_units(::Type{InterfaceFlowSlackUp}) = true
 convert_output_to_natural_units(::Type{InterfaceFlowSlackDown}) = true

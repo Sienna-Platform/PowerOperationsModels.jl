@@ -5,8 +5,6 @@
 # are shared per `(device type, service type)` and constraint containers per
 # `(entry type, service type)`, with each service filling its own slice. Group formulations
 # are deferred to last (their members must exist).
-#
-# TODO(services stability): See issue #216.
 
 # Group formulations aggregate other services' award variables, so they construct after
 # every non-group service model.
@@ -258,7 +256,7 @@ function construct_service!(
             demand_names,
             get_time_steps(container),
         )
-        get_use_slacks(model) && add_reserve_slacks!(container, SR, demand_names)
+        get_use_slacks(model) && add_reserve_slacks!(container, SR, demand_names, model)
     end
     for service in services
         contributing_devices = get_contributing_devices_map(model, PSY.get_name(service))
@@ -650,7 +648,7 @@ function construct_service!(
         service_names,
         get_time_steps(container),
     )
-    get_use_slacks(model) && add_reserve_slacks!(container, SR, service_names)
+    get_use_slacks(model) && add_reserve_slacks!(container, SR, service_names, model)
     for service in services
         contributing_devices = get_contributing_devices_map(model, PSY.get_name(service))
         add_constraints!(
@@ -726,7 +724,7 @@ function construct_service!(
         service_names,
         get_time_steps(container),
     )
-    get_use_slacks(model) && add_reserve_slacks!(container, SR, service_names)
+    get_use_slacks(model) && add_reserve_slacks!(container, SR, service_names, model)
     for service in services
         contributing_devices = get_contributing_devices_map(model, PSY.get_name(service))
         add_constraints!(
@@ -1065,7 +1063,7 @@ function construct_service!(
         service_names,
         get_time_steps(container),
     )
-    get_use_slacks(model) && add_reserve_slacks!(container, R, service_names)
+    get_use_slacks(model) && add_reserve_slacks!(container, R, service_names, model)
     for service in procured
         contributing_devices = get_contributing_devices_map(model, PSY.get_name(service))
         add_constraints!(

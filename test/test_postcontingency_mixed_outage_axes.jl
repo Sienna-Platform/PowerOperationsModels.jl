@@ -1,36 +1,20 @@
-# Ported from PowerSimulations.jl PR #1579 (MODF SCUC migration), adapted to
-# POM / PS6 APIs. Exercises the Phase-4 `_build_device_model_outages!` planned
-# vs. unplanned outage-axis selection and the
-# `_pin_outage_buses!` bus-pinning (N3) logic.
+# Exercises the outage-axis selection in `_build_device_model_outages!` and the bus
+# pinning in `_pin_outage_buses!`.
 #
-# Adaptation notes:
+# Notes:
 #   * internal symbols are namespaced `POM.` / `IOM.` / `PNM.`; expression and
 #     constraint accessors take the *type* (no instance `()`), matching POM's
 #     `IOM.get_expression(container, POM.X, T)` convention.
-#   * the planned/unplanned distinction is driven by the
-#     `"include_planned_outages"` DeviceModel attribute (Phase 2 seeds it to
-#     `false` in `get_default_attributes(::AbstractSecurityConstrainedStaticBranch)`).
-#   * the upstream "outages kwarg selects a subset" sub-testset is DEFERRED: the
-#     IOM `DeviceModel(...; outages)` kwarg is typed
-#     `AbstractVector{<:IS.InfrastructureSystemsComponent}`, but outage objects
-#     (`GeometricDistributionForcedOutage` / `PlannedOutage`) are
-#     `IS.SupplementalAttribute`s, a sibling branch of
-#     `InfrastructureSystemsType`, so they are rejected at construction
-#     (TypeError). The explicit-subset selection path is therefore not
-#     representable through the public constructor; the auto-discovery + planned
-#     filter path is the portable one and is exercised in full below.
-#   * for the bus-pinning unit tests we populate `IOM.get_outages(dm)` directly
-#     (the same dict `_assign_outage_to_sc_models!` writes), since the kwarg
-#     cannot accept the supplemental attribute.
+#   * only `PSY.UnplannedOutage`s are contingencies; planned outages are ignored.
+#   * the bus-pinning unit tests populate `IOM.get_outages(dm)` directly (the same
+#     dict `_assign_outage_to_sc_models!` writes), so the pinning is tested without
+#     a build.
 
-@testset "Post-contingency outage axes — attribute drives inclusion" begin
+@testset "Post-contingency outage axes — unplanned outages only" begin
     scb_formulation = POM.SecurityConstrainedStaticBranch
 
     # `PSY.GeometricDistributionForcedOutage` is the concrete unplanned outage;
-    # `PSY.PlannedOutage` is the planned one. The two intentionally monitor
-    # different-sized sets so the `include_planned_outages=true` testset can
-    # assert that sparse containers carry per-outage axes, not a shared global
-    # axis.
+    # `PSY.PlannedOutage` is the planned one.
     function _build_mixed_outage_system()
         sys = PSB.build_system(PSITestSystems, "c_sys5")
         lines = collect(PSY.get_components(PSY.Line, sys))
@@ -43,14 +27,13 @@
         )
         planned = PSY.PlannedOutage(;
             outage_schedule = "planned_outage_ts",
-            monitored_components = [lines[3]],
         )
         PSY.add_supplemental_attribute!(sys, lines[1], unplanned)
         PSY.add_supplemental_attribute!(sys, lines[2], planned)
         return sys, unplanned, planned
     end
 
-    function _build_model(sys; attributes = Dict{String, Any}())
+    function _build_model(sys; attributes = Dict{String, Any}(), selected_outages = nothing)
         template = get_thermal_dispatch_template_network(
             NetworkModel(
                 PTDFNetworkModel;
@@ -62,6 +45,7 @@
             DeviceModel(
                 PSY.Line, scb_formulation;
                 attributes = attributes,
+                selected_outages = selected_outages,
             ),
         )
         model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
@@ -83,9 +67,9 @@
         return expr_outages, cons_outages
     end
 
-    @testset "default: only UnplannedOutage appears in axes" begin
+    @testset "a planned outage is never a contingency" begin
         sys, unplanned, planned = _build_mixed_outage_system()
-        model = _build_model(sys)   # default attributes: include_planned_outages=false
+        model = _build_model(sys)
 
         expr_ax, cons_ax = _axes(model)
         @test expr_ax == cons_ax
@@ -93,41 +77,52 @@
         @test !(string(IS.get_id(planned)) in expr_ax)
     end
 
-    @testset "include_planned_outages=true: both outages appear in axes" begin
+    @testset "a planned and a forced outage on the same branch: only the forced one counts" begin
         sys, unplanned, planned = _build_mixed_outage_system()
-        model = _build_model(
-            sys; attributes = Dict{String, Any}("include_planned_outages" => true),
+        line = PSY.get_components(PSY.Line, sys) |> collect |> last
+        forced = PSY.FixedForcedOutage(;
+            outage_status = 1.0,
+            monitored_components = [line],
         )
+        planned_same = PSY.PlannedOutage(;
+            outage_schedule = "planned_same_ts",
+        )
+        PSY.add_supplemental_attribute!(sys, line, forced)
+        PSY.add_supplemental_attribute!(sys, line, planned_same)
+        model = _build_model(sys)
+        expr_ax, _ = _axes(model)
+        @test string(IS.get_id(forced)) in expr_ax
+        @test !(string(IS.get_id(planned_same)) in expr_ax)
+        @test !(string(IS.get_id(planned)) in expr_ax)
+    end
+
+    @testset "selected_outages kwarg selects a subset; a selected planned outage is skipped" begin
+        sys, unplanned, planned = _build_mixed_outage_system()
+        line = PSY.get_components(PSY.Line, sys) |> collect |> last
+        forced = PSY.FixedForcedOutage(;
+            outage_status = 1.0,
+            monitored_components = [line],
+        )
+        PSY.add_supplemental_attribute!(sys, line, forced)
+        model = _build_model(sys; selected_outages = [forced, planned])
 
         expr_ax, cons_ax = _axes(model)
         @test expr_ax == cons_ax
-        @test expr_ax == Set([
-            string(IS.get_id(unplanned)),
-            string(IS.get_id(planned)),
-        ])
+        @test expr_ax == Set([string(IS.get_id(forced))])
+        @test !(string(IS.get_id(unplanned)) in expr_ax)
 
-        # Different-size monitored sets: unplanned monitors all `ACTransmission`
-        # branches in c_sys5 (6 lines, all on distinct arcs), planned monitors
-        # one. Sparse containers must carry per-outage branch sets — not a
-        # shared global axis — so the (outage, branch_name) projection sizes
-        # differ between the two outages.
-        container = IOM.get_optimization_container(model)
-        expr = IOM.get_expression(container, POM.PostContingencyBranchFlow, PSY.Line)
-        unplanned_id = string(IS.get_id(unplanned))
-        planned_id = string(IS.get_id(planned))
-        unplanned_branches =
-            Set(k[2] for k in keys(expr.data) if k[1] == unplanned_id)
-        planned_branches =
-            Set(k[2] for k in keys(expr.data) if k[1] == planned_id)
-        @test length(unplanned_branches) == 6
-        @test length(planned_branches) == 1
-        @test length(unplanned_branches) != length(planned_branches)
+        template = get_thermal_dispatch_template_network(
+            NetworkModel(PTDFNetworkModel; use_slacks = false),
+        )
+        set_device_model!(
+            template,
+            DeviceModel(PSY.Line, scb_formulation; selected_outages = [forced, planned]),
+        )
+        @test_logs (:warn, r"is a planned outage") match_mode = :any POM._build_device_model_outages!(
+            template,
+            sys,
+        )
     end
-
-    # DEFERRED: "outages kwarg selects a subset" — passing outage objects to the
-    # `DeviceModel(...; outages = [...])` kwarg is rejected by IOM's
-    # `AbstractVector{<:IS.InfrastructureSystemsComponent}` signature (outages
-    # are SupplementalAttributes). See module-level note.
 end
 
 @testset "Outage pinning includes outaged-component buses (N3)" begin
@@ -208,5 +203,24 @@ end
         POM._pin_outage_buses!(irreducible_buses, m, sys)
     end
 
+    @test isempty(irreducible_buses)
+end
+
+@testset "A planned outage does not pin buses" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5")
+    lines = collect(PSY.get_components(PSY.Line, sys))
+    planned = PSY.PlannedOutage(;
+        outage_schedule = "planned_outage_ts",
+    )
+    PSY.add_supplemental_attribute!(sys, lines[2], planned)
+    template = get_thermal_dispatch_template_network(
+        NetworkModel(PTDFNetworkModel; use_slacks = false),
+    )
+    set_device_model!(template, DeviceModel(PSY.Line, POM.SecurityConstrainedStaticBranch))
+    POM._build_device_model_outages!(template, sys)
+    irreducible_buses = Set{Int}()
+    for m in values(IOM.get_branch_models(template))
+        POM._pin_outage_buses!(irreducible_buses, m, sys)
+    end
     @test isempty(irreducible_buses)
 end

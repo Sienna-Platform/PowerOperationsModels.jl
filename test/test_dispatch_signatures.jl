@@ -10,10 +10,12 @@ const _KEY_ROOTS = (
     IOM.AbstractServiceFormulation,
 )
 
-# Functions whose callers pass instances on purpose. `requires_initialization` is an
-# IOM interface. The initial-condition helpers move to types in a follow-up PR.
+# Functions whose callers pass instances on purpose. `requires_initialization` and
+# `unwrap_for_param` are IOM interfaces. The initial-condition helpers move to types in a
+# follow-up PR.
 const _INSTANCE_ALLOWED = Set{Symbol}([
     :requires_initialization,
+    :unwrap_for_param,
     :initial_condition_default,
     :initial_condition_variable,
     :initial_conditions!,
@@ -87,10 +89,10 @@ end
     end
 end
 
-@testset "A time-series parameter with no multiplier method is an error" begin
+@testset "A time-series parameter with no declared quantity is an error" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     g = first(PSY.get_components(PSY.ThermalStandard, sys))
-    @test_throws r"_UnmappedTSParameter" POM.get_multiplier_value(
+    @test_throws r"_UnmappedTSParameter" POM.time_series_quantity(
         _UnmappedTSParameter, g, ThermalBasicDispatch,
     )
 end

@@ -28,6 +28,7 @@ import InteractiveUtils: methodswith, subtypes
 
 using DocStringExtensions
 import JSON
+import OrderedCollections: OrderedDict
 
 # Network-formulation abstract types: the two roots are IS-owned consts; the
 # intermediates are POM-native. AbstractNetworkModel is brought in via the import
@@ -266,6 +267,7 @@ include("event_models/event_runtime.jl")
 # Expression container creation (add_expressions!) and helpers
 include("common_models/add_expressions.jl")
 # Device-specific add_to_expression! implementations
+include("static_injector_models/zip_loads.jl")
 include("common_models/add_to_expression.jl")
 # Device-specific objective function helpers (curtailment cost, compact-form guards)
 include("common_models/objective_function.jl")
@@ -335,17 +337,20 @@ include("network_models/instantiate_network_model.jl")
 include("network_models/network_slack_variables.jl")
 include("network_models/copperplate_model.jl")
 include("network_models/area_balance_model.jl")
+include("network_models/net_interchange.jl")
 include("network_models/dcp_model.jl")
 include("network_models/dcpll_model.jl")
 include("network_models/acp_model.jl")
 include("network_models/acr_model.jl")
 include("network_models/lpacc_model.jl")
+include("network_models/load_zone_distribution.jl")
 include("network_models/network_constructor.jl")
 
 # Services Models
 include("services_models/service_slacks.jl")
 include("services_models/reserves.jl")
 include("services_models/reserve_offers.jl")
+include("common_models/offer_limits.jl")
 include("services_models/reserve_group.jl")
 # include("services_models/agc.jl")  # TODO: needs _get_ace_error
 include("services_models/transmission_interface.jl")
@@ -418,6 +423,7 @@ export add_reserve_variables!
 export DecisionModel
 export EmulationModel
 export PowerOperationsProblemTemplate
+export get_distribution_factors
 export InitialCondition
 export AbstractPowerOperationProblem
 export AbstractPowerDecisionProblem
@@ -504,6 +510,8 @@ export get_objective_expression
 export get_formulation
 export TimeDurationOn
 export TimeDurationOff
+export ZipLoadActivePower
+export ZipLoadReactivePower
 
 # Alias for InfrastructureSystems.Optimization needed by tests
 export ISOPT
@@ -614,6 +622,7 @@ export ReserveRequirementSlack
 # Network Variables
 export VoltageMagnitude
 export RegulatedVoltageMagnitude
+export ZipVoltageMagnitude
 export VoltageAngle
 export VoltageReal
 export VoltageImaginary
@@ -641,6 +650,7 @@ export UpperBoundFeedforward
 export LowerBoundFeedforward
 export SemiContinuousFeedforward
 export FixValueFeedforward
+export get_feedforward_components
 export WaterLevelBudgetFeedforward
 export ReservoirTargetFeedforward
 export EnergyTargetFeedforward
@@ -805,6 +815,8 @@ export ReserveCompleteCoverageConstraintEndOfPeriod
 export StorageTotalReserveConstraint
 export ReserveDischargeConstraint
 export ReserveChargeConstraint
+export LinkedReserveOfferConstraint
+export EnergyOfferCapConstraint
 
 # expressions
 export TotalReserveOffering
@@ -868,6 +880,7 @@ export PiecewiseLinearBlockDecrementalOfferConstraint
 export RampConstraint
 export RampLimitConstraint
 export CopperPlateBalanceConstraint
+export NetInterchangeConstraint
 export ActiveRangeICConstraint
 export NodalBalanceActiveConstraint
 export ReferenceBusConstraint
@@ -882,6 +895,8 @@ export CosineRelaxationConstraint
 export RequirementConstraint
 export DurationConstraint
 export CommitmentConstraint
+export CommitmentStatusConstraint
+export OperationalStatusConstraint
 export StartTypeConstraint
 export StartupTimeLimitTemperatureConstraint
 export ShiftedActivePowerBalanceConstraint
@@ -920,8 +935,6 @@ export ActivePowerRangeExpressionUB
 export PostContingencyBranchFlow
 export NetActivePower
 export DCCurrentBalance
-export ComponentReserveUpBalanceExpression
-export ComponentReserveDownBalanceExpression
 export InterfaceTotalFlow
 export PTDFBranchFlow
 export BThetaBranchFlow
@@ -932,13 +945,18 @@ export PostContingencyTotalDeployment
 # Exports - Parameter Types (defined in core/parameters.jl)
 #################################################################################
 export ActivePowerTimeSeriesParameter
+export ReserveOfferLinkParameter
 export ActivePowerOutTimeSeriesParameter
 export ActivePowerInTimeSeriesParameter
 export ReactivePowerTimeSeriesParameter
 export RequirementTimeSeriesParameter
 export DeployedFractionParameter
+export DistributionFactorParameter
+export ScheduledNetInterchangeParameter
 export MinActivePowerTimeSeriesParameter
 export MinActivePowerInTimeSeriesParameter
+export CommitmentStatusTimeSeriesParameter
+export OperationalStatusTimeSeriesParameter
 export UpperBoundValueParameter
 export LowerBoundValueParameter
 export OnStatusParameter

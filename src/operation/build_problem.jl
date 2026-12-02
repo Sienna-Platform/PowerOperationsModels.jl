@@ -84,6 +84,7 @@ function build_problem!(
     # The tracker holds this build's reduced-arc variables and wiring, so every build starts
     # a fresh one: a rebuild's previous refs point into the emptied JuMP model.
     _reset_reduced_branch_tracker!(transmission_model, last(get_time_steps(container)))
+    reset_zip_load_state!(transmission_model)
 
     initialize_system_expressions!(
         container,
@@ -100,6 +101,8 @@ function build_problem!(
     )
 
     construct_lhs_parameters!(container, template, sys)
+    # The balance writers add to these containers.
+    add_balance_contribution_expressions!(container, sys, template)
 
     # Order is required
     for device_model in values(template.devices)
@@ -160,6 +163,11 @@ function build_problem!(
             template,
             ArgumentConstructStage(),
         )
+    end
+
+    # Before the device stage: its dual hook needs these containers to exist.
+    TimerOutputs.@timeit BUILD_PROBLEMS_TIMER "Offer limits" begin
+        add_offer_limit_containers!(container, sys, template)
     end
 
     for device_model in values(template.devices)
@@ -223,6 +231,10 @@ function build_problem!(
             get_device_models(template),
             transmission_model,
         )
+    end
+
+    TimerOutputs.@timeit BUILD_PROBLEMS_TIMER "Offer limits" begin
+        add_offer_limit_constraints!(container, sys, template)
     end
 
     TimerOutputs.@timeit BUILD_PROBLEMS_TIMER "Objective" begin

@@ -54,9 +54,13 @@ _control_supported(::DeviceModel) = false
 """
 DeviceModel attribute key selecting which `PowerNetworkMatrices` function aggregates
 the individual circuit ratings of a `PNM.BranchesParallel` into a single maximum flow
-limit. Valid values: `"single_element_contingency"` (default; N-1, post-trip surviving
-capacity), `"sum_of_max"` (plain Σ Sᵢ), `"impedance_averaged"` (susceptance-weighted
-average). `PNM.MixedBranchesParallel` groups always use `sum_of_max`.
+limit. Valid values: `"single_element_contingency"` (default; Σ Sᵢ − max Sᵢ),
+`"sum_of_max"` (plain Σ Sᵢ), `"impedance_averaged"` (susceptance-weighted average).
+`PNM.MixedBranchesParallel` groups always use `sum_of_max`.
+
+The setting applies only to the limit before a contingency. Each circuit trip is its own
+contingency, so a post-contingency limit is the sum of the emergency ratings of the
+circuits in service.
 """
 const PARALLEL_BRANCH_MAX_RATING_KEY = "parallel_branch_max_rating_method"
 
@@ -94,7 +98,6 @@ function get_default_attributes(
 ) where {U <: PSY.ACTransmission, V <: AbstractSecurityConstrainedStaticBranch}
     return Dict{String, Any}(
         PARALLEL_BRANCH_MAX_RATING_KEY => SINGLE_ELEMENT_CONTINGENCY_RATING,
-        "include_planned_outages" => false,
         _control_attribute(U, V)...,
         _operational_flow_limit_attributes(U)...,
         RELAX_BINARIES_ATTRIBUTE => false,
@@ -390,55 +393,101 @@ end
 
 ################################## Rate Limits constraint_infos ############################
 
-# Branch-rating time-series multiplier at build time. Non-parallel entries use
-# the same aggregation as the static `branch_rating` path. Parallel groups are
-# the exception: a series on one member can't be split across the group, so the
-# summed (emergency) rating is used regardless of the attribute. Every PNM
-# reduction wrapper is `<: PSY.ACTransmission`; the parallel methods are more
-# specific (`<: AbstractBranchesParallel`), so they win for groups.
-_resolve_branch_multiplier(p, d, f, ::DeviceModel) = get_multiplier_value(p, d, f)
+const BranchRatingSeriesParameter = Union{
+    BranchRatingTimeSeriesParameter,
+    PostContingencyBranchRatingTimeSeriesParameter,
+}
 
-function _resolve_branch_multiplier(
-    ::Type{BranchRatingTimeSeriesParameter},
-    d::PNM.AbstractBranchesParallel,
+# Branch-rating time-series multiplier at build time. `member` is the branch of the
+# reduction entry that carries the series and `md` the metadata of that series. The series
+# is the member's own rating, converted to system base by its units labels. On a reduced
+# arc, the series scales the entry's static rating by the same ratio it scales the member's
+# static rating: the entry rating is the minimum over a series chain and the sum over a
+# parallel group, so the members without a series still bound the arc.
+time_series_quantity(
+    ::Type{<:BranchRatingSeriesParameter},
+    ::PSY.ACTransmission,
     ::Type{<:Union{StaticBranch, AbstractSecurityConstrainedStaticBranch}},
-    ::DeviceModel,
-)
-    @warn "Parallel reduction $(PNM.get_name(d)) has a member with a branch rating \
-           time series; using sum_of_max as the multiplier, regardless of the \
-           `$PARALLEL_BRANCH_MAX_RATING_KEY` attribute."
-    return PNM.get_sum_of_max_rating(d)
-end
+) = :ApparentPower
+
+_resolve_branch_multiplier(p, d, f, ::DeviceModel, member, md) =
+    get_multiplier_value(p, d, f)
 
 function _resolve_branch_multiplier(
-    ::Type{PostContingencyBranchRatingTimeSeriesParameter},
-    d::PNM.AbstractBranchesParallel,
-    ::Type{<:Union{StaticBranch, AbstractSecurityConstrainedStaticBranch}},
-    ::DeviceModel,
-)
-    @warn "Parallel reduction $(PNM.get_name(d)) has a member with a \
-           post-contingency branch rating time series; using the summed emergency \
-           rating as the multiplier, regardless of the \
-           `$PARALLEL_BRANCH_MAX_RATING_KEY` attribute." maxlog = 5
-    return PNM.get_equivalent_emergency_rating(d)
-end
-
-function _resolve_branch_multiplier(
-    ::Type{BranchRatingTimeSeriesParameter},
+    ::Type{P},
     entry::PSY.ACTransmission,
-    ::Type{<:Union{StaticBranch, AbstractSecurityConstrainedStaticBranch}},
+    ::Type{F},
     ::DeviceModel,
-)
-    return PNM.get_equivalent_rating(entry)
+    member::PSY.ACTransmission,
+    md::IS.TimeSeriesMetadata,
+) where {
+    P <: BranchRatingSeriesParameter,
+    F <: Union{StaticBranch, AbstractSecurityConstrainedStaticBranch},
+}
+    _check_rating_series_member(member, md)
+    factor = time_series_unit_factor(P, member, F, md)
+    return factor * _rating_series_scale(P, entry, member)
 end
 
-function _resolve_branch_multiplier(
-    ::Type{PostContingencyBranchRatingTimeSeriesParameter},
-    entry::PSY.ACTransmission,
-    ::Type{<:Union{StaticBranch, AbstractSecurityConstrainedStaticBranch}},
-    ::DeviceModel,
+_check_rating_series_member(::PSY.ACTransmission, ::IS.TimeSeriesMetadata) = nothing
+function _check_rating_series_member(
+    member::PSY.ThreeWindingTransformer,
+    md::IS.TimeSeriesMetadata,
 )
-    return PNM.get_equivalent_emergency_rating(entry)
+    error(
+        "ThreeWindingTransformer $(PSY.get_name(member)) has the $(IS.get_name(md)) " *
+        "series. A rating series on a three-winding transformer is not supported, " *
+        "because the series does not say which winding it rates.",
+    )
+end
+
+_rating_series_scale(::Type, ::PSY.ACTransmission, ::PSY.ACTransmission) = 1.0
+function _rating_series_scale(
+    ::Type{P},
+    entry::PNM.AbstractReductionAggregate,
+    member::PSY.ACTransmission,
+) where {P <: BranchRatingSeriesParameter}
+    entry_rating = _static_arc_rating(P, entry)
+    member_rating = _static_arc_rating(P, member)
+    if isnothing(entry_rating) || isnothing(member_rating) || iszero(member_rating)
+        error(
+            "Branch $(PSY.get_name(member)) carries the rating series of the reduced arc " *
+            "$(PNM.get_name(entry)), which needs the static ratings of both to scale " *
+            "the arc's rating; member rating: $member_rating, arc rating: $entry_rating.",
+        )
+    end
+    return entry_rating / member_rating
+end
+
+_static_arc_rating(::Type{BranchRatingTimeSeriesParameter}, branch::PSY.ACTransmission) =
+    PNM.get_equivalent_rating(branch)
+function _static_arc_rating(
+    ::Type{BranchRatingTimeSeriesParameter},
+    group::PNM.AbstractBranchesParallel,
+)
+    @warn "Parallel reduction $(PNM.get_name(group)) has a member with a branch rating \
+           time series; the series scales the group's sum_of_max rating, regardless of \
+           the `$PARALLEL_BRANCH_MAX_RATING_KEY` attribute."
+    return PNM.get_sum_of_max_rating(group)
+end
+_static_arc_rating(
+    ::Type{PostContingencyBranchRatingTimeSeriesParameter},
+    branch::PSY.ACTransmission,
+) = PNM.get_equivalent_emergency_rating(branch)
+
+function _series_member_names(entry::PSY.ACTransmission, ts_type, ts_name)
+    member = get_branch_with_time_series(entry, ts_type, ts_name)
+    if isnothing(member)
+        return String[]
+    end
+    return [PSY.get_name(member)]
+end
+function _series_member_names(entry::PNM.AbstractReductionAggregate, ts_type, ts_name)
+    return reduce(
+        vcat,
+        (_series_member_names(b, ts_type, ts_name) for b in entry);
+        init = String[],
+    )
 end
 
 # An operational-limit time series is a factor on the static limit. The constraint applies
@@ -448,12 +497,16 @@ _resolve_branch_multiplier(
     ::Any,
     ::Type{<:AbstractBranchFormulation},
     ::DeviceModel,
+    ::Any,
+    ::Any,
 ) = 1.0
 _resolve_branch_multiplier(
     ::Type{ToFromFlowLimitParameter},
     ::Any,
     ::Type{<:AbstractBranchFormulation},
     ::DeviceModel,
+    ::Any,
+    ::Any,
 ) = 1.0
 
 function _add_flow_rate_constraint!(
@@ -732,6 +785,11 @@ end
 _nz_entries(ptdf_col::SparseArrays.SparseVector{Float64, Int}) =
     (SparseArrays.nonzeroinds(ptdf_col), SparseArrays.nonzeros(ptdf_col))
 
+# Upper bound on the merged term count: one variable can appear at several buses.
+_flow_term_hint(nodal::Matrix{JuMP.AffExpr}, nz_idx::Vector{Int}, t::Int) =
+    sum(k -> length(nodal[k, t].terms), nz_idx; init = 0)
+
+# The flow is not rounded here: the MODF path adds outage adjustments first, then rounds.
 # Static shift path
 function _ptdf_branch_flow(
     rep::RepresentativeBranch,
@@ -746,11 +804,10 @@ function _ptdf_branch_flow(
         nodal_balance_expressions,
     )
     nz_idx, nz_val = _nz_entries(ptdf_col)
-    hint = length(nz_idx)
     expressions = Vector{JuMP.AffExpr}(undef, length(time_steps))
     shift_injection = _dc_shift_injection(rep)
     for t in time_steps
-        acc = IOM.get_hinted_aff_expr(hint)
+        acc = IOM.get_hinted_aff_expr(_flow_term_hint(nodal_balance_expressions, nz_idx, t))
         @inbounds for k in eachindex(nz_idx)
             JuMP.add_to_expression!(
                 acc,
@@ -783,11 +840,12 @@ function _ptdf_branch_flow(
         nodal_balance_expressions,
     )
     nz_idx, nz_val = _nz_entries(ptdf_col)
-    hint = length(nz_idx)
     expressions = Vector{JuMP.AffExpr}(undef, length(time_steps))
     b = _dc_susceptance(rep)
     for t in time_steps
-        acc = IOM.get_hinted_aff_expr(hint)
+        acc = IOM.get_hinted_aff_expr(
+            _flow_term_hint(nodal_balance_expressions, nz_idx, t) + 1,
+        )
         @inbounds for k in eachindex(nz_idx)
             JuMP.add_to_expression!(
                 acc,
@@ -801,9 +859,8 @@ function _ptdf_branch_flow(
     return rep.name, expressions
 end
 
-function add_expressions!(
+function add_ptdf_branch_flow_expressions!(
     container::OptimizationContainer,
-    ::Type{PTDFBranchFlow},
     devices::Vector{B},
     device_model::DeviceModel{B, <:AbstractBranchFormulation},
     network_model::NetworkModel{<:AbstractPTDFNetworkModel},
@@ -836,14 +893,14 @@ function add_expressions!(
         end
         Threads.@spawn try
             if isnothing(phase_row)
-                _ptdf_branch_flow(
+                flow = _ptdf_branch_flow(
                     rep,
                     time_steps,
                     ptdf_col,
                     nodal_balance_expressions.data,
                 )
             else
-                _ptdf_branch_flow(
+                flow = _ptdf_branch_flow(
                     rep,
                     time_steps,
                     ptdf_col,
@@ -851,6 +908,8 @@ function add_expressions!(
                     phase_row,
                 )
             end
+            foreach(IOM.round_to_zero_or_one!, last(flow))
+            flow
         catch e
             @error "PTDF flow-expression task failed" name = rep.name arc = rep.arc exception =
                 (e, catch_backtrace())
@@ -929,12 +988,16 @@ end
 
 ############################## Flow Limits Constraints #####################################
 
+# Cost of one unit of branch slack over one step, from the `slack_penalty` of the model.
+_branch_slack_cost(container::OptimizationContainer, model::DeviceModel) =
+    get_slack_penalty(model) * IOM.get_resolution_in_hours(container)
+
 # Branch slack pricing derives from the pair's `slack_spec` declaration
 # (core/branch_slack_specs.jl): every slack container the spec names is priced at the
-# violation cost, so pricing cannot drift from what the constructors build. There is
-# deliberately no `NoBranchSlacks` method — validation and the construct-time backstop
-# reject slacked no-machinery pairs, so reaching pricing with one is a bug that must
-# surface as a MethodError.
+# `slack_penalty` of the model, so pricing cannot drift from what the constructors build.
+# There is deliberately no `NoBranchSlacks` method: validation and the construct-time
+# backstop reject slacked no-machinery pairs, so reaching pricing with one is a bug that
+# must surface as a MethodError.
 function add_to_objective_function!(
     container::OptimizationContainer,
     ::Vector{T},
@@ -942,7 +1005,8 @@ function add_to_objective_function!(
     ::Type{N},
 ) where {T <: PSY.ACTransmission, F <: AbstractBranchFormulation, N <: AbstractNetworkModel}
     if get_use_slacks(device_model)
-        _price_slack_spec!(container, T, slack_spec(F, N))
+        cost = _branch_slack_cost(container, device_model)
+        _price_slack_spec!(container, T, slack_spec(F, N), cost)
     end
     return
 end
@@ -951,8 +1015,9 @@ function _price_slack_spec!(
     container::OptimizationContainer,
     ::Type{T},
     ::RowPairSlacks,
+    cost::Float64,
 ) where {T <: PSY.ACTransmission}
-    _price_slack_pair!(container, T)
+    _price_slack_pair!(container, T, cost)
     return
 end
 
@@ -960,9 +1025,10 @@ function _price_slack_spec!(
     container::OptimizationContainer,
     ::Type{T},
     spec::EqualityPairSlacks,
+    cost::Float64,
 ) where {T <: PSY.ACTransmission}
     for meta in get_pair_metas(spec)
-        _price_slack_pair!(container, T, meta)
+        _price_slack_pair!(container, T, cost, meta)
     end
     return
 end
@@ -971,17 +1037,19 @@ function _price_slack_spec!(
     container::OptimizationContainer,
     ::Type{T},
     spec::QuadraticUpperSlacks,
+    cost::Float64,
 ) where {T <: PSY.ACTransmission}
     for meta in get_upper_metas(spec)
-        _price_slack_upper!(container, T, meta)
+        _price_slack_upper!(container, T, cost, meta)
     end
     return
 end
 
-# Price an upper/lower slack pair (equality relaxation) at the violation cost.
+# Price an upper/lower slack pair (equality relaxation) at `cost` per step.
 function _price_slack_pair!(
     container::OptimizationContainer,
     ::Type{T},
+    cost::Float64,
     meta::String = IOM.CONTAINER_KEY_EMPTY_META,
 ) where {T <: PSY.ACTransmission}
     invariant = IOM.get_invariant_terms(IOM.get_objective_expression(container))
@@ -989,19 +1057,22 @@ function _price_slack_pair!(
         container,
         invariant,
         get_variable(container, FlowActivePowerSlackUpperBound, T, meta),
+        cost,
     )
     _price_slacks_once!(
         container,
         invariant,
         get_variable(container, FlowActivePowerSlackLowerBound, T, meta),
+        cost,
     )
     return
 end
 
-# Price a one-sided upper slack (quadratic-limit relaxation) at the violation cost.
+# Price a one-sided upper slack (quadratic-limit relaxation) at `cost` per step.
 function _price_slack_upper!(
     container::OptimizationContainer,
     ::Type{T},
+    cost::Float64,
     meta::String = IOM.CONTAINER_KEY_EMPTY_META,
 ) where {T <: PSY.ACTransmission}
     invariant = IOM.get_invariant_terms(IOM.get_objective_expression(container))
@@ -1009,19 +1080,20 @@ function _price_slack_upper!(
         container,
         invariant,
         get_variable(container, FlowActivePowerSlackUpperBound, T, meta),
+        cost,
     )
     return
 end
 
 # All names of a reduced arc hold one slack variable, and a mixed parallel arc shares it
 # across branch types. Price a slack only while its coefficient is zero, so each arc pays
-# the violation cost once. `invariant` is a function barrier for the expression type.
+# the slack cost once. `invariant` is a function barrier for the expression type.
 function _price_slacks_once!(
     container::OptimizationContainer,
     invariant::E,
     slacks::DenseAxisArray,
+    cost::Float64,
 ) where {E <: JuMP.AbstractJuMPScalar}
-    cost = CONSTRAINT_VIOLATION_SLACK_COST * IOM.get_resolution_in_hours(container)
     for slack in slacks
         if iszero(JuMP.coefficient(invariant, slack))
             add_to_objective_invariant_expression!(container, slack * cost)
@@ -1623,7 +1695,7 @@ function _add_voltage_control_constraints!(
     jump_model = get_jump_model(container)
     _foreach_branch(branches) do rep
         cont_lims = _quantity_limits(rep)
-        bus = PSY.get_bus(sys, _regulated_number(rep))
+        bus = _regulated_bus(rep)
         bus_name = PSY.get_name(bus)
         bus_lims = PSY.get_voltage_limits(bus, u"CU")
         (bus_lims.min <= cont_lims.min <= cont_lims.max <= bus_lims.max) || error(
@@ -2245,9 +2317,8 @@ Add the B-θ branch-flow expression for ACBranch StaticBranch under DCPNetworkMo
 with the DC `b`/`shift` pair described on the `NetworkFlowConstraint` builder above, so the
 `b·shift` offset matches PNM's `arc_dc_shift_injection`.
 """
-function add_expressions!(
+function add_btheta_branch_flow_expressions!(
     container::OptimizationContainer,
-    ::Type{BThetaBranchFlow},
     sys::PSY.System,
     devices::Vector{T},
     device_model::DeviceModel{T, StaticBranch},
@@ -2508,7 +2579,7 @@ Built only when `use_slacks = true`: without slacks the rating is enforced as ha
 variable bounds (see `_set_dcpll_flow_bounds!`), which keeps the QCP tighter. Both
 directions share the branch's slack pair. An overload of δ in one direction also takes
 the other direction past its lower row by about δ minus the loss, so the objective prices
-the overload at about twice the violation cost.
+the overload at about twice the `slack_penalty`.
 """
 function add_constraints!(
     container::OptimizationContainer,
