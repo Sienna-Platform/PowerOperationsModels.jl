@@ -579,23 +579,25 @@ function _artifact_matches(
 end
 
 function _dataset_entry(a, model_name, entry_type, component_type)
+    entry =
+        only(filter(m -> IS.get_name(m) == model_name, IS.get_models(IS.get_document(a))))
     entries = filter(
-        d -> d.entry_type == entry_type && d.component_type == component_type,
-        IS.get_metadata(a).models[model_name].datasets,
+        d ->
+            IS.get_entry_type(d) == entry_type &&
+                IS.get_component_type(d) == component_type,
+        IS.get_datasets(entry),
     )
     @test length(entries) == 1
     return only(entries)
 end
 
 function _test_dataset_units(
-    a, model_name, entry_type, component_type, unit_system, base_reference,
-    quantity_kind, units,
+    a, model_name, entry_type, component_type, unit_system, quantity_kind, units,
 )
     d = _dataset_entry(a, model_name, entry_type, component_type)
-    @test d.unit_system == unit_system
-    @test d.base_reference == base_reference
-    @test d.quantity_kind == quantity_kind
-    @test d.units == units
+    @test IS.get_unit_system(d) === unit_system
+    @test IS.get_quantity_kind(d) == quantity_kind
+    @test IS.get_units(d) == units
     return
 end
 
@@ -613,8 +615,12 @@ end
     initial_time = IOM.get_initial_time(model)
     power_key = IOM.VariableKey(ActivePowerVariable, ThermalStandard)
 
-    a = IS.open_outputs(IOM.get_output_dir(model))
+    a = IS.open_outputs_reader(IOM.get_output_dir(model))
     @test IS.list_models(a) == [name]
+    entry = only(IS.get_models(IS.get_document(a)))
+    @test IS.get_model_type(entry) == "decision"
+    @test IS.get_source_data_uuid(entry) == string(PSY.get_system_uuid(sys))
+    @test IS.get_settings(entry)["base_power"] == PSY.get_base_power(sys, u"NU")
     @test _artifact_matches(
         a, store, name, power_key, "ActivePowerVariable", "ThermalStandard", initial_time,
     )
@@ -636,25 +642,25 @@ end
     )
     _test_dataset_units(
         a, name, "ActivePowerVariable", "ThermalStandard",
-        "COMPONENT_BASE", "system", "ActivePower", "pu",
+        IS.SU, "ActivePower", "pu",
     )
     _test_dataset_units(
         a, name, "CopperPlateBalanceConstraint", "System",
-        "COMPONENT_BASE", "system", "CostPerEnergy", "pu",
+        IS.SU, "CostPerEnergy", "pu",
     )
     _test_dataset_units(
         a, name, "ActivePowerTimeSeriesParameter", "PowerLoad",
-        "COMPONENT_BASE", "system", "ActivePower", "pu",
+        IS.SU, "ActivePower", "pu",
     )
     _test_dataset_units(
         a, name, "ProductionCostExpression", "ThermalStandard",
-        "NATURAL_UNITS", "", "Money", "USD",
+        IS.NU, "Money", "USD",
     )
     @test IS.validate_components(a, name, sys.data) === nothing
     @test IS.read_table(a, name, "optimizer_stats").execution == [1]
 
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-    a2 = IS.open_outputs(IOM.get_output_dir(model))
+    a2 = IS.open_outputs_reader(IOM.get_output_dir(model))
     @test IS.list_models(a2) == [name]
     @test _artifact_matches(
         a2, IOM.get_store(model), name, power_key,

@@ -83,9 +83,8 @@ get_variable_binary(::Type{ReservationVariable}, ::Type{<:PSY.HydroGen}, ::Type{
 
 ############## EnergyShortageVariable, HydroGen ####################
 get_variable_binary(::Type{HydroEnergyShortageVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroFormulation}) = false
-get_variable_binary(::Type{HydroBudgetShortageVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroFormulation}) = false
-get_variable_lower_bound(::Type{HydroBudgetShortageVariable}, d::PSY.HydroDispatch, ::Type{HydroDispatchRunOfRiver}) = 0.0
-get_variable_upper_bound(::Type{HydroBudgetShortageVariable}, d::PSY.HydroDispatch, ::Type{HydroDispatchRunOfRiver}) = nothing
+get_variable_lower_bound(::Type{HydroEnergyShortageVariable}, d::PSY.HydroDispatch, ::Type{HydroDispatchRunOfRiver}) = 0.0
+get_variable_upper_bound(::Type{HydroEnergyShortageVariable}, d::PSY.HydroDispatch, ::Type{HydroDispatchRunOfRiver}) = nothing
 
 # HydroEnergySurplusVariable is modeled on HydroReservoir (below), never HydroGen:
 # same PSY6 reservoir-state move; get_storage_capacity on a HydroGen no longer exists.
@@ -104,8 +103,8 @@ get_variable_lower_bound(::Type{HydroTurbineFlowRateVariable}, d::PSY.HydroTurbi
 get_variable_upper_bound(::Type{HydroTurbineFlowRateVariable}, d::PSY.HydroTurbine, ::Type{<:AbstractHydroFormulation}) = isnothing(PSY.get_outflow_limits(d)) ? nothing : PSY.get_outflow_limits(d).max
 
 ############## HydroEnergyBlock ####################
-get_variable_lower_bound(::Type{HydroReservoirVolumeVariable}, d::PSY.HydroReservoir, ::Type{HydroWaterFactorModel}) = isnothing(PSY.get_storage_level_limits(d)) ? 0.0 : _level_to_volume_km3(d, PSY.get_storage_level_limits(d).min)
-get_variable_upper_bound(::Type{HydroReservoirVolumeVariable}, d::PSY.HydroReservoir, ::Type{HydroWaterFactorModel}) = isnothing(PSY.get_storage_level_limits(d)) ? nothing : _level_to_volume_km3(d, PSY.get_storage_level_limits(d).max)
+get_variable_lower_bound(::Type{HydroReservoirVolumeVariable}, d::PSY.HydroReservoir, ::Type{HydroWaterFactorModel}) = _level_to_volume_km3(d, PSY.get_storage_level_limits(d).min)
+get_variable_upper_bound(::Type{HydroReservoirVolumeVariable}, d::PSY.HydroReservoir, ::Type{HydroWaterFactorModel}) = _level_to_volume_km3(d, PSY.get_storage_level_limits(d).max)
 
 ############## HydroPumpTurbine ####################
 get_variable_binary(::Type{ReservationVariable}, ::Type{<:PSY.HydroPumpTurbine}, ::Type{<:AbstractHydroPumpFormulation}) = true
@@ -224,7 +223,7 @@ time_series_quantity(::Type{EnergyBudgetTimeSeriesParameter}, ::PSY.HydroReservo
 time_series_quantity(::Type{EnergyTargetTimeSeriesParameter}, ::PSY.HydroReservoir, ::Type{HydroEnergyModelReservoir}) = :Energy
 time_series_quantity(::Type{WaterBudgetTimeSeriesParameter}, ::PSY.HydroReservoir, ::Type{HydroWaterModelReservoir}) = :VolumeFlowRate
 time_series_quantity(::Type{WaterTargetTimeSeriesParameter}, ::PSY.HydroReservoir, ::Type{HydroWaterModelReservoir}) = :Head
-time_series_quantity(::Type{<:Union{InflowTimeSeriesParameter, OutflowTimeSeriesParameter}}, ::PSY.HydroReservoir, ::Type{<:AbstractHydroFormulation}) = :VolumeFlowRate
+time_series_quantity(::Type{<:Union{WaterInflowTimeSeriesParameter, OutflowTimeSeriesParameter}}, ::PSY.HydroReservoir, ::Type{<:AbstractHydroFormulation}) = :VolumeFlowRate
 # An energy reservoir's flows are power.
 time_series_quantity(::Type{InflowTimeSeriesParameter}, ::PSY.HydroReservoir, ::Type{HydroEnergyModelReservoir}) = :ActivePower
 # next 2 needed to avoid ambiguity errors
@@ -287,7 +286,6 @@ objective_function_multiplier(::Type{ActivePowerVariable}, ::Type{<:AbstractHydr
 objective_function_multiplier(::Type{ActivePowerPumpVariable}, ::Type{<:AbstractHydroFormulation})=OBJECTIVE_FUNCTION_POSITIVE
 objective_function_multiplier(::Type{OnVariable}, ::Type{<:AbstractHydroFormulation})=OBJECTIVE_FUNCTION_POSITIVE
 objective_function_multiplier(::Type{HydroEnergyShortageVariable}, ::Type{<:AbstractHydroFormulation})=OBJECTIVE_FUNCTION_POSITIVE
-objective_function_multiplier(::Type{HydroBudgetShortageVariable}, ::Type{<:AbstractHydroFormulation})=OBJECTIVE_FUNCTION_POSITIVE
 objective_function_multiplier(::Type{HydroEnergySurplusVariable}, ::Type{<:AbstractHydroReservoirFormulation})=OBJECTIVE_FUNCTION_NEGATIVE
 objective_function_multiplier(::Type{HydroEnergyShortageVariable}, ::Type{<:AbstractHydroReservoirFormulation})=OBJECTIVE_FUNCTION_POSITIVE
 objective_function_multiplier(::Type{HydroBalanceSurplusVariable}, ::Type{<:AbstractHydroReservoirFormulation})=OBJECTIVE_FUNCTION_POSITIVE
@@ -408,7 +406,7 @@ function get_default_time_series_names(
     return Dict{Type{<:TimeSeriesParameter}, String}(
         EnergyTargetTimeSeriesParameter => "storage_target",
         InflowTimeSeriesParameter => "inflow",
-        ReservoirEnergyBudgetTimeSeriesParameter => "hydro_budget",
+        EnergyBudgetTimeSeriesParameter => "hydro_budget",
     )
 end
 
@@ -1536,7 +1534,7 @@ function add_constraints!(
     jump_model = get_jump_model(container)
 
     slacks = if get_use_slacks(model)
-        get_variable(container, HydroBudgetShortageVariable, V)
+        get_variable(container, HydroEnergyShortageVariable, V)
     else
         nothing
     end
@@ -1607,9 +1605,7 @@ function add_constraints!(
             container, EnergyBudgetConstraint, V, set_name, ["horizon"])
 
     total_power_out = get_expression(container, TotalHydroPowerReservoirOutgoing, V)
-    param_container = get_parameter(container, ReservoirEnergyBudgetTimeSeriesParameter, V)
-    fraction_of_hour =
-        Dates.value(Dates.Minute(get_resolution(container))) / MINUTES_IN_HOUR
+    param_container = get_parameter(container, EnergyBudgetTimeSeriesParameter, V)
     multiplier = get_multiplier_array(param_container)
     fraction_of_hour = IOM.get_resolution_in_hours(container)
 
@@ -1820,7 +1816,7 @@ function add_constraints!(
     volume = get_variable(container, HydroReservoirVolumeVariable, V)
     spillage_var = get_variable(container, WaterSpillageVariable, V)
     spillage_in = get_expression(container, TotalSpillageFlowRateReservoirIncoming, V)
-    param_container = get_parameter(container, InflowTimeSeriesParameter, V)
+    param_container = get_parameter(container, WaterInflowTimeSeriesParameter, V)
     multiplier = get_multiplier_array(param_container)
     param_container_outflow = get_parameter(container, OutflowTimeSeriesParameter, V)
 

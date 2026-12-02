@@ -50,18 +50,40 @@ const PARAMETRIC_KEY_TYPES = [
     POM.HybridPCCReserveVariable{POM.ChargeSide},
     POM.HybridStorageSubcomponentReserveVariable{POM.DischargeSide},
     POM.HybridStorageSubcomponentReserveVariable{POM.ChargeSide},
+    POM.HybridStatusOnConstraint{POM.DischargeSide},
+    POM.HybridStatusOnConstraint{POM.ChargeSide},
+    POM.HybridThermalOnVariableConstraint{IOM.UpperBound},
+    POM.HybridThermalOnVariableConstraint{IOM.LowerBound},
+    POM.HybridStorageStatusOnConstraint{POM.DischargeSide},
+    POM.HybridStorageStatusOnConstraint{POM.ChargeSide},
+    POM.HybridStorageReservePowerLimitConstraint{POM.DischargeSide},
+    POM.HybridStorageReservePowerLimitConstraint{POM.ChargeSide},
+    POM.RegularizationConstraint{POM.DischargeSide},
+    POM.RegularizationConstraint{POM.ChargeSide},
 ]
 
-# Constraints are written only as duals: only the price-bearing balance, requirement and
-# flow-limit constraints declare units.
-const DECLARED_DUAL_TYPES = [
-    POM.CopperPlateBalanceConstraint,
-    POM.NodalBalanceActiveConstraint,
-    POM.RequirementConstraint,
-    POM.FlowRateConstraint,
-    POM.OperationalFlowLimitConstraint,
-    POM.PostContingencyFlowRateConstraint,
-]
+_is_parametric(::UnionAll) = true
+_is_parametric(::DataType) = false
+
+function _parametric_pom_types!(found::Vector{Any}, ::Type{A}) where {A}
+    for S in POM.subtypes(A)
+        if parentmodule(S) === POM && _is_parametric(S) && !isabstracttype(S)
+            push!(found, S)
+        end
+        _parametric_pom_types!(found, S)
+    end
+    return found
+end
+
+# The written value of a constraint is its dual. Abstract `ReserveAggregationExpression`
+# families are covered by their concrete parametric subtypes.
+const KEY_ABSTRACT_TYPES = (
+    IS.Optimization.VariableType,
+    IS.Optimization.AuxVariableType,
+    IS.Optimization.ParameterType,
+    IS.Optimization.ExpressionType,
+    IS.Optimization.ConstraintType,
+)
 
 @testset "test_every_written_key_type_declares_units" begin
     failures = String[]
@@ -103,27 +125,15 @@ end
         @test IS.Optimization.quantity_kind(T) == kind
         @test IS.Optimization.natural_units(T) == units
     end
-    @test IS.Optimization.output_unit_system(POM.InflowTimeSeriesParameter) === IS.SU
     for T in (POM.ReservoirTargetParameter, POM.ReservoirLimitParameter)
         @test IS.Optimization.output_unit_system(T) === IS.SU
         @test IS.Optimization.quantity_kind(T) == "ElectricalEnergy"
     end
     # Per-step SU power: the balance and budget constraints apply the step length or sum steps.
-    for T in (
-        POM.InflowTimeSeriesParameter,
-        POM.EnergyBudgetTimeSeriesParameter,
-        POM.HydroBudgetShortageVariable,
-    )
+    for T in (POM.InflowTimeSeriesParameter, POM.EnergyBudgetTimeSeriesParameter)
         @test IS.Optimization.output_unit_system(T) === IS.SU
         @test IS.Optimization.quantity_kind(T) == "ActivePower"
     end
-    # The reservoir budget is an energy per step.
-    @test IS.Optimization.output_unit_system(
-        POM.ReservoirEnergyBudgetTimeSeriesParameter,
-    ) ===
-          IS.SU
-    @test IS.Optimization.quantity_kind(POM.ReservoirEnergyBudgetTimeSeriesParameter) ==
-          "ElectricalEnergy"
     @test IS.Optimization.output_unit_system(POM.HydroEnergyShortageVariable) === IS.SU
     @test IS.Optimization.quantity_kind(POM.HydroEnergyShortageVariable) ==
           "ElectricalEnergy"
@@ -133,23 +143,57 @@ end
     for T in PARAMETRIC_KEY_TYPES
         @test isempty(unit_failures(T))
     end
+    # A new parametric key type must get an instance in PARAMETRIC_KEY_TYPES.
+    listed = [Base.typename(T).wrapper for T in PARAMETRIC_KEY_TYPES]
+    found = Any[]
+    for A in KEY_ABSTRACT_TYPES
+        _parametric_pom_types!(found, A)
+    end
+    # These families declare their traits on the `UnionAll` (`Type{<:...}`).
+    families = [POM.HybridPCCReserveExpression, POM.StorageReserveBalanceExpression]
+    missing_types = [
+        T for T in found if
+        !any(W -> Base.typename(T).wrapper === W, vcat(listed, families))
+    ]
+    isempty(missing_types) || println(missing_types)
+    @test isempty(missing_types)
 end
 
-@testset "test_dual_units_declared_for_balance_requirement_and_flow_limit_only" begin
-    for T in DECLARED_DUAL_TYPES
-        @test isempty(unit_failures(T))
+@testset "test_every_constraint_type_declares_dual_units" begin
+    failures = String[]
+    constraint_types = [
+        T for T in IS.get_all_concrete_subtypes(IS.Optimization.ConstraintType) if
+        parentmodule(T) === POM
+    ]
+    @test length(constraint_types) > 100
+    for T in constraint_types
+        append!(failures, unit_failures(T))
+    end
+    isempty(failures) || println(join(failures, "\n"))
+    @test isempty(failures)
+    for T in (
+        POM.CopperPlateBalanceConstraint,
+        POM.NodalBalanceActiveConstraint,
+        POM.NodalBalanceReactiveConstraint,
+        POM.RequirementConstraint,
+        POM.FlowRateConstraint,
+        POM.RampConstraint,
+    )
         @test IS.Optimization.output_unit_system(T) === IS.SU
         @test IS.Optimization.quantity_kind(T) == "CostPerEnergy"
     end
-    @test !isempty(unit_failures(POM.ReservePowerConstraint))
-    @test_throws Exception IS.Optimization.output_unit_system(POM.ReservePowerConstraint)
-    declared = Set(DECLARED_DUAL_TYPES)
-    undeclared = [
-        T for T in IS.get_all_concrete_subtypes(IS.Optimization.ConstraintType) if
-        parentmodule(T) === POM && !(T in declared)
-    ]
-    @test !isempty(undeclared)
-    @test all(T -> !isempty(unit_failures(T)), undeclared)
+    for (T, kind, units) in (
+        (POM.DurationConstraint, "Money", "USD"),
+        (POM.CommitmentConstraint, "Money", "USD"),
+        (POM.ReservoirInventoryConstraint, "CostPerVolume", "USD/m3"),
+        (POM.WaterBudgetConstraint, "CostPerVolume", "USD/m3"),
+        (POM.ReservoirLevelLimitConstraint, "CostPerLevel", "USD/m"),
+        (POM.AngleDifferenceConstraint, "Dimensionless", "1"),
+    )
+        @test IS.Optimization.output_unit_system(T) === IS.NU
+        @test IS.Optimization.quantity_kind(T) == kind
+        @test IS.Optimization.natural_units(T) == units
+    end
 end
 
 @testset "test_resolve_component_axis_by_name_and_bus_number" begin
@@ -206,6 +250,11 @@ end
     @test_throws ErrorException IOM.resolve_component_axis(
         sys, PSY.AggregationTopology, ["dup_name"],
     )
+    # A shared name that the axis does not ask for is not an error.
+    area = PSY.Area("unique_area", 0.0, 0.0, 0.0)
+    PSY.add_component!(sys, area)
+    (ids, _) = IOM.resolve_component_axis(sys, PSY.AggregationTopology, ["unique_area"])
+    @test ids == [IS.get_id(area)]
     # A bus name shared by an ACBus and a DCBus under the abstract Bus type.
     name = PSY.get_name(first(PSY.get_components(PSY.ACBus, sys)))
     PSY.add_component!(sys, _test_bus(PSY.DCBus, 903, name))

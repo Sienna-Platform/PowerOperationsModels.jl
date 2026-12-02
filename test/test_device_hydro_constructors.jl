@@ -1,18 +1,22 @@
 # Asserts the unit metadata of one dataset in the outputs artifact the solved `model` wrote.
 function _test_hydro_dataset_units(
-    model, entry_type, component_type, unit_system, base_reference, quantity_kind, units,
+    model, entry_type, component_type, unit_system, quantity_kind, units,
 )
-    a = IS.open_outputs(IOM.get_output_dir(model))
+    a = IS.open_outputs_reader(IOM.get_output_dir(model))
+    model_name = string(IOM.get_name(model))
+    entry =
+        only(filter(m -> IS.get_name(m) == model_name, IS.get_models(IS.get_document(a))))
     entries = filter(
-        d -> d.entry_type == entry_type && d.component_type == component_type,
-        IS.get_metadata(a).models[string(IOM.get_name(model))].datasets,
+        d ->
+            IS.get_entry_type(d) == entry_type &&
+                IS.get_component_type(d) == component_type,
+        IS.get_datasets(entry),
     )
     @test length(entries) == 1
     d = only(entries)
-    @test d.unit_system == unit_system
-    @test d.base_reference == base_reference
-    @test d.quantity_kind == quantity_kind
-    @test d.units == units
+    @test IS.get_unit_system(d) === unit_system
+    @test IS.get_quantity_kind(d) == quantity_kind
+    @test IS.get_units(d) == units
     return
 end
 
@@ -403,7 +407,7 @@ end
     )
     @test !haskey(
         IOM.get_variables(container),
-        IOM.VariableKey(HydroBudgetShortageVariable, HydroDispatch),
+        IOM.VariableKey(HydroEnergyShortageVariable, HydroDispatch),
     )
 end
 
@@ -826,11 +830,11 @@ end
     @test all(reservoir_volume[!, :value] .>= 4000.0 * POM.M3_TO_KM3 - 1e-12)
     _test_hydro_dataset_units(
         model, "HydroReservoirVolumeVariable", "HydroReservoir",
-        "NATURAL_UNITS", "", "Volume", "km3",
+        IS.NU, "Volume", "km3",
     )
     _test_hydro_dataset_units(
         model, "WaterInflowTimeSeriesParameter", "HydroReservoir",
-        "NATURAL_UNITS", "", "VolumeFlowRate", "m3/s",
+        IS.NU, "VolumeFlowRate", "m3/s",
     )
 
     # check the second step is equal to the first step + dispatch
@@ -895,16 +899,19 @@ end
 
     _test_hydro_dataset_units(
         model, "HydroReservoirVolumeVariable", "HydroReservoir",
-        "NATURAL_UNITS", "", "Volume", "km3",
-    )
-    _test_hydro_dataset_units(
-        model, "WaterInflowTimeSeriesParameter", "HydroReservoir",
-        "NATURAL_UNITS", "", "VolumeFlowRate", "m3/s",
+        IS.NU, "Volume", "km3",
     )
     _test_hydro_dataset_units(
         model, "OutflowTimeSeriesParameter", "HydroReservoir",
-        "NATURAL_UNITS", "", "VolumeFlowRate", "m3/s",
+        IS.NU, "VolumeFlowRate", "m3/s",
     )
+    _test_hydro_dataset_units(
+        model, "WaterInflowTimeSeriesParameter", "HydroReservoir",
+        IS.NU, "VolumeFlowRate", "m3/s",
+    )
+    container = IOM.get_optimization_container(model)
+    @test IOM.has_container_key(container, WaterInflowTimeSeriesParameter, HydroReservoir)
+    @test !IOM.has_container_key(container, InflowTimeSeriesParameter, HydroReservoir)
 
     psi_checksolve_test(
         model,
@@ -1179,7 +1186,7 @@ end
     @test sum(flow) <= sum(vals) / 4.0
     _test_hydro_dataset_units(
         model, "WaterBudgetTimeSeriesParameter", "HydroReservoir",
-        "NATURAL_UNITS", "", "VolumeFlowRate", "m3/s",
+        IS.NU, "VolumeFlowRate", "m3/s",
     )
 end
 
@@ -1232,7 +1239,7 @@ end
     @test head[24] >= 490
     _test_hydro_dataset_units(
         model, "WaterTargetTimeSeriesParameter", "HydroReservoir",
-        "NATURAL_UNITS", "", "Elevation", "m",
+        IS.NU, "Elevation", "m",
     )
 end
 
@@ -1281,11 +1288,11 @@ end
 
     _test_hydro_dataset_units(
         model, "ReservoirVolumeTargetParameter", "HydroReservoir",
-        "NATURAL_UNITS", "", "Volume", "km3",
+        IS.NU, "Volume", "km3",
     )
     _test_hydro_dataset_units(
         model, "HydroVolumeShortageVariable", "HydroReservoir",
-        "NATURAL_UNITS", "", "Volume", "km3",
+        IS.NU, "Volume", "km3",
     )
 end
 
@@ -1447,8 +1454,11 @@ end
     psi_checkobjfun_test(model, AffExpr)
     _test_hydro_dataset_units(
         model, "InflowTimeSeriesParameter", "HydroReservoir",
-        "COMPONENT_BASE", "system", "ActivePower", "pu",
+        IS.SU, "ActivePower", "pu",
     )
+    container = IOM.get_optimization_container(model)
+    @test IOM.has_container_key(container, InflowTimeSeriesParameter, HydroReservoir)
+    @test !IOM.has_container_key(container, WaterInflowTimeSeriesParameter, HydroReservoir)
 end
 
 ##################################################
@@ -1830,6 +1840,38 @@ end
     end
 end
 
+@testset "HydroEnergyModelReservoir budget scales the power by the step length" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")
+    turbine_model = DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch)
+    reservoir_model = DeviceModel(
+        HydroReservoir,
+        HydroEnergyModelReservoir;
+        attributes = Dict{String, Any}("energy_target" => false, "hydro_budget" => true),
+    )
+    model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
+    mock_construct_device!(model, turbine_model)
+    mock_construct_device!(model, reservoir_model)
+    container = IOM.get_optimization_container(model)
+
+    fraction_of_hour = Dates.value(Dates.Minute(IOM.get_resolution(container))) / 60.0
+    param_container =
+        IOM.get_parameter(container, EnergyBudgetTimeSeriesParameter, HydroReservoir)
+    multiplier = IOM.get_multiplier_array(param_container)
+    budget = IOM.get_constraint(container, POM.EnergyBudgetConstraint, HydroReservoir)
+    power = IOM.get_variable(container, ActivePowerVariable, HydroTurbine)
+    for res in PSY.get_components(HydroReservoir, sys)
+        name = PSY.get_name(res)
+        con = JuMP.constraint_object(budget[name, "horizon"])
+        param = POM.get_parameter_column_values(param_container, name)
+        @test con.set.upper ≈
+              sum(multiplier[name, t] * param[t] for t in IOM.get_time_steps(container))
+        for turbine in PSY.get_components(HydroTurbine, sys)
+            @test JuMP.coefficient(con.func, power[PSY.get_name(turbine), 1]) ≈
+                  fraction_of_hour
+        end
+    end
+end
+
 @testset "HydroWaterFactorModel builds the real water model on AC networks" begin
     ac_networks = (ACPNetworkModel, ACRNetworkModel, IVRNetworkModel, LPACCNetworkModel)
     sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
@@ -1976,7 +2018,7 @@ end
 end
 
 @testset "HydroWaterFactorModel relates the km3 volume variable to the m3 level limits" begin
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
     res = first(PSY.get_components(HydroReservoir, sys))
     set_level_data_type!(res, PSY.ReservoirDataType.USABLE_VOLUME)
     set_head_to_volume_factor!(res, LinearFunctionData(1.0))
@@ -2011,73 +2053,8 @@ end
     @test set.upper ≈ 6000.0 * POM.M3_TO_KM3
 end
 
-@testset "HydroEnergyModelReservoir budget is SU energy scaled by the step length" begin
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")
-    turbine_model = DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch)
-    reservoir_model = DeviceModel(
-        HydroReservoir,
-        HydroEnergyModelReservoir;
-        attributes = Dict{String, Any}("energy_target" => false, "hydro_budget" => true),
-    )
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
-    mock_construct_device!(model, turbine_model)
-    mock_construct_device!(model, reservoir_model)
-    container = IOM.get_optimization_container(model)
-
-    fraction_of_hour = Dates.value(Dates.Minute(IOM.get_resolution(container))) / 60.0
-    base_power = IOM.get_model_base_power(container)
-    param_container =
-        IOM.get_parameter(
-            container,
-            ReservoirEnergyBudgetTimeSeriesParameter,
-            HydroReservoir,
-        )
-    budget = IOM.get_constraint(container, POM.EnergyBudgetConstraint, HydroReservoir)
-    power = IOM.get_variable(container, ActivePowerVariable, HydroTurbine)
-    for res in PSY.get_components(HydroReservoir, sys)
-        name = PSY.get_name(res)
-        con = JuMP.constraint_object(budget[name, "horizon"])
-        param = POM.get_parameter_column_values(param_container, name)
-        @test con.set.upper ≈
-              sum(param) * PSY.get_storage_level_limits(res).max / base_power
-        for turbine in PSY.get_components(HydroTurbine, sys)
-            @test JuMP.coefficient(con.func, power[PSY.get_name(turbine), 1]) ≈
-                  fraction_of_hour
-        end
-    end
-end
-
-@testset "HydroEnergyModelReservoir adds the inflow as SU energy" begin
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")
-    turbine_model = DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch)
-    reservoir_model = DeviceModel(
-        HydroReservoir,
-        HydroEnergyModelReservoir;
-        attributes = Dict{String, Any}("energy_target" => false, "hydro_budget" => false),
-    )
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
-    mock_construct_device!(model, turbine_model)
-    mock_construct_device!(model, reservoir_model)
-    container = IOM.get_optimization_container(model)
-
-    fraction_of_hour = Dates.value(Dates.Minute(IOM.get_resolution(container))) / 60.0
-    base_power = IOM.get_model_base_power(container)
-    balance = IOM.get_constraint(container, POM.EnergyBalanceConstraint, HydroReservoir)
-    param_container =
-        IOM.get_parameter(container, InflowTimeSeriesParameter, HydroReservoir)
-    for res in PSY.get_components(HydroReservoir, sys)
-        name = PSY.get_name(res)
-        param = POM.get_parameter_column_values(param_container, name)
-        # inflow is MW; the balance adds SU power times the step length in hours. The
-        # parameter is a constant in the mock container, so it sits in the right-hand side.
-        t = 2
-        @test JuMP.constraint_object(balance[name, t]).set.value ≈
-              param[t] * PSY.get_inflow(res) / base_power * fraction_of_hour
-    end
-end
-
 @testset "HydroWaterFactorModel converts the levels of a HEAD reservoir with the head to volume factor" begin
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
     res = first(PSY.get_components(HydroReservoir, sys))
     set_level_data_type!(res, PSY.ReservoirDataType.HEAD)
     set_head_to_volume_factor!(res, LinearFunctionData(1.0e6))

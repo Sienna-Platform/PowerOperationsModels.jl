@@ -635,7 +635,7 @@ Hydro is the largest family. It splits by *which PSY device* the formulation att
 | Formulation                     | Variables                                                                 | Constraints                                                                    |
 |:------------------------------- |:------------------------------------------------------------------------- |:------------------------------------------------------------------------------ |
 | `HydroDispatchRunOfRiver`       | `ActivePowerVariable`, `ReactivePowerVariable`, `HydroEnergyOutput` (aux) | range limits + `ActivePowerVariableTimeSeriesLimitsConstraint`                 |
-| `HydroDispatchRunOfRiverBudget` | as above, **+ `HydroBudgetShortageVariable`** when `use_slacks`           | as above **+ `EnergyBudgetConstraint`** (optional `"interval"` meta container) |
+| `HydroDispatchRunOfRiverBudget` | as above, **+ `HydroEnergyShortageVariable`** when `use_slacks`           | as above **+ `EnergyBudgetConstraint`** (optional `"interval"` meta container) |
 | `HydroCommitmentRunOfRiver`     | as above **+ `OnVariable`**                                               | semicontinuous range limits + TS limits                                        |
 
 ### On `PSY.HydroReservoir`

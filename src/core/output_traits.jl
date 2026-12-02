@@ -1,5 +1,4 @@
 # Output unit traits of every key type that POM defines.
-# Unit rules: design section 5.6 and 8.2; allowed natural units: SiennaSchemas/Core/units.json.
 
 ################################################################################
 # Variables
@@ -140,8 +139,6 @@ IS.Optimization.output_unit_system(::Type{HydroBalanceShortageVariable}) = IS.SU
 IS.Optimization.quantity_kind(::Type{HydroBalanceShortageVariable}) = "ElectricalEnergy"
 IS.Optimization.output_unit_system(::Type{HydroBalanceSurplusVariable}) = IS.SU
 IS.Optimization.quantity_kind(::Type{HydroBalanceSurplusVariable}) = "ElectricalEnergy"
-IS.Optimization.output_unit_system(::Type{HydroBudgetShortageVariable}) = IS.SU
-IS.Optimization.quantity_kind(::Type{HydroBudgetShortageVariable}) = "ActivePower"
 IS.Optimization.output_unit_system(::Type{HydroEnergyShortageVariable}) = IS.SU
 IS.Optimization.quantity_kind(::Type{HydroEnergyShortageVariable}) = "ElectricalEnergy"
 IS.Optimization.output_unit_system(::Type{HydroEnergySurplusVariable}) = IS.SU
@@ -248,6 +245,8 @@ IS.Optimization.output_unit_system(::Type{VoltageImaginary}) = IS.CU
 IS.Optimization.quantity_kind(::Type{VoltageImaginary}) = "Voltage"
 IS.Optimization.output_unit_system(::Type{VoltageMagnitude}) = IS.CU
 IS.Optimization.quantity_kind(::Type{VoltageMagnitude}) = "Voltage"
+IS.Optimization.output_unit_system(::Type{ZipVoltageMagnitude}) = IS.CU
+IS.Optimization.quantity_kind(::Type{ZipVoltageMagnitude}) = "Voltage"
 IS.Optimization.output_unit_system(::Type{VoltageReal}) = IS.CU
 IS.Optimization.quantity_kind(::Type{VoltageReal}) = "Voltage"
 IS.Optimization.output_unit_system(::Type{WaterSpillageVariable}) = IS.NU
@@ -260,6 +259,10 @@ IS.Optimization.natural_units(::Type{WaterSpillageVariable}) = "m3/s"
 
 IS.Optimization.output_unit_system(::Type{DCLineLosses}) = IS.SU
 IS.Optimization.quantity_kind(::Type{DCLineLosses}) = "ActivePower"
+IS.Optimization.output_unit_system(::Type{ZipLoadActivePower}) = IS.SU
+IS.Optimization.quantity_kind(::Type{ZipLoadActivePower}) = "ActivePower"
+IS.Optimization.output_unit_system(::Type{ZipLoadReactivePower}) = IS.SU
+IS.Optimization.quantity_kind(::Type{ZipLoadReactivePower}) = "ReactivePower"
 IS.Optimization.output_unit_system(::Type{HydroEnergyOutput}) = IS.SU
 IS.Optimization.quantity_kind(::Type{HydroEnergyOutput}) = "ElectricalEnergy"
 IS.Optimization.output_unit_system(::Type{PowerFlowBranchActivePowerFromTo}) = IS.SU
@@ -298,6 +301,22 @@ IS.Optimization.natural_units(::Type{TimeDurationOn}) = "1"
 # Parameters
 ################################################################################
 
+IS.Optimization.output_unit_system(::Type{ScheduledNetInterchangeParameter}) = IS.SU
+IS.Optimization.quantity_kind(::Type{ScheduledNetInterchangeParameter}) = "ActivePower"
+IS.Optimization.output_unit_system(::Type{CommitmentStatusTimeSeriesParameter}) = IS.NU
+IS.Optimization.quantity_kind(::Type{CommitmentStatusTimeSeriesParameter}) =
+    "Dimensionless"
+IS.Optimization.natural_units(::Type{CommitmentStatusTimeSeriesParameter}) = "1"
+IS.Optimization.output_unit_system(::Type{OperationalStatusTimeSeriesParameter}) = IS.NU
+IS.Optimization.quantity_kind(::Type{OperationalStatusTimeSeriesParameter}) =
+    "Dimensionless"
+IS.Optimization.natural_units(::Type{OperationalStatusTimeSeriesParameter}) = "1"
+IS.Optimization.output_unit_system(::Type{DistributionFactorParameter}) = IS.NU
+IS.Optimization.quantity_kind(::Type{DistributionFactorParameter}) = "Dimensionless"
+IS.Optimization.natural_units(::Type{DistributionFactorParameter}) = "1"
+IS.Optimization.output_unit_system(::Type{ReserveOfferLinkParameter}) = IS.NU
+IS.Optimization.quantity_kind(::Type{ReserveOfferLinkParameter}) = "Dimensionless"
+IS.Optimization.natural_units(::Type{ReserveOfferLinkParameter}) = "1"
 IS.Optimization.output_unit_system(::Type{ActivePowerInTimeSeriesParameter}) = IS.SU
 IS.Optimization.quantity_kind(::Type{ActivePowerInTimeSeriesParameter}) = "ActivePower"
 IS.Optimization.output_unit_system(::Type{ActivePowerOffsetParameter}) = IS.SU
@@ -366,10 +385,6 @@ IS.Optimization.output_unit_system(::Type{ReactivePowerTimeSeriesParameter}) = I
 IS.Optimization.quantity_kind(::Type{ReactivePowerTimeSeriesParameter}) = "ReactivePower"
 IS.Optimization.output_unit_system(::Type{RequirementTimeSeriesParameter}) = IS.SU
 IS.Optimization.quantity_kind(::Type{RequirementTimeSeriesParameter}) = "ActivePower"
-IS.Optimization.output_unit_system(::Type{ReservoirEnergyBudgetTimeSeriesParameter}) =
-    IS.SU
-IS.Optimization.quantity_kind(::Type{ReservoirEnergyBudgetTimeSeriesParameter}) =
-    "ElectricalEnergy"
 IS.Optimization.output_unit_system(::Type{ReservoirLimitParameter}) = IS.SU
 IS.Optimization.quantity_kind(::Type{ReservoirLimitParameter}) = "ElectricalEnergy"
 IS.Optimization.output_unit_system(::Type{ReservoirTargetParameter}) = IS.SU
@@ -408,10 +423,6 @@ IS.Optimization.natural_units(::Type{WaterTargetTimeSeriesParameter}) = "m"
 
 IS.Optimization.output_unit_system(::Type{BThetaBranchFlow}) = IS.SU
 IS.Optimization.quantity_kind(::Type{BThetaBranchFlow}) = "ActivePower"
-IS.Optimization.output_unit_system(::Type{ComponentReserveDownBalanceExpression}) = IS.SU
-IS.Optimization.quantity_kind(::Type{ComponentReserveDownBalanceExpression}) = "ActivePower"
-IS.Optimization.output_unit_system(::Type{ComponentReserveUpBalanceExpression}) = IS.SU
-IS.Optimization.quantity_kind(::Type{ComponentReserveUpBalanceExpression}) = "ActivePower"
 IS.Optimization.output_unit_system(::Type{EnergyBalanceExpression}) = IS.SU
 IS.Optimization.quantity_kind(::Type{EnergyBalanceExpression}) = "ElectricalEnergy"
 IS.Optimization.output_unit_system(::Type{<:HybridPCCReserveExpression}) = IS.SU
@@ -460,15 +471,389 @@ IS.Optimization.quantity_kind(::Type{TotalSpillagePowerReservoirIncoming}) = "Ac
 # Constraints (duals)
 ################################################################################
 
+IS.Optimization.output_unit_system(::Type{AbsoluteValueConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{AbsoluteValueConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{ActivePowerFlowControlConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{ActivePowerFlowControlConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(
+    ::Type{ActivePowerInVariableTimeSeriesLimitsConstraint},
+) =
+    IS.SU
+IS.Optimization.quantity_kind(::Type{ActivePowerInVariableTimeSeriesLimitsConstraint}) =
+    "CostPerEnergy"
+IS.Optimization.output_unit_system(
+    ::Type{ActivePowerOutVariableTimeSeriesLimitsConstraint},
+) =
+    IS.SU
+IS.Optimization.quantity_kind(::Type{ActivePowerOutVariableTimeSeriesLimitsConstraint}) =
+    "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{ActivePowerOutageConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{ActivePowerOutageConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{ActivePowerPumpOutageConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{ActivePowerPumpOutageConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{ActivePowerPumpReservationConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{ActivePowerPumpReservationConstraint}) =
+    "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{ActivePowerPumpVariableLimitsConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{ActivePowerPumpVariableLimitsConstraint}) =
+    "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{ActivePowerVariableLimitsConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{ActivePowerVariableLimitsConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{ActivePowerVariableTimeSeriesLimitsConstraint}) =
+    IS.SU
+IS.Optimization.quantity_kind(::Type{ActivePowerVariableTimeSeriesLimitsConstraint}) =
+    "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{ActiveRangeICConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{ActiveRangeICConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{AreaParticipationAssignmentConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{AreaParticipationAssignmentConstraint}) =
+    "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{BalanceAuxConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{BalanceAuxConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{ConverterLossConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{ConverterLossConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{ConverterPowerCapabilityConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{ConverterPowerCapabilityConstraint}) = "CostPerEnergy"
 IS.Optimization.output_unit_system(::Type{CopperPlateBalanceConstraint}) = IS.SU
 IS.Optimization.quantity_kind(::Type{CopperPlateBalanceConstraint}) = "CostPerEnergy"
-IS.Optimization.output_unit_system(::Type{NodalBalanceActiveConstraint}) = IS.SU
-IS.Optimization.quantity_kind(::Type{NodalBalanceActiveConstraint}) = "CostPerEnergy"
-IS.Optimization.output_unit_system(::Type{RequirementConstraint}) = IS.SU
-IS.Optimization.quantity_kind(::Type{RequirementConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{EnergyBalanceConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{EnergyBalanceConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{EnergyBudgetConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{EnergyBudgetConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{EnergyCapacityConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{EnergyCapacityConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{EnergyCapacityTimeSeriesLimitsConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{EnergyCapacityTimeSeriesLimitsConstraint}) =
+    "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{EnergyLimitConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{EnergyLimitConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{EnergyOfferCapConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{EnergyOfferCapConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{EnergyShortageVariableLimitsConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{EnergyShortageVariableLimitsConstraint}) =
+    "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{EnergyTargetConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{EnergyTargetConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{EqualityConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{EqualityConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{FeedForwardHydroUsageLimitConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{FeedForwardHydroUsageLimitConstraint}) =
+    "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{FeedforwardEnergyTargetConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{FeedforwardEnergyTargetConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{FeedforwardFixValueConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{FeedforwardFixValueConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{FeedforwardIntegralLimitConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{FeedforwardIntegralLimitConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{FeedforwardLowerBoundConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{FeedforwardLowerBoundConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{FeedforwardSemiContinuousConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{FeedforwardSemiContinuousConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{FeedforwardUpperBoundConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{FeedforwardUpperBoundConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{FlowLimitConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{FlowLimitConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{FlowLimitFromToConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{FlowLimitFromToConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{FlowLimitToFromConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{FlowLimitToFromConstraint}) = "CostPerEnergy"
 IS.Optimization.output_unit_system(::Type{FlowRateConstraint}) = IS.SU
 IS.Optimization.quantity_kind(::Type{FlowRateConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{FlowRateConstraintFromTo}) = IS.SU
+IS.Optimization.quantity_kind(::Type{FlowRateConstraintFromTo}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{FlowRateConstraintToFrom}) = IS.SU
+IS.Optimization.quantity_kind(::Type{FlowRateConstraintToFrom}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{FrequencyResponseConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{FrequencyResponseConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{HVDCFlowCalculationConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{HVDCFlowCalculationConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{HVDCInverterPowerCalculationConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{HVDCInverterPowerCalculationConstraint}) =
+    "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{HVDCPowerBalance}) = IS.SU
+IS.Optimization.quantity_kind(::Type{HVDCPowerBalance}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{HVDCRectifierPowerCalculationConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{HVDCRectifierPowerCalculationConstraint}) =
+    "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{HVDCVSCApparentPowerLimitConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{HVDCVSCApparentPowerLimitConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{HVDCVSCConverterPowerConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{HVDCVSCConverterPowerConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{HybridEnergyAssetBalanceConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{HybridEnergyAssetBalanceConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{HybridEnergyTargetConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{HybridEnergyTargetConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{HybridRenewableActivePowerLimitConstraint}) =
+    IS.SU
+IS.Optimization.quantity_kind(::Type{HybridRenewableActivePowerLimitConstraint}) =
+    "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{HybridRenewableReserveLimitConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{HybridRenewableReserveLimitConstraint}) =
+    "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{HybridReserveAssignmentConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{HybridReserveAssignmentConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{HybridReserveBalanceConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{HybridReserveBalanceConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{HybridStorageBalanceConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{HybridStorageBalanceConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{HybridThermalReserveLimitConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{HybridThermalReserveLimitConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{HydroPowerConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{HydroPowerConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{ImportExportBudgetConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{ImportExportBudgetConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{InputActivePowerVariableLimitsConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{InputActivePowerVariableLimitsConstraint}) =
+    "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{InterfaceFlowLimit}) = IS.SU
+IS.Optimization.quantity_kind(::Type{InterfaceFlowLimit}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{LineFlowBoundConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{LineFlowBoundConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{LinkedReserveOfferConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{LinkedReserveOfferConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{NetInterchangeConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{NetInterchangeConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{NetworkFlowConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{NetworkFlowConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{NetworkLossConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{NetworkLossConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{NodalBalanceActiveConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{NodalBalanceActiveConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{NodalBalanceReactiveConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{NodalBalanceReactiveConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{NonAnticipativityConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{NonAnticipativityConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{OfflineReserveBandConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{OfflineReserveBandConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{OfflineReserveOffStateConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{OfflineReserveOffStateConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{OfflineReserveShutdownConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{OfflineReserveShutdownConstraint}) = "CostPerEnergy"
 IS.Optimization.output_unit_system(::Type{OperationalFlowLimitConstraint}) = IS.SU
 IS.Optimization.quantity_kind(::Type{OperationalFlowLimitConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{OutputActivePowerVariableLimitsConstraint}) =
+    IS.SU
+IS.Optimization.quantity_kind(::Type{OutputActivePowerVariableLimitsConstraint}) =
+    "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{ParticipationAssignmentConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{ParticipationAssignmentConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{ParticipationFractionConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{ParticipationFractionConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{PiecewiseLinearUpperBoundConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{PiecewiseLinearUpperBoundConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{PostContingencyBalanceConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{PostContingencyBalanceConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{PostContingencyDeploymentConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{PostContingencyDeploymentConstraint}) = "CostPerEnergy"
 IS.Optimization.output_unit_system(::Type{PostContingencyFlowRateConstraint}) = IS.SU
 IS.Optimization.quantity_kind(::Type{PostContingencyFlowRateConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{PostContingencyGenerationConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{PostContingencyGenerationConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{RampConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{RampConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{RampLimitConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{RampLimitConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{RangeLimitConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{RangeLimitConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{ReactivePowerFlowControlConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{ReactivePowerFlowControlConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{ReactivePowerOutageConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{ReactivePowerOutageConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{ReactivePowerVariableLimitsConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{ReactivePowerVariableLimitsConstraint}) =
+    "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{RealizedShiftedLoadMinimumBoundConstraint}) =
+    IS.SU
+IS.Optimization.quantity_kind(::Type{RealizedShiftedLoadMinimumBoundConstraint}) =
+    "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{RegulationLimitsConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{RegulationLimitsConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{RequirementConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{RequirementConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{ReserveChargeConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{ReserveChargeConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{ReserveCompleteCoverageConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{ReserveCompleteCoverageConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{ReserveCompleteCoverageConstraintEndOfPeriod}) =
+    IS.SU
+IS.Optimization.quantity_kind(::Type{ReserveCompleteCoverageConstraintEndOfPeriod}) =
+    "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{ReserveCoverageConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{ReserveCoverageConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{ReserveCoverageConstraintEndOfPeriod}) = IS.SU
+IS.Optimization.quantity_kind(::Type{ReserveCoverageConstraintEndOfPeriod}) =
+    "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{ReserveDischargeConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{ReserveDischargeConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{ReserveEnergyCoverageConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{ReserveEnergyCoverageConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{ReserveOfferLinkingConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{ReserveOfferLinkingConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{ReservePowerConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{ReservePowerConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{SACEPIDAreaConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{SACEPIDAreaConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{ShiftDownActivePowerVariableLimitsConstraint}) =
+    IS.SU
+IS.Optimization.quantity_kind(::Type{ShiftDownActivePowerVariableLimitsConstraint}) =
+    "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{ShiftUpActivePowerVariableLimitsConstraint}) =
+    IS.SU
+IS.Optimization.quantity_kind(::Type{ShiftUpActivePowerVariableLimitsConstraint}) =
+    "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{ShiftedActivePowerBalanceConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{ShiftedActivePowerBalanceConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{ShuntReactivePowerConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{ShuntReactivePowerConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{StateofChargeLimitsConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{StateofChargeLimitsConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{StateofChargeTargetConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{StateofChargeTargetConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{StorageCyclingCharge}) = IS.SU
+IS.Optimization.quantity_kind(::Type{StorageCyclingCharge}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{StorageCyclingDischarge}) = IS.SU
+IS.Optimization.quantity_kind(::Type{StorageCyclingDischarge}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{StorageRegularizationConstraintCharge}) = IS.SU
+IS.Optimization.quantity_kind(::Type{StorageRegularizationConstraintCharge}) =
+    "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{StorageRegularizationConstraintDischarge}) = IS.SU
+IS.Optimization.quantity_kind(::Type{StorageRegularizationConstraintDischarge}) =
+    "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{StorageTotalReserveConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{StorageTotalReserveConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{TurbinePowerOutputConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{TurbinePowerOutputConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{<:HybridStatusOnConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{<:HybridStatusOnConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{<:HybridStorageReservePowerLimitConstraint}) =
+    IS.SU
+IS.Optimization.quantity_kind(::Type{<:HybridStorageReservePowerLimitConstraint}) =
+    "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{<:HybridStorageStatusOnConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{<:HybridStorageStatusOnConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{<:HybridThermalOnVariableConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{<:HybridThermalOnVariableConstraint}) = "CostPerEnergy"
+IS.Optimization.output_unit_system(::Type{<:RegularizationConstraint}) = IS.SU
+IS.Optimization.quantity_kind(::Type{<:RegularizationConstraint}) = "CostPerEnergy"
+
+# Duals of constraints that are not energy balances: status and duration duals are money,
+# water duals are cost per volume or per level, the others are normalized.
+IS.Optimization.output_unit_system(::Type{AngleDifferenceConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{AngleDifferenceConstraint}) = "Dimensionless"
+IS.Optimization.natural_units(::Type{AngleDifferenceConstraint}) = "1"
+IS.Optimization.output_unit_system(::Type{CommitmentConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{CommitmentConstraint}) = "Money"
+IS.Optimization.natural_units(::Type{CommitmentConstraint}) = "USD"
+IS.Optimization.output_unit_system(::Type{CommitmentStatusConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{CommitmentStatusConstraint}) = "Money"
+IS.Optimization.natural_units(::Type{CommitmentStatusConstraint}) = "USD"
+IS.Optimization.output_unit_system(::Type{ConverterACCurrentConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{ConverterACCurrentConstraint}) = "Dimensionless"
+IS.Optimization.natural_units(::Type{ConverterACCurrentConstraint}) = "1"
+IS.Optimization.output_unit_system(::Type{CosineRelaxationConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{CosineRelaxationConstraint}) = "Dimensionless"
+IS.Optimization.natural_units(::Type{CosineRelaxationConstraint}) = "1"
+IS.Optimization.output_unit_system(::Type{CurrentAbsoluteValueConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{CurrentAbsoluteValueConstraint}) = "Dimensionless"
+IS.Optimization.natural_units(::Type{CurrentAbsoluteValueConstraint}) = "1"
+IS.Optimization.output_unit_system(::Type{CurrentLimitConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{CurrentLimitConstraint}) = "Dimensionless"
+IS.Optimization.natural_units(::Type{CurrentLimitConstraint}) = "1"
+IS.Optimization.output_unit_system(::Type{DCLineCurrentConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{DCLineCurrentConstraint}) = "Dimensionless"
+IS.Optimization.natural_units(::Type{DCLineCurrentConstraint}) = "1"
+IS.Optimization.output_unit_system(::Type{DurationConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{DurationConstraint}) = "Money"
+IS.Optimization.natural_units(::Type{DurationConstraint}) = "USD"
+IS.Optimization.output_unit_system(::Type{FeedForwardWaterLevelBudgetConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{FeedForwardWaterLevelBudgetConstraint}) =
+    "CostPerVolume"
+IS.Optimization.natural_units(::Type{FeedForwardWaterLevelBudgetConstraint}) = "USD/m3"
+IS.Optimization.output_unit_system(::Type{HVDCCableOhmsLawConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{HVDCCableOhmsLawConstraint}) = "Dimensionless"
+IS.Optimization.natural_units(::Type{HVDCCableOhmsLawConstraint}) = "1"
+IS.Optimization.output_unit_system(::Type{HVDCDCControlConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{HVDCDCControlConstraint}) = "Dimensionless"
+IS.Optimization.natural_units(::Type{HVDCDCControlConstraint}) = "1"
+IS.Optimization.output_unit_system(::Type{HVDCInverterACCurrentFlowConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{HVDCInverterACCurrentFlowConstraint}) = "Dimensionless"
+IS.Optimization.natural_units(::Type{HVDCInverterACCurrentFlowConstraint}) = "1"
+IS.Optimization.output_unit_system(::Type{HVDCInverterDCLineVoltageConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{HVDCInverterDCLineVoltageConstraint}) = "Dimensionless"
+IS.Optimization.natural_units(::Type{HVDCInverterDCLineVoltageConstraint}) = "1"
+IS.Optimization.output_unit_system(::Type{HVDCInverterOverlapAngleConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{HVDCInverterOverlapAngleConstraint}) = "Dimensionless"
+IS.Optimization.natural_units(::Type{HVDCInverterOverlapAngleConstraint}) = "1"
+IS.Optimization.output_unit_system(::Type{HVDCInverterPowerFactorAngleConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{HVDCInverterPowerFactorAngleConstraint}) =
+    "Dimensionless"
+IS.Optimization.natural_units(::Type{HVDCInverterPowerFactorAngleConstraint}) = "1"
+IS.Optimization.output_unit_system(::Type{HVDCRectifierACCurrentFlowConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{HVDCRectifierACCurrentFlowConstraint}) =
+    "Dimensionless"
+IS.Optimization.natural_units(::Type{HVDCRectifierACCurrentFlowConstraint}) = "1"
+IS.Optimization.output_unit_system(::Type{HVDCRectifierDCLineVoltageConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{HVDCRectifierDCLineVoltageConstraint}) =
+    "Dimensionless"
+IS.Optimization.natural_units(::Type{HVDCRectifierDCLineVoltageConstraint}) = "1"
+IS.Optimization.output_unit_system(::Type{HVDCRectifierOverlapAngleConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{HVDCRectifierOverlapAngleConstraint}) = "Dimensionless"
+IS.Optimization.natural_units(::Type{HVDCRectifierOverlapAngleConstraint}) = "1"
+IS.Optimization.output_unit_system(::Type{HVDCRectifierPowerFactorAngleConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{HVDCRectifierPowerFactorAngleConstraint}) =
+    "Dimensionless"
+IS.Optimization.natural_units(::Type{HVDCRectifierPowerFactorAngleConstraint}) = "1"
+IS.Optimization.output_unit_system(::Type{HVDCTransmissionDCLineConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{HVDCTransmissionDCLineConstraint}) = "Dimensionless"
+IS.Optimization.natural_units(::Type{HVDCTransmissionDCLineConstraint}) = "1"
+IS.Optimization.output_unit_system(::Type{HydroPumpReservationCommitmentConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{HydroPumpReservationCommitmentConstraint}) = "Money"
+IS.Optimization.natural_units(::Type{HydroPumpReservationCommitmentConstraint}) = "USD"
+IS.Optimization.output_unit_system(::Type{NodalBalanceCurrentConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{NodalBalanceCurrentConstraint}) = "Dimensionless"
+IS.Optimization.natural_units(::Type{NodalBalanceCurrentConstraint}) = "1"
+IS.Optimization.output_unit_system(::Type{OperationalStatusConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{OperationalStatusConstraint}) = "Money"
+IS.Optimization.natural_units(::Type{OperationalStatusConstraint}) = "USD"
+IS.Optimization.output_unit_system(::Type{ReferenceBusConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{ReferenceBusConstraint}) = "Dimensionless"
+IS.Optimization.natural_units(::Type{ReferenceBusConstraint}) = "1"
+IS.Optimization.output_unit_system(::Type{RegulatedVoltageMagnitudeConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{RegulatedVoltageMagnitudeConstraint}) = "Dimensionless"
+IS.Optimization.natural_units(::Type{RegulatedVoltageMagnitudeConstraint}) = "1"
+IS.Optimization.output_unit_system(::Type{ReservoirHeadToVolumeConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{ReservoirHeadToVolumeConstraint}) = "CostPerVolume"
+IS.Optimization.natural_units(::Type{ReservoirHeadToVolumeConstraint}) = "USD/m3"
+IS.Optimization.output_unit_system(::Type{ReservoirInventoryConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{ReservoirInventoryConstraint}) = "CostPerVolume"
+IS.Optimization.natural_units(::Type{ReservoirInventoryConstraint}) = "USD/m3"
+IS.Optimization.output_unit_system(::Type{ReservoirLevelLimitConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{ReservoirLevelLimitConstraint}) = "CostPerLevel"
+IS.Optimization.natural_units(::Type{ReservoirLevelLimitConstraint}) = "USD/m"
+IS.Optimization.output_unit_system(::Type{ReservoirLevelTargetConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{ReservoirLevelTargetConstraint}) = "CostPerLevel"
+IS.Optimization.natural_units(::Type{ReservoirLevelTargetConstraint}) = "USD/m"
+IS.Optimization.output_unit_system(::Type{StartTypeConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{StartTypeConstraint}) = "Money"
+IS.Optimization.natural_units(::Type{StartTypeConstraint}) = "USD"
+IS.Optimization.output_unit_system(::Type{StartupInitialConditionConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{StartupInitialConditionConstraint}) = "Money"
+IS.Optimization.natural_units(::Type{StartupInitialConditionConstraint}) = "USD"
+IS.Optimization.output_unit_system(::Type{StartupTimeLimitTemperatureConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{StartupTimeLimitTemperatureConstraint}) = "Money"
+IS.Optimization.natural_units(::Type{StartupTimeLimitTemperatureConstraint}) = "USD"
+IS.Optimization.output_unit_system(::Type{TurbineFlowLimitConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{TurbineFlowLimitConstraint}) = "Dimensionless"
+IS.Optimization.natural_units(::Type{TurbineFlowLimitConstraint}) = "1"
+IS.Optimization.output_unit_system(::Type{VoltageControlConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{VoltageControlConstraint}) = "Dimensionless"
+IS.Optimization.natural_units(::Type{VoltageControlConstraint}) = "1"
+IS.Optimization.output_unit_system(::Type{VoltageMagnitudeConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{VoltageMagnitudeConstraint}) = "Dimensionless"
+IS.Optimization.natural_units(::Type{VoltageMagnitudeConstraint}) = "1"
+IS.Optimization.output_unit_system(::Type{WaterBudgetConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{WaterBudgetConstraint}) = "CostPerVolume"
+IS.Optimization.natural_units(::Type{WaterBudgetConstraint}) = "USD/m3"
+IS.Optimization.output_unit_system(::Type{WaterTargetConstraint}) = IS.NU
+IS.Optimization.quantity_kind(::Type{WaterTargetConstraint}) = "CostPerLevel"
+IS.Optimization.natural_units(::Type{WaterTargetConstraint}) = "USD/m"

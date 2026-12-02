@@ -3,19 +3,29 @@ function _warn_unresolved(::Type{U}, unresolved::Vector{String}) where {U}
     return
 end
 
-# A name is unique across the concrete types under `U`; a duplicate would make the id ambiguous.
+# Two concrete types under an abstract `U` can share a name. Only a label with that name is
+# ambiguous, so the error happens only when an axis asks for it.
 function _component_ids_by_name(sys::PSY.System, ::Type{U}) where {U <: PSY.Component}
     ids = Dict{String, Int}()
+    duplicates = Set{String}()
     for c in PSY.get_components(U, sys)
         name = PSY.get_name(c)
         if haskey(ids, name)
-            error(
-                "Duplicate component name \"$name\" under $U in the system (type $(typeof(c)))",
-            )
+            push!(duplicates, name)
         end
         ids[name] = IS.get_id(c)
     end
-    return ids
+    return (ids, duplicates)
+end
+
+function _check_unambiguous(::Type{U}, labels::Vector{String}, duplicates) where {U}
+    ambiguous = filter(label -> label in duplicates, labels)
+    if !isempty(ambiguous)
+        error(
+            "Output axis $U: component names $ambiguous belong to more than one component type under $U",
+        )
+    end
+    return
 end
 
 """
@@ -27,7 +37,8 @@ function IOM.resolve_component_axis(
     ::Type{U},
     labels::Vector{String},
 ) where {U <: PSY.Component}
-    ids = _component_ids_by_name(sys, U)
+    (ids, duplicates) = _component_ids_by_name(sys, U)
+    _check_unambiguous(U, labels, duplicates)
     unresolved = filter(label -> !haskey(ids, label), labels)
     if !isempty(unresolved)
         _warn_unresolved(U, unresolved)
@@ -93,10 +104,17 @@ function IOM.resolve_component_axis(
     return (Int[], labels)
 end
 
+_version_string(v::VersionNumber) = string(v)
+function _version_string(::Nothing)
+    error(
+        "PowerOperationsModels has no package version: the outputs producer needs one. Load it as a package with a version in its Project.toml.",
+    )
+end
+
 function producer_info()
     return IS.ProducerInfo(
         "PowerOperationsModels",
-        string(pkgversion(PowerOperationsModels)),
+        _version_string(pkgversion(PowerOperationsModels)),
         string(VERSION),
     )
 end

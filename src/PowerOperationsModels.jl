@@ -718,7 +718,6 @@ export HydroPumpEnergyCommitment
 ######## Hydro Variables ########
 export WaterSpillageVariable
 export HydroEnergyShortageVariable
-export HydroBudgetShortageVariable
 export HydroVolumeShortageVariable
 export HydroEnergySurplusVariable
 export HydroWaterShortageVariable
@@ -736,7 +735,6 @@ export HydroEnergyOutput
 ######## Hydro parameters #######
 export EnergyTargetTimeSeriesParameter
 export EnergyBudgetTimeSeriesParameter
-export ReservoirEnergyBudgetTimeSeriesParameter
 export WaterTargetTimeSeriesParameter
 export WaterBudgetTimeSeriesParameter
 export InflowTimeSeriesParameter

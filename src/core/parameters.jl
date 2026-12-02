@@ -192,11 +192,6 @@ Parameter to define energy budget time series for hydro generators
 struct EnergyBudgetTimeSeriesParameter <: TimeSeriesParameter end
 
 """
-Parameter to define energy budget time series for hydro reservoirs, as energy per time step
-"""
-struct ReservoirEnergyBudgetTimeSeriesParameter <: TimeSeriesParameter end
-
-"""
 Parameter to define water storage target level time series for hydro reservoirs.
 Supported for reservoirs of ReservoirDataType HEAD only: the target is a head in meters.
 """
@@ -388,7 +383,6 @@ convert_output_to_natural_units(::Type{ReservoirVolumeLimitParameter}) = false
 convert_output_to_natural_units(::Type{ReservoirVolumeTargetParameter}) = false
 convert_output_to_natural_units(::Type{EnergyTargetTimeSeriesParameter}) = true
 convert_output_to_natural_units(::Type{EnergyBudgetTimeSeriesParameter}) = true
-convert_output_to_natural_units(::Type{ReservoirEnergyBudgetTimeSeriesParameter}) = true
 convert_output_to_natural_units(::Type{InflowTimeSeriesParameter}) = false
 convert_output_to_natural_units(::Type{WaterInflowTimeSeriesParameter}) = false
 convert_output_to_natural_units(::Type{OutflowTimeSeriesParameter}) = false

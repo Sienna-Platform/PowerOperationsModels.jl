@@ -595,12 +595,19 @@ end
 
 """
 Build `model`'s outputs-system bundle at `sys_dir`, replacing any bundle already there.
+The bundle is built in a staging directory first, so a failed build keeps the old bundle.
 """
 function _write_outputs_bundle!(model, sys::PSY.System, sys_dir::AbstractString)
-    rm(sys_dir; recursive = true, force = true)
+    staging = sys_dir * ".staging"
+    rm(staging; recursive = true, force = true)
     store, key_map = parameter_store_from_model(model)
-    write_outputs_system_bundle!(sys, store, key_map, sys_dir)
-    close_parameter_store!(store)
+    try
+        write_outputs_system_bundle!(sys, store, key_map, staging)
+    finally
+        close_parameter_store!(store)
+    end
+    rm(sys_dir; recursive = true, force = true)
+    mv(staging, sys_dir)
     return nothing
 end
 
