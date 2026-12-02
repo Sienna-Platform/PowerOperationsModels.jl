@@ -84,15 +84,8 @@ function IOM.resolve_component_axis(
         _warn_unresolved(U, unresolved)
         return (Int[], labels)
     end
-    resolved = PSY.Bus[]
-    for label in labels
-        if haskey(by_number, label)
-            push!(resolved, by_number[label])
-        else
-            push!(resolved, by_name[label])
-        end
-    end
-    return (Int[IS.get_id(b) for b in resolved], String[PSY.get_name(b) for b in resolved])
+    buses = PSY.Bus[get(() -> by_name[label], by_number, label) for label in labels]
+    return (Int[IS.get_id(b) for b in buses], String[PSY.get_name(b) for b in buses])
 end
 
 # Service and System level axes are not components of the axis type: label-only axis.

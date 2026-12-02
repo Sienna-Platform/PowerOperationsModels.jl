@@ -221,13 +221,7 @@ function solve!(
                     outputs = OptimizationProblemOutputs(model)
                     serialize_outputs(outputs, IOM.get_output_dir(model))
                     export_problem_outputs && export_outputs(outputs)
-                    sys = IOM.get_system(model)
-                    sys_dir = joinpath(
-                        IOM.get_output_dir(model),
-                        IOM.make_system_dirname(sys),
-                    )
-                    _write_outputs_bundle!(model, sys, sys_dir)
-                    IOM.write_model_outputs!(model, producer_info())
+                    _write_outputs_artifacts!(model)
                 end
                 @info "\n$(RUN_OPERATION_MODEL_TIMER)\n"
             catch e

@@ -611,6 +611,15 @@ function _write_outputs_bundle!(model, sys::PSY.System, sys_dir::AbstractString)
     return nothing
 end
 
+"Write the outputs-system bundle and the model outputs of a solved `model`."
+function _write_outputs_artifacts!(model)
+    sys = IOM.get_system(model)
+    sys_dir = joinpath(IOM.get_output_dir(model), IOM.make_system_dirname(sys))
+    _write_outputs_bundle!(model, sys, sys_dir)
+    IOM.write_model_outputs!(model, producer_info())
+    return nothing
+end
+
 """
 Marks a row the bundle writer derived from a model's realized parameter values. One marker only:
 IS resolves a by-name read as a subset match on features, so a rebuild's plain
