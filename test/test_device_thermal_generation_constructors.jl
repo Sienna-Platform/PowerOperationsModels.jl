@@ -1976,10 +1976,9 @@ end
     @test haskey(ic_ub.data, ("115_STEAM_1", 1, t_first - 1))
 end
 
-@testset "Multi-start initial-condition outputs have one row per time step" begin
+@testset "Multi-start initial-condition outputs have time steps as rows" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_pglib")
     container = _mock_container(sys, ThermalMultiStart, ThermalMultiStartUnitCommitment)
-    time_steps = IOM.get_time_steps(container)
     for meta in ("ub", "lb")
         key = IOM.ConstraintKey(
             POM.StartupInitialConditionConstraint,
