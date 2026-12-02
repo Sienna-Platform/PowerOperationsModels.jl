@@ -167,6 +167,12 @@ end
 # Whether the PWL block offer constraint should include p_min * on_var.
 #################################################################################
 
+# The fallbacks take a device or a service formulation. A service formulation (for
+# example StepwiseCostReserve) has no offset.
+_include_min_gen_power_in_constraint(::Type, ::Type{<:VariableType}, ::Type) = false
+_include_constant_min_gen_power_in_constraint(::Type, ::Type{<:VariableType}, ::Type) =
+    false
+
 _include_min_gen_power_in_constraint(
     ::Type{<:PSY.Source},
     ::Type{ActivePowerOutVariable},
@@ -255,28 +261,126 @@ _include_min_gen_power_in_constraint(
     ::Type{ThermalDispatchNoMin},
 ) = false
 
-# A row with no offset cannot carry the start of the curve: an offer that starts off the
-# anchor point would shift every block.
+"""
+    has_pwl_offset(::Type{T}, ::Type{U}, ::Type{D}) -> Bool
+
+Return true when the link row of the offer curve has an offset. The offset holds the start
+of the curve. A row with no offset needs a curve that starts at the anchor point.
+"""
+function has_pwl_offset(
+    ::Type{T},
+    ::Type{U},
+    ::Type{D},
+)::Bool where {T, U <: VariableType, D}
+    return _include_constant_min_gen_power_in_constraint(T, U, D) ||
+           _include_min_gen_power_in_constraint(T, U, D)
+end
+
+"""
+    get_pwl_anchor_points(container, component, ::Type{U}) -> Vector{Float64}
+
+Power that the first breakpoint of the offer curve is measured from, for each time step.
+It is zero, or the minimum power for `PowerAboveMinimumVariable`, which holds only the
+output above the minimum.
+"""
+function get_pwl_anchor_points(
+    container::OptimizationContainer,
+    ::PSY.Component,
+    ::Type{<:VariableType},
+)::Vector{Float64}
+    return zeros(length(get_time_steps(container)))
+end
+
+function get_pwl_anchor_points(
+    container::OptimizationContainer,
+    component::PSY.Component,
+    ::Type{PowerAboveMinimumVariable},
+)::Vector{Float64}
+    return min_active_power_values(container, component)
+end
+
+"""
+    get_pwl_offset_multipliers(container, ::Type{T}, ::Type{U}, ::Type{D}, name)
+
+Multiplier of the offset of the link row, for each time step: the `OnVariable` of the
+unit, its `OnStatusParameter`, ones for a constant offset, or zeros for a row with no
+offset. The build and the offset update read it, so they cannot disagree.
+"""
+function get_pwl_offset_multipliers(
+    container::OptimizationContainer,
+    ::Type{T},
+    ::Type{U},
+    ::Type{D},
+    name::String,
+) where {
+    T <: PSY.Component,
+    U <: VariableType,
+    D <: Union{AbstractDeviceFormulation, AbstractServiceFormulation},
+}
+    time_steps = get_time_steps(container)
+    if _include_constant_min_gen_power_in_constraint(T, U, D)
+        # An OnStatusParameter (for example from a SemiContinuousFeedforward) can switch
+        # the unit off. A unit that is not in its axis is always on.
+        if !has_container_key(container, OnStatusParameter, T)
+            return ones(length(time_steps))
+        end
+        return _pwl_offset_multipliers(
+            get_parameter_array(container, OnStatusParameter, T), name, time_steps)
+    elseif _include_min_gen_power_in_constraint(T, U, D)
+        # The OnVariable container holds only the units that are not must-run. A unit that
+        # is not in its axis is must-run and always on.
+        return _pwl_offset_multipliers(
+            get_variable(container, OnVariable, T), name, time_steps)
+    end
+    return zeros(length(time_steps))
+end
+
+# Function barrier: the container gives `status` with an abstract type.
+function _pwl_offset_multipliers(
+    status::DenseAxisArray{M, 2},
+    name::String,
+    time_steps::UnitRange{Int},
+) where {M <: JuMPOrFloat}
+    if !(name in axes(status, 1))
+        return ones(length(time_steps))
+    end
+    multipliers = Vector{M}(undef, length(time_steps))
+    for (i, t) in enumerate(time_steps)
+        multipliers[i] = status[name, t]
+    end
+    return multipliers
+end
+
+# A row with no offset cannot hold the start of the curve: an offer that does not start at
+# the anchor point would move each block.
+# shortcut: a row with no offset reads the data of each step here and again in IOM; pass
+# the data to IOM if the build time shows it.
 function validate_pwl_breakpoints(
-    ::OfferDirection,
+    dir::OfferDirection,
     container::OptimizationContainer,
     component::C,
     ::Type{V},
     ::Type{F},
-    breakpoints::Vector{Float64},
-    t::Int,
-) where {C <: PSY.Component, V <: VariableType, F}
+    curve::IS.CostCurve,
+    anchor_points::Vector{Float64},
+) where {
+    C <: PSY.Component,
+    V <: VariableType,
+    F <: Union{AbstractDeviceFormulation, AbstractServiceFormulation},
+}
     if has_pwl_offset(C, V, F)
         return
     end
-    anchor_point = get_pwl_anchor_point(container, component, V, t)
-    if !validate_pwl_breakpoints_data(breakpoints, anchor_point)
-        throw(
-            ArgumentError(
-                "The offer curve of $(summary(component)) with $(nameof(F)) starts at " *
-                "$(first(breakpoints)). It must start at $(anchor_point).",
-            ),
-        )
+    for t in get_time_steps(container)
+        breakpoints, _ = _get_pwl_data(dir, container, component, curve, t)
+        if !validate_pwl_breakpoints_data(breakpoints, anchor_points[t])
+            throw(
+                ArgumentError(
+                    "The offer curve of $(summary(component)) with $(nameof(F)) starts " *
+                    "at $(first(breakpoints)). It must start at $(anchor_points[t]).",
+                ),
+            )
+        end
     end
     return
 end
@@ -293,7 +397,7 @@ function add_variable_cost_to_objective!(
     ::Type{ImportExportSourceModel},
 )
     IOM.is_nontrivial_curve(get_output_offer_curves(cost_function)) || return
-    IOM.add_pwl_cost_term!(
+    add_pwl_cost_term!(
         IncrementalOffer(),
         container,
         component,
@@ -311,7 +415,7 @@ function add_variable_cost_to_objective!(
     ::Type{ImportExportSourceModel},
 )
     IOM.is_nontrivial_curve(get_input_offer_curves(cost_function)) || return
-    IOM.add_pwl_cost_term!(
+    add_pwl_cost_term!(
         DecrementalOffer(),
         container,
         component,
@@ -336,7 +440,7 @@ function add_variable_cost_to_objective!(
     ::Type{U},
 ) where {U <: AbstractStorageFormulation}
     IOM.is_nontrivial_curve(get_output_offer_curves(cost_function)) || return
-    IOM.add_pwl_cost_term!(
+    add_pwl_cost_term!(
         IncrementalOffer(),
         container,
         component,
@@ -354,7 +458,7 @@ function add_variable_cost_to_objective!(
     ::Type{U},
 ) where {U <: AbstractStorageFormulation}
     IOM.is_nontrivial_curve(get_input_offer_curves(cost_function)) || return
-    IOM.add_pwl_cost_term!(
+    add_pwl_cost_term!(
         DecrementalOffer(),
         container,
         component,
@@ -387,7 +491,7 @@ function add_variable_cost_to_objective!(
             ),
         )
     end
-    IOM.add_pwl_cost_term!(
+    add_pwl_cost_term!(
         DecrementalOffer(),
         container,
         component,

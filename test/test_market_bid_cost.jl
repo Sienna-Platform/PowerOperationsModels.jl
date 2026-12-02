@@ -633,3 +633,106 @@ end
     base = IOM.get_model_base_power(container)
     @test JuMP.normalized_rhs(con[PSY.get_name(h), 1]) ≈ x1 / base
 end
+
+@testset "Offset traits of a formulation" begin
+    T = PSY.ThermalStandard
+    V = IOM.ActivePowerVariable
+    @test POM.has_pwl_offset(T, V, POM.ThermalBasicDispatch)
+    @test POM.has_pwl_offset(T, V, POM.ThermalBasicUnitCommitment)
+    @test !POM.has_pwl_offset(T, V, POM.ThermalDispatchNoMin)
+    # A service formulation has no trait method: the fallbacks give no offset.
+    @test !POM.has_pwl_offset(
+        PSY.OnlineReserve{PSY.ReserveUp},
+        POM.ServiceRequirementVariable,
+        POM.StepwiseCostReserve,
+    )
+end
+
+@testset "Offset multipliers of the link row" begin
+    T = PSY.ThermalStandard
+    V = IOM.ActivePowerVariable
+    steps = 1:2
+
+    container, _ = _dispatch_container(_thermal_offer(0.1), POM.ThermalBasicDispatch, steps)
+    # No offset.
+    @test POM.get_pwl_offset_multipliers(
+        container, T, V, POM.ThermalDispatchNoMin, _THERMAL_NAME) == zeros(2)
+    # Constant offset and no on-status parameter: the unit is always on.
+    @test POM.get_pwl_offset_multipliers(
+        container, T, V, POM.ThermalBasicDispatch, _THERMAL_NAME) == ones(2)
+    # Constant offset with an on-status parameter: the status of the unit at each step.
+    add_test_parameter!(
+        container, IOM.OnStatusParameter, T, [_THERMAL_NAME], steps, [1.0 0.0])
+    @test POM.get_pwl_offset_multipliers(
+        container, T, V, POM.ThermalBasicDispatch, _THERMAL_NAME) == [1.0, 0.0]
+    # A unit that is not in the parameter axis is always on.
+    @test POM.get_pwl_offset_multipliers(
+        container, T, V, POM.ThermalBasicDispatch, "no_status") == ones(2)
+
+    # Recurrent build: the on-status parameter holds JuMP parameters.
+    container, _ = _dispatch_container(_thermal_offer(0.1), POM.ThermalBasicDispatch, steps)
+    status = [JuMP.@variable(IOM.get_jump_model(container)) for _ in steps]
+    add_test_parameter!(
+        container, IOM.OnStatusParameter, T, [_THERMAL_NAME], steps, reshape(status, 1, 2))
+    multipliers = POM.get_pwl_offset_multipliers(
+        container, T, V, POM.ThermalBasicDispatch, _THERMAL_NAME)
+    @test typeof(multipliers) == Vector{JuMP.VariableRef}
+    @test multipliers == status
+
+    # Commitment offset: the OnVariable of the unit.
+    container, _ =
+        _dispatch_container(_thermal_offer(0.1), POM.ThermalBasicUnitCommitment, steps)
+    on = [add_jump_var!(container, IOM.OnVariable, T, _THERMAL_NAME, t) for t in steps]
+    multipliers = POM.get_pwl_offset_multipliers(
+        container, T, V, POM.ThermalBasicUnitCommitment, _THERMAL_NAME)
+    @test typeof(multipliers) == Vector{JuMP.VariableRef}
+    @test multipliers == on
+    # A must-run unit has no OnVariable: it is always on.
+    @test POM.get_pwl_offset_multipliers(
+        container, T, V, POM.ThermalBasicUnitCommitment, "must_run") == ones(2)
+end
+
+@testset "Anchor points of the offer curve" begin
+    container, devs =
+        _dispatch_container(_thermal_offer(0.1), POM.ThermalBasicDispatch, 1:2)
+    thermal = only(devs)
+    @test POM.get_pwl_anchor_points(container, thermal, IOM.ActivePowerVariable) == zeros(2)
+    # PowerAboveMinimumVariable holds the output above the minimum power (0.1 p.u.).
+    @test POM.get_pwl_anchor_points(container, thermal, IOM.PowerAboveMinimumVariable) ≈
+          [0.1, 0.1]
+end
+
+@testset "A cost curve with the wrong curvature is an error" begin
+    # An incremental offer must be convex and a decremental offer must be concave.
+    rising = [3.0, 7.0]
+    falling = [7.0, 3.0]
+    cost = PSY.MarketBidCost(;
+        incremental_offer_curves = PSY.CostCurve(
+            PSY.PiecewiseIncrementalCurve(0.0, [0.0, 0.5, 1.0], falling),
+            PSY.SU,
+        ),
+        decremental_offer_curves = _ZERO_OFFER_SB,
+    )
+    thermal = only(_dispatch_container(cost, POM.ThermalBasicDispatch)[2])
+    @test_throws ArgumentError POM.validate_pwl_cost_curve(POM.IncrementalOffer(), thermal)
+    @test_throws "Incremental cost curve for ThermalStandard $(_THERMAL_NAME) is non-convex" POM.validate_pwl_cost_curve(
+        POM.IncrementalOffer(), thermal)
+    @test isnothing(POM.validate_pwl_cost_curve(POM.DecrementalOffer(), thermal))
+
+    load_sys = one_bus_one_interruptible_load(_decr_mbc(0.0, [0.0, 0.5, 1.0], rising))
+    load = PSY.get_component(PSY.InterruptiblePowerLoad, load_sys, _LOAD_NAME)
+    @test_throws "Decremental cost curve for InterruptiblePowerLoad $(_LOAD_NAME) is non-concave" POM.validate_pwl_cost_curve(
+        POM.DecrementalOffer(), load)
+
+    # A time series curve has one curve for each time step. The error names the step.
+    convex = PSY.PiecewiseStepData([0.0, 0.5, 1.0], rising)
+    concave = PSY.PiecewiseStepData([0.0, 0.5, 1.0], falling)
+    @test_throws "is non-convex at time step 2" POM._validate_offer_curve_values(
+        POM.IncrementalPiecewiseLinearBreakpointParameter, thermal, [convex, concave])
+    @test_throws "is non-concave at time step 1" POM._validate_offer_curve_values(
+        POM.DecrementalPiecewiseLinearBreakpointParameter, load, [convex, concave])
+    @test isnothing(
+        POM._validate_offer_curve_values(
+            POM.IncrementalPiecewiseLinearBreakpointParameter, thermal, [convex, convex]),
+    )
+end

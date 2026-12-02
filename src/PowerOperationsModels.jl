@@ -170,8 +170,6 @@ import InfrastructureOptimizationModels:
 # Market bid cost: import IOM functions that POM extends with device-specific methods
 import InfrastructureOptimizationModels:
     _consider_parameter,
-    _include_min_gen_power_in_constraint,
-    _include_constant_min_gen_power_in_constraint,
     add_variable_cost_to_objective!,
     # Internal utilities used by market bid overrides and proportional_cost
     is_time_variant,
@@ -179,10 +177,7 @@ import InfrastructureOptimizationModels:
     _validate_eltype,
     objective_function_multiplier,
     has_service_model,
-    validate_pwl_breakpoints,
     validate_pwl_breakpoints_data,
-    has_pwl_offset,
-    get_pwl_anchor_point,
     add_constraint_dual!,
     assign_dual_variable!,
     _calculate_dual_variable_value!,

@@ -867,19 +867,20 @@ function _add_objective_function_parameters!(
 end
 
 # Slopes and breakpoints share one series. Check it once, on the breakpoint parameter.
-_validate_offer_curve_values(::Type{<:ParameterType}, ::PSY.Component, _) = nothing
+_validate_offer_curve_values(::Type{<:ParameterType}, ::PSY.Component, ::AbstractVector) =
+    nothing
 
 _validate_offer_curve_values(
     ::Type{IncrementalPiecewiseLinearBreakpointParameter},
     device::PSY.StaticInjection,
-    raw_ts_vals,
-) = IOM.validate_pwl_cost_data(IncrementalOffer(), device, raw_ts_vals)
+    raw_ts_vals::AbstractVector,
+) = _validate_pwl_cost_series(IncrementalOffer(), device, raw_ts_vals)
 
 _validate_offer_curve_values(
     ::Type{DecrementalPiecewiseLinearBreakpointParameter},
     device::PSY.StaticInjection,
-    raw_ts_vals,
-) = IOM.validate_pwl_cost_data(DecrementalOffer(), device, raw_ts_vals)
+    raw_ts_vals::AbstractVector,
+) = _validate_pwl_cost_series(DecrementalOffer(), device, raw_ts_vals)
 
 # Device entry: batch all components of a type into one names-axis container
 # (`meta` defaults to empty, reproducing the prior key exactly).

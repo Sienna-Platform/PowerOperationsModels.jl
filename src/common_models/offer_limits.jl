@@ -397,29 +397,43 @@ function add_energy_offer_cap_constraints!(
     return
 end
 
-# Function barrier: `range_ub` comes from an abstractly typed container. Energy is the range
-# expression's variable plus `_min_power_series`, since compact formulations hold only the
-# power above minimum.
+# Function barrier: `rows` and `range_ub` come from abstractly typed containers.
 function _add_energy_offer_cap_rows!(
-    rows,
+    rows::SparseAxisArray,
     container::OptimizationContainer,
     ::Type{F},
-    devices,
-    range_ub,
-) where {F <: AbstractThermalFormulation}
-    jump_model = get_jump_model(container)
+    devices::IS.FlattenIteratorWrapper{D},
+    range_ub::DenseAxisArray{JuMP.AffExpr, 2},
+) where {D <: PSY.ThermalGen, F <: AbstractThermalFormulation}
     for d in devices
         _has_market_bid_cost(d) || continue
-        name = PSY.get_name(d)
-        pmax = PSY.get_active_power_limits(d, u"SU").max
-        min_power = _min_power_series(container, F, d)
-        for t in get_time_steps(container)
-            breakpoints, _ = IOM.get_pwl_data(IncrementalOffer(), container, d, t)
-            top = last(breakpoints)
-            (top <= first(breakpoints) || top >= pmax) && continue
-            rows[(name, t)] =
-                JuMP.@constraint(jump_model, range_ub[name, t] + min_power[t] <= top)
-        end
+        _add_energy_offer_cap_rows!(
+            rows, container, F, d, get_pwl_cost_curve(IncrementalOffer(), d), range_ub)
+    end
+    return
+end
+
+# Function barrier for one device: the iterator and the cost give `d` and `curve` with
+# abstract types. Energy is the range expression's variable plus `_min_power_series`, since
+# compact formulations hold only the power above minimum.
+function _add_energy_offer_cap_rows!(
+    rows::SparseAxisArray,
+    container::OptimizationContainer,
+    ::Type{F},
+    d::PSY.ThermalGen,
+    curve::IS.CostCurve,
+    range_ub::DenseAxisArray{JuMP.AffExpr, 2},
+) where {F <: AbstractThermalFormulation}
+    jump_model = get_jump_model(container)
+    name = PSY.get_name(d)
+    pmax = PSY.get_active_power_limits(d, u"SU").max
+    min_power = _min_power_series(container, F, d)
+    for t in get_time_steps(container)
+        breakpoints, _ = _get_pwl_data(IncrementalOffer(), container, d, curve, t)
+        top = last(breakpoints)
+        (top <= first(breakpoints) || top >= pmax) && continue
+        rows[(name, t)] =
+            JuMP.@constraint(jump_model, range_ub[name, t] + min_power[t] <= top)
     end
     return
 end

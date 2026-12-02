@@ -47,11 +47,13 @@ end
 # reserve offers readable via `get_services_bid`. `ImportExportCost` / `ImportExportTimeSeriesCost`
 # have an `ancillary_service_offers` field too but are not supported by `get_services_bid`, so they
 # must reach the `false` fallback or an offering `Source` would hit a MethodError.
-_has_reserve_offer(device, service) =
+_has_reserve_offer(device::PSY.Component, service::PSY.Service) =
     _cost_offers_reserve(PSY.get_operation_cost(device), service)
-_cost_offers_reserve(cost::Union{PSY.MarketBidCost, PSY.MarketBidTimeSeriesCost}, service) =
-    service in PSY.get_ancillary_service_offers(cost)
-_cost_offers_reserve(::PSY.OperationalCost, service) = false
+_cost_offers_reserve(
+    cost::Union{PSY.MarketBidCost, PSY.MarketBidTimeSeriesCost},
+    service::PSY.Service,
+) = service in PSY.get_ancillary_service_offers(cost)
+_cost_offers_reserve(::PSY.OperationalCost, ::PSY.Service) = false
 
 # `d`'s offer curve for `service` at every time step, in system per unit:
 # `(breakpoints, slopes)` per step.

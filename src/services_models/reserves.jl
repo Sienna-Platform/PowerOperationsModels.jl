@@ -704,7 +704,7 @@ function _add_reserves_variable_cost_to_objective!(
     dir = _reserve_offer_direction(component)
     IS.@assert_op objective_function_multiplier(T, U) == IOM.get_objective_sign(dir)
     _require_ordc_cost_curve(component, PSY.get_variable(component), U)
-    IOM.add_pwl_cost_term!(dir, container, component, T, U)
+    add_pwl_cost_term!(dir, container, component, T, U)
     return
 end
 

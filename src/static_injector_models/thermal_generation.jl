@@ -972,7 +972,7 @@ _status_value_error(::Type{T}, v, location::String) where {T} = IS.ConflictingIn
 function IOM.unwrap_for_param(
     ::T,
     v::Real,
-    ::Any,
+    ::Tuple,
 ) where {T <: StatusScheduleTimeSeriesParameter}
     value_map = _status_value_map(T)
     haskey(value_map, v) || throw(_status_value_error(T, v, ""))

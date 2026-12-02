@@ -29,17 +29,91 @@ get_input_offer_curves(cost::MBC_TYPES) = PSY.get_decremental_offer_curves(cost)
 
 ######################### get_pwl_cost_curve ##############################
 
-IOM.get_pwl_cost_curve(::DecrementalOffer, device::PSY.StaticInjection) =
+get_pwl_cost_curve(::DecrementalOffer, device::PSY.StaticInjection) =
     get_input_offer_curves(PSY.get_operation_cost(device))
-IOM.get_pwl_cost_curve(::IncrementalOffer, device::PSY.StaticInjection) =
+get_pwl_cost_curve(::IncrementalOffer, device::PSY.StaticInjection) =
     get_output_offer_curves(PSY.get_operation_cost(device))
 
 # The ORDC curve is on the `variable` field of the reserve, not split by direction.
-IOM.get_pwl_cost_curve(::OfferDirection, service::PSY.AbstractReserve) =
+get_pwl_cost_curve(::OfferDirection, service::PSY.AbstractReserve) =
     PSY.get_variable(service)
 
 get_initial_input(dir::OfferDirection, device::PSY.StaticInjection) =
-    IS.get_initial_input(IS.get_value_curve(IOM.get_pwl_cost_curve(dir, device)))
+    IS.get_initial_input(IS.get_value_curve(get_pwl_cost_curve(dir, device)))
+
+# `(breakpoints, slopes)` of `curve` at time step `t`, on the system base.
+function _get_pwl_data(
+    dir::OfferDirection,
+    container::OptimizationContainer,
+    component::C,
+    curve::IS.CostCurve,
+    t::Int,
+) where {C <: PSY.Component}
+    return IOM.get_pwl_data(
+        dir,
+        container,
+        C,
+        PSY.get_name(component),
+        curve,
+        PSY.get_base_power(component, u"NU"),
+        t,
+    )
+end
+
+"""
+    add_pwl_cost_term!(dir, container, component, ::Type{V}, ::Type{F})
+    add_pwl_cost_term!(dir, container, component, ::Type{V}, ::Type{F}, curve)
+
+Add the piecewise linear offer cost of `component` for each time step. `V` is the type of
+the priced variable and `F` is the formulation type. The first form reads the curve that
+`get_pwl_cost_curve` returns for `dir`.
+
+This function reads the data of `component` and gives it to
+`IOM.add_pwl_cost_term_data!`. It throws `ArgumentError` when the link row has no offset
+and the curve does not start at the anchor point.
+"""
+function add_pwl_cost_term!(
+    dir::OfferDirection,
+    container::OptimizationContainer,
+    component::PSY.Component,
+    ::Type{V},
+    ::Type{F},
+) where {
+    V <: VariableType,
+    F <: Union{AbstractDeviceFormulation, AbstractServiceFormulation},
+}
+    add_pwl_cost_term!(dir, container, component, V, F, get_pwl_cost_curve(dir, component))
+    return
+end
+
+function add_pwl_cost_term!(
+    dir::OfferDirection,
+    container::OptimizationContainer,
+    component::C,
+    ::Type{V},
+    ::Type{F},
+    curve::IS.CostCurve,
+) where {
+    C <: PSY.Component,
+    V <: VariableType,
+    F <: Union{AbstractDeviceFormulation, AbstractServiceFormulation},
+}
+    name = PSY.get_name(component)
+    anchor_points = get_pwl_anchor_points(container, component, V)
+    validate_pwl_breakpoints(dir, container, component, V, F, curve, anchor_points)
+    IOM.add_pwl_cost_term_data!(
+        dir,
+        container,
+        C,
+        name,
+        V,
+        curve,
+        PSY.get_base_power(component, u"NU"),
+        anchor_points,
+        get_pwl_offset_multipliers(container, C, V, F, name),
+    )
+    return
+end
 
 # direction and cost curve (needed for VOM code path):
 get_offer_curves(::DecrementalOffer, op_cost::PSY.OfferCurveCost) =
@@ -130,14 +204,14 @@ _validate_occ_subtype(
     ::PSY.MarketBidCost,
     ::OfferDirection,
     ::IS.CostCurve{IS.PiecewiseIncrementalCurve},
-    args...,
+    ::String,
 ) = nothing
 
 function _validate_occ_subtype(
     ::PSY.ImportExportCost,
     ::OfferDirection,
     curve::IS.CostCurve{IS.PiecewiseIncrementalCurve},
-    args...,
+    ::String,
 )
     !iszero(IS.get_vom_cost(curve)) && throw(
         ArgumentError(
@@ -163,15 +237,77 @@ _validate_occ_subtype(
     ::PSY.OperationalCost,
     ::OfferDirection,
     ::IS.CostCurve{<:IS.TimeSeriesPiecewiseIncrementalCurve},
-    args...,
+    ::String,
 ) = nothing
 
+_expected_curvature(::IncrementalOffer) = "convex"
+_expected_curvature(::DecrementalOffer) = "concave"
+
+function _throw_pwl_curvature_error(
+    dir::OfferDirection,
+    device::PSY.StaticInjection,
+    suffix::String,
+)
+    throw(
+        ArgumentError(
+            "$(uppercasefirst(string(dir))) cost curve for " *
+            "$(nameof(typeof(device))) $(PSY.get_name(device)) " *
+            "is non-$(_expected_curvature(dir))$suffix",
+        ),
+    )
+end
+
+"""
+    validate_pwl_cost_curve(dir, device)
+
+Check that the offer curve that `dir` selects for `device` has the curvature that the
+objective needs: convex for an incremental offer, concave for a decremental offer. A time
+series curve has no data at this point; the parameter code checks each time step. Throw
+`ArgumentError` on a wrong curvature.
+"""
+function validate_pwl_cost_curve(dir::OfferDirection, device::PSY.StaticInjection)
+    _validate_pwl_cost_curve(dir, device, get_pwl_cost_curve(dir, device))
+    return
+end
+
+function _validate_pwl_cost_curve(
+    dir::OfferDirection,
+    device::PSY.StaticInjection,
+    curve::IS.CostCurve{IS.PiecewiseIncrementalCurve},
+)
+    data = IS.get_function_data(IS.get_value_curve(curve))
+    if !IOM.validate_pwl_cost_data(dir, data)
+        _throw_pwl_curvature_error(dir, device, "")
+    end
+    return
+end
+
+_validate_pwl_cost_curve(
+    ::OfferDirection,
+    ::PSY.StaticInjection,
+    ::IS.CostCurve{<:IS.TimeSeriesPiecewiseIncrementalCurve},
+) = nothing
+
+# One curve for each time step. The error names the first step with a wrong curvature.
+function _validate_pwl_cost_series(
+    dir::OfferDirection,
+    device::PSY.StaticInjection,
+    series::AbstractVector{IS.PiecewiseStepData},
+)
+    for (t, data) in enumerate(series)
+        if !IOM.validate_pwl_cost_data(dir, data)
+            _throw_pwl_curvature_error(dir, device, " at time step $t")
+        end
+    end
+    return
+end
+
 function _validate_offer_breakpoints(dir::OfferDirection, device::PSY.StaticInjection)
-    IOM.validate_pwl_cost_curve(dir, device)
+    validate_pwl_cost_curve(dir, device)
     _validate_occ_subtype(
         PSY.get_operation_cost(device),
         dir,
-        IOM.get_pwl_cost_curve(dir, device),
+        get_pwl_cost_curve(dir, device),
         IS.get_name(device),
     )
     return
@@ -348,7 +484,7 @@ function IOM.add_variable_cost_to_objective!(
             ),
         )
     end
-    IOM.add_pwl_cost_term!(IncrementalOffer(), container, component, T, U)
+    add_pwl_cost_term!(IncrementalOffer(), container, component, T, U)
     return
 end
 
@@ -359,7 +495,7 @@ function IOM.add_variable_cost_to_objective!(
     curve::PSY.CostCurve{<:PSY.TimeSeriesPiecewiseIncrementalCurve},
     ::Type{U},
 ) where {T <: VariableType, U <: AbstractDeviceFormulation}
-    IOM.add_pwl_cost_term!(IncrementalOffer(), container, component, T, U, curve)
+    add_pwl_cost_term!(IncrementalOffer(), container, component, T, U, curve)
     return
 end
 
