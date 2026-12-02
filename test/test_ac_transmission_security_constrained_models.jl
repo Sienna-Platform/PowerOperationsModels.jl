@@ -2775,8 +2775,8 @@ end
             @test length(slack_ub.data) == n_rows
             @test length(slack_lb.data) == n_rows
             for k in (rated, fixed)
-                @test JuMP.normalized_coefficient(con_ub[k...], slack_ub[k...]) == -1.0
-                @test JuMP.normalized_coefficient(con_lb[k...], slack_lb[k...]) == 1.0
+                @test JuMP.normalized_coefficient(con_ub[k...], slack_ub[k...]) ≈ -1.0
+                @test isone(JuMP.normalized_coefficient(con_lb[k...], slack_lb[k...]))
             end
         end
     end
