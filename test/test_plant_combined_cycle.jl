@@ -115,6 +115,19 @@ _cc_coef(con, var) = JuMP.normalized_coefficient(con, var)
         @test _cc_coef(row, u["Park City", t]) ≈ -1.0
         @test _cc_coef(row, u["Sundance", t]) ≈ -1.0
     end
+    # Every plant entry is keyed on the block, never on a member's device type.
+    plant_types = (
+        HRSGHeatAllocationVariable, DuctFiringVariable, HRSGHeatBalanceConstraint,
+        SteamHeatDrawConstraint, SteamHeatOnlyRangeConstraint,
+        DuctFiringLimitConstraint,
+        CombinedCycleCommitmentConstraint,
+    )
+    plant_keys = filter(
+        k -> IOM.get_entry_type(k) in plant_types,
+        vcat(collect(keys(container.variables)), collect(keys(container.constraints))),
+    )
+    @test length(plant_keys) == 8
+    @test all(k -> IOM.get_component_type(k) === B, plant_keys)
     # The steam turbine's heat has a zero price, so its HEAT curve adds no cost.
     heat_cost = IOM.get_expression(container, HeatCostExpression, PSY.ThermalStandard)
     @test iszero(JuMP.coefficient(heat_cost["Alta", 1], p["Alta", 1]))
