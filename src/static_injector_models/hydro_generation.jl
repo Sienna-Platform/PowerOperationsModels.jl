@@ -265,7 +265,7 @@ function initial_condition_default(
     d::V,
     ::HydroDispatchRunOfRiver,
     container::OptimizationContainer,
-) where {V <: PSY.HydroGen}
+)::Float64 where {V <: PSY.HydroGen}
     limits = PSY.get_active_power_limits(d, u"SU")
     name = PSY.get_name(d)
     param_container = get_parameter(container, ActivePowerTimeSeriesParameter, V)
@@ -1069,8 +1069,17 @@ function add_constraints!(
     model::DeviceModel{U, HydroPumpEnergyDispatch},
     ::NetworkModel{W},
 ) where {U <: PSY.HydroPumpTurbine, W <: AbstractNetworkModel}
-    _add_pump_ramp_constraints!(
-        container, devices, model, W, Val(get_attribute(model, "reservation")))
+    if get_attribute(model, "reservation")
+        # ReservationVariable is 1 when the unit generates. It gates the ramp rows, so a step
+        # into or out of generation is not ramp limited. Row t = 1 ramps from the initial
+        # power with p_max * (1 - res[1]), as in psy5 PSI.
+        add_commitment_gated_linear_ramp_constraints!(
+            container, T, ActivePowerVariable,
+            get_variable(container, ReservationVariable, U), devices, model)
+    else
+        add_commitment_gated_linear_ramp_constraints!(
+            container, T, ActivePowerVariable, devices, model, W)
+    end
     return
 end
 
@@ -1115,34 +1124,6 @@ function _add_ramp_slack_costs!(
         add_proportional_cost!(
             container, RateofChangeConstraintSlackDown, ramp_devices, model)
     end
-    return
-end
-
-function _add_pump_ramp_constraints!(
-    container::OptimizationContainer,
-    devices::Vector{U},
-    model::DeviceModel{U, HydroPumpEnergyDispatch},
-    ::Type{W},
-    ::Val{false},
-) where {U <: PSY.HydroPumpTurbine, W <: AbstractNetworkModel}
-    add_commitment_gated_linear_ramp_constraints!(
-        container, RampConstraint, ActivePowerVariable, devices, model, W)
-    return
-end
-
-# ReservationVariable is 1 when the unit generates. It gates the ramp rows, so a step into or
-# out of generation is not ramp limited.
-# Row t = 1 ramps from the initial power with p_max * (1 - res[1]), as in psy5 PSI.
-function _add_pump_ramp_constraints!(
-    container::OptimizationContainer,
-    devices::Vector{U},
-    model::DeviceModel{U, HydroPumpEnergyDispatch},
-    ::Type{<:AbstractNetworkModel},
-    ::Val{true},
-) where {U <: PSY.HydroPumpTurbine}
-    add_commitment_gated_linear_ramp_constraints!(
-        container, RampConstraint, ActivePowerVariable,
-        get_variable(container, ReservationVariable, U), devices, model)
     return
 end
 
