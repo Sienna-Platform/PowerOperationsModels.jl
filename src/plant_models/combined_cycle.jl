@@ -206,9 +206,59 @@ _check_duct_value_curve(where_::String, curve::IS.ValueCurve) = throw(
 _is_zero_curve(curve::PSY.LinearCurve) =
     iszero(PSY.get_proportional_term(curve)) && iszero(PSY.get_constant_term(curve))
 
+# The HRSG heat a steam turbine draws is paid by its CTs' fuel, and its HEAT entries count
+# duct-fired output too, so a heat price would charge that heat again.
+check_steam_heat_price(block::PSY.CombinedCycleBlock, ca::PSY.ThermalGen, curve) =
+    _check_steam_heat_price(block, ca, IS.get_energy_input_cost(curve))
+function _check_steam_heat_price(
+    block::PSY.CombinedCycleBlock,
+    ca::PSY.ThermalGen,
+    price::Float64,
+)
+    if !iszero(price)
+        throw(
+            ArgumentError(
+                "Steam turbine $(PSY.get_name(ca)) in block $(PSY.get_name(block)) has a " *
+                "heat price of $price; its heat comes from the block's CTs, whose fuel " *
+                "already pays for it, so the price must be 0.0",
+            ),
+        )
+    end
+    return
+end
+_check_steam_heat_price(block::PSY.CombinedCycleBlock, ca::PSY.ThermalGen, ::Nothing) =
+    throw(
+        ArgumentError(
+            "Steam turbine $(PSY.get_name(ca)) in block $(PSY.get_name(block)) has a " *
+            "time series heat price; its heat comes from the block's CTs, so the price " *
+            "must be a fixed 0.0",
+        ),
+    )
+
+# Each HRSG row counts all of a CT's recovered heat, so a CT in two HRSGs would count it twice.
+function check_one_hrsg_per_ct(data::CombinedCycleBlockData)
+    hrsgs_of = Dict{Int, Vector{Int}}()
+    for hrsg in data.hrsgs, ct in hrsg.cts
+        push!(get!(() -> Int[], hrsgs_of, IS.get_id(ct)), hrsg.number)
+    end
+    for hrsg in data.hrsgs, ct in hrsg.cts
+        numbers = hrsgs_of[IS.get_id(ct)]
+        if length(numbers) > 1
+            throw(
+                ArgumentError(
+                    "CT $(PSY.get_name(ct)) in block $(PSY.get_name(data.block)) feeds " *
+                    "HRSGs $(numbers); SharedHRSGHeatBalance needs each CT to feed one HRSG",
+                ),
+            )
+        end
+    end
+    return
+end
+
 "Check every modeled member and duct firing of `data` before any row is built."
 function validate_combined_cycle_block(data::CombinedCycleBlockData)
     block = data.block
+    check_one_hrsg_per_ct(data)
     curves = PSY.EnergyInputCurve[]
     for hrsg in data.hrsgs, ct in hrsg.cts
         curve = member_energy_input_curve(ct)
@@ -219,6 +269,7 @@ function validate_combined_cycle_block(data::CombinedCycleBlockData)
     for (ca, _) in steam_units(data)
         curve = member_energy_input_curve(ca)
         check_input_type(ca, curve, PSY.EnergyInputType.HEAT, "steam turbine")
+        check_steam_heat_price(block, ca, curve)
         check_member_value_curve(ca, PSY.get_value_curve(curve))
         push!(curves, curve)
         if PSY.has_duct_firing(block, ca)

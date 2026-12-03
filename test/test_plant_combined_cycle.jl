@@ -4,10 +4,10 @@ _cc_cost(curve) = PSY.ThermalGenerationCost(;
 _cc_fuel(value_curve = PSY.LinearCurve(9.0, 50.0)) = PSY.EnergyInputCurve(;
     value_curve = value_curve, energy_input_units = PSY.MMBtu, energy_input_cost = 3.0)
 
-_cc_heat(value_curve = PSY.LinearCurve(7.0, 10.0)) = PSY.EnergyInputCurve(;
+_cc_heat(value_curve = PSY.LinearCurve(7.0, 10.0); price = 0.0) = PSY.EnergyInputCurve(;
     value_curve = value_curve,
     energy_input_units = PSY.MMBtu,
-    energy_input_cost = 0.0,
+    energy_input_cost = price,
     energy_input_type = PSY.EnergyInputType.HEAT,
 )
 
@@ -29,6 +29,8 @@ function _cc_system(;
     heat_loss = 5.0,
     ct_curve = PSY.LinearCurve(9.0, 50.0),
     steam = String[],
+    heat_price = 0.0,
+    shared_ct = false,
 )
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
     block = PSY.CombinedCycleBlock(;
@@ -43,9 +45,13 @@ function _cc_system(;
         PSY.set_operation_cost!(ct, _cc_cost(_cc_fuel(ct_curve)))
         add_supplemental_attribute!(sys, ct, block; hrsg_number = hrsg)
     end
+    if shared_ct
+        ct = get_component(PSY.ThermalStandard, sys, "Park City")
+        add_supplemental_attribute!(sys, ct, block; hrsg_number = 2)
+    end
     ca = get_component(PSY.ThermalStandard, sys, "Alta")
     PSY.set_prime_mover_type!(ca, PSY.PrimeMovers.CA)
-    PSY.set_operation_cost!(ca, _cc_cost(_cc_heat()))
+    PSY.set_operation_cost!(ca, _cc_cost(_cc_heat(; price = heat_price)))
     add_supplemental_attribute!(sys, ca, block; hrsg_number = 1)
     add_supplemental_attribute!(sys, ca, block; hrsg_number = 2)
     for name in steam
@@ -147,6 +153,7 @@ end
     upper = IOM.get_constraint(container, SteamHeatOnlyRangeConstraint, B, "ub")
     fuel_cost = IOM.get_expression(container, FuelCostExpression, B)
     fuel_use = IOM.get_expression(container, FuelConsumptionExpression, B)
+    heat_use = IOM.get_expression(container, HeatConsumptionExpression, PSY.ThermalStandard)
     objective = IOM.get_objective_expression(container)
     invariant = IOM.get_invariant_terms(objective)
     for t in IOM.get_time_steps(container)
@@ -163,8 +170,26 @@ end
         @test JuMP.coefficient(fuel_use["Alta", t], d["Alta", t]) ≈ 800.0
         @test JuMP.coefficient(fuel_cost["Alta", t], d["Alta", t]) ≈ 2400.0
         @test JuMP.coefficient(invariant, d["Alta", t]) ≈ 2400.0
+        # The turbine's own heat entry counts all its output, duct-fired or not.
+        @test JuMP.coefficient(heat_use["Alta", t], p["Alta", t]) ≈ 700.0
     end
+    @test !IOM.has_container_key(container, HeatConsumptionExpression, B)
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+
+    # The documented accounting holds on the outputs, in MW and MMBtu.
+    outputs = OptimizationProblemOutputs(model)
+    wide(read, key) = read(outputs, key; table_format = TableFormat.WIDE)
+    heat = wide(read_expression, "HeatConsumptionExpression__ThermalStandard")[!, "Alta"]
+    duct_fuel =
+        wide(read_expression, "FuelConsumptionExpression__CombinedCycleBlock")[!, "Alta"]
+    power = wide(read_variable, "ActivePowerVariable__ThermalStandard")[!, "Alta"]
+    on = wide(read_variable, "OnVariable__ThermalStandard")[!, "Alta"]
+    duct = wide(read_variable, "DuctFiringVariable__CombinedCycleBlock")[!, "Alta"]
+    q = wide(read_variable, "HRSGHeatAllocationVariable__CombinedCycleBlock")
+    drawn = q[!, "cc__hrsg1__Alta"] .+ q[!, "cc__hrsg2__Alta"]
+    @test heat ≈ 7.0 .* power atol = 1e-6
+    @test drawn ≈ 7.0 .* (power .- duct) .+ 10.0 .* on atol = 1e-6
+    @test duct_fuel ≈ 8.0 .* duct atol = 1e-6
 end
 
 @testset "Combined cycle without duct firing builds no duct rows" begin
@@ -209,6 +234,8 @@ end
             "no PlantModel for CombinedCycleBlock",
         ),
         (_cc_system(; duct = _cc_duct(; min = 2.0)), _cc_template(), "a positive minimum"),
+        (_cc_system(; heat_price = 2.0), _cc_template(), "the price must be 0.0"),
+        (_cc_system(; shared_ct = true), _cc_template(), "needs each CT to feed one HRSG"),
     ]
     for (sys, template, message) in cases
         _, status, output_dir = _cc_build(sys, template)
