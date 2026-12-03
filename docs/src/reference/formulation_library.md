@@ -783,6 +783,36 @@ The parameter values are constant within a single build; updating them across so
 sampling, countdown projection) is simulation-runtime functionality that lives outside this
 package.
 
+## [Plant Formulations](@id plant_formulations)
+
+A plant formulation couples the devices a `PSY.PowerPlant` supplemental attribute groups.
+It owns no device: the device models build as they always do, and the plant adds its own variables and rows on top.
+Attach one with `set_plant_model!(template, CombinedCycleBlock, SharedHRSGHeatBalance)`.
+
+`SharedHRSGHeatBalance` models a `PSY.CombinedCycleBlock`.
+Each HRSG pools the heat recovered from the fuel of its committed CTs, and each steam turbine (CA) draws the heat its HEAT `EnergyInputCurve` needs from the HRSGs that feed it.
+Every plant variable and row is keyed on `PSY.CombinedCycleBlock`.
+
+| Piece                                | Rows                                                                                                                                                 |
+|:------------------------------------ |:---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `HRSGHeatAllocationVariable`         | ``q_{s,h,t} \ge 0``, one per HRSG and steam turbine it feeds                                                                                          |
+| `DuctFiringVariable`                 | ``d_{s,t} \ge 0``, one per steam turbine with a `PSY.DuctFiring`                                                                                      |
+| `HRSGHeatBalanceConstraint`          | ``\sum_s q_{s,h,t} \le \sum_{g \in G_h} (\eta F_{g,t} - \ell u_{g,t})``                                                                               |
+| `SteamHeatDrawConstraint`            | ``\sum_h q_{s,h,t} = H_s(p_{s,t} - d_{s,t}, u_{s,t})``                                                                                               |
+| `SteamHeatOnlyRangeConstraint`       | ``P^\text{min}_s u_{s,t} \le p_{s,t} - d_{s,t} \le (P^\text{max}_s - D^\text{max}_s) u_{s,t}``                                                         |
+| `DuctFiringLimitConstraint`          | ``d_{s,t} \le \frac{D^\text{max}_s}{N_s} \sum_g u_{g,t}``                                                                                             |
+| `CombinedCycleCommitmentConstraint`  | ``u_{s,t} \le \sum_g u_{g,t}``                                                                                                                       |
+
+``F_g`` is the CT's fuel from its FUEL curve, ``\eta`` the block's `heat_recovery_to_steam_factor` and ``\ell`` its `hrsg_heat_loss`.
+``H_s`` is the steam turbine's HEAT curve, and ``N_s`` the number of CTs mapped to the HRSGs that feed it.
+Duct fuel is priced at the duct curve's fuel price into the block's `FuelConsumptionExpression`, `FuelCostExpression` and the objective.
+
+The steam turbine keeps its own HEAT cost, so a heat price on it is paid as well; set it to zero when the CTs' fuel already pays for the heat.
+CT and steam turbine curves must be linear or piecewise point curves, and a steam turbine with duct firing needs a linear HEAT curve.
+A piecewise CT curve gets SOS2 rows on its breakpoint weights, so the exhaust follows the curve.
+Duct firing with a positive minimum, a no-load fuel, a VOM cost, a startup offtake or a time series price is refused.
+A block whose steam turbine takes HEAT, with no plant model in the template, fails the build.
+
 ## [Service Formulations](@id service_formulations)
 
 | Formulation                                            | Service type                | Argument stage                                                                                           | Model stage                                                |
