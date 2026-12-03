@@ -235,30 +235,9 @@ _check_steam_heat_price(block::PSY.CombinedCycleBlock, ca::PSY.ThermalGen, ::Not
         ),
     )
 
-# Each HRSG row counts all of a CT's recovered heat, so a CT in two HRSGs would count it twice.
-function check_one_hrsg_per_ct(data::CombinedCycleBlockData)
-    hrsgs_of = Dict{Int, Vector{Int}}()
-    for hrsg in data.hrsgs, ct in hrsg.cts
-        push!(get!(() -> Int[], hrsgs_of, IS.get_id(ct)), hrsg.number)
-    end
-    for hrsg in data.hrsgs, ct in hrsg.cts
-        numbers = hrsgs_of[IS.get_id(ct)]
-        if length(numbers) > 1
-            throw(
-                ArgumentError(
-                    "CT $(PSY.get_name(ct)) in block $(PSY.get_name(data.block)) feeds " *
-                    "HRSGs $(numbers); SharedHRSGHeatBalance needs each CT to feed one HRSG",
-                ),
-            )
-        end
-    end
-    return
-end
-
 "Check every modeled member and duct firing of `data` before any row is built."
 function validate_combined_cycle_block(data::CombinedCycleBlockData)
     block = data.block
-    check_one_hrsg_per_ct(data)
     curves = PSY.EnergyInputCurve[]
     for hrsg in data.hrsgs, ct in hrsg.cts
         curve = member_energy_input_curve(ct)

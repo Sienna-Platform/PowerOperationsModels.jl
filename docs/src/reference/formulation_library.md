@@ -809,7 +809,7 @@ Duct fuel is priced at the duct curve's fuel price into the block's `FuelConsump
 
 A steam turbine in the block must have a zero heat price, since its CTs' fuel already pays for its heat.
 Its own `HeatConsumptionExpression` counts all its output, duct-fired or not; see [Combined Cycle Accounting](@ref combined_cycle_accounting) for what each output counts and how to get plant totals.
-Each CT must feed a single HRSG, as in a standard 2x1 or 3x1 block.
+Each CT feeds a single HRSG, which `PSY.CombinedCycleBlock` enforces.
 CT and steam turbine curves must be linear or piecewise point curves, and a steam turbine with duct firing needs a linear HEAT curve.
 A piecewise CT curve gets SOS2 rows on its breakpoint weights, so the exhaust follows the curve.
 Duct firing with a positive minimum, a no-load fuel, a VOM cost, a startup offtake or a time series price is refused.

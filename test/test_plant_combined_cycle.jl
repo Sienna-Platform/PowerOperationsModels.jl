@@ -30,7 +30,6 @@ function _cc_system(;
     ct_curve = PSY.LinearCurve(9.0, 50.0),
     steam = String[],
     heat_price = 0.0,
-    shared_ct = false,
 )
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
     block = PSY.CombinedCycleBlock(;
@@ -44,10 +43,6 @@ function _cc_system(;
         PSY.set_prime_mover_type!(ct, PSY.PrimeMovers.CT)
         PSY.set_operation_cost!(ct, _cc_cost(_cc_fuel(ct_curve)))
         add_supplemental_attribute!(sys, ct, block; hrsg_number = hrsg)
-    end
-    if shared_ct
-        ct = get_component(PSY.ThermalStandard, sys, "Park City")
-        add_supplemental_attribute!(sys, ct, block; hrsg_number = 2)
     end
     ca = get_component(PSY.ThermalStandard, sys, "Alta")
     PSY.set_prime_mover_type!(ca, PSY.PrimeMovers.CA)
@@ -235,7 +230,6 @@ end
         ),
         (_cc_system(; duct = _cc_duct(; min = 2.0)), _cc_template(), "a positive minimum"),
         (_cc_system(; heat_price = 2.0), _cc_template(), "the price must be 0.0"),
-        (_cc_system(; shared_ct = true), _cc_template(), "needs each CT to feed one HRSG"),
     ]
     for (sys, template, message) in cases
         _, status, output_dir = _cc_build(sys, template)
