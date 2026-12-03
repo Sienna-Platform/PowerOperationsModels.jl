@@ -255,7 +255,8 @@ function build_test_container(
         sys,
         settings,
         JuMP.Model(),
-        PSY.Deterministic,
+        PSY.Deterministic;
+        POM._system_kwargs(sys)...,
     )
     IOM.set_time_steps!(container, time_steps)
     return container

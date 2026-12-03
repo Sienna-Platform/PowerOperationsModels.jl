@@ -280,7 +280,7 @@ end
             resolution = Minute(5),
         ),
     )
-    @test length(IOM.get_time_series_resolutions(sys)) == 2
+    @test length(PSY.get_time_series_resolutions(sys)) == 2
 
     template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
     set_service_model!(template, ServiceModel(OnlineReserve{ReserveUp}, RangeReserve))

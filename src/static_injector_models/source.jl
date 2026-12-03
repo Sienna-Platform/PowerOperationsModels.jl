@@ -61,7 +61,7 @@ function get_default_attributes(
     )
 end
 
-function get_min_max_limits(
+function get_min_max_bounds(
     device::PSY.Source,
     ::Type{ActivePowerVariableLimitsConstraint},
     ::Type{<:AbstractSourceFormulation},
@@ -69,7 +69,7 @@ function get_min_max_limits(
     return PSY.get_active_power_limits(device, u"SU")
 end
 
-function get_min_max_limits(
+function get_min_max_bounds(
     device::PSY.Source,
     ::Type{InputActivePowerVariableLimitsConstraint},
     ::Type{<:AbstractSourceFormulation},
@@ -77,7 +77,7 @@ function get_min_max_limits(
     return PSY.get_active_power_limits(device, u"SU")  # TODO do we need a new field in PSY for this -- input active power limits?
 end
 
-function get_min_max_limits(
+function get_min_max_bounds(
     device::PSY.Source,
     ::Type{ReactivePowerVariableLimitsConstraint},
     ::Type{<:AbstractSourceFormulation},

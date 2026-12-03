@@ -95,6 +95,7 @@ function build_initial_conditions_model!(
         get_initial_conditions_model_container(internal),
         get_network_model(template),
         get_system(model),
+        _device_count(template, get_system(model)),
     )
     JuMP.set_string_names_on_creation(
         get_jump_model(get_initial_conditions_model_container(internal)),

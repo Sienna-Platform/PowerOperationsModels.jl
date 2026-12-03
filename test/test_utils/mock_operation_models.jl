@@ -26,6 +26,7 @@ function IOM.DecisionModel(
         settings,
         nothing;
         name = name,
+        POM._system_kwargs(sys)...,
     )
 end
 
@@ -82,6 +83,7 @@ function IOM.DecisionModel(::Type{MockOperationProblem}; name = nothing, kwargs.
         settings,
         nothing;
         name = name,
+        POM._system_kwargs(sys)...,
     )
 end
 
@@ -109,6 +111,7 @@ function IOM.EmulationModel(::Type{MockEmulationProblem}; name = nothing, kwargs
         settings,
         nothing;
         name = name,
+        POM._system_kwargs(sys)...,
     )
 end
 
@@ -164,6 +167,7 @@ function mock_construct_devices!(
         IOM.get_optimization_container(problem),
         IOM.get_network_model(template),
         IOM.get_system(problem),
+        POM._device_count(template, IOM.get_system(problem)),
     )
     IOM.get_network_model(template).subnetworks =
         PNM.find_subnetworks(IOM.get_system(problem))
@@ -248,6 +252,7 @@ function setup_ic_model_container!(model::DecisionModel)
         IOM.get_optimization_container(model),
         IOM.get_network_model(IOM.get_template(model)),
         IOM.get_system(model),
+        POM._device_count(IOM.get_template(model), IOM.get_system(model)),
     )
 
     IOM.init_model_store_params!(model)

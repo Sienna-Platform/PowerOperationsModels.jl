@@ -1223,7 +1223,7 @@ function construct_device!(
 )
     devices = get_device_cache(device_model)
     # Must-run units never start or stop, so the start and initial-condition rows leave them out.
-    committable = filter(!_is_must_run, devices)
+    committable = filter(!is_must_run, devices)
 
     add_constraints!(
         container,
@@ -1473,7 +1473,7 @@ function construct_device!(
 )
     devices = get_device_cache(device_model)
     # Must-run units never start or stop, so the start and initial-condition rows leave them out.
-    committable = filter(!_is_must_run, devices)
+    committable = filter(!is_must_run, devices)
 
     initial_conditions!(container, devices, ThermalMultiStartUnitCommitment())
 

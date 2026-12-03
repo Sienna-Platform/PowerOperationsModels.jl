@@ -55,22 +55,18 @@ function _get_pwl_data(
         C,
         PSY.get_name(component),
         curve,
-        PSY.get_base_power(component, u"NU"),
+        units_scaling_multiplier(container, component, curve),
         t,
     )
 end
 
 """
     add_pwl_cost_term!(dir, container, component, ::Type{V}, ::Type{F})
-    add_pwl_cost_term!(dir, container, component, ::Type{V}, ::Type{F}, curve)
 
 Add the piecewise linear offer cost of `component` for each time step. `V` is the type of
-the priced variable and `F` is the formulation type. The first form reads the curve that
-`get_pwl_cost_curve` returns for `dir`.
-
-This function reads the data of `component` and gives it to
-`IOM.add_pwl_cost_term_data!`. It throws `ArgumentError` when the link row has no offset
-and the curve does not start at the anchor point.
+the priced variable and `F` is the formulation type. The function reads the curve that
+`get_pwl_cost_curve` returns for `dir`, computes the units scaling multiplier of the curve,
+and calls the IOM driver.
 """
 function add_pwl_cost_term!(
     dir::OfferDirection,
@@ -82,35 +78,15 @@ function add_pwl_cost_term!(
     V <: VariableType,
     F <: Union{AbstractDeviceFormulation, AbstractServiceFormulation},
 }
-    add_pwl_cost_term!(dir, container, component, V, F, get_pwl_cost_curve(dir, component))
-    return
-end
-
-function add_pwl_cost_term!(
-    dir::OfferDirection,
-    container::OptimizationContainer,
-    component::C,
-    ::Type{V},
-    ::Type{F},
-    curve::IS.CostCurve,
-) where {
-    C <: PSY.Component,
-    V <: VariableType,
-    F <: Union{AbstractDeviceFormulation, AbstractServiceFormulation},
-}
-    name = PSY.get_name(component)
-    anchor_points = get_pwl_anchor_points(container, component, V)
-    validate_pwl_breakpoints(dir, container, component, V, F, curve, anchor_points)
-    IOM.add_pwl_cost_term_data!(
+    curve = get_pwl_cost_curve(dir, component)
+    add_pwl_cost_term!(
         dir,
         container,
-        C,
-        name,
+        component,
         V,
+        F,
         curve,
-        PSY.get_base_power(component, u"NU"),
-        anchor_points,
-        get_pwl_offset_multipliers(container, C, V, F, name),
+        units_scaling_multiplier(container, component, curve),
     )
     return
 end
@@ -465,7 +441,7 @@ end
 function IOM.add_variable_cost_to_objective!(
     container::OptimizationContainer,
     ::Type{T},
-    component::IS.InfrastructureSystemsComponent,
+    component::PSY.Component,
     cost_function::PSY.OfferCurveCost,
     ::Type{U},
 ) where {T <: VariableType, U <: AbstractDeviceFormulation}
@@ -494,8 +470,10 @@ function IOM.add_variable_cost_to_objective!(
     component::PSY.Component,
     curve::PSY.CostCurve{<:PSY.TimeSeriesPiecewiseIncrementalCurve},
     ::Type{U},
+    units_scaling_multiplier::Float64,
 ) where {T <: VariableType, U <: AbstractDeviceFormulation}
-    add_pwl_cost_term!(IncrementalOffer(), container, component, T, U, curve)
+    add_pwl_cost_term!(
+        IncrementalOffer(), container, component, T, U, curve, units_scaling_multiplier)
     return
 end
 
@@ -505,7 +483,7 @@ _vom_offer_direction(::Type{<:AbstractDeviceFormulation}) = IncrementalOffer()
 function IOM.add_vom_cost_to_objective!(
     container::OptimizationContainer,
     ::Type{T},
-    component::IS.InfrastructureSystemsComponent,
+    component::PSY.Component,
     op_cost::PSY.OfferCurveCost,
     ::Type{U},
 ) where {T <: VariableType, U <: AbstractDeviceFormulation}
@@ -515,22 +493,6 @@ function IOM.add_vom_cost_to_objective!(
         @warn "$(typeof(dir)) curves are time variant, there is no VOM cost source. Skipping VOM cost."
         return
     end
-    _add_vom_cost_to_objective_helper!(
-        container, T, component, op_cost, cost_curves, U)
-    return
-end
-
-function _add_vom_cost_to_objective_helper!(
-    container::OptimizationContainer,
-    ::Type{T},
-    component::IS.InfrastructureSystemsComponent,
-    ::PSY.OfferCurveCost,
-    cost_data::IS.CostCurve{IS.PiecewiseIncrementalCurve},
-    ::Type{U},
-) where {T <: VariableType, U <: AbstractDeviceFormulation}
-    power_units = IS.get_power_units(cost_data)
-    cost_term = IS.get_proportional_term(IS.get_vom_cost(cost_data))
-    IOM.add_proportional_cost_invariant!(
-        container, T, component, cost_term, power_units, 1.0, VOMCostExpression)
+    _add_vom_cost!(container, T, component, cost_curves)
     return
 end

@@ -64,21 +64,22 @@ function _reserve_offer_curves(
     service::PSY.Service,
 ) where {D <: PSY.Component}
     time_steps = get_time_steps(container)
-    base_p = get_model_base_power(container)
-    dev_name = PSY.get_name(d)
-    dev_base = PSY.get_base_power(d, u"NU")
     bid = PSY.get_services_bid(
         d, PSY.get_operation_cost(d), service;
         start_time = IOM.get_initial_time(container), len = length(time_steps),
     )
     curves = values(bid)
-    return [
-        IOM.get_piecewise_curve_per_system_unit(
-            IOM.get_raw_pwl_data(curves[t])...,
-            base_p,
-            dev_base,
-        ) for t in time_steps
-    ]
+    return [_reserve_offer_curve(container, d, curves[t]) for t in time_steps]
+end
+
+function _reserve_offer_curve(
+    container::OptimizationContainer,
+    d::PSY.Component,
+    curve::IS.CostCurve,
+)
+    breakpoints, slopes, units = IOM.get_raw_pwl_data(curve)
+    return IOM.get_piecewise_curve_per_system_unit(
+        breakpoints, slopes, units_scaling_multiplier(container, d, units))
 end
 
 # Price every contributing device that offers into `service` by its offer curve; returns the set of

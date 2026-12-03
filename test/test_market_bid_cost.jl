@@ -648,26 +648,36 @@ end
     )
 end
 
+_named_thermal(name::String) = only(
+    PSY.get_components(
+        PSY.ThermalStandard, one_bus_one_thermal(_thermal_offer(0.1); name = name)),
+)
+
 @testset "Offset multipliers of the link row" begin
     T = PSY.ThermalStandard
     V = IOM.ActivePowerVariable
     steps = 1:2
+    # Units that are not in the container axes, to show the defaults.
+    no_status = _named_thermal("no_status")
+    must_run = _named_thermal("must_run")
 
-    container, _ = _dispatch_container(_thermal_offer(0.1), POM.ThermalBasicDispatch, steps)
+    container, devs =
+        _dispatch_container(_thermal_offer(0.1), POM.ThermalBasicDispatch, steps)
+    thermal = only(devs)
     # No offset.
     @test POM.get_pwl_offset_multipliers(
-        container, T, V, POM.ThermalDispatchNoMin, _THERMAL_NAME) == zeros(2)
+        container, thermal, V, POM.ThermalDispatchNoMin) == zeros(2)
     # Constant offset and no on-status parameter: the unit is always on.
     @test POM.get_pwl_offset_multipliers(
-        container, T, V, POM.ThermalBasicDispatch, _THERMAL_NAME) == ones(2)
+        container, thermal, V, POM.ThermalBasicDispatch) == ones(2)
     # Constant offset with an on-status parameter: the status of the unit at each step.
     add_test_parameter!(
         container, IOM.OnStatusParameter, T, [_THERMAL_NAME], steps, [1.0 0.0])
     @test POM.get_pwl_offset_multipliers(
-        container, T, V, POM.ThermalBasicDispatch, _THERMAL_NAME) == [1.0, 0.0]
+        container, thermal, V, POM.ThermalBasicDispatch) == [1.0, 0.0]
     # A unit that is not in the parameter axis is always on.
     @test POM.get_pwl_offset_multipliers(
-        container, T, V, POM.ThermalBasicDispatch, "no_status") == ones(2)
+        container, no_status, V, POM.ThermalBasicDispatch) == ones(2)
 
     # Recurrent build: the on-status parameter holds JuMP parameters.
     container, _ = _dispatch_container(_thermal_offer(0.1), POM.ThermalBasicDispatch, steps)
@@ -675,7 +685,7 @@ end
     add_test_parameter!(
         container, IOM.OnStatusParameter, T, [_THERMAL_NAME], steps, reshape(status, 1, 2))
     multipliers = POM.get_pwl_offset_multipliers(
-        container, T, V, POM.ThermalBasicDispatch, _THERMAL_NAME)
+        container, thermal, V, POM.ThermalBasicDispatch)
     @test typeof(multipliers) == Vector{JuMP.VariableRef}
     @test multipliers == status
 
@@ -684,12 +694,12 @@ end
         _dispatch_container(_thermal_offer(0.1), POM.ThermalBasicUnitCommitment, steps)
     on = [add_jump_var!(container, IOM.OnVariable, T, _THERMAL_NAME, t) for t in steps]
     multipliers = POM.get_pwl_offset_multipliers(
-        container, T, V, POM.ThermalBasicUnitCommitment, _THERMAL_NAME)
+        container, thermal, V, POM.ThermalBasicUnitCommitment)
     @test typeof(multipliers) == Vector{JuMP.VariableRef}
     @test multipliers == on
     # A must-run unit has no OnVariable: it is always on.
     @test POM.get_pwl_offset_multipliers(
-        container, T, V, POM.ThermalBasicUnitCommitment, "must_run") == ones(2)
+        container, must_run, V, POM.ThermalBasicUnitCommitment) == ones(2)
 end
 
 @testset "Anchor points of the offer curve" begin

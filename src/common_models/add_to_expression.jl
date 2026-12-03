@@ -208,7 +208,7 @@ function _add_compact_on_to_balance!(
         targets = _balance_expression_targets(container, T, network_model, d)
         name = PSY.get_name(d)
         pmin = min_active_power_values(container, d)
-        if _is_must_run(d)
+        if is_must_run(d)
             # On ≡ 1 for must-run units, so the term is the constant p_min * mult.
             for t in time_steps
                 _apply_term_to_targets!(targets, 1.0, pmin[t] * base_multiplier, t)
@@ -390,7 +390,7 @@ function _add_onstatus_parameter_to_balance!(
         # keeps its native bounds and its commitment is fixed at 1. The minimum-power term
         # still belongs in the balance, so it enters as that constant instead of as a
         # parameter lookup that would throw a KeyError.
-        if _is_must_run(d)
+        if is_must_run(d)
             for t in time_steps
                 _apply_term_to_targets!(targets, 1.0, multiplier[t], t)
             end
@@ -2557,7 +2557,7 @@ function add_to_expression!(
     expression = get_expression(container, T, V)
     time_steps = get_time_steps(container)
     for d in devices
-        if _is_must_run(d)
+        if is_must_run(d)
             continue
         end
         name = PSY.get_name(d)
@@ -2784,17 +2784,14 @@ function _add_fuel_consumption_term!(
     ::Type{C},
     variable,
     name::String,
-    var_cost::PSY.FuelCurve,
     value_curve::PSY.LinearCurve,
-    base_power::Float64,
-    device_base_power::Float64,
+    units_scaling_multiplier::Float64,
     dt::Float64,
     time_steps,
 ) where {C <: PSY.ThermalGen}
-    power_units = PSY.get_power_units(var_cost)
     proportional_term = PSY.get_proportional_term(value_curve)
-    prop_term_per_unit = get_proportional_cost_per_system_unit(
-        proportional_term, power_units, base_power, device_base_power)
+    prop_term_per_unit =
+        get_proportional_cost_per_system_unit(proportional_term, units_scaling_multiplier)
     rate = prop_term_per_unit * dt
     for t in time_steps
         IOM.add_cost_term_to_expression!(
@@ -2812,21 +2809,18 @@ function _add_fuel_consumption_term!(
     ::Type{C},
     variable,
     name::String,
-    var_cost::PSY.FuelCurve,
     value_curve::PSY.QuadraticCurve,
-    base_power::Float64,
-    device_base_power::Float64,
+    units_scaling_multiplier::Float64,
     dt::Float64,
     time_steps,
 ) where {C <: PSY.ThermalGen}
     expression = get_expression(container, FuelConsumptionExpression, C)
-    power_units = PSY.get_power_units(var_cost)
     proportional_term = PSY.get_proportional_term(value_curve)
     quadratic_term = PSY.get_quadratic_term(value_curve)
-    prop_term_per_unit = get_proportional_cost_per_system_unit(
-        proportional_term, power_units, base_power, device_base_power)
-    quad_term_per_unit = get_quadratic_cost_per_system_unit(
-        quadratic_term, power_units, base_power, device_base_power)
+    prop_term_per_unit =
+        get_proportional_cost_per_system_unit(proportional_term, units_scaling_multiplier)
+    quad_term_per_unit =
+        get_quadratic_cost_per_system_unit(quadratic_term, units_scaling_multiplier)
     for t in time_steps
         fuel_expr =
             (
@@ -2842,16 +2836,16 @@ end
 # objective paths; no contribution to FuelConsumptionExpression here.
 _add_fuel_consumption_term!(
     ::OptimizationContainer, ::Type{<:PSY.ThermalGen}, _, ::String,
-    ::PSY.FuelCurve, ::PSY.PiecewisePointCurve,
-    ::Float64, ::Float64, ::Float64, _) = nothing
+    ::PSY.PiecewisePointCurve,
+    ::Float64, ::Float64, _) = nothing
 _add_fuel_consumption_term!(
     ::OptimizationContainer, ::Type{<:PSY.ThermalGen}, _, ::String,
-    ::PSY.FuelCurve, ::PSY.IncrementalCurve,
-    ::Float64, ::Float64, ::Float64, _) = nothing
+    ::PSY.IncrementalCurve,
+    ::Float64, ::Float64, _) = nothing
 _add_fuel_consumption_term!(
     ::OptimizationContainer, ::Type{<:PSY.ThermalGen}, _, ::String,
-    ::PSY.FuelCurve, ::PSY.AverageRateCurve,
-    ::Float64, ::Float64, ::Float64, _) = nothing
+    ::PSY.AverageRateCurve,
+    ::Float64, ::Float64, _) = nothing
 
 function add_to_expression!(
     container::OptimizationContainer,
@@ -2867,18 +2861,18 @@ function add_to_expression!(
 }
     variable = get_variable(container, U, V)
     time_steps = get_time_steps(container)
-    base_power = get_model_base_power(container)
     resolution = get_resolution(container)
     dt = Dates.value(resolution) / MILLISECONDS_IN_HOUR
     for d in devices
         var_cost = _get_cost_if_exists(PSY.get_operation_cost(d))
         _is_fuel_curve(var_cost) || continue
         name = PSY.get_name(d)
-        device_base_power = PSY.get_base_power(d, u"NU")
         value_curve = PSY.get_value_curve(var_cost)
+        multiplier =
+            units_scaling_multiplier(container, d, var_cost)
         _add_fuel_consumption_term!(
-            container, V, variable, name, var_cost, value_curve,
-            base_power, device_base_power, dt, time_steps,
+            container, V, variable, name, value_curve,
+            multiplier, dt, time_steps,
         )
     end
 end
@@ -2892,19 +2886,16 @@ function _add_compact_fuel_consumption_term!(
     expression,
     variable,
     d::V,
-    var_cost::PSY.FuelCurve,
     value_curve::PSY.LinearCurve,
-    base_power::Float64,
-    device_base_power::Float64,
+    units_scaling_multiplier::Float64,
     dt::Float64,
     time_steps,
 ) where {V <: PSY.ThermalGen, W <: AbstractDeviceFormulation}
     name = PSY.get_name(d)
     pmin = min_active_power_values(container, d)
-    power_units = PSY.get_power_units(var_cost)
     proportional_term = PSY.get_proportional_term(value_curve)
-    prop_term_per_unit = get_proportional_cost_per_system_unit(
-        proportional_term, power_units, base_power, device_base_power)
+    prop_term_per_unit =
+        get_proportional_cost_per_system_unit(proportional_term, units_scaling_multiplier)
     on_var_type = typeof(get_default_on_variable(d))
     for t in time_steps
         sos_status = _get_sos_value(container, W, d)
@@ -2922,23 +2913,23 @@ end
 # Compact formulation does not accept QuadraticCurve fuel — the SOS gating breaks down
 # for quadratic terms.
 _add_compact_fuel_consumption_term!(
-    ::OptimizationContainer, ::Type{W}, _, _, ::PSY.ThermalGen, ::PSY.FuelCurve,
-    ::PSY.QuadraticCurve, ::Float64, ::Float64, ::Float64, _,
+    ::OptimizationContainer, ::Type{W}, _, _, ::PSY.ThermalGen,
+    ::PSY.QuadraticCurve, ::Float64, ::Float64, _,
 ) where {W <: AbstractDeviceFormulation} =
     error("Quadratic Curves are not accepted with Compact Formulation: $W")
 
 _add_compact_fuel_consumption_term!(
     ::OptimizationContainer, ::Type{<:AbstractDeviceFormulation},
-    _, _, ::PSY.ThermalGen, ::PSY.FuelCurve, ::PSY.PiecewisePointCurve,
-    ::Float64, ::Float64, ::Float64, _) = nothing
+    _, _, ::PSY.ThermalGen, ::PSY.PiecewisePointCurve,
+    ::Float64, ::Float64, _) = nothing
 _add_compact_fuel_consumption_term!(
     ::OptimizationContainer, ::Type{<:AbstractDeviceFormulation},
-    _, _, ::PSY.ThermalGen, ::PSY.FuelCurve, ::PSY.IncrementalCurve,
-    ::Float64, ::Float64, ::Float64, _) = nothing
+    _, _, ::PSY.ThermalGen, ::PSY.IncrementalCurve,
+    ::Float64, ::Float64, _) = nothing
 _add_compact_fuel_consumption_term!(
     ::OptimizationContainer, ::Type{<:AbstractDeviceFormulation},
-    _, _, ::PSY.ThermalGen, ::PSY.FuelCurve, ::PSY.AverageRateCurve,
-    ::Float64, ::Float64, ::Float64, _) = nothing
+    _, _, ::PSY.ThermalGen, ::PSY.AverageRateCurve,
+    ::Float64, ::Float64, _) = nothing
 
 function add_to_expression!(
     container::OptimizationContainer,
@@ -2954,18 +2945,18 @@ function add_to_expression!(
 }
     variable = get_variable(container, U, V)
     time_steps = get_time_steps(container)
-    base_power = get_model_base_power(container)
     resolution = get_resolution(container)
     dt = Dates.value(resolution) / MILLISECONDS_IN_HOUR
     for d in devices
         var_cost = _get_cost_if_exists(PSY.get_operation_cost(d))
         _is_fuel_curve(var_cost) || continue
         expression = get_expression(container, T, V)
-        device_base_power = PSY.get_base_power(d, u"NU")
         value_curve = PSY.get_value_curve(var_cost)
+        multiplier =
+            units_scaling_multiplier(container, d, var_cost)
         _add_compact_fuel_consumption_term!(
-            container, W, expression, variable, d, var_cost, value_curve,
-            base_power, device_base_power, dt, time_steps,
+            container, W, expression, variable, d, value_curve,
+            multiplier, dt, time_steps,
         )
     end
 end

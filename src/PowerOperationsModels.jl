@@ -132,8 +132,12 @@ import InfrastructureOptimizationModels:
     instantiate_network_model!,
     # Parameter addition (POM provides concrete implementations)
     add_parameters!,
-    # Cost/status functions (IOM has default stubs, POM adds device-specific methods)
-    get_operation_cost,
+    # Per-device cost hooks (IOM has error defaults, POM reads the PSY operation cost)
+    add_variable_cost_per_device!,
+    add_start_up_cost_per_device!,
+    add_shut_down_cost_per_device!,
+    add_proportional_cost_per_device!,
+    add_proportional_cost_maybe_time_variant_per_device!,
     # Build-pipeline extension points (IOM declares stubs, POM extends)
     calculate_aux_variable_value!,
     is_from_evaluator,
@@ -156,7 +160,8 @@ import InfrastructureOptimizationModels:
     add_service_variables!,
     add_proportional_cost_invariant!,
     requires_initialization,
-    get_min_max_limits,
+    get_min_max_bounds,
+    get_variable_cost_bounds,
     start_up_cost,
     _get_initial_condition_type,
     set_ic_quantity!,
@@ -177,7 +182,10 @@ import InfrastructureOptimizationModels:
     _validate_eltype,
     objective_function_multiplier,
     has_service_model,
-    validate_pwl_breakpoints_data,
+    add_pwl_cost_term!,
+    get_pwl_anchor_points,
+    get_pwl_offset_multipliers,
+    has_pwl_offset,
     add_constraint_dual!,
     assign_dual_variable!,
     _calculate_dual_variable_value!,
@@ -381,7 +389,6 @@ include("utils/generate_valid_formulations.jl")
 include("utils/print.jl")
 
 # Import private/internal helpers (use import to avoid undeclared warning)
-import InfrastructureOptimizationModels: _get_ramp_constraint_devices
 import InfrastructureOptimizationModels:
     get_param_eltype,
     CONTAINER_KEY_EMPTY_META
@@ -397,6 +404,8 @@ import InfrastructureOptimizationModels:
 
 # Functions defined in POM (core/interfaces.jl)
 export construct_device!
+export is_must_run
+export units_scaling_multiplier
 export construct_service!
 export add_to_objective_function!
 export add_constraints!
@@ -968,6 +977,8 @@ export OnStatusParameter
 # Device Formulation Abstract Types
 export AbstractDeviceFormulation
 export AbstractThermalFormulation
+export AbstractThermalDispatchFormulation
+export AbstractThermalUnitCommitment
 export AbstractLoadFormulation
 export AbstractRenewableFormulation
 export AbstractBranchFormulation

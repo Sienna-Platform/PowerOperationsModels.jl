@@ -978,8 +978,7 @@ end
     pmin = POM.min_active_power_values(container, unit)
     base = IOM.get_model_base_power(container)
     @test base != device_base
-    per_unit = IOM.get_proportional_cost_per_system_unit(
-        slope, units, base, device_base)
+    per_unit = slope * base / device_base
     @test !isapprox(per_unit, slope * base)
     for t in 1:24
         delta =
@@ -998,12 +997,14 @@ end
         sys, unit = _min_power_system(MIN_POWER_VALUES)
         _set_variable_cost!(unit, curve)
         model = _min_power_uc_model(sys; formulation = ThermalCompactUnitCommitment)
+        container = IOM.get_optimization_container(model)
         @test_throws IS.ConflictingInputsError POM.add_variable_cost_to_objective!(
-            IOM.get_optimization_container(model),
+            container,
             PowerAboveMinimumVariable,
             unit,
             curve,
             ThermalCompactUnitCommitment,
+            POM.units_scaling_multiplier(container, unit, PSY.get_power_units(curve)),
         )
     end
 end

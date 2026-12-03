@@ -179,17 +179,17 @@ function initial_conditions!(
 end
 
 ############################# Power Constraints ###########################
-get_min_max_limits(
+get_min_max_bounds(
     device::PSY.Storage,
     ::Type{<:ReactivePowerVariableLimitsConstraint},
     ::Type{<:AbstractStorageFormulation},
 ) = PSY.get_reactive_power_limits(device, u"SU")
-get_min_max_limits(
+get_min_max_bounds(
     device::PSY.Storage,
     ::Type{InputActivePowerVariableLimitsConstraint},
     ::Type{<:AbstractStorageFormulation},
 ) = PSY.get_input_active_power_limits(device, u"SU")
-get_min_max_limits(
+get_min_max_bounds(
     device::PSY.Storage,
     ::Type{OutputActivePowerVariableLimitsConstraint},
     ::Type{<:AbstractStorageFormulation},
@@ -262,16 +262,18 @@ function _add_deployment_upper_bound!(
     ss_var = with_reservation ? get_variable(container, ReservationVariable, V) : nothing
 
     constraint = add_constraints_container!(container, T, V, names, time_steps)
-    for d in devices, t in time_steps
+    for d in devices
         ci_name = PSY.get_name(d)
-        effective_power =
-            power_var[ci_name, t] + r_inc[ci_name, t] - r_dec[ci_name, t]
-        bound = IOM.get_bound(IOM.UpperBound(), IOM.get_min_max_limits(d, T, W))
-        bin = with_reservation ? _reservation_factor(T, ss_var, ci_name, t) : 1.0
-        IOM.add_range_bound_constraint!(
-            IOM.UpperBound(), jump_model, constraint, ci_name, t,
-            effective_power, bound, bin,
-        )
+        bound = IOM.get_bound(IOM.UpperBound(), IOM.get_min_max_bounds(d, T, W))
+        for t in time_steps
+            effective_power =
+                power_var[ci_name, t] + r_inc[ci_name, t] - r_dec[ci_name, t]
+            bin = with_reservation ? _reservation_factor(T, ss_var, ci_name, t) : 1.0
+            IOM.add_range_bound_constraint!(
+                IOM.UpperBound(), jump_model, constraint, ci_name, t,
+                effective_power, bound, bin,
+            )
+        end
     end
     return
 end
@@ -320,13 +322,15 @@ function add_reservation_exclusivity_constraints!(
     ss_var = get_variable(container, ReservationVariable, V)
     constraint =
         add_constraints_container!(container, T, V, names, time_steps; meta = "exclusivity")
-    for d in devices, t in time_steps
+    for d in devices
         name = PSY.get_name(d)
-        bound = IOM.get_bound(IOM.UpperBound(), IOM.get_min_max_limits(d, T, W))
-        IOM.add_range_bound_constraint!(
-            IOM.UpperBound(), jump_model, constraint, name, t,
-            power_var[name, t], bound, _reservation_factor(T, ss_var, name, t),
-        )
+        bound = IOM.get_bound(IOM.UpperBound(), IOM.get_min_max_bounds(d, T, W))
+        for t in time_steps
+            IOM.add_range_bound_constraint!(
+                IOM.UpperBound(), jump_model, constraint, name, t,
+                power_var[name, t], bound, _reservation_factor(T, ss_var, name, t),
+            )
+        end
     end
     return
 end
@@ -347,7 +351,7 @@ end
 """
 Min and max limits for Energy Capacity Constraint and AbstractStorageFormulation
 """
-function get_min_max_limits(
+function get_min_max_bounds(
     d::PSY.Storage,
     ::Type{StateofChargeLimitsConstraint},
     ::Type{<:AbstractStorageFormulation},

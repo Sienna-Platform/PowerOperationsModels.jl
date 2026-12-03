@@ -271,7 +271,11 @@ function has_pwl_offset(
     ::Type{T},
     ::Type{U},
     ::Type{D},
-)::Bool where {T, U <: VariableType, D}
+)::Bool where {
+    T <: PSY.Component,
+    U <: VariableType,
+    D <: Union{AbstractDeviceFormulation, AbstractServiceFormulation},
+}
     return _include_constant_min_gen_power_in_constraint(T, U, D) ||
            _include_min_gen_power_in_constraint(T, U, D)
 end
@@ -300,7 +304,7 @@ function get_pwl_anchor_points(
 end
 
 """
-    get_pwl_offset_multipliers(container, ::Type{T}, ::Type{U}, ::Type{D}, name)
+    get_pwl_offset_multipliers(container, component, ::Type{U}, ::Type{D})
 
 Multiplier of the offset of the link row, for each time step: the `OnVariable` of the
 unit, its `OnStatusParameter`, ones for a constant offset, or zeros for a row with no
@@ -308,16 +312,16 @@ offset. The build and the offset update read it, so they cannot disagree.
 """
 function get_pwl_offset_multipliers(
     container::OptimizationContainer,
-    ::Type{T},
+    component::T,
     ::Type{U},
     ::Type{D},
-    name::String,
 ) where {
     T <: PSY.Component,
     U <: VariableType,
     D <: Union{AbstractDeviceFormulation, AbstractServiceFormulation},
 }
     time_steps = get_time_steps(container)
+    name = PSY.get_name(component)
     if _include_constant_min_gen_power_in_constraint(T, U, D)
         # An OnStatusParameter (for example from a SemiContinuousFeedforward) can switch
         # the unit off. A unit that is not in its axis is always on.
@@ -349,40 +353,6 @@ function _pwl_offset_multipliers(
         multipliers[i] = status[name, t]
     end
     return multipliers
-end
-
-# A row with no offset cannot hold the start of the curve: an offer that does not start at
-# the anchor point would move each block.
-# shortcut: a row with no offset reads the data of each step here and again in IOM; pass
-# the data to IOM if the build time shows it.
-function validate_pwl_breakpoints(
-    dir::OfferDirection,
-    container::OptimizationContainer,
-    component::C,
-    ::Type{V},
-    ::Type{F},
-    curve::IS.CostCurve,
-    anchor_points::Vector{Float64},
-) where {
-    C <: PSY.Component,
-    V <: VariableType,
-    F <: Union{AbstractDeviceFormulation, AbstractServiceFormulation},
-}
-    if has_pwl_offset(C, V, F)
-        return
-    end
-    for t in get_time_steps(container)
-        breakpoints, _ = _get_pwl_data(dir, container, component, curve, t)
-        if !validate_pwl_breakpoints_data(breakpoints, anchor_points[t])
-            throw(
-                ArgumentError(
-                    "The offer curve of $(summary(component)) with $(nameof(F)) starts " *
-                    "at $(first(breakpoints)). It must start at $(anchor_points[t]).",
-                ),
-            )
-        end
-    end
-    return
 end
 
 #################################################################################

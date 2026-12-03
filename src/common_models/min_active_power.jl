@@ -180,7 +180,7 @@ struct AboveMinimumBase <: PowerBaseKind end
 
 power_base_kind(::Type{<:AbstractDeviceFormulation}) = AbsoluteBase()
 
-function _min_max_limit_values(
+function _min_max_bound_values(
     ::AbsoluteBase,
     limits,
     ::PSY.Component,
@@ -200,12 +200,45 @@ function _limit_values_or_static(
     if !has_min_active_power_series(container, MinActivePowerTimeSeriesParameter, d)
         return _static_limit_values(container, limits)
     end
-    return _min_max_limit_values(
+    return _min_max_bound_values(
         power_base_kind(W),
         limits,
         d,
         min_active_power_values(container, d),
     )
+end
+
+IOM.has_ramp_limits(
+    d::Union{PSY.ThermalGen, PSY.HydroGen},
+    ::Type{RampConstraint},
+    ::Type{<:Union{AbstractThermalFormulation, AbstractHydroFormulation}},
+) = !isnothing(PSY.get_ramp_limits(d, u"SU/minute"))
+
+IOM.get_ramp_limits(
+    d::Union{PSY.ThermalGen, PSY.HydroGen},
+    ::Type{RampConstraint},
+    ::Type{<:Union{AbstractThermalFormulation, AbstractHydroFormulation}},
+) = PSY.get_ramp_limits(d, u"SU/minute")
+
+# Total active power, also for compact formulations: the ramp filter and the big-M read Pmax.
+get_min_max_bounds(
+    d::Union{PSY.ThermalGen, PSY.HydroGen},
+    ::Type{RampConstraint},
+    ::Type{<:Union{AbstractThermalFormulation, AbstractHydroFormulation}},
+) = PSY.get_active_power_limits(d, u"SU")
+
+function IOM.get_min_max_bound_values(
+    container::OptimizationContainer,
+    ::Type{RampConstraint},
+    d::V,
+    ::DeviceModel{V, W},
+) where {
+    V <: Union{PSY.ThermalGen, PSY.HydroGen},
+    W <: Union{AbstractThermalFormulation, AbstractHydroFormulation},
+}
+    limits = get_min_max_bounds(d, RampConstraint, W)
+    return _min_max_bound_values(
+        AbsoluteBase(), limits, d, min_active_power_values(container, d))
 end
 
 function _static_limit_values(container::OptimizationContainer, limits)
@@ -214,7 +247,7 @@ function _static_limit_values(container::OptimizationContainer, limits)
 end
 
 # The power variable is the power above the minimum: its range is `0 <= p <= Pmax - Pmin_t`.
-function _min_max_limit_values(
+function _min_max_bound_values(
     ::AboveMinimumBase,
     ::Any,
     d::PSY.Component,
@@ -262,7 +295,7 @@ function _set_min_power_variable_bounds!(
     ::Type{W},
 ) where {V <: PSY.Component, W <: AbstractDeviceFormulation}
     has_container_key(container, MinActivePowerTimeSeriesParameter, V) || return
-    _set_lower_bound_to_smallest_minimum!(container, filter(_is_must_run, devices))
+    _set_lower_bound_to_smallest_minimum!(container, filter(is_must_run, devices))
     return
 end
 
@@ -461,7 +494,7 @@ function _add_level_change_to_ramps!(
     for d in devices
         name = PSY.get_name(d)
         steps = _level_change_steps(min_active_power_values(container, d))
-        if _is_must_run(d)
+        if is_must_run(d)
             _add_constant_level_change!(up, dn, name, steps)
         else
             for (t, delta) in steps
@@ -549,8 +582,3 @@ function _add_status_level_change!(up, dn, name::String, steps, status)
     end
     return
 end
-
-IOM.get_min_active_power_values(
-    container::OptimizationContainer,
-    d::Union{PSY.ThermalGen, PSY.HydroGen},
-) = min_active_power_values(container, d)

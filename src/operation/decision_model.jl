@@ -4,11 +4,38 @@
 # type is a POM concept, so the defaulting constructors live here.
 function DecisionModel(
     template::IOM.AbstractProblemTemplate,
-    sys::IS.InfrastructureSystemsContainer,
+    sys::PSY.System,
     jump_model::Union{Nothing, JuMP.Model} = nothing;
     kwargs...,
 )
-    return DecisionModel{DefaultPowerDecisionProblem}(template, sys, jump_model; kwargs...)
+    return DecisionModel(DefaultPowerDecisionProblem, template, sys, jump_model; kwargs...)
+end
+
+# Type-first variant: reads the base power and UUID of the system for IOM.
+function DecisionModel(
+    ::Type{M},
+    template::IOM.AbstractProblemTemplate,
+    sys::PSY.System,
+    jump_model::Union{Nothing, JuMP.Model} = nothing;
+    kwargs...,
+) where {M <: AbstractPowerDecisionProblem}
+    return DecisionModel{M}(template, sys, jump_model; _system_kwargs(sys)..., kwargs...)
+end
+
+# The base power and UUID of `sys` that IOM stores in the model container.
+function _system_kwargs(sys::PSY.System)
+    return (
+        base_power = PSY.get_base_power(sys, u"NU"),
+        system_uuid = PSY.get_system_uuid(sys),
+    )
+end
+
+# The device count that IOM uses to estimate the model size.
+function _device_count(template::IOM.AbstractProblemTemplate, sys::PSY.System)
+    return length(
+        IOM.get_available_components(
+            get_network_model(template), IS.InfrastructureSystemsComponent, sys),
+    )
 end
 
 # Generic (template-driven) decision problems require an AbstractProblemTemplate
@@ -37,6 +64,7 @@ function build_pre_step!(model::DecisionModel{<:AbstractPowerDecisionProblem})
             get_optimization_container(model),
             get_network_model(get_template(model)),
             get_system(model),
+            _device_count(get_template(model), get_system(model)),
         )
         @info "Initializing ModelStoreParams"
         IOM.init_model_store_params!(model)
@@ -124,10 +152,11 @@ function reset!(model::DecisionModel{<:GenericPowerDecisionProblem})
     IOM.set_container!(
         get_internal(model),
         OptimizationContainer(
-            get_system(model),
+            sys,
             get_settings(model),
             nothing,
-            ts_type,
+            ts_type;
+            _system_kwargs(sys)...,
         ),
     )
     get_optimization_container(model).built_for_recurrent_solves =
@@ -225,7 +254,7 @@ function solve!(
                         sys = IOM.get_system(model)
                         sys_dir = joinpath(
                             IOM.get_output_dir(model),
-                            IOM.make_system_dirname(sys),
+                            IOM.make_system_dirname(PSY.get_system_uuid(sys)),
                         )
                         _write_outputs_bundle!(model, sys, sys_dir)
                     end
@@ -357,7 +386,7 @@ function validate_time_series!(model::DecisionModel{<:GenericPowerDecisionProble
     if get_horizon(settings) == IOM.UNSET_HORIZON
         IOM.set_horizon!(
             settings,
-            IOM.get_forecast_horizon(sys; interval = IOM._to_is_interval(model_interval)),
+            PSY.get_forecast_horizon(sys; interval = IOM._to_is_interval(model_interval)),
         )
     end
 

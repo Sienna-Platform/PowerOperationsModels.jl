@@ -5,7 +5,7 @@ const _TEMPLATE_VALIDATION_EXCLUSIONS = [PSY.Arc, PSY.Area, PSY.ACBus, PSY.LoadZ
 # ambiguous (multiple-resolution) or unavailable resolutions. Shared by the DecisionModel
 # and EmulationModel `validate_time_series!` methods.
 function _reconcile_resolution!(settings, sys)
-    available_resolutions = IOM.get_time_series_resolutions(sys)
+    available_resolutions = PSY.get_time_series_resolutions(sys)
     if get_resolution(settings) == IOM.UNSET_RESOLUTION &&
        length(available_resolutions) != 1
         throw(

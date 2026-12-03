@@ -15,6 +15,15 @@ function _active_power_outage_lhs(device_model::DeviceModel{<:PSY.RenewableGen})
     return ActivePowerVariable
 end
 
+# An outage bound caps the total output at the rated maximum.
+function get_min_max_bounds(
+    d::PSY.StaticInjection,
+    ::Type{ActivePowerOutageConstraint},
+    ::Type{<:AbstractDeviceFormulation},
+)
+    return (min = 0.0, max = PSY.get_max_active_power(d, u"SU"))
+end
+
 function _add_active_power_outage_constraint!(
     container::OptimizationContainer,
     devices_with_attributes::Vector{U},
@@ -73,7 +82,7 @@ function _load_floor_array(
 end
 
 # The minimum of a priced load follows the status: P >= min * status. The static
-# floor is 0 for these loads (see `get_min_max_limit_values`).
+# floor is 0 for these loads (see `get_min_max_bound_values`).
 function _add_outage_load_floor!(
     container::OptimizationContainer,
     devices_with_attributes::Vector{U},

@@ -1086,16 +1086,15 @@ function _add_parameters!(
     W <: AbstractThermalFormulation,
 } where {D <: PSY.ThermalGen}
     @debug "adding" T D U _group = IOM.LOG_GROUP_OPTIMIZATION_CONTAINER
-    names = [PSY.get_name(device) for device in devices if !_is_must_run(device)]
+    committable = [d for d in devices if !is_must_run(d)]
+    names = PSY.get_name.(committable)
     time_steps = get_time_steps(container)
     parameter_container =
         add_variable_value_parameter_container!(container, T, D, key, names, time_steps)
     jump_model = get_jump_model(container)
     parent_mult = IOM.get_multiplier_array_data(parameter_container)
     parent_param = IOM.get_parameter_array_data(parameter_container)
-    # Iterate the same filtered view used to construct `names` so enumeration index
-    # `i` lines up with the parameter container's first axis.
-    for (i, d) in enumerate(Iterators.filter(d -> !_is_must_run(d), devices))
+    for (i, d) in enumerate(committable)
         IOM._set_multiplier_at!(
             parent_mult,
             get_parameter_multiplier(T, d, W),

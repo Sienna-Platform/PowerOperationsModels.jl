@@ -219,8 +219,12 @@ end
     mock_construct_device!(model, device_model)
     psi_checkobjfun_test(model, GQEVF)
 
-    # Direct check of the bridge that the issue is about.
-    @test IOM.get_active_power_limits(quad_re) ==
+    # Direct check of the hook that the issue is about.
+    @test IOM.get_variable_cost_bounds(
+        ActivePowerVariable,
+        quad_re,
+        RenewableFullDispatch,
+    ) ==
           (min = 0.0, max = PSY.get_max_active_power(quad_re, u"SU"))
 end
 

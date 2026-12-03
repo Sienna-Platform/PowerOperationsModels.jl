@@ -435,7 +435,8 @@ end
     @test c1.set isa MOI.LessThan{Float64}
     # Value-level check on the baked RHS: guards the IOM
     # `_bound_range_with_parameter!` EventParameter specialization together with
-    # `IOM.get_max_active_power`. At build time status = 1.0 and the LHS
+    # the POM `get_min_max_bounds` method for `ActivePowerOutageConstraint`.
+    # At build time status = 1.0 and the LHS
     # expression (ActivePowerRangeExpressionUB) carries no constant term here, so
     # the normalized upper bound must equal the device's rated max active power.
     outaged_device = PSY.get_component(PSY.ThermalStandard, sys, outaged_name)
@@ -644,8 +645,8 @@ end
 # Semantic checks beyond constraint counts.
 #
 # The shared path (`add_parameterized_upper_bound_range_constraints` ->
-# IOM `_bound_range_with_parameter!` -> `IOM.get_max_active_power`, whose single
-# POM method passes `u"SU"`) is component-neutral, so the thermal RHS check
+# IOM `_bound_range_with_parameter!` -> POM `get_min_max_bounds` for
+# `ActivePowerOutageConstraint`, which passes `u"SU"`) is component-neutral, so the thermal RHS check
 # above covers units for thermal/renewable/load/hydro alike. What is *not*
 # shared, and is checked here:
 #
