@@ -221,13 +221,13 @@ _expected_curvature(::DecrementalOffer) = "concave"
 
 function _throw_pwl_curvature_error(
     dir::OfferDirection,
-    device::PSY.StaticInjection,
+    component::PSY.Component,
     suffix::String,
 )
     throw(
         ArgumentError(
             "$(uppercasefirst(string(dir))) cost curve for " *
-            "$(nameof(typeof(device))) $(PSY.get_name(device)) " *
+            "$(nameof(typeof(component))) $(PSY.get_name(component)) " *
             "is non-$(_expected_curvature(dir))$suffix",
         ),
     )
@@ -248,31 +248,31 @@ end
 
 function _validate_pwl_cost_curve(
     dir::OfferDirection,
-    device::PSY.StaticInjection,
+    component::PSY.Component,
     curve::IS.CostCurve{IS.PiecewiseIncrementalCurve},
 )
     data = IS.get_function_data(IS.get_value_curve(curve))
     if !IOM.validate_pwl_cost_data(dir, data)
-        _throw_pwl_curvature_error(dir, device, "")
+        _throw_pwl_curvature_error(dir, component, "")
     end
     return
 end
 
 _validate_pwl_cost_curve(
     ::OfferDirection,
-    ::PSY.StaticInjection,
+    ::PSY.Component,
     ::IS.CostCurve{<:IS.TimeSeriesPiecewiseIncrementalCurve},
 ) = nothing
 
 # One curve for each time step. The error names the first step with a wrong curvature.
 function _validate_pwl_cost_series(
     dir::OfferDirection,
-    device::PSY.StaticInjection,
+    component::PSY.Component,
     series::AbstractVector{IS.PiecewiseStepData},
 )
     for (t, data) in enumerate(series)
         if !IOM.validate_pwl_cost_data(dir, data)
-            _throw_pwl_curvature_error(dir, device, " at time step $t")
+            _throw_pwl_curvature_error(dir, component, " at time step $t")
         end
     end
     return

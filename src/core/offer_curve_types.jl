@@ -16,6 +16,15 @@ struct DecrementalOffer <: OfferDirection end
 Base.string(::IncrementalOffer) = "incremental"
 Base.string(::DecrementalOffer) = "decremental"
 
+# How the link row of the PWL block offer constraint holds the start of the curve.
+abstract type PWLOffsetKind end
+# The row has no offset: the curve starts at the anchor point.
+struct NoPWLOffset <: PWLOffsetKind end
+# The offset is the first breakpoint, always on (or gated by an OnStatusParameter).
+struct ConstantPWLOffset <: PWLOffsetKind end
+# The offset is the first breakpoint times the OnVariable.
+struct OnVariablePWLOffset <: PWLOffsetKind end
+
 #################################################################################
 # Parameter types: cost at minimum power
 #################################################################################

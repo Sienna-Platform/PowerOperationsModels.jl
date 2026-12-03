@@ -1587,21 +1587,16 @@ end
 
     # Market-bid PWL offset gating: commitment adds breakpoint1 * OnVariable to the block
     # offer constraint (escapable when OFF); dispatch adds it as a constant (always on).
-    @test POM._include_min_gen_power_in_constraint(
+    @test POM.pwl_offset_kind(
         PSY.HydroDispatch,
         POM.ActivePowerVariable,
         POM.HydroCommitmentRunOfRiver,
-    )
-    @test !POM._include_min_gen_power_in_constraint(
+    ) isa POM.OnVariablePWLOffset
+    @test POM.pwl_offset_kind(
         PSY.HydroDispatch,
         POM.ActivePowerVariable,
         POM.HydroDispatchRunOfRiver,
-    )
-    @test POM._include_constant_min_gen_power_in_constraint(
-        PSY.HydroDispatch,
-        POM.ActivePowerVariable,
-        POM.HydroDispatchRunOfRiver,
-    )
+    ) isa POM.ConstantPWLOffset
 
     # HydroCommitmentRunOfRiver has no duration/ramp constraints and never consumes
     # initial conditions, so it must not force an initialization sub-model (mirrors

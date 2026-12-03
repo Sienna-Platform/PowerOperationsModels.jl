@@ -218,7 +218,16 @@ IOM.get_ramp_limits(
     d::Union{PSY.ThermalGen, PSY.HydroGen},
     ::Type{RampConstraint},
     ::Type{<:Union{AbstractThermalFormulation, AbstractHydroFormulation}},
-) = PSY.get_ramp_limits(d, u"SU/minute")
+) = _require_ramp_limits(d, PSY.get_ramp_limits(d, u"SU/minute"))
+
+_require_ramp_limits(::PSY.Component, limits::PSY.UpDown) = limits
+
+function _require_ramp_limits(d::PSY.Component, ::Nothing)
+    error(
+        "$(nameof(typeof(d))) $(PSY.get_name(d)) has no ramp limits. \
+        Make sure that has_ramp_limits is true before you call get_ramp_limits.",
+    )
+end
 
 # Total active power, also for compact formulations: the ramp filter and the big-M read Pmax.
 get_min_max_bounds(

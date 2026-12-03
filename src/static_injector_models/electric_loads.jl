@@ -727,7 +727,7 @@ _is_costless_offer(::PSY.Component, ::PSY.OperationalCost) = false
 _has_offer_in_any_window(::PSY.Component, curve) = IOM.is_nontrivial_curve(curve)
 
 # The pin holds for the full simulation, so a real bid in any later window makes the side an
-# offer. `!iszero` keeps a NaN-first curve as an offer, the same as the IOM check.
+# offer. `!iszero` keeps a NaN-first curve as an offer, so the IOM build check rejects it.
 function _has_offer_in_any_window(
     d::PSY.Component,
     curve::PSY.CostCurve{<:IS.TimeSeriesPiecewiseIncrementalCurve},

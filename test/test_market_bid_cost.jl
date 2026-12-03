@@ -637,6 +637,10 @@ end
 @testset "Offset traits of a formulation" begin
     T = PSY.ThermalStandard
     V = IOM.ActivePowerVariable
+    @test POM.pwl_offset_kind(T, V, POM.ThermalBasicDispatch) isa POM.ConstantPWLOffset
+    @test POM.pwl_offset_kind(T, V, POM.ThermalBasicUnitCommitment) isa
+          POM.OnVariablePWLOffset
+    @test POM.pwl_offset_kind(T, V, POM.ThermalDispatchNoMin) isa POM.NoPWLOffset
     @test POM.has_pwl_offset(T, V, POM.ThermalBasicDispatch)
     @test POM.has_pwl_offset(T, V, POM.ThermalBasicUnitCommitment)
     @test !POM.has_pwl_offset(T, V, POM.ThermalDispatchNoMin)
@@ -646,6 +650,139 @@ end
         POM.ServiceRequirementVariable,
         POM.StepwiseCostReserve,
     )
+end
+
+@testset "Priced variable of an offer curve" begin
+    inc = POM.IncrementalOffer()
+    dec = POM.DecrementalOffer()
+    cases = [
+        (inc, PSY.ThermalStandard, POM.ThermalBasicUnitCommitment, IOM.ActivePowerVariable),
+        (inc, PSY.ThermalStandard, POM.ThermalBasicDispatch, IOM.ActivePowerVariable),
+        (inc, PSY.ThermalStandard, POM.ThermalCompactUnitCommitment,
+            POM.PowerAboveMinimumVariable),
+        (inc, PSY.ThermalMultiStart, POM.ThermalMultiStartUnitCommitment,
+            POM.PowerAboveMinimumVariable),
+        (inc, PSY.ThermalStandard, POM.ThermalCompactDispatch,
+            POM.PowerAboveMinimumVariable),
+        (inc, PSY.RenewableDispatch, POM.RenewableFullDispatch, IOM.ActivePowerVariable),
+        (inc, PSY.HydroDispatch, POM.HydroDispatchRunOfRiver, IOM.ActivePowerVariable),
+        (dec, PSY.InterruptiblePowerLoad, POM.PowerLoadDispatch, IOM.ActivePowerVariable),
+        (dec, PSY.InterruptiblePowerLoad, POM.PowerLoadInterruption,
+            IOM.ActivePowerVariable),
+        (inc, PSY.EnergyReservoirStorage, POM.StorageDispatchWithReserves,
+            POM.ActivePowerOutVariable),
+        (dec, PSY.EnergyReservoirStorage, POM.StorageDispatchWithReserves,
+            POM.ActivePowerInVariable),
+        (inc, PSY.Source, POM.ImportExportSourceModel, POM.ActivePowerOutVariable),
+        (dec, PSY.Source, POM.ImportExportSourceModel, POM.ActivePowerInVariable),
+    ]
+    for (sense, T, F, expected) in cases
+        @test POM.get_pwl_priced_variable(sense, T, F) === expected
+    end
+    @test_throws ErrorException POM.get_pwl_priced_variable(
+        dec, PSY.ShiftablePowerLoad, POM.PowerLoadShift)
+end
+
+# The link row of the block offer must hold the variable that `get_pwl_priced_variable`
+# names, with coefficient 1.0.
+function _check_priced_variable(
+    container::IOM.OptimizationContainer,
+    sense::POM.OfferDirection,
+    ::Type{T},
+    ::Type{F},
+    name::String,
+) where {T <: PSY.Component, F}
+    rows = IOM.get_constraint(container, IOM.get_block_constraint(sense), T)
+    variable = IOM.get_variable(container, POM.get_pwl_priced_variable(sense, T, F), T)
+    link_row = rows[IOM.get_pwl_link_key(sense, name, 1)...]
+    @test JuMP.normalized_coefficient(link_row, variable[name, 1]) == 1.0
+    return
+end
+
+function _check_priced_variable_in_build(
+    sys::PSY.System,
+    device_to_formulation::FormulationDict,
+    sense::POM.OfferDirection,
+    ::Type{T},
+    ::Type{F},
+    name::String,
+) where {T <: PSY.Component, F}
+    model = build_generic_mbc_model(sys; device_to_formulation = device_to_formulation)
+    @test build!(model; output_dir = mktempdir()) == IOM.ModelBuildStatus.BUILT
+    _check_priced_variable(
+        IOM.get_optimization_container(model), sense, T, F, name)
+    return
+end
+
+@testset "The link row of a built model holds the priced variable" begin
+    inc = POM.IncrementalOffer()
+    dec = POM.DecrementalOffer()
+    thermal_name = "Test Unit1"
+    for F in (
+        POM.ThermalBasicUnitCommitment,
+        POM.ThermalCompactUnitCommitment,
+        POM.ThermalCompactDispatch,
+    )
+        _check_priced_variable_in_build(
+            load_sys_incr(),
+            FormulationDict(PSY.ThermalStandard => F),
+            inc, PSY.ThermalStandard, F, thermal_name,
+        )
+    end
+
+    sys = load_sys_incr()
+    replace_with_renewable!(sys, PSY.get_component(SEL_INCR, sys))
+    _check_priced_variable_in_build(
+        sys, FormulationDict(), inc,
+        PSY.RenewableDispatch, POM.RenewableFullDispatch, "RG1",
+    )
+
+    for F in (POM.PowerLoadDispatch, POM.PowerLoadInterruption)
+        _check_priced_variable_in_build(
+            load_sys_decr2(),
+            FormulationDict(PSY.InterruptiblePowerLoad => F),
+            dec, PSY.InterruptiblePowerLoad, F, "Bus1_interruptible",
+        )
+    end
+
+    # No fixture builds a full model with an offer curve on storage or Source, so these
+    # two use the cost call that the build makes, on a container.
+    F = POM.StorageDispatchWithReserves
+    cost = PSY.MarketBidCost(;
+        incremental_offer_curves = PSY.CostCurve(
+            PSY.PiecewiseIncrementalCurve(0.0, [0.0, 0.25, 1.0], [40.0, 55.0]), PSY.SU,
+        ),
+        decremental_offer_curves = PSY.CostCurve(
+            PSY.PiecewiseIncrementalCurve(0.0, [0.0, 0.4, 0.9], [25.0, 35.0]), PSY.SU),
+    )
+    sys = one_bus_one_storage(cost; name = "storage1")
+    storage = PSY.get_component(PSY.EnergyReservoirStorage, sys, "storage1")
+    container = build_test_container(sys, 1:1)
+    for V in (IOM.ActivePowerOutVariable, IOM.ActivePowerInVariable)
+        add_jump_var!(container, V, PSY.EnergyReservoirStorage, "storage1", 1)
+        POM.add_variable_cost_to_objective!(container, V, storage, cost, F)
+    end
+    for sense in (inc, dec)
+        _check_priced_variable(container, sense, PSY.EnergyReservoirStorage, F, "storage1")
+    end
+
+    F = POM.ImportExportSourceModel
+    cost = PSY.ImportExportCost(;
+        import_offer_curves = PSY.CostCurve(
+            PSY.PiecewiseIncrementalCurve(0.0, [0.0, 0.25, 1.0], [2.0, 5.0]), PSY.SU),
+        export_offer_curves = PSY.CostCurve(
+            PSY.PiecewiseIncrementalCurve(0.0, [0.0, 0.4, 0.9], [4.0, 8.0]), PSY.SU),
+    )
+    sys = one_bus_one_source(cost; name = "source1")
+    source = PSY.get_component(PSY.Source, sys, "source1")
+    container = build_test_container(sys, 1:1)
+    for V in (IOM.ActivePowerOutVariable, IOM.ActivePowerInVariable)
+        add_jump_var!(container, V, PSY.Source, "source1", 1)
+        POM.add_variable_cost_to_objective!(container, V, source, cost, F)
+    end
+    for sense in (inc, dec)
+        _check_priced_variable(container, sense, PSY.Source, F, "source1")
+    end
 end
 
 @testset "StepwiseCostReserve rejects a demand curve starting above zero" begin

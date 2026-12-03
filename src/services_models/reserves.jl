@@ -672,28 +672,6 @@ function add_reserves_variable_cost!(
     return
 end
 
-function _require_ordc_cost_curve(::PSY.AbstractReserve, ::PSY.CostCurve, ::Type)
-    return
-end
-
-function _require_ordc_cost_curve(component::PSY.AbstractReserve, ::Nothing, ::Type)
-    error(
-        "Operating reserve demand curve $(PSY.get_name(component)) does not have cost data.",
-    )
-end
-
-function _require_ordc_cost_curve(
-    component::PSY.AbstractReserve,
-    variable_cost,
-    ::Type{U},
-) where {U}
-    error(
-        "Operating reserve demand curve $(PSY.get_name(component)) has cost data of type \
-        $(typeof(variable_cost)), \
-        but a `PSY.CostCurve` is required for the $(U) formulation.",
-    )
-end
-
 function _add_reserves_variable_cost_to_objective!(
     container::OptimizationContainer,
     ::Type{T},
@@ -703,7 +681,7 @@ function _add_reserves_variable_cost_to_objective!(
     @debug "PWL Variable Cost" _group = LOG_GROUP_COST_FUNCTIONS PSY.get_name(component)
     dir = _reserve_offer_direction(component)
     IS.@assert_op objective_function_multiplier(T, U) == IOM.get_objective_sign(dir)
-    _require_ordc_cost_curve(component, PSY.get_variable(component), U)
+    _validate_pwl_cost_curve(dir, component, PSY.get_variable(component))
     add_pwl_cost_term!(dir, container, component, T, U)
     return
 end
