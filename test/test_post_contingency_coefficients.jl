@@ -77,7 +77,7 @@ end
 
 @testset "post-contingency rating rows equal the flow expression" begin
     for use_slacks in (false, true)
-        sys = PSB.build_system(PSITestSystems, "c_sys5"; add_forecasts = true)
+        sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"; add_forecasts = true))
         for n in ("1", "2", "3")
             _add_contingency!(
                 sys,
