@@ -480,7 +480,7 @@ end
 # Default: most formulations use incremental offers
 _vom_offer_direction(::Type{<:AbstractDeviceFormulation}) = IncrementalOffer()
 
-function IOM.add_vom_cost_to_objective!(
+function add_vom_cost_to_objective!(
     container::OptimizationContainer,
     ::Type{T},
     component::PSY.Component,

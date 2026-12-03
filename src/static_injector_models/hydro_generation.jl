@@ -247,6 +247,31 @@ get_expression_multiplier(::Type{OnStatusParameter}, ::Type{ActivePowerRangeExpr
 initial_condition_default(::DeviceStatus, d::PSY.HydroGen, ::AbstractHydroReservoirFormulation) = Float64(is_online(d))
 initial_condition_variable(::DeviceStatus, d::PSY.HydroGen, ::AbstractHydroReservoirFormulation) = OnVariable()
 initial_condition_default(::DevicePower, d::PSY.HydroGen, ::AbstractHydroFormulation) = PSY.get_active_power(d, u"SU")
+# The t = 1 ramp row reads this value. Data outside the power range makes that row infeasible.
+function initial_condition_default(::DevicePower, d::PSY.HydroGen, ::AbstractHydroDispatchFormulation)
+    limits = PSY.get_active_power_limits(d, u"SU")
+    return clamp(PSY.get_active_power(d, u"SU"), limits.min, limits.max)
+end
+# The t = 1 upper bound of run-of-river is also the max active power series at t = 1.
+function initial_condition_default(
+    ::DevicePower,
+    d::V,
+    ::HydroDispatchRunOfRiver,
+    container::OptimizationContainer,
+) where {V <: PSY.HydroGen}
+    limits = PSY.get_active_power_limits(d, u"SU")
+    name = PSY.get_name(d)
+    param_container = get_parameter(container, ActivePowerTimeSeriesParameter, V)
+    series_1 = IOM.jump_fixed_value(first(get_parameter_column_refs(param_container, name)))
+    upper = min(limits.max, series_1 * get_multiplier_array(param_container)[name, 1])
+    return clamp(PSY.get_active_power(d, u"SU"), limits.min, upper)
+end
+# Without a reservation the generation stays in [Pmin, Pmax]. With one, the t = 1 row is
+# feasible from Pmin also, because the unit can generate at Pmin.
+function initial_condition_default(::DevicePower, d::PSY.HydroPumpTurbine, ::AbstractHydroPumpFormulation)
+    limits = PSY.get_active_power_limits(d, u"SU")
+    return clamp(PSY.get_active_power(d, u"SU"), limits.min, limits.max)
+end
 initial_condition_variable(::DevicePower, d::PSY.HydroGen, ::AbstractHydroFormulation) = ActivePowerVariable()
 
 # OfflineReserveShutdownConstraint reads the status before the first step (the init solve's, if any).
@@ -1035,15 +1060,27 @@ function add_constraints!(
     return
 end
 
+# The IOM ramp builders read slacks only for devices with ramp limits.
+function _ramp_slack_devices(devices::Vector{U}, ::Type{F}) where {U <: PSY.HydroGen, F}
+    ramp_devices = Vector{U}()
+    for d in devices
+        if IOM.has_ramp_limits(d, RampConstraint, F)
+            push!(ramp_devices, d)
+        end
+    end
+    return ramp_devices
+end
+
 function _add_ramp_slack_variables!(
     container::OptimizationContainer,
     devices::Vector{U},
     model::DeviceModel{U, F},
 ) where {U <: PSY.HydroGen, F <: AbstractHydroFormulation}
-    if get_use_slacks(model)
+    ramp_devices = _ramp_slack_devices(devices, F)
+    if get_use_slacks(model) && !isempty(ramp_devices)
         relax = get_attribute(model, RELAX_BINARIES_ATTRIBUTE)
-        add_variables!(container, RateofChangeConstraintSlackUp, devices, F, relax)
-        add_variables!(container, RateofChangeConstraintSlackDown, devices, F, relax)
+        add_variables!(container, RateofChangeConstraintSlackUp, ramp_devices, F, relax)
+        add_variables!(container, RateofChangeConstraintSlackDown, ramp_devices, F, relax)
     end
     return
 end
@@ -1051,11 +1088,18 @@ end
 function _add_ramp_slack_costs!(
     container::OptimizationContainer,
     devices::Vector{U},
-    model::DeviceModel{U, <:AbstractHydroFormulation},
-) where {U <: PSY.HydroGen}
-    if get_use_slacks(model)
-        add_proportional_cost!(container, RateofChangeConstraintSlackUp, devices, model)
-        add_proportional_cost!(container, RateofChangeConstraintSlackDown, devices, model)
+    model::DeviceModel{U, F},
+) where {U <: PSY.HydroGen, F <: AbstractHydroFormulation}
+    ramp_devices = _ramp_slack_devices(devices, F)
+    if get_use_slacks(model) && !isempty(ramp_devices)
+        add_proportional_cost!(
+            container,
+            RateofChangeConstraintSlackUp,
+            ramp_devices,
+            model,
+        )
+        add_proportional_cost!(
+            container, RateofChangeConstraintSlackDown, ramp_devices, model)
     end
     return
 end
@@ -1074,6 +1118,7 @@ end
 
 # ReservationVariable is 1 when the unit generates. It gates the ramp rows, so a step into or
 # out of generation is not ramp limited.
+# Row t = 1 ramps from the initial power with p_max * (1 - res[1]), as in psy5 PSI.
 function _add_pump_ramp_constraints!(
     container::OptimizationContainer,
     devices::Vector{U},

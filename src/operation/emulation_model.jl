@@ -153,7 +153,6 @@ function reset!(model::EmulationModel{<:AbstractPowerEmulationProblem})
     IOM.set_container!(
         get_internal(model),
         OptimizationContainer(
-            sys,
             get_settings(model),
             nothing,
             PSY.SingleTimeSeries;

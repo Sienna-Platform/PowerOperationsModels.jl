@@ -1173,7 +1173,6 @@ end
     sts = PSY.get_time_series(PSY.SingleTimeSeries, load, "max_active_power")
     settings = IOM.Settings(sys_sts; horizon = Dates.Hour(24), resolution = Dates.Hour(1))
     container = IOM.OptimizationContainer(
-        sys_sts,
         settings,
         JuMP.Model(),
         PSY.SingleTimeSeries;

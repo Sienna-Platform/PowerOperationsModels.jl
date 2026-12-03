@@ -9,7 +9,6 @@
 abstract type MultiStartVariable <: VariableType end
 abstract type AbstractACActivePowerFlow <: VariableType end
 abstract type AbstractACReactivePowerFlow <: VariableType end
-# AbstractPiecewiseLinearBlockOffer: moved into IOM
 
 """
 Struct to dispatch the creation of Hot Start Variable for Thermal units with temperature considerations

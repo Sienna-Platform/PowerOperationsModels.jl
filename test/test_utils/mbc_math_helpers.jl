@@ -252,7 +252,6 @@ function build_test_container(
         resolution = resolution,
     )
     container = IOM.OptimizationContainer(
-        sys,
         settings,
         JuMP.Model(),
         PSY.Deterministic;
@@ -347,7 +346,7 @@ end
 # pre-populated parameter containers (via `setup_delta_pwl_parameters!` and friends), not
 # from the time-series store, so the fabricated ids are never resolved. Mirrors IOM's
 # pattern in test/test_ts_value_curve_objective. The reserved zero id marks the
-# placeholder/absent side of a one-sided participant (IOM's `is_nontrivial_offer`);
+# placeholder/absent side of a one-sided participant (IOM's `is_nontrivial_curve`);
 # the store mints real ids from 1.
 #################################################################################
 
@@ -364,7 +363,7 @@ _stub_linear_curve() = PSY.TimeSeriesLinearCurve(_stub_linear_key(_next_stub_ts_
 Construct a `CostCurve{TimeSeriesPiecewiseIncrementalCurve}` with stub TS keys. Pass
 `trivial = true` for the absent side of a one-sided participant (a load with no supply
 offer, or a generator with no demand offer): it carries the reserved zero-id keys, which
-IOM's `is_nontrivial_offer` treats as the placeholder/absent side.
+IOM's `is_nontrivial_curve` treats as the placeholder/absent side.
 """
 function stub_ts_offer_curve(;
     power_units = PSY.SU,

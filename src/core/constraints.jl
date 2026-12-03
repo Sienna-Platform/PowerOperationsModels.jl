@@ -344,8 +344,6 @@ struct ParticipationFractionConstraint <: ConstraintType end
 
 # PiecewiseLinearCostConstraint: moved into IOM.
 
-# AbstractPiecewiseLinearBlockOfferConstraint and concrete subtypes: moved into IOM
-
 """
 Struct to create the PiecewiseLinearUpperBoundConstraint associated with a specified variable.
 

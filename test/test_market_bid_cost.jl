@@ -648,6 +648,23 @@ end
     )
 end
 
+@testset "StepwiseCostReserve rejects a demand curve starting above zero" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true))
+    ordc = first(PSY.get_components(PSY.has_demand_curve, PSY.OnlineReserve, sys))
+    PSY.set_variable!(
+        ordc,
+        PSY.CostCurve(
+            PSY.PiecewiseIncrementalCurve(0.0, [10.0, 20.0, 40.0], [150.0, 27.5]),
+            IS.NaturalUnit(),
+        ),
+    )
+    container = build_test_container(sys, 1:1)
+    add_jump_var!(
+        container, POM.ServiceRequirementVariable, typeof(ordc), PSY.get_name(ordc), 1)
+    @test_throws "It must start at 0.0" POM.add_reserves_variable_cost!(
+        container, POM.ServiceRequirementVariable, ordc, POM.StepwiseCostReserve)
+end
+
 _named_thermal(name::String) = only(
     PSY.get_components(
         PSY.ThermalStandard, one_bus_one_thermal(_thermal_offer(0.1); name = name)),

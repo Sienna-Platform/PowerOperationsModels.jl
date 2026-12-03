@@ -190,7 +190,7 @@ end
 
 @testset "EnergyReservoirStorage + StorageDispatchWithReserves: one-sided offers skip" begin
     # A storage that only bids to discharge (incremental) should add no charge (decremental)
-    # PWL terms, and vice versa. The override guards each side on `is_nontrivial_offer`.
+    # PWL terms, and vice versa. The override guards each side on `is_nontrivial_curve`.
     zero_offer = PSY.CostCurve(
         PSY.PiecewiseIncrementalCurve(0.0, [0.0, 0.0], [0.0]),
         PSY.SU,

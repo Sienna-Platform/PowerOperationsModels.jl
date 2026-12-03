@@ -152,7 +152,6 @@ function reset!(model::DecisionModel{<:GenericPowerDecisionProblem})
     IOM.set_container!(
         get_internal(model),
         OptimizationContainer(
-            sys,
             get_settings(model),
             nothing,
             ts_type;

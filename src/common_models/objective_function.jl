@@ -230,8 +230,8 @@ function _add_compact_fuel_curve!(
     return
 end
 
-# The generic IOM method prices `vom * dp_t`. This method adds the VOM cost of `Pmin_t * u_t`.
-function IOM.add_vom_cost_to_objective!(
+# The generic method (below) prices `vom * dp_t`. This method adds the VOM cost of `Pmin_t * u_t`.
+function add_vom_cost_to_objective!(
     container::OptimizationContainer,
     ::Type{T},
     component::V,
@@ -526,7 +526,7 @@ function add_variable_cost_to_objective!(
     return
 end
 
-function IOM.add_vom_cost_to_objective!(
+function add_vom_cost_to_objective!(
     container::OptimizationContainer,
     ::Type{T},
     component::C,
@@ -545,7 +545,7 @@ function add_variable_cost_per_device!(
 ) where {U <: VariableType, V <: AbstractDeviceFormulation}
     op_cost = PSY.get_operation_cost(d)
     add_variable_cost_to_objective!(container, U, d, op_cost, V)
-    IOM.add_vom_cost_to_objective!(container, U, d, op_cost, V)
+    add_vom_cost_to_objective!(container, U, d, op_cost, V)
     return
 end
 
