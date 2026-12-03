@@ -218,7 +218,7 @@ end
 function _reduced_ybus!(
     model::NetworkModel,
     sys::PSY.System,
-    exceptions::Vector{Int},
+    exceptions::_ReductionExceptions,
 )
     ybus = _source_ybus(get_network_source(model), sys, exceptions)
     model.subnetworks = _make_subnetworks_from_subnetwork_axes(ybus)
@@ -247,7 +247,7 @@ honour the reduction it carries.
 function _source_ybus(
     source::IOM.AbstractNetworkSource,
     sys::PSY.System,
-    exceptions::Vector{Int},
+    exceptions::_ReductionExceptions,
 )
     _warn_ignored_radial_exceptions(source, exceptions)
     return _build_ybus(source, sys, exceptions)
@@ -261,7 +261,7 @@ _prebuilt_reduction(source::PrebuiltCoreSource) =
 function _source_ybus(
     source::Union{PrebuiltMatrixSource, PrebuiltCoreSource},
     sys::PSY.System,
-    exceptions::Vector{Int},
+    exceptions::_ReductionExceptions,
 )
     reduction = _prebuilt_reduction(source)
     _validate_prebuilt_exceptions(reduction, exceptions)
@@ -270,7 +270,7 @@ end
 
 function _warn_ignored_radial_exceptions(
     source::IOM.AbstractNetworkSource,
-    exceptions::Vector{Int},
+    exceptions::_ReductionExceptions,
 )
     isempty(exceptions) && return
     any(_is_radial_reduction, _source_reductions(source)) || return
@@ -278,28 +278,75 @@ function _warn_ignored_radial_exceptions(
     return
 end
 
-# A prebuilt source fixes the reduction before the template is known, so the buses the
-# template pins cannot be honored. Erroring here rather than warning: a pinned bus that
-# was already eliminated makes every contingency and time-varying rating on it silently
-# unenforceable.
+# A prebuilt source fixes the reduction before the template is known, so the buses and
+# branches the template pins cannot be honored. Erroring here rather than warning: a pinned
+# bus that was already eliminated, or a pinned branch whose ends were merged, makes every
+# contingency and time-varying rating on it silently unenforceable. A pinned bus survives when
+# the bus it was merged into does.
 function _validate_prebuilt_exceptions(
     reduction::PNM.NetworkReductionData,
-    exceptions::Vector{Int},
+    exceptions::_ReductionExceptions,
 )
     isempty(exceptions) && return
-    dropped = setdiff(exceptions, keys(PNM.get_bus_reduction_map(reduction)))
-    isempty(dropped) && return
+    retained = keys(PNM.get_bus_reduction_map(reduction))
+    dropped_buses = sort!([
+        b for b in exceptions.buses if
+        !(PNM.get_mapped_bus_number(reduction, b) in retained)
+    ])
+    arcs = Set(PNM.get_arc_axis(reduction))
+    dropped_branches = sort!([
+        "$(nameof(typeof(branch))) \"$(PSY.get_name(branch))\"" for
+        branch in exceptions.branches if !_keeps_arcs(branch, reduction, arcs)
+    ])
+    isempty(dropped_buses) && isempty(dropped_branches) && return
+    dropped = String[]
+    isempty(dropped_buses) ||
+        push!(dropped, "Eliminated buses: $(join(dropped_buses, ", ")).")
+    isempty(dropped_branches) ||
+        push!(dropped, "Branches whose ends were merged: $(join(dropped_branches, ", ")).")
     throw(
         IS.ConflictingInputsError(
-            "The prebuilt network source eliminated buses $(sort!(collect(dropped))), which \
-            the model pins as reduction exceptions: the buses of the components that the \
-            NetworkModel's `irreducible_buses` selector selects, plus the buses of DC converter terminals, branches with \
-            rating time series, outaged and monitored components, controlled transformer \
-            circuits and their regulated buses, and transmission interface branches. \
-            Rebuild the matrix with these buses passed as `irreducible_buses`, or pass a \
-            `SystemNetworkSource` so the build derives the reduction itself.",
+            "The prebuilt network source does not keep what the model pins as reduction \
+            exceptions. $(join(dropped, " ")) The model pins the components that the \
+            NetworkModel's `irreducible_buses` selector selects, plus DC converter \
+            terminals, branches with rating time series, outaged and monitored components, \
+            controlled transformers and their regulated buses, and transmission interface \
+            branches. Rebuild the matrix with these components selected by \
+            `irreducible_buses`, or pass a `SystemNetworkSource` so the build derives the \
+            reduction itself.",
         ),
     )
+end
+
+# Whether the reduction keeps the arc of `branch`, in either orientation, between the buses
+# its ends were mapped to.
+function _keeps_arcs(
+    branch::PSY.ACTransmission,
+    reduction::PNM.NetworkReductionData,
+    arcs::Set{Tuple{Int, Int}},
+)
+    return _keeps_arc(PSY.get_arc(branch), reduction, arcs)
+end
+
+function _keeps_arcs(
+    transformer::PSY.ThreeWindingTransformer,
+    reduction::PNM.NetworkReductionData,
+    arcs::Set{Tuple{Int, Int}},
+)
+    return all(
+        _keeps_arc(PSY.get_arc(winding), reduction, arcs) for
+        winding in PSY.get_circuits(transformer) if PSY.get_available(winding)
+    )
+end
+
+function _keeps_arc(
+    arc::PSY.Arc,
+    reduction::PNM.NetworkReductionData,
+    arcs::Set{Tuple{Int, Int}},
+)
+    from = PNM.get_mapped_bus_number(reduction, PSY.get_from(arc))
+    to = PNM.get_mapped_bus_number(reduction, PSY.get_to(arc))
+    return (from, to) in arcs || (to, from) in arcs
 end
 
 # A prebuilt source fixed the reduction before the build, so its Ybus is reproduced from
@@ -314,7 +361,10 @@ function _prebuilt_ybus(
     ybus = _build_ybus(
         SystemNetworkSource(_source_reductions(source)),
         sys,
-        _source_irreducible_buses(reduction),
+        _ReductionExceptions(
+            _source_irreducible_buses(reduction),
+            _source_kept_branches(reduction, sys),
+        ),
     )
     reproduced = PNM.get_network_reduction_data(ybus)
     if PNM.get_bus_reduction_map(reproduced) != PNM.get_bus_reduction_map(reduction)
@@ -497,7 +547,7 @@ function _ptdf_network_data(
     model::NetworkModel,
     sys::PSY.System,
     branch_models::BranchModelContainer,
-    exceptions::Vector{Int},
+    exceptions::_ReductionExceptions,
 )
     ybus = _reduced_ybus!(model, sys, exceptions)
     core = _model_factor_core(ybus, model, sys)
@@ -509,7 +559,7 @@ function _ptdf_network_data(
     model::NetworkModel,
     sys::PSY.System,
     branch_models::BranchModelContainer,
-    exceptions::Vector{Int},
+    exceptions::_ReductionExceptions,
 )
     core = get_core(source)
     _reduced_ybus!(model, sys, exceptions)
@@ -523,7 +573,7 @@ function _ptdf_network_data(
     model::NetworkModel,
     sys::PSY.System,
     branch_models::BranchModelContainer,
-    exceptions::Vector{Int},
+    exceptions::_ReductionExceptions,
 )
     matrix = get_matrix(source)
     core = PNM.get_core(matrix)

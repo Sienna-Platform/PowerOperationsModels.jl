@@ -1082,6 +1082,104 @@ end
     end
 end
 
+# Outages trip each of `tripped` and monitor every Line of `monitored`.
+function _add_line_outages!(sys, tripped, monitored)
+    outages = Dict{String, PSY.FixedForcedOutage}()
+    for name in tripped
+        outage = PSY.FixedForcedOutage(;
+            outage_status = 1.0,
+            monitored_components = [PSY.get_component(Line, sys, m) for m in monitored],
+        )
+        PSY.add_supplemental_attribute!(sys, PSY.get_component(Line, sys, name), outage)
+        outages[name] = outage
+    end
+    return outages
+end
+
+function _build_zib_sc(sys, network_model)
+    template = get_thermal_dispatch_template_network(network_model)
+    set_device_model!(template, DeviceModel(Line, SecurityConstrainedStaticBranch))
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    output_dir = mktempdir(; cleanup = true)
+    status = build!(model; output_dir = output_dir)
+    return model, status, output_dir
+end
+
+_zib_network_reduction(model) =
+    PNM.get_network_reduction_data(
+        IOM.get_network_matrix(IOM.get_network_model(IOM.get_template(model))),
+    )
+
+@testset "Two outages in one substation do not keep the jumper between them" begin
+    # Lines "1" (1-2) and "4" (2-3) are jumpers, so buses 1, 2 and 3 form one group.
+    # Line "3" leaves bus 1 and line "5" leaves bus 3.
+    sys, _ = _sys5_zib_line()
+    jumper = PSY.get_component(Line, sys, "4")
+    PSY.set_r!(jumper, 0.0 * u"SU")
+    PSY.set_x!(jumper, 1e-5 * u"SU")
+    _add_line_outages!(sys, ("3", "5"), ("2", "3", "5", "6"))
+    model, status, _ = _build_zib_sc(sys, NetworkModel(PTDFNetworkModel))
+    @test status == IOM.ModelBuildStatus.BUILT
+    nrd = _zib_network_reduction(model)
+    @test length(unique(PNM.get_mapped_bus_number(nrd, b) for b in (1, 2, 3))) == 1
+end
+
+@testset "An outaged zero-impedance line keeps its arc" begin
+    sys, line = _sys5_zib_line()
+    outages = _add_line_outages!(sys, ("1",), ("2", "3", "5", "6"))
+    model, status, _ = _build_zib_sc(sys, NetworkModel(PTDFNetworkModel))
+    @test status == IOM.ModelBuildStatus.BUILT
+    nrd = _zib_network_reduction(model)
+    arc = PSY.get_arc(line)
+    @test PNM.get_mapped_bus_number(nrd, PSY.get_from(arc)) !=
+          PNM.get_mapped_bus_number(nrd, PSY.get_to(arc))
+    container = IOM.get_optimization_container(model)
+    con = IOM.get_constraint(container, PostContingencyFlowRateConstraint, Line, "ub")
+    outage_id = string(IS.get_id(outages["1"]))
+    @test any(key -> first(key) == outage_id, keys(con.data))
+end
+
+@testset "A prebuilt core without a selected branch is rejected" begin
+    sys, line = _sys5_zib_line()
+    _add_line_outages!(sys, ("1",), ("2", "3", "5", "6"))
+    core = PNM.VirtualFactorCore(PNM.Ybus(sys); system_uuid = PSY.get_system_uuid(sys))
+    model, status, output_dir = _build_zib_sc(
+        sys,
+        NetworkModel(PTDFNetworkModel; network_source = PrebuiltCoreSource(core)),
+    )
+    @test status == IOM.ModelBuildStatus.FAILED
+    log_contents = read(joinpath(output_dir, "operation_problem.log"), String)
+    @test occursin("ConflictingInputsError", log_contents)
+    exceptions = POM._ReductionExceptions(Set{Int}(), Set{PSY.ACTransmission}([line]))
+    err = try
+        POM._validate_prebuilt_exceptions(PNM.get_network_reduction_data(core), exceptions)
+    catch e
+        e
+    end
+    @test err isa IS.ConflictingInputsError
+    @test occursin("Branches whose ends were merged: Line \"1\".", err.msg)
+end
+
+@testset "A prebuilt core accepts a pinned bus merged into a survivor" begin
+    # Bus 2 (PQ) merges into bus 1 (PV) through the jumper "1".
+    sys, _ = _sys5_zib_line()
+    selector = make_selector(ACBus, "nodeB")
+    core = PNM.VirtualFactorCore(
+        PNM.Ybus(sys; irreducible_buses = selector);
+        system_uuid = PSY.get_system_uuid(sys),
+    )
+    @test PNM.get_mapped_bus_number(PNM.get_network_reduction_data(core), 2) == 1
+    model, status, _ = _build_zib_line(
+        sys,
+        NetworkModel(
+            PTDFNetworkModel;
+            irreducible_buses = selector,
+            network_source = PrebuiltCoreSource(core),
+        ),
+    )
+    @test status == IOM.ModelBuildStatus.BUILT
+end
+
 # Guards the system-base assumption behind `branch_rating`/`min_max_flow_limits`
 # (AC_branches.jl): POM consumes the PNM rating aggregators as system-base values, while
 # `PNM.get_equivalent_rating` reads the device-base (`u"CU"`) rating leaf. For AC branches

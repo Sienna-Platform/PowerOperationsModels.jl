@@ -73,7 +73,17 @@ _source_reductions(source::PrebuiltCoreSource) =
 
 "The user-supplied irreducible bus set an already-applied reduction was built with."
 _source_irreducible_buses(reduction::PNM.NetworkReductionData) =
-    collect(Int, PNM.get_user_irreducible_buses(PNM.get_reductions(reduction)))
+    copy(PNM.get_user_irreducible_buses(PNM.get_reductions(reduction)))
+
+"The AC branches whose arcs an already-applied reduction was built to keep."
+function _source_kept_branches(reduction::PNM.NetworkReductionData, sys::PSY.System)
+    ids = PNM.get_user_kept_branches(PNM.get_reductions(reduction))
+    branches = Set{PSY.ACTransmission}()
+    for branch in PSY.get_components(PSY.ACTransmission, sys)
+        IS.get_id(branch) in ids && push!(branches, branch)
+    end
+    return branches
+end
 
 # The sparsification cutoff for a core this build factorizes itself. A prebuilt source
 # carries a core whose cutoff the caller already fixed, so it falls back to PNM's auto
@@ -93,17 +103,22 @@ _removes_buses_unmapped(source::SystemNetworkSource) =
 _removes_buses_unmapped(::IOM.AbstractNetworkSource) = false
 
 # PNM takes the irreducible buses only as a selector, and a filter selector needs a
-# `Function`. This callable struct carries the collected bus numbers back to PNM.
+# `Function`. These callable structs carry the collected exceptions back to PNM.
 struct _BusNumberFilter <: Function
     numbers::Set{Int}
 end
 
 (f::_BusNumberFilter)(bus::PSY.ACBus) = PSY.get_number(bus) in f.numbers
 
+struct _BranchFilter <: Function
+    branches::Set{PSY.ACTransmission}
+end
+
+(f::_BranchFilter)(branch::PSY.ACTransmission) = branch in f.branches
+
 # The selector drops an unknown bus number without a message, so check the numbers first.
-function _irreducible_bus_selector(sys::PSY.System, exceptions::Vector{Int})
-    numbers = Set{Int}(exceptions)
-    unmatched = setdiff(numbers, PSY.get_bus_numbers(sys))
+function _irreducible_selector(sys::PSY.System, exc::_ReductionExceptions)
+    unmatched = setdiff(exc.buses, PSY.get_bus_numbers(sys))
     isempty(unmatched) || throw(
         IS.ConflictingInputsError(
             "Irreducible bus numbers $(sort!(collect(unmatched))) match no ACBus in the \
@@ -111,8 +126,8 @@ function _irreducible_bus_selector(sys::PSY.System, exceptions::Vector{Int})
         ),
     )
     return PSY.make_selector(
-        _BusNumberFilter(numbers),
-        PSY.ACBus;
+        PSY.make_selector(_BusNumberFilter(copy(exc.buses)), PSY.ACBus),
+        PSY.make_selector(_BranchFilter(copy(exc.branches)), PSY.ACTransmission);
         name = "irreducible_buses",
     )
 end
@@ -120,19 +135,19 @@ end
 function _build_ybus(
     source::SystemNetworkSource,
     sys::PSY.System,
-    exceptions::Vector{Int},
+    exc::_ReductionExceptions,
 )
     return PNM.Ybus(
         sys;
         network_reductions = source.reductions,
-        irreducible_buses = _irreducible_bus_selector(sys, exceptions),
+        irreducible_buses = _irreducible_selector(sys, exc),
     )
 end
 
 function _build_ybus(
     ::IOM.DefaultNetworkSource,
     sys::PSY.System,
-    exceptions::Vector{Int},
+    exc::_ReductionExceptions,
 )
-    return PNM.Ybus(sys; irreducible_buses = _irreducible_bus_selector(sys, exceptions))
+    return PNM.Ybus(sys; irreducible_buses = _irreducible_selector(sys, exc))
 end

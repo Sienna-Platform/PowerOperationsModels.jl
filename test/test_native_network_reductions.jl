@@ -801,9 +801,7 @@ end
     )
     # "4-5-i_1" carries the rating time series; its endpoint buses (4, 5) must be
     # pinned so the reduction can't merge them away.
-    @test 4 in exceptions
-    @test 5 in exceptions
-    @test length(exceptions) == 2
+    @test exceptions.buses == Set([4, 5])
 end
 
 @testset "Reduction exceptions pin a branch with a SingleTimeSeries rating series" begin
@@ -838,9 +836,7 @@ end
         get_branch_models(template),
         get_service_models(template),
     )
-    @test 4 in exceptions
-    @test 5 in exceptions
-    @test length(exceptions) == 2
+    @test exceptions.buses == Set([4, 5])
 end
 
 @testset "Interface branches are pinned from the build's reduction" begin
@@ -889,7 +885,7 @@ end
         get_branch_models(pinned_template),
         get_service_models(pinned_template),
     )
-    @test Set(exceptions) == Set([1, 8])
+    @test exceptions.buses == Set([1, 8])
     @test 8 in keys(PNM.get_bus_reduction_map(get_network_reduction(pinned_network)))
 
     # The retained branch is what the interface reads: its flow and the interface flow agree.
