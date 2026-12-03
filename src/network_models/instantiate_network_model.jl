@@ -280,18 +280,19 @@ end
 
 # A prebuilt source fixes the reduction before the template is known, so the buses and
 # branches the template pins cannot be honored. Erroring here rather than warning: a pinned
-# bus that was already eliminated, or a pinned branch whose ends were merged, makes every
-# contingency and time-varying rating on it silently unenforceable. A pinned bus survives when
-# the bus it was merged into does.
+# bus that was already eliminated, or a pinned branch with no arc of its own in the matrix,
+# makes every contingency and time-varying rating on it silently unenforceable. A pinned bus
+# survives when it is retained, or when the zero-impedance reduction merged it into a
+# retained bus; a bus removed by any other reduction does not.
 function _validate_prebuilt_exceptions(
     reduction::PNM.NetworkReductionData,
     exceptions::_ReductionExceptions,
 )
     isempty(exceptions) && return
     retained = keys(PNM.get_bus_reduction_map(reduction))
+    merges = PNM.get_zero_impedance_merge_map(reduction)
     dropped_buses = sort!([
-        b for b in exceptions.buses if
-        !(PNM.get_mapped_bus_number(reduction, b) in retained)
+        b for b in exceptions.buses if !(get(merges, b, b) in retained)
     ])
     arcs = Set(PNM.get_arc_axis(reduction))
     dropped_branches = sort!([
@@ -303,7 +304,10 @@ function _validate_prebuilt_exceptions(
     isempty(dropped_buses) ||
         push!(dropped, "Eliminated buses: $(join(dropped_buses, ", ")).")
     isempty(dropped_branches) ||
-        push!(dropped, "Branches whose ends were merged: $(join(dropped_branches, ", ")).")
+        push!(
+            dropped,
+            "Branches with no arc of their own in the matrix: $(join(dropped_branches, ", ")).",
+        )
     throw(
         IS.ConflictingInputsError(
             "The prebuilt network source does not keep what the model pins as reduction \

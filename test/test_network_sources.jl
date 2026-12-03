@@ -43,6 +43,27 @@ end
     @test !(8 in retained(unpinned))
 end
 
+@testset "A prebuilt radial core rejects a pinned leaf bus" begin
+    sys = PSB.build_system(PSITestSystems, "case11_network_reductions")
+    # Bus 8 is a radial leaf: the radial reduction maps it to its parent, which survives.
+    ybus = POM._build_ybus(
+        POM.SystemNetworkSource(POM.PNM.RadialReduction()),
+        sys,
+        _bus_exceptions(),
+    )
+    reduction = POM.PNM.get_network_reduction_data(ybus)
+    @test !(8 in keys(POM.PNM.get_bus_reduction_map(reduction)))
+    @test POM.PNM.get_mapped_bus_number(reduction, 8) in
+          keys(POM.PNM.get_bus_reduction_map(reduction))
+    err = try
+        POM._validate_prebuilt_exceptions(reduction, _bus_exceptions([8]))
+    catch e
+        e
+    end
+    @test err isa IS.ConflictingInputsError
+    @test occursin("Eliminated buses: 8.", err.msg)
+end
+
 @testset "PTDFNetworkData shares one reduction between PTDF and MODF" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     ybus = POM._build_ybus(POM.SystemNetworkSource(), sys, _bus_exceptions())

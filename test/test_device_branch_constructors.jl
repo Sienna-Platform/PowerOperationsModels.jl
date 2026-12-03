@@ -1150,6 +1150,8 @@ end
     @test status == IOM.ModelBuildStatus.FAILED
     log_contents = read(joinpath(output_dir, "operation_problem.log"), String)
     @test occursin("ConflictingInputsError", log_contents)
+    # The log prints the error with its quotes escaped.
+    @test occursin("Line \\\"1\\\"", log_contents)
     exceptions = POM._ReductionExceptions(Set{Int}(), Set{PSY.ACTransmission}([line]))
     err = try
         POM._validate_prebuilt_exceptions(PNM.get_network_reduction_data(core), exceptions)
@@ -1157,7 +1159,9 @@ end
         e
     end
     @test err isa IS.ConflictingInputsError
-    @test occursin("Branches whose ends were merged: Line \"1\".", err.msg)
+    @test occursin("Branches with no arc of their own in the matrix: Line \"1\".",
+        err.msg,
+    )
 end
 
 @testset "A prebuilt core accepts a pinned bus merged into a survivor" begin
