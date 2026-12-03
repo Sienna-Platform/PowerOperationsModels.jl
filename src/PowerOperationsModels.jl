@@ -220,13 +220,16 @@ using InfrastructureOptimizationModels # TODO: use explicit imports.
 import InfrastructureOptimizationModels:
     ProductionCostExpression,
     FuelConsumptionExpression,
+    HeatConsumptionExpression,
+    EnergyInputConsumptionExpression,
     ConstituentCostExpression,
     FuelCostExpression,
     StartUpCostExpression,
     ShutDownCostExpression,
     FixedCostExpression,
     VOMCostExpression,
-    CurtailmentCostExpression
+    CurtailmentCostExpression,
+    HeatCostExpression
 
 # Note: add_feedforward_arguments!, add_feedforward_constraints!,
 # get_default_on_variable, get_default_off_variable are defined in POM, not IOM
@@ -250,6 +253,7 @@ include("core/constraints.jl")
 include("core/auxiliary_variables.jl")
 include("core/parameters.jl")
 include("core/formulations.jl")
+include("core/plant_model.jl")
 include("core/bilinear_configs.jl")
 include("core/network_formulations.jl")
 include("core/branch_slack_specs.jl")
@@ -299,6 +303,8 @@ include("initial_conditions/update_initial_conditions.jl")
 # Device Models - Static Injectors
 include("static_injector_models/thermal_generation.jl")
 include("static_injector_models/thermalgeneration_constructor.jl")
+include("plant_models/combined_cycle.jl")
+include("plant_models/combined_cycle_constructor.jl")
 include("static_injector_models/renewable_generation.jl")
 include("static_injector_models/renewablegeneration_constructor.jl")
 include("static_injector_models/electric_loads.jl")
@@ -921,7 +927,22 @@ export ShutDownCostExpression
 export FixedCostExpression
 export VOMCostExpression
 export CurtailmentCostExpression
+export PlantModel
+export set_plant_model!
+export get_plant_models
+export construct_plant!
+export AbstractPlantFormulation
+export SharedHRSGHeatBalance
+export HRSGHeatAllocationVariable
+export DuctFiringVariable
+export HRSGHeatBalanceConstraint
+export SteamHeatDrawConstraint
+export SteamHeatOnlyRangeConstraint
+export DuctFiringLimitConstraint
+export CombinedCycleCommitmentConstraint
 export FuelConsumptionExpression
+export HeatConsumptionExpression
+export HeatCostExpression
 export ActivePowerRangeExpressionLB
 export ActivePowerRangeExpressionUB
 export PostContingencyBranchFlow

@@ -1,0 +1,765 @@
+##################################### Block data ###########################################
+
+# One HRSG of a block with the members the template builds. `n_cts` counts every CT the
+# block maps to it, modeled or not, so an unavailable CT keeps its duct share closed.
+struct CombinedCycleHRSG
+    name::String
+    number::Int
+    cts::Vector{PSY.ThermalGen}
+    cas::Vector{PSY.ThermalGen}
+    ct_ids::Vector{Int}
+end
+
+# A block with its modeled HRSGs. An HRSG with no modeled steam turbine is left out.
+struct CombinedCycleBlockData
+    block::PSY.CombinedCycleBlock
+    hrsgs::Vector{CombinedCycleHRSG}
+end
+
+hrsg_name(block::PSY.CombinedCycleBlock, n::Int) = "$(PSY.get_name(block))__hrsg$(n)"
+heat_allocation_name(block::PSY.CombinedCycleBlock, n::Int, ca::PSY.ThermalGen) =
+    "$(hrsg_name(block, n))__$(PSY.get_name(ca))"
+
+hrsg_numbers(block::PSY.CombinedCycleBlock) = sort!(
+    collect(union(keys(PSY.get_hrsg_ct_map(block)), keys(PSY.get_hrsg_ca_map(block)))),
+)
+
+# The thermal devices the template builds: available and kept by their model's filter.
+function modeled_thermal_ids(devices_template::DevicesModelContainer)
+    ids = Set{Int}()
+    for device_model in values(devices_template)
+        _add_modeled_thermal_ids!(ids, device_model)
+    end
+    return ids
+end
+
+_add_modeled_thermal_ids!(::Set{Int}, ::DeviceModel) = nothing
+function _add_modeled_thermal_ids!(
+    ids::Set{Int},
+    device_model::DeviceModel{<:PSY.ThermalGen},
+)
+    for d in get_device_cache(device_model)
+        push!(ids, IS.get_id(d))
+    end
+    return
+end
+
+function combined_cycle_members(sys::PSY.System, block::PSY.CombinedCycleBlock)
+    members = PSY.get_associated_components(sys, block; component_type = PSY.ThermalGen)
+    return Dict{Int, PSY.ThermalGen}(IS.get_id(d) => d for d in members)
+end
+
+"""
+Every `PSY.CombinedCycleBlock` in `sys` with the members the template builds, ordered by
+block name and HRSG number.
+"""
+function resolve_combined_cycle_blocks(
+    sys::PSY.System,
+    devices_template::DevicesModelContainer,
+)
+    modeled = modeled_thermal_ids(devices_template)
+    blocks = sort!(
+        collect(PSY.get_supplemental_attributes(PSY.CombinedCycleBlock, sys));
+        by = PSY.get_name,
+    )
+    data = CombinedCycleBlockData[]
+    for block in blocks
+        members = filter(p -> first(p) in modeled, combined_cycle_members(sys, block))
+        pick(ids) = PSY.ThermalGen[members[id] for id in ids if haskey(members, id)]
+        ct_map = PSY.get_hrsg_ct_map(block)
+        ca_map = PSY.get_hrsg_ca_map(block)
+        hrsgs = CombinedCycleHRSG[]
+        for n in hrsg_numbers(block)
+            cas = pick(get(ca_map, n, Int[]))
+            isempty(cas) && continue
+            ct_ids = copy(get(ct_map, n, Int[]))
+            push!(
+                hrsgs,
+                CombinedCycleHRSG(hrsg_name(block, n), n, pick(ct_ids), cas, ct_ids),
+            )
+        end
+        isempty(hrsgs) || push!(data, CombinedCycleBlockData(block, hrsgs))
+    end
+    return data
+end
+
+# Each steam turbine of a block with the HRSGs that feed it, in first-seen order.
+function steam_units(data::CombinedCycleBlockData)
+    units = Pair{PSY.ThermalGen, Vector{CombinedCycleHRSG}}[]
+    index = Dict{Int, Int}()
+    for hrsg in data.hrsgs, ca in hrsg.cas
+        i = get!(index, IS.get_id(ca)) do
+            push!(units, ca => CombinedCycleHRSG[])
+            length(units)
+        end
+        push!(last(units[i]), hrsg)
+    end
+    return units
+end
+
+steam_units_with_duct(data::CombinedCycleBlockData) =
+    filter(p -> PSY.has_duct_firing(data.block, first(p)), steam_units(data))
+
+##################################### Validation ###########################################
+
+# The energy input curve of a block member. Any other cost has no heat data.
+member_energy_input_curve(device::PSY.ThermalGen) =
+    member_energy_input_curve(device, PSY.get_operation_cost(device))
+member_energy_input_curve(device::PSY.ThermalGen, cost::PSY.ThermalGenerationCost) =
+    member_energy_input_curve(device, PSY.get_variable_operation_cost(cost))
+member_energy_input_curve(::PSY.ThermalGen, curve::PSY.EnergyInputCurve) = curve
+member_energy_input_curve(device::PSY.ThermalGen, cost) = throw(
+    ArgumentError(
+        "Combined cycle member $(PSY.get_name(device)) has a $(nameof(typeof(cost))); " *
+        "SharedHRSGHeatBalance needs an EnergyInputCurve",
+    ),
+)
+
+# Exhaust and heat lines are read from linear and piecewise point curves only.
+check_member_value_curve(::PSY.ThermalGen, ::PSY.LinearCurve) = nothing
+check_member_value_curve(::PSY.ThermalGen, ::PSY.PiecewisePointCurve) = nothing
+check_member_value_curve(device::PSY.ThermalGen, curve::IS.ValueCurve) = throw(
+    ArgumentError(
+        "Combined cycle member $(PSY.get_name(device)) has a $(nameof(typeof(curve))) " *
+        "energy input curve; SharedHRSGHeatBalance accepts LinearCurve and " *
+        "PiecewisePointCurve",
+    ),
+)
+
+function check_input_type(
+    device::PSY.ThermalGen,
+    curve::PSY.EnergyInputCurve,
+    expected::PSY.EnergyInputType.Value,
+    role::String,
+)
+    if PSY.get_energy_input_type(curve) != expected
+        throw(
+            ArgumentError(
+                "Combined cycle $role $(PSY.get_name(device)) has an EnergyInputCurve " *
+                "with energy_input_type $(PSY.get_energy_input_type(curve)); expected " *
+                "$expected",
+            ),
+        )
+    end
+    return
+end
+
+function check_same_units(block::PSY.CombinedCycleBlock, curves)
+    units = unique(PSY.get_energy_input_units.(curves))
+    if length(units) > 1
+        throw(
+            ArgumentError(
+                "Combined cycle block $(PSY.get_name(block)) mixes energy input units " *
+                "$(units); its CT, steam turbine and duct firing curves must share one",
+            ),
+        )
+    end
+    return
+end
+
+# The duct curve's VOM, startup offtake and minimum are not modeled yet.
+function check_duct_firing(block::PSY.CombinedCycleBlock, ca::PSY.ThermalGen)
+    duct = PSY.get_duct_firing(block, ca)
+    curve = PSY.get_energy_input_curve(duct)
+    where_ = "Duct firing of steam turbine $(PSY.get_name(ca)) in block $(PSY.get_name(block))"
+    value_curve = PSY.get_value_curve(curve)
+    _check_duct_value_curve(where_, value_curve)
+    unsupported = String[]
+    iszero(PSY.get_active_power_limits(duct).min) ||
+        push!(unsupported, "a positive minimum")
+    iszero(PSY.get_constant_term(value_curve)) || push!(unsupported, "a no-load fuel")
+    _is_zero_curve(PSY.get_vom_cost(curve)) || push!(unsupported, "a VOM cost")
+    _is_zero_curve(PSY.get_startup_energy_input_offtake(curve)) ||
+        push!(unsupported, "a startup offtake")
+    IS.is_time_series_backed(curve) && push!(unsupported, "a time series fuel price")
+    if !isempty(unsupported)
+        throw(
+            ArgumentError(
+                "$where_ has $(join(unsupported, ", ")); SharedHRSGHeatBalance does not " *
+                "model these yet",
+            ),
+        )
+    end
+    _check_duct_steam_curve(block, ca, PSY.get_value_curve(member_energy_input_curve(ca)))
+    return
+end
+
+# The duct output is taken off the heat line, so the line needs a single slope.
+_check_duct_steam_curve(::PSY.CombinedCycleBlock, ::PSY.ThermalGen, ::PSY.LinearCurve) =
+    nothing
+_check_duct_steam_curve(
+    block::PSY.CombinedCycleBlock,
+    ca::PSY.ThermalGen,
+    ::IS.ValueCurve,
+) = throw(
+    ArgumentError(
+        "Steam turbine $(PSY.get_name(ca)) in block $(PSY.get_name(block)) has duct " *
+        "firing, so its HEAT curve must be a LinearCurve",
+    ),
+)
+
+_check_duct_value_curve(::String, ::PSY.LinearCurve) = nothing
+_check_duct_value_curve(where_::String, curve::IS.ValueCurve) = throw(
+    ArgumentError("$where_ has a $(nameof(typeof(curve))); it must be a LinearCurve"),
+)
+
+_is_zero_curve(curve::PSY.LinearCurve) =
+    iszero(PSY.get_proportional_term(curve)) && iszero(PSY.get_constant_term(curve))
+
+# The HRSG heat a steam turbine draws is paid by its CTs' fuel, and its HEAT entries count
+# duct-fired output too, so a heat price would charge that heat again.
+check_steam_heat_price(block::PSY.CombinedCycleBlock, ca::PSY.ThermalGen, curve) =
+    _check_steam_heat_price(block, ca, IS.get_energy_input_cost(curve))
+function _check_steam_heat_price(
+    block::PSY.CombinedCycleBlock,
+    ca::PSY.ThermalGen,
+    price::Float64,
+)
+    if !iszero(price)
+        throw(
+            ArgumentError(
+                "Steam turbine $(PSY.get_name(ca)) in block $(PSY.get_name(block)) has a " *
+                "heat price of $price; its heat comes from the block's CTs, whose fuel " *
+                "already pays for it, so the price must be 0.0",
+            ),
+        )
+    end
+    return
+end
+_check_steam_heat_price(block::PSY.CombinedCycleBlock, ca::PSY.ThermalGen, ::Nothing) =
+    throw(
+        ArgumentError(
+            "Steam turbine $(PSY.get_name(ca)) in block $(PSY.get_name(block)) has a " *
+            "time series heat price; its heat comes from the block's CTs, so the price " *
+            "must be a fixed 0.0",
+        ),
+    )
+
+"Check every modeled member and duct firing of `data` before any row is built."
+function validate_combined_cycle_block(data::CombinedCycleBlockData)
+    block = data.block
+    curves = PSY.EnergyInputCurve[]
+    for hrsg in data.hrsgs, ct in hrsg.cts
+        curve = member_energy_input_curve(ct)
+        check_input_type(ct, curve, PSY.EnergyInputType.FUEL, "CT")
+        check_member_value_curve(ct, PSY.get_value_curve(curve))
+        push!(curves, curve)
+    end
+    for (ca, _) in steam_units(data)
+        curve = member_energy_input_curve(ca)
+        check_input_type(ca, curve, PSY.EnergyInputType.HEAT, "steam turbine")
+        check_steam_heat_price(block, ca, curve)
+        check_member_value_curve(ca, PSY.get_value_curve(curve))
+        push!(curves, curve)
+        if PSY.has_duct_firing(block, ca)
+            check_duct_firing(block, ca)
+            push!(curves, PSY.get_energy_input_curve(PSY.get_duct_firing(block, ca)))
+        end
+    end
+    check_same_units(block, curves)
+    return
+end
+
+"""
+A steam turbine whose HEAT curve sits in a `PSY.CombinedCycleBlock` gets its heat from the
+block's CTs; without a `SharedHRSGHeatBalance` plant model nothing bounds that heat.
+"""
+function check_combined_cycle_plant_model(
+    sys::PSY.System,
+    plants_template::PlantsModelContainer,
+    devices_template::DevicesModelContainer,
+)
+    haskey(plants_template, nameof(PSY.CombinedCycleBlock)) && return
+    for data in resolve_combined_cycle_blocks(sys, devices_template),
+        (ca, _) in steam_units(data)
+
+        if _takes_heat(PSY.get_operation_cost(ca))
+            throw(
+                IS.ConflictingInputsError(
+                    "Steam turbine $(PSY.get_name(ca)) of block " *
+                    "$(PSY.get_name(data.block)) takes HEAT, but the template has no " *
+                    "PlantModel for CombinedCycleBlock to supply it. Add " *
+                    "set_plant_model!(template, CombinedCycleBlock, SharedHRSGHeatBalance).",
+                ),
+            )
+        end
+    end
+    return
+end
+
+_takes_heat(cost::PSY.ThermalGenerationCost) =
+    _takes_heat(PSY.get_variable_operation_cost(cost))
+_takes_heat(curve::PSY.EnergyInputCurve) =
+    PSY.get_energy_input_type(curve) == PSY.EnergyInputType.HEAT
+_takes_heat(::Any) = false
+
+##################################### Unit terms ###########################################
+
+# A unit has an `OnVariable` entry unless its formulation has none or skips it (must run).
+function has_on_variable(
+    container::OptimizationContainer,
+    devices_template::DevicesModelContainer,
+    device::D,
+) where {D <: PSY.ThermalGen}
+    formulation = get_formulation(devices_template[nameof(D)])
+    return has_container_key(container, OnVariable, D) &&
+           !skip_variable(OnVariable, device, formulation)
+end
+
+# The `OnStatusParameter` of a feedforward has no entry for a must-run unit.
+has_on_parameter(container::OptimizationContainer, device::D) where {D <: PSY.ThermalGen} =
+    has_container_key(container, OnStatusParameter, D) && !_is_must_run(device)
+
+# A unit with no commitment variable or parameter is always on.
+has_constant_commitment(
+    container::OptimizationContainer,
+    devices_template::DevicesModelContainer,
+    device::PSY.ThermalGen,
+) =
+    !has_on_variable(container, devices_template, device) &&
+    !has_on_parameter(container, device)
+
+"""
+The unit's commitment at `t`: its `OnVariable` entry, else its `OnStatusParameter` entry
+(a feedforward), else the constant `1.0` (dispatch formulations and must-run units).
+"""
+function commitment_term(
+    container::OptimizationContainer,
+    devices_template::DevicesModelContainer,
+    device::D,
+    t::Int,
+) where {D <: PSY.ThermalGen}
+    name = PSY.get_name(device)
+    if has_on_variable(container, devices_template, device)
+        return get_variable(container, OnVariable, D)[name, t]
+    elseif has_on_parameter(container, device)
+        return get_parameter_array(container, OnStatusParameter, D)[name, t]
+    end
+    return 1.0
+end
+
+"""
+The unit's active power at `t`, in system base: its `ActivePowerVariable`, or under a
+compact formulation its minimum power times its commitment plus `PowerAboveMinimumVariable`.
+"""
+function unit_power(
+    container::OptimizationContainer,
+    devices_template::DevicesModelContainer,
+    device::D,
+    t::Int,
+) where {D <: PSY.ThermalGen}
+    formulation = get_formulation(devices_template[nameof(D)])
+    return unit_power(power_base_kind(formulation), container, devices_template, device, t)
+end
+
+function unit_power(
+    ::AbsoluteBase,
+    container::OptimizationContainer,
+    ::DevicesModelContainer,
+    device::D,
+    t::Int,
+) where {D <: PSY.ThermalGen}
+    expr = JuMP.AffExpr(0.0)
+    JuMP.add_to_expression!(
+        expr, get_variable(container, ActivePowerVariable, D)[PSY.get_name(device), t])
+    return expr
+end
+
+function unit_power(
+    ::AboveMinimumBase,
+    container::OptimizationContainer,
+    devices_template::DevicesModelContainer,
+    device::D,
+    t::Int,
+) where {D <: PSY.ThermalGen}
+    expr = JuMP.AffExpr(0.0)
+    JuMP.add_to_expression!(
+        expr,
+        get_variable(container, PowerAboveMinimumVariable, D)[PSY.get_name(device), t],
+    )
+    JuMP.add_to_expression!(
+        expr,
+        min_active_power_value(container, device, t),
+        commitment_term(container, devices_template, device, t),
+    )
+    return expr
+end
+
+"""
+The energy a member takes in per hour at `t`, in the block's energy input units, read from
+its `EnergyInputCurve` at output `power`: `slope * power + intercept * u` for a linear
+curve, the breakpoint weights of its piecewise cost for a piecewise point curve.
+"""
+function energy_input_terms(
+    container::OptimizationContainer,
+    devices_template::DevicesModelContainer,
+    device::PSY.ThermalGen,
+    power::JuMP.AffExpr,
+    t::Int,
+)
+    curve = member_energy_input_curve(device)
+    return energy_input_terms(
+        container, devices_template, device, curve, PSY.get_value_curve(curve), power, t)
+end
+
+function energy_input_terms(
+    container::OptimizationContainer,
+    devices_template::DevicesModelContainer,
+    device::PSY.ThermalGen,
+    curve::PSY.EnergyInputCurve,
+    value_curve::PSY.LinearCurve,
+    power::JuMP.AffExpr,
+    t::Int,
+)
+    expr = JuMP.AffExpr(0.0)
+    JuMP.add_to_expression!(expr, system_slope(container, device, curve), power)
+    JuMP.add_to_expression!(
+        expr,
+        PSY.get_constant_term(value_curve),
+        commitment_term(container, devices_template, device, t),
+    )
+    return expr
+end
+
+# The weights sum to the commitment, so the no-load input is in the breakpoint values.
+energy_input_terms(
+    container::OptimizationContainer,
+    ::DevicesModelContainer,
+    device::D,
+    ::PSY.EnergyInputCurve,
+    value_curve::PSY.PiecewisePointCurve,
+    ::JuMP.AffExpr,
+    t::Int,
+) where {D <: PSY.ThermalGen} = IOM.get_pwl_cost_expression_lambda(
+    container, D, PSY.get_name(device), t, IS.get_function_data(value_curve), 1.0)
+
+# Energy input per hour per unit of system-base power.
+system_slope(
+    container::OptimizationContainer,
+    device::PSY.ThermalGen,
+    curve::PSY.EnergyInputCurve,
+) = get_proportional_cost_per_system_unit(
+    PSY.get_proportional_term(PSY.get_value_curve(curve)),
+    PSY.get_power_units(curve),
+    get_model_base_power(container),
+    PSY.get_base_power(device, u"NU"),
+)
+
+# IOM adds SOS2 rows only for a non-convex piecewise cost. A convex CT curve needs them here
+# too, or the model could mix far breakpoints to overstate the CT fuel and its exhaust.
+add_exhaust_sos2!(::OptimizationContainer, ::PSY.ThermalGen, ::IS.ValueCurve) = nothing
+function add_exhaust_sos2!(
+    container::OptimizationContainer,
+    ct::D,
+    value_curve::PSY.PiecewisePointCurve,
+) where {D <: PSY.ThermalGen}
+    IS.is_convex(value_curve) || return
+    weights = get_variable(container, PiecewiseLinearCostVariable, D)
+    name = PSY.get_name(ct)
+    n_points = length(IS.get_points(IS.get_function_data(value_curve)))
+    for t in get_time_steps(container)
+        IOM.add_pwl_sos2_constraint!(
+            container, D, name, t, [weights[name, i, t] for i in 1:n_points])
+    end
+    return
+end
+
+# The lowest output the steam turbine makes from recovered heat at each step.
+heat_only_min_power(
+    container::OptimizationContainer,
+    device::PSY.ThermalGen,
+    ::Type{<:AbstractDeviceFormulation},
+) = min_active_power_values(container, device)
+heat_only_min_power(
+    container::OptimizationContainer,
+    ::PSY.ThermalGen,
+    ::Type{ThermalDispatchNoMin},
+) = zeros(length(get_time_steps(container)))
+
+################################## Variables ###############################################
+
+function add_heat_allocation_variables!(
+    container::OptimizationContainer,
+    blocks::Vector{CombinedCycleBlockData},
+)
+    names = String[
+        heat_allocation_name(data.block, hrsg.number, ca) for data in blocks for
+        hrsg in data.hrsgs for ca in hrsg.cas
+    ]
+    isempty(names) && return
+    _add_nonnegative_plant_variables!(container, HRSGHeatAllocationVariable, names)
+    return
+end
+
+function add_duct_firing_variables!(
+    container::OptimizationContainer,
+    blocks::Vector{CombinedCycleBlockData},
+)
+    names = String[
+        PSY.get_name(ca) for data in blocks for (ca, _) in steam_units_with_duct(data)
+    ]
+    isempty(names) && return
+    _add_nonnegative_plant_variables!(container, DuctFiringVariable, names)
+    return
+end
+
+function _add_nonnegative_plant_variables!(
+    container::OptimizationContainer,
+    ::Type{T},
+    names::Vector{String},
+) where {T <: VariableType}
+    time_steps = get_time_steps(container)
+    variable = add_variable_container!(
+        container, T, PSY.CombinedCycleBlock, names, time_steps)
+    jump_model = get_jump_model(container)
+    for name in names, t in time_steps
+        variable[name, t] = JuMP.@variable(
+            jump_model,
+            base_name = "$(nameof(T))_CombinedCycleBlock_{$(name), $(t)}",
+            lower_bound = 0.0,
+        )
+    end
+    return
+end
+
+heat_allocation(
+    container::OptimizationContainer,
+    block::PSY.CombinedCycleBlock,
+    n::Int,
+    ca::PSY.ThermalGen,
+    t::Int,
+) = get_variable(container, HRSGHeatAllocationVariable, PSY.CombinedCycleBlock)[
+    heat_allocation_name(block, n, ca), t]
+
+duct_firing_power(container::OptimizationContainer, ca::PSY.ThermalGen, t::Int) =
+    get_variable(container, DuctFiringVariable, PSY.CombinedCycleBlock)[PSY.get_name(ca), t]
+
+# Output from recovered heat: `p - d` with duct firing, `p` without.
+function heat_only_power(
+    container::OptimizationContainer,
+    devices_template::DevicesModelContainer,
+    block::PSY.CombinedCycleBlock,
+    ca::PSY.ThermalGen,
+    t::Int,
+)
+    power = unit_power(container, devices_template, ca, t)
+    if PSY.has_duct_firing(block, ca)
+        JuMP.add_to_expression!(power, -1.0, duct_firing_power(container, ca, t))
+    end
+    return power
+end
+
+################################## Constraints #############################################
+
+function add_constraints!(
+    container::OptimizationContainer,
+    ::Type{HRSGHeatBalanceConstraint},
+    blocks::Vector{CombinedCycleBlockData},
+    devices_template::DevicesModelContainer,
+)
+    time_steps = get_time_steps(container)
+    jump_model = get_jump_model(container)
+    names = String[hrsg.name for data in blocks for hrsg in data.hrsgs]
+    constraint = add_constraints_container!(
+        container, HRSGHeatBalanceConstraint, PSY.CombinedCycleBlock, names, time_steps,
+    )
+    for data in blocks
+        block = data.block
+        efficiency = PSY.get_heat_recovery_to_steam_factor(block)
+        heat_loss = PSY.get_hrsg_heat_loss(block)
+        for hrsg in data.hrsgs, t in time_steps
+            lhs = JuMP.AffExpr(0.0)
+            for ca in hrsg.cas
+                JuMP.add_to_expression!(
+                    lhs, heat_allocation(container, block, hrsg.number, ca, t))
+            end
+            for ct in hrsg.cts
+                power = unit_power(container, devices_template, ct, t)
+                JuMP.add_to_expression!(
+                    lhs,
+                    -efficiency,
+                    energy_input_terms(container, devices_template, ct, power, t),
+                )
+                JuMP.add_to_expression!(
+                    lhs, heat_loss, commitment_term(container, devices_template, ct, t))
+            end
+            constraint[hrsg.name, t] = JuMP.@constraint(jump_model, lhs <= 0.0)
+        end
+    end
+    return
+end
+
+function add_constraints!(
+    container::OptimizationContainer,
+    ::Type{SteamHeatDrawConstraint},
+    blocks::Vector{CombinedCycleBlockData},
+    devices_template::DevicesModelContainer,
+)
+    time_steps = get_time_steps(container)
+    jump_model = get_jump_model(container)
+    names = String[PSY.get_name(ca) for data in blocks for (ca, _) in steam_units(data)]
+    constraint = add_constraints_container!(
+        container, SteamHeatDrawConstraint, PSY.CombinedCycleBlock, names, time_steps)
+    for data in blocks, (ca, feeding) in steam_units(data), t in time_steps
+        block = data.block
+        lhs = JuMP.AffExpr(0.0)
+        for hrsg in feeding
+            JuMP.add_to_expression!(
+                lhs, heat_allocation(container, block, hrsg.number, ca, t))
+        end
+        power = heat_only_power(container, devices_template, block, ca, t)
+        JuMP.add_to_expression!(
+            lhs, -1.0, energy_input_terms(container, devices_template, ca, power, t))
+        constraint[PSY.get_name(ca), t] = JuMP.@constraint(jump_model, lhs == 0.0)
+    end
+    return
+end
+
+function add_constraints!(
+    container::OptimizationContainer,
+    ::Type{CombinedCycleCommitmentConstraint},
+    blocks::Vector{CombinedCycleBlockData},
+    devices_template::DevicesModelContainer,
+)
+    # No row for a steam turbine that is always on, or that has a CT that is always on.
+    linked = Pair{PSY.ThermalGen, Vector{PSY.ThermalGen}}[]
+    for data in blocks, (ca, feeding) in steam_units(data)
+        cts = unique(IS.get_id, PSY.ThermalGen[ct for hrsg in feeding for ct in hrsg.cts])
+        if has_constant_commitment(container, devices_template, ca)
+            isempty(cts) && throw(
+                IS.ConflictingInputsError(
+                    "Steam turbine $(PSY.get_name(ca)) is always on under its " *
+                    "formulation but no modeled CT feeds it. Make it unavailable too, " *
+                    "or use a unit commitment formulation.",
+                ),
+            )
+            continue
+        end
+        any(ct -> has_constant_commitment(container, devices_template, ct), cts) && continue
+        push!(linked, ca => cts)
+    end
+    isempty(linked) && return
+    time_steps = get_time_steps(container)
+    jump_model = get_jump_model(container)
+    constraint = add_constraints_container!(
+        container, CombinedCycleCommitmentConstraint, PSY.CombinedCycleBlock,
+        [PSY.get_name(ca) for (ca, _) in linked], time_steps,
+    )
+    for (ca, cts) in linked, t in time_steps
+        lhs = JuMP.AffExpr(0.0)
+        JuMP.add_to_expression!(
+            lhs,
+            1.0,
+            commitment_term(container, devices_template, ca, t),
+        )
+        for ct in cts
+            JuMP.add_to_expression!(
+                lhs, -1.0, commitment_term(container, devices_template, ct, t))
+        end
+        constraint[PSY.get_name(ca), t] = JuMP.@constraint(jump_model, lhs <= 0.0)
+    end
+    return
+end
+
+"""
+Rows of the steam turbines with duct firing: the duct limit by committed CT share, the range
+of the output from recovered heat, and the duct fuel, priced at the duct curve's fuel price
+in the block's `FuelConsumptionExpression`, `FuelCostExpression` and the objective.
+"""
+function add_duct_firing!(
+    container::OptimizationContainer,
+    blocks::Vector{CombinedCycleBlockData},
+    devices_template::DevicesModelContainer,
+)
+    units = [
+        (data.block, ca, feeding) for data in blocks for
+        (ca, feeding) in steam_units_with_duct(data)
+    ]
+    isempty(units) && return
+    time_steps = get_time_steps(container)
+    jump_model = get_jump_model(container)
+    names = [PSY.get_name(ca) for (_, ca, _) in units]
+    limit = add_constraints_container!(
+        container, DuctFiringLimitConstraint, PSY.CombinedCycleBlock, names, time_steps,
+    )
+    lower = add_constraints_container!(
+        container, SteamHeatOnlyRangeConstraint, PSY.CombinedCycleBlock, names,
+        time_steps;
+        meta = "lb")
+    upper = add_constraints_container!(
+        container, SteamHeatOnlyRangeConstraint, PSY.CombinedCycleBlock, names,
+        time_steps;
+        meta = "ub")
+    fuel_use = add_expression_container!(
+        container, FuelConsumptionExpression, PSY.CombinedCycleBlock, names, time_steps,
+    )
+    fuel_cost = add_expression_container!(
+        container, FuelCostExpression, PSY.CombinedCycleBlock, names, time_steps)
+    base_power = get_model_base_power(container)
+    dt = IOM.get_resolution_in_hours(container)
+    for (block, ca, feeding) in units
+        name = PSY.get_name(ca)
+        duct = PSY.get_duct_firing(block, ca)
+        curve = PSY.get_energy_input_curve(duct)
+        duct_max = PSY.get_active_power_limits(duct).max / base_power
+        n_cts = length(unique(id for hrsg in feeding for id in hrsg.ct_ids))
+        cts = unique(IS.get_id, PSY.ThermalGen[ct for hrsg in feeding for ct in hrsg.cts])
+        formulation = get_formulation(devices_template[nameof(typeof(ca))])
+        pmin = heat_only_min_power(container, ca, formulation)
+        heat_only_max = PSY.get_active_power_limits(ca, u"SU").max - duct_max
+        fuel_rate = system_slope(container, ca, curve) * dt
+        price = IS.get_energy_input_cost(curve)
+        for t in time_steps
+            d = duct_firing_power(container, ca, t)
+            heat_only = heat_only_power(container, devices_template, block, ca, t)
+            on = commitment_term(container, devices_template, ca, t)
+            burners = JuMP.AffExpr(0.0)
+            for ct in cts
+                JuMP.add_to_expression!(
+                    burners, duct_max / n_cts,
+                    commitment_term(container, devices_template, ct, t))
+            end
+            limit[name, t] = JuMP.@constraint(jump_model, d - burners <= 0.0)
+            lower[name, t] = JuMP.@constraint(jump_model, heat_only - pmin[t] * on >= 0.0)
+            upper[name, t] =
+                JuMP.@constraint(jump_model, heat_only - heat_only_max * on <= 0.0)
+            JuMP.add_to_expression!(fuel_use[name, t], fuel_rate, d)
+            JuMP.add_to_expression!(fuel_cost[name, t], fuel_rate * price, d)
+            add_to_objective_invariant_expression!(container, fuel_rate * price * d)
+        end
+    end
+    return
+end
+
+##################################### Duals ################################################
+
+function add_constraint_dual!(
+    container::OptimizationContainer,
+    ::PSY.System,
+    model::PlantModel{PSY.CombinedCycleBlock, SharedHRSGHeatBalance},
+)
+    for constraint_type in get_duals(model)
+        constraint_keys = filter(
+            k ->
+                get_entry_type(k) === constraint_type &&
+                    get_component_type(k) === PSY.CombinedCycleBlock,
+            IOM.get_constraint_keys(container),
+        )
+        if isempty(constraint_keys)
+            throw(
+                IS.InvalidValue(
+                    "No constraint of type $(nameof(constraint_type)) is stored for " *
+                    "CombinedCycleBlock; cannot assign a dual variable.",
+                ),
+            )
+        end
+        for key in constraint_keys
+            add_dual_container!(
+                container, constraint_type, PSY.CombinedCycleBlock,
+                axes(get_constraint(container, key))[1], get_time_steps(container);
+                meta = key.meta,
+            )
+        end
+    end
+    return
+end

@@ -935,3 +935,20 @@ devices' ramp rates over the reserve time frame (`RampConstraint`), as in
 [`RampReserve`](@ref).
 """
 struct SecurityConstrainedRampReserve <: AbstractSecurityConstrainedReservesFormulation end
+
+"""
+Abstract type for the formulations a [`PlantModel`](@ref) attaches to a `PSY.PowerPlant`
+supplemental attribute. A plant formulation couples the devices a plant groups; it owns no
+device of its own.
+"""
+abstract type AbstractPlantFormulation end
+
+"""
+Formulation type for a `PSY.CombinedCycleBlock`. Each heat recovery steam generator (HRSG)
+of a block pools the heat recovered from the fuel of its committed combustion turbines (CT),
+and its steam turbines (CA) draw the heat their HEAT `EnergyInputCurve` needs from the
+HRSGs that feed them. A steam turbine with duct firing makes extra output from duct fuel
+that needs no recovered heat. Every row and plant variable is keyed on
+`PSY.CombinedCycleBlock`; the device models are left as built.
+"""
+struct SharedHRSGHeatBalance <: AbstractPlantFormulation end

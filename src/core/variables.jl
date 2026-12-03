@@ -945,3 +945,20 @@ convert_output_to_natural_units(::Type{InterfaceFlowSlackDown}) = true
 convert_output_to_natural_units(::Type{ActivePowerPumpVariable}) = true
 convert_output_to_natural_units(::Type{PostContingencyDeploymentVariable}) = true
 convert_output_to_natural_units(::Type{PostContingencyDeviationVariable}) = true
+
+"""
+Heat one HRSG of a `PSY.CombinedCycleBlock` allocates to one of its steam turbines (CA), in
+the block's energy input units per hour, with lower bound zero. Keyed on
+`PSY.CombinedCycleBlock`, one row per `"<block>__hrsg<N>__<steam turbine>"`. Created by
+[`SharedHRSGHeatBalance`](@ref).
+"""
+struct HRSGHeatAllocationVariable <: VariableType end
+
+"""
+Extra output a steam turbine (CA) of a `PSY.CombinedCycleBlock` makes from duct firing, in
+system base, with lower bound zero. Keyed on `PSY.CombinedCycleBlock`, one row per steam
+turbine with a `PSY.DuctFiring`. Created by [`SharedHRSGHeatBalance`](@ref).
+"""
+struct DuctFiringVariable <: VariableType end
+
+convert_output_to_natural_units(::Type{DuctFiringVariable}) = true
