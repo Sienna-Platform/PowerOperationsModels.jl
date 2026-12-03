@@ -31,12 +31,15 @@ function add_device_reserve_offers!(
     init_times = [DateTime("2024-01-01T00:00:00"), DateTime("2024-01-02T00:00:00")],
     horizon = 24,
     resolution = Hour(1),
+    second_block_ratio = 1.5,
 )
     contributors =
         [d for d in get_components(ThermalStandard, sys) if reserve in PSY.get_services(d)]
     @assert !isempty(contributors) "reserve has no thermal contributors"
-    offer_curve(price) = IS.PiecewiseStepData([0.0, 50.0, 100.0], [price, price * 1.5])
-    # device name -> first-segment offer slope ($/MWh, natural units); segment 2 is 1.5x it.
+    offer_curve(price) =
+        IS.PiecewiseStepData([0.0, 50.0, 100.0], [price, price * second_block_ratio])
+    # device name -> first-segment offer slope ($/MWh, natural units). Segment 2 is
+    # second_block_ratio times it.
     base_slope = Dict{String, Float64}()
     for (i, g) in enumerate(contributors)
         pmax = PSY.get_max_active_power(g, u"NU")
@@ -152,6 +155,21 @@ end
         @test JuMP.normalized_rhs(width[(sname, gname, 1, 1)]) ≈ 50.0 / base_p
         @test JuMP.normalized_rhs(width[(sname, gname, 2, 1)]) ≈ 50.0 / base_p
     end
+end
+
+@testset "Per-device reserve offers: a non-convex offer fails the build" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true))
+    reserve = get_component(OnlineReserve{ReserveUp}, sys, "Reserve1")
+    add_device_reserve_offers!(sys, reserve; second_block_ratio = 0.5)
+    template = get_thermal_standard_uc_template()
+    set_service_model!(template, ServiceModel(OnlineReserve{ReserveUp}, RangeReserve))
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    dir = mktempdir(; cleanup = true)
+    @test build!(model; output_dir = dir) == IOM.ModelBuildStatus.FAILED
+    @test occursin(
+        r"Reserve offer curve of ThermalStandard .* for Reserve1 is non-convex at time step 1",
+        read(joinpath(dir, "operation_problem.log"), String),
+    )
 end
 
 @testset "StepwiseCostReserve prices per-device reserve offers (demand curve + offer supply)" begin

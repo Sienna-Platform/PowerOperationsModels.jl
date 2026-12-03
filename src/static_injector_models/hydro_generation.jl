@@ -29,6 +29,10 @@ get_variable_lower_bound(::Type{ActivePowerVariable}, d::PSY.HydroGen, ::Type{<:
 get_variable_upper_bound(::Type{ActivePowerVariable}, d::PSY.HydroGen, ::Type{<:AbstractHydroFormulation}) = PSY.get_active_power_limits(d, u"SU").max
 
 ############## ReactivePowerVariable, HydroGen ####################
+############## Ramp slack variables, HydroGen ####################
+get_variable_binary(::Type{<:Union{RateofChangeConstraintSlackUp, RateofChangeConstraintSlackDown}}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroFormulation}) = false
+get_variable_lower_bound(::Type{<:Union{RateofChangeConstraintSlackUp, RateofChangeConstraintSlackDown}}, d::PSY.HydroGen, ::Type{<:AbstractHydroFormulation}) = 0.0
+
 get_variable_binary(::Type{ReactivePowerVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroDispatchFormulation}) = false
 get_variable_binary(::Type{ReactivePowerVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroReservoirFormulation}) = false
 get_variable_binary(::Type{ReactivePowerVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroUnitCommitment}) = false
@@ -242,8 +246,33 @@ get_expression_multiplier(::Type{OnStatusParameter}, ::Type{ActivePowerRangeExpr
 #################### Initial Conditions for models ###############
 initial_condition_default(::DeviceStatus, d::PSY.HydroGen, ::AbstractHydroReservoirFormulation) = Float64(is_online(d))
 initial_condition_variable(::DeviceStatus, d::PSY.HydroGen, ::AbstractHydroReservoirFormulation) = OnVariable()
-initial_condition_default(::DevicePower, d::PSY.HydroGen, ::AbstractHydroReservoirFormulation) = PSY.get_active_power(d, u"SU")
-initial_condition_variable(::DevicePower, d::PSY.HydroGen, ::AbstractHydroReservoirFormulation) = ActivePowerVariable()
+initial_condition_default(::DevicePower, d::PSY.HydroGen, ::AbstractHydroFormulation) = PSY.get_active_power(d, u"SU")
+# The t = 1 ramp row reads this value. Data outside the power range makes that row infeasible.
+function initial_condition_default(::DevicePower, d::PSY.HydroGen, ::AbstractHydroDispatchFormulation)
+    limits = PSY.get_active_power_limits(d, u"SU")
+    return clamp(PSY.get_active_power(d, u"SU"), limits.min, limits.max)
+end
+# The t = 1 upper bound of run-of-river is also the max active power series at t = 1.
+function initial_condition_default(
+    ::DevicePower,
+    d::V,
+    ::HydroDispatchRunOfRiver,
+    container::OptimizationContainer,
+) where {V <: PSY.HydroGen}
+    limits = PSY.get_active_power_limits(d, u"SU")
+    name = PSY.get_name(d)
+    param_container = get_parameter(container, ActivePowerTimeSeriesParameter, V)
+    series_1 = IOM.jump_fixed_value(first(get_parameter_column_refs(param_container, name)))
+    upper = min(limits.max, series_1 * get_multiplier_array(param_container)[name, 1])
+    return clamp(PSY.get_active_power(d, u"SU"), limits.min, upper)
+end
+# Without a reservation the generation stays in [Pmin, Pmax]. With one, the t = 1 row is
+# feasible from Pmin also, because the unit can generate at Pmin.
+function initial_condition_default(::DevicePower, d::PSY.HydroPumpTurbine, ::AbstractHydroPumpFormulation)
+    limits = PSY.get_active_power_limits(d, u"SU")
+    return clamp(PSY.get_active_power(d, u"SU"), limits.min, limits.max)
+end
+initial_condition_variable(::DevicePower, d::PSY.HydroGen, ::AbstractHydroFormulation) = ActivePowerVariable()
 
 # OfflineReserveShutdownConstraint reads the status before the first step (the init solve's, if any).
 initial_condition_default(::DeviceStatus, d::PSY.HydroGen, ::HydroCommitmentRunOfRiver) = Float64(is_online(d))
@@ -981,6 +1010,126 @@ function get_min_max_bounds(
     ::Type{<:AbstractHydroPumpFormulation},
 )
     return PSY.get_active_power_limits(x, u"SU")
+end
+
+########################### Ramp/Rate of Change Constraints ################################
+_get_initial_condition_type(
+    ::Type{RampConstraint},
+    ::Type{<:PSY.HydroGen},
+    ::Type{<:AbstractHydroFormulation},
+) = DevicePower
+
+# The pump generation variable has a lower bound of 0: a reservation turns generation off.
+function IOM.get_min_max_bound_values(
+    container::OptimizationContainer,
+    ::Type{RampConstraint},
+    d::V,
+    ::DeviceModel{V, HydroPumpEnergyDispatch},
+) where {V <: PSY.HydroPumpTurbine}
+    p_max = get_min_max_bounds(d, RampConstraint, HydroPumpEnergyDispatch).max
+    n = length(get_time_steps(container))
+    return (min = zeros(n), max = fill(p_max, n))
+end
+
+function add_constraints!(
+    container::OptimizationContainer,
+    T::Type{RampConstraint},
+    devices::Vector{U},
+    model::DeviceModel{U, V},
+    ::NetworkModel{W},
+) where {
+    U <: PSY.HydroGen,
+    V <: AbstractHydroDispatchFormulation,
+    W <: AbstractNetworkModel,
+}
+    add_commitment_gated_linear_ramp_constraints!(
+        container, T, ActivePowerVariable, devices, model, W)
+    return
+end
+
+# The pump ramp rows hold the generation side (ActivePowerVariable) only.
+function add_constraints!(
+    container::OptimizationContainer,
+    T::Type{RampConstraint},
+    devices::Vector{U},
+    model::DeviceModel{U, HydroPumpEnergyDispatch},
+    ::NetworkModel{W},
+) where {U <: PSY.HydroPumpTurbine, W <: AbstractNetworkModel}
+    _add_pump_ramp_constraints!(
+        container, devices, model, W, Val(get_attribute(model, "reservation")))
+    return
+end
+
+# The IOM ramp builders read slacks only for devices with ramp limits.
+function _ramp_slack_devices(devices::Vector{U}, ::Type{F}) where {U <: PSY.HydroGen, F}
+    ramp_devices = Vector{U}()
+    for d in devices
+        if IOM.has_ramp_limits(d, RampConstraint, F)
+            push!(ramp_devices, d)
+        end
+    end
+    return ramp_devices
+end
+
+function _add_ramp_slack_variables!(
+    container::OptimizationContainer,
+    devices::Vector{U},
+    model::DeviceModel{U, F},
+) where {U <: PSY.HydroGen, F <: AbstractHydroFormulation}
+    ramp_devices = _ramp_slack_devices(devices, F)
+    if get_use_slacks(model) && !isempty(ramp_devices)
+        relax = get_attribute(model, RELAX_BINARIES_ATTRIBUTE)
+        add_variables!(container, RateofChangeConstraintSlackUp, ramp_devices, F, relax)
+        add_variables!(container, RateofChangeConstraintSlackDown, ramp_devices, F, relax)
+    end
+    return
+end
+
+function _add_ramp_slack_costs!(
+    container::OptimizationContainer,
+    devices::Vector{U},
+    model::DeviceModel{U, F},
+) where {U <: PSY.HydroGen, F <: AbstractHydroFormulation}
+    ramp_devices = _ramp_slack_devices(devices, F)
+    if get_use_slacks(model) && !isempty(ramp_devices)
+        add_proportional_cost!(
+            container,
+            RateofChangeConstraintSlackUp,
+            ramp_devices,
+            model,
+        )
+        add_proportional_cost!(
+            container, RateofChangeConstraintSlackDown, ramp_devices, model)
+    end
+    return
+end
+
+function _add_pump_ramp_constraints!(
+    container::OptimizationContainer,
+    devices::Vector{U},
+    model::DeviceModel{U, HydroPumpEnergyDispatch},
+    ::Type{W},
+    ::Val{false},
+) where {U <: PSY.HydroPumpTurbine, W <: AbstractNetworkModel}
+    add_commitment_gated_linear_ramp_constraints!(
+        container, RampConstraint, ActivePowerVariable, devices, model, W)
+    return
+end
+
+# ReservationVariable is 1 when the unit generates. It gates the ramp rows, so a step into or
+# out of generation is not ramp limited.
+# Row t = 1 ramps from the initial power with p_max * (1 - res[1]), as in psy5 PSI.
+function _add_pump_ramp_constraints!(
+    container::OptimizationContainer,
+    devices::Vector{U},
+    model::DeviceModel{U, HydroPumpEnergyDispatch},
+    ::Type{<:AbstractNetworkModel},
+    ::Val{true},
+) where {U <: PSY.HydroPumpTurbine}
+    add_commitment_gated_linear_ramp_constraints!(
+        container, RampConstraint, ActivePowerVariable,
+        get_variable(container, ReservationVariable, U), devices, model)
+    return
 end
 
 """

@@ -363,6 +363,9 @@ end
     psi_checkobjfun_test(model, GAEVF)
     # The budget slack reads the penalty of the DeviceModel, on the system base.
     container = IOM.get_optimization_container(model)
+    for S in (RateofChangeConstraintSlackUp, RateofChangeConstraintSlackDown)
+        @test !haskey(IOM.get_variables(container), IOM.VariableKey(S, HydroDispatch))
+    end
     base_power = IOM.get_model_base_power(container)
     name = get_name(hy)
     coef = obj_coef(container, HydroEnergyShortageVariable, HydroDispatch, name, 1)
@@ -2077,4 +2080,332 @@ end
         HydroDispatch,
     )
     @test all(mult[PSY.get_name(unit), :] .≈ 0.3)
+end
+
+const _HYDRO_RAMP_CASES = (
+    (fixture = "c_sys5_hy", device = HydroDispatch, formulation = HydroDispatchRunOfRiver),
+    (
+        fixture = "c_sys5_hy_turbine_energy",
+        device = HydroTurbine,
+        formulation = HydroTurbineEnergyDispatch,
+    ),
+    (
+        fixture = "c_sys5_hydro_pump_energy",
+        device = HydroPumpTurbine,
+        formulation = HydroPumpEnergyDispatch,
+    ),
+)
+
+function _set_hydro_ramp_companion_models!(
+    ::PowerOperationsProblemTemplate,
+    ::Type{<:PSY.HydroGen},
+)
+    return
+end
+
+function _set_hydro_ramp_companion_models!(
+    template::PowerOperationsProblemTemplate,
+    ::Type{HydroTurbine},
+)
+    set_device_model!(
+        template,
+        DeviceModel(
+            HydroReservoir,
+            HydroEnergyModelReservoir;
+            attributes = Dict{String, Any}(
+                "energy_target" => false,
+                "hydro_budget" => true,
+            ),
+        ),
+    )
+    return
+end
+
+function _hydro_ramp_system(case, rate::Float64)
+    sys = deepcopy(
+        PSB.build_system(PSITestSystems, case.fixture; add_single_time_series = true),
+    )
+    transform_single_time_series!(sys, Hour(24), Hour(24))
+    unit = first(PSY.get_components(case.device, sys))
+    set_ramp_limits!(unit, (up = rate * u"SU/minute", down = rate * u"SU/minute"))
+    # The t = 1 ramp rows read this initial power.
+    set_active_power!(unit, 0.0 * u"SU")
+    return sys, unit
+end
+
+function _build_hydro_ramp_model(case, sys::PSY.System, device_model::DeviceModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    set_device_model!(template, device_model)
+    _set_hydro_ramp_companion_models!(template, case.device)
+    model = DecisionModel(
+        template,
+        sys;
+        optimizer = HiGHS_optimizer,
+        initialize_model = false,
+    )
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    return model
+end
+
+function _hydro_ramp_model(case, rate::Float64)
+    sys, unit = _hydro_ramp_system(case, rate)
+    model = _build_hydro_ramp_model(case, sys, DeviceModel(case.device, case.formulation))
+    return model, PSY.get_name(unit)
+end
+
+function _test_no_pump_coefficient(container, up, dn, name, ::Type{<:PSY.HydroGen})
+    return
+end
+
+function _test_no_pump_coefficient(container, up, dn, name, ::Type{HydroPumpTurbine})
+    pump = IOM.get_variable(container, ActivePowerPumpVariable, HydroPumpTurbine)
+    for t in 1:24, row in (up[name, t], dn[name, t])
+        @test iszero(JuMP.normalized_coefficient(row, pump[name, t]))
+    end
+    return
+end
+
+@testset "$(case.formulation) ramp rows: coefficients" for case in _HYDRO_RAMP_CASES
+    model, name = _hydro_ramp_model(case, 0.01)
+    container = IOM.get_optimization_container(model)
+    up = IOM.get_constraint(container, IOM.ConstraintKey(RampConstraint, case.device, "up"))
+    dn = IOM.get_constraint(container, IOM.ConstraintKey(RampConstraint, case.device, "dn"))
+    @test axes(up, 1) == [name]
+    @test axes(dn, 1) == [name]
+    p = IOM.get_variable(container, ActivePowerVariable, case.device)
+    # t = 1 reads the initial power, 0.0 SU.
+    @test JuMP.normalized_rhs(up[name, 1]) ≈ 0.6
+    @test JuMP.normalized_rhs(dn[name, 1]) ≈ 0.6
+    @test JuMP.normalized_coefficient(up[name, 1], p[name, 1]) ≈ 1.0
+    @test JuMP.normalized_coefficient(dn[name, 1], p[name, 1]) ≈ -1.0
+    for t in 2:24
+        @test JuMP.normalized_rhs(up[name, t]) ≈ 0.6
+        @test JuMP.normalized_coefficient(up[name, t], p[name, t]) ≈ 1.0
+        @test JuMP.normalized_coefficient(up[name, t], p[name, t - 1]) ≈ -1.0
+        @test JuMP.normalized_rhs(dn[name, t]) ≈ 0.6
+        @test JuMP.normalized_coefficient(dn[name, t], p[name, t]) ≈ -1.0
+        @test JuMP.normalized_coefficient(dn[name, t], p[name, t - 1]) ≈ 1.0
+    end
+    _test_no_pump_coefficient(container, up, dn, name, case.device)
+end
+
+# The fixture holds 4.0 SU above the maximum of 2.0 SU. The initial condition holds the
+# value in the limits, so the t = 1 ramp row is feasible.
+@testset "Pump ramp reads an initial power in the limits" begin
+    case = last(_HYDRO_RAMP_CASES)
+    sys = deepcopy(
+        PSB.build_system(PSITestSystems, case.fixture; add_single_time_series = true),
+    )
+    transform_single_time_series!(sys, Hour(24), Hour(24))
+    unit = first(PSY.get_components(HydroPumpTurbine, sys))
+    set_ramp_limits!(unit, (up = 0.001 * u"SU/minute", down = 0.001 * u"SU/minute"))
+    limits = PSY.get_active_power_limits(unit, u"SU")
+    @test PSY.get_active_power(unit, u"SU") > limits.max
+    model = _build_hydro_ramp_model(case, sys, DeviceModel(case.device, case.formulation))
+    container = IOM.get_optimization_container(model)
+    ics = IOM.get_initial_condition(container, DevicePower(), HydroPumpTurbine)
+    @test length(ics) == 1
+    @test IOM.get_value(only(ics)) ≈ limits.max
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    p = JuMP.value(
+        IOM.get_variable(container, ActivePowerVariable, HydroPumpTurbine)[
+            PSY.get_name(unit),
+            1,
+        ],
+    )
+    @test limits.max - p <= 0.06 + 1e-6
+end
+
+# The data power is the maximum of 6.0 SU, above the t = 1 max active power series by more
+# than the ramp of 3.0 SU per step.
+@testset "Run-of-river ramp reads an initial power at the t = 1 series" begin
+    case = first(_HYDRO_RAMP_CASES)
+    sys, unit = _hydro_ramp_system(case, 0.05)
+    p_max = PSY.get_active_power_limits(unit, u"SU").max
+    set_active_power!(unit, p_max * u"SU")
+    series = PSY.get_time_series_array(Deterministic, unit, "max_active_power")
+    upper_1 = first(values(series)) * PSY.get_max_active_power(unit, u"SU")
+    @test upper_1 < p_max - 3.0
+    model = _build_hydro_ramp_model(case, sys, DeviceModel(case.device, case.formulation))
+    container = IOM.get_optimization_container(model)
+    ic = only(IOM.get_initial_condition(container, DevicePower(), HydroDispatch))
+    @test IOM.get_value(ic) ≈ upper_1
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+end
+
+@testset "$(case.formulation) ramp binds in a solved ED" for case in _HYDRO_RAMP_CASES
+    model, name = _hydro_ramp_model(case, 0.001)
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    container = IOM.get_optimization_container(model)
+    p = JuMP.value.(IOM.get_variable(container, ActivePowerVariable, case.device)[name, :])
+    steps = abs.(diff(vcat(0.0, p)))
+    @test all(steps .<= 0.06 + 1e-6)
+    @test any(isapprox.(steps, 0.06; atol = 1e-6))
+end
+
+# The pump generation variable reaches 0 with a reservation, so a ramp below
+# Pmax − Pmin per step can still bind between 0 and Pmax.
+@testset "Pump ramp filter uses the reachable minimum power" begin
+    case = last(_HYDRO_RAMP_CASES)
+    sys, unit = _hydro_ramp_system(case, 0.01)
+    set_active_power_limits!(unit, (min = 1.5 * u"SU", max = 2.0 * u"SU"))
+    model = _build_hydro_ramp_model(case, sys, DeviceModel(case.device, case.formulation))
+    container = IOM.get_optimization_container(model)
+    up = IOM.get_constraint(container, IOM.ConstraintKey(RampConstraint, case.device, "up"))
+    @test axes(up, 1) == [PSY.get_name(unit)]
+end
+
+# Without a reservation the generation is at least Pmin = 1.5 SU, above the ramp of 0.6 SU
+# per step. The initial power of 0.0 SU becomes Pmin, so the t = 1 row is feasible.
+@testset "Pump ramp reads an initial power at the minimum power" begin
+    case = last(_HYDRO_RAMP_CASES)
+    sys, unit = _hydro_ramp_system(case, 0.01)
+    set_active_power_limits!(unit, (min = 1.5 * u"SU", max = 2.0 * u"SU"))
+    model = _build_hydro_ramp_model(case, sys, DeviceModel(case.device, case.formulation))
+    container = IOM.get_optimization_container(model)
+    ic = only(IOM.get_initial_condition(container, DevicePower(), HydroPumpTurbine))
+    @test IOM.get_value(ic) ≈ 1.5
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+end
+
+const _PUMP_RESERVATION_MODEL = DeviceModel(
+    HydroPumpTurbine,
+    HydroPumpEnergyDispatch;
+    attributes = Dict{String, Any}("reservation" => true),
+)
+
+# Row t ≥ 2 gets p_max * (2 - res[t - 1] - res[t]); row t = 1 gets p_max * (1 - res[1]).
+@testset "Pump ramp rows with a reservation: coefficients" begin
+    case = last(_HYDRO_RAMP_CASES)
+    sys, unit = _hydro_ramp_system(case, 0.01)
+    name = PSY.get_name(unit)
+    p_max = PSY.get_active_power_limits(unit, u"SU").max
+    model = _build_hydro_ramp_model(case, sys, _PUMP_RESERVATION_MODEL)
+    container = IOM.get_optimization_container(model)
+    up = IOM.get_constraint(
+        container,
+        IOM.ConstraintKey(RampConstraint, HydroPumpTurbine, "up"),
+    )
+    dn = IOM.get_constraint(
+        container,
+        IOM.ConstraintKey(RampConstraint, HydroPumpTurbine, "dn"),
+    )
+    p = IOM.get_variable(container, ActivePowerVariable, HydroPumpTurbine)
+    res = IOM.get_variable(container, ReservationVariable, HydroPumpTurbine)
+    for row in (up[name, 1], dn[name, 1])
+        @test JuMP.normalized_rhs(row) ≈ 0.6 + p_max
+        @test JuMP.normalized_coefficient(row, res[name, 1]) ≈ p_max
+    end
+    @test JuMP.normalized_coefficient(up[name, 1], p[name, 1]) ≈ 1.0
+    @test JuMP.normalized_coefficient(dn[name, 1], p[name, 1]) ≈ -1.0
+    for t in 2:24
+        for row in (up[name, t], dn[name, t])
+            @test JuMP.normalized_rhs(row) ≈ 0.6 + 2 * p_max
+            @test JuMP.normalized_coefficient(row, res[name, t]) ≈ p_max
+            @test JuMP.normalized_coefficient(row, res[name, t - 1]) ≈ p_max
+        end
+        @test JuMP.normalized_coefficient(up[name, t], p[name, t]) ≈ 1.0
+        @test JuMP.normalized_coefficient(up[name, t], p[name, t - 1]) ≈ -1.0
+        @test JuMP.normalized_coefficient(dn[name, t], p[name, t]) ≈ -1.0
+        @test JuMP.normalized_coefficient(dn[name, t], p[name, t - 1]) ≈ 1.0
+    end
+    _test_no_pump_coefficient(container, up, dn, name, HydroPumpTurbine)
+end
+
+# Row t = 1 ramps from the initial power with p_max * (1 - res[1]), as in psy5 PSI.
+@testset "Pump ramp row t = 1 with a reservation reads the initial power" begin
+    case = last(_HYDRO_RAMP_CASES)
+    sys, unit = _hydro_ramp_system(case, 0.01)
+    set_active_power!(unit, 1.0 * u"SU")
+    name = PSY.get_name(unit)
+    p_max = PSY.get_active_power_limits(unit, u"SU").max
+    model = _build_hydro_ramp_model(case, sys, _PUMP_RESERVATION_MODEL)
+    container = IOM.get_optimization_container(model)
+    up = IOM.get_constraint(
+        container,
+        IOM.ConstraintKey(RampConstraint, HydroPumpTurbine, "up"),
+    )
+    dn = IOM.get_constraint(
+        container,
+        IOM.ConstraintKey(RampConstraint, HydroPumpTurbine, "dn"),
+    )
+    p = IOM.get_variable(container, ActivePowerVariable, HydroPumpTurbine)
+    res = IOM.get_variable(container, ReservationVariable, HydroPumpTurbine)
+    @test JuMP.normalized_rhs(up[name, 1]) ≈ 0.6 + p_max + 1.0
+    @test JuMP.normalized_rhs(dn[name, 1]) ≈ 0.6 + p_max - 1.0
+    @test JuMP.normalized_coefficient(up[name, 1], p[name, 1]) ≈ 1.0
+    @test JuMP.normalized_coefficient(dn[name, 1], p[name, 1]) ≈ -1.0
+    for row in (up[name, 1], dn[name, 1])
+        @test JuMP.normalized_coefficient(row, res[name, 1]) ≈ p_max
+        @test length(JuMP.linear_terms(JuMP.constraint_object(row).func)) == 2
+    end
+end
+
+# Pmin = 0.5 SU is above the ramp of 0.06 SU per step: only a gated row lets the pump
+# start to generate from 0.
+@testset "Pump with a reservation switches to generation above the ramp" begin
+    case = last(_HYDRO_RAMP_CASES)
+    sys, unit = _hydro_ramp_system(case, 0.001)
+    set_active_power_limits!(unit, (min = 0.5 * u"SU", max = 2.0 * u"SU"))
+    name = PSY.get_name(unit)
+    model = _build_hydro_ramp_model(case, sys, _PUMP_RESERVATION_MODEL)
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    container = IOM.get_optimization_container(model)
+    p =
+        JuMP.value.(
+            IOM.get_variable(container, ActivePowerVariable, HydroPumpTurbine)[name, :]
+        )
+    res =
+        round.(
+            JuMP.value.(
+                IOM.get_variable(container, ReservationVariable, HydroPumpTurbine)[name, :]
+            ),
+        )
+    @test any(p .>= 0.5 - 1e-6)
+    for t in 2:24
+        if isone(res[t - 1]) && isone(res[t])
+            @test abs(p[t] - p[t - 1]) <= 0.06 + 1e-6
+        end
+    end
+end
+
+function _test_ramp_slacks(model, device::Type{<:PSY.HydroGen}, name::String)
+    container = IOM.get_optimization_container(model)
+    up = IOM.get_constraint(container, IOM.ConstraintKey(RampConstraint, device, "up"))
+    dn = IOM.get_constraint(container, IOM.ConstraintKey(RampConstraint, device, "dn"))
+    slack_up = IOM.get_variable(container, RateofChangeConstraintSlackUp, device)
+    slack_dn = IOM.get_variable(container, RateofChangeConstraintSlackDown, device)
+    objective = JuMP.objective_function(IOM.get_jump_model(container))
+    for t in 1:24
+        @test JuMP.normalized_coefficient(up[name, t], slack_up[name, t]) ≈ -1.0
+        @test JuMP.normalized_coefficient(dn[name, t], slack_dn[name, t]) ≈ -1.0
+        @test JuMP.lower_bound(slack_up[name, t]) == 0.0
+        @test JuMP.lower_bound(slack_dn[name, t]) == 0.0
+        @test JuMP.coefficient(objective, slack_up[name, t]) ≈
+              IOM.CONSTRAINT_VIOLATION_SLACK_COST
+        @test JuMP.coefficient(objective, slack_dn[name, t]) ≈
+              IOM.CONSTRAINT_VIOLATION_SLACK_COST
+    end
+    return
+end
+
+@testset "$(case.formulation) ramp rows hold the slacks" for case in _HYDRO_RAMP_CASES
+    sys, unit = _hydro_ramp_system(case, 0.01)
+    model = _build_hydro_ramp_model(
+        case, sys, DeviceModel(case.device, case.formulation; use_slacks = true))
+    _test_ramp_slacks(model, case.device, PSY.get_name(unit))
+end
+
+@testset "Pump ramp rows with a reservation hold the slacks" begin
+    case = last(_HYDRO_RAMP_CASES)
+    sys, unit = _hydro_ramp_system(case, 0.01)
+    device_model = DeviceModel(
+        HydroPumpTurbine,
+        HydroPumpEnergyDispatch;
+        attributes = Dict{String, Any}("reservation" => true),
+        use_slacks = true,
+    )
+    model = _build_hydro_ramp_model(case, sys, device_model)
+    _test_ramp_slacks(model, HydroPumpTurbine, PSY.get_name(unit))
 end
