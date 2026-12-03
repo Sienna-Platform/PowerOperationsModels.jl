@@ -195,8 +195,6 @@ function construct_device!(
         network_model,
     )
 
-    _add_ramp_slack_variables!(container, devices, model)
-    add_initial_condition!(container, devices, D(), DevicePower())
     add_feedforward_arguments!(container, sys, model, devices)
     add_event_arguments!(container, devices, model, network_model)
     return
@@ -262,8 +260,6 @@ function construct_device!(
     if get_attribute(model, "hydro_budget") === true
         add_constraints!(container, EnergyBudgetConstraint, devices, model, network_model)
     end
-    add_constraints!(container, RampConstraint, devices, model, network_model)
-    _add_ramp_slack_costs!(container, devices, model)
     add_feedforward_constraints!(container, sys, model, devices)
 
     add_to_objective_function!(container, devices, model, S)
@@ -346,8 +342,6 @@ function construct_device!(
         add_expressions!(container, HydroServedReserveDownExpression, devices, model)
     end
 
-    _add_ramp_slack_variables!(container, devices, model)
-    add_initial_condition!(container, devices, D(), DevicePower())
     add_feedforward_arguments!(container, sys, model, devices)
     add_event_arguments!(container, devices, model, network_model)
     return
@@ -846,8 +840,6 @@ function construct_device!(
         network_model,
     )
 
-    _add_ramp_slack_variables!(container, devices, model)
-    add_initial_condition!(container, devices, D(), DevicePower())
     add_feedforward_arguments!(container, sys, model, devices)
     add_event_arguments!(container, devices, model, network_model)
     return
@@ -910,8 +902,6 @@ function construct_device!(
         ReactivePowerVariableLimitsConstraint,
         ReactivePowerVariable,
     )
-    add_constraints!(container, RampConstraint, devices, model, network_model)
-    _add_ramp_slack_costs!(container, devices, model)
     add_feedforward_constraints!(container, sys, model, devices)
 
     add_to_objective_function!(container, devices, model, S)
@@ -980,8 +970,6 @@ function construct_device!(
         network_model,
     )
 
-    _add_ramp_slack_variables!(container, devices, model)
-    add_initial_condition!(container, devices, D(), DevicePower())
     add_feedforward_arguments!(container, sys, model, devices)
     add_event_arguments!(container, devices, model, network_model)
     return
@@ -2014,8 +2002,6 @@ function construct_device!(
         network_model,
     )
 
-    _add_ramp_slack_variables!(container, devices, model)
-    add_initial_condition!(container, devices, D(), DevicePower())
     add_feedforward_arguments!(container, sys, model, devices)
     add_event_arguments!(container, devices, model, network_model)
     return
@@ -2095,8 +2081,6 @@ function construct_device!(
         network_model,
     )
 
-    _add_ramp_slack_variables!(container, devices, model)
-    add_initial_condition!(container, devices, D(), DevicePower())
     add_feedforward_arguments!(container, sys, model, devices)
     add_event_arguments!(container, devices, model, network_model)
     return
@@ -2134,9 +2118,6 @@ function _add_hydro_pump_energy_dispatch_constraints!(
         model,
         network_model,
     )
-
-    add_constraints!(container, RampConstraint, devices, model, network_model)
-    _add_ramp_slack_costs!(container, devices, model)
 
     add_to_objective_function!(container, devices, model, S)
     add_event_constraints!(container, devices, model, network_model)

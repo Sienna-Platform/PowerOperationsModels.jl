@@ -480,7 +480,6 @@ function add_curtailment_cost!(
 end
 
 _ramp_slack_cost_expression(::Type{<:PSY.ThermalGen}) = FixedCostExpression
-_ramp_slack_cost_expression(::Type{<:PSY.HydroGen}) = ProductionCostExpression
 
 # Ramp slacks cost the `slack_penalty` of the `DeviceModel` per hour of the step, also on
 # a must-run unit.
@@ -491,8 +490,8 @@ function add_proportional_cost!(
     model::DeviceModel{U, F},
 ) where {
     T <: Union{RateofChangeConstraintSlackUp, RateofChangeConstraintSlackDown},
-    U <: Union{PSY.ThermalGen, PSY.HydroGen},
-    F <: Union{AbstractThermalFormulation, AbstractHydroFormulation},
+    U <: PSY.ThermalGen,
+    F <: AbstractThermalFormulation,
 }
     rate = get_slack_penalty(model) * IOM.get_resolution_in_hours(container)
     variable = get_variable(container, T, U)

@@ -69,26 +69,14 @@ function _reserve_offer_curves(
         start_time = IOM.get_initial_time(container), len = length(time_steps),
     )
     curves = values(bid)
-    return [_reserve_offer_curve(container, d, service, curves[t], t) for t in time_steps]
+    return [_reserve_offer_curve(container, d, curves[t]) for t in time_steps]
 end
 
 function _reserve_offer_curve(
     container::OptimizationContainer,
     d::PSY.Component,
-    service::PSY.Service,
     curve::IS.CostCurve,
-    t::Int,
 )
-    service_name = PSY.get_name(service)
-    data = IS.get_function_data(IS.get_value_curve(curve))
-    if !IOM.validate_pwl_cost_data(ReserveOffer(service_name), data)
-        throw(
-            ArgumentError(
-                "Reserve offer curve of $(nameof(typeof(d))) $(PSY.get_name(d)) for " *
-                "$(service_name) is non-convex at time step $t",
-            ),
-        )
-    end
     breakpoints, slopes, units = IOM.get_raw_pwl_data(curve)
     return IOM.get_piecewise_curve_per_system_unit(
         breakpoints, slopes, units_scaling_multiplier(container, d, units))
