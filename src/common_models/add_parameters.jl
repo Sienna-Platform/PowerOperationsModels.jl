@@ -872,13 +872,13 @@ _validate_offer_curve_values(::Type{<:ParameterType}, ::PSY.Component, ::Abstrac
 
 _validate_offer_curve_values(
     ::Type{IncrementalPiecewiseLinearBreakpointParameter},
-    device::PSY.StaticInjection,
+    device::PSY.Component,
     raw_ts_vals::AbstractVector,
 ) = _validate_pwl_cost_series(IncrementalOffer(), device, raw_ts_vals)
 
 _validate_offer_curve_values(
     ::Type{DecrementalPiecewiseLinearBreakpointParameter},
-    device::PSY.StaticInjection,
+    device::PSY.Component,
     raw_ts_vals::AbstractVector,
 ) = _validate_pwl_cost_series(DecrementalOffer(), device, raw_ts_vals)
 

@@ -2282,3 +2282,15 @@ end
     re_sys = PSB.build_system(PSITestSystems, "c_sys5_re")
     @test !is_must_run(first(get_components(RenewableDispatch, re_sys)))
 end
+
+@testset "Thermal get_ramp_limits errors when the device has no ramp limits" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
+    d = first(PSY.get_components(PSY.ThermalStandard, sys))
+    PSY.set_ramp_limits!(d, nothing)
+    @test !IOM.has_ramp_limits(d, RampConstraint, ThermalBasicUnitCommitment)
+    @test_throws ErrorException IOM.get_ramp_limits(
+        d,
+        RampConstraint,
+        ThermalBasicUnitCommitment,
+    )
+end

@@ -2594,36 +2594,13 @@ function proportional_cost(
 end
 IOM.is_time_variant_proportional(::PSY.HydroGenerationCost) = false
 
-# These _include_{constant}_min_gen_power functions are needed for MarketBidCost.
-# Commitment has an on/off choice, so add OnVariable * breakpoint1 to power constraint.
-_include_min_gen_power_in_constraint(
-    ::Type{<:PSY.HydroGen},
-    ::Type{ActivePowerVariable},
-    ::Type{HydroCommitmentRunOfRiver},
-) = true
 # Hydro dispatch has no OnVariable: the blocks start at the offer's first breakpoint.
-_include_min_gen_power_in_constraint(
+# Commitment gets the OnVariable offset from the Generator default.
+pwl_offset_kind(
     ::Type{<:PSY.HydroGen},
     ::Type{ActivePowerVariable},
     ::Type{<:AbstractHydroDispatchFormulation},
-) = false
-
-_include_constant_min_gen_power_in_constraint(
-    ::Type{<:PSY.HydroGen},
-    ::Type{ActivePowerVariable},
-    ::Type{<:AbstractHydroDispatchFormulation},
-) = true
-
-_include_min_gen_power_in_constraint(
-    ::Type{<:PSY.EnergyReservoirStorage},
-    ::Type{ActivePowerInVariable},
-    ::Type{<:AbstractDeviceFormulation},
-) = false
-_include_min_gen_power_in_constraint(
-    ::Type{<:PSY.EnergyReservoirStorage},
-    ::Type{ActivePowerOutVariable},
-    ::Type{<:AbstractDeviceFormulation},
-) = false
+) = ConstantPWLOffset()
 
 function add_to_objective_function!(
     container::OptimizationContainer,

@@ -12,8 +12,6 @@
 
 _has_market_bid_cost(::PSY.RenewableNonDispatch) = false
 _has_market_bid_cost(::PSY.PowerLoad) = false
-_has_market_bid_cost(device::PSY.ControllableLoad) =
-    _has_market_bid_cost(PSY.get_operation_cost(device))
 
 #################################################################################
 # Section 1b: Generic MarketBidCost OnVariable proportional cost
@@ -163,103 +161,70 @@ function validate_occ_component(
 end
 
 #################################################################################
-# Section 4: _include_min_gen_power_in_constraint
-# Whether the PWL block offer constraint should include p_min * on_var.
+# Section 4: pwl_offset_kind
+# How the link row of the PWL block offer constraint holds the start of the curve.
 #################################################################################
 
-# The fallbacks take a device or a service formulation. A service formulation (for
-# example StepwiseCostReserve) has no offset.
-_include_min_gen_power_in_constraint(::Type, ::Type{<:VariableType}, ::Type) = false
-_include_constant_min_gen_power_in_constraint(::Type, ::Type{<:VariableType}, ::Type) =
-    false
+# A service formulation (for example StepwiseCostReserve) has no offset.
+pwl_offset_kind(::Type, ::Type{<:VariableType}, ::Type) = NoPWLOffset()
 
-_include_min_gen_power_in_constraint(
-    ::Type{<:PSY.Source},
-    ::Type{ActivePowerOutVariable},
-    ::Type{<:AbstractDeviceFormulation},
-) = false
-_include_min_gen_power_in_constraint(
-    ::Type{<:PSY.Source},
-    ::Type{ActivePowerInVariable},
-    ::Type{<:AbstractDeviceFormulation},
-) = false
-_include_min_gen_power_in_constraint(
-    ::Type{<:PSY.RenewableDispatch},
-    ::Type{ActivePowerVariable},
-    ::Type{<:AbstractDeviceFormulation},
-) = false
-_include_min_gen_power_in_constraint(
+# On/off commitment: the offset is the first breakpoint times the OnVariable.
+pwl_offset_kind(
     ::Type{<:PSY.Generator},
     ::Type{ActivePowerVariable},
     ::Type{<:AbstractDeviceFormulation},
-) = true
-_include_min_gen_power_in_constraint(
+) = OnVariablePWLOffset()
+pwl_offset_kind(
     ::Type{<:PSY.ControllableLoad},
     ::Type{ActivePowerVariable},
     ::Type{PowerLoadInterruption},
-) = true
-_include_min_gen_power_in_constraint(
-    ::Type{<:PSY.ControllableLoad},
-    ::Type{ActivePowerVariable},
-    ::Type{PowerLoadDispatch},
-) = false
-_include_min_gen_power_in_constraint(
-    ::Type,
-    ::Type{PowerAboveMinimumVariable},
-    ::Type{<:AbstractDeviceFormulation},
-) = false
+) = OnVariablePWLOffset()
 # Compact formulations hold output above P_min; IOM measures the offset from P_min, so the
 # blocks start at the offer's first breakpoint in absolute power.
-_include_min_gen_power_in_constraint(
+pwl_offset_kind(
     ::Type{<:PSY.ThermalGen},
     ::Type{PowerAboveMinimumVariable},
     ::Type{<:AbstractCompactUnitCommitment},
-) = true
+) = OnVariablePWLOffset()
 
-#################################################################################
-# Section 5: _include_constant_min_gen_power_in_constraint
-# Whether the PWL block offer constraint should include p_min as a constant
-# (for formulations that have nonzero minimum power but no OnVariable).
-#################################################################################
-
-_include_constant_min_gen_power_in_constraint(
+# Dispatch has no OnVariable: the blocks start at the offer's first breakpoint.
+pwl_offset_kind(
     ::Type{<:PSY.ControllableLoad},
     ::Type{ActivePowerVariable},
     ::Type{PowerLoadDispatch},
-) = true
-_include_constant_min_gen_power_in_constraint(
-    ::Type{<:PSY.ControllableLoad},
-    ::Type{ActivePowerVariable},
-    ::Type{PowerLoadInterruption},
-) = false
-_include_constant_min_gen_power_in_constraint(
+) = ConstantPWLOffset()
+pwl_offset_kind(
     ::Type{<:PSY.RenewableGen},
     ::Type{ActivePowerVariable},
     ::Type{<:AbstractRenewableDispatchFormulation},
-) = true
-# Thermal dispatch has no OnVariable: the blocks start at the offer's first breakpoint.
-_include_constant_min_gen_power_in_constraint(
+) = ConstantPWLOffset()
+# RenewableDispatch has no OnVariable, so it does not take the Generator default.
+pwl_offset_kind(
+    ::Type{<:PSY.RenewableDispatch},
+    ::Type{ActivePowerVariable},
+    ::Type{<:AbstractDeviceFormulation},
+) = NoPWLOffset()
+pwl_offset_kind(
+    ::Type{<:PSY.RenewableDispatch},
+    ::Type{ActivePowerVariable},
+    ::Type{<:AbstractRenewableDispatchFormulation},
+) = ConstantPWLOffset()
+pwl_offset_kind(
     ::Type{<:PSY.ThermalGen},
     ::Type{ActivePowerVariable},
     ::Type{<:AbstractThermalDispatchFormulation},
-) = true
-_include_constant_min_gen_power_in_constraint(
+) = ConstantPWLOffset()
+pwl_offset_kind(
     ::Type{<:PSY.ThermalGen},
     ::Type{PowerAboveMinimumVariable},
     ::Type{ThermalCompactDispatch},
-) = true
+) = ConstantPWLOffset()
 # ThermalDispatchNoMin lets power reach zero: an offset would impose the start as a minimum.
-# Both traits are false, or the row would look for an OnVariable that does not exist.
-_include_constant_min_gen_power_in_constraint(
+pwl_offset_kind(
     ::Type{<:PSY.ThermalGen},
     ::Type{ActivePowerVariable},
     ::Type{ThermalDispatchNoMin},
-) = false
-_include_min_gen_power_in_constraint(
-    ::Type{<:PSY.ThermalGen},
-    ::Type{ActivePowerVariable},
-    ::Type{ThermalDispatchNoMin},
-) = false
+) = NoPWLOffset()
 
 """
     has_pwl_offset(::Type{T}, ::Type{U}, ::Type{D}) -> Bool
@@ -276,9 +241,74 @@ function has_pwl_offset(
     U <: VariableType,
     D <: Union{AbstractDeviceFormulation, AbstractServiceFormulation},
 }
-    return _include_constant_min_gen_power_in_constraint(T, U, D) ||
-           _include_min_gen_power_in_constraint(T, U, D)
+    return _has_pwl_offset(pwl_offset_kind(T, U, D))
 end
+
+_has_pwl_offset(::PWLOffsetKind) = true
+_has_pwl_offset(::NoPWLOffset) = false
+
+"""
+    get_pwl_priced_variable(sense, ::Type{T}, ::Type{F}) -> Type{<:VariableType}
+
+Return the power variable that the offer curve of `sense` prices for component type `T`
+with device formulation `F`. The link row of the block offer constraint holds this variable.
+The build gives the same variable to `add_pwl_cost_term!`.
+"""
+function get_pwl_priced_variable(
+    sense::OfferDirection,
+    ::Type{T},
+    ::Type{F},
+) where {T <: PSY.Component, F <: AbstractDeviceFormulation}
+    error(
+        "No $(string(sense)) offer curve variable is defined for $(nameof(T)) with $(nameof(F))",
+    )
+end
+
+get_pwl_priced_variable(
+    ::OfferDirection,
+    ::Type{<:PSY.ThermalGen},
+    ::Type{<:AbstractThermalFormulation},
+) = ActivePowerVariable
+get_pwl_priced_variable(
+    ::OfferDirection,
+    ::Type{<:PSY.ThermalGen},
+    ::Type{<:Union{AbstractCompactUnitCommitment, ThermalCompactDispatch}},
+) = PowerAboveMinimumVariable
+get_pwl_priced_variable(
+    ::OfferDirection,
+    ::Type{<:PSY.RenewableGen},
+    ::Type{<:AbstractRenewableDispatchFormulation},
+) = ActivePowerVariable
+get_pwl_priced_variable(
+    ::OfferDirection,
+    ::Type{<:PSY.HydroGen},
+    ::Type{<:AbstractHydroFormulation},
+) = ActivePowerVariable
+get_pwl_priced_variable(
+    ::OfferDirection,
+    ::Type{<:PSY.ControllableLoad},
+    ::Type{<:Union{PowerLoadDispatch, PowerLoadInterruption}},
+) = ActivePowerVariable
+get_pwl_priced_variable(
+    ::IncrementalOffer,
+    ::Type{<:PSY.Storage},
+    ::Type{<:AbstractStorageFormulation},
+) = ActivePowerOutVariable
+get_pwl_priced_variable(
+    ::DecrementalOffer,
+    ::Type{<:PSY.Storage},
+    ::Type{<:AbstractStorageFormulation},
+) = ActivePowerInVariable
+get_pwl_priced_variable(
+    ::IncrementalOffer,
+    ::Type{<:PSY.Source},
+    ::Type{ImportExportSourceModel},
+) = ActivePowerOutVariable
+get_pwl_priced_variable(
+    ::DecrementalOffer,
+    ::Type{<:PSY.Source},
+    ::Type{ImportExportSourceModel},
+) = ActivePowerInVariable
 
 """
     get_pwl_anchor_points(container, component, ::Type{U}) -> Vector{Float64}
@@ -320,23 +350,47 @@ function get_pwl_offset_multipliers(
     U <: VariableType,
     D <: Union{AbstractDeviceFormulation, AbstractServiceFormulation},
 }
+    return _kind_multipliers(pwl_offset_kind(T, U, D), container, component)
+end
+
+function _kind_multipliers(
+    ::NoPWLOffset,
+    container::OptimizationContainer,
+    ::PSY.Component,
+)
+    return zeros(length(get_time_steps(container)))
+end
+
+function _kind_multipliers(
+    ::ConstantPWLOffset,
+    container::OptimizationContainer,
+    component::T,
+) where {T <: PSY.Component}
     time_steps = get_time_steps(container)
-    name = PSY.get_name(component)
-    if _include_constant_min_gen_power_in_constraint(T, U, D)
-        # An OnStatusParameter (for example from a SemiContinuousFeedforward) can switch
-        # the unit off. A unit that is not in its axis is always on.
-        if !has_container_key(container, OnStatusParameter, T)
-            return ones(length(time_steps))
-        end
-        return _pwl_offset_multipliers(
-            get_parameter_array(container, OnStatusParameter, T), name, time_steps)
-    elseif _include_min_gen_power_in_constraint(T, U, D)
-        # The OnVariable container holds only the units that are not must-run. A unit that
-        # is not in its axis is must-run and always on.
-        return _pwl_offset_multipliers(
-            get_variable(container, OnVariable, T), name, time_steps)
+    # An OnStatusParameter (for example from a SemiContinuousFeedforward) can switch
+    # the unit off. A unit that is not in its axis is always on.
+    if !has_container_key(container, OnStatusParameter, T)
+        return ones(length(time_steps))
     end
-    return zeros(length(time_steps))
+    return _pwl_offset_multipliers(
+        get_parameter_array(container, OnStatusParameter, T),
+        PSY.get_name(component),
+        time_steps,
+    )
+end
+
+function _kind_multipliers(
+    ::OnVariablePWLOffset,
+    container::OptimizationContainer,
+    component::T,
+) where {T <: PSY.Component}
+    # The OnVariable container holds only the units that are not must-run. A unit that
+    # is not in its axis is must-run and always on.
+    return _pwl_offset_multipliers(
+        get_variable(container, OnVariable, T),
+        PSY.get_name(component),
+        get_time_steps(container),
+    )
 end
 
 # Function barrier: the container gives `status` with an abstract type.
