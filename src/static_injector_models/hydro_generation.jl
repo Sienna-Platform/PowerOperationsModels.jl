@@ -247,10 +247,17 @@ get_expression_multiplier(::Type{OnStatusParameter}, ::Type{ActivePowerRangeExpr
 initial_condition_default(::DeviceStatus, d::PSY.HydroGen, ::AbstractHydroReservoirFormulation) = Float64(is_online(d))
 initial_condition_variable(::DeviceStatus, d::PSY.HydroGen, ::AbstractHydroReservoirFormulation) = OnVariable()
 initial_condition_default(::DevicePower, d::PSY.HydroGen, ::AbstractHydroFormulation) = PSY.get_active_power(d, u"SU")
-# The t = 1 ramp row reads this value. Data outside the power range makes that row infeasible.
-function initial_condition_default(::DevicePower, d::PSY.HydroGen, ::AbstractHydroDispatchFormulation)
+# The t = 1 ramp row reads this value. Data outside the power range at t = 1 makes that row
+# infeasible. A min active power series sets the minimum at t = 1.
+function initial_condition_default(
+    ::DevicePower,
+    d::PSY.HydroGen,
+    ::AbstractHydroDispatchFormulation,
+    container::OptimizationContainer,
+)
     limits = PSY.get_active_power_limits(d, u"SU")
-    return clamp(PSY.get_active_power(d, u"SU"), limits.min, limits.max)
+    p_min = first(min_active_power_values(container, d))
+    return clamp(PSY.get_active_power(d, u"SU"), p_min, limits.max)
 end
 # The t = 1 upper bound of run-of-river is also the max active power series at t = 1.
 function initial_condition_default(
@@ -264,13 +271,20 @@ function initial_condition_default(
     param_container = get_parameter(container, ActivePowerTimeSeriesParameter, V)
     series_1 = IOM.jump_fixed_value(first(get_parameter_column_refs(param_container, name)))
     upper = min(limits.max, series_1 * get_multiplier_array(param_container)[name, 1])
-    return clamp(PSY.get_active_power(d, u"SU"), limits.min, upper)
+    p_min = first(min_active_power_values(container, d))
+    return clamp(PSY.get_active_power(d, u"SU"), p_min, upper)
 end
 # Without a reservation the generation stays in [Pmin, Pmax]. With one, the t = 1 row is
 # feasible from Pmin also, because the unit can generate at Pmin.
-function initial_condition_default(::DevicePower, d::PSY.HydroPumpTurbine, ::AbstractHydroPumpFormulation)
+function initial_condition_default(
+    ::DevicePower,
+    d::PSY.HydroPumpTurbine,
+    ::AbstractHydroPumpFormulation,
+    container::OptimizationContainer,
+)
     limits = PSY.get_active_power_limits(d, u"SU")
-    return clamp(PSY.get_active_power(d, u"SU"), limits.min, limits.max)
+    p_min = first(min_active_power_values(container, d))
+    return clamp(PSY.get_active_power(d, u"SU"), p_min, limits.max)
 end
 initial_condition_variable(::DevicePower, d::PSY.HydroGen, ::AbstractHydroFormulation) = ActivePowerVariable()
 
