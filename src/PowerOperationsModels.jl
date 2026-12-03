@@ -220,13 +220,16 @@ using InfrastructureOptimizationModels # TODO: use explicit imports.
 import InfrastructureOptimizationModels:
     ProductionCostExpression,
     FuelConsumptionExpression,
+    HeatConsumptionExpression,
+    EnergyInputConsumptionExpression,
     ConstituentCostExpression,
     FuelCostExpression,
     StartUpCostExpression,
     ShutDownCostExpression,
     FixedCostExpression,
     VOMCostExpression,
-    CurtailmentCostExpression
+    CurtailmentCostExpression,
+    HeatCostExpression
 
 # Note: add_feedforward_arguments!, add_feedforward_constraints!,
 # get_default_on_variable, get_default_off_variable are defined in POM, not IOM
@@ -922,6 +925,8 @@ export FixedCostExpression
 export VOMCostExpression
 export CurtailmentCostExpression
 export FuelConsumptionExpression
+export HeatConsumptionExpression
+export HeatCostExpression
 export ActivePowerRangeExpressionLB
 export ActivePowerRangeExpressionUB
 export PostContingencyBranchFlow

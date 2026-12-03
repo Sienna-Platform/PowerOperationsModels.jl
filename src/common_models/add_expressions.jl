@@ -23,6 +23,15 @@ _is_fuel_curve(::Nothing) = false
 _is_fuel_curve(::PSY.CostCurve) = false
 _is_fuel_curve(::PSY.EnergyInputCurve) = true
 
+# Whether a device's variable cost fills consumption expression `T`: an `EnergyInputCurve`
+# fills the one its `energy_input_type` names, anything else fills none.
+_fills_consumption_expression(::Any, ::Type{<:EnergyInputConsumptionExpression}) = false
+_fills_consumption_expression(
+    curve::PSY.EnergyInputCurve,
+    ::Type{T},
+) where {T <: EnergyInputConsumptionExpression} =
+    IOM.energy_input_consumption_expression(curve) == T
+
 # Predicates for value-curve shape. Used to decide whether a FuelConsumptionExpression
 # container needs JuMP.QuadExpr storage (vs the cheaper GAE).
 _value_curve_is_quadratic(::PSY.LinearCurve) = false
@@ -62,7 +71,8 @@ function add_expressions!(
 end
 
 """
-Specialized implementation for FuelConsumptionExpression that checks for fuel curves.
+Specialized implementation for the energy input consumption expressions: registers only the
+devices whose `EnergyInputCurve` fills `T`.
 """
 function add_expressions!(
     container::OptimizationContainer,
@@ -70,7 +80,7 @@ function add_expressions!(
     devices::U,
     model::DeviceModel{D, W},
 ) where {
-    T <: FuelConsumptionExpression,
+    T <: EnergyInputConsumptionExpression,
     U <: Vector{D},
     W <: AbstractDeviceFormulation,
 } where {D <: PSY.Component}
@@ -79,7 +89,7 @@ function add_expressions!(
     found_quad_fuel_functions = false
     for d in devices
         fuel_curve = _get_cost_if_exists(PSY.get_operation_cost(d))
-        _is_fuel_curve(fuel_curve) || continue
+        _fills_consumption_expression(fuel_curve, T) || continue
         push!(names, PSY.get_name(d))
         if !found_quad_fuel_functions
             found_quad_fuel_functions =
@@ -127,9 +137,8 @@ end
 Thermal generators get the full constituent decomposition. Constituent expressions
 auto-propagate into `ProductionCostExpression` (see IOM `_propagate_to_production_cost!`),
 so we register the aggregate as well as the parts. `FuelConsumptionExpression` is added
-only when at least one device has an `EnergyInputCurve`, mirroring the existing FuelConsumption
-specialization. A device whose curve takes heat rather than fuel is refused: heat input is
-not modeled yet.
+for the devices whose `EnergyInputCurve` takes `FUEL`, and `HeatConsumptionExpression` with
+`HeatCostExpression` for those that take `HEAT`.
 """
 function add_cost_expressions!(
     container::OptimizationContainer,
@@ -142,25 +151,14 @@ function add_cost_expressions!(
     time_steps = get_time_steps(container)
     n = length(devices)
     all_names = Vector{String}(undef, n)
-    fuel_names = sizehint!(String[], n)
-    has_quad_fuel = false
     for (i, d) in enumerate(devices)
-        name = PSY.get_name(d)
-        all_names[i] = name
-        fuel_curve = _get_cost_if_exists(PSY.get_operation_cost(d))
-        _is_fuel_curve(fuel_curve) || continue
-        IOM._check_fuel_input(d, fuel_curve)
-        push!(fuel_names, name)
-        if !has_quad_fuel
-            has_quad_fuel = _value_curve_is_quadratic(PSY.get_value_curve(fuel_curve))
-        end
+        all_names[i] = PSY.get_name(d)
     end
-    if !isempty(fuel_names)
-        expr_type = has_quad_fuel ? JuMP.QuadExpr : GAE
-        add_expression_container!(
-            container, FuelConsumptionExpression, D, fuel_names, time_steps;
-            expr_type = expr_type,
-        )
+    add_expressions!(container, FuelConsumptionExpression, devices, model)
+    add_expressions!(container, HeatConsumptionExpression, devices, model)
+    if has_container_key(container, HeatConsumptionExpression, D)
+        heat_names = axes(get_expression(container, HeatConsumptionExpression, D))[1]
+        add_expression_container!(container, HeatCostExpression, D, heat_names, time_steps)
     end
     add_expression_container!(container, ProductionCostExpression, D, all_names, time_steps)
     add_expression_container!(container, FuelCostExpression, D, all_names, time_steps)

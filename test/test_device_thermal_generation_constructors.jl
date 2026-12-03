@@ -247,13 +247,15 @@ _static_cost(curve) = PSY.ThermalGenerationCost(;
     end
 end
 
-@testset "A thermal unit whose EnergyInputCurve takes heat fails the build" begin
+@testset "A thermal unit whose EnergyInputCurve takes heat prices its heat" begin
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
     unit = first(get_components(PSY.ThermalStandard, sys))
+    name = PSY.get_name(unit)
+    heat_price = 2.0
     heat = PSY.EnergyInputCurve(;
-        value_curve = PSY.LinearCurve(1.0, 5.0),
+        value_curve = PSY.LinearCurve(9.0, 5.0),
         energy_input_units = PSY.MMBtu,
-        energy_input_cost = 0.0,
+        energy_input_cost = heat_price,
         energy_input_type = PSY.EnergyInputType.HEAT,
     )
     PSY.set_operation_cost!(unit, _static_cost(heat))
@@ -261,7 +263,22 @@ end
         get_thermal_standard_uc_template(), sys; optimizer = HiGHS_optimizer,
     )
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
-          IOM.ModelBuildStatus.FAILED
+          IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    dt = IOM.get_resolution_in_hours(container)
+    rate = 9.0 * IOM.get_model_base_power(container) * dt
+    power = IOM.get_variable(container, ActivePowerVariable, PSY.ThermalStandard)
+    heat_use = IOM.get_expression(container, HeatConsumptionExpression, PSY.ThermalStandard)
+    heat_cost = IOM.get_expression(container, HeatCostExpression, PSY.ThermalStandard)
+    @test axes(heat_use)[1] == [name]
+    @test axes(heat_cost)[1] == [name]
+    @test !IOM.has_container_key(
+        container, FuelConsumptionExpression, PSY.ThermalStandard)
+    for t in IOM.get_time_steps(container)
+        @test JuMP.coefficient(heat_use[name, t], power[name, t]) ≈ rate
+        @test JuMP.coefficient(heat_cost[name, t], power[name, t]) ≈ rate * heat_price
+    end
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 end
 
 ################################### Unit Commitment tests ##################################

@@ -163,7 +163,7 @@ function _add_compact_fuel_curve!(
             IS.get_proportional_term(data),
             IS.get_power_units(cost_function),
             IS.get_energy_input_cost(cost_function),
-            FuelCostExpression,
+            IOM.energy_input_cost_expression(cost_function),
         )
     end
     return
