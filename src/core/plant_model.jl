@@ -29,7 +29,7 @@ mutable struct PlantModel{P <: PSY.PowerPlant, F <: AbstractPlantFormulation}
         duals = Vector{DataType}(),
         attributes = Dict{String, Any}(),
     ) where {P <: PSY.PowerPlant, F <: AbstractPlantFormulation}
-        if isabstracttype(P) || isabstracttype(F)
+        if !isconcretetype(P) || !isconcretetype(F)
             throw(
                 ArgumentError(
                     "The plant model must contain only concrete types: got $P and $F",

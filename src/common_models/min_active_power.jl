@@ -30,6 +30,40 @@ function _per_step_minimum(
     return values.data .* get_multiplier_array(param_container)[name, :].data
 end
 
+# One step of `_per_step_minimum`, without building the whole horizon.
+function _step_minimum(
+    container::OptimizationContainer,
+    ::Type{P},
+    d::V,
+    static_min::Float64,
+    t::Int,
+)::Float64 where {P <: AbstractMinActivePowerParameter, V <: PSY.Component}
+    has_container_key(container, P, V) || return static_min
+    param_container = get_parameter(container, P, V)
+    name = PSY.get_name(d)
+    haskey(get_attributes(param_container).component_name_to_ts_uuid, name) ||
+        return static_min
+    return get_parameter_column_refs(param_container, name)[t] *
+           get_multiplier_array(param_container)[name, t]
+end
+
+"""
+Minimum active power of `d` at time step `t`, read like [`min_active_power_values`](@ref).
+"""
+function min_active_power_value(
+    container::OptimizationContainer,
+    d::PSY.Component,
+    t::Int,
+)::Float64
+    return _step_minimum(
+        container,
+        MinActivePowerTimeSeriesParameter,
+        d,
+        PSY.get_active_power_limits(d, u"SU").min,
+        t,
+    )
+end
+
 """
 Minimum active power of `d` at each time step. The value comes from the
 [`MinActivePowerTimeSeriesParameter`](@ref) series when `d` has one. Otherwise it is the

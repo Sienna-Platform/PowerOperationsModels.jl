@@ -203,3 +203,24 @@ end
         @test occursin(message, read(joinpath(output_dir, "operation_problem.log"), String))
     end
 end
+
+@testset "Combined cycle under a compact unit commitment" begin
+    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    set_device_model!(template, PSY.PowerLoad, StaticPowerLoad)
+    set_device_model!(template, PSY.ThermalStandard, ThermalCompactUnitCommitment)
+    set_plant_model!(template, PSY.CombinedCycleBlock, SharedHRSGHeatBalance)
+    model, status, _ = _cc_build(_cc_system(; duct = nothing), template)
+    @test status == IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    p = IOM.get_variable(container, PowerAboveMinimumVariable, PSY.ThermalStandard)
+    u = IOM.get_variable(container, OnVariable, PSY.ThermalStandard)
+    balance =
+        IOM.get_constraint(container, HRSGHeatBalanceConstraint, PSY.CombinedCycleBlock)
+    # Park City output is 0.65 u + p above minimum, so its fuel is 900 (0.65 u + p) + 50 u.
+    for t in IOM.get_time_steps(container)
+        row = balance["cc__hrsg1", t]
+        @test _cc_coef(row, p["Park City", t]) ≈ -0.3 * 900.0
+        @test _cc_coef(row, u["Park City", t]) ≈ -0.3 * (900.0 * 0.65 + 50.0) + 5.0
+    end
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+end

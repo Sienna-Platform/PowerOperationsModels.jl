@@ -242,6 +242,7 @@ function check_combined_cycle_plant_model(
     haskey(plants_template, nameof(PSY.CombinedCycleBlock)) && return
     for data in resolve_combined_cycle_blocks(sys, devices_template),
         (ca, _) in steam_units(data)
+
         if _takes_heat(PSY.get_operation_cost(ca))
             throw(
                 IS.ConflictingInputsError(
@@ -348,7 +349,7 @@ function unit_power(
     )
     JuMP.add_to_expression!(
         expr,
-        min_active_power_values(container, device)[t],
+        min_active_power_value(container, device, t),
         commitment_term(container, devices_template, device, t),
     )
     return expr
