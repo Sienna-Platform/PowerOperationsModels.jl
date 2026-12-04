@@ -73,9 +73,15 @@ function IOM.set_evaluations!(
     return
 end
 
+# Whether the model reads the schedule of a component. An injector or an HVDC line enters
+# the model only through its device model, so without one its schedule is ignored.
 _reads_schedule(::PowerOperationsProblemTemplate, ::PSY.Component) = true
 _reads_schedule(template::PowerOperationsProblemTemplate, injector::PSY.StaticInjection) =
     _is_modeled(template, typeof(injector))
+_reads_schedule(
+    template::PowerOperationsProblemTemplate,
+    line::Union{PSY.TwoTerminalHVDC, PSY.TModelHVDCLine},
+) = _is_modeled(template, typeof(line))
 
 get_network_formulation(template::PowerOperationsProblemTemplate) =
     get_network_formulation(get_network_model(template))

@@ -937,6 +937,34 @@ end
     @test iszero(JuMP.value(flow[PSY.get_name(line), 2]))
 end
 
+# A template without a model for the HVDC line's type ignores its schedule with a warning, as
+# it does for an injector. A network formulation that cannot follow scheduled AC branches
+# still models a scheduled HVDC line through its status.
+@testset "A schedule on an HVDC line does not fail an ACPNetworkModel build" begin
+    sys = _sys_with_hvdc_tie_out(1:1)
+    acp_model(template) = DecisionModel(
+        template,
+        sys;
+        optimizer = ipopt_optimizer,
+        horizon = _SHORT_HORIZON,
+    )
+    template = PowerOperationsProblemTemplate(NetworkModel(ACPNetworkModel))
+    set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    set_device_model!(template, Line, StaticBranch)
+    unmodeled = acp_model(template)
+    @test_logs (:warn, r"TwoTerminalGenericHVDCLine") match_mode = :any POM.validate_template(
+        unmodeled,
+    )
+    @test build!(unmodeled; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    modeled = acp_model(_hvdc_template(ACPNetworkModel, HVDCTwoTerminalLossless))
+    @test build!(modeled; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    flow = _var(modeled, FlowActivePowerVariable, PSY.TwoTerminalGenericHVDCLine)
+    _check_fixed_only_when_out(flow, "hvdc_tie", 1:1)
+end
+
 # The converter formulations carry constant terms that no status scales, such as the
 # constant loss of `LinearLossConverter`, so a converter schedule is rejected.
 @testset "A schedule on an interconnecting converter fails the build" begin

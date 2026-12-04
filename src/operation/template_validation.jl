@@ -571,12 +571,15 @@ function _check_topology_schedule_formulation(
     return
 end
 
+# Scheduled HVDC lines are modeled through their statuses; scheduled AC branches are not.
 function _check_topology_schedule_formulation(::Type{T}, branches::Vector) where {T}
+    ac_branches = filter(_is_ac_transmission, branches)
+    isempty(ac_branches) && return
     throw(
         IS.ConflictingInputsError(
-            "Scheduled branch outages and switching are not supported by $(T), which \
-             cannot model them. Scheduled branches: \
-             $(join(PSY.get_name.(branches), ", "))",
+            "Scheduled AC branch outages and switching are not supported by $(T), which \
+             cannot model them; only injector and HVDC line schedules are supported. \
+             Scheduled AC branches: $(join(PSY.get_name.(ac_branches), ", "))",
         ),
     )
 end
