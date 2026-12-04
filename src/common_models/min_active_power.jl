@@ -254,7 +254,24 @@ function IOM.get_min_max_bound_values(
     W <: AbstractThermalFormulation,
 }
     limits = get_min_max_bounds(d, RampConstraint, W)
-    pmin = _in_service_minimum(
+    return _min_max_bound_values(
+        AbsoluteBase(),
+        limits,
+        d,
+        ramp_minimum_values(container, d),
+    )
+end
+
+"""
+Minimum active power of `d` at each time step as its ramp rows and their initial condition
+read it: [`min_active_power_values`](@ref), with the minimum at each step where `d` is out of
+service replaced as `_in_service_minimum` describes.
+"""
+function ramp_minimum_values(
+    container::OptimizationContainer,
+    d::V,
+)::Vector{Float64} where {V <: PSY.Component}
+    return _in_service_minimum(
         min_active_power_values(container, d),
         _status_row(
             get_component_statuses(container, V),
@@ -262,7 +279,6 @@ function IOM.get_min_max_bound_values(
             get_time_steps(container),
         ),
     )
-    return _min_max_bound_values(AbsoluteBase(), limits, d, pmin)
 end
 
 # The ramp rows allow a shutdown at step `t` to drop by the minimum at `t`. At a step where
@@ -520,7 +536,9 @@ function _status_before_horizon(
 )
     PSY.get_name(d) in scheduled || return 1.0
     window = status_window(container, get_initial_time(get_settings(container)))
-    return status_before_window(d, window, _status_from_initial_power(d))
+    step = _step_before_window(d, window)
+    _has_status(step) && return _status(step, d, window)
+    return _status_from_initial_power(d)
 end
 
 function _status_from_initial_power(d::PSY.Component)
@@ -576,8 +594,9 @@ function _ramp_initial_values(
 end
 
 # The injector status `s` of `d` and its status-weighted minimum `s_t Pmin_t`, from the step
-# before the horizon, where the minimum is the first one, through the last step. `scheduled`
-# holds the names of the units with an injector status row.
+# before the horizon through the last step. Before the horizon the minimum is the first one
+# of the ramp rows, which is the first in-service minimum when `d` is out at the first step.
+# `scheduled` holds the names of the units with an injector status row.
 function _status_and_level(
     container::OptimizationContainer,
     d::V,
@@ -588,7 +607,7 @@ function _status_and_level(
         _status_before_horizon(container, d, scheduled),
         _status_row(get_component_statuses(container, V), PSY.get_name(d), eachindex(pmin)),
     )
-    return status, status .* vcat(first(pmin), pmin)
+    return status, status .* vcat(first(ramp_minimum_values(container, d)), pmin)
 end
 
 # A unit with a constant commitment holds at least its minimum while in service, and its power
@@ -657,6 +676,70 @@ function check_outage_ramps!(
     end
     return
 end
+
+"""
+Fail the build when a scheduled unit whose commitment is a variable is out of service at the
+first step and its initial power is beyond the drop its first ramp-down row allows: its
+ramp-down limit plus its first ramp minimum, see [`ramp_minimum_values`](@ref). Units under a
+device model with ramp slacks, and units whose initial power a simulation supplies as a
+variable or a parameter, are not checked.
+"""
+function check_first_step_shutdown!(
+    container::OptimizationContainer,
+    ::Type{T},
+    devices::Vector{V},
+    model::DeviceModel{V, W},
+) where {T <: RampConstraint, V <: PSY.ThermalGen, W <: AbstractThermalUnitCommitment}
+    get_use_slacks(model) && return
+    has_container_key(container, InjectorStatusParameter, V) || return
+    has_container_key(container, T, V, "dn") || return
+    has_container_key(container, OnVariable, V) || return
+    ramp_names = Set(axes(IOM.get_constraint(container, IOM.ConstraintKey(T, V, "dn")), 1))
+    committed = Set{String}(axes(get_variable(container, OnVariable, V), 1))
+    statuses = get_component_statuses(container, V)
+    initial_values = _ramp_initial_values(container, T, model)
+    ic_type = _get_initial_condition_type(T, V, W)
+    minutes = IOM.get_minutes_per_period(container)
+    for d in devices
+        name = PSY.get_name(d)
+        name in ramp_names && name in committed || continue
+        iszero(IOM.get_component_status(statuses, name, 1)) || continue
+        first_minimum = first(ramp_minimum_values(container, d))
+        allowed = PSY.get_ramp_limits(d, u"SU/minute").down * minutes + first_minimum
+        _check_first_step_shutdown(
+            d,
+            _initial_power(ic_type, initial_values[name], first_minimum),
+            allowed,
+        )
+    end
+    return
+end
+
+# The initial power of a unit from the initial value of its ramp rows: the power itself, or
+# the power above the first ramp minimum for the compact formulations.
+_initial_power(::Type{DeviceAboveMinPower}, value::Float64, first_minimum::Float64) =
+    value + first_minimum
+_initial_power(_, value, ::Float64) = value
+
+function _check_first_step_shutdown(
+    d::PSY.Component,
+    initial_power::Float64,
+    allowed::Float64,
+)
+    initial_power > allowed + 1e-9 || return
+    throw(
+        IS.ConflictingInputsError(
+            "$(nameof(typeof(d))) $(PSY.get_name(d)) goes out of service at step 1 from an \
+             initial power of $(round(initial_power; sigdigits = 6)) p.u., more than the \
+             drop of $(round(allowed; sigdigits = 6)) p.u. its first ramp-down row allows \
+             (its ramp-down limit plus its minimum before the outage), so its ramp rows are \
+             infeasible. Add ramp slacks to its device model, raise the limit, lower the \
+             initial power or move the outage.",
+        ),
+    )
+end
+
+_check_first_step_shutdown(::PSY.Component, _, ::Float64) = nothing
 
 # The drop to zero and the rise to `first_minimum` at the first step, from a numeric initial
 # power. An initial power that is a variable or a parameter is not known at build.

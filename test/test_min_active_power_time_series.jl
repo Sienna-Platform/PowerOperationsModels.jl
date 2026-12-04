@@ -2684,6 +2684,37 @@ end
     @test all(t -> isapprox(on_and_power(min_up, t).power, 0.0; atol = 1e-6), 3:5)
 end
 
+# A committed unit out from the first step shuts down from its initial power. Its first
+# ramp-down row allows a drop of its ramp-down limit, 0.125 p.u., plus its minimum before the
+# outage, 0.625 p.u.: an initial power of 2.0 p.u. is beyond that drop and fails the build;
+# one of 0.7 p.u. builds and solves.
+@testset "A committed unit out from the first step above its shutdown drop under $(formulation)" for formulation in
+                                                                                                     (
+    ThermalStandardUnitCommitment,
+    ThermalCompactUnitCommitment,
+)
+    model(initial_power) = _slow_must_run_model(
+        formulation;
+        initial_power = _ -> initial_power,
+        pattern = (_, h) -> Float64(h in 1:3),
+        minimum = 0.625,
+        ramp_down = 0.2,
+        must_run = false,
+        others_ramp_freely = true,
+        min_power_series = true,
+    )
+    above = model(2.0)
+    @test _build_for_log(above) == ModelBuildStatus.FAILED
+    @test occursin(
+        r"ThermalStandard Brighton goes out of service at step 1 from an initial .* of 2\.0 p\.u\., more than the drop of 0\.75 p\.u\.",
+        _read_build_log(above),
+    )
+    within = model(0.7)
+    @test _build_for_log(within) == ModelBuildStatus.BUILT
+    @test solve!(within; console_level = Logging.AboveMaxLevel) ==
+          IOM.RunStatus.SUCCESSFULLY_FINALIZED
+end
+
 # The compact rows at the first step compare the power above the minimum with its initial
 # value. A must-run unit out through the previous window rises from zero to its minimum of
 # 0.625 p.u. at the first step, beyond its ramp-up limit of 0.25 p.u. per step.
