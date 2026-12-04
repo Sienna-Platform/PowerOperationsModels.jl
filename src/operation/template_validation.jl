@@ -510,6 +510,9 @@ end
 _is_scheduled_branch(::PSY.Branch) = true
 _is_scheduled_branch(::PSY.Component) = false
 
+_is_ac_transmission(::PSY.ACTransmission) = true
+_is_ac_transmission(::PSY.Component) = false
+
 _check_scheduled_component(::PSY.Component) = nothing
 
 function _check_scheduled_component(converter::PSY.InterconnectingConverter)
