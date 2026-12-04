@@ -53,7 +53,7 @@ const _WINDY_STEPS = 12:14
     @test all(t -> shared[t] > 0.0, _WINDY_STEPS)
     for t in IOM.get_time_steps(container)
         out = t in _WINDY_STEPS
-        @test _fixed_at_zero(p[name, t]) == out
+        @test _fixed_at_zero_only_when(p[name, t], out)
         @test mult[name, t] == PSY.get_max_active_power(unit, u"SU")
         if out
             expected_rhs = 0.0
@@ -192,7 +192,7 @@ end
     entries = [(index, v) for (index, v) in reserve.data if index[2] == _UC_UNIT]
     @test !isempty(entries)
     for (index, v) in entries
-        @test _fixed_at_zero(v) == (last(index) in 4:6)
+        @test _fixed_at_zero_only_when(v, last(index) in 4:6)
     end
 end
 
@@ -867,7 +867,7 @@ end
 
 function _check_fixed_only_when_out(variable, name, steps)
     for t in axes(variable, 2)
-        @test _fixed_at_zero(variable[name, t]) == (t in steps)
+        @test _fixed_at_zero_only_when(variable[name, t], t in steps)
     end
     return
 end
@@ -1534,10 +1534,22 @@ const _APPROVED_FREE_WHILE_OUT = Dict{DataType, Set{DataType}}(
         ),
     )
     model = _built_model(template, sys)
-    @test any(
-        k -> IOM.get_entry_type(k) === POM.PostContingencyDeploymentVariable,
-        keys(IOM.get_variables(_container(model))),
-    )
+    deployment_keys = [
+        k for k in keys(IOM.get_variables(_container(model))) if
+        IOM.get_entry_type(k) === POM.PostContingencyDeploymentVariable
+    ]
+    @test !isempty(deployment_keys)
+    # Deployments are indexed (service, device, outage, t).
+    scheduled = [
+        (index, v) for k in deployment_keys for
+        (index, v) in IOM.get_variables(_container(model))[k].data if
+        index[2] == PSY.get_name(last(contributors))
+    ]
+    @test !isempty(scheduled)
+    @test any(((index, _),) -> last(index) in 4:6, scheduled)
+    for (index, v) in scheduled
+        @test _fixed_at_zero_only_when(v, last(index) in 4:6)
+    end
     _merge_free_types!(free, model)
 
     @test free == _APPROVED_FREE_WHILE_OUT
@@ -1602,6 +1614,6 @@ end
     entries = [(index, v) for (index, v) in reserve.data if index[2] == _UC_UNIT]
     @test !isempty(entries)
     for (index, v) in entries
-        @test _fixed_at_zero(v) == (last(index) in out)
+        @test _fixed_at_zero_only_when(v, last(index) in out)
     end
 end

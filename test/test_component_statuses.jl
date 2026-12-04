@@ -477,20 +477,20 @@ end
     @test line_statuses(explicit_model) == line_statuses(default_model)
 end
 
-# One simulation step of a model that rebuilds every step: the model refreshes its own
-# parameters, then rebuilds for the window that starts at `initial_time`.
-function _simulation_step!(model, initial_time)
-    container = IOM.get_optimization_container(model)
-    IOM.update_model_parameters!(container, model, nothing)
-    IOM.rebuild_model!(model; initial_time = initial_time)
+# One simulation step to the window that starts at `initial_times[window]`: the model's
+# current time moves to that window, the model refreshes its parameters, then rebuilds.
+function _step_to_window!(model, initial_times, window)
+    IOM.set_execution_count!(model, window - 1)
+    IOM.update_model_parameters!(IOM.get_optimization_container(model), model, nothing)
+    IOM.rebuild_model!(model; initial_time = initial_times[window])
     return
 end
 
 function _two_simulation_steps!(model, sys)
     initial_times = sort!(collect(PSY.get_forecast_initial_times(sys)))
     @test length(initial_times) >= 2
-    for initial_time in initial_times[1:2]
-        _simulation_step!(model, initial_time)
+    for window in 1:2
+        _step_to_window!(model, initial_times, window)
     end
     return
 end
@@ -547,15 +547,6 @@ end
     components = POM.scheduled_components(model).components
     @test !_holds(components, lines[1])
     @test _holds(components, lines[2])
-end
-
-# One simulation step to the window that starts at `initial_times[window]`: the model's
-# current time moves to that window, the model refreshes its parameters, then rebuilds.
-function _step_to_window!(model, initial_times, window)
-    IOM.set_execution_count!(model, window - 1)
-    IOM.update_model_parameters!(IOM.get_optimization_container(model), model, nothing)
-    IOM.rebuild_model!(model; initial_time = initial_times[window])
-    return
 end
 
 # An availability schedule on `component` that is out at `out_steps` of the window starting

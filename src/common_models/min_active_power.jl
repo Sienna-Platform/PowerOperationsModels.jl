@@ -615,12 +615,12 @@ function _check_outage_ramps(
         end
         if isone(status[k - 1]) && iszero(status[k])
             _check_outage_ramp(
-                d, k - 1, "goes out of service", "drop from", drop, "ramp-down",
+                d, k - 1, "goes out of service", "drop", drop, "ramp-down",
                 ramp.down * minutes,
             )
         elseif iszero(status[k - 1]) && isone(status[k])
             _check_outage_ramp(
-                d, k - 1, "returns to service", "rise to", rise, "ramp-up",
+                d, k - 1, "returns to service", "rise", rise, "ramp-up",
                 ramp.up * minutes,
             )
         end
@@ -676,11 +676,11 @@ function _check_outage_ramp(
     amount > limit + 1e-9 || return
     throw(
         IS.ConflictingInputsError(
-            "$(nameof(typeof(d))) $(PSY.get_name(d)) $event at step $t with a $change its \
-             minimum of $(round(amount; sigdigits = 6)) p.u., more than its $direction \
-             limit of $(round(limit; sigdigits = 6)) p.u. per step, so its ramp rows are \
-             infeasible. Add ramp slacks to its device model, raise the limit or move the \
-             outage.",
+            "$(nameof(typeof(d))) $(PSY.get_name(d)) $event at step $t, which needs a \
+             $change of $(round(amount; sigdigits = 6)) p.u. in one step, more than its \
+             $direction limit of $(round(limit; sigdigits = 6)) p.u. per step, so its ramp \
+             rows are infeasible. Add ramp slacks to its device model, raise the limit or \
+             move the outage.",
         ),
     )
 end

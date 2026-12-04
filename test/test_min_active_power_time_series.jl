@@ -1553,7 +1553,7 @@ end
     dropping = _slow_must_run_model(formulation; kwargs...)
     @test _build_for_log(dropping) == ModelBuildStatus.FAILED
     @test occursin(
-        r"ThermalStandard Brighton goes out of service at step 3 .* ramp-down limit of",
+        r"ThermalStandard Brighton goes out of service at step 3, .* ramp-down limit of",
         _read_build_log(dropping),
     )
     returning = _slow_must_run_model(
@@ -1564,7 +1564,7 @@ end
     )
     @test _build_for_log(returning) == ModelBuildStatus.FAILED
     @test occursin(
-        r"ThermalStandard Brighton returns to service at step 6 .* ramp-up limit of",
+        r"ThermalStandard Brighton returns to service at step 6, .* ramp-up limit of",
         _read_build_log(returning),
     )
     # Ramp slacks absorb the shortfall, and a ramp-down that covers the drop needs none.
@@ -2614,7 +2614,7 @@ end
     slow = _slow_must_run_model(formulation; kwargs..., ramp_up = pmin -> 0.5 * pmin / 60)
     @test _build_for_log(slow) == ModelBuildStatus.FAILED
     @test occursin(
-        r"ThermalStandard Brighton returns to service at step 1 .* ramp-up limit of",
+        r"ThermalStandard Brighton returns to service at step 1, .* ramp-up limit of",
         _read_build_log(slow),
     )
     @test _build_for_log(_slow_must_run_model(formulation; kwargs...)) ==
@@ -2698,7 +2698,7 @@ end
     without_slacks = _slow_must_run_model(ThermalCompactUnitCommitment; kwargs...)
     @test _build_for_log(without_slacks) == ModelBuildStatus.FAILED
     @test occursin(
-        r"ThermalStandard Brighton returns to service at step 1 .* ramp-up limit of 0\.25 p\.u\.",
+        r"ThermalStandard Brighton returns to service at step 1, which needs a rise of 0\.625 p\.u\. in one step, more than its ramp-up limit of 0\.25 p\.u\. per step",
         _read_build_log(without_slacks),
     )
     with_slacks =
