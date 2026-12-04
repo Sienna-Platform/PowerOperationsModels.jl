@@ -1151,13 +1151,8 @@ end
     model = _built_model(_sc_template(; sc_types = ()), _c_sys5())
     rep = POM._representative_branch(_network_model(model), PSY.Line, "4")
     rows = POM._PostContingencyRows()
-    push!(rows.rows, zeros(3))
-    contingency = POM._ContingencySteps(
-        [[0, 1]],
-        [zeros(2)],
-        [trues(2)],
-        [POM.OutageShiftAdjustment[] for _ in 1:2],
-    )
+    push!(rows.lengths, 3)
+    contingency = POM._ContingencySteps([[0, 1]], [zeros(2)], [trues(2)], [0, 0])
     nodal = [JuMP.AffExpr(0.0) for _ in 1:5, _ in 1:2]
     resolved = [1 => POM.RepresentativeBranch[rep]]
     @test_throws r"branch/arc '4'" POM._assert_post_contingency_row_dimensions(
@@ -1166,9 +1161,9 @@ end
         resolved,
         nodal,
     )
-    push!(rows.rows, zeros(5))
+    push!(rows.lengths, 5)
     contingency.row_of_step[1][1] = 2
-    rows.rows[1] = zeros(5)
+    rows.lengths[1] = 5
     @test POM._assert_post_contingency_row_dimensions(
         rows,
         [contingency],
@@ -1203,13 +1198,16 @@ end
             [JuMP.AffExpr(0.0, vars[2, t] => 1.0) for t in 1:2],
         ),
     ]
-    for arc in ((1, 2), (4, 5)), t in 1:2
-        from_sparse = JuMP.AffExpr(0.0)
-        from_dense = JuMP.AffExpr(0.0)
-        POM._add_shift_adjustments!(from_sparse, adjustments, sparse_row, arc, t)
-        POM._add_shift_adjustments!(from_dense, adjustments, Vector(sparse_row), arc, t)
-        @test from_sparse == from_dense
-        @test !isempty(JuMP.linear_terms(from_sparse))
+    for arc in ((1, 2), (4, 5))
+        coefficients = POM._shift_coefficients(sparse_row, adjustments, arc)
+        @test coefficients == POM._shift_coefficients(Vector(sparse_row), adjustments, arc)
+        # The adjustment on the monitored arc itself also removes its own offset.
+        @test coefficients[1] == sparse_row[3] - sparse_row[4] - Float64(arc == (1, 2))
+        for t in 1:2
+            expression = JuMP.AffExpr(0.0)
+            POM._add_shift_adjustments!(expression, adjustments, coefficients, t)
+            @test !isempty(JuMP.linear_terms(expression))
+        end
     end
 end
 
