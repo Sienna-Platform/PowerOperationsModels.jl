@@ -10,6 +10,8 @@ Name of the time series that schedules a switch's `branch_status` field: 1.0 whe
 """
 const BRANCH_STATUS_SCHEDULE = "branch_status"
 
+IOM.get_system_uuid(sys::PSY.System) = PSY.get_system_uuid(sys)
+
 """
     IOM.schedule_candidates(sys::PSY.System) -> Vector{IS.InfrastructureSystemsComponent}
 
@@ -23,8 +25,6 @@ A `BRANCH_STATUS_SCHEDULE` series on a device that is not a switch is an error r
 this scan; the `candidates` form of [`topology_schedule_components`](@ref) does not check
 for it.
 """
-IOM.get_system_uuid(sys::PSY.System) = PSY.get_system_uuid(sys)
-
 function IOM.schedule_candidates(sys::PSY.System)
     candidates = IS.InfrastructureSystemsComponent[]
     for device in PSY.get_components(PSY.Device, sys)
@@ -372,37 +372,24 @@ function _schedule_values(component, name::String, window::StatusWindow)
 end
 
 """
-    has_status_before_window(component, window) -> Bool
-
-Whether the injector status of `component` at the step before `window` starts is known. A
-component without an availability schedule is in service there; a schedule decides wherever
-it has a value at that step, which it does not before the first window of a run.
-"""
-function has_status_before_window(
-    component::PSY.StaticInjection,
-    window::StatusWindow,
-)::Bool
-    PSY.has_time_series(component, AVAILABLE_SCHEDULE) || return true
-    PSY.has_time_series(component, _series_type(window), AVAILABLE_SCHEDULE) ||
-        return false
-    metadata = _schedule_metadata(component, AVAILABLE_SCHEDULE, window)
-    return _has_value_at(metadata, _step_before(metadata, window))
-end
-
-"""
-    status_before_window(component, window) -> Float64
+    status_before_window(component, window, unknown::Float64) -> Float64
 
 Injector status of `component` at the step before `window` starts, from its availability
-schedule: 1.0 in service, 0.0 out. A component without the schedule is in service. Defined
-where [`has_status_before_window`](@ref) is true.
+schedule: 1.0 in service, 0.0 out. A component without the schedule is in service. Where the
+schedule has no value at that step, as before the first window of a run, the status is
+`unknown`.
 """
 function status_before_window(
     component::PSY.StaticInjection,
     window::StatusWindow,
+    unknown::Float64,
 )::Float64
     PSY.has_time_series(component, AVAILABLE_SCHEDULE) || return 1.0
+    PSY.has_time_series(component, _series_type(window), AVAILABLE_SCHEDULE) ||
+        return unknown
     metadata = _schedule_metadata(component, AVAILABLE_SCHEDULE, window)
     previous = _step_before(metadata, window)
+    _has_value_at(metadata, previous) || return unknown
     value = _schedule_value_at(metadata, component, AVAILABLE_SCHEDULE, previous, window)
     _check_binary_schedule_value(value, component, AVAILABLE_SCHEDULE, previous)
     return value
