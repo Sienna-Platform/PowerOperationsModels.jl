@@ -175,15 +175,37 @@ function _add_controlled_shift_injections!(
     _foreach_branch(_all_branches(network_model, T)) do rep
         _phase_controlled(rep, branch_model, network_model) || return
         push!(controlled_arcs, rep.arc)
-        b = _dc_susceptance(rep)
         from_no, to_no = rep.arc
-        carries_flow = _step_carries_flow(rep, ts, time_steps)
-        for t in time_steps
-            _at(carries_flow, t) || continue
-            angle = phase_var[rep.name, t]
-            JuMP.add_to_expression!(nodal_expr[from_no, t], b, angle)
-            JuMP.add_to_expression!(nodal_expr[to_no, t], -b, angle)
-        end
+        _add_controlled_shift_pair!(
+            nodal_expr,
+            from_no,
+            to_no,
+            rep,
+            _phase_row(phase_var, rep.name),
+            ts,
+            time_steps,
+        )
+    end
+    return
+end
+
+# A phase-controlled arc's `±b·α` pair, `+b·α` at row `from_row` and `-b·α` at `to_row`, at
+# the steps its entry carries flow.
+function _add_controlled_shift_pair!(
+    injections::AbstractMatrix{JuMP.AffExpr},
+    from_row::Int,
+    to_row::Int,
+    rep::RepresentativeBranch,
+    phase_row::Vector{JuMP.VariableRef},
+    ts::StepTopology,
+    time_steps::UnitRange{Int},
+)
+    b = _dc_susceptance(rep)
+    carries_flow = _step_carries_flow(rep, ts, time_steps)
+    for t in time_steps
+        _at(carries_flow, t) || continue
+        JuMP.add_to_expression!(injections[from_row, t], b, phase_row[t])
+        JuMP.add_to_expression!(injections[to_row, t], -b, phase_row[t])
     end
     return
 end
@@ -245,23 +267,40 @@ function _add_shift_injections!(
             controlled_arcs,
         )
     end
-    # Every other arc keeps its stored constant. This sweeps the reduced arc axis rather
-    # than the template's branch models because `requires_all_branch_models` is false for
-    # PTDF networks: a shifted arc whose branch type has no DeviceModel is still in the
-    # PTDF, so iterating only modeled types would silently drop its injection.
-    nodal_expr = get_expression(container, ActivePowerBalance, PSY.ACBus)
-    time_steps = get_time_steps(container)
+    _add_static_shift_injections!(
+        get_expression(container, ActivePowerBalance, PSY.ACBus),
+        identity,
+        network_model,
+        controlled_arcs,
+        get_time_steps(container),
+    )
+    return
+end
+
+# The step shift-injection pair of every arc not in `controlled_arcs`: `+s` at row
+# `row_of(from)` and `-s` at row `row_of(to)`. This sweeps the reduced arc axis rather than
+# the template's branch models because `requires_all_branch_models` is false for PTDF
+# networks: a shifted arc whose branch type has no DeviceModel is still in the network, so
+# iterating only modeled types would silently drop its injection.
+function _add_static_shift_injections!(
+    injections::AbstractMatrix{JuMP.AffExpr},
+    row_of::F,
+    network_model::NetworkModel,
+    controlled_arcs::AbstractSet{Tuple{Int, Int}},
+    time_steps::UnitRange{Int},
+) where {F <: Function}
     network_reduction = get_network_reduction(network_model)
     ts = get_step_topology(network_model)
     for arc in PNM.get_arc_axis(network_reduction)
         arc in controlled_arcs && continue
-        injections = _step_shift_injections(network_reduction, ts, arc, time_steps)
-        all(iszero, injections) && continue
-        from_no, to_no = arc
+        steps = _step_shift_injections(network_reduction, ts, arc, time_steps)
+        all(iszero, steps) && continue
+        from_row = row_of(arc[1])
+        to_row = row_of(arc[2])
         for t in time_steps
-            injection = _at(injections, t)
-            JuMP.add_to_expression!(nodal_expr[from_no, t], injection)
-            JuMP.add_to_expression!(nodal_expr[to_no, t], -injection)
+            injection = _at(steps, t)
+            JuMP.add_to_expression!(injections[from_row, t], injection)
+            JuMP.add_to_expression!(injections[to_row, t], -injection)
         end
     end
     return

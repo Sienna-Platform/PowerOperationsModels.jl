@@ -593,6 +593,11 @@ _unparameterized_rating(
     model::DeviceModel,
 ) =
     _branch_rating(entry, model)
+_unparameterized_rating(
+    ::Type{PostContingencyBranchRatingTimeSeriesParameter},
+    entry,
+    ::DeviceModel,
+) = _emergency_rating(entry)
 
 # Rating of parameter `P` at step `t`: `param_t * stored` while the arc's own entry conducts
 # (or the arc is out, which leaves its rating row inert). Otherwise the in-service entry
@@ -889,12 +894,19 @@ function _assert_flow_expression_dimensions(
     return
 end
 
+# The indices and values of the entries of a PTDF or MODF row above `PTDF_ZERO_TOL` in
+# magnitude. A sparse row follows the same rule as a dense one: a stored entry at or below the
+# tolerance is dropped.
 function _nz_entries(ptdf_col::Vector{Float64})
     idx = [i for i in eachindex(ptdf_col) if abs(ptdf_col[i]) > PTDF_ZERO_TOL]
     return idx, ptdf_col[idx]
 end
-_nz_entries(ptdf_col::SparseArrays.SparseVector{Float64, Int}) =
-    (SparseArrays.nonzeroinds(ptdf_col), SparseArrays.nonzeros(ptdf_col))
+
+function _nz_entries(ptdf_col::SparseArrays.SparseVector{Float64, Int})
+    vals = SparseArrays.nonzeros(ptdf_col)
+    keep = findall(v -> abs(v) > PTDF_ZERO_TOL, vals)
+    return SparseArrays.nonzeroinds(ptdf_col)[keep], vals[keep]
+end
 
 # Upper bound on the merged term count: one variable can appear at several buses.
 _flow_term_hint(nodal::Matrix{JuMP.AffExpr}, nz_idx::Vector{Int}, t::Int) =
