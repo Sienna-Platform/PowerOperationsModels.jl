@@ -265,7 +265,9 @@ function _schedule_coverage(
 end
 
 # A forecast is read from the one window that starts at the read's initial time, so the read
-# is covered from that time to the end of the window's horizon.
+# is covered from that time to the end of the window's horizon. The status before a window
+# is a sample of the previous window, so the windows must start a whole number of steps
+# apart.
 function _schedule_coverage(
     metadata::IS.TimeSeriesMetadata{<:IS.Forecast},
     initial_time::Dates.DateTime,
@@ -273,6 +275,18 @@ function _schedule_coverage(
 )
     first_time = IS.get_initial_timestamp(metadata)
     interval = IS.get_interval(metadata)
+    resolution = IS.get_resolution(metadata)
+    if IS.get_count(metadata) > 1 &&
+       !iszero(Dates.Millisecond(interval) % Dates.Millisecond(resolution))
+        throw(
+            IS.ConflictingInputsError(
+                "$series has windows starting every $(Dates.canonicalize(interval)) at a \
+                 resolution of $(Dates.canonicalize(resolution)). Schedule forecasts need \
+                 an interval that is a whole number of resolution steps, so that the step \
+                 before each window is a sample of the previous one.",
+            ),
+        )
+    end
     last_window = first_time + (IS.get_count(metadata) - 1) * interval
     # A single-window forecast has a zero interval, so the grid test needs the first window
     # handled on its own.
