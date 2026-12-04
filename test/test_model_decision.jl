@@ -432,7 +432,7 @@ end
     res = OptimizationProblemOutputs(model)
     @test length(list_variable_names(res)) == 1
     @test length(list_dual_names(res)) == 1
-    @test get_model_base_power(res) == 100.0
+    @test get_global_normalization_constant(res) == 100.0
     @test isa(get_objective_value(res), Float64)
     @test isa(res.variable_values, Dict{IOM.VariableKey, DataFrames.DataFrame})
     @test isa(
@@ -1176,7 +1176,7 @@ end
         settings,
         JuMP.Model(),
         PSY.SingleTimeSeries;
-        base_power = PSY.get_base_power(sys_sts, u"NU"),
+        global_normalization_constant = PSY.get_base_power(sys_sts, u"NU"),
         system_uuid = PSY.get_system_uuid(sys_sts),
     )
     @test IOM.get_initial_time(container) == IOM.UNSET_INI_TIME

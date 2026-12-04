@@ -50,7 +50,7 @@ function construct_device!(
     devices = get_device_cache(model)
 
     add_parameters!(container, ActivePowerTimeSeriesParameter, devices, model)
-    process_market_bid_parameters!(container, devices, model)
+    process_cost_parameters!(container, devices, model)
 
     # Expression
     add_to_expression!(
@@ -88,7 +88,7 @@ function construct_device!(
     devices = get_device_cache(model)
 
     add_parameters!(container, ActivePowerTimeSeriesParameter, devices, model)
-    process_market_bid_parameters!(container, devices, model)
+    process_cost_parameters!(container, devices, model)
 
     # Expression
     add_to_expression!(
@@ -169,7 +169,7 @@ function construct_device!(
             )
         end
     end
-    process_market_bid_parameters!(container, devices, model)
+    process_cost_parameters!(container, devices, model)
 
     add_expressions!(container, ProductionCostExpression, devices, model)
 
@@ -321,7 +321,7 @@ function construct_device!(
             )
         end
     end
-    process_market_bid_parameters!(container, devices, model)
+    process_cost_parameters!(container, devices, model)
 
     add_to_expression!(
         container,
@@ -415,7 +415,7 @@ function construct_device!(
 
     add_parameters!(container, ActivePowerTimeSeriesParameter, devices, model)
     _handle_common_hydro_parameters!(container, devices, model)
-    process_market_bid_parameters!(container, devices, model)
+    process_cost_parameters!(container, devices, model)
 
     add_expressions!(container, ProductionCostExpression, devices, model)
     if has_service_model(model)
@@ -491,7 +491,7 @@ function construct_device!(
 
     add_parameters!(container, ActivePowerTimeSeriesParameter, devices, model)
     _handle_common_hydro_parameters!(container, devices, model)
-    process_market_bid_parameters!(container, devices, model)
+    process_cost_parameters!(container, devices, model)
 
     add_expressions!(container, ProductionCostExpression, devices, model)
     if has_service_model(model)
@@ -822,7 +822,7 @@ function construct_device!(
     )
 
     add_expressions!(container, ProductionCostExpression, devices, model)
-    process_market_bid_parameters!(container, devices, model)
+    process_cost_parameters!(container, devices, model)
 
     if has_service_model(model)
         add_expressions!(container, HydroServedReserveUpExpression, devices, model)
@@ -956,7 +956,7 @@ function construct_device!(
     )
 
     add_expressions!(container, ProductionCostExpression, devices, model)
-    process_market_bid_parameters!(container, devices, model)
+    process_cost_parameters!(container, devices, model)
 
     if has_service_model(model)
         add_expressions!(container, HydroServedReserveUpExpression, devices, model)
@@ -1048,7 +1048,7 @@ function construct_device!(
     )
 
     add_expressions!(container, ProductionCostExpression, devices, model)
-    process_market_bid_parameters!(container, devices, model)
+    process_cost_parameters!(container, devices, model)
 
     if has_service_model(model)
         add_expressions!(container, HydroServedReserveUpExpression, devices, model)
@@ -1185,7 +1185,7 @@ function construct_device!(
     )
 
     add_expressions!(container, ProductionCostExpression, devices, model)
-    process_market_bid_parameters!(container, devices, model)
+    process_cost_parameters!(container, devices, model)
 
     if has_service_model(model)
         add_expressions!(container, HydroServedReserveUpExpression, devices, model)
@@ -1337,7 +1337,7 @@ function _add_hydro_water_factor_model_turbine_arguments!(
         model,
         network_model,
     )
-    process_market_bid_parameters!(container, devices, model)
+    process_cost_parameters!(container, devices, model)
 
     add_expressions!(container, ProductionCostExpression, devices, model)
     if has_service_model(model)
@@ -1747,7 +1747,7 @@ function _add_hydro_turbine_water_arguments!(
         network_model,
     )
 
-    process_market_bid_parameters!(container, devices, model)
+    process_cost_parameters!(container, devices, model)
     if has_service_model(model)
         error("$D does not support service models yet")
         add_expressions!(container, HydroServedReserveUpExpression, devices, model)
@@ -1970,7 +1970,7 @@ function construct_device!(
         )
     end
 
-    process_market_bid_parameters!(container, devices, model)
+    process_cost_parameters!(container, devices, model)
     add_to_expression!(
         container,
         ActivePowerRangeExpressionLB,
@@ -2059,7 +2059,7 @@ function construct_device!(
         )
     end
 
-    process_market_bid_parameters!(container, devices, model)
+    process_cost_parameters!(container, devices, model)
     add_to_expression!(
         container,
         ActivePowerRangeExpressionLB,
@@ -2230,7 +2230,7 @@ function construct_device!(
         )
     end
 
-    process_market_bid_parameters!(container, devices, model)
+    process_cost_parameters!(container, devices, model)
     add_to_expression!(
         container,
         ActivePowerRangeExpressionLB,
@@ -2324,7 +2324,7 @@ function construct_device!(
         )
     end
 
-    process_market_bid_parameters!(container, devices, model)
+    process_cost_parameters!(container, devices, model)
     add_to_expression!(
         container,
         ActivePowerRangeExpressionLB,

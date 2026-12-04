@@ -368,7 +368,7 @@ function construct_device!(
     if has_service_model(model)
         _add_ancillary_services!(container, devices, stage, model, network_model)
     end
-    process_market_bid_parameters!(container, devices, model, true, true)
+    process_cost_parameters!(container, devices, model, true, true)
 
     add_feedforward_arguments!(container, sys, model, devices)
     add_event_arguments!(container, devices, model, network_model)
@@ -532,7 +532,7 @@ function construct_device!(
         _add_ancillary_services!(container, devices, stage, model, network_model)
     end
 
-    process_market_bid_parameters!(container, devices, model, true, true)
+    process_cost_parameters!(container, devices, model, true, true)
 
     add_feedforward_arguments!(container, sys, model, devices)
     add_event_arguments!(container, devices, model, network_model)

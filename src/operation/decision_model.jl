@@ -22,10 +22,11 @@ function DecisionModel(
     return DecisionModel{M}(template, sys, jump_model; _system_kwargs(sys)..., kwargs...)
 end
 
-# The base power and UUID of `sys` that IOM stores in the model container.
+# The base power and UUID of `sys` that IOM stores in the model container. The base power is
+# the global normalization constant of the model.
 function _system_kwargs(sys::PSY.System)
     return (
-        base_power = PSY.get_base_power(sys, u"NU"),
+        global_normalization_constant = PSY.get_base_power(sys, u"NU"),
         system_uuid = PSY.get_system_uuid(sys),
     )
 end

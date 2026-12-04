@@ -366,7 +366,7 @@ end
     for S in (RateofChangeConstraintSlackUp, RateofChangeConstraintSlackDown)
         @test !haskey(IOM.get_variables(container), IOM.VariableKey(S, HydroDispatch))
     end
-    base_power = IOM.get_model_base_power(container)
+    base_power = IOM.get_global_normalization_constant(container)
     name = get_name(hy)
     coef = obj_coef(container, HydroEnergyShortageVariable, HydroDispatch, name, 1)
     @test coef == penalty * base_power
@@ -979,7 +979,7 @@ end
 
     container = IOM.get_optimization_container(model)
     time_steps = IOM.get_time_steps(container)
-    base_power = IOM.get_model_base_power(container)
+    base_power = IOM.get_global_normalization_constant(container)
     constraint = IOM.get_constraint(container, TurbinePowerOutputConstraint, HydroTurbine)
     power = IOM.get_variable(container, ActivePowerVariable, HydroTurbine)
     flow = IOM.get_variable(container, HydroTurbineFlowRateVariable, HydroTurbine)
@@ -1810,7 +1810,7 @@ function _water_model_initial_volume_terms(initial_level::Float64)
     scale =
         Dates.value(Dates.Minute(IOM.get_resolution(container))) / 60.0 *
         PSY.get_efficiency(turbine) * POM.WATER_DENSITY * POM.GRAVITATIONAL_CONSTANT /
-        IOM.get_model_base_power(container)
+        IOM.get_global_normalization_constant(container)
     return inventory_constant, flow_coefficient, scale
 end
 

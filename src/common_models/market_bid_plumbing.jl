@@ -128,6 +128,15 @@ _get_parameter_field(
     },
     op_cost::PSY.OfferCurveCost,
 ) = get_input_offer_curves(op_cost)
+_get_parameter_field(
+    ::Type{
+        <:Union{
+            CostCurvePiecewiseLinearSlopeParameter,
+            CostCurvePiecewiseLinearBreakpointParameter,
+        },
+    },
+    op_cost::PSY.OperationalCost,
+) = PSY.get_variable_operation_cost(op_cost)
 
 #################################################################################
 # Section 4: Device Cost Detection Predicates (generic)
@@ -143,6 +152,23 @@ _has_import_export_cost(device::PSY.Source) =
     _has_import_export_cost(PSY.get_operation_cost(device))
 _has_import_export_cost(::IEC_TYPES) = true
 _has_import_export_cost(::PSY.OperationalCost) = false
+
+# A plain time series CostCurve (not an offer) gets the CostCurveSense parameters.
+_has_ts_cost_curve(device::PSY.StaticInjection) =
+    _has_ts_cost_curve(device, PSY.get_operation_cost(device))
+_has_ts_cost_curve(::PSY.RenewableNonDispatch) = false
+_has_ts_cost_curve(::PSY.PowerLoad) = false
+_has_ts_cost_curve(::PSY.StaticInjection, ::PSY.OfferCurveCost) = false
+_has_ts_cost_curve(::PSY.StaticInjection, ::PSY.HydroReservoirCost) = false
+_has_ts_cost_curve(::PSY.StaticInjection, cost::PSY.OperationalCost) =
+    _is_ts_pwl_curve(PSY.get_variable_operation_cost(cost))
+
+_has_ts_cost_curve(::PSY.StaticInjection, cost::PSY.StorageCost) =
+    _is_ts_pwl_curve(PSY.get_charge_variable_cost(cost)) ||
+    _is_ts_pwl_curve(PSY.get_discharge_variable_cost(cost))
+
+_is_ts_pwl_curve(::PSY.CostCurve{<:PSY.TimeSeriesPiecewiseIncrementalCurve}) = true
+_is_ts_pwl_curve(::IS.ProductionVariableCostCurve) = false
 
 _has_offer_curve_cost(device::IS.InfrastructureSystemsComponent) =
     _has_market_bid_cost(device) || _has_import_export_cost(device)
@@ -216,11 +242,13 @@ _validate_occ_subtype(
     ::String,
 ) = nothing
 
-_expected_curvature(::IncrementalOffer) = "convex"
-_expected_curvature(::DecrementalOffer) = "concave"
+expected_curvature(::IncrementalOffer) = "convex"
+expected_curvature(::DecrementalOffer) = "concave"
+expected_curvature(::CostCurveSense) = "convex"
 
-function _throw_pwl_curvature_error(
-    dir::OfferDirection,
+"Throw an `ArgumentError` for a PWL cost curve whose curvature does not fit `dir`."
+function throw_pwl_curvature_error(
+    dir::IOM.AbstractPiecewiseLinearCostSense,
     component::PSY.Component,
     suffix::String,
 )
@@ -228,7 +256,7 @@ function _throw_pwl_curvature_error(
         ArgumentError(
             "$(uppercasefirst(string(dir))) cost curve for " *
             "$(nameof(typeof(component))) $(PSY.get_name(component)) " *
-            "is non-$(_expected_curvature(dir))$suffix",
+            "is non-$(expected_curvature(dir))$suffix",
         ),
     )
 end
@@ -253,7 +281,7 @@ function _validate_pwl_cost_curve(
 )
     data = IS.get_function_data(IS.get_value_curve(curve))
     if !IOM.validate_pwl_cost_data(dir, data)
-        _throw_pwl_curvature_error(dir, component, "")
+        throw_pwl_curvature_error(dir, component, "")
     end
     return
 end
@@ -266,13 +294,13 @@ _validate_pwl_cost_curve(
 
 # One curve for each time step. The error names the first step with a wrong curvature.
 function _validate_pwl_cost_series(
-    dir::OfferDirection,
+    dir::IOM.AbstractPiecewiseLinearCostSense,
     component::PSY.Component,
     series::AbstractVector{IS.PiecewiseStepData},
 )
     for (t, data) in enumerate(series)
         if !IOM.validate_pwl_cost_data(dir, data)
-            _throw_pwl_curvature_error(dir, component, " at time step $t")
+            throw_pwl_curvature_error(dir, component, " at time step $t")
         end
     end
     return
@@ -397,14 +425,104 @@ function process_import_export_parameters!(
     end
 end
 
-"Validate MarketBidCosts and add the appropriate parameters"
-function process_market_bid_parameters!(
+function _throw_unsupported_ts_cost_curve(component::PSY.Component, detail::String)
+    throw(
+        ArgumentError(
+            "A time series PWL cost curve is not supported for " *
+            "$(nameof(typeof(component))) $(PSY.get_name(component)): $detail",
+        ),
+    )
+end
+
+# CostCurveSense has no parameter for the cost at minimum power.
+_check_no_cost_at_minimum(::OnVariablePWLOffset, device::PSY.Component) =
+    _throw_unsupported_ts_cost_curve(
+        device,
+        "the formulation prices the curve at minimum power. Use a MarketBidTimeSeriesCost.",
+    )
+_check_no_cost_at_minimum(::PWLOffsetKind, ::PSY.Component) = nothing
+
+# CostCurveSense enters the objective with a positive sign.
+function _check_cost_curve_sign(
+    multiplier::Float64,
+    device::PSY.Component,
+    ::Type{F},
+) where {F <: AbstractDeviceFormulation}
+    if multiplier != IOM.get_objective_sign(CostCurveSense())
+        _throw_unsupported_ts_cost_curve(
+            device,
+            "$(nameof(F)) has a negative objective sign.",
+        )
+    end
+    return
+end
+
+function _check_ts_cost_curve_support(
+    device::D,
+    ::Type{F},
+) where {D <: PSY.Component, F <: AbstractDeviceFormulation}
+    V = get_pwl_priced_variable(CostCurveSense(), D, F)
+    _check_no_cost_at_minimum(pwl_offset_kind(D, V, F), device)
+    _check_cost_curve_sign(objective_function_multiplier(V, F), device, F)
+    return
+end
+
+# The charge and the discharge curves would share one parameter container.
+_check_ts_cost_curve_support(
+    device::PSY.Storage,
+    ::Type{<:AbstractDeviceFormulation},
+) = _throw_unsupported_ts_cost_curve(
+    device,
+    "the charge and discharge curves share one parameter container. " *
+    "Use a MarketBidTimeSeriesCost.",
+)
+
+# The shift up and the shift down variables have no priced variable for a plain curve.
+_check_ts_cost_curve_support(device::PSY.ShiftablePowerLoad, ::Type{PowerLoadShift}) =
+    _throw_unsupported_ts_cost_curve(
+        device,
+        "the shift up and shift down variables have no single priced variable.",
+    )
+
+# The breakpoint parameter validates the curve data when it fills the parameter.
+function _process_cost_curve_parameters!(
+    container::OptimizationContainer,
+    devices_in,
+    model::DeviceModel{D, F},
+) where {D <: PSY.Component, F <: AbstractDeviceFormulation}
+    devices = [d for d in devices_in if _has_ts_cost_curve(d)]
+    isempty(devices) && return
+    for device in devices
+        _check_ts_cost_curve_support(device, F)
+    end
+    add_parameters!(container, CostCurvePiecewiseLinearSlopeParameter, devices, model)
+    add_parameters!(container, CostCurvePiecewiseLinearBreakpointParameter, devices, model)
+    return
+end
+
+# A FixedOutput device has no cost in the model, so it needs no cost curve parameters.
+function _process_cost_curve_parameters!(
+    ::OptimizationContainer,
+    devices_in,
+    ::DeviceModel{<:PSY.Device, FixedOutput},
+)
+    return
+end
+
+"""
+Add the parameters of the time series cost curves of `devices_in`. A plain time series
+`CostCurve` gets the [`CostCurveSense`](@ref) parameters. The function validates a
+`MarketBidCost`. It adds the offer parameters of the sides that `incremental` and
+`decremental` select.
+"""
+function process_cost_parameters!(
     container::OptimizationContainer,
     devices_in,
     model::DeviceModel,
     incremental::Bool = true,
     decremental::Bool = false,
 )
+    _process_cost_curve_parameters!(container, devices_in, model)
     devices = [d for d in devices_in if _has_market_bid_cost(d)]
     isempty(devices) && return
 
@@ -461,19 +579,6 @@ function IOM.add_variable_cost_to_objective!(
         )
     end
     add_pwl_cost_term!(IncrementalOffer(), container, component, T, U)
-    return
-end
-
-function IOM.add_variable_cost_to_objective!(
-    container::OptimizationContainer,
-    ::Type{T},
-    component::PSY.Component,
-    curve::PSY.CostCurve{<:PSY.TimeSeriesPiecewiseIncrementalCurve},
-    ::Type{U},
-    units_scaling_multiplier::Float64,
-) where {T <: VariableType, U <: AbstractDeviceFormulation}
-    add_pwl_cost_term!(
-        IncrementalOffer(), container, component, T, U, curve, units_scaling_multiplier)
     return
 end
 

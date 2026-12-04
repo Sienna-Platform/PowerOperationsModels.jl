@@ -575,10 +575,8 @@ function _get_time_series_name(
     ::DeviceModel,
 ) where {
     T <: Union{
-        IncrementalPiecewiseLinearSlopeParameter,
-        IncrementalPiecewiseLinearBreakpointParameter,
-        DecrementalPiecewiseLinearSlopeParameter,
-        DecrementalPiecewiseLinearBreakpointParameter,
+        AbstractPiecewiseLinearSlopeParameter,
+        AbstractPiecewiseLinearBreakpointParameter,
     },
 }
     return _ts_name_from_key(device, _device_offer_curve_ts_key(T, device))
@@ -606,29 +604,14 @@ _param_to_vars(::Type{ShutdownCostParameter}, ::Type{<:AbstractThermalFormulatio
 _param_to_vars(::Type{<:AbstractCostAtMinParameter}, ::Type{<:AbstractDeviceFormulation}) =
     (OnVariable,)
 _param_to_vars(
-    ::Union{
-        Type{IncrementalPiecewiseLinearSlopeParameter},
-        Type{IncrementalPiecewiseLinearBreakpointParameter},
+    ::Type{P},
+    ::Type{<:Union{AbstractDeviceFormulation, AbstractServiceFormulation}},
+) where {
+    P <: Union{
+        AbstractPiecewiseLinearSlopeParameter,
+        AbstractPiecewiseLinearBreakpointParameter,
     },
-    ::Type{<:AbstractDeviceFormulation},
-) =
-    (PiecewiseLinearBlockIncrementalOffer,)
-_param_to_vars(
-    ::Union{
-        Type{DecrementalPiecewiseLinearSlopeParameter},
-        Type{DecrementalPiecewiseLinearBreakpointParameter},
-    },
-    ::Type{<:AbstractDeviceFormulation},
-) =
-    (PiecewiseLinearBlockDecrementalOffer,)
-_param_to_vars(
-    ::Union{
-        Type{DecrementalPiecewiseLinearSlopeParameter},
-        Type{DecrementalPiecewiseLinearBreakpointParameter},
-    },
-    ::Type{<:AbstractServiceFormulation},
-) =
-    (PiecewiseLinearBlockDecrementalOffer,)
+} = (IOM.get_block_variable(get_pwl_cost_sense(P)),)
 
 #################################################################################
 # calc_additional_axes — default implementations (no additional axes)
@@ -711,31 +694,16 @@ function calc_additional_axes(
 end
 
 function _device_offer_curve_ts_key(
-    ::Type{
-        <:Union{
-            IncrementalPiecewiseLinearSlopeParameter,
-            IncrementalPiecewiseLinearBreakpointParameter,
-        },
-    },
+    ::Type{T},
     device::PSY.Component,
-)
-    op_cost = PSY.get_operation_cost(device)
-    IS.@assert_op op_cost isa TS_OFFER_CURVE_COST_TYPES
-    return IS.get_time_series_key(PSY.get_value_curve(get_output_offer_curves(op_cost)))
-end
-
-function _device_offer_curve_ts_key(
-    ::Type{
-        <:Union{
-            DecrementalPiecewiseLinearSlopeParameter,
-            DecrementalPiecewiseLinearBreakpointParameter,
-        },
+) where {
+    T <: Union{
+        AbstractPiecewiseLinearSlopeParameter,
+        AbstractPiecewiseLinearBreakpointParameter,
     },
-    device::PSY.Component,
-)
-    op_cost = PSY.get_operation_cost(device)
-    IS.@assert_op op_cost isa TS_OFFER_CURVE_COST_TYPES
-    return IS.get_time_series_key(PSY.get_value_curve(get_input_offer_curves(op_cost)))
+}
+    curve = _get_parameter_field(T, PSY.get_operation_cost(device))
+    return IS.get_time_series_key(PSY.get_value_curve(curve))
 end
 
 # Axes are sized to the batch-wide maximum tranche count; shorter per-hour curves
@@ -870,17 +838,14 @@ end
 _validate_offer_curve_values(::Type{<:ParameterType}, ::PSY.Component, ::AbstractVector) =
     nothing
 
-_validate_offer_curve_values(
-    ::Type{IncrementalPiecewiseLinearBreakpointParameter},
+function _validate_offer_curve_values(
+    ::Type{T},
     device::PSY.Component,
     raw_ts_vals::AbstractVector,
-) = _validate_pwl_cost_series(IncrementalOffer(), device, raw_ts_vals)
-
-_validate_offer_curve_values(
-    ::Type{DecrementalPiecewiseLinearBreakpointParameter},
-    device::PSY.Component,
-    raw_ts_vals::AbstractVector,
-) = _validate_pwl_cost_series(DecrementalOffer(), device, raw_ts_vals)
+) where {T <: AbstractPiecewiseLinearBreakpointParameter}
+    _validate_pwl_cost_series(get_pwl_cost_sense(T), device, raw_ts_vals)
+    return
+end
 
 # Device entry: batch all components of a type into one names-axis container
 # (`meta` defaults to empty, reproducing the prior key exactly).

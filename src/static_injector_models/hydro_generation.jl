@@ -1477,7 +1477,7 @@ function add_constraints!(
         time_steps,
     )
 
-    base_power = get_model_base_power(container)
+    base_power = get_global_normalization_constant(container)
     t_first = first(time_steps)
     t_final = last(time_steps)
 
@@ -2092,7 +2092,7 @@ function add_constraints!(
     X <: AbstractNetworkModel,
 }
     time_steps = get_time_steps(container)
-    base_power = get_model_base_power(container)
+    base_power = get_global_normalization_constant(container)
     names = PSY.get_name.(devices)
     constraint =
         add_constraints_container!(container, TurbinePowerOutputConstraint,
@@ -2149,7 +2149,7 @@ function add_constraints!(
     X <: AbstractNetworkModel,
 }
     time_steps = get_time_steps(container)
-    base_power = get_model_base_power(container)
+    base_power = get_global_normalization_constant(container)
     names = PSY.get_name.(devices)
     constraint =
         add_constraints_container!(
@@ -2817,7 +2817,7 @@ function add_proportional_cost!(
     },
     V <: AbstractDeviceFormulation,
 }
-    base_p = get_model_base_power(container)
+    base_p = get_global_normalization_constant(container)
     multiplier = objective_function_multiplier(U, V)
     for d in devices
         op_cost_data = PSY.get_operation_cost(d)
@@ -2849,7 +2849,7 @@ function add_proportional_cost!(
         HydroEnergyShortageVariable,
     },
 }
-    rate = get_slack_penalty(model) * get_model_base_power(container)
+    rate = get_slack_penalty(model) * get_global_normalization_constant(container)
     variable = get_variable(container, U, T)
     for d in devices
         name = PSY.get_name(d)

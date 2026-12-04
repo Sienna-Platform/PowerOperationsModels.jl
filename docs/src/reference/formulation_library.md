@@ -916,23 +916,26 @@ model, the sum nets in served regulation reserves (`HydroServedReserveUpExpressi
 There are **two** piecewise-linear cost formulations, and which one you get is decided by the
 *shape of the cost data*, not by a flag:
 
-|                    | Lambda (convex combination)                                             | Delta (incremental block offer)                                                               |
-|:------------------ |:----------------------------------------------------------------------- |:--------------------------------------------------------------------------------------------- |
-| Triggered by       | `PiecewisePointCurve` — absolute (power, cost) breakpoints              | `PiecewiseIncrementalCurve` / `PiecewiseAverageCurve` — per-segment slopes                    |
-| Variable           | `PiecewiseLinearCostVariable` (``\lambda \in [0,1]``)                   | `PiecewiseLinearBlockIncrementalOffer` / `…DecrementalOffer` (``\delta \ge 0``)               |
-| Linking constraint | `PiecewiseLinearCostConstraint`: ``p = \sum_i \lambda_i P_i``           | block-offer constraint: ``p = \sum_k \delta_k + P_{min}``                                     |
-| Normalization      | `PiecewiseLinearCostNormalizationConstraint`: ``\sum_i \lambda_i = u``  | none                                                                                          |
-| Segment bounds     | none                                                                    | ``\delta_k \le P_{k+1} - P_k``                                                                |
-| SOS2               | **only when the curve is non-convex** — then the problem becomes a MILP | **never** — the segment-width bounds enforce ordering, so even a non-convex curve stays an LP |
+|                    | Lambda (convex combination)                                             | Delta (incremental block offer)                                                                                   |
+|:------------------ |:----------------------------------------------------------------------- |:----------------------------------------------------------------------------------------------------------------- |
+| Triggered by       | `PiecewisePointCurve` — absolute (power, cost) breakpoints              | `PiecewiseIncrementalCurve` / `PiecewiseAverageCurve` — per-segment slopes                                        |
+| Variable           | `PiecewiseLinearCostVariable` (``\lambda \in [0,1]``)                   | `PiecewiseLinearBlockIncrementalOffer` / `…DecrementalOffer` / `PiecewiseLinearBlockCostCurve` (``\delta \ge 0``) |
+| Linking constraint | `PiecewiseLinearCostConstraint`: ``p = \sum_i \lambda_i P_i``           | block-offer constraint: ``p = \sum_k \delta_k + P_{min}``                                                         |
+| Normalization      | `PiecewiseLinearCostNormalizationConstraint`: ``\sum_i \lambda_i = u``  | none                                                                                                              |
+| Segment bounds     | none                                                                    | ``\delta_k \le P_{k+1} - P_k``                                                                                    |
+| SOS2               | **only when the curve is non-convex** — then the problem becomes a MILP | **never** — the segment-width bounds enforce ordering, so even a non-convex curve stays an LP                     |
 
 The lambda normalization couples to the commitment status: its right-hand side is `1.0` with no
 commitment, the `OnStatusParameter` for a compact dispatch, or the `OnVariable` for a unit
 commitment.
 
-Offer *direction* selects the delta family: generation is an `IncrementalOffer`; the charging side
-of storage, the import side of a `Source`, and controllable loads are `DecrementalOffer` (negative
-objective sign). Operating reserve demand curves are also decremental, because a
-willingness-to-pay curve is concave.
+The cost *sense* selects the delta family. Generation offers use `IncrementalOffer`. The charging
+side of storage, the import side of a `Source`, and controllable loads use `DecrementalOffer`
+(negative objective sign). Operating reserve demand curves are also decremental, because a
+willingness-to-pay curve is concave. A plain time series `CostCurve` that is not an offer uses
+`CostCurveSense` and the `PiecewiseLinearBlockCostCurve` variables. Only the dispatch
+formulations of thermal, renewable and hydro units support it; unit commitment, controllable
+loads, `StorageCost` and `HybridSystem` throw an `ArgumentError`.
 
 ## [When to use `meta` versus a new key type](@id meta_vs_key_type)
 

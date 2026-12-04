@@ -309,7 +309,7 @@ end
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     res = IOM.OptimizationProblemOutputs(model)
     pmax = PSY.get_max_active_power(unit, u"SU")
-    base = IOM.get_model_base_power(res)
+    base = IOM.get_global_normalization_constant(res)
     power = read_variable(
         res,
         "ActivePowerVariable__ThermalStandard";
@@ -440,7 +440,7 @@ end
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     res = IOM.OptimizationProblemOutputs(model)
     pmax = PSY.get_max_active_power(unit, u"SU")
-    base = IOM.get_model_base_power(res)
+    base = IOM.get_global_normalization_constant(res)
     on = read_variable(res, "OnVariable__ThermalStandard"; table_format = TableFormat.WIDE)
     dp = read_variable(
         res,
@@ -785,7 +785,7 @@ end
         table_format = TableFormat.WIDE,
     )
     std_obj = IOM.get_objective_value(std_res)
-    base = IOM.get_model_base_power(std_res)
+    base = IOM.get_global_normalization_constant(std_res)
 
     cmp_model = _min_power_uc_model(sys; formulation = ThermalCompactUnitCommitment)
     @test build!(cmp_model; output_dir = mktempdir(; cleanup = true)) ==
@@ -891,7 +891,7 @@ end
     on0 = IOM.get_variable(container0, OnVariable, ThermalStandard)
     on = IOM.get_variable(container, OnVariable, ThermalStandard)
     pmin = POM.min_active_power_values(container, unit)
-    base = IOM.get_model_base_power(container)
+    base = IOM.get_global_normalization_constant(container)
     for t in 1:24
         delta =
             JuMP.coefficient(obj1, on["Brighton", t]) -
@@ -917,7 +917,7 @@ end
     _, obj0 = _objective_of(sys0)
     container, obj1 = _objective_of(sys1)
     pmin = POM.min_active_power_values(container, unit)
-    base = IOM.get_model_base_power(container)
+    base = IOM.get_global_normalization_constant(container)
     @test JuMP.constant(obj1) - JuMP.constant(obj0) ≈ slope * base * sum(pmin)
 end
 
@@ -976,7 +976,7 @@ end
     on0 = IOM.get_variable(container0, OnVariable, ThermalStandard)
     on = IOM.get_variable(container, OnVariable, ThermalStandard)
     pmin = POM.min_active_power_values(container, unit)
-    base = IOM.get_model_base_power(container)
+    base = IOM.get_global_normalization_constant(container)
     @test base != device_base
     per_unit = slope * base / device_base
     @test !isapprox(per_unit, slope * base)
@@ -1035,7 +1035,7 @@ end
     status0 = IOM.get_parameter_array(container0, OnStatusParameter, ThermalStandard)
     status = IOM.get_parameter_array(container, OnStatusParameter, ThermalStandard)
     pmin = POM.min_active_power_values(container, unit)
-    base = IOM.get_model_base_power(container)
+    base = IOM.get_global_normalization_constant(container)
     for t in 1:24
         delta =
             JuMP.coefficient(obj1, status["Brighton", t]) -
@@ -1051,7 +1051,7 @@ end
     _, obj0 = _objective_of(sys0; formulation = ThermalCompactDispatch)
     container, obj1 = _objective_of(sys1; formulation = ThermalCompactDispatch)
     pmin = POM.min_active_power_values(container, unit)
-    base = IOM.get_model_base_power(container)
+    base = IOM.get_global_normalization_constant(container)
     @test JuMP.constant(obj1) - JuMP.constant(obj0) ≈ slope * base * sum(pmin)
 end
 
@@ -1472,7 +1472,7 @@ end
     JuMP.fix(on[name, 10], 1.0; force = true)
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     res = IOM.OptimizationProblemOutputs(model)
-    base = IOM.get_model_base_power(res)
+    base = IOM.get_global_normalization_constant(res)
     pmax = PSY.get_max_active_power(unit, u"SU")
     power = read_variable(
         res,

@@ -162,7 +162,7 @@ end
 
 #################################################################################
 # Section 4: pwl_offset_kind
-# How the link row of the PWL block offer constraint holds the start of the curve.
+# How the link row of the PWL block constraint holds the start of the curve.
 #################################################################################
 
 # A service formulation (for example StepwiseCostReserve) has no offset.
@@ -229,7 +229,7 @@ pwl_offset_kind(
 """
     has_pwl_offset(::Type{T}, ::Type{U}, ::Type{D}) -> Bool
 
-Return true when the link row of the offer curve has an offset. The offset holds the start
+Return true when the link row of the PWL cost curve has an offset. The offset holds the start
 of the curve. A row with no offset needs a curve that starts at the anchor point.
 """
 function has_pwl_offset(
@@ -250,42 +250,44 @@ _has_pwl_offset(::NoPWLOffset) = false
 """
     get_pwl_priced_variable(sense, ::Type{T}, ::Type{F}) -> Type{<:VariableType}
 
-Return the power variable that the offer curve of `sense` prices for component type `T`
-with device formulation `F`. The link row of the block offer constraint holds this variable.
+Return the power variable that the PWL cost curve of `sense` prices for component type `T`
+with device formulation `F`. The link row of the block constraint holds this variable.
 The build gives the same variable to `add_pwl_cost_term!`.
 """
 function get_pwl_priced_variable(
-    sense::OfferDirection,
+    sense::IOM.AbstractPiecewiseLinearCostSense,
     ::Type{T},
     ::Type{F},
 ) where {T <: PSY.Component, F <: AbstractDeviceFormulation}
-    error(
-        "No $(string(sense)) offer curve variable is defined for $(nameof(T)) with $(nameof(F))",
+    throw(
+        ArgumentError(
+            "No $(string(sense)) PWL cost curve variable is defined for $(nameof(T)) with $(nameof(F))",
+        ),
     )
 end
 
 get_pwl_priced_variable(
-    ::OfferDirection,
+    ::IOM.AbstractPiecewiseLinearCostSense,
     ::Type{<:PSY.ThermalGen},
     ::Type{<:AbstractThermalFormulation},
 ) = ActivePowerVariable
 get_pwl_priced_variable(
-    ::OfferDirection,
+    ::IOM.AbstractPiecewiseLinearCostSense,
     ::Type{<:PSY.ThermalGen},
     ::Type{<:Union{AbstractCompactUnitCommitment, ThermalCompactDispatch}},
 ) = PowerAboveMinimumVariable
 get_pwl_priced_variable(
-    ::OfferDirection,
+    ::IOM.AbstractPiecewiseLinearCostSense,
     ::Type{<:PSY.RenewableGen},
     ::Type{<:AbstractRenewableDispatchFormulation},
 ) = ActivePowerVariable
 get_pwl_priced_variable(
-    ::OfferDirection,
+    ::IOM.AbstractPiecewiseLinearCostSense,
     ::Type{<:PSY.HydroGen},
     ::Type{<:AbstractHydroFormulation},
 ) = ActivePowerVariable
 get_pwl_priced_variable(
-    ::OfferDirection,
+    ::IOM.AbstractPiecewiseLinearCostSense,
     ::Type{<:PSY.ControllableLoad},
     ::Type{<:Union{PowerLoadDispatch, PowerLoadInterruption}},
 ) = ActivePowerVariable

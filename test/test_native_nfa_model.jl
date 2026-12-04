@@ -10,7 +10,7 @@
         res, "FlowActivePowerVariable__Line"; table_format = TableFormat.WIDE,
     )
     # Transportation model: every line flow respects its rating (system base → MW).
-    base = IOM.get_model_base_power(res)
+    base = IOM.get_global_normalization_constant(res)
     for line in PSY.get_components(PSY.Line, sys)
         rate_mw = PSY.get_rating(line, u"SU") * base
         col = PSY.get_name(line)

@@ -109,11 +109,8 @@ objective_function_multiplier(::Type{ServiceRequirementVariable}, ::Type{Stepwis
 objective_function_multiplier(::Type{ServiceRequirementVariable}, ::Type{GroupStepwiseCostReserve}) = -1.0
 get_multiplier_value(::Type{<:AbstractPiecewiseLinearBreakpointParameter}, ::PSY.AbstractReserve, ::Type{<:AbstractReservesFormulation}) = 1.0
 get_multiplier_value(::Type{<:AbstractPiecewiseLinearSlopeParameter}, ::PSY.AbstractReserve, ::Type{<:AbstractReservesFormulation}) = 1.0
-# Operating reserve demand curves (ORDC) are willingness-to-pay (concave), i.e. a decremental
-# offer.
-# Routes the reserve PWL cost path through IOM's OfferDirection dispatch; making
-# this incremental is a one-line change here. Mirrors `_onvar_offer_direction` /
-# `_vom_offer_direction` in market_bid_overrides.jl.
+# An operating reserve demand curve (ORDC) is a demand bid: it has a negative sign and it is
+# concave. Thus it uses the decremental offer sense.
 _reserve_offer_direction(::PSY.AbstractReserve) = DecrementalOffer()
 #! format: on
 
@@ -723,7 +720,7 @@ function add_reserves_proportional_cost!(
 }
     service_name = PSY.get_name(service)
     reserve_variable = get_variable(container, U, IOM.ComponentPairKey{D, T})
-    cost = DEFAULT_RESERVE_COST / get_model_base_power(container)
+    cost = DEFAULT_RESERVE_COST / get_global_normalization_constant(container)
     for d in contributing_devices
         name = PSY.get_name(d)
         (D, name) in skip_devices && continue

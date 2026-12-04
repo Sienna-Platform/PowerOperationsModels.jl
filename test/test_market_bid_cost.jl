@@ -458,7 +458,7 @@ end
         @test build!(model; output_dir = mktempdir()) == IOM.ModelBuildStatus.BUILT
         @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
         container = IOM.get_optimization_container(model)
-        base = IOM.get_model_base_power(container)
+        base = IOM.get_global_normalization_constant(container)
         p = IOM.get_variable(container, IOM.ActivePowerVariable, PSY.ThermalStandard)
         blocks = IOM.get_variable(
             container, POM.PiecewiseLinearBlockIncrementalOffer, PSY.ThermalStandard)
@@ -517,7 +517,7 @@ end
 
 # Park City's output in MW at each step. Compact formulations add P_min (65 MW) back.
 function _park_city_power(container, ::Type{F}) where {F}
-    base = IOM.get_model_base_power(container)
+    base = IOM.get_global_normalization_constant(container)
     steps = IOM.get_time_steps(container)
     if F <: Union{POM.AbstractCompactUnitCommitment, ThermalCompactDispatch}
         p̂ = IOM.get_variable(container, PowerAboveMinimumVariable, PSY.ThermalStandard)
@@ -540,7 +540,7 @@ end
         @test build!(model; output_dir = mktempdir()) == IOM.ModelBuildStatus.BUILT
         @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
         container = IOM.get_optimization_container(model)
-        base = IOM.get_model_base_power(container)
+        base = IOM.get_global_normalization_constant(container)
         p = _park_city_power(container, F)
         @test maximum(p) ≈ p_top atol = 1e-4
 
@@ -630,7 +630,7 @@ end
     con = IOM.get_constraint(
         container, POM.PiecewiseLinearBlockIncrementalOfferConstraint, PSY.HydroTurbine,
     )
-    base = IOM.get_model_base_power(container)
+    base = IOM.get_global_normalization_constant(container)
     @test JuMP.normalized_rhs(con[PSY.get_name(h), 1]) ≈ x1 / base
 end
 
@@ -679,7 +679,7 @@ end
     for (sense, T, F, expected) in cases
         @test POM.get_pwl_priced_variable(sense, T, F) === expected
     end
-    @test_throws ErrorException POM.get_pwl_priced_variable(
+    @test_throws ArgumentError POM.get_pwl_priced_variable(
         dec, PSY.ShiftablePowerLoad, POM.PowerLoadShift)
 end
 
