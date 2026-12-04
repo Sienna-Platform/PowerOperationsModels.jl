@@ -433,16 +433,19 @@ end
 # `entry` is the entry conducting on the arc, as `PNM.get_in_service_entry` resolves it.
 _own_entry_conducts(rep::RepresentativeBranch, entry) = entry === rep.branch
 
-# Whether `arc` conducts at step `t`: an entry is in service on it and its buses lie on an
-# island with a reference bus. The topology decides, not the sparsified PTDF row, which an
-# absolute tolerance can empty for an arc in service.
+# Whether `arc` conducts at step `t`: an entry is in service on it and both of its buses lie
+# on an island with a reference bus. An entry in service may still leave its buses apart, as a
+# purely resistive line with no DC susceptance does, so both buses are checked. The topology
+# decides, not the sparsified PTDF row, which an absolute tolerance can empty for an arc in
+# service.
 function _arc_conducts(ts::PNM.TopologySequence, arc::Tuple{Int, Int}, t::Int)
     PNM.is_arc_out(ts, arc, t) && return false
     islands, reference_islands = PNM.get_islands(ts, t)
+    from_bus, to_bus = arc
     # Only the islands without a reference bus are searched; they are the small ones.
     for (k, island) in enumerate(islands)
         k in reference_islands && continue
-        first(arc) in island && return false
+        (from_bus in island || to_bus in island) && return false
     end
     return true
 end

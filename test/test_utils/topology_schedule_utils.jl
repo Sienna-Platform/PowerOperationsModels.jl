@@ -518,3 +518,25 @@ function _hvdc_template(net, formulation)
     set_device_model!(template, PSY.TwoTerminalGenericHVDCLine, formulation)
     return template
 end
+
+# c_sys14 with a purely resistive line beside Trans4 (7-8), Trans4 the only other branch to
+# bus 8. Returns the system, Trans4 and the resistive line.
+function _c_sys14_with_resistive_line_beside_trans4()
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys14"))
+    trans4 = PSY.get_component(PSY.TwoWindingTransformer, sys, "Trans4")
+    line = PSY.Line(;
+        input_basis = u"CU",
+        name = "resistive",
+        available = true,
+        active_power_flow = 0.0,
+        reactive_power_flow = 0.0,
+        arc = PSY.get_arc(trans4),
+        r = 0.05,
+        x = 0.0,
+        b = (from = 0.0, to = 0.0),
+        rating = 10.0,
+        angle_limits = (min = -1.5, max = 1.5),
+    )
+    PSY.add_component!(sys, line; skip_validation = true)
+    return sys, trans4, line
+end
