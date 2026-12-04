@@ -2231,6 +2231,63 @@ end
         unit, 0.0, upper_1)
 end
 
+# Parameter construction skips a unit without a max active power series, so its initial
+# power uses the static maximum.
+@testset "Run-of-river ramp with a unit without a max active power series" begin
+    case = first(_HYDRO_RAMP_CASES)
+    sys, hy = _hydro_ramp_system(case, 0.01)
+    no_series = HydroDispatch(;
+        name = "HydroDispatchNoSeries",
+        available = true,
+        bus = get_bus(hy),
+        active_power = get_active_power(hy, u"SU"),
+        reactive_power = get_reactive_power(hy, u"SU"),
+        rating = get_rating(hy, u"SU"),
+        prime_mover_type = get_prime_mover_type(hy),
+        active_power_limits = get_active_power_limits(hy, u"SU"),
+        reactive_power_limits = get_reactive_power_limits(hy, u"SU"),
+        ramp_limits = get_ramp_limits(hy, u"SU/minute"),
+        time_limits = get_time_limits(hy),
+        base_power = get_base_power(hy, u"NU"),
+        input_basis = u"CU",
+    )
+    add_component!(sys, no_series)
+    set_active_power!(no_series, PSY.get_active_power_limits(hy, u"SU").max * u"SU")
+    model = _build_hydro_ramp_model(case, sys, DeviceModel(case.device, case.formulation))
+    container = IOM.get_optimization_container(model)
+    ics = IOM.get_initial_condition(container, DevicePower(), HydroDispatch)
+    ic = only(filter(ic -> IOM.get_component_name(ic) == "HydroDispatchNoSeries", ics))
+    @test IOM.get_value(ic) ≈ PSY.get_active_power_limits(hy, u"SU").max
+end
+
+# A SemiContinuousFeedforward gates the pump rows without a reservation, which reads the
+# DeviceStatus initial condition.
+@testset "Pump ramp without a reservation under a SemiContinuousFeedforward" begin
+    case = last(_HYDRO_RAMP_CASES)
+    sys, unit = _hydro_ramp_system(case, 0.01)
+    device_model = DeviceModel(
+        HydroPumpTurbine,
+        HydroPumpEnergyDispatch;
+        attributes = Dict{String, Any}("reservation" => false),
+        feedforwards = [
+            SemiContinuousFeedforward(;
+                component_type = HydroPumpTurbine,
+                source = OnVariable,
+                affected_values = [ActivePowerVariable],
+            ),
+        ],
+    )
+    model = _build_hydro_ramp_model(case, sys, device_model)
+    container = IOM.get_optimization_container(model)
+    @test length(IOM.get_initial_condition(container, DeviceStatus(), HydroPumpTurbine)) ==
+          1
+    up = IOM.get_constraint(
+        container,
+        IOM.ConstraintKey(RampConstraint, HydroPumpTurbine, "up"),
+    )
+    @test axes(up, 1) == [PSY.get_name(unit)]
+end
+
 # From the t = 1 series cap, a ramp of 0.06 SU per step cannot follow the series down at
 # t = 3. The slacks relax the rows.
 @testset "Run-of-river ramp below a falling series needs slacks" begin
@@ -2398,6 +2455,7 @@ end
             ),
         )
     @test any(p .>= 0.5 - 1e-6)
+    @test any(isone(res[t - 1]) && isone(res[t]) for t in 2:24)
     for t in 2:24
         if isone(res[t - 1]) && isone(res[t])
             @test abs(p[t] - p[t - 1]) <= 0.06 + 1e-6

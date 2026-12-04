@@ -244,8 +244,9 @@ get_expression_multiplier(::Type{OnStatusParameter}, ::Type{ActivePowerRangeExpr
 get_expression_multiplier(::Type{OnStatusParameter}, ::Type{ActivePowerRangeExpressionLB}, d::PSY.HydroGen, ::Type{<:AbstractHydroFormulation}) = PSY.get_active_power_limits(d, u"SU").min
 
 #################### Initial Conditions for models ###############
-initial_condition_default(::DeviceStatus, d::PSY.HydroGen, ::AbstractHydroDispatchFormulation) = Float64(is_online(d))
-initial_condition_variable(::DeviceStatus, d::PSY.HydroGen, ::AbstractHydroDispatchFormulation) = OnVariable()
+# The status before the first step, read by OfflineReserveShutdownConstraint and the gated ramp rows.
+initial_condition_default(::DeviceStatus, d::PSY.HydroGen, ::AbstractHydroFormulation) = Float64(is_online(d))
+initial_condition_variable(::DeviceStatus, d::PSY.HydroGen, ::AbstractHydroFormulation) = OnVariable()
 initial_condition_default(::DeviceReservationStatus, d::PSY.HydroPumpTurbine, ::HydroPumpEnergyDispatch) = Float64(PSY.get_active_power(d, u"SU") > 0.0)
 initial_condition_variable(::DeviceReservationStatus, d::PSY.HydroPumpTurbine, ::HydroPumpEnergyDispatch) = ReservationVariable()
 initial_condition_default(::DevicePower, d::PSY.HydroGen, ::AbstractHydroFormulation) = PSY.get_active_power(d, u"SU")
@@ -261,7 +262,8 @@ function initial_condition_default(
     p_min = first(min_active_power_values(container, d))
     return _clamp_initial_power(d, p_min, limits.max)
 end
-# The t = 1 upper bound of run-of-river is also the max active power series at t = 1.
+# The t = 1 upper bound of run-of-river is also the max active power series at t = 1, when
+# the device has one.
 function initial_condition_default(
     ::DevicePower,
     d::V,
@@ -270,9 +272,15 @@ function initial_condition_default(
 )::Float64 where {V <: PSY.HydroGen}
     limits = PSY.get_active_power_limits(d, u"SU")
     name = PSY.get_name(d)
-    param_container = get_parameter(container, ActivePowerTimeSeriesParameter, V)
-    series_1 = IOM.jump_fixed_value(first(get_parameter_column_refs(param_container, name)))
-    upper = min(limits.max, series_1 * get_multiplier_array(param_container)[name, 1])
+    upper = limits.max
+    if has_container_key(container, ActivePowerTimeSeriesParameter, V)
+        param_container = get_parameter(container, ActivePowerTimeSeriesParameter, V)
+        if name in IOM.get_component_names(IOM.get_attributes(param_container))
+            refs = get_parameter_column_refs(param_container, name)
+            series_1 = IOM.jump_fixed_value(first(refs))
+            upper = min(upper, series_1 * get_multiplier_array(param_container)[name, 1])
+        end
+    end
     p_min = first(min_active_power_values(container, d))
     return _clamp_initial_power(d, p_min, upper)
 end
@@ -305,10 +313,6 @@ function _clamp_initial_power(d::PSY.HydroGen, lower::Float64, upper::Float64)
     return clamped
 end
 initial_condition_variable(::DevicePower, d::PSY.HydroGen, ::AbstractHydroFormulation) = ActivePowerVariable()
-
-# OfflineReserveShutdownConstraint reads the status before the first step (the init solve's, if any).
-initial_condition_default(::DeviceStatus, d::PSY.HydroGen, ::HydroCommitmentRunOfRiver) = Float64(is_online(d))
-initial_condition_variable(::DeviceStatus, d::PSY.HydroGen, ::HydroCommitmentRunOfRiver) = OnVariable()
 
 initial_condition_default(::InitialEnergyLevel, d::PSY.HydroReservoir, ::HydroEnergyModelReservoir) = PSY.get_initial_level(d) * PSY.get_storage_level_limits(d).max / PSY._get_system_base_power(d)
 initial_condition_variable(::InitialEnergyLevel, d::PSY.HydroReservoir, ::HydroEnergyModelReservoir) = EnergyVariable()
