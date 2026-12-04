@@ -542,6 +542,51 @@ end
     end
 end
 
+@testset "a fixed setpoint inside a transformer band on one zero-impedance group builds and solves" begin
+    # Trans1 bounds Bus 4 to [1.0, 1.06]; a FACTS device fixes Bus 2, which Bus 4 merges
+    # into, at 1.045. Both act on Bus 2's VoltageMagnitude.
+    setpoint = 1.045
+    sys = _two_bands_behind_jumper_sys((min = 1.0, max = 1.06), (min = 0.94, max = 1.06))
+    circuit = PSY.get_circuit(PSY.get_component(PSY.TwoWindingTransformer, sys, "Trans2"))
+    PSY.set_control_objective!(circuit, PSY.TransformerControlObjective.UNDEFINED)
+    bus_2 = PSY.get_bus(sys, 2)
+    PSY.set_voltage_setpoint!(bus_2, setpoint)
+    PSY.add_component!(
+        sys,
+        PSY.FACTSControlDevice(;
+            name = "facts_bus_2",
+            available = true,
+            bus = bus_2,
+            control_mode = PSY.FACTSOperationModes.NML,
+            max_shunt_current = 100.0,
+            input_basis = u"CU",
+        ),
+    )
+    template = _controlled_template(ACPNetworkModel, PSY.TwoWindingTransformer)
+    set_device_model!(template, PSY.FACTSControlDevice, ShuntSusceptanceDispatch)
+    model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    cons =
+        IOM.get_constraint(container, VoltageControlConstraint, PSY.TwoWindingTransformer)
+    @test collect(axes(cons)[1]) == ["Trans1"]
+    vm = IOM.get_variable(container, VoltageMagnitude, PSY.ACBus)
+    for t in IOM.get_time_steps(container)
+        @test JuMP.is_fixed(vm["Bus 2", t])
+        @test JuMP.fix_value(vm["Bus 2", t]) == setpoint
+        expected = _regulated_voltage_term(container, "Bus 2", t, ACPNetworkModel)
+        @test JuMP.isequal_canonical(
+            JuMP.constraint_object(cons["Trans1", 1, t]).func,
+            expected,
+        )
+    end
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    for t in IOM.get_time_steps(container)
+        @test JuMP.value(vm["Bus 2", t]) ≈ setpoint
+    end
+end
+
 @testset "regulators merged onto one bus agree within VOLTAGE_SETPOINT_TOLERANCE" begin
     sys = PSB.build_system(PSITestSystems, "c_sys14")
     bus_2, bus_4 = PSY.get_bus(sys, 2), PSY.get_bus(sys, 4)

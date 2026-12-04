@@ -827,29 +827,30 @@ _voltage_regulation_can_collide(::NetworkModel{LPACCNetworkModel}) = true
 # so the comparison holds unchanged there.
 const VOLTAGE_SETPOINT_TOLERANCE = 1e-6
 
+# What a voltage regulator asks of |V| at its regulated bus.
+abstract type _VoltageRegulation end
+
 # A regulator that fixes |V| at its regulated bus to `value`.
-struct FixedVoltageSetpoint
+struct FixedVoltageSetpoint <: _VoltageRegulation
     value::Float64
 end
 
 # A regulator that holds |V| at its regulated bus within [min, max].
-struct VoltageBand
+struct VoltageBand <: _VoltageRegulation
     min::Float64
     max::Float64
 end
-
-const _VoltageRegulation = Union{FixedVoltageSetpoint, VoltageBand}
 
 _describe(r::FixedVoltageSetpoint) = "fixes |V| = $(r.value) pu"
 _describe(r::VoltageBand) = "holds |V| in [$(r.min), $(r.max)] pu"
 
 # A device (or one terminal or winding of it) in a voltage-control mode, with the bus it
 # regulates as the system defines it, before any network reduction.
-struct _VoltageRegulator
+struct _VoltageRegulator{R <: _VoltageRegulation}
     device_type::Symbol
     name::String
     bus::PSY.ACBus
-    regulation::_VoltageRegulation
+    regulation::R
 end
 
 function _VoltageRegulator(
@@ -898,10 +899,12 @@ function _voltage_regulators(
     return regulators
 end
 
+# A FACTS device fixes the regulated bus voltage only on the networks where
+# `_apply_shunt_control_objective!` applies the fix; elsewhere it regulates nothing.
 function _voltage_regulators(
     device_model::IOM.DeviceModel{T, ShuntSusceptanceDispatch},
     sys::PSY.System,
-    ::NetworkModel,
+    ::NetworkModel{<:Union{ACPNetworkModel, ACRNetworkModel, IVRNetworkModel}},
 ) where {T <: PSY.FACTSControlDevice}
     regulators = _VoltageRegulator[]
     for d in get_available_components(device_model, sys)
@@ -1021,7 +1024,7 @@ end
 
 # More than one regulator on one bus of the system is rejected, whatever the setpoints:
 # the template must name one device per regulated bus.
-function _check_one_regulator_per_bus(regulators::Vector{_VoltageRegulator})
+function _check_one_regulator_per_bus(regulators::Vector{<:_VoltageRegulator})
     by_bus = Dict{Int, Vector{_VoltageRegulator}}()
     for r in regulators
         push!(get!(Vector{_VoltageRegulator}, by_bus, PSY.get_number(r.bus)), r)
@@ -1045,7 +1048,7 @@ end
 # variable of the bus the merge kept, so they must agree on it.
 function _check_merged_regulators_agree(
     kept_bus::String,
-    regulators::Vector{_VoltageRegulator},
+    regulators::Vector{<:_VoltageRegulator},
 )
     length(regulators) > 1 || return
     envelope = foldl(_absorb, (r.regulation for r in regulators); init = _VoltageEnvelope())

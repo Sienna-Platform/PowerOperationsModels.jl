@@ -451,3 +451,41 @@ end
         @test occursin("IPC-nodeC2", log)
     end
 end
+
+@testset "a FACTS device under LPACC adds no voltage regulator" begin
+    # LPACC applies no FACTS voltage fix, so the FACTS device on nodeA2 neither reads the
+    # missing voltage_setpoint nor conflicts with IPC-nodeD2 on the merged bus; the
+    # template is rejected only because ShuntSusceptanceDispatch has no LPACC path.
+    sys = _build_ic_reactive_sys(; ac_control = VSCACControlModes.AC_VOLTAGE)
+    nodeA2 = get_component(ACBus, sys, "nodeA2")
+    set_voltage_setpoint!(nodeA2, nothing)
+    add_component!(
+        sys,
+        FACTSControlDevice(;
+            name = "facts_nodeA2",
+            available = true,
+            bus = nodeA2,
+            control_mode = FACTSOperationModes.NML,
+            max_shunt_current = 100.0,
+            input_basis = u"CU",
+        ),
+    )
+    _make_jumper!(sys, "nodeA2-nodeD2")
+    facts_model = DeviceModel(FACTSControlDevice, ShuntSusceptanceDispatch)
+    @test isempty(
+        POM._voltage_regulators(facts_model, sys, NetworkModel(LPACCNetworkModel)),
+    )
+    @test_throws ErrorException POM._voltage_regulators(
+        facts_model, sys, NetworkModel(ACPNetworkModel),
+    )
+
+    template = _ic_reactive_template(LPACCNetworkModel)
+    set_device_model!(template, facts_model)
+    model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
+    dir = mktempdir(; cleanup = true)
+    @test build!(model; output_dir = dir) == IOM.ModelBuildStatus.FAILED
+    log = read(joinpath(dir, "operation_problem.log"), String)
+    @test occursin(r"has no construct path for network model \S*LPACCNetworkModel", log)
+    @test !occursin("carries the voltage of buses a zero-impedance merge", log)
+    @test !occursin("needs voltage_setpoint", log)
+end
