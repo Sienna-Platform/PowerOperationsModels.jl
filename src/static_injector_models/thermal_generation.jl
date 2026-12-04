@@ -1486,17 +1486,23 @@ function IOM.get_ramp_constraint_devices(
     container::OptimizationContainer,
     ::Type{T},
     devices,
-    model::DeviceModel{U},
-) where {T <: ConstraintType, U <: PSY.StaticInjection}
-    generic = IOM._get_ramp_constraint_devices(container, T, devices, model)
-    kept = Set{String}(PSY.get_name(d) for d in generic)
+    model::DeviceModel{U, W},
+) where {T <: ConstraintType, U <: PSY.StaticInjection, W <: AbstractDeviceFormulation}
+    kept = Set{String}(
+        PSY.get_name(d) for
+        d in IOM.default_ramp_constraint_devices(container, T, devices, model)
+    )
     scheduled = _parameter_names(container, InjectorStatusParameter, U)
     committed = _committed_names(container, model)
-    return filter(collect(devices)) do d
+    selected = Vector{U}()
+    for d in devices
         name = PSY.get_name(d)
-        name in kept && return true
-        return name in scheduled && !(name in committed) && !isnothing(_get_ramp_limits(d))
+        if name in kept ||
+           (name in scheduled && !(name in committed) && IOM.has_ramp_limits(d, T, W))
+            push!(selected, d)
+        end
     end
+    return selected
 end
 
 # Names of the `V` units whose commitment is a variable or an on status that a
