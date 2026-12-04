@@ -45,10 +45,7 @@ which default to `IOM.schedule_candidates(sys)`. With `candidates` given, the ti
 store is probed only to tell which candidate switches carry a branch status series;
 availabilities are read at the time of the call.
 
-Returns a named tuple:
-- `components`: every available candidate, each once
-- `closed_switches`: available switches carrying a [`BRANCH_STATUS_SCHEDULE`](@ref) series
-- `scheduled_branches`: every available candidate that is a `PSY.ACTransmission`
+Returns a [`ScheduledTopology`](@ref) holding every available candidate.
 
 A `BRANCH_STATUS_SCHEDULE` series on a device that is not a switch is an error.
 """
@@ -68,11 +65,7 @@ function topology_schedule_components(
         _push_scheduled_branch!(scheduled_branches, device)
         _push_closed_switch!(closed_switches, device)
     end
-    return (
-        components = components,
-        closed_switches = closed_switches,
-        scheduled_branches = scheduled_branches,
-    )
+    return ScheduledTopology(components, closed_switches, scheduled_branches)
 end
 
 """
@@ -104,12 +97,12 @@ scheduled_components(
 # `template` reads.
 function scheduled_components(
     template::PowerOperationsProblemTemplate,
-    available::NamedTuple,
+    available::ScheduledTopology,
 )
-    return (
-        components = filter(c -> _reads_schedule(template, c), available.components),
-        closed_switches = available.closed_switches,
-        scheduled_branches = available.scheduled_branches,
+    return ScheduledTopology(
+        filter(c -> _reads_schedule(template, c), get_scheduled_components(available)),
+        get_closed_switches(available),
+        get_scheduled_branches(available),
     )
 end
 
@@ -587,7 +580,7 @@ function IOM.update_model_parameters!(
     _has_status_parameters(container) || return
     fill_component_status_parameters!(
         container,
-        scheduled_components(model).components,
+        get_scheduled_components(scheduled_components(model)),
         IOM.get_current_time(model),
     )
     return
@@ -606,7 +599,7 @@ window by `IOM.update_model_parameters!`, so they are left as they are.
 """
 function construct_component_status_parameters!(
     container::OptimizationContainer,
-    scheduled::NamedTuple,
+    scheduled::ScheduledTopology,
 )
     _has_topology_schedules(scheduled) || return
     # Statuses are stored in vectors indexed by the step itself.
@@ -614,14 +607,14 @@ function construct_component_status_parameters!(
     _has_status_parameters(container) && return
     fill_component_status_parameters!(
         container,
-        scheduled.components,
+        get_scheduled_components(scheduled),
         get_initial_time(get_settings(container)),
     )
     return
 end
 
-_has_topology_schedules(scheduled::NamedTuple) =
-    any(_is_status_component, scheduled.components)
+_has_topology_schedules(scheduled::ScheduledTopology) =
+    any(_is_status_component, get_scheduled_components(scheduled))
 
 _is_status_component(::PSY.Branch) = true
 _is_status_component(::PSY.StaticInjection) = true
