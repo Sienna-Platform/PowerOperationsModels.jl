@@ -528,17 +528,44 @@ end
 # the change `s_t Pmin_t - s_{t-1} Pmin_{t-1}`, where `s` is the injector status. Before the
 # first step the unit is at its first minimum when it was in service there, and at zero
 # otherwise. Without ramp slacks in `model`, an outage the ramp rows cannot follow is an error.
+# `initial_value` is the initial power above the minimum that the compact rows compare with
+# at the first step.
 function _constant_status_level_steps(
     container::OptimizationContainer,
     d::V,
     model::DeviceModel{V},
+    initial_value,
 ) where {V <: PSY.Component}
     status, level = _status_and_level(container, d)
-    # The compact rows at the first step compare the power above the minimum with its
-    # initial value, which is at least zero: a drop there is at least the minimum before the
-    # horizon, and a return there is not checked.
-    get_use_slacks(model) || _check_outage_ramps(container, d, status, level, level[1], 0.0)
+    if !get_use_slacks(model)
+        first_drop, first_rise = _compact_first_step_changes(initial_value, level)
+        _check_outage_ramps(container, d, status, level, first_drop, first_rise)
+    end
     return [(t - 1, delta) for (t, delta) in _level_change_steps(level)]
+end
+
+# The drop to zero and the rise to the first minimum at the first step of the compact rows.
+# They compare the power above the minimum with its initial value `dp0`, and carry the level
+# change `level[2] - level[1]`, so the total change at the first step is that level change
+# less `dp0`. An initial value that is a variable or a parameter is not known at build: the
+# drop is then at least the level before the horizon, and the rise is not checked.
+function _compact_first_step_changes(dp0::Float64, level::Vector{Float64})
+    change = level[2] - level[1] - dp0
+    return (-change, change)
+end
+_compact_first_step_changes(_, level::Vector{Float64}) = (level[1], 0.0)
+
+# The initial value of the ramp rows of each `V` unit under `model`, by name. It is a number,
+# or a variable or a parameter when a simulation supplies it.
+function _ramp_initial_values(
+    container::OptimizationContainer,
+    ::Type{T},
+    ::DeviceModel{V, W},
+) where {T <: ConstraintType, V <: PSY.ThermalGen, W <: AbstractThermalFormulation}
+    return Dict(
+        IOM.get_component_name(ic) => IOM.get_value(ic) for ic in
+        IOM.get_initial_condition(container, _get_initial_condition_type(T, V, W), V)
+    )
 end
 
 # The injector status `s` of `d` and its status-weighted minimum `s_t Pmin_t`, from the step
@@ -611,10 +638,7 @@ function check_outage_ramps!(
     ramp_names = Set(axes(IOM.get_constraint(container, IOM.ConstraintKey(T, V, "up")), 1))
     scheduled = _parameter_names(container, InjectorStatusParameter, V)
     committed = _committed_names(container, model)
-    initial_power = Dict(
-        IOM.get_component_name(ic) => IOM.get_value(ic) for ic in
-        IOM.get_initial_condition(container, _get_initial_condition_type(T, V, W), V)
-    )
+    initial_power = _ramp_initial_values(container, T, model)
     for d in devices
         name = PSY.get_name(d)
         name in ramp_names && name in scheduled && !(name in committed) || continue
@@ -678,7 +702,8 @@ function add_min_power_level_change_to_ramps!(
             PSY.get_name(d) in scheduled
         )
     ]
-    _add_level_change_to_ramps!(container, up, dn, affected, model)
+    initial_values = _ramp_initial_values(container, T, model)
+    _add_level_change_to_ramps!(container, up, dn, affected, model, initial_values)
     return
 end
 
@@ -690,6 +715,7 @@ function _add_level_change_to_ramps!(
     dn,
     devices::Vector{V},
     model::DeviceModel{V, <:AbstractCompactUnitCommitment},
+    initial_values::Dict,
 ) where {V <: PSY.ThermalGen}
     isempty(devices) && return
     on = IOM.get_variable(container, OnVariable, V)
@@ -701,7 +727,7 @@ function _add_level_change_to_ramps!(
                 up,
                 dn,
                 name,
-                _constant_status_level_steps(container, d, model),
+                _constant_status_level_steps(container, d, model, initial_values[name]),
             )
         else
             for (t, delta) in _level_change_steps(min_active_power_values(container, d))
@@ -737,6 +763,7 @@ function _add_level_change_to_ramps!(
     dn,
     devices::Vector{V},
     model::DeviceModel{V, ThermalCompactDispatch},
+    initial_values::Dict,
 ) where {V <: PSY.ThermalGen}
     status_names = _feedforward_on_status_names(container, model)
     time_steps = get_time_steps(container)
@@ -750,7 +777,8 @@ function _add_level_change_to_ramps!(
             )
             _add_status_level_change!(up, dn, name, steps, status)
         else
-            steps = _constant_status_level_steps(container, d, model)
+            steps =
+                _constant_status_level_steps(container, d, model, initial_values[name])
             _add_constant_level_change!(up, dn, name, steps)
         end
     end
