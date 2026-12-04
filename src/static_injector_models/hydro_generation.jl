@@ -207,10 +207,10 @@ function get_variable_lower_bound(::Type{HydroReservoirVolumeVariable}, d::PSY.H
 end
 
 ########################### Parameter related set functions ################################
-# A hydro generator's series are power, including the minimum power, the pump minimum and the
-# budget: a turbine's budget bounds a sum of per-step power, so it is power. A reservoir's
-# budget is energy per step (see the `EnergyBudgetConstraint` methods).
+# A hydro generator's series are power, including the minimum power and the pump minimum.
+# Its budget is energy per step, as a reservoir's is (see the `EnergyBudgetConstraint` methods).
 time_series_quantity(::Type{<:TimeSeriesParameter}, ::PSY.HydroGen, ::Type{<:AbstractHydroFormulation}) = :ActivePower
+time_series_quantity(::Type{EnergyBudgetTimeSeriesParameter}, ::PSY.HydroGen, ::Type{<:AbstractHydroFormulation}) = :Energy
 time_series_quantity(::Type{<:TimeSeriesParameter}, ::PSY.HydroGen, ::Type{FixedOutput}) = :ActivePower
 # FixedOutput has no default reactive series; a user-mapped one is a reactive-power series or an active-power profile scaled to max reactive power.
 time_series_quantity(::Type{ReactivePowerTimeSeriesParameter}, ::PSY.HydroGen, ::Type{FixedOutput}) = :ReactivePower
@@ -1663,8 +1663,9 @@ _fixed_level_limits(::IS.TimeSeriesKey) =
 
 """
 This function define the budget constraint for the
-active power budget formulation of a run-of-river unit, dispatch or commitment.
-`` sum(P[t]) <= Budget ``
+energy budget formulation of a run-of-river unit, dispatch or commitment. The budget series
+is energy per time step.
+`` sum(P[t] * Δt) <= sum(Budget[t]) ``
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -1683,6 +1684,7 @@ function add_constraints!(
     param_container = get_parameter(container, EnergyBudgetTimeSeriesParameter, V)
     multiplier = get_multiplier_array(param_container)
     jump_model = get_jump_model(container)
+    fraction_of_hour = IOM.get_resolution_in_hours(container)
 
     slacks = if get_use_slacks(model)
         get_variable(container, HydroEnergyShortageVariable, V)
@@ -1702,7 +1704,7 @@ function add_constraints!(
             param = get_parameter_column_values(param_container, name)
             constraint[name, "horizon"] = JuMP.@constraint(
                 jump_model,
-                sum(variable_out[name, t] for t in time_steps) <=
+                fraction_of_hour * sum(variable_out[name, t] for t in time_steps) <=
                 sum(multiplier[name, t] * param[t] for t in time_steps) +
                 slack_term(name, time_steps)
             )
@@ -1722,7 +1724,7 @@ function add_constraints!(
             for (w, window) in enumerate(windows)
                 constraint[name, w] = JuMP.@constraint(
                     jump_model,
-                    sum(variable_out[name, t] for t in window) <=
+                    fraction_of_hour * sum(variable_out[name, t] for t in window) <=
                     sum(multiplier[name, t] * param[t] for t in window) +
                     slack_term(name, window)
                 )
