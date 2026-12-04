@@ -616,12 +616,27 @@ function _step_ratings(
     time_steps,
 ) where {P <: ParameterType}
     return _per_step(_StepRating, ts, time_steps) do t
-        entry = _entry_at(rep, ts, t)
-        entry === rep.branch && return _StepRating((true, true, 1.0))
-        scaled, value = _in_service_rating(P, container, param_container, rep, entry, model)
-        return _StepRating((false, scaled, value))
+        _step_rating(P, container, param_container, rep, ts, t, model)
     end
 end
+
+# The rating source of parameter `P` at step `t`.
+function _step_rating(
+    ::Type{P},
+    container::OptimizationContainer,
+    param_container,
+    rep::RepresentativeBranch,
+    ts::StepTopology,
+    t::Int,
+    model::DeviceModel,
+) where {P <: ParameterType}
+    entry = _entry_at(rep, ts, t)
+    entry === rep.branch && return _OWN_ENTRY_RATING
+    scaled, value = _in_service_rating(P, container, param_container, rep, entry, model)
+    return _StepRating((false, scaled, value))
+end
+
+const _OWN_ENTRY_RATING = _StepRating((true, true, 1.0))
 
 function _parameterized_rating(rating::_StepRating, param_t, stored::Float64)
     rating.own && return param_t * stored

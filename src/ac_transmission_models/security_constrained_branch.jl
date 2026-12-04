@@ -415,9 +415,10 @@ _add_slack_term!(row::JuMP.AffExpr, slack::JuMP.VariableRef, coefficient::Float6
     JuMP.add_to_expression!(row, coefficient, slack)
 
 # Post-contingency rating of the entry in service at every step in `applies`, read from the
-# rating parameter; an entry other than the monitored branch is resolved once per topology.
-# The other steps take the placeholder `_NO_POST_CONTINGENCY_LIMIT.max`, built with the
-# parameter's type so every step's rating has one concrete type.
+# rating parameter; the rating source is resolved once per topology, and only on topologies
+# where a limit applies, so a rating the limit never uses is not read. The other steps take
+# the placeholder `_NO_POST_CONTINGENCY_LIMIT.max`, built with the parameter's type so every
+# step's rating has one concrete type.
 function _step_post_contingency_ratings(
     container::OptimizationContainer,
     param_container,
@@ -429,16 +430,16 @@ function _step_post_contingency_ratings(
     device_model::DeviceModel,
     applies::Union{Bool, Vector{Bool}},
 )
-    by_topology = Dict{Int, Tuple{Bool, Float64}}()
+    step_ratings = _per_step(_StepRating, ts, time_steps) do t
+        _at(applies, t) || return _OWN_ENTRY_RATING
+        return _step_rating(
+            PostContingencyBranchRatingTimeSeriesParameter, container, param_container,
+            rep, ts, t, device_model,
+        )
+    end
     return map(time_steps) do t
-        if _at(applies, t)
-            return _parameterized_rating_at(
-                PostContingencyBranchRatingTimeSeriesParameter, container,
-                param_container, rep, ts, t, param[t], multiplier[t], device_model,
-                by_topology,
-            )
-        end
-        return one(param[t]) * _NO_POST_CONTINGENCY_LIMIT.max
+        _at(applies, t) || return one(param[t]) * _NO_POST_CONTINGENCY_LIMIT.max
+        return _parameterized_rating(_at(step_ratings, t), param[t], multiplier[t])
     end
 end
 
