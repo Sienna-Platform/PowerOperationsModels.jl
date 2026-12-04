@@ -245,8 +245,8 @@ _shift_injection_at(
 ) = _energized_shift_injection(ts, arc, t)
 
 # The arc's constant shift injection at step `t`, zero where the arc does not conduct: an arc
-# on an island without a reference bus carries no flow, so its shift injects nothing, as in
-# `_topology_columns`. The islands are searched only for a shifted arc.
+# on an island without a reference bus carries no flow, so its shift injects nothing. The
+# islands are searched only for a shifted arc.
 function _energized_shift_injection(ts::PNM.TopologySequence, arc::Tuple{Int, Int}, t::Int)
     shift = PNM.get_arc_shift_injection(ts, arc, t)
     iszero(shift) && return shift

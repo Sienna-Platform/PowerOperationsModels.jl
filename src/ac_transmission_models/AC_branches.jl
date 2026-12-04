@@ -599,46 +599,34 @@ _unparameterized_rating(
     ::DeviceModel,
 ) = _emergency_rating(entry)
 
-# Rating of parameter `P` at step `t`: `param_t * stored` while the arc's own entry conducts
-# (or the arc is out, which leaves its rating row inert). Otherwise the in-service entry
-# rates the arc, resolved once per topology into `resolved`: `param_t` scaled by the entry's
-# multiplier when the entry holds the arc's one series carrier, and the entry's static rating
-# when the carrier is out.
-_parameterized_rating_at(
-    ::Type{<:ParameterType},
-    ::OptimizationContainer,
-    ::Any,
-    ::RepresentativeBranch,
-    ::NoTopologySchedule,
-    ::Int,
-    param_t,
-    stored::Float64,
-    ::DeviceModel,
-    ::Dict{Int, Tuple{Bool, Float64}},
-) = param_t * stored
+# Which rating applies to the arc at a step. The arc's own entry, which also stands while
+# the arc is out and its rating row is inert, takes `param_t * stored`. Another entry in
+# service takes `param_t * value` when it holds the arc's one series carrier (`scaled`), and
+# its static rating `value` when the carrier is out.
+const _StepRating = @NamedTuple{own::Bool, scaled::Bool, value::Float64}
 
-function _parameterized_rating_at(
+# The rating source of parameter `P` at every step, in the form `_per_step` returns.
+function _step_ratings(
     ::Type{P},
     container::OptimizationContainer,
     param_container,
     rep::RepresentativeBranch,
-    ts::PNM.TopologySequence,
-    t::Int,
-    param_t,
-    stored::Float64,
+    ts::StepTopology,
     model::DeviceModel,
-    resolved::Dict{Int, Tuple{Bool, Float64}},
+    time_steps,
 ) where {P <: ParameterType}
-    entry = _entry_at(rep, ts, t)
-    entry === rep.branch && return param_t * stored
-    scaled, value = get!(resolved, PNM.get_topology_index(ts, t)) do
-        _in_service_rating(P, container, param_container, rep, entry, model)
+    return _per_step(_StepRating, ts, time_steps) do t
+        entry = _entry_at(rep, ts, t)
+        entry === rep.branch && return _StepRating((true, true, 1.0))
+        scaled, value = _in_service_rating(P, container, param_container, rep, entry, model)
+        return _StepRating((false, scaled, value))
     end
-    if scaled
-        return param_t * value
-    else
-        return one(param_t) * value
-    end
+end
+
+function _parameterized_rating(rating::_StepRating, param_t, stored::Float64)
+    rating.own && return param_t * stored
+    rating.scaled && return param_t * rating.value
+    return one(param_t) * rating.value
 end
 
 function _in_service_rating(
@@ -848,21 +836,19 @@ function _add_flow_rate_constraint_with_parameters!(
         get_parameter(container, BranchRatingTimeSeriesParameter, T)
     param = get_parameter_column_refs(param_container, name)
     mult = get_multiplier_array(param_container)
-    resolved = Dict{Int, Tuple{Bool, Float64}}()
+    time_steps = get_time_steps(container)
+    step_ratings = _step_ratings(
+        BranchRatingTimeSeriesParameter,
+        container,
+        param_container,
+        rep,
+        ts,
+        device_model,
+        time_steps,
+    )
     ratings = [
-        _parameterized_rating_at(
-            BranchRatingTimeSeriesParameter,
-            container,
-            param_container,
-            rep,
-            ts,
-            t,
-            param[t],
-            mult[name, t],
-            device_model,
-            resolved,
-        )
-        for t in get_time_steps(container)
+        _parameterized_rating(_at(step_ratings, t), param[t], mult[name, t]) for
+        t in time_steps
     ]
     if use_slacks
         add_parameterized_rating_constraints!(
@@ -1025,15 +1011,8 @@ function _topology_columns(
     end
     columns = PNM.get_topology_ptdf_rows(ts, rep.arc, topologies)
     entries = [_nz_entries(column) for column in columns]
-    energized = BitVector([_arc_conducts(ts, rep.arc, t) for t in first_step])
-    shifts = [
-        ifelse(energized[i], PNM.get_arc_shift_injection(ts, rep.arc, t), 0.0) for
-        (i, t) in enumerate(first_step)
-    ]
-    carries_flow = BitVector([
-        energized[i] && _own_entry_conducts(rep, PNM.get_in_service_entry(ts, rep.arc, t))
-        for (i, t) in enumerate(first_step)
-    ])
+    shifts = [_energized_shift_injection(ts, rep.arc, t) for t in first_step]
+    carries_flow = BitVector([_own_entry_carries_flow(rep, ts, t) for t in first_step])
     return _TopologyColumns(
         entries,
         shifts,
@@ -1054,11 +1033,12 @@ function _step_carries_flow(
     ts::PNM.TopologySequence,
     time_steps,
 )
-    return _per_step(Bool, ts, time_steps) do t
-        _arc_conducts(ts, rep.arc, t) &&
-            _own_entry_conducts(rep, PNM.get_in_service_entry(ts, rep.arc, t))
-    end
+    return _per_step(t -> _own_entry_carries_flow(rep, ts, t), Bool, ts, time_steps)
 end
+
+_own_entry_carries_flow(rep::RepresentativeBranch, ts::PNM.TopologySequence, t::Int) =
+    _arc_conducts(ts, rep.arc, t) &&
+    _own_entry_conducts(rep, PNM.get_in_service_entry(ts, rep.arc, t))
 
 # Every column of one arc has the same length; a window with no topology has no columns.
 function _column_length(columns::AbstractVector)
@@ -1423,40 +1403,71 @@ function _add_directional_flow_rate_limits!(
     )
     jump_model = get_jump_model(container)
 
-    ts_branch_names = String[]
-    local param_container, mult
-    if has_container_key(container, BranchRatingTimeSeriesParameter, T)
-        param_container =
-            get_parameter(container, BranchRatingTimeSeriesParameter, T)
-        mult = get_multiplier_array(param_container)
-        ts_branch_names = Set(axes(mult, 1))
-    end
-
-    _foreach_branch(reps) do rep
+    ts_branch_names = _rating_ts_branch_names(container, T)
+    for rep in reps
         name = rep.name
         if name in ts_branch_names
-            param = get_parameter_column_refs(param_container, name)
-            for t in time_steps
-                lhs =
-                    pflow[name, t]^2 + qflow[name, t]^2 -
-                    _upper_slack_term(quad_slacks, name, t)
-                cons[name, t] = JuMP.@constraint(
-                    jump_model,
-                    lhs <= _rate_rhs_squared(param[t] * mult[name, t]),
-                )
-            end
+            param_container =
+                get_parameter(container, BranchRatingTimeSeriesParameter, T)
+            _add_directional_flow_rate_rows!(
+                cons, jump_model, pflow, qflow, quad_slacks, name, time_steps,
+                param_container, get_multiplier_array(param_container),
+            )
         else
-            rating = _directional_flow_rating(rep, device_model)
-            for t in time_steps
-                lhs =
-                    pflow[name, t]^2 + qflow[name, t]^2 -
-                    _upper_slack_term(quad_slacks, name, t)
-                cons[name, t] = JuMP.@constraint(
-                    jump_model,
-                    lhs <= _rate_rhs_squared(rating),
-                )
-            end
+            _add_directional_flow_rate_rows!(
+                cons, jump_model, pflow, qflow, quad_slacks, name, time_steps,
+                _directional_flow_rating(rep, device_model),
+            )
         end
+    end
+    return
+end
+
+# Rows for one branch whose rating follows the time series: the right-hand side at each
+# step is the squared product of the parameter value and its multiplier.
+function _add_directional_flow_rate_rows!(
+    cons,
+    jump_model::JuMP.Model,
+    pflow,
+    qflow,
+    quad_slacks,
+    name::String,
+    time_steps,
+    param_container,
+    mult,
+)
+    param = get_parameter_column_refs(param_container, name)
+    for t in time_steps
+        lhs =
+            pflow[name, t]^2 + qflow[name, t]^2 -
+            _upper_slack_term(quad_slacks, name, t)
+        cons[name, t] = JuMP.@constraint(
+            jump_model,
+            lhs <= _rate_rhs_squared(param[t] * mult[name, t]),
+        )
+    end
+    return
+end
+
+# Rows for one branch with a static rating.
+function _add_directional_flow_rate_rows!(
+    cons,
+    jump_model::JuMP.Model,
+    pflow,
+    qflow,
+    quad_slacks,
+    name::String,
+    time_steps,
+    rating::Float64,
+)
+    for t in time_steps
+        lhs =
+            pflow[name, t]^2 + qflow[name, t]^2 -
+            _upper_slack_term(quad_slacks, name, t)
+        cons[name, t] = JuMP.@constraint(
+            jump_model,
+            lhs <= _rate_rhs_squared(rating),
+        )
     end
     return
 end

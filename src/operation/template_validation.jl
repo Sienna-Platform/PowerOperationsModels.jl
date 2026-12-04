@@ -446,8 +446,9 @@ function _resolve_lhs_rebuild!(
     built_for_recurrent_solves(get_optimization_container(model)) || return
     settings = get_settings(model)
     get_rebuild_model(settings) && return
-    _needs_rebuild(model, scheduled) || return
-    message = _rebuild_message(model)
+    found = _first_lhs_parameter_component(model)
+    _needs_rebuild(found, scheduled) || return
+    message = _rebuild_message(found)
     @info "$message; setting rebuild_model = true so every step rebuilds the model with the \
            refreshed values." _group = IOM.LOG_GROUP_MODELS_VALIDATION
     IOM.set_rebuild_model!(settings, true)
@@ -559,25 +560,31 @@ function _check_topology_schedule_formulation(
     return
 end
 
+# Scheduled HVDC lines are modeled through their statuses; scheduled AC branches are not.
 function _check_topology_schedule_formulation(::Type{T}, branches::Vector) where {T}
+    ac_branches = filter(_is_ac_transmission, branches)
+    isempty(ac_branches) && return
     throw(
         IS.ConflictingInputsError(
-            "Scheduled branch outages and switching are supported by PTDFNetworkModel, \
-             AreaPTDFNetworkModel and DCPNetworkModel; $(T) cannot model them. Scheduled \
-             branches: $(join(PSY.get_name.(branches), ", "))",
+            "Scheduled AC branch outages and switching are supported by PTDFNetworkModel, \
+             AreaPTDFNetworkModel and DCPNetworkModel; $(T) cannot model them, only \
+             injector and HVDC line schedules. Scheduled AC branches: \
+             $(join(PSY.get_name.(ac_branches), ", "))",
         ),
     )
 end
 
-_needs_rebuild(model::IOM.AbstractOptimizationModel, scheduled::ScheduledTopology) =
-    !isnothing(_first_lhs_parameter_component(model)) || _has_topology_schedules(scheduled)
+# `found` is the result of `_first_lhs_parameter_component`: a component and the
+# left-hand-side parameter whose series it carries, or `nothing`.
+_needs_rebuild(found, scheduled::ScheduledTopology) =
+    !isnothing(found) || _has_topology_schedules(scheduled)
 
 # Why the model needs a rebuild every step; called where `_needs_rebuild` is true.
-function _rebuild_message(model::IOM.AbstractOptimizationModel)
-    found = _first_lhs_parameter_component(model)
-    isnothing(found) &&
-        return "The system carries availability or switch status schedules, which change \
-                the model's topology and injector availability between steps"
+_rebuild_message(::Nothing) =
+    "The system carries availability or switch status schedules, which change the model's \
+     topology and injector availability between steps"
+
+function _rebuild_message(found::Tuple)
     component, P = found
     return "$(PSY.get_name(component)) carries a $(nameof(P)) time series, a \
             left-hand-side parameter"

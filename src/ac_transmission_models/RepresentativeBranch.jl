@@ -424,30 +424,29 @@ function _conducting_entry(entry, ts::PNM.TopologySequence, arc::Tuple{Int, Int}
     return PNM.get_in_service_entry(ts, arc, t)
 end
 
-# Whether the arc's own entry carries the flow at step `t`. A branch scheduled out may leave
-# its arc conducting through another entry, such as a Ward equivalent filed on the same arc.
-function _own_entry_conducts(rep::RepresentativeBranch, ts::PNM.TopologySequence, t::Int)
-    PNM.is_arc_out(ts, rep.arc, t) && return false
-    return _own_entry_conducts(rep, PNM.get_in_service_entry(ts, rep.arc, t))
-end
-# `entry` is the entry conducting on the arc, as `PNM.get_in_service_entry` resolves it.
+# Whether the arc's own entry is the one conducting on it, `entry` as
+# `PNM.get_in_service_entry` resolves it. A branch scheduled out may leave its arc conducting
+# through another entry, such as a Ward equivalent filed on the same arc.
 _own_entry_conducts(rep::RepresentativeBranch, entry) = entry === rep.branch
 
-# Whether `arc` conducts at step `t`: an entry is in service on it and its buses lie on an
-# island with a reference bus. The topology decides, not the sparsified PTDF row, which an
-# absolute tolerance can empty for an arc in service.
+# Whether `arc` conducts at step `t`: an entry is in service on it and both of its buses lie
+# on an island with a reference bus. An entry in service may still leave its buses apart, as a
+# purely resistive line with no DC susceptance does, so both buses are checked. The topology
+# decides, not the sparsified PTDF row, which an absolute tolerance can empty for an arc in
+# service.
 function _arc_conducts(ts::PNM.TopologySequence, arc::Tuple{Int, Int}, t::Int)
     PNM.is_arc_out(ts, arc, t) && return false
-    return _on_reference_island(PNM.get_islands(ts, t)..., first(arc))
+    return _on_reference_island(PNM.get_islands(ts, t)..., arc)
 end
 
-# Whether `bus` lies on an island with a reference bus, given the islands as `PNM.get_islands`
-# returns them. Only the islands without a reference bus are searched; they are the small
-# ones.
-function _on_reference_island(islands, reference_islands, bus::Int)
+# Whether both buses of `arc` lie on an island with a reference bus, given the islands as
+# `PNM.get_islands` returns them. Only the islands without a reference bus are searched; they
+# are the small ones.
+function _on_reference_island(islands, reference_islands, arc::Tuple{Int, Int})
+    from_bus, to_bus = arc
     for (k, island) in enumerate(islands)
         k in reference_islands && continue
-        bus in island && return false
+        (from_bus in island || to_bus in island) && return false
     end
     return true
 end

@@ -202,7 +202,7 @@ const _IslandsByNetwork = Dict{
 }
 
 # Whether the monitored arc `arc` conducts on the post-contingency network `net`: it is in
-# service after the contingency and its buses lie on an island with a reference bus. Where it
+# service after the contingency and both of its buses lie on an island with a reference bus. Where it
 # does not, its post-contingency flow is the zero expression, without the arc's own shift
 # offset or the shift adjustments. The topology decides, not the sparsified post-contingency
 # row, which an absolute tolerance can empty for an arc that conducts. The island labels are
@@ -217,7 +217,7 @@ function _conducts_after_contingency(
     islands, reference_islands = get!(islands_by_network, net) do
         PNM.get_islands(modf_matrix, net)
     end
-    return _on_reference_island(islands, reference_islands, first(arc))
+    return _on_reference_island(islands, reference_islands, arc)
 end
 
 # Whether a post-contingency limit applies at step `t` of a topology sequence to a monitored

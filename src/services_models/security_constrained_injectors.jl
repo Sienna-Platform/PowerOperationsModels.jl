@@ -269,16 +269,30 @@ function _step_post_contingency_flow_limits(
     end
 end
 
+# An interchange's limits do not change with the topology; they take the same per-step form
+# as a branch's so that one cache holds both.
 function _post_contingency_flow_limits(
     sys::PSY.System,
-    ::NetworkModel{<:Union{AreaBalanceNetworkModel, AreaPTDFNetworkModel}},
+    network_model::NetworkModel{<:Union{AreaBalanceNetworkModel, AreaPTDFNetworkModel}},
     ::Type{PSY.AreaInterchange},
     name::String,
     time_steps::UnitRange{Int},
 )
     limits = PSY.get_flow_limits(PSY.get_component(PSY.AreaInterchange, sys, name), u"SU")
-    return _FlowLimits((-limits.to_from, limits.from_to))
+    flow_limits = _FlowLimits((-limits.to_from, limits.from_to))
+    return _per_step(
+        _ -> flow_limits,
+        _FlowLimits,
+        get_step_topology(network_model),
+        time_steps,
+    )
 end
+
+# The post-contingency limits of each monitored entry, keyed by its type and name, resolved
+# once per entry across all outages.
+_flow_limits_cache(::NoTopologySchedule) = Dict{Tuple{DataType, String}, _FlowLimits}()
+_flow_limits_cache(::PNM.TopologySequence) =
+    Dict{Tuple{DataType, String}, Vector{_FlowLimits}}()
 
 ################################## Construction ###########################################
 
@@ -1205,6 +1219,7 @@ function _add_post_contingency_flow_constraints!(
 )
     jump_model = get_jump_model(container)
     time_steps = get_time_steps(container)
+    flow_limits = _flow_limits_cache(get_step_topology(network_model))
     for (outage_id, per_type) in monitored_components
         slacked = use_slacks[outage_id]
         for (component_type, names) in per_type
@@ -1247,13 +1262,15 @@ function _add_post_contingency_flow_constraints!(
                 )
             end
             for entry_name in names
-                step_limits = _post_contingency_flow_limits(
-                    sys,
-                    network_model,
-                    component_type,
-                    entry_name,
-                    time_steps,
-                )
+                step_limits = get!(flow_limits, (component_type, entry_name)) do
+                    _post_contingency_flow_limits(
+                        sys,
+                        network_model,
+                        component_type,
+                        entry_name,
+                        time_steps,
+                    )
+                end
                 for t in time_steps
                     lims = _at(step_limits, t)
                     f = flow[entry_name, outage_id, t]

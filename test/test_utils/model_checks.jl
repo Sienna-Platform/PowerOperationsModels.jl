@@ -568,7 +568,7 @@ function check_constraint_count(
     device_model = IOM.get_device_models(IOM.get_template(model))[nameof(T)]
     device_name_set =
         PSY.get_name.(
-            IOM._get_ramp_constraint_devices(
+            IOM.default_ramp_constraint_devices(
                 container,
                 POM.RampConstraint,
                 PSY.get_available_components(T, model.sys),

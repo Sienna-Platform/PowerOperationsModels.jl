@@ -259,6 +259,12 @@ end
 
 _fixed_at_zero(v::JuMP.VariableRef) = JuMP.is_fixed(v) && iszero(JuMP.fix_value(v))
 
+# Whether `v` is fixed at zero where `out`, and not fixed elsewhere.
+function _fixed_at_zero_only_when(v::JuMP.VariableRef, out::Bool)
+    out && return _fixed_at_zero(v)
+    return !JuMP.is_fixed(v)
+end
+
 # Rebuild `model` in place, as a simulation step with `rebuild_model = true` does.
 function _rebuild!(model, sys)
     container = IOM.get_optimization_container(model)
@@ -665,4 +671,26 @@ function _dcp_post_contingency_reference(model, builder, arc, t, step_out, ctg_o
         JuMP.add_to_expression!(expected, coef, get(injections, bus, JuMP.AffExpr(0.0)))
     end
     return expected
+end
+
+# c_sys14 with a purely resistive line beside Trans4 (7-8), Trans4 the only other branch to
+# bus 8. Returns the system, Trans4 and the resistive line.
+function _c_sys14_with_resistive_line_beside_trans4()
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys14"))
+    trans4 = PSY.get_component(PSY.TwoWindingTransformer, sys, "Trans4")
+    line = PSY.Line(;
+        input_basis = u"CU",
+        name = "resistive",
+        available = true,
+        active_power_flow = 0.0,
+        reactive_power_flow = 0.0,
+        arc = PSY.get_arc(trans4),
+        r = 0.05,
+        x = 0.0,
+        b = (from = 0.0, to = 0.0),
+        rating = 10.0,
+        angle_limits = (min = -1.5, max = 1.5),
+    )
+    PSY.add_component!(sys, line; skip_validation = true)
+    return sys, trans4, line
 end

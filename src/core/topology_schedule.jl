@@ -123,5 +123,5 @@ _per_step_type(::PNM.TopologySequence, ::Type{R}) where {R} = Vector{R}
 
 # The value at step `t` of a `_per_step` result, or of any per-step quantity that is either
 # one value for the window or one value per step.
-_at(x::Union{Real, Tuple, NamedTuple, AbstractDict}, ::Int) = x
+_at(x, ::Int) = x
 _at(x::AbstractVector, t::Int) = x[t]

@@ -267,6 +267,27 @@ end
     _check_flows_against_references(model, key_by_step, make_reference)
 end
 
+@testset "An arc into a cut-off bus does not conduct" begin
+    sys, trans4, line = _c_sys14_with_resistive_line_beside_trans4()
+    matrix = PNM.VirtualMODF(
+        PNM.VirtualPTDF(sys),
+        sys;
+        automatically_register_outages = false,
+    )
+    ts = PNM.TopologySequence(
+        matrix,
+        sys,
+        [Set{PSY.Component}(), Set{PSY.Component}([trans4])],
+    )
+    # The resistive line keeps the arc in service but has no DC susceptance, so bus 8 is
+    # cut off from the reference island once Trans4 is out.
+    @test !PNM.is_arc_out(ts, (7, 8), 2)
+    for arc in ((7, 8), (8, 7))
+        @test POM._arc_conducts(ts, arc, 1)
+        @test !POM._arc_conducts(ts, arc, 2)
+    end
+end
+
 @testset "A phase-shifting transformer scheduled out drops its shift injection" begin
     builder = () -> _c_sys5_uc_with_transformer(; alpha = 0.1)
     sys = builder()
@@ -618,7 +639,7 @@ end
     for t in 1:n
         own = !(t in _OUT_STEPS)
         @test !PNM.is_arc_out(ts, rep.arc, t)
-        @test POM._own_entry_conducts(rep, ts, t) == own
+        @test POM._own_entry_conducts(rep, PNM.get_in_service_entry(ts, rep.arc, t)) == own
         # The Ward equivalent that conducts in the transformer's place carries no shift, so
         # the arc's constant injection is zero at the steps the angle term is dropped.
         own || @test iszero(PNM.get_arc_shift_injection(ts, rep.arc, t))
