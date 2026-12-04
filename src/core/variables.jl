@@ -9,7 +9,6 @@
 abstract type MultiStartVariable <: VariableType end
 abstract type AbstractACActivePowerFlow <: VariableType end
 abstract type AbstractACReactivePowerFlow <: VariableType end
-# AbstractPiecewiseLinearBlockOffer: moved into IOM
 
 """
 Struct to dispatch the creation of Hot Start Variable for Thermal units with temperature considerations
@@ -900,6 +899,7 @@ const MULTI_START_VARIABLES = (HotStartVariable, WarmStartVariable, ColdStartVar
 should_write_resulting_value(::Type{PiecewiseLinearCostVariable}) = false
 should_write_resulting_value(::Type{PiecewiseLinearBlockIncrementalOffer}) = false
 should_write_resulting_value(::Type{PiecewiseLinearBlockDecrementalOffer}) = false
+should_write_resulting_value(::Type{PiecewiseLinearBlockCostCurve}) = false
 should_write_resulting_value(::Type{PiecewiseLinearBlockReserveOffer}) = false
 should_write_resulting_value(::Type{HVDCPiecewiseLossVariable}) = false
 should_write_resulting_value(::Type{HVDCPiecewiseBinaryLossVariable}) = false

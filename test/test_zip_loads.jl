@@ -92,7 +92,7 @@ function _power_flow_voltages(sys, model, res, magnitudes)
             _set_zip_parts!(load, parameter, demand)
         end
     end
-    base_power = IOM.get_model_base_power(res)
+    base_power = IOM.get_global_normalization_constant(res)
     p = read_variable(res, "ActivePowerVariable__ThermalStandard";
         table_format = TableFormat.WIDE)
     for gen in get_components(ThermalStandard, sys)

@@ -89,10 +89,30 @@ end
     end
 end
 
+@testset "generic variable_cost reads the PSY variable cost" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5")
+    g = first(PSY.get_components(PSY.ThermalStandard, sys))
+    cost = PSY.get_operation_cost(g)
+    @test IOM.variable_cost(
+        cost, ActivePowerVariable, PSY.ThermalStandard, ThermalBasicDispatch,
+    ) === PSY.get_variable_operation_cost(cost)
+end
+
 @testset "A time-series parameter with no declared quantity is an error" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     g = first(PSY.get_components(PSY.ThermalStandard, sys))
     @test_throws r"_UnmappedTSParameter" POM.time_series_quantity(
         _UnmappedTSParameter, g, ThermalBasicDispatch,
     )
+end
+
+@testset "units_scaling_multiplier from curve units" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"))
+    g = first(PSY.get_components(PSY.ThermalStandard, sys))
+    PSY.rebase_component!(g, 20.0 * u"NU")
+    container = build_test_container(sys, 1:1)
+    @test IOM.get_global_normalization_constant(container) == 100.0
+    @test units_scaling_multiplier(container, g, IS.SystemBaseUnit()) == 1.0
+    @test units_scaling_multiplier(container, g, IS.ComponentBaseUnit()) == 5.0
+    @test units_scaling_multiplier(container, g, IS.NaturalUnit()) == 100.0
 end

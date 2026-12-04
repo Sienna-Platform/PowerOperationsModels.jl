@@ -2,16 +2,28 @@
 # (mirrors the DecisionModel defaulting constructor; see decision_model.jl).
 function EmulationModel(
     template::IOM.AbstractProblemTemplate,
-    sys::IS.InfrastructureSystemsContainer,
+    sys::PSY.System,
     jump_model::Union{Nothing, JuMP.Model} = nothing;
     kwargs...,
 )
-    return EmulationModel{DefaultPowerEmulationProblem}(
+    return EmulationModel(
+        DefaultPowerEmulationProblem,
         template,
         sys,
         jump_model;
         kwargs...,
     )
+end
+
+# Type-first variant: reads the base power and UUID of the system for IOM.
+function EmulationModel(
+    ::Type{M},
+    template::IOM.AbstractProblemTemplate,
+    sys::PSY.System,
+    jump_model::Union{Nothing, JuMP.Model} = nothing;
+    kwargs...,
+) where {M <: AbstractPowerEmulationProblem}
+    return EmulationModel{M}(template, sys, jump_model; _system_kwargs(sys)..., kwargs...)
 end
 
 # POM-side implementation of IOM's `validate_time_series!` extension point for
@@ -54,6 +66,7 @@ function build_pre_step!(model::EmulationModel)
             get_optimization_container(model),
             get_network_model(get_template(model)),
             get_system(model),
+            _device_count(get_template(model), get_system(model)),
         )
 
         @info "Initializing ModelStoreParams"
@@ -136,13 +149,14 @@ function reset!(model::EmulationModel{<:AbstractPowerEmulationProblem})
     if built_for_recurrent_solves(model)
         IOM.set_execution_count!(model, 0)
     end
+    sys = get_system(model)
     IOM.set_container!(
         get_internal(model),
         OptimizationContainer(
-            get_system(model),
             get_settings(model),
             nothing,
-            PSY.SingleTimeSeries,
+            PSY.SingleTimeSeries;
+            _system_kwargs(sys)...,
         ),
     )
     IOM.set_initial_conditions_model_container!(get_internal(model), nothing)
@@ -285,7 +299,7 @@ function run!(
                         sys = IOM.get_system(model)
                         sys_dir = joinpath(
                             IOM.get_output_dir(model),
-                            IOM.make_system_dirname(sys),
+                            IOM.make_system_dirname(PSY.get_system_uuid(sys)),
                         )
                         _write_outputs_bundle!(model, sys, sys_dir)
                     end

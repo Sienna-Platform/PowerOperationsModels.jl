@@ -132,8 +132,12 @@ import InfrastructureOptimizationModels:
     instantiate_network_model!,
     # Parameter addition (POM provides concrete implementations)
     add_parameters!,
-    # Cost/status functions (IOM has default stubs, POM adds device-specific methods)
-    get_operation_cost,
+    # Per-device cost hooks (IOM has error defaults, POM reads the PSY operation cost)
+    add_variable_cost_per_device!,
+    add_start_up_cost_per_device!,
+    add_shut_down_cost_per_device!,
+    add_proportional_cost_per_device!,
+    add_proportional_cost_maybe_time_variant_per_device!,
     # Build-pipeline extension points (IOM declares stubs, POM extends)
     calculate_aux_variable_value!,
     is_from_evaluator,
@@ -156,7 +160,8 @@ import InfrastructureOptimizationModels:
     add_service_variables!,
     add_proportional_cost_invariant!,
     requires_initialization,
-    get_min_max_limits,
+    get_min_max_bounds,
+    get_variable_cost_bounds,
     start_up_cost,
     _get_initial_condition_type,
     set_ic_quantity!,
@@ -170,23 +175,17 @@ import InfrastructureOptimizationModels:
 # Market bid cost: import IOM functions that POM extends with device-specific methods
 import InfrastructureOptimizationModels:
     _consider_parameter,
-    validate_occ_component,
-    _include_min_gen_power_in_constraint,
-    _include_constant_min_gen_power_in_constraint,
     add_variable_cost_to_objective!,
-    _vom_offer_direction,
-    add_pwl_constraint_delta!,
-    add_pwl_term_delta!,
     # Internal utilities used by market bid overrides and proportional_cost
     is_time_variant,
     apply_maybe_across_time_series,
     _validate_eltype,
     objective_function_multiplier,
-    get_piecewise_curve_per_system_unit,
-    add_pwl_block_offer_constraints!,
     has_service_model,
-    IncrementalOffer,
-    DecrementalOffer,
+    add_pwl_cost_term!,
+    get_pwl_anchor_points,
+    get_pwl_offset_multipliers,
+    has_pwl_offset,
     add_constraint_dual!,
     assign_dual_variable!,
     _calculate_dual_variable_value!,
@@ -239,6 +238,7 @@ import InfrastructureOptimizationModels:
 # and extend should_write_resulting_value/convert_output_to_natural_units
 #################################################################################
 include("core/definitions.jl")
+include("core/offer_curve_types.jl")
 include("core/problem_types.jl")
 include("core/interfaces.jl")
 include("core/default_interface_methods.jl")
@@ -286,6 +286,7 @@ include("common_models/converter_control.jl")
 
 # Market bid cost plumbing (PSY orchestration moved out of IOM). Must be included
 # before device-specific files that reference MBC_TYPES / IEC_TYPES.
+include("core/iom_psy_bridges.jl")
 include("common_models/market_bid_plumbing.jl")
 
 include("event_models/event_arguments.jl")
@@ -388,7 +389,6 @@ include("utils/generate_valid_formulations.jl")
 include("utils/print.jl")
 
 # Import private/internal helpers (use import to avoid undeclared warning)
-import InfrastructureOptimizationModels: _get_ramp_constraint_devices
 import InfrastructureOptimizationModels:
     get_param_eltype,
     CONTAINER_KEY_EMPTY_META
@@ -404,6 +404,8 @@ import InfrastructureOptimizationModels:
 
 # Functions defined in POM (core/interfaces.jl)
 export construct_device!
+export is_must_run
+export units_scaling_multiplier
 export construct_service!
 export add_to_objective_function!
 export add_constraints!
@@ -535,7 +537,7 @@ export read_duals
 export read_parameters
 export read_aux_variables
 export read_expressions
-export get_problem_base_power
+export get_global_normalization_constant
 export get_objective_value
 export read_optimizer_stats
 
@@ -869,6 +871,27 @@ export ActivePowerOutVariableTimeSeriesLimitsConstraint
 export ActivePowerInVariableTimeSeriesLimitsConstraint
 export PiecewiseLinearBlockIncrementalOfferConstraint
 export PiecewiseLinearBlockDecrementalOfferConstraint
+export PiecewiseLinearBlockIncrementalWidthConstraint
+export PiecewiseLinearBlockDecrementalWidthConstraint
+export PiecewiseLinearBlockCostCurveConstraint
+export PiecewiseLinearBlockCostCurveWidthConstraint
+export ReserveOfferBlockWidthConstraint
+export OfferDirection
+export IncrementalOffer
+export DecrementalOffer
+export CostCurveSense
+export get_pwl_cost_sense
+export IncrementalCostAtMinParameter
+export DecrementalCostAtMinParameter
+export IncrementalPiecewiseLinearSlopeParameter
+export DecrementalPiecewiseLinearSlopeParameter
+export IncrementalPiecewiseLinearBreakpointParameter
+export DecrementalPiecewiseLinearBreakpointParameter
+export CostCurvePiecewiseLinearSlopeParameter
+export CostCurvePiecewiseLinearBreakpointParameter
+export PiecewiseLinearBlockIncrementalOffer
+export PiecewiseLinearBlockDecrementalOffer
+export PiecewiseLinearBlockCostCurve
 export RampConstraint
 export RampLimitConstraint
 export CopperPlateBalanceConstraint
@@ -960,6 +983,8 @@ export OnStatusParameter
 # Device Formulation Abstract Types
 export AbstractDeviceFormulation
 export AbstractThermalFormulation
+export AbstractThermalDispatchFormulation
+export AbstractThermalUnitCommitment
 export AbstractLoadFormulation
 export AbstractRenewableFormulation
 export AbstractBranchFormulation
@@ -1101,7 +1126,6 @@ export ZeroImpedanceBranchReduction
 
 # Other utilities
 export get_name
-export get_model_base_power
 export get_optimizer_stats
 export get_resolution
 

@@ -292,8 +292,6 @@ IOM.uses_commitment_variables(::Type{<:PSY.HydroGen}) = true
 IOM.uses_commitment_formulation(::Type{<:AbstractHydroUnitCommitment}) = true
 
 variable_cost(::Nothing, ::Type{ActivePowerVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroReservoirFormulation})=0.0
-variable_cost(cost::PSY.OperationalCost, ::Type{ActivePowerVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroFormulation})=PSY.get_variable_operation_cost(cost)
-variable_cost(cost::PSY.OperationalCost, ::Type{ActivePowerPumpVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroFormulation})=PSY.get_variable_operation_cost(cost)
 
 # variable_cost(cost::PSY.OperationalCost, ::ActivePowerOutVariable, ::PSY.HydroTurbine, ::AbstractHydroFormulation)=PSY.get_variable_operation_cost(cost)
 
@@ -836,7 +834,7 @@ end
 """
 Min and max reactive Power Variable limits
 """
-function get_min_max_limits(
+function get_min_max_bounds(
     x::PSY.HydroGen,
     ::Type{<:ReactivePowerVariableLimitsConstraint},
     ::Type{<:AbstractHydroReservoirFormulation},
@@ -844,7 +842,7 @@ function get_min_max_limits(
     return PSY.get_reactive_power_limits(x, u"SU")
 end
 
-function get_min_max_limits(
+function get_min_max_bounds(
     x::PSY.HydroGen,
     ::Type{<:ReactivePowerVariableLimitsConstraint},
     ::Type{<:AbstractHydroDispatchFormulation},
@@ -852,7 +850,7 @@ function get_min_max_limits(
     return PSY.get_reactive_power_limits(x, u"SU")
 end
 
-function get_min_max_limits(
+function get_min_max_bounds(
     x::PSY.HydroGen,
     ::Type{<:ReactivePowerVariableLimitsConstraint},
     ::Type{<:AbstractHydroUnitCommitment},
@@ -860,7 +858,7 @@ function get_min_max_limits(
     return PSY.get_reactive_power_limits(x, u"SU")
 end
 
-function get_min_max_limits(
+function get_min_max_bounds(
     x::PSY.HydroGen,
     ::Type{<:ActivePowerVariableLimitsConstraint},
     ::Type{<:AbstractHydroFormulation},
@@ -871,7 +869,7 @@ end
 """
 Min and max active Power Variable limits
 """
-function get_min_max_limits(
+function get_min_max_bounds(
     x::PSY.HydroGen,
     ::Type{<:ActivePowerVariableLimitsConstraint},
     ::Type{<:AbstractHydroReservoirFormulation},
@@ -879,7 +877,7 @@ function get_min_max_limits(
     return PSY.get_active_power_limits(x, u"SU")
 end
 
-function get_min_max_limits(
+function get_min_max_bounds(
     x::PSY.HydroGen,
     ::Type{<:ActivePowerVariableLimitsConstraint},
     ::Type{<:HydroDispatchRunOfRiver},
@@ -887,7 +885,7 @@ function get_min_max_limits(
     return (min = 0.0, max = PSY.get_max_active_power(x, u"SU"))
 end
 
-function IOM.get_min_max_limit_values(
+function IOM.get_min_max_bound_values(
     container::OptimizationContainer,
     ::Type{ActivePowerVariableLimitsConstraint},
     d::V,
@@ -897,7 +895,7 @@ function IOM.get_min_max_limit_values(
         container,
         W,
         d,
-        get_min_max_limits(d, ActivePowerVariableLimitsConstraint, W),
+        get_min_max_bounds(d, ActivePowerVariableLimitsConstraint, W),
     )
 end
 
@@ -924,29 +922,29 @@ function set_min_power_variable_bounds!(
 end
 
 # The pump rows read the minimum of each side per step. Without a series it is the static one.
-function IOM.get_min_max_limit_values(
+function IOM.get_min_max_bound_values(
     container::OptimizationContainer,
     ::Type{ActivePowerVariableLimitsConstraint},
     d::V,
     ::DeviceModel{V, W},
 ) where {V <: PSY.HydroPumpTurbine, W <: AbstractHydroPumpFormulation}
-    return _min_max_limit_values(
+    return _min_max_bound_values(
         AbsoluteBase(),
-        get_min_max_limits(d, ActivePowerVariableLimitsConstraint, W),
+        get_min_max_bounds(d, ActivePowerVariableLimitsConstraint, W),
         d,
         min_active_power_values(container, d),
     )
 end
 
-function IOM.get_min_max_limit_values(
+function IOM.get_min_max_bound_values(
     container::OptimizationContainer,
     ::Type{InputActivePowerVariableLimitsConstraint},
     d::V,
     ::DeviceModel{V, W},
 ) where {V <: PSY.HydroPumpTurbine, W <: AbstractHydroPumpFormulation}
-    return _min_max_limit_values(
+    return _min_max_bound_values(
         AbsoluteBase(),
-        get_min_max_limits(d, InputActivePowerVariableLimitsConstraint, W),
+        get_min_max_bounds(d, InputActivePowerVariableLimitsConstraint, W),
         d,
         min_active_power_in_values(container, d),
     )
@@ -955,7 +953,7 @@ end
 """
 Min and max active Power Variable limits
 """
-function get_min_max_limits(
+function get_min_max_bounds(
     x::PSY.HydroTurbine,
     ::Type{<:ActivePowerVariableLimitsConstraint},
     ::Type{<:AbstractHydroUnitCommitment},
@@ -966,7 +964,7 @@ end
 """
 Min and max active pump Power Variable limits
 """
-function get_min_max_limits(
+function get_min_max_bounds(
     x::PSY.HydroPumpTurbine,
     ::Type{<:InputActivePowerVariableLimitsConstraint},
     ::Type{<:AbstractHydroPumpFormulation},
@@ -977,7 +975,7 @@ end
 """
 Min and max active Power Variable limits
 """
-function get_min_max_limits(
+function get_min_max_bounds(
     x::PSY.HydroPumpTurbine,
     ::Type{<:ActivePowerVariableLimitsConstraint},
     ::Type{<:AbstractHydroPumpFormulation},
@@ -1335,7 +1333,7 @@ function add_constraints!(
         time_steps,
     )
 
-    base_power = get_model_base_power(container)
+    base_power = get_global_normalization_constant(container)
     t_first = first(time_steps)
     t_final = last(time_steps)
 
@@ -1950,7 +1948,7 @@ function add_constraints!(
     X <: AbstractNetworkModel,
 }
     time_steps = get_time_steps(container)
-    base_power = get_model_base_power(container)
+    base_power = get_global_normalization_constant(container)
     names = PSY.get_name.(devices)
     constraint =
         add_constraints_container!(container, TurbinePowerOutputConstraint,
@@ -2007,7 +2005,7 @@ function add_constraints!(
     X <: AbstractNetworkModel,
 }
     time_steps = get_time_steps(container)
-    base_power = get_model_base_power(container)
+    base_power = get_global_normalization_constant(container)
     names = PSY.get_name.(devices)
     constraint =
         add_constraints_container!(
@@ -2571,7 +2569,7 @@ function add_to_objective_function!(
     return
 end
 
-skip_proportional_cost(d::PSY.HydroPumpTurbine) = _is_must_run(d)
+skip_proportional_cost(d::PSY.HydroPumpTurbine) = is_must_run(d)
 
 # The OnVariable `add_proportional_cost!` forwarder (thermal + hydro) lives in
 # common_models/objective_function.jl: it routes through
@@ -2596,36 +2594,13 @@ function proportional_cost(
 end
 IOM.is_time_variant_proportional(::PSY.HydroGenerationCost) = false
 
-# These _include_{constant}_min_gen_power functions are needed for MarketBidCost.
-# Commitment has an on/off choice, so add OnVariable * breakpoint1 to power constraint.
-_include_min_gen_power_in_constraint(
-    ::Type{<:PSY.HydroGen},
-    ::Type{ActivePowerVariable},
-    ::Type{HydroCommitmentRunOfRiver},
-) = true
 # Hydro dispatch has no OnVariable: the blocks start at the offer's first breakpoint.
-_include_min_gen_power_in_constraint(
+# Commitment gets the OnVariable offset from the Generator default.
+pwl_offset_kind(
     ::Type{<:PSY.HydroGen},
     ::Type{ActivePowerVariable},
     ::Type{<:AbstractHydroDispatchFormulation},
-) = false
-
-_include_constant_min_gen_power_in_constraint(
-    ::Type{<:PSY.HydroGen},
-    ::Type{ActivePowerVariable},
-    ::Type{<:AbstractHydroDispatchFormulation},
-) = true
-
-_include_min_gen_power_in_constraint(
-    ::Type{<:PSY.EnergyReservoirStorage},
-    ::Type{ActivePowerInVariable},
-    ::Type{<:AbstractDeviceFormulation},
-) = false
-_include_min_gen_power_in_constraint(
-    ::Type{<:PSY.EnergyReservoirStorage},
-    ::Type{ActivePowerOutVariable},
-    ::Type{<:AbstractDeviceFormulation},
-) = false
+) = ConstantPWLOffset()
 
 function add_to_objective_function!(
     container::OptimizationContainer,
@@ -2698,7 +2673,7 @@ function add_proportional_cost!(
     },
     V <: AbstractDeviceFormulation,
 }
-    base_p = get_model_base_power(container)
+    base_p = get_global_normalization_constant(container)
     multiplier = objective_function_multiplier(U, V)
     for d in devices
         op_cost_data = PSY.get_operation_cost(d)
@@ -2730,7 +2705,7 @@ function add_proportional_cost!(
         HydroEnergyShortageVariable,
     },
 }
-    rate = get_slack_penalty(model) * get_model_base_power(container)
+    rate = get_slack_penalty(model) * get_global_normalization_constant(container)
     variable = get_variable(container, U, T)
     for d in devices
         name = PSY.get_name(d)
@@ -2884,7 +2859,7 @@ function add_constraints!(
         jump_model = get_jump_model(container)
         for device in devices
             name = PSY.get_name(device)
-            limits = get_min_max_limits(device, T, W)
+            limits = get_min_max_bounds(device, T, W)
             pmin = min_active_power_in_values(container, device)
             for t in time_steps
                 pumping_status = on[name, t] - reservation[name, t]
@@ -2918,7 +2893,7 @@ function add_constraints!(
     return
 end
 
-get_min_max_limits(
+get_min_max_bounds(
     x::PSY.HydroPumpTurbine,
     ::Type{<:ActivePowerPumpReservationConstraint},
     ::Type{<:AbstractHydroPumpFormulation},
@@ -2927,7 +2902,7 @@ get_min_max_limits(
 """
 Min and max reactive Power Variable limits for hydro pump/turbine formulations.
 """
-get_min_max_limits(
+get_min_max_bounds(
     x::PSY.HydroPumpTurbine,
     ::Type{<:ReactivePowerVariableLimitsConstraint},
     ::Type{<:AbstractHydroPumpFormulation},

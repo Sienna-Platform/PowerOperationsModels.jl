@@ -68,6 +68,49 @@ end
           IOM.ModelBuildStatus.BUILT
 end
 
+# A demand curve is a decremental offer: its slopes must not rise. A rising curve fills the
+# blocks in the wrong order, so the build must fail with the component name.
+function _build_with_ordc_curve_failure(sys)
+    template = get_thermal_standard_uc_template()
+    set_service_model!(template, ServiceModel(OnlineReserve{ReserveDown}, RangeReserve))
+    set_service_model!(
+        template,
+        ServiceModel(OnlineReserve{ReserveUp}, StepwiseCostReserve),
+    )
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    status = build!(model; output_dir = mktempdir(; cleanup = true))
+    return status, read(IOM.get_log_file(model), String)
+end
+
+const _NON_CONCAVE_ORDC = PSY.CostCurve(
+    PSY.PiecewiseIncrementalCurve(0.0, [0.0, 10.0, 20.0, 40.0], [27.5, 60.0, 150.0]),
+    IS.NaturalUnit(),
+)
+
+@testset "ORDC build fails on a non-concave static curve" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
+    ordc = first(get_components(PSY.has_demand_curve, PSY.OnlineReserve, sys))
+    PSY.set_variable!(ordc, _NON_CONCAVE_ORDC)
+    status, log_text = _build_with_ordc_curve_failure(sys)
+    @test status == IOM.ModelBuildStatus.FAILED
+    @test occursin(
+        "Decremental cost curve for OnlineReserve $(PSY.get_name(ordc)) is non-concave",
+        log_text,
+    )
+end
+
+@testset "ORDC build fails on a non-concave time series curve" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
+    static_ordc = first(get_components(PSY.has_demand_curve, PSY.OnlineReserve, sys))
+    good_curve = PSY.get_variable(static_ordc)
+    PSY.set_variable!(static_ordc, _NON_CONCAVE_ORDC)
+    _add_ts_ordc!(sys, "ORDC_TS", static_ordc)
+    PSY.set_variable!(static_ordc, good_curve)
+    status, log_text = _build_with_ordc_curve_failure(sys)
+    @test status == IOM.ModelBuildStatus.FAILED
+    @test occursin("ORDC_TS is non-concave at time step 1", log_text)
+end
+
 @testset "Test Reserve Requirement Slack Variables" begin
     # `use_slacks = true` on a reserve ServiceModel triggers `add_reserve_slacks!`
     # (services_models/service_slacks.jl), which builds ReserveRequirementSlack as a dense
@@ -158,7 +201,7 @@ end
     # DEFAULT_RESERVE_COST / base. A skipped (supply-only) service gets no flat cost: its awards
     # are driven by a group or by its own offers, not by this fallback.
     obj = JuMP.objective_function(get_jump_model(model))
-    base_p = get_model_base_power(container)
+    base_p = get_global_normalization_constant(container)
     expected_cost = POM.DEFAULT_RESERVE_COST / base_p
     for (key, var) in rv.data
         expected = key[1] == "ORDC1" ? 0.0 : expected_cost
@@ -280,7 +323,7 @@ end
             resolution = Minute(5),
         ),
     )
-    @test length(IOM.get_time_series_resolutions(sys)) == 2
+    @test length(PSY.get_time_series_resolutions(sys)) == 2
 
     template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
     set_service_model!(template, ServiceModel(OnlineReserve{ReserveUp}, RangeReserve))
@@ -484,7 +527,7 @@ end
     @test Set(df.name) == Set(["Reserve1", "Reserve11"])
     # Reserve is priced only at DEFAULT_RESERVE_COST and the requirement binds, so the
     # shadow price equals DEFAULT_RESERVE_COST / base_power for every service/time.
-    expected_price = POM.DEFAULT_RESERVE_COST / get_model_base_power(container)
+    expected_price = POM.DEFAULT_RESERVE_COST / get_global_normalization_constant(container)
     @test all(isapprox(v, expected_price; atol = 1e-6) for v in df.value)
 end
 
@@ -547,7 +590,7 @@ end
     dir = POM._reserve_offer_direction(
         first(get_components(PSY.has_demand_curve, PSY.OnlineReserve, c_sys5_uc)),
     )
-    for P in (IOM._slope_param(dir), IOM._breakpoint_param(dir))
+    for P in (IOM.get_slope_parameter(dir), IOM.get_breakpoint_parameter(dir))
         @test IOM.get_parameter(container, P, OnlineReserve{ReserveUp}) !==
               nothing
     end

@@ -205,7 +205,7 @@ end
         @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 
         res = IOM.OptimizationProblemOutputs(model)
-        base = IOM.get_model_base_power(res)
+        base = IOM.get_global_normalization_constant(res)
         flow = read_variable(
             res, _variable_key(FlowReactivePowerFromToVariable, case.device_type);
             table_format = TableFormat.WIDE,
