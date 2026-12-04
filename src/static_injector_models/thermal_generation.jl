@@ -898,15 +898,40 @@ function add_constraints!(
         meta = "aux",
     )
 
+    _add_commitment_constraints!(
+        get_jump_model(container),
+        constraint,
+        aux_constraint,
+        varon,
+        varstart,
+        varstop,
+        initial_conditions,
+        time_steps,
+    )
+    return
+end
+
+# The container getters return abstractly typed arrays. This kernel takes them as
+# arguments, so the loops compile for the concrete array types.
+function _add_commitment_constraints!(
+    jump_model::JuMP.Model,
+    constraint::JuMPConstraintArray,
+    aux_constraint::JuMPConstraintArray,
+    varon::JuMPVariableArray,
+    varstart::JuMPVariableArray,
+    varstop::JuMPVariableArray,
+    initial_conditions::Vector{<:InitialCondition{DeviceStatus}},
+    time_steps::UnitRange{Int},
+)
     for ic in initial_conditions
         name = IOM.get_component_name(ic)
         if !is_must_run(IOM.get_component(ic))
             constraint[name, 1] = JuMP.@constraint(
-                get_jump_model(container),
+                jump_model,
                 varon[name, 1] == get_value(ic) + varstart[name, 1] - varstop[name, 1]
             )
             aux_constraint[name, 1] = JuMP.@constraint(
-                get_jump_model(container),
+                jump_model,
                 varstart[name, 1] + varstop[name, 1] <= 1.0
             )
         end
@@ -919,12 +944,12 @@ function add_constraints!(
             name = IOM.get_component_name(ic)
             for t in time_steps[2:end]
                 constraint[name, t] = JuMP.@constraint(
-                    get_jump_model(container),
+                    jump_model,
                     varon[name, t] ==
                     varon[name, t - 1] + varstart[name, t] - varstop[name, t]
                 )
                 aux_constraint[name, t] = JuMP.@constraint(
-                    get_jump_model(container),
+                    jump_model,
                     varstart[name, t] + varstop[name, t] <= 1.0
                 )
             end
@@ -1247,9 +1272,22 @@ function calculate_aux_variable_value!(
     on_variable_output = lookup_value(container, OnVariable, T)
     aux_variable_container = get_aux_variable(container, TimeDurationOn, T)
     ini_cond = get_initial_condition(container, InitialTimeDurationOn(), T)
+    _calculate_time_duration_on!(
+        aux_variable_container,
+        on_variable_output,
+        ini_cond,
+        get_time_steps(container),
+    )
+    return
+end
 
-    time_steps = get_time_steps(container)
-
+# Kernel behind a function barrier: the container getters return abstractly typed arrays.
+function _calculate_time_duration_on!(
+    aux_variable_container::JuMPFloatMatrix,
+    on_variable_output::JuMPFloatMatrix,
+    ini_cond::Vector{<:InitialCondition{InitialTimeDurationOn}},
+    time_steps::UnitRange{Int},
+)
     for ix in eachindex(JuMP.axes(aux_variable_container)[1])
         # if its nothing it means the thermal unit is must run, so it is on for
         # every time step and its count starts from zero prior hours; the count
@@ -1296,8 +1334,22 @@ function calculate_aux_variable_value!(
     on_variable_output = lookup_value(container, OnVariable, T)
     aux_variable_container = get_aux_variable(container, TimeDurationOff, T)
     ini_cond = get_initial_condition(container, InitialTimeDurationOff(), T)
+    _calculate_time_duration_off!(
+        aux_variable_container,
+        on_variable_output,
+        ini_cond,
+        get_time_steps(container),
+    )
+    return
+end
 
-    time_steps = get_time_steps(container)
+# Kernel behind a function barrier: the container getters return abstractly typed arrays.
+function _calculate_time_duration_off!(
+    aux_variable_container::JuMPFloatMatrix,
+    on_variable_output::JuMPFloatMatrix,
+    ini_cond::Vector{<:InitialCondition{InitialTimeDurationOff}},
+    time_steps::UnitRange{Int},
+)
     for ix in eachindex(JuMP.axes(aux_variable_container)[1])
         # if its nothing it means the thermal unit is must run, so it is never
         # off and its off count is zero for every time step
@@ -1474,10 +1526,27 @@ function add_constraints!(
     V <: AbstractThermalDispatchFormulation,
     W <: AbstractNetworkModel,
 }
+    if !has_container_key(container, OnStatusParameter, U)
+        add_linear_ramp_constraints!(container, T, ActivePowerVariable, devices, model, W)
+        return
+    end
+    # The gated rows read the status before t = 1. A dispatch model has that status only
+    # with an OnStatusParameter, whose source also fills the simulation state.
+    add_initial_condition!(container, devices, V(), DeviceStatus())
+    initial_status = Dict{String, IOM.JuMPOrFloat}()
+    for ic in get_initial_condition(container, DeviceStatus(), U)
+        initial_status[get_component_name(ic)] = _initial_status_quantity(get_value(ic))
+    end
     add_commitment_gated_linear_ramp_constraints!(
-        container, T, ActivePowerVariable, devices, model, W)
+        container, T, ActivePowerVariable,
+        IOM.get_parameter_array(container, OnStatusParameter, U), initial_status,
+        devices, model)
     return
 end
+
+# A must-run unit has a DeviceStatus initial condition with no value: it is always on.
+_initial_status_quantity(::Nothing) = 1.0
+_initial_status_quantity(value::IOM.JuMPOrFloat) = value
 
 # multi-start commitment ramping limits: linear with PowerAboveMinimumVariable.
 function add_constraints!(
@@ -1728,16 +1797,16 @@ function add_constraints!(
     con_ub = add_constraints_container!(container, StartupInitialConditionConstraint,
         T,
         device_name_set,
-        time_steps,
-        1:(MAX_START_STAGES - 1);
+        1:(MAX_START_STAGES - 1),
+        time_steps;
         sparse = true,
         meta = "ub",
     )
     con_lb = add_constraints_container!(container, StartupInitialConditionConstraint,
         T,
         device_name_set,
-        time_steps,
-        1:(MAX_START_STAGES - 1);
+        1:(MAX_START_STAGES - 1),
+        time_steps;
         sparse = true,
         meta = "lb",
     )
@@ -1807,11 +1876,11 @@ function _add_startup_ic_device_rows!(
         JuMP.add_to_expression!(offtime, 1.0)
         JuMP.add_to_expression!(offtime, -1.0, varbin[name, t])
         row = copy(offtime)
-        con_ub[name, t, stage] = JuMP.@constraint(
+        con_ub[name, stage, t] = JuMP.@constraint(
             jump_model,
             (next_limit - 1) * var[name, t] + (1 - var[name, t]) * M_VALUE >= row
         )
-        con_lb[name, t, stage] = JuMP.@constraint(
+        con_lb[name, stage, t] = JuMP.@constraint(
             jump_model,
             stage_limit * var[name, t] <= row
         )

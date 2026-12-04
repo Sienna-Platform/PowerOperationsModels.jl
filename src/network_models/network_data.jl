@@ -93,3 +93,11 @@ IOM.get_contingency_matrix(m::NetworkModel) =
     get_network_data_contingency_matrix(get_network_data(m))
 IOM.get_network_reduction(m::NetworkModel) = get_reduction(get_network_data(m))
 get_branch_catalog(m::NetworkModel) = get_branch_catalog(get_network_data(m))
+
+# Buses carry an availability flag, unlike areas, so the network model's lookup filters them.
+IOM.get_available_components(
+    model::NetworkModel,
+    ::Type{T},
+    sys::PSY.System,
+) where {T <: PSY.Bus} =
+    PSY.get_components(PSY.get_available, T, sys; subsystem_name = IOM.get_subsystem(model))

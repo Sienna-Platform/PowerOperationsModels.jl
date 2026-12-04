@@ -98,19 +98,19 @@ get_offer_curves(::IncrementalOffer, op_cost::PSY.OfferCurveCost) =
     get_output_offer_curves(op_cost)
 
 #################################################################################
-# Section 3: _get_parameter_field Dispatch Table
+# Section 3: get_parameter_field Dispatch Table
 # Maps parameter types to PSY getter functions.
 #################################################################################
 
-_get_parameter_field(::Type{<:StartupCostParameter}, op_cost::PSY.OperationalCost) =
+get_parameter_field(::Type{<:StartupCostParameter}, op_cost::PSY.OperationalCost) =
     PSY.get_start_up(op_cost)
-_get_parameter_field(::Type{<:ShutdownCostParameter}, op_cost::PSY.OperationalCost) =
+get_parameter_field(::Type{<:ShutdownCostParameter}, op_cost::PSY.OperationalCost) =
     PSY.get_shut_down(op_cost)
-_get_parameter_field(::Type{<:IncrementalCostAtMinParameter}, op_cost::PSY.OfferCurveCost) =
+get_parameter_field(::Type{<:IncrementalCostAtMinParameter}, op_cost::PSY.OfferCurveCost) =
     IS.get_initial_input(IS.get_value_curve(get_output_offer_curves(op_cost)))
-_get_parameter_field(::Type{<:DecrementalCostAtMinParameter}, op_cost::PSY.OfferCurveCost) =
+get_parameter_field(::Type{<:DecrementalCostAtMinParameter}, op_cost::PSY.OfferCurveCost) =
     IS.get_initial_input(IS.get_value_curve(get_input_offer_curves(op_cost)))
-_get_parameter_field(
+get_parameter_field(
     ::Type{
         <:Union{
             IncrementalPiecewiseLinearSlopeParameter,
@@ -119,7 +119,7 @@ _get_parameter_field(
     },
     op_cost::PSY.OfferCurveCost,
 ) = get_output_offer_curves(op_cost)
-_get_parameter_field(
+get_parameter_field(
     ::Type{
         <:Union{
             DecrementalPiecewiseLinearSlopeParameter,
@@ -128,7 +128,7 @@ _get_parameter_field(
     },
     op_cost::PSY.OfferCurveCost,
 ) = get_input_offer_curves(op_cost)
-_get_parameter_field(
+get_parameter_field(
     ::Type{
         <:Union{
             CostCurvePiecewiseLinearSlopeParameter,
@@ -200,21 +200,7 @@ IOM.is_time_variant_proportional(::PSY.ImportExportTimeSeriesCost) = true
 # Section 6: Validation
 #################################################################################
 
-# Static curves: cost-type-specific constraints. Time series curves are validated at
-# parameter population time.
-_validate_occ_subtype(
-    ::PSY.MarketBidCost,
-    ::OfferDirection,
-    ::IS.CostCurve{IS.PiecewiseIncrementalCurve},
-    ::String,
-) = nothing
-
-function _validate_occ_subtype(
-    ::PSY.ImportExportCost,
-    ::OfferDirection,
-    curve::IS.CostCurve{IS.PiecewiseIncrementalCurve},
-    ::String,
-)
+function _validate_import_export_curve(curve::IS.CostCurve{IS.PiecewiseIncrementalCurve})
     !iszero(IS.get_vom_cost(curve)) && throw(
         ArgumentError(
             "For ImportExportCost, VOM cost must be zero.",
@@ -233,14 +219,8 @@ function _validate_occ_subtype(
             ),
         )
     end
+    return
 end
-
-_validate_occ_subtype(
-    ::PSY.OperationalCost,
-    ::OfferDirection,
-    ::IS.CostCurve{<:IS.TimeSeriesPiecewiseIncrementalCurve},
-    ::String,
-) = nothing
 
 expected_curvature(::IncrementalOffer) = "convex"
 expected_curvature(::DecrementalOffer) = "concave"
@@ -265,8 +245,8 @@ end
     validate_pwl_cost_curve(dir, device)
 
 Check that the offer curve that `dir` selects for `device` has the curvature that the
-objective needs: convex for an incremental offer, concave for a decremental offer. A time
-series curve has no data at this point; the parameter code checks each time step. Throw
+objective needs: convex for an incremental offer, concave for a decremental offer. The curve
+must be static; the parameter code checks a time series curve at each time step. Throw
 `ArgumentError` on a wrong curvature.
 """
 function validate_pwl_cost_curve(dir::OfferDirection, device::PSY.StaticInjection)
@@ -286,12 +266,6 @@ function _validate_pwl_cost_curve(
     return
 end
 
-_validate_pwl_cost_curve(
-    ::OfferDirection,
-    ::PSY.Component,
-    ::IS.CostCurve{<:IS.TimeSeriesPiecewiseIncrementalCurve},
-) = nothing
-
 # One curve for each time step. The error names the first step with a wrong curvature.
 function _validate_pwl_cost_series(
     dir::IOM.AbstractPiecewiseLinearCostSense,
@@ -307,13 +281,28 @@ function _validate_pwl_cost_series(
 end
 
 function _validate_offer_breakpoints(dir::OfferDirection, device::PSY.StaticInjection)
+    op_cost = PSY.get_operation_cost(device)
+    # A time series curve is checked at each time step when its parameter is filled.
+    if !_has_parameter_time_series(op_cost)
+        _validate_static_offer(dir, device, op_cost)
+    end
+    return
+end
+
+_validate_static_offer(
+    dir::OfferDirection,
+    device::PSY.StaticInjection,
+    ::PSY.MarketBidCost,
+) =
     validate_pwl_cost_curve(dir, device)
-    _validate_occ_subtype(
-        PSY.get_operation_cost(device),
-        dir,
-        get_pwl_cost_curve(dir, device),
-        IS.get_name(device),
-    )
+
+function _validate_static_offer(
+    dir::OfferDirection,
+    device::PSY.StaticInjection,
+    ::PSY.ImportExportCost,
+)
+    validate_pwl_cost_curve(dir, device)
+    _validate_import_export_curve(get_pwl_cost_curve(dir, device))
     return
 end
 
@@ -368,10 +357,6 @@ function validate_occ_component(
     return
 end
 
-# Consistency of initial_input vs offer curves is guaranteed by the static/TS type split
-validate_occ_component(::Type{<:AbstractCostAtMinParameter}, ::PSY.StaticInjection) =
-    nothing
-
 validate_occ_component(
     ::Type{<:IncrementalPiecewiseLinearBreakpointParameter},
     device::PSY.StaticInjection,
@@ -382,11 +367,31 @@ validate_occ_component(
     device::PSY.StaticInjection,
 ) = _validate_offer_breakpoints(DecrementalOffer(), device)
 
-# Slope and breakpoint validations are done together, nothing to do here
-validate_occ_component(
-    ::Type{<:AbstractPiecewiseLinearSlopeParameter},
+"""
+Validate the `MarketBidCost` of `device` for the offer sides that `incremental` and
+`decremental` select. The breakpoint check also covers the slopes, which share the curve.
+"""
+validate_market_bid_cost(
     device::PSY.StaticInjection,
-) = nothing
+    incremental::Bool,
+    decremental::Bool,
+) = _validate_market_bid_offers(device, incremental, decremental)
+
+function _validate_market_bid_offers(
+    device::PSY.StaticInjection,
+    incremental::Bool,
+    decremental::Bool,
+)
+    validate_occ_component(StartupCostParameter, device)
+    validate_occ_component(ShutdownCostParameter, device)
+    if incremental
+        validate_occ_component(IncrementalPiecewiseLinearBreakpointParameter, device)
+    end
+    if decremental
+        validate_occ_component(DecrementalPiecewiseLinearBreakpointParameter, device)
+    end
+    return
+end
 
 #################################################################################
 # Section 7: Parameter Processing Orchestration
@@ -395,12 +400,9 @@ validate_occ_component(
 function _process_occ_parameters_helper(
     ::Type{P},
     container::OptimizationContainer,
-    model,
-    devices,
-) where {P <: ParameterType}
-    for device in devices
-        validate_occ_component(P, device)
-    end
+    model::DeviceModel{D},
+    devices::Vector{D},
+) where {P <: ParameterType, D <: PSY.StaticInjection}
     if IOM._consider_parameter(P, container, model)
         ts_devices = [d for d in devices if _has_parameter_time_series(d)]
         (length(ts_devices) > 0) && add_parameters!(container, P, ts_devices, model)
@@ -410,10 +412,14 @@ end
 "Validate ImportExportCosts and add the appropriate parameters"
 function process_import_export_parameters!(
     container::OptimizationContainer,
-    devices_in,
-    model::DeviceModel,
-)
+    devices_in::Union{Vector{D}, IS.FlattenIteratorWrapper{D}},
+    model::DeviceModel{D},
+) where {D <: PSY.StaticInjection}
     devices = [d for d in devices_in if _has_import_export_cost(d)]
+    for device in devices
+        _validate_offer_breakpoints(IncrementalOffer(), device)
+        _validate_offer_breakpoints(DecrementalOffer(), device)
+    end
 
     for param in (
         IncrementalPiecewiseLinearSlopeParameter,
@@ -433,14 +439,6 @@ function _throw_unsupported_ts_cost_curve(component::PSY.Component, detail::Stri
         ),
     )
 end
-
-# CostCurveSense has no parameter for the cost at minimum power.
-_check_no_cost_at_minimum(::OnVariablePWLOffset, device::PSY.Component) =
-    _throw_unsupported_ts_cost_curve(
-        device,
-        "the formulation prices the curve at minimum power. Use a MarketBidTimeSeriesCost.",
-    )
-_check_no_cost_at_minimum(::PWLOffsetKind, ::PSY.Component) = nothing
 
 # CostCurveSense enters the objective with a positive sign.
 function _check_cost_curve_sign(
@@ -462,7 +460,27 @@ function _check_ts_cost_curve_support(
     ::Type{F},
 ) where {D <: PSY.Component, F <: AbstractDeviceFormulation}
     V = get_pwl_priced_variable(CostCurveSense(), D, F)
-    _check_no_cost_at_minimum(pwl_offset_kind(D, V, F), device)
+    _check_ts_cost_curve_support(pwl_offset_kind(D, V, F), device, V, F)
+    return
+end
+
+# CostCurveSense has no parameter for the cost at minimum power.
+_check_ts_cost_curve_support(
+    ::OnVariablePWLOffset,
+    device::PSY.Component,
+    ::Type{<:VariableType},
+    ::Type{<:AbstractDeviceFormulation},
+) = _throw_unsupported_ts_cost_curve(
+    device,
+    "the formulation prices the curve at minimum power. Use a MarketBidTimeSeriesCost.",
+)
+
+function _check_ts_cost_curve_support(
+    ::PWLOffsetKind,
+    device::PSY.Component,
+    ::Type{V},
+    ::Type{F},
+) where {V <: VariableType, F <: AbstractDeviceFormulation}
     _check_cost_curve_sign(objective_function_multiplier(V, F), device, F)
     return
 end
@@ -487,7 +505,7 @@ _check_ts_cost_curve_support(device::PSY.ShiftablePowerLoad, ::Type{PowerLoadShi
 # The breakpoint parameter validates the curve data when it fills the parameter.
 function _process_cost_curve_parameters!(
     container::OptimizationContainer,
-    devices_in,
+    devices_in::Union{Vector{D}, IS.FlattenIteratorWrapper{D}},
     model::DeviceModel{D, F},
 ) where {D <: PSY.Component, F <: AbstractDeviceFormulation}
     devices = [d for d in devices_in if _has_ts_cost_curve(d)]
@@ -503,9 +521,9 @@ end
 # A FixedOutput device has no cost in the model, so it needs no cost curve parameters.
 function _process_cost_curve_parameters!(
     ::OptimizationContainer,
-    devices_in,
-    ::DeviceModel{<:PSY.Device, FixedOutput},
-)
+    ::Union{Vector{D}, IS.FlattenIteratorWrapper{D}},
+    ::DeviceModel{D, FixedOutput},
+) where {D <: PSY.Device}
     return
 end
 
@@ -517,14 +535,17 @@ Add the parameters of the time series cost curves of `devices_in`. A plain time 
 """
 function process_cost_parameters!(
     container::OptimizationContainer,
-    devices_in,
-    model::DeviceModel,
+    devices_in::Union{Vector{D}, IS.FlattenIteratorWrapper{D}},
+    model::DeviceModel{D},
     incremental::Bool = true,
     decremental::Bool = false,
-)
+) where {D <: PSY.StaticInjection}
     _process_cost_curve_parameters!(container, devices_in, model)
     devices = [d for d in devices_in if _has_market_bid_cost(d)]
     isempty(devices) && return
+    for device in devices
+        validate_market_bid_cost(device, incremental, decremental)
+    end
 
     for param in (
         StartupCostParameter,

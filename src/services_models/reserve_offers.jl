@@ -119,8 +119,6 @@ function add_reserve_offer_costs!(
 ) where {SR <: PSY.AbstractReserve, T <: AbstractReservesFormulation}
     service_name = PSY.get_name(service)
     time_steps = get_time_steps(container)
-    resolution = get_resolution(container)
-    dt = Dates.value(Dates.Second(resolution)) / SECONDS_IN_HOUR
     offered = Set{Tuple{DataType, String}}()
 
     for (device_type, devices) in get_contributing_devices_map(model, service_name)
@@ -150,7 +148,6 @@ function add_reserve_offer_costs!(
                     breakpoints,
                     slopes,
                     0.0,
-                    dt,
                     cons,
                     width,
                     false,

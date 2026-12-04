@@ -1221,6 +1221,15 @@ end
         )
     end
 
+    @testset "curve starts above zero with ThermalDispatchNoMin" begin
+        sys = PSB.build_system(PSITestSystems, "c_sys5")
+        _thermal_with_plain_curve!(sys)
+        log = _build_failure_log(sys, ((ThermalStandard, ThermalDispatchNoMin),))
+        @test occursin("ArgumentError", log)
+        @test occursin("with ThermalDispatchNoMin starts at", log)
+        @test occursin("It must start at 0.0", log)
+    end
+
     @testset "unit commitment: $F" for F in
                                        (
         ThermalBasicUnitCommitment,
