@@ -999,15 +999,8 @@ function _topology_columns(
     end
     columns = PNM.get_topology_ptdf_rows(ts, rep.arc, topologies)
     entries = [_nz_entries(column) for column in columns]
-    energized = BitVector([_arc_conducts(ts, rep.arc, t) for t in first_step])
-    shifts = [
-        ifelse(energized[i], PNM.get_arc_shift_injection(ts, rep.arc, t), 0.0) for
-        (i, t) in enumerate(first_step)
-    ]
-    carries_flow = BitVector([
-        energized[i] && _own_entry_conducts(rep, PNM.get_in_service_entry(ts, rep.arc, t))
-        for (i, t) in enumerate(first_step)
-    ])
+    shifts = [_energized_shift_injection(ts, rep.arc, t) for t in first_step]
+    carries_flow = BitVector([_own_entry_carries_flow(rep, ts, t) for t in first_step])
     return _TopologyColumns(
         entries,
         shifts,
@@ -1028,11 +1021,12 @@ function _step_carries_flow(
     ts::PNM.TopologySequence,
     time_steps,
 )
-    return _per_step(Bool, ts, time_steps) do t
-        _arc_conducts(ts, rep.arc, t) &&
-            _own_entry_conducts(rep, PNM.get_in_service_entry(ts, rep.arc, t))
-    end
+    return _per_step(t -> _own_entry_carries_flow(rep, ts, t), Bool, ts, time_steps)
 end
+
+_own_entry_carries_flow(rep::RepresentativeBranch, ts::PNM.TopologySequence, t::Int) =
+    _arc_conducts(ts, rep.arc, t) &&
+    _own_entry_conducts(rep, PNM.get_in_service_entry(ts, rep.arc, t))
 
 # Every column of one arc has the same length; a window with no topology has no columns.
 function _column_length(columns::AbstractVector)

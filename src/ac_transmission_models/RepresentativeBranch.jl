@@ -424,13 +424,9 @@ function _conducting_entry(entry, ts::PNM.TopologySequence, arc::Tuple{Int, Int}
     return PNM.get_in_service_entry(ts, arc, t)
 end
 
-# Whether the arc's own entry carries the flow at step `t`. A branch scheduled out may leave
-# its arc conducting through another entry, such as a Ward equivalent filed on the same arc.
-function _own_entry_conducts(rep::RepresentativeBranch, ts::PNM.TopologySequence, t::Int)
-    PNM.is_arc_out(ts, rep.arc, t) && return false
-    return _own_entry_conducts(rep, PNM.get_in_service_entry(ts, rep.arc, t))
-end
-# `entry` is the entry conducting on the arc, as `PNM.get_in_service_entry` resolves it.
+# Whether the arc's own entry is the one conducting on it, `entry` as
+# `PNM.get_in_service_entry` resolves it. A branch scheduled out may leave its arc conducting
+# through another entry, such as a Ward equivalent filed on the same arc.
 _own_entry_conducts(rep::RepresentativeBranch, entry) = entry === rep.branch
 
 # Whether `arc` conducts at step `t`: an entry is in service on it and both of its buses lie

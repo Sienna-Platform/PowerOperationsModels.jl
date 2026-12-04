@@ -639,7 +639,7 @@ end
     for t in 1:n
         own = !(t in _OUT_STEPS)
         @test !PNM.is_arc_out(ts, rep.arc, t)
-        @test POM._own_entry_conducts(rep, ts, t) == own
+        @test POM._own_entry_conducts(rep, PNM.get_in_service_entry(ts, rep.arc, t)) == own
         # The Ward equivalent that conducts in the transformer's place carries no shift, so
         # the arc's constant injection is zero at the steps the angle term is dropped.
         own || @test iszero(PNM.get_arc_shift_injection(ts, rep.arc, t))
