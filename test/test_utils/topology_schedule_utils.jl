@@ -109,6 +109,12 @@ end
 
 _fixed_at_zero(v::JuMP.VariableRef) = JuMP.is_fixed(v) && iszero(JuMP.fix_value(v))
 
+# Whether `v` is fixed at zero where `out`, and not fixed elsewhere.
+function _fixed_at_zero_only_when(v::JuMP.VariableRef, out::Bool)
+    out && return _fixed_at_zero(v)
+    return !JuMP.is_fixed(v)
+end
+
 # Rebuild `model` in place, as a simulation step with `rebuild_model = true` does.
 function _rebuild!(model, sys)
     container = IOM.get_optimization_container(model)

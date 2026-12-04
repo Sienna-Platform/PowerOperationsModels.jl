@@ -369,6 +369,9 @@ Pins a variable in this model to a quantity read from the system state.
 
 At a step where the device is out of service and the variable is fixed to zero, the
 right-hand side is scaled by the device's status, so the variable is pinned to zero.
+Variables that an outage does not fix, such as `StartVariable` and `StopVariable`, keep the
+upstream value: a unit that goes out while committed must stop at the out step, which that
+value allows when the upstream model has the same outage. The build does not check this.
 
 NOTE (deviation from PowerSimulations): PSI applies this with `JuMP.fix`. That only
 works when the parameter container holds `Float64`; under `built_for_recurrent_solves`

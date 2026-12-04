@@ -51,7 +51,9 @@ end
 #
 # Minimum up and down times, initial-condition ramp limits and shutdown ramp limits still
 # apply: an outage that violates them, such as one that starts while a unit must stay on,
-# makes the model infeasible.
+# makes the model infeasible. The shutdown ramp limit of a thermal unit allows the drop from
+# the minimum of the last step it is in service, whatever its minimum power series holds at
+# the out steps.
 #
 # An outage behaves like a shutdown in each formulation, so it is ramp-limited exactly
 # where a shutdown is. `ThermalBasicDispatch` builds no ramp rows, so an outage there is no
@@ -70,6 +72,11 @@ end
 # units it commits, never for a must-run unit. An outage of a unit it commits relaxes the
 # ramp rows only where `y` is zero at the out step, which holds when the upstream model has
 # the same outage; the build does not check these units.
+#
+# A `FixValueFeedforward` on the `StartVariable` or `StopVariable` of a unit pins it to the
+# upstream value, and an outage does not release these variables. A unit that goes out while
+# committed must stop at the out step, which the pinned values allow when the upstream model
+# has the same outage; the build does not check these units either.
 
 # Post-contingency deployments are indexed (service, device, outage, t).
 IOM.component_axis(::Type{PostContingencyDeploymentVariable}, ::SparseAxisArray) = 2
