@@ -231,7 +231,12 @@ end
     # `build_problem!` without validating the template again.
     container = IOM.get_optimization_container(model)
     IOM.reset_optimization_model!(container)
-    POM.build_problem!(container, IOM.get_template(model), sys)
+    POM.build_problem!(
+        container,
+        IOM.get_template(model),
+        sys,
+        IOM.get_schedule_catalog!(model),
+    )
     @test event_device_names(model) == Set(["Alta"])
     @test outage_constraint_device_names(model) == Set(["Alta"])
     @test get_attribute_device_map(em) == map_before
@@ -307,6 +312,7 @@ end
         IOM.get_optimization_container(model),
         IOM.get_template(model),
         IOM.get_system(model),
+        IOM.get_schedule_catalog!(model),
     )
     main_keys = IOM.get_parameter_keys(IOM.get_optimization_container(model))
     @test any(k -> IOM.get_entry_type(k) <: EventParameter, main_keys)

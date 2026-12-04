@@ -55,6 +55,7 @@ end
 
 function build_pre_step!(model::DecisionModel{<:AbstractPowerDecisionProblem})
     TimerOutputs.@timeit BUILD_PROBLEMS_TIMER "Build pre-step" begin
+        IOM.reset_schedule_catalog!(model)
         validate_template(model)
         if !isempty(model)
             @info "OptimizationProblem status not ModelBuildStatus.EMPTY. Resetting"
@@ -84,6 +85,7 @@ function build_model!(model::DecisionModel{<:AbstractPowerDecisionProblem})
         get_optimization_container(model),
         get_template(model),
         get_system(model),
+        scheduled_components(model),
     )
     IOM.serialize_metadata!(get_optimization_container(model), IOM.get_output_dir(model))
     log_values(get_settings(model))

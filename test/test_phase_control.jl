@@ -368,7 +368,12 @@ end
     T = PSY.TwoWindingTransformer
     built = bounds(IOM.get_variable(container, PhaseShifterAngle, T))
     IOM.reset_optimization_model!(container)
-    POM.build_problem!(container, IOM.get_template(model), IOM.get_system(model))
+    POM.build_problem!(
+        container,
+        IOM.get_template(model),
+        IOM.get_system(model),
+        IOM.get_schedule_catalog!(model),
+    )
 
     alpha = IOM.get_variable(container, PhaseShifterAngle, T)
     # A stale ref resolves to whichever new variable took its index: another container's

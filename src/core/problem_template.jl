@@ -72,6 +72,11 @@ function IOM.set_evaluations!(
     template.evaluations = evaluations
     return
 end
+
+_reads_schedule(::PowerOperationsProblemTemplate, ::PSY.Component) = true
+_reads_schedule(template::PowerOperationsProblemTemplate, injector::PSY.StaticInjection) =
+    _is_modeled(template, typeof(injector))
+
 get_network_formulation(template::PowerOperationsProblemTemplate) =
     get_network_formulation(get_network_model(template))
 get_hvdc_network_model(template::PowerOperationsProblemTemplate) =
