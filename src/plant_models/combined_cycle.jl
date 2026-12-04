@@ -1,3 +1,45 @@
+##################################### Exhaust line #########################################
+
+const EXHAUST_LINE_ATTRIBUTE = "exhaust_line"
+
+get_default_attributes(::Type{PSY.CombinedCycleBlock}, ::Type{SharedHRSGHeatBalance}) =
+    Dict{String, Any}(EXHAUST_LINE_ATTRIBUTE => "piecewise")
+
+# How a CT's exhaust follows a piecewise fuel curve, set by the `"exhaust_line"` attribute.
+abstract type ExhaustLine end
+# The curve itself, with SOS2 rows on its breakpoint weights.
+struct PiecewiseExhaust <: ExhaustLine end
+# The curve itself with no SOS2 rows, so mixing far breakpoints can overstate the exhaust.
+struct RelaxedPiecewiseExhaust <: ExhaustLine end
+# One segment of a convex curve, extended over the whole range; it never sits above the curve.
+abstract type SegmentExhaust <: ExhaustLine end
+struct MaxLoadExhaust <: SegmentExhaust end
+struct MinLoadExhaust <: SegmentExhaust end
+
+const EXHAUST_LINES = Dict{String, ExhaustLine}(
+    "piecewise" => PiecewiseExhaust(),
+    "piecewise_relaxed" => RelaxedPiecewiseExhaust(),
+    "max_load" => MaxLoadExhaust(),
+    "min_load" => MinLoadExhaust(),
+)
+
+function exhaust_line(model::PlantModel{PSY.CombinedCycleBlock, SharedHRSGHeatBalance})
+    value = get_attribute(model, EXHAUST_LINE_ATTRIBUTE)
+    if !haskey(EXHAUST_LINES, value)
+        throw(
+            IS.ConflictingInputsError(
+                "The `$(EXHAUST_LINE_ATTRIBUTE)` attribute of the CombinedCycleBlock plant " *
+                "model must be \"piecewise\", \"piecewise_relaxed\", \"max_load\" or " *
+                "\"min_load\", got $(repr(value))",
+            ),
+        )
+    end
+    return EXHAUST_LINES[value]
+end
+
+segment_index(::MaxLoadExhaust, slopes::Vector{Float64}) = length(slopes)
+segment_index(::MinLoadExhaust, ::Vector{Float64}) = 1
+
 ##################################### Block data ###########################################
 
 # One HRSG of a block with the members the template builds. `n_cts` counts every CT the
@@ -235,14 +277,40 @@ _check_steam_heat_price(block::PSY.CombinedCycleBlock, ca::PSY.ThermalGen, ::Not
         ),
     )
 
+# A segment line sits under the curve only when the curve is convex.
+check_exhaust_curve(
+    ::ExhaustLine,
+    ::PSY.CombinedCycleBlock,
+    ::PSY.ThermalGen,
+    ::IS.ValueCurve,
+) = nothing
+function check_exhaust_curve(
+    exhaust::SegmentExhaust,
+    block::PSY.CombinedCycleBlock,
+    ct::PSY.ThermalGen,
+    value_curve::PSY.PiecewisePointCurve,
+)
+    if !IS.is_convex(value_curve)
+        throw(
+            ArgumentError(
+                "CT $(PSY.get_name(ct)) in block $(PSY.get_name(block)) has a non-convex " *
+                "fuel curve, so one of its segments can sit above it and overstate the " *
+                "exhaust; use the \"piecewise\" `$(EXHAUST_LINE_ATTRIBUTE)`",
+            ),
+        )
+    end
+    return
+end
+
 "Check every modeled member and duct firing of `data` before any row is built."
-function validate_combined_cycle_block(data::CombinedCycleBlockData)
+function validate_combined_cycle_block(data::CombinedCycleBlockData, exhaust::ExhaustLine)
     block = data.block
     curves = PSY.EnergyInputCurve[]
     for hrsg in data.hrsgs, ct in hrsg.cts
         curve = member_energy_input_curve(ct)
         check_input_type(ct, curve, PSY.EnergyInputType.FUEL, "CT")
         check_member_value_curve(ct, PSY.get_value_curve(curve))
+        check_exhaust_curve(exhaust, block, ct, PSY.get_value_curve(curve))
         push!(curves, curve)
     end
     for (ca, _) in steam_units(data)
@@ -450,30 +518,105 @@ system_slope(
     container::OptimizationContainer,
     device::PSY.ThermalGen,
     curve::PSY.EnergyInputCurve,
+) = system_slope(
+    container, device, curve, PSY.get_proportional_term(PSY.get_value_curve(curve)))
+system_slope(
+    container::OptimizationContainer,
+    device::PSY.ThermalGen,
+    curve::PSY.EnergyInputCurve,
+    slope::Float64,
 ) = get_proportional_cost_per_system_unit(
-    PSY.get_proportional_term(PSY.get_value_curve(curve)),
+    slope,
     PSY.get_power_units(curve),
     get_model_base_power(container),
     PSY.get_base_power(device, u"NU"),
 )
 
+"""
+The fuel a CT's exhaust follows at `t`. A linear curve is its own line under every
+`"exhaust_line"`, and `"piecewise"` and `"piecewise_relaxed"` read the curve itself. A
+segment line reads one segment of a piecewise curve, extended over the whole range.
+"""
+function exhaust_terms(
+    container::OptimizationContainer,
+    devices_template::DevicesModelContainer,
+    exhaust::ExhaustLine,
+    ct::PSY.ThermalGen,
+    power::JuMP.AffExpr,
+    t::Int,
+)
+    curve = member_energy_input_curve(ct)
+    return exhaust_terms(container, devices_template, exhaust, ct, curve,
+        PSY.get_value_curve(curve), power, t)
+end
+
+exhaust_terms(
+    container::OptimizationContainer,
+    devices_template::DevicesModelContainer,
+    ::ExhaustLine,
+    ct::PSY.ThermalGen,
+    curve::PSY.EnergyInputCurve,
+    value_curve::IS.ValueCurve,
+    power::JuMP.AffExpr,
+    t::Int,
+) = energy_input_terms(container, devices_template, ct, curve, value_curve, power, t)
+
+function exhaust_terms(
+    container::OptimizationContainer,
+    devices_template::DevicesModelContainer,
+    exhaust::SegmentExhaust,
+    ct::PSY.ThermalGen,
+    curve::PSY.EnergyInputCurve,
+    value_curve::PSY.PiecewisePointCurve,
+    power::JuMP.AffExpr,
+    t::Int,
+)
+    data = IS.get_function_data(value_curve)
+    slopes = IS.get_slopes(data)
+    k = segment_index(exhaust, slopes)
+    point = PSY.get_points(data)[k]
+    expr = JuMP.AffExpr(0.0)
+    JuMP.add_to_expression!(expr, system_slope(container, ct, curve, slopes[k]), power)
+    JuMP.add_to_expression!(
+        expr,
+        point.y - slopes[k] * point.x,
+        commitment_term(container, devices_template, ct, t),
+    )
+    return expr
+end
+
 # IOM adds SOS2 rows only for a non-convex piecewise cost. A convex CT curve needs them here
-# too, or the model could mix far breakpoints to overstate the CT fuel and its exhaust.
+# too under `"piecewise"`, or the model could mix far breakpoints to overstate the exhaust.
 add_exhaust_sos2!(
     ::OptimizationContainer,
     ::DevicesModelContainer,
+    ::ExhaustLine,
+    ::PSY.CombinedCycleBlock,
     ::PSY.ThermalGen,
     ::IS.ValueCurve,
 ) = nothing
 function add_exhaust_sos2!(
     container::OptimizationContainer,
     devices_template::DevicesModelContainer,
+    ::PiecewiseExhaust,
+    block::PSY.CombinedCycleBlock,
     ct::D,
     value_curve::PSY.PiecewisePointCurve,
 ) where {D <: PSY.ThermalGen}
     IS.is_convex(value_curve) || return
-    weights = get_variable(container, PiecewiseLinearCostVariable, D)
     name = PSY.get_name(ct)
+    if !supports_milp(container)
+        throw(
+            IS.ConflictingInputsError(
+                "CT $(name) in block $(PSY.get_name(block)) has a piecewise fuel curve, " *
+                "whose \"piecewise\" `$(EXHAUST_LINE_ATTRIBUTE)` needs SOS2 rows, but the " *
+                "optimizer does not support integer variables. Set the attribute to " *
+                "\"piecewise_relaxed\", \"max_load\" or \"min_load\", or give the CT a linear " *
+                "fuel curve",
+            ),
+        )
+    end
+    weights = get_variable(container, PiecewiseLinearCostVariable, D)
     n_points = length(PSY.get_points(device_breakpoints(devices_template, ct, value_curve)))
     for t in get_time_steps(container)
         IOM.add_pwl_sos2_constraint!(
@@ -574,6 +717,7 @@ function add_constraints!(
     ::Type{HRSGHeatBalanceConstraint},
     blocks::Vector{CombinedCycleBlockData},
     devices_template::DevicesModelContainer,
+    exhaust::ExhaustLine,
 )
     time_steps = get_time_steps(container)
     jump_model = get_jump_model(container)
@@ -596,7 +740,7 @@ function add_constraints!(
                 JuMP.add_to_expression!(
                     lhs,
                     -efficiency,
-                    energy_input_terms(container, devices_template, ct, power, t),
+                    exhaust_terms(container, devices_template, exhaust, ct, power, t),
                 )
                 JuMP.add_to_expression!(
                     lhs, heat_loss, commitment_term(container, devices_template, ct, t))

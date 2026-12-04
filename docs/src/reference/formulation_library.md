@@ -811,7 +811,12 @@ A steam turbine in the block must have a zero heat price, since its CTs' fuel al
 Its own `HeatConsumptionExpression` counts all its output, duct-fired or not; see [Combined Cycle Accounting](@ref combined_cycle_accounting) for what each output counts and how to get plant totals.
 Each CT feeds a single HRSG, which `PSY.CombinedCycleBlock` enforces.
 CT and steam turbine curves must be linear or piecewise point curves, and a steam turbine with duct firing needs a linear HEAT curve.
-A piecewise CT curve gets SOS2 rows on its breakpoint weights, so the exhaust follows the curve.
+The `"exhaust_line"` attribute sets how the exhaust follows a piecewise CT curve.
+With the default `"piecewise"`, the curve gets SOS2 rows on its breakpoint weights, so the exhaust follows the curve; this needs an optimizer with integer support and makes the problem a MILP.
+`"piecewise_relaxed"` drops the SOS2 rows.
+It is exact whenever the extra steam is worth less than the CT fuel it would take; otherwise the model can mix far breakpoints and overstate the exhaust.
+`"max_load"` and `"min_load"` replace a convex curve with its last or first segment, extended over the whole range, which never overstates the exhaust and adds no SOS2 rows.
+A linear CT curve is exact under all four.
 Duct firing with a positive minimum, a no-load fuel, a VOM cost, a startup offtake or a time series price is refused.
 A block whose steam turbine takes HEAT, with no plant model in the template, fails the build.
 

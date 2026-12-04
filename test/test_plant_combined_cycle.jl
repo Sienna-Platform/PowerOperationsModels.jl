@@ -1,8 +1,9 @@
 _cc_cost(curve) = PSY.ThermalGenerationCost(;
     variable_operation_cost = curve, fixed = 0.0, start_up = 0.0, shut_down = 0.0)
 
-_cc_fuel(value_curve = PSY.LinearCurve(9.0, 50.0)) = PSY.EnergyInputCurve(;
-    value_curve = value_curve, energy_input_units = PSY.MMBtu, energy_input_cost = 3.0)
+_cc_fuel(value_curve = PSY.LinearCurve(9.0, 50.0); price = 3.0) = PSY.EnergyInputCurve(;
+    value_curve = value_curve, energy_input_units = PSY.MMBtu, energy_input_cost = price,
+)
 
 _cc_heat(value_curve = PSY.LinearCurve(7.0, 10.0); price = 0.0) = PSY.EnergyInputCurve(;
     value_curve = value_curve,
@@ -28,6 +29,7 @@ function _cc_system(;
     duct = _cc_duct(),
     heat_loss = 5.0,
     ct_curve = PSY.LinearCurve(9.0, 50.0),
+    ct_price = 3.0,
     steam = String[],
     heat_price = 0.0,
 )
@@ -41,7 +43,7 @@ function _cc_system(;
     for (name, hrsg) in (("Park City", 1), ("Sundance", 2))
         ct = get_component(PSY.ThermalStandard, sys, name)
         PSY.set_prime_mover_type!(ct, PSY.PrimeMovers.CT)
-        PSY.set_operation_cost!(ct, _cc_cost(_cc_fuel(ct_curve)))
+        PSY.set_operation_cost!(ct, _cc_cost(_cc_fuel(ct_curve; price = ct_price)))
         add_supplemental_attribute!(sys, ct, block; hrsg_number = hrsg)
     end
     ca = get_component(PSY.ThermalStandard, sys, "Alta")
@@ -61,17 +63,40 @@ function _cc_system(;
     return sys
 end
 
-function _cc_template(; plant = true)
+_cc_plant(exhaust) = PlantModel(
+    PSY.CombinedCycleBlock,
+    SharedHRSGHeatBalance;
+    attributes = Dict{String, Any}("exhaust_line" => exhaust),
+)
+
+function _cc_template(; plant = true, exhaust = "piecewise")
     template = get_thermal_standard_uc_template()
     if plant
-        set_plant_model!(template, PSY.CombinedCycleBlock, SharedHRSGHeatBalance)
+        set_plant_model!(template, _cc_plant(exhaust))
     end
     return template
 end
 
-function _cc_build(sys, template)
+function _cc_dispatch_template(formulation; exhaust = "piecewise")
+    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    set_device_model!(template, PSY.PowerLoad, StaticPowerLoad)
+    set_device_model!(template, PSY.ThermalStandard, formulation)
+    set_plant_model!(template, _cc_plant(exhaust))
+    return template
+end
+
+# Convex, with slopes 8 and 10 MMBtu/MWh.
+const _CC_PWL =
+    PSY.PiecewisePointCurve([(50.0, 600.0), (100.0, 1000.0), (170.0, 1700.0)])
+
+_cc_sos2(jump_model) = [
+    JuMP.constraint_object(c).func for
+    c in JuMP.all_constraints(jump_model, Vector{JuMP.VariableRef}, MOI.SOS2{Float64})
+]
+
+function _cc_build(sys, template; optimizer = HiGHS_optimizer)
     output_dir = mktempdir(; cleanup = true)
-    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    model = DecisionModel(template, sys; optimizer = optimizer)
     status = build!(model; output_dir = output_dir)
     return model, status, output_dir
 end
@@ -217,38 +242,132 @@ end
 end
 
 @testset "Combined cycle piecewise CT reads the breakpoints its device model built" begin
-    curve = PSY.PiecewisePointCurve([(50.0, 600.0), (100.0, 1000.0), (170.0, 1700.0)])
     # ThermalDispatchNoMin adds a point at zero output on the first segment: 600 - 8 * 50.
     for (formulation, fuel) in (
         (ThermalBasicDispatch, [600.0, 1000.0, 1700.0]),
         (ThermalDispatchNoMin, [200.0 + IOM.COST_EPSILON, 600.0, 1000.0, 1700.0]),
     )
-        template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
-        set_device_model!(template, PSY.PowerLoad, StaticPowerLoad)
-        set_device_model!(template, PSY.ThermalStandard, formulation)
-        set_plant_model!(template, PSY.CombinedCycleBlock, SharedHRSGHeatBalance)
-        model, status, _ =
-            _cc_build(_cc_system(; duct = nothing, ct_curve = curve), template)
+        model, status, _ = _cc_build(
+            _cc_system(; duct = nothing, ct_curve = _CC_PWL),
+            _cc_dispatch_template(formulation),
+        )
         @test status == IOM.ModelBuildStatus.BUILT
         container = IOM.get_optimization_container(model)
         weights =
             IOM.get_variable(container, PiecewiseLinearCostVariable, PSY.ThermalStandard)
         balance = IOM.get_constraint(
             container, HRSGHeatBalanceConstraint, PSY.CombinedCycleBlock)
-        jump_model = IOM.get_jump_model(container)
-        sos2 = [
-            JuMP.constraint_object(c).func for
-            c in JuMP.all_constraints(
-                jump_model,
-                Vector{JuMP.VariableRef},
-                MOI.SOS2{Float64},
-            )
-        ]
+        sos2 = _cc_sos2(IOM.get_jump_model(container))
         for t in IOM.get_time_steps(container)
             w = [weights["Park City", i, t] for i in eachindex(fuel)]
             @test [_cc_coef(balance["cc__hrsg1", t], x) for x in w] ≈ -0.3 .* fuel
             @test w in sos2
         end
+    end
+end
+
+@testset "Combined cycle exhaust line of a piecewise CT" begin
+    sys = _cc_system(; duct = nothing, ct_curve = _CC_PWL)
+    # The relaxed exhaust reads the same weights with no SOS2 rows.
+    model, status, _ =
+        _cc_build(
+            sys,
+            _cc_dispatch_template(ThermalBasicDispatch; exhaust = "piecewise_relaxed"),
+        )
+    @test status == IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    weights = IOM.get_variable(container, PiecewiseLinearCostVariable, PSY.ThermalStandard)
+    balance =
+        IOM.get_constraint(container, HRSGHeatBalanceConstraint, PSY.CombinedCycleBlock)
+    @test isempty(_cc_sos2(IOM.get_jump_model(container)))
+    for t in IOM.get_time_steps(container)
+        @test [_cc_coef(balance["cc__hrsg1", t], weights["Park City", i, t]) for i in 1:3] ≈
+              -0.3 .* [600.0, 1000.0, 1700.0]
+    end
+    # The last segment is 10 p + 0 and the first 8 p + 200, in MMBtu/h with p in MW.
+    for (exhaust, slope, intercept) in (("max_load", 10.0, 0.0), ("min_load", 8.0, 200.0))
+        model, status, _ =
+            _cc_build(sys, _cc_dispatch_template(ThermalBasicDispatch; exhaust))
+        @test status == IOM.ModelBuildStatus.BUILT
+        container = IOM.get_optimization_container(model)
+        p = IOM.get_variable(container, ActivePowerVariable, PSY.ThermalStandard)
+        balance = IOM.get_constraint(
+            container, HRSGHeatBalanceConstraint, PSY.CombinedCycleBlock)
+        weights =
+            IOM.get_variable(container, PiecewiseLinearCostVariable, PSY.ThermalStandard)
+        @test isempty(_cc_sos2(IOM.get_jump_model(container)))
+        for t in IOM.get_time_steps(container)
+            row = balance["cc__hrsg1", t]
+            @test _cc_coef(row, p["Park City", t]) ≈ -0.3 * slope * 100.0
+            @test _cc_coef(row, weights["Park City", 1, t]) == 0.0
+            # The dispatch commitment is 1, so the no-load exhaust and the heat loss of 5
+            # move to the right-hand side.
+            @test JuMP.normalized_rhs(row) ≈ 0.3 * intercept - 5.0
+        end
+    end
+end
+
+# No MIP gap, so the two exhausts compare on their optima and not on solver tolerance.
+const _CC_ZERO_GAP_HIGHS = JuMP.optimizer_with_attributes(
+    HiGHS.Optimizer,
+    "mip_rel_gap" => 0.0,
+    "random_seed" => 12345,
+    "log_to_console" => false,
+)
+
+# Alta's highest output in MW with Park City fixed at 80 MW and Sundance unavailable, so
+# HRSG 1 alone feeds Alta. At 80 MW the curve burns 840 MMBtu/h. No ramp rows, so Park City
+# can start at 80 MW.
+function _cc_relaxed_run(exhaust::String, ct_price::Float64)
+    sys = _cc_system(; duct = nothing, ct_curve = _CC_PWL, ct_price)
+    PSY.set_available!(get_component(PSY.ThermalStandard, sys, "Sundance"), false)
+    model, status, _ =
+        _cc_build(sys, _cc_dispatch_template(ThermalBasicUnitCommitment; exhaust);
+            optimizer = _CC_ZERO_GAP_HIGHS)
+    @test status == IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    p = IOM.get_variable(container, ActivePowerVariable, PSY.ThermalStandard)
+    for t in IOM.get_time_steps(container)
+        JuMP.fix(p["Park City", t], 0.8; force = true)
+    end
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    return maximum(JuMP.value(p["Alta", t]) for t in IOM.get_time_steps(container)) *
+           100.0
+end
+
+# Alta's output from `fuel` MMBtu/h of Park City fuel: 0.3 fuel - 5 = 7 p + 10.
+_cc_alta_power(fuel) = (0.3 * fuel - 5.0 - 10.0) / 7.0
+
+@testset "Combined cycle relaxed exhaust is exact when extra steam costs more than it saves" begin
+    # At 100 $/MMBtu, burning past the curve for steam never pays.
+    sos2 = _cc_relaxed_run("piecewise", 100.0)
+    relaxed = _cc_relaxed_run("piecewise_relaxed", 100.0)
+    @test sos2 ≈ _cc_alta_power(840.0) atol = 1e-4
+    @test relaxed ≈ sos2 atol = 1e-4
+end
+
+@testset "Combined cycle relaxed exhaust claims extra heat when CT fuel is free" begin
+    # Mixing the 50 and 170 MW breakpoints 3:1 also gives 80 MW but claims 875 MMBtu/h.
+    sos2 = _cc_relaxed_run("piecewise", 0.0)
+    relaxed = _cc_relaxed_run("piecewise_relaxed", 0.0)
+    @test sos2 ≈ _cc_alta_power(840.0) atol = 1e-4
+    @test relaxed ≈ _cc_alta_power(875.0) atol = 1e-4
+end
+
+@testset "Combined cycle piecewise exhaust needs an optimizer with integer support" begin
+    sys = _cc_system(; duct = nothing, ct_curve = _CC_PWL)
+    _, status, output_dir = _cc_build(
+        sys, _cc_dispatch_template(ThermalBasicDispatch); optimizer = ipopt_optimizer)
+    @test status == IOM.ModelBuildStatus.FAILED
+    @test occursin(
+        "CT Park City in block cc has a piecewise fuel curve",
+        read(joinpath(output_dir, "operation_problem.log"), String),
+    )
+    for exhaust in ("piecewise_relaxed", "max_load", "min_load")
+        _, status, _ = _cc_build(
+            sys, _cc_dispatch_template(ThermalBasicDispatch; exhaust);
+            optimizer = ipopt_optimizer)
+        @test status == IOM.ModelBuildStatus.BUILT
     end
 end
 
@@ -271,6 +390,19 @@ end
             _cc_system(; duct = _cc_duct(; max = 25.0)),
             _cc_template(),
             "leaves at most 15.0 MW from recovered heat, below the turbine's minimum of 20.0 MW",
+        ),
+        (
+            _cc_system(),
+            _cc_template(; exhaust = "mid_load"),
+            "attribute of the CombinedCycleBlock plant model",
+        ),
+        (
+            _cc_system(;
+                ct_curve = PSY.PiecewisePointCurve(
+                    [(50.0, 600.0), (100.0, 1100.0), (170.0, 1700.0)]),
+            ),
+            _cc_template(; exhaust = "max_load"),
+            "CT Park City in block cc has a non-convex fuel curve",
         ),
     ]
     for (sys, template, message) in cases
