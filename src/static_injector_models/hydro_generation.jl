@@ -259,7 +259,7 @@ function initial_condition_default(
 )
     limits = PSY.get_active_power_limits(d, u"SU")
     p_min = first(min_active_power_values(container, d))
-    return clamp(PSY.get_active_power(d, u"SU"), p_min, limits.max)
+    return _clamp_initial_power(d, p_min, limits.max)
 end
 # The t = 1 upper bound of run-of-river is also the max active power series at t = 1.
 function initial_condition_default(
@@ -274,7 +274,7 @@ function initial_condition_default(
     series_1 = IOM.jump_fixed_value(first(get_parameter_column_refs(param_container, name)))
     upper = min(limits.max, series_1 * get_multiplier_array(param_container)[name, 1])
     p_min = first(min_active_power_values(container, d))
-    return clamp(PSY.get_active_power(d, u"SU"), p_min, upper)
+    return _clamp_initial_power(d, p_min, upper)
 end
 # The generation stays in [Pmin, Pmax]. With a reservation, a pump that does not generate
 # before t = 1 has a reservation status of 0, so the t = 1 rows do not read this value.
@@ -286,7 +286,23 @@ function initial_condition_default(
 )
     limits = PSY.get_active_power_limits(d, u"SU")
     p_min = first(min_active_power_values(container, d))
-    return clamp(PSY.get_active_power(d, u"SU"), p_min, limits.max)
+    # A pump at 0 does not generate, which is not a data error.
+    if PSY.get_active_power(d, u"SU") <= 0.0
+        return p_min
+    end
+    return _clamp_initial_power(d, p_min, limits.max)
+end
+
+# Clamps the data power into the t = 1 range and warns when that changes it.
+function _clamp_initial_power(d::PSY.HydroGen, lower::Float64, upper::Float64)
+    value = PSY.get_active_power(d, u"SU")
+    clamped = clamp(value, lower, upper)
+    if !isapprox(clamped, value; atol = ABSOLUTE_TOLERANCE)
+        @warn "The initial power of $(nameof(typeof(d))) $(PSY.get_name(d)) is $value SU, " *
+              "outside its t = 1 range [$lower, $upper] SU. The ramp rows start from " *
+              "$clamped SU."
+    end
+    return clamped
 end
 initial_condition_variable(::DevicePower, d::PSY.HydroGen, ::AbstractHydroFormulation) = ActivePowerVariable()
 

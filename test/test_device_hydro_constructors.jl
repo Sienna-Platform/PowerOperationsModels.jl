@@ -2227,6 +2227,24 @@ end
     ic = only(IOM.get_initial_condition(container, DevicePower(), HydroDispatch))
     @test IOM.get_value(ic) ≈ upper_1
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    @test_logs (:warn, r"outside its t = 1 range") POM._clamp_initial_power(
+        unit, 0.0, upper_1)
+end
+
+# From the t = 1 series cap, a ramp of 0.06 SU per step cannot follow the series down at
+# t = 3. The slacks relax the rows.
+@testset "Run-of-river ramp below a falling series needs slacks" begin
+    case = first(_HYDRO_RAMP_CASES)
+    for (use_slacks, status) in (
+        (false, IOM.RunStatus.FAILED),
+        (true, IOM.RunStatus.SUCCESSFULLY_FINALIZED),
+    )
+        sys, unit = _hydro_ramp_system(case, 0.001)
+        set_active_power!(unit, PSY.get_active_power_limits(unit, u"SU").max * u"SU")
+        device_model = DeviceModel(case.device, case.formulation; use_slacks = use_slacks)
+        model = _build_hydro_ramp_model(case, sys, device_model)
+        @test solve!(model) == status
+    end
 end
 
 @testset "$(case.formulation) ramp binds in a solved ED" for case in _HYDRO_RAMP_CASES
