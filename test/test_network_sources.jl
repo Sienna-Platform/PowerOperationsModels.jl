@@ -64,6 +64,18 @@ end
     @test occursin("Eliminated buses: 8.", err.msg)
 end
 
+@testset "The irreducible selector and its parts carry fixed names" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5")
+    exceptions = POM._ReductionExceptions(
+        Set([1, 2]),
+        Set{PSY.ACTransmission}(PSY.get_components(PSY.Line, sys)),
+    )
+    selector = POM._irreducible_selector(sys, exceptions)
+    @test IS.get_name(selector) == "irreducible_buses"
+    @test Set(IS.get_name.(IS.get_groups(selector, sys))) ==
+          Set(["irreducible_bus_numbers", "irreducible_branches"])
+end
+
 @testset "PTDFNetworkData shares one reduction between PTDF and MODF" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     ybus = POM._build_ybus(POM.SystemNetworkSource(), sys, _bus_exceptions())

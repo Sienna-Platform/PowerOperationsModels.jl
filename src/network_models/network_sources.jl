@@ -125,9 +125,19 @@ function _irreducible_selector(sys::PSY.System, exc::_ReductionExceptions)
             system.",
         ),
     )
+    # Without a name, a filter selector is named by printing its filter, and with it every
+    # pinned bus and branch: on a large system that alone stalls the build.
     return PSY.make_selector(
-        PSY.make_selector(_BusNumberFilter(copy(exc.buses)), PSY.ACBus),
-        PSY.make_selector(_BranchFilter(copy(exc.branches)), PSY.ACTransmission);
+        PSY.make_selector(
+            _BusNumberFilter(copy(exc.buses)),
+            PSY.ACBus;
+            name = "irreducible_bus_numbers",
+        ),
+        PSY.make_selector(
+            _BranchFilter(copy(exc.branches)),
+            PSY.ACTransmission;
+            name = "irreducible_branches",
+        );
         name = "irreducible_buses",
     )
 end
