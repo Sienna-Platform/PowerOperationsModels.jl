@@ -385,6 +385,84 @@ end
     end
 end
 
+# The bus voltage term a VOLTAGE control constraint bounds, built from the network
+# variables of `bus_name` at step `t`.
+_regulated_voltage_term(c, bus_name, t, ::Type{ACPNetworkModel}) =
+    1.0 * IOM.get_variable(c, VoltageMagnitude, PSY.ACBus)[bus_name, t]
+_regulated_voltage_term(c, bus_name, t, ::Type{ACRNetworkModel}) =
+    IOM.get_variable(c, VoltageReal, PSY.ACBus)[bus_name, t]^2 +
+    IOM.get_variable(c, VoltageImaginary, PSY.ACBus)[bus_name, t]^2
+_regulated_voltage_term(c, bus_name, t, ::Type{LPACCNetworkModel}) =
+    1.0 * IOM.get_variable(c, VoltageDeviation, PSY.ACBus)[bus_name, t]
+
+# Bus 4 (PQ) is regulated by Trans1; Line4 ties it to Bus 2 (PV) with zero impedance, so
+# the merge keeps Bus 2 and the control constraint must bound Bus 2's voltage.
+function _regulated_bus_behind_jumper_sys()
+    raw = TWO_WINDING_CASE.plain()
+    fixture = TWO_WINDING_CASE.make(
+        VOLTAGE_CONTROL;
+        circuit_index = 1,
+        regulated = 4,
+        quantity_limits = PSY.get_voltage_limits(PSY.get_bus(raw, 4), u"CU"),
+    )
+    _make_jumper!(fixture.sys, "Line4")
+    return fixture.sys
+end
+
+@testset "a VOLTAGE control reads the bus a zero-impedance merge kept for its regulated bus" begin
+    for network_formulation in VOLTAGE_NETWORKS
+        sys = _regulated_bus_behind_jumper_sys()
+        model, status = _build_controlled(
+            sys, network_formulation, PSY.TwoWindingTransformer;
+            optimizer = ipopt_optimizer,
+        )
+        @test status == IOM.ModelBuildStatus.BUILT
+        @test _zero_impedance_survivor(model, 4) == 2
+
+        container = IOM.get_optimization_container(model)
+        cons = IOM.get_constraint(
+            container, VoltageControlConstraint, PSY.TwoWindingTransformer,
+        )
+        @test collect(axes(cons)[1]) == ["Trans1"]
+        for t in IOM.get_time_steps(container)
+            expected = _regulated_voltage_term(container, "Bus 2", t, network_formulation)
+            for side in 1:2
+                func = JuMP.constraint_object(cons["Trans1", side, t]).func
+                @test JuMP.isequal_canonical(func, expected)
+            end
+        end
+        if network_formulation === ACPNetworkModel
+            @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+        end
+    end
+end
+
+@testset "two voltage regulators in one zero-impedance group are rejected" begin
+    for network_formulation in (ACPNetworkModel, LPACCNetworkModel)
+        sys = _regulated_bus_behind_jumper_sys()
+        # Trans2 regulates Bus 2, the bus that Bus 4 merges into.
+        circuit =
+            PSY.get_circuit(PSY.get_component(PSY.TwoWindingTransformer, sys, "Trans2"))
+        PSY.set_control_objective!(circuit, VOLTAGE_CONTROL)
+        PSY.set_regulated_bus!(circuit, PSY.get_bus(sys, 2))
+        _set_control_bands!(
+            circuit,
+            VOLTAGE_CONTROL,
+            PSY.get_voltage_limits(PSY.get_bus(sys, 2), u"CU"),
+            _default_control_limits(VOLTAGE_CONTROL),
+        )
+        dir = mktempdir(; cleanup = true)
+        _, status = _build_controlled(
+            sys, network_formulation, PSY.TwoWindingTransformer;
+            optimizer = ipopt_optimizer, output_dir = dir,
+        )
+        @test status == IOM.ModelBuildStatus.FAILED
+        log = read(joinpath(dir, "operation_problem.log"), String)
+        @test occursin(r"Bus 2 is voltage-regulated by multiple devices \([^)]*Trans1", log)
+        @test occursin(r"Bus 2 is voltage-regulated by multiple devices \([^)]*Trans2", log)
+    end
+end
+
 ################################ static tap ############################################
 
 function _solved_dcp_model(sys, device_type, branch_formulation)

@@ -63,14 +63,15 @@ function _fix_converter_ac_control!(
     mode::PSY.VSCACControlModes.Value,
     setpoint::Float64,
     vm,
-    bus_name::String,
+    network_model::NetworkModel,
+    bus::PSY.ACBus,
     q_var,
     name::String,
     time_steps,
 )
     if mode == PSY.VSCACControlModes.AC_VOLTAGE
-        _assert_bus_has_voltage_variables(
-            vm, bus_name, "AC-voltage-controlled terminal of converter $(name)",
+        bus_name = _voltage_bus_name(
+            network_model, bus, "AC-voltage-controlled bus of converter $(name)",
         )
         for t in time_steps
             JuMP.fix(vm[bus_name, t], setpoint; force = true)
@@ -88,14 +89,15 @@ function _fix_converter_ac_control_lpacc!(
     mode::PSY.VSCACControlModes.Value,
     setpoint::Float64,
     phi,
-    bus_name::String,
+    network_model::NetworkModel,
+    bus::PSY.ACBus,
     q_var,
     name::String,
     time_steps,
 )
     if mode == PSY.VSCACControlModes.AC_VOLTAGE
-        _assert_bus_has_voltage_variables(
-            phi, bus_name, "AC-voltage-controlled terminal of converter $(name)",
+        bus_name = _voltage_bus_name(
+            network_model, bus, "AC-voltage-controlled bus of converter $(name)",
         )
         for t in time_steps
             JuMP.fix(phi[bus_name, t], setpoint - 1.0; force = true)

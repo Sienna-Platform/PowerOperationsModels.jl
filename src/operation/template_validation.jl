@@ -118,7 +118,6 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
     _check_security_constrained_network(template.branches, network_model)
     _check_security_constrained_reserves(get_service_models(template), network_model)
     _check_security_constrained_phase_control(template.branches, network_model)
-    _check_voltage_regulation_conflicts!(template, system, network_model)
     _check_branch_rating_time_series_formulation!(template.branches, system)
     _check_lhs_time_series_types(model)
     _resolve_lhs_rebuild!(model)
@@ -893,25 +892,29 @@ function _voltage_regulated_buses(
     return pairs
 end
 
-# Reject templates where two voltage regulators target the same bus under ACP.
+# Reject templates where two voltage regulators target one bus under ACP or LPACC. Buses
+# that a zero-impedance merge joined share one voltage variable, so their regulators
+# collide too. Runs once the network is reduced.
 function _check_voltage_regulation_conflicts!(
     template::IOM.AbstractProblemTemplate,
     sys::PSY.System,
     network_model::NetworkModel,
 )
     _voltage_regulation_can_collide(network_model) || return
-    bus_regulators = Dict{Int, Vector{String}}()
+    bus_regulators = Dict{String, Vector{String}}()
     for device_model in
         Iterators.flatten((values(template.devices), values(template.branches)))
         for (dev_name, bus) in _voltage_regulated_buses(device_model, sys, network_model)
-            push!(get!(Vector{String}, bus_regulators, PSY.get_number(bus)), dev_name)
+            bus_name =
+                _voltage_bus_name(network_model, bus, "bus regulated by $(dev_name)")
+            push!(get!(Vector{String}, bus_regulators, bus_name), dev_name)
         end
     end
-    for (bus_no, regulators) in bus_regulators
+    for (bus_name, regulators) in bus_regulators
         if length(regulators) > 1
             throw(
                 IS.ConflictingInputsError(
-                    "Bus $(bus_no) is voltage-regulated by multiple devices ($(regulators)) under a network with a shared per-bus voltage variable (ACP/LPACC); their setpoints would silently override each other (JuMP.fix). Keep at most one voltage regulator per bus.",
+                    "Bus $(bus_name) is voltage-regulated by multiple devices ($(regulators)) under a network with a shared per-bus voltage variable (ACP/LPACC); their setpoints would silently override each other (JuMP.fix). A bus that a zero-impedance branch merged into another counts as that bus. Keep at most one voltage regulator per bus.",
                 ),
             )
         end

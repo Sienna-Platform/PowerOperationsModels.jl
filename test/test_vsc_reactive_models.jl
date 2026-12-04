@@ -553,3 +553,30 @@ end
         @test isapprox(JuMP.value(p_tf[name, t]), -p_sp; atol = 1e-5)
     end
 end
+
+@testset "VoltageControlVSC pins the bus a zero-impedance merge kept for its terminal" begin
+    # The "to" terminal nodeB (PQ) is tied to nodeC (PV) by a zero-impedance line "4",
+    # so the merge keeps nodeC and the terminal's AC voltage control pins nodeC.
+    setpoint = 1.02
+    for network_formulation in (ACPNetworkModel, ACRNetworkModel, LPACCNetworkModel)
+        sys = _build_vsc_reactive_sys(;
+            ac_control_to = VSCACControlModes.AC_VOLTAGE,
+            ac_setpoint_to = setpoint,
+        )
+        _make_jumper!(sys, "4")
+        model = DecisionModel(
+            _vsc_reactive_template(network_formulation), sys;
+            optimizer = ipopt_optimizer,
+        )
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+        @test _zero_impedance_survivor(model, 2) == 3
+        _test_bus_voltage_pinned(
+            IOM.get_optimization_container(model), network_formulation, "nodeC",
+            setpoint, TwoTerminalVSCLine, "1", "to",
+        )
+        if network_formulation === ACPNetworkModel
+            @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+        end
+    end
+end

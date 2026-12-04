@@ -34,6 +34,10 @@ mutable struct BranchReductionOptimizationTracker <: IOM.AbstractBranchReduction
     # Empty means "not yet computed" — a network always has ≥1 bus. Not part of
     # `isempty`/`empty!`'s reduction semantics; each build starts a new tracker.
     bus_name_number_pairs::Vector{Tuple{String, Int}}
+    # Build-scoped map from a bus number to the name of the retained bus whose voltage
+    # variables carry that bus's voltage, filled by `_set_voltage_bus_names!` at the start
+    # of every build. Read through `_voltage_bus_name`.
+    voltage_bus_names::Dict{Int, String}
 end
 
 get_variable_dict(reduction_tracker::BranchReductionOptimizationTracker) =
@@ -46,6 +50,8 @@ get_expression_dict(reduction_tracker::BranchReductionOptimizationTracker) =
     reduction_tracker.expression_dict
 get_constraint_map_by_type(reduction_tracker::BranchReductionOptimizationTracker) =
     reduction_tracker.constraint_map_by_type
+get_voltage_bus_names(reduction_tracker::BranchReductionOptimizationTracker) =
+    reduction_tracker.voltage_bus_names
 
 get_number_of_steps(reduction_tracker::BranchReductionOptimizationTracker) =
     reduction_tracker.number_of_steps
@@ -70,11 +76,13 @@ Base.empty!(
     empty!(reduction_tracker.expression_dict)
     empty!(reduction_tracker.constraint_map_by_type)
     empty!(reduction_tracker.bus_name_number_pairs)
+    empty!(reduction_tracker.voltage_bus_names)
 end
 
 function BranchReductionOptimizationTracker()
     return BranchReductionOptimizationTracker(
         Dict(), Dict(), Dict(), Dict(), Dict(), 0, Tuple{String, Int}[],
+        Dict{Int, String}(),
     )
 end
 

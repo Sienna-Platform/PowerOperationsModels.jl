@@ -604,7 +604,9 @@ function add_constraints!(
     jump_model = get_jump_model(container)
     for device in devices
         name = PSY.get_name(device)
-        bus_name = PSY.get_name(PSY.get_bus(device))
+        bus_name = _voltage_bus_name(
+            network_model, PSY.get_bus(device), "AC bus of converter $(name)",
+        )
         loss_function =
             _loss_curve_value(PSY.get_loss_function(device), device)
         a = _get_quadratic_term(loss_function)

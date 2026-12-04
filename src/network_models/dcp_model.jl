@@ -49,6 +49,51 @@ function _compute_bus_name_number_pairs(sys::PSY.System, network_model::NetworkM
     end
 end
 
+# Every retained bus carries its own voltage. A zero-impedance merge joins buses at one
+# voltage, so a bus it merged away is carried by the retained bus its group kept. A bus that
+# a radial, degree-two or Ward reduction removed, or an unavailable bus, has no entry.
+function _set_voltage_bus_names!(sys::PSY.System, network_model::NetworkModel{N}) where {N}
+    _set_voltage_bus_names!(nodal_active_balance_style(N), sys, network_model)
+    return
+end
+
+_set_voltage_bus_names!(::AggregatedActiveBalance, ::PSY.System, ::NetworkModel) = nothing
+
+function _set_voltage_bus_names!(
+    ::NamedBusActiveBalance,
+    sys::PSY.System,
+    network_model::NetworkModel,
+)
+    names = get_voltage_bus_names(get_reduced_branch_tracker(network_model))
+    for (name, number) in _bus_name_number_pairs(sys, network_model)
+        names[number] = name
+    end
+    merge_map = PNM.get_zero_impedance_merge_map(get_network_reduction(network_model))
+    for (merged, kept) in merge_map
+        if haskey(names, kept)
+            names[merged] = names[kept]
+        end
+    end
+    return
+end
+
+# The name of the retained bus whose voltage variables carry the voltage of `bus`; `role`
+# names what reads that voltage, for the error.
+function _voltage_bus_name(network_model::NetworkModel, bus::PSY.ACBus, role::String)
+    names = get_voltage_bus_names(get_reduced_branch_tracker(network_model))
+    number = PSY.get_number(bus)
+    if !haskey(names, number)
+        error(
+            "Bus $(PSY.get_name(bus)) ($(number)), the $(role), has no voltage \
+             variables: it is unavailable, or it was absorbed by a network reduction \
+             (radial, degree-two or Ward) rather than merged by a zero-impedance branch. \
+             Select the bus with the NetworkModel's `irreducible_buses` selector or \
+             remove the voltage-coupled model.",
+        )
+    end
+    return names[number]
+end
+
 # Cached retained-bus number→name map for this (sys, network_model). Built once
 # from _bus_name_number_pairs so per-device lookups don't rebuild Dicts (perf).
 function _retained_number_to_name(sys::PSY.System, network_model)

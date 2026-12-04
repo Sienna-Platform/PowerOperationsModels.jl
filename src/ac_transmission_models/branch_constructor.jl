@@ -2296,15 +2296,10 @@ function _lcc_terminal_voltage(
     container::OptimizationContainer,
     d::T,
     tag::String,
-    ::NetworkModel{LPACCNetworkModel},
+    network_model::NetworkModel{LPACCNetworkModel},
 ) where {T <: PSY.TwoTerminalLCCLine}
     phi = get_variable(container, VoltageDeviation, PSY.ACBus)
-    arc = PSY.get_arc(d)
-    if tag == "from"
-        bus_name = PSY.get_name(PSY.get_from(arc))
-    else
-        bus_name = PSY.get_name(PSY.get_to(arc))
-    end
+    bus_name = _lcc_terminal_bus_name(network_model, d, tag)
     return [1.0 + phi[bus_name, t] for t in get_time_steps(container)]
 end
 

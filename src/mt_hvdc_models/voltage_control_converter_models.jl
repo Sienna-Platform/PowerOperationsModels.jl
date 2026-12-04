@@ -165,7 +165,7 @@ function _apply_ic_control_objective!(
     container::OptimizationContainer,
     devices,
     ::DeviceModel{PSY.InterconnectingConverter, VoltageControlConverter},
-    ::NetworkModel{ACPNetworkModel},
+    network_model::NetworkModel{ACPNetworkModel},
 )
     time_steps = get_time_steps(container)
     vm = get_variable(container, VoltageMagnitude, PSY.ACBus)
@@ -180,11 +180,10 @@ function _apply_ic_control_objective!(
     )
     for d in devices
         name = PSY.get_name(d)
-        bus_name = PSY.get_name(_ic_regulated_bus(d))
         if PSY.get_ac_control(d) == PSY.VSCACControlModes.AC_VOLTAGE
             _fix_converter_ac_control!(
                 PSY.VSCACControlModes.AC_VOLTAGE, _ic_ac_voltage_setpoint(d),
-                vm, bus_name, q_var, name, time_steps,
+                vm, network_model, _ic_regulated_bus(d), q_var, name, time_steps,
             )
         end
         _fill_converter_dc_control!(
@@ -238,7 +237,7 @@ function _apply_ic_control_objective!(
     container::OptimizationContainer,
     devices,
     ::DeviceModel{PSY.InterconnectingConverter, VoltageControlConverter},
-    ::NetworkModel{LPACCNetworkModel},
+    network_model::NetworkModel{LPACCNetworkModel},
 )
     time_steps = get_time_steps(container)
     phi = get_variable(container, VoltageDeviation, PSY.ACBus)
@@ -253,11 +252,10 @@ function _apply_ic_control_objective!(
     )
     for d in devices
         name = PSY.get_name(d)
-        bus_name = PSY.get_name(_ic_regulated_bus(d))
         if PSY.get_ac_control(d) == PSY.VSCACControlModes.AC_VOLTAGE
             _fix_converter_ac_control_lpacc!(
                 PSY.VSCACControlModes.AC_VOLTAGE, _ic_ac_voltage_setpoint(d),
-                phi, bus_name, q_var, name, time_steps,
+                phi, network_model, _ic_regulated_bus(d), q_var, name, time_steps,
             )
         end
         _fill_converter_dc_control!(

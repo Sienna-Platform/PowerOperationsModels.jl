@@ -336,3 +336,28 @@ end
         @test isapprox(injection, p_sp; atol = 1e-9)
     end
 end
+
+@testset "VoltageControlConverter pins the bus a zero-impedance merge kept for its AC bus" begin
+    # IPC-nodeD2 sits on nodeD2, which a zero-impedance line ties to nodeA2; both are PV,
+    # so the from-bus nodeA2 is kept and the converter's AC voltage control pins it.
+    setpoint = 1.02
+    for network_formulation in (ACPNetworkModel, ACRNetworkModel, LPACCNetworkModel)
+        sys = _build_ic_reactive_sys(;
+            ac_control = VSCACControlModes.AC_VOLTAGE, ac_setpoint = setpoint,
+        )
+        _make_jumper!(sys, "nodeA2-nodeD2")
+        model = DecisionModel(
+            _ic_reactive_template(network_formulation), sys;
+            optimizer = ipopt_optimizer,
+        )
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+        nodeD2 = get_number(get_component(ACBus, sys, "nodeD2"))
+        nodeA2 = get_number(get_component(ACBus, sys, "nodeA2"))
+        @test _zero_impedance_survivor(model, nodeD2) == nodeA2
+        _test_bus_voltage_pinned(
+            IOM.get_optimization_container(model), network_formulation, "nodeA2",
+            setpoint, InterconnectingConverter, "IPC-nodeD2", "1",
+        )
+    end
+end

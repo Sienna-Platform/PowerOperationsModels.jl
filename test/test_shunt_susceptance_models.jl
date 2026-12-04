@@ -460,3 +460,38 @@ end
     end
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 end
+
+@testset "ShuntSusceptanceDispatch reads the bus a zero-impedance merge kept for its own bus (FACTS)" begin
+    # The FACTS device sits on nodeB (PQ), which a zero-impedance line "4" ties to nodeC
+    # (PV): the merge keeps nodeC, so both the shunt's Q-V constraint and its voltage
+    # control use nodeC's voltage.
+    setpoint = 1.02
+    for network_formulation in (ACPNetworkModel, ACRNetworkModel)
+        sys = PSB.build_system(PSITestSystems, "c_sys5")
+        bus = PSY.get_component(PSY.ACBus, sys, "nodeB")
+        PSY.set_voltage_setpoint!(bus, setpoint)
+        facts = PSY.FACTSControlDevice(;
+            name = "facts_behind_jumper",
+            available = true,
+            bus = bus,
+            control_mode = PSY.FACTSOperationModes.NML,
+            max_shunt_current = 100.0,
+            input_basis = u"CU",
+        )
+        PSY.add_component!(sys, facts)
+        _make_jumper!(sys, "4")
+
+        template = get_thermal_dispatch_template_network(NetworkModel(network_formulation))
+        set_device_model!(template, PSY.FACTSControlDevice, ShuntSusceptanceDispatch)
+        model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+        @test _zero_impedance_survivor(model, 2) == 3
+
+        container = IOM.get_optimization_container(model)
+        _test_bus_voltage_pinned(
+            container, network_formulation, "nodeC", setpoint,
+            PSY.FACTSControlDevice, "facts_behind_jumper", "1",
+        )
+    end
+end

@@ -169,7 +169,7 @@ function _apply_vsc_control_objective!(
     container::OptimizationContainer,
     devices::Vector{U},
     ::DeviceModel{U, VoltageControlVSC},
-    ::NetworkModel{ACPNetworkModel},
+    network_model::NetworkModel{ACPNetworkModel},
 ) where {U <: PSY.TwoTerminalVSCLine}
     time_steps = get_time_steps(container)
     vm = get_variable(container, VoltageMagnitude, PSY.ACBus)
@@ -189,11 +189,9 @@ function _apply_vsc_control_objective!(
     )
     for d in devices
         name = PSY.get_name(d)
-        from_bus = PSY.get_name(_vsc_regulated_bus_from(d))
-        to_bus = PSY.get_name(_vsc_regulated_bus_to(d))
         _fix_converter_ac_control!(
             PSY.get_ac_control_from(d), _vsc_ac_setpoint_from(d),
-            vm, from_bus, q_f, name, time_steps,
+            vm, network_model, _vsc_regulated_bus_from(d), q_f, name, time_steps,
         )
         _fill_converter_dc_control!(
             jump_model,
@@ -205,7 +203,7 @@ function _apply_vsc_control_objective!(
         )
         _fix_converter_ac_control!(
             PSY.get_ac_control_to(d), _vsc_ac_setpoint_to(d),
-            vm, to_bus, q_t, name, time_steps,
+            vm, network_model, _vsc_regulated_bus_to(d), q_t, name, time_steps,
         )
         _fill_converter_dc_control!(
             jump_model,
@@ -227,7 +225,7 @@ function _apply_vsc_control_objective!(
     container::OptimizationContainer,
     devices::Vector{U},
     ::DeviceModel{U, VoltageControlVSC},
-    ::NetworkModel{LPACCNetworkModel},
+    network_model::NetworkModel{LPACCNetworkModel},
 ) where {U <: PSY.TwoTerminalVSCLine}
     time_steps = get_time_steps(container)
     phi = get_variable(container, VoltageDeviation, PSY.ACBus)
@@ -247,11 +245,9 @@ function _apply_vsc_control_objective!(
     )
     for d in devices
         name = PSY.get_name(d)
-        from_bus = PSY.get_name(_vsc_regulated_bus_from(d))
-        to_bus = PSY.get_name(_vsc_regulated_bus_to(d))
         _fix_converter_ac_control_lpacc!(
             PSY.get_ac_control_from(d), _vsc_ac_setpoint_from(d),
-            phi, from_bus, q_f, name, time_steps,
+            phi, network_model, _vsc_regulated_bus_from(d), q_f, name, time_steps,
         )
         _fill_converter_dc_control!(
             jump_model,
@@ -263,7 +259,7 @@ function _apply_vsc_control_objective!(
         )
         _fix_converter_ac_control_lpacc!(
             PSY.get_ac_control_to(d), _vsc_ac_setpoint_to(d),
-            phi, to_bus, q_t, name, time_steps,
+            phi, network_model, _vsc_regulated_bus_to(d), q_t, name, time_steps,
         )
         _fill_converter_dc_control!(
             jump_model,
