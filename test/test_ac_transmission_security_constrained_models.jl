@@ -2755,7 +2755,7 @@ end
         # One fixed-rated row: the limit is the emergency rating.
         fixed = last(fixed_keys)
         fixed_branch = PSY.get_component(PSY.ACTransmission, sys, fixed[2])
-        fixed_limit = POM._emergency_flow_limits(fixed_branch).max
+        fixed_limit = branch_emergency_rating_su(fixed_branch)
         @test _rating_row_limit(con_ub[fixed...], pcbf[fixed...]) ≈ fixed_limit
         @test _rating_row_limit(con_lb[fixed...], pcbf[fixed...]) ≈ -fixed_limit
         _test_rating_row_flow_terms(con_ub[fixed...], pcbf[fixed...])

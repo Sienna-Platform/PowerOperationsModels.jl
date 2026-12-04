@@ -203,6 +203,12 @@ branch_rating_b_su(d::PSY.ACTransmission) = PSY.get_rating_b(d, u"SU")
 branch_rating_b_su(d::PSY.TwoWindingTransformer) =
     PSY.get_rating_b(PSY.get_circuit(d), u"SU")
 
+# The emergency rating read from PSY: `rating_b`, and `rating` where `rating_b` is unset.
+branch_emergency_rating_su(d::PSY.ACTransmission) =
+    _emergency_rating_su(d, branch_rating_b_su(d))
+_emergency_rating_su(::PSY.ACTransmission, rating_b::Float64) = rating_b
+_emergency_rating_su(d::PSY.ACTransmission, ::Nothing) = branch_rating_su(d)
+
 # StaticBranch under DCPNetworkModel carries its flow as the BThetaBranchFlow expression
 # for every ACTransmission component.
 # psy6: the ThreeWindingTransformer specialization is disabled pending transformer refactor

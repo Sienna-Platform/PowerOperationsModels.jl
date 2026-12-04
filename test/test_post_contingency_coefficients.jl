@@ -130,12 +130,13 @@ end
             end
             @test JuMP.isequal_canonical(JuMP.jump_function(ub), expected_ub)
             @test JuMP.isequal_canonical(JuMP.jump_function(lb), expected_lb)
+            rating = branch_emergency_rating_su(PSY.get_component(PSY.Line, sys, k[2]))
             ub_set = JuMP.moi_set(ub)
             lb_set = JuMP.moi_set(lb)
-            @test ub_set isa MOI.LessThan
-            @test lb_set isa MOI.GreaterThan
-            @test MOI.constant(ub_set) + JuMP.constant(expr) >=
-                  MOI.constant(lb_set) + JuMP.constant(expr)
+            @test ub_set == MOI.LessThan(MOI.constant(ub_set))
+            @test lb_set == MOI.GreaterThan(MOI.constant(lb_set))
+            @test MOI.constant(ub_set) ≈ rating - JuMP.constant(expr)
+            @test MOI.constant(lb_set) ≈ -rating - JuMP.constant(expr)
             checked += 1
         end
         @test checked > 0
