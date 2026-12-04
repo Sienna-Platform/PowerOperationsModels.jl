@@ -366,7 +366,7 @@ function add_constraints!(
         add_constraints_container!(container, T, U, names, time_steps; meta = "tf")
     constraint_binary =
         add_constraints_container!(container, T, U, names, time_steps; meta = "bin")
-    system_base = get_model_base_power(container)
+    system_base = get_global_normalization_constant(container)
     for d in devices
         name = PSY.get_name(d)
         loss = _loss_curve_value(PSY.get_loss(d), d)
@@ -711,7 +711,7 @@ function add_constraints!(
     ft_var = get_variable(container, FlowActivePowerFromToVariable, T)
     direction_var = get_variable(container, HVDCFlowDirectionVariable, T)
     losses = get_variable(container, HVDCLosses, T)
-    system_base = get_model_base_power(container)
+    system_base = get_global_normalization_constant(container)
 
     constraint_ft_ub = add_constraints_container!(container, HVDCPowerBalance,
         T,
@@ -1674,7 +1674,7 @@ function add_constraints!(
     i_sq_expr = get_expression(container, IOM.QuadraticExpression, U, "i_sq")
 
     abs_i_var = get_variable(container, CurrentAbsoluteValueVariable, U)
-    system_base = get_model_base_power(container)
+    system_base = get_global_normalization_constant(container)
 
     cons_ft = add_constraints_container!(
         container, HVDCVSCConverterPowerConstraint, U, names, time_steps; meta = "ft",
@@ -1742,7 +1742,7 @@ function add_constraints!(
     i_ac_f = get_variable(container, ConverterACCurrentFromVariable, U)
     i_ac_t = get_variable(container, ConverterACCurrentToVariable, U)
     v_arrays = _fetch_voltage_arrays(container, network_model)
-    system_base = get_model_base_power(container)
+    system_base = get_global_normalization_constant(container)
 
     cons_ft = add_constraints_container!(
         container, HVDCVSCConverterPowerConstraint, U, names, time_steps; meta = "ft",

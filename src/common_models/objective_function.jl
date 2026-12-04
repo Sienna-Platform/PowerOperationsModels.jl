@@ -16,13 +16,13 @@ units_scaling_multiplier(
     container::OptimizationContainer,
     component::PSY.Component,
     ::IS.ComponentBaseUnit,
-) = get_model_base_power(container) / PSY.get_base_power(component, u"NU")
+) = get_global_normalization_constant(container) / PSY.get_base_power(component, u"NU")
 
 units_scaling_multiplier(
     container::OptimizationContainer,
     ::PSY.Component,
     ::IS.NaturalUnit,
-) = get_model_base_power(container)
+) = get_global_normalization_constant(container)
 
 units_scaling_multiplier(
     container::OptimizationContainer,
@@ -523,6 +523,37 @@ function add_variable_cost_to_objective!(
     add_variable_cost_to_objective!(
         container, T, component, variable_cost_data, U, multiplier)
     return
+end
+
+# A plain time series PWL CostCurve uses CostCurveSense. The parameter step rejects the
+# formulations that this sense does not support.
+function IOM.add_variable_cost_to_objective!(
+    container::OptimizationContainer,
+    ::Type{T},
+    component::PSY.Component,
+    curve::PSY.CostCurve{<:PSY.TimeSeriesPiecewiseIncrementalCurve},
+    ::Type{U},
+    units_scaling_multiplier::Float64,
+) where {T <: VariableType, U <: AbstractDeviceFormulation}
+    add_pwl_cost_term!(
+        CostCurveSense(), container, component, T, U, curve, units_scaling_multiplier)
+    return
+end
+
+# The subcomponents of a hybrid system share one block container, keyed (name, k, t). The
+# hybrid constructor does not call the parameter step, so the objective step rejects it.
+function IOM.add_variable_cost_to_objective!(
+    ::OptimizationContainer,
+    ::Type{<:VariableType},
+    component::PSY.HybridSystem,
+    ::PSY.CostCurve{<:PSY.TimeSeriesPiecewiseIncrementalCurve},
+    ::Type{<:AbstractDeviceFormulation},
+    ::Float64,
+)
+    _throw_unsupported_ts_cost_curve(
+        component,
+        "the subcomponents share one block container.",
+    )
 end
 
 function add_vom_cost_to_objective!(

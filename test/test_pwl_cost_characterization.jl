@@ -277,10 +277,10 @@ _zeros(steps) = zeros(length(steps))
 # Static MarketBidCost, incremental thermal
 # ---------------------------------------------------------------------------------------------
 
-@testset "get_offer_direction is the inverse of the parameter traits" begin
-    for dir in (POM.IncrementalOffer(), POM.DecrementalOffer())
-        @test POM.get_offer_direction(IOM.get_slope_parameter(dir)) == dir
-        @test POM.get_offer_direction(IOM.get_breakpoint_parameter(dir)) == dir
+@testset "get_pwl_cost_sense is the inverse of the parameter traits" begin
+    for dir in (POM.IncrementalOffer(), POM.DecrementalOffer(), POM.CostCurveSense())
+        @test POM.get_pwl_cost_sense(IOM.get_slope_parameter(dir)) == dir
+        @test POM.get_pwl_cost_sense(IOM.get_breakpoint_parameter(dir)) == dir
     end
 end
 
@@ -1012,4 +1012,334 @@ end
         _first_breakpoints(steps),
         _zeros(steps),
     )
+end
+
+# ---------------------------------------------------------------------------------------------
+# Plain time series CostCurve (CostCurveSense)
+# ---------------------------------------------------------------------------------------------
+
+# A plain time series `CostCurve` (not an offer) builds with `CostCurveSense`. Every expected
+# number comes from the time series data, the system base and the resolution.
+const PlainSlope = POM.CostCurvePiecewiseLinearSlopeParameter
+const PlainBreakpoint = POM.CostCurvePiecewiseLinearBreakpointParameter
+const PlainBlock = POM.PiecewiseLinearBlockCostCurve
+const PlainLink = POM.PiecewiseLinearBlockCostCurveConstraint
+const PlainWidth = POM.PiecewiseLinearBlockCostCurveWidthConstraint
+
+const _INCREMENTAL_KEYS = (
+    POM.IncrementalPiecewiseLinearSlopeParameter,
+    POM.IncrementalPiecewiseLinearBreakpointParameter,
+    BlockIncVar,
+    BlockIncLink,
+    BlockIncWidth,
+)
+
+# Attach a time series PWL curve to `comp`. Each time step adds `slope_step` to every slope and
+# moves the middle breakpoint, so a wrong time step index changes the coefficients.
+function _plain_ts_curve!(sys, comp, xs, slopes; slope_step = 1.0)
+    ts = make_deterministic_ts(
+        sys,
+        "plain_cost_curve",
+        PSY.PiecewiseStepData(xs, slopes),
+        (0.0, 0.01 * (xs[end] - xs[1]), 0.0),
+        (0.0, slope_step, 0.0);
+        override_min_x = xs[1],
+        override_max_x = xs[end],
+    )
+    key = PSY.add_time_series!(sys, comp, ts)
+    return PSY.make_market_bid_ts_curve(key, nothing, IS.NaturalUnit())
+end
+
+function _set_plain_cost!(comp, curve)
+    cost = deepcopy(PSY.get_operation_cost(comp))
+    PSY.set_variable_operation_cost!(cost, curve)
+    PSY.set_operation_cost!(comp, cost)
+    return
+end
+
+function _plain_model(sys, device_models)
+    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    for (D, F) in device_models
+        set_device_model!(template, D, F)
+    end
+    return DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+end
+
+function _build_failure_log(sys, device_models)
+    model = _plain_model(sys, device_models)
+    output_dir = mktempdir(; cleanup = true)
+    @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.FAILED
+    return read(joinpath(output_dir, "operation_problem.log"), String)
+end
+
+# The row holds `power == sum(blocks) + (first breakpoint - anchor) * multiplier`. A dispatch
+# formulation has no OnVariable, so its multiplier is one and the offset sits in the RHS.
+_anchor_point(::Type{<:POM.VariableType}, ::PSY.Component) = 0.0
+_anchor_point(::Type{POM.PowerAboveMinimumVariable}, comp::PSY.Component) =
+    PSY.get_active_power_limits(comp, u"SU").min
+
+_expected_offset(::POM.NoPWLOffset, first_breakpoint, anchor) = 0.0
+_expected_offset(::POM.ConstantPWLOffset, first_breakpoint, anchor) =
+    first_breakpoint - anchor
+
+# Check the containers, the block variables and the link rows of `comp`. `D` is the device
+# formulation.
+function _check_plain_build(container, sys, comp::C, curve, ::Type{D}) where {C, D}
+    for T in (PlainSlope, PlainBreakpoint, PlainBlock, PlainLink, PlainWidth)
+        @test IOM.has_container_key(container, T, C)
+    end
+    for T in _INCREMENTAL_KEYS
+        @test !IOM.has_container_key(container, T, C)
+    end
+    name = PSY.get_name(comp)
+    n_steps = length(IOM.get_time_steps(container))
+    steps = _ref_ts_steps(
+        sys, comp, curve, n_steps, PSY.get_base_power(sys, u"NU"),
+        PSY.get_base_power(comp, u"NU"))
+    @test steps[1].slopes != steps[2].slopes
+    _check_blocks(
+        container, PlainBlock, PlainWidth, C, name, steps, 1.0, _ref_hours(sys),
+        VariantPart(), true)
+    priced = POM.get_pwl_priced_variable(POM.CostCurveSense(), C, D)
+    kind = POM.pwl_offset_kind(C, priced, D)
+    anchor = _anchor_point(priced, comp)
+    _check_link_rows(
+        container, PlainBlock, PlainLink, C, name, steps,
+        IOM.get_variable(container, priced, C), nothing, _zeros(steps),
+        [_expected_offset(kind, step.breakpoints[1], anchor) for step in steps])
+    return
+end
+
+function _thermal_with_plain_curve!(sys; slopes = [20.0, 30.0], slope_step = 1.0)
+    gen = first(sort!(collect(PSY.get_components(ThermalStandard, sys)); by = PSY.get_name))
+    limits = PSY.get_active_power_limits(gen, u"NU")
+    span = limits.max - limits.min
+    xs = [limits.min + 0.1 * span, limits.min + 0.5 * span, limits.max]
+    curve = _plain_ts_curve!(sys, gen, xs, slopes; slope_step = slope_step)
+    _set_plain_cost!(gen, curve)
+    return gen, curve
+end
+
+@testset "plain time series CostCurve uses CostCurveSense" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5")
+    gen, curve = _thermal_with_plain_curve!(sys)
+    model = _plain_model(sys, ((ThermalStandard, ThermalBasicDispatch),))
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    _check_plain_build(container, sys, gen, curve, ThermalBasicDispatch)
+end
+
+@testset "plain time series CostCurve with ThermalCompactDispatch" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5")
+    gen, curve = _thermal_with_plain_curve!(sys)
+    model = _plain_model(sys, ((ThermalStandard, ThermalCompactDispatch),))
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    _check_plain_build(container, sys, gen, curve, ThermalCompactDispatch)
+end
+
+@testset "plain time series CostCurve for renewable and hydro dispatch" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_re")
+    re =
+        first(sort!(collect(PSY.get_components(RenewableDispatch, sys)); by = PSY.get_name))
+    p_max = PSY.get_rating(re, u"NU")
+    curve = _plain_ts_curve!(sys, re, [0.1 * p_max, p_max / 2, p_max], [5.0, 10.0])
+    _set_plain_cost!(re, curve)
+    model = _plain_model(
+        sys,
+        (
+            (ThermalStandard, ThermalBasicDispatch),
+            (RenewableDispatch, RenewableFullDispatch),
+        ),
+    )
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    _check_plain_build(
+        IOM.get_optimization_container(model), sys, re, curve, RenewableFullDispatch)
+
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hy")
+    hy = first(sort!(collect(PSY.get_components(HydroDispatch, sys)); by = PSY.get_name))
+    limits = PSY.get_active_power_limits(hy, u"NU")
+    curve = _plain_ts_curve!(
+        sys,
+        hy,
+        [
+            limits.min + 0.1 * (limits.max - limits.min),
+            (limits.min + limits.max) / 2,
+            limits.max,
+        ],
+        [5.0, 10.0],
+    )
+    _set_plain_cost!(hy, curve)
+    model = _plain_model(
+        sys,
+        (
+            (ThermalStandard, ThermalBasicDispatch),
+            (HydroDispatch, HydroDispatchRunOfRiver),
+        ),
+    )
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    _check_plain_build(
+        IOM.get_optimization_container(model), sys, hy, curve, HydroDispatchRunOfRiver)
+end
+
+@testset "plain time series CostCurve under FixedOutput adds no cost curve containers" begin
+    for (system, D, formulation) in (
+        ("c_sys5_re", RenewableDispatch, FixedOutput),
+        ("c_sys5_hy", HydroDispatch, FixedOutput),
+    )
+        sys = PSB.build_system(PSITestSystems, system)
+        comp = first(sort!(collect(PSY.get_components(D, sys)); by = PSY.get_name))
+        # A non-convex curve fails a priced formulation, so a pass shows the curve is ignored.
+        curve =
+            _plain_ts_curve!(sys, comp, [0.0, 5.0, 10.0], [30.0, 20.0]; slope_step = 0.0)
+        _set_plain_cost!(comp, curve)
+        model = _plain_model(
+            sys, ((ThermalStandard, ThermalBasicDispatch), (D, formulation)))
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+        container = IOM.get_optimization_container(model)
+        for T in (PlainSlope, PlainBreakpoint, PlainBlock, PlainLink, PlainWidth)
+            @test !IOM.has_container_key(container, T, D)
+        end
+    end
+end
+
+@testset "plain time series CostCurve errors" begin
+    @testset "non-convex curve" begin
+        sys = PSB.build_system(PSITestSystems, "c_sys5")
+        gen, _ = _thermal_with_plain_curve!(sys; slopes = [30.0, 20.0], slope_step = 0.0)
+        log = _build_failure_log(sys, ((ThermalStandard, ThermalBasicDispatch),))
+        @test occursin(
+            "Plain cost curve for ThermalStandard $(PSY.get_name(gen)) is non-convex " *
+            "at time step 1",
+            log,
+        )
+    end
+
+    @testset "unit commitment: $F" for F in
+                                       (
+        ThermalBasicUnitCommitment,
+        ThermalCompactUnitCommitment,
+    )
+        sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
+        gen, _ = _thermal_with_plain_curve!(sys)
+        log = _build_failure_log(sys, ((ThermalStandard, F),))
+        @test occursin("ArgumentError", log)
+        @test occursin(
+            "A time series PWL cost curve is not supported for " *
+            "ThermalStandard $(PSY.get_name(gen)): the formulation prices the curve " *
+            "at minimum power",
+            log,
+        )
+    end
+
+    @testset "hydro unit commitment" begin
+        sys = PSB.build_system(PSITestSystems, "c_sys5_hy")
+        hy =
+            first(sort!(collect(PSY.get_components(HydroDispatch, sys)); by = PSY.get_name))
+        limits = PSY.get_active_power_limits(hy, u"NU")
+        curve = _plain_ts_curve!(
+            sys, hy, [limits.min, (limits.min + limits.max) / 2, limits.max],
+            [5.0, 10.0])
+        _set_plain_cost!(hy, curve)
+        log = _build_failure_log(
+            sys,
+            (
+                (ThermalStandard, ThermalBasicDispatch),
+                (HydroDispatch, HydroCommitmentRunOfRiver),
+            ),
+        )
+        @test occursin("ArgumentError", log)
+        @test occursin(
+            "A time series PWL cost curve is not supported for " *
+            "HydroDispatch $(PSY.get_name(hy)): the formulation prices the curve " *
+            "at minimum power",
+            log,
+        )
+    end
+
+    @testset "storage charge or discharge curve" begin
+        sys = PSB.build_system(PSITestSystems, "c_sys5_bat")
+        bat = first(PSY.get_components(EnergyReservoirStorage, sys))
+        curve = _plain_ts_curve!(sys, bat, [0.0, 10.0, 20.0], [5.0, 10.0])
+        cost = deepcopy(PSY.get_operation_cost(bat))
+        PSY.set_charge_variable_cost!(cost, curve)
+        PSY.set_operation_cost!(bat, cost)
+        log = _build_failure_log(
+            sys,
+            (
+                (ThermalStandard, ThermalBasicDispatch),
+                (EnergyReservoirStorage, StorageDispatchWithReserves),
+            ),
+        )
+        @test occursin("ArgumentError", log)
+        @test occursin(
+            "A time series PWL cost curve is not supported for " *
+            "EnergyReservoirStorage $(PSY.get_name(bat)): the charge and discharge curves",
+            log,
+        )
+    end
+
+    @testset "controllable load: $F" for (F, detail) in (
+        (PowerLoadDispatch, "PowerLoadDispatch has a negative objective sign"),
+        (PowerLoadInterruption, "the formulation prices the curve at minimum power"),
+    )
+        sys = PSB.build_system(PSITestSystems, "c_sys5_il")
+        load = first(PSY.get_components(InterruptiblePowerLoad, sys))
+        p_max = PSY.get_max_active_power(load, u"NU")
+        curve = _plain_ts_curve!(sys, load, [0.0, p_max / 2, p_max], [5.0, 10.0])
+        _set_plain_cost!(load, curve)
+        log = _build_failure_log(
+            sys, ((ThermalStandard, ThermalBasicDispatch), (InterruptiblePowerLoad, F)),
+        )
+        @test occursin("ArgumentError", log)
+        @test occursin(
+            "A time series PWL cost curve is not supported for " *
+            "InterruptiblePowerLoad $(PSY.get_name(load)): $detail",
+            log,
+        )
+    end
+
+    # A hybrid build does not run the parameter step, so the test calls the objective hook
+    # directly. The method throws before it reads the container.
+    @testset "hybrid subcomponent" begin
+        sys = PSB.build_system(PSITestSystems, "c_sys5")
+        _, curve = _thermal_with_plain_curve!(sys)
+        bus = first(PSY.get_components(PSY.ACBus, sys))
+        hybrid = PSY.HybridSystem(;
+            name = "plain_hybrid",
+            available = true,
+            status = PSY.OperationalStates.ONLINE,
+            bus = bus,
+            active_power = 1.0,
+            reactive_power = 0.0,
+            base_power = 100.0,
+            operation_cost = PSY.MarketBidCost(nothing),
+            storage = _build_hybrid_storage(bus, 4.0, 2.0, 0.93, 0.93),
+            interconnection_impedance = 0.0 + 0.0im,
+            interconnection_rating = nothing,
+            input_active_power_limits = (min = 0.0, max = 10.0),
+            output_active_power_limits = (min = 0.0, max = 10.0),
+            reactive_power_limits = nothing,
+            input_basis = u"CU",
+        )
+        error_message = try
+            IOM.add_variable_cost_to_objective!(
+                build_test_container(sys, 1:1), POM.HybridRenewableActivePower, hybrid,
+                curve, POM.HybridDispatchWithReserves, 1.0)
+            ""
+        catch err
+            sprint(showerror, err)
+        end
+        @test occursin("ArgumentError", error_message)
+        @test occursin(
+            "not supported for HybridSystem $(PSY.get_name(hybrid)): the subcomponents",
+            error_message,
+        )
+    end
 end

@@ -142,7 +142,7 @@ function add_constraints!(
     # PSY stores these limits in MWh, while the power variables are on the model's
     # system base, so the budgets convert to per-unit hours before they can bound
     # a per-unit sum. Without this the constraint is loose by the base.
-    system_base = get_model_base_power(container)
+    system_base = get_global_normalization_constant(container)
 
     # Limits are named from the system's perspective: importing means the source injects
     # into the system (ActivePowerOutVariable); exporting means it absorbs

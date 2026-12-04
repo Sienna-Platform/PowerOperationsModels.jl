@@ -537,7 +537,7 @@ export read_duals
 export read_parameters
 export read_aux_variables
 export read_expressions
-export get_problem_base_power
+export get_global_normalization_constant
 export get_objective_value
 export read_optimizer_stats
 
@@ -873,19 +873,25 @@ export PiecewiseLinearBlockIncrementalOfferConstraint
 export PiecewiseLinearBlockDecrementalOfferConstraint
 export PiecewiseLinearBlockIncrementalWidthConstraint
 export PiecewiseLinearBlockDecrementalWidthConstraint
+export PiecewiseLinearBlockCostCurveConstraint
+export PiecewiseLinearBlockCostCurveWidthConstraint
 export ReserveOfferBlockWidthConstraint
 export OfferDirection
 export IncrementalOffer
 export DecrementalOffer
-export get_offer_direction
+export CostCurveSense
+export get_pwl_cost_sense
 export IncrementalCostAtMinParameter
 export DecrementalCostAtMinParameter
 export IncrementalPiecewiseLinearSlopeParameter
 export DecrementalPiecewiseLinearSlopeParameter
 export IncrementalPiecewiseLinearBreakpointParameter
 export DecrementalPiecewiseLinearBreakpointParameter
+export CostCurvePiecewiseLinearSlopeParameter
+export CostCurvePiecewiseLinearBreakpointParameter
 export PiecewiseLinearBlockIncrementalOffer
 export PiecewiseLinearBlockDecrementalOffer
+export PiecewiseLinearBlockCostCurve
 export RampConstraint
 export RampLimitConstraint
 export CopperPlateBalanceConstraint
@@ -1120,7 +1126,6 @@ export ZeroImpedanceBranchReduction
 
 # Other utilities
 export get_name
-export get_model_base_power
 export get_optimizer_stats
 export get_resolution
 

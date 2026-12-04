@@ -28,7 +28,7 @@ end
         end
     end
 
-    process_market_bid_parameters!(container, devices, model)
+    process_cost_parameters!(container, devices, model)
     add_status_schedule_parameters!(container, devices, model)
     return
 end

@@ -111,7 +111,7 @@ end
     g = first(PSY.get_components(PSY.ThermalStandard, sys))
     PSY.rebase_component!(g, 20.0 * u"NU")
     container = build_test_container(sys, 1:1)
-    @test IOM.get_model_base_power(container) == 100.0
+    @test IOM.get_global_normalization_constant(container) == 100.0
     @test units_scaling_multiplier(container, g, IS.SystemBaseUnit()) == 1.0
     @test units_scaling_multiplier(container, g, IS.ComponentBaseUnit()) == 5.0
     @test units_scaling_multiplier(container, g, IS.NaturalUnit()) == 100.0

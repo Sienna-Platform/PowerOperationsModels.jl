@@ -123,7 +123,7 @@ end
 
     sname = PSY.get_name(reserve)
     obj = JuMP.objective_function(IOM.get_jump_model(container))
-    base_p = IOM.get_model_base_power(container)
+    base_p = IOM.get_global_normalization_constant(container)
     dt = 1.0  # Hour(1) resolution -> 1 hour per step
     for g in contributors
         gname = PSY.get_name(g)
@@ -188,7 +188,7 @@ end
     # (the ORDC demand curve prices the ServiceRequirementVariable separately, as a benefit).
     sname = PSY.get_name(ordc)
     obj = JuMP.objective_function(IOM.get_jump_model(container))
-    base_p = IOM.get_model_base_power(container)
+    base_p = IOM.get_global_normalization_constant(container)
     for g in contributors
         gname = PSY.get_name(g)
         seg1 = blk[(sname, gname, 1, 1)]

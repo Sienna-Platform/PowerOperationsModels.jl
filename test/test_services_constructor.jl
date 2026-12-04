@@ -201,7 +201,7 @@ end
     # DEFAULT_RESERVE_COST / base. A skipped (supply-only) service gets no flat cost: its awards
     # are driven by a group or by its own offers, not by this fallback.
     obj = JuMP.objective_function(get_jump_model(model))
-    base_p = get_model_base_power(container)
+    base_p = get_global_normalization_constant(container)
     expected_cost = POM.DEFAULT_RESERVE_COST / base_p
     for (key, var) in rv.data
         expected = key[1] == "ORDC1" ? 0.0 : expected_cost
@@ -527,7 +527,7 @@ end
     @test Set(df.name) == Set(["Reserve1", "Reserve11"])
     # Reserve is priced only at DEFAULT_RESERVE_COST and the requirement binds, so the
     # shadow price equals DEFAULT_RESERVE_COST / base_power for every service/time.
-    expected_price = POM.DEFAULT_RESERVE_COST / get_model_base_power(container)
+    expected_price = POM.DEFAULT_RESERVE_COST / get_global_normalization_constant(container)
     @test all(isapprox(v, expected_price; atol = 1e-6) for v in df.value)
 end
 

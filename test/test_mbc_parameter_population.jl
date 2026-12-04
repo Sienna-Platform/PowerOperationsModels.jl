@@ -229,7 +229,7 @@ end
     end
 end
 
-@testset "process_market_bid_parameters! filters static-cost devices" begin
+@testset "process_cost_parameters! filters static-cost devices" begin
     # Two thermals on the same system: one with TS MBC (values driven by time series),
     # one with static MBC (scalar cost object). The orchestrator is expected to add
     # parameter entries only for the TS device; the static device should be filtered
@@ -269,7 +269,7 @@ end
         end
     end
 
-    POM.process_market_bid_parameters!(container, devs, _PP_MODEL, false, false)
+    POM.process_cost_parameters!(container, devs, _PP_MODEL, false, false)
 
     for P in (IOM.StartupCostParameter, IOM.ShutdownCostParameter)
         param_arr = IOM.get_parameter_array(container, P, PSY.ThermalStandard)

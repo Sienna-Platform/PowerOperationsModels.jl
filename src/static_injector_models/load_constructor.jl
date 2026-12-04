@@ -29,7 +29,7 @@ function construct_device!(
         get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
     )
 
-    process_market_bid_parameters!(container, devices, model, false, true)
+    process_cost_parameters!(container, devices, model, false, true)
 
     # Add Variables to expressions
     add_to_expression!(
@@ -165,7 +165,7 @@ function construct_device!(
         _validate_load_minimum_below_forecast(container, devices, D)
     end
 
-    process_market_bid_parameters!(container, devices, model, false, true)
+    process_cost_parameters!(container, devices, model, false, true)
 
     add_cost_expressions!(container, devices, model)
     add_event_arguments!(container, devices, model, network_model)
@@ -285,7 +285,7 @@ function construct_device!(
         add_parameters!(container, ActivePowerTimeSeriesParameter, devices, model)
     end
 
-    process_market_bid_parameters!(container, devices, model, false, true)
+    process_cost_parameters!(container, devices, model, false, true)
 
     add_cost_expressions!(container, devices, model)
     add_event_arguments!(container, devices, model, network_model)
@@ -386,7 +386,7 @@ function construct_device!(
         get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
     )
 
-    process_market_bid_parameters!(container, devices, model, false, true)
+    process_cost_parameters!(container, devices, model, false, true)
     # Add Variables to expressions
     add_to_expression!(
         container,
@@ -568,7 +568,7 @@ function construct_device!(
         add_parameters!(container, ReactivePowerTimeSeriesParameter, devices, model)
     end
 
-    process_market_bid_parameters!(container, devices, model, false, true)
+    process_cost_parameters!(container, devices, model, false, true)
     add_to_expression!(
         container,
         ActivePowerBalance,
@@ -612,7 +612,7 @@ function construct_device!(
         network_model,
     )
 
-    process_market_bid_parameters!(container, devices, model, false, true)
+    process_cost_parameters!(container, devices, model, false, true)
     add_event_arguments!(container, devices, model, network_model)
     return
 end
@@ -679,7 +679,7 @@ function construct_device!(
         get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
     )
 
-    process_market_bid_parameters!(container, devices, model, false, true)
+    process_cost_parameters!(container, devices, model, false, true)
 
     if haskey(get_time_series_names(model), ActivePowerTimeSeriesParameter)
         add_parameters!(container, ActivePowerTimeSeriesParameter, devices, model)
@@ -807,7 +807,7 @@ function construct_device!(
         get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
     )
 
-    process_market_bid_parameters!(container, devices, model, false, true)
+    process_cost_parameters!(container, devices, model, false, true)
 
     if haskey(get_time_series_names(model), ActivePowerTimeSeriesParameter)
         add_parameters!(container, ActivePowerTimeSeriesParameter, devices, model)
