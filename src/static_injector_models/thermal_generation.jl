@@ -2128,6 +2128,46 @@ function add_to_objective_function!(
 end
 
 """
+The breakpoints a thermal unit's piecewise weights are built on under formulation `F`: the
+curve's own points. See the `ThermalDispatchNoMin` method.
+"""
+pwl_breakpoints(
+    data::PSY.PiecewiseLinearData,
+    ::String,
+    ::Type{<:AbstractDeviceFormulation},
+) = data
+
+"""
+`ThermalDispatchNoMin` lets a unit run down to zero output, so a curve that starts above
+zero gets a first point at zero output, on the extension of its first segment.
+"""
+function pwl_breakpoints(
+    data::PSY.PiecewiseLinearData,
+    name::String,
+    ::Type{ThermalDispatchNoMin},
+)
+    if iszero(first(PSY.get_x_coords(data)))
+        return data
+    end
+    y_zero = zero_output_value(data)
+    if y_zero < 0.0
+        error(
+            "Added zero intercept has negative cost for generator $(name). Consider using other formulation or improve data.",
+        )
+    end
+    intercept_point = (x = 0.0, y = y_zero + IOM.COST_EPSILON)
+    breakpoints = PSY.PiecewiseLinearData(vcat(intercept_point, PSY.get_points(data)))
+    @assert PSY.is_convex(breakpoints)
+    return breakpoints
+end
+
+# The value at zero output on the extension of the first segment.
+function zero_output_value(data::PSY.PiecewiseLinearData)
+    x_first = first(PSY.get_x_coords(data))
+    return first(PSY.get_y_coords(data)) - first(PSY.get_slopes(data)) * x_first
+end
+
+"""
 Add PWL cost terms for ThermalDispatchNoMin formulation.
 Rejects non-convex or negative-slope PWL data since ThermalDispatchNoMin
 cannot use SOS-2 formulations.
@@ -2173,19 +2213,12 @@ function IOM.add_pwl_term_lambda!(
         x_first = round(x_coords[1]; digits = 3)
         y_first = round(y_coords[1]; digits = 3)
         slope_first = round(slopes[1]; digits = 3)
-        guess_y_zero = y_coords[1] - slopes[1] * x_coords[1]
+        y_zero = round(zero_output_value(data); digits = 3)
         @warn(
-            "PWL has no 0.0 intercept for generator $(name). First point is given at (x = $(x_first), y = $(y_first)). Adding a first intercept at (x = 0.0, y = $(round(guess_y_zero, digits = 3)) to have equal initial slope $(slope_first)"
+            "PWL has no 0.0 intercept for generator $(name). First point is given at (x = $(x_first), y = $(y_first)). Adding a first intercept at (x = 0.0, y = $(y_zero)) to have equal initial slope $(slope_first)"
         )
-        if guess_y_zero < 0.0
-            error(
-                "Added zero intercept has negative cost for generator $(name). Consider using other formulation or improve data.",
-            )
-        end
-        intercept_point = (x = 0.0, y = guess_y_zero + IOM.COST_EPSILON)
-        data = PSY.PiecewiseLinearData(vcat(intercept_point, PSY.get_points(data)))
-        @assert PSY.is_convex(data)
     end
+    data = pwl_breakpoints(data, name, V)
 
     time_steps = IOM.get_time_steps(container)
     pwl_cost_expressions = Vector{JuMP.AffExpr}(undef, time_steps[end])

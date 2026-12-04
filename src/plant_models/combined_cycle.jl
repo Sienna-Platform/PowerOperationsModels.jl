@@ -424,14 +424,26 @@ end
 # The weights sum to the commitment, so the no-load input is in the breakpoint values.
 energy_input_terms(
     container::OptimizationContainer,
-    ::DevicesModelContainer,
+    devices_template::DevicesModelContainer,
     device::D,
     ::PSY.EnergyInputCurve,
     value_curve::PSY.PiecewisePointCurve,
     ::JuMP.AffExpr,
     t::Int,
 ) where {D <: PSY.ThermalGen} = IOM.get_pwl_cost_expression_lambda(
-    container, D, PSY.get_name(device), t, IS.get_function_data(value_curve), 1.0)
+    container, D, PSY.get_name(device), t,
+    device_breakpoints(devices_template, device, value_curve), 1.0)
+
+# The breakpoints the device model built the unit's piecewise weights on.
+device_breakpoints(
+    devices_template::DevicesModelContainer,
+    device::D,
+    value_curve::PSY.PiecewisePointCurve,
+) where {D <: PSY.ThermalGen} = pwl_breakpoints(
+    IS.get_function_data(value_curve),
+    PSY.get_name(device),
+    get_formulation(devices_template[nameof(D)]),
+)
 
 # Energy input per hour per unit of system-base power.
 system_slope(
@@ -447,16 +459,22 @@ system_slope(
 
 # IOM adds SOS2 rows only for a non-convex piecewise cost. A convex CT curve needs them here
 # too, or the model could mix far breakpoints to overstate the CT fuel and its exhaust.
-add_exhaust_sos2!(::OptimizationContainer, ::PSY.ThermalGen, ::IS.ValueCurve) = nothing
+add_exhaust_sos2!(
+    ::OptimizationContainer,
+    ::DevicesModelContainer,
+    ::PSY.ThermalGen,
+    ::IS.ValueCurve,
+) = nothing
 function add_exhaust_sos2!(
     container::OptimizationContainer,
+    devices_template::DevicesModelContainer,
     ct::D,
     value_curve::PSY.PiecewisePointCurve,
 ) where {D <: PSY.ThermalGen}
     IS.is_convex(value_curve) || return
     weights = get_variable(container, PiecewiseLinearCostVariable, D)
     name = PSY.get_name(ct)
-    n_points = length(IS.get_points(IS.get_function_data(value_curve)))
+    n_points = length(PSY.get_points(device_breakpoints(devices_template, ct, value_curve)))
     for t in get_time_steps(container)
         IOM.add_pwl_sos2_constraint!(
             container, D, name, t, [weights[name, i, t] for i in 1:n_points])
@@ -666,6 +684,29 @@ Rows of the steam turbines with duct firing: the duct limit by committed CT shar
 of the output from recovered heat, and the duct fuel, priced at the duct curve's fuel price
 in the block's `FuelConsumptionExpression`, `FuelCostExpression` and the objective.
 """
+# Checked here, not in validation, to see the formulation's minimum and its time series.
+function check_heat_only_range(
+    block::PSY.CombinedCycleBlock,
+    ca::PSY.ThermalGen,
+    heat_only_max::Float64,
+    pmin::Vector{Float64},
+    base_power::Float64,
+)
+    if heat_only_max < maximum(pmin)
+        heat_only_mw = round(heat_only_max * base_power; digits = 3)
+        pmin_mw = round(maximum(pmin) * base_power; digits = 3)
+        throw(
+            IS.ConflictingInputsError(
+                "Duct firing of steam turbine $(PSY.get_name(ca)) in block " *
+                "$(PSY.get_name(block)) leaves at most $(heat_only_mw) MW from recovered " *
+                "heat, below the turbine's minimum of $(pmin_mw) MW; the turbine could " *
+                "never be on",
+            ),
+        )
+    end
+    return
+end
+
 function add_duct_firing!(
     container::OptimizationContainer,
     blocks::Vector{CombinedCycleBlockData},
@@ -707,6 +748,7 @@ function add_duct_firing!(
         formulation = get_formulation(devices_template[nameof(typeof(ca))])
         pmin = heat_only_min_power(container, ca, formulation)
         heat_only_max = PSY.get_active_power_limits(ca, u"SU").max - duct_max
+        check_heat_only_range(block, ca, heat_only_max, pmin, base_power)
         fuel_rate = system_slope(container, ca, curve) * dt
         price = IS.get_energy_input_cost(curve)
         for t in time_steps

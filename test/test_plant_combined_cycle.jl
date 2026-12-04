@@ -216,6 +216,42 @@ end
     @test sort(axes(draw)[1]) == ["Alta", "Brighton"]
 end
 
+@testset "Combined cycle piecewise CT reads the breakpoints its device model built" begin
+    curve = PSY.PiecewisePointCurve([(50.0, 600.0), (100.0, 1000.0), (170.0, 1700.0)])
+    # ThermalDispatchNoMin adds a point at zero output on the first segment: 600 - 8 * 50.
+    for (formulation, fuel) in (
+        (ThermalBasicDispatch, [600.0, 1000.0, 1700.0]),
+        (ThermalDispatchNoMin, [200.0 + IOM.COST_EPSILON, 600.0, 1000.0, 1700.0]),
+    )
+        template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+        set_device_model!(template, PSY.PowerLoad, StaticPowerLoad)
+        set_device_model!(template, PSY.ThermalStandard, formulation)
+        set_plant_model!(template, PSY.CombinedCycleBlock, SharedHRSGHeatBalance)
+        model, status, _ =
+            _cc_build(_cc_system(; duct = nothing, ct_curve = curve), template)
+        @test status == IOM.ModelBuildStatus.BUILT
+        container = IOM.get_optimization_container(model)
+        weights =
+            IOM.get_variable(container, PiecewiseLinearCostVariable, PSY.ThermalStandard)
+        balance = IOM.get_constraint(
+            container, HRSGHeatBalanceConstraint, PSY.CombinedCycleBlock)
+        jump_model = IOM.get_jump_model(container)
+        sos2 = [
+            JuMP.constraint_object(c).func for
+            c in JuMP.all_constraints(
+                jump_model,
+                Vector{JuMP.VariableRef},
+                MOI.SOS2{Float64},
+            )
+        ]
+        for t in IOM.get_time_steps(container)
+            w = [weights["Park City", i, t] for i in eachindex(fuel)]
+            @test [_cc_coef(balance["cc__hrsg1", t], x) for x in w] ≈ -0.3 .* fuel
+            @test w in sos2
+        end
+    end
+end
+
 @testset "Combined cycle validation errors" begin
     cases = [
         (
@@ -230,6 +266,12 @@ end
         ),
         (_cc_system(; duct = _cc_duct(; min = 2.0)), _cc_template(), "a positive minimum"),
         (_cc_system(; heat_price = 2.0), _cc_template(), "the price must be 0.0"),
+        # Alta runs 20 to 40 MW, so 25 MW of duct firing leaves 15 MW from recovered heat.
+        (
+            _cc_system(; duct = _cc_duct(; max = 25.0)),
+            _cc_template(),
+            "leaves at most 15.0 MW from recovered heat, below the turbine's minimum of 20.0 MW",
+        ),
     ]
     for (sys, template, message) in cases
         _, status, output_dir = _cc_build(sys, template)

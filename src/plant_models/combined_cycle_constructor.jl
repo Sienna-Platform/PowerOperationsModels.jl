@@ -54,8 +54,8 @@ function construct_plant!(
     blocks = resolve_combined_cycle_blocks(sys, devices_template)
     isempty(blocks) && return
     for data in blocks, hrsg in data.hrsgs, ct in hrsg.cts
-        add_exhaust_sos2!(
-            container, ct, PSY.get_value_curve(member_energy_input_curve(ct)))
+        add_exhaust_sos2!(container, devices_template, ct,
+            PSY.get_value_curve(member_energy_input_curve(ct)))
     end
     add_constraints!(container, HRSGHeatBalanceConstraint, blocks, devices_template)
     add_constraints!(container, SteamHeatDrawConstraint, blocks, devices_template)
