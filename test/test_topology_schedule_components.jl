@@ -32,7 +32,10 @@ function _sys_with_schedules()
     return sys, switch, lines
 end
 
-_same_components(a, b) = length(a) == length(b) && all(x -> any(y -> y === x, b), a)
+# Whether `a` and `b` hold the same objects, each exactly once, in any order.
+_same_components(a, b) =
+    length(a) == length(b) && all(x -> count(y -> y === x, a) == 1, b) &&
+    all(x -> count(y -> y === x, b) == 1, a)
 
 @testset "Schedule series names" begin
     @test POM.AVAILABLE_SCHEDULE == "available"

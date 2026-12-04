@@ -1411,40 +1411,71 @@ function _add_directional_flow_rate_limits!(
     )
     jump_model = get_jump_model(container)
 
-    ts_branch_names = String[]
-    local param_container, mult
-    if has_container_key(container, BranchRatingTimeSeriesParameter, T)
-        param_container =
-            get_parameter(container, BranchRatingTimeSeriesParameter, T)
-        mult = get_multiplier_array(param_container)
-        ts_branch_names = Set(axes(mult, 1))
-    end
-
-    _foreach_branch(reps) do rep
+    ts_branch_names = _rating_ts_branch_names(container, T)
+    for rep in reps
         name = rep.name
         if name in ts_branch_names
-            param = get_parameter_column_refs(param_container, name)
-            for t in time_steps
-                lhs =
-                    pflow[name, t]^2 + qflow[name, t]^2 -
-                    _upper_slack_term(quad_slacks, name, t)
-                cons[name, t] = JuMP.@constraint(
-                    jump_model,
-                    lhs <= _rate_rhs_squared(param[t] * mult[name, t]),
-                )
-            end
+            param_container =
+                get_parameter(container, BranchRatingTimeSeriesParameter, T)
+            _add_directional_flow_rate_rows!(
+                cons, jump_model, pflow, qflow, quad_slacks, name, time_steps,
+                param_container, get_multiplier_array(param_container),
+            )
         else
-            rating = _directional_flow_rating(rep, device_model)
-            for t in time_steps
-                lhs =
-                    pflow[name, t]^2 + qflow[name, t]^2 -
-                    _upper_slack_term(quad_slacks, name, t)
-                cons[name, t] = JuMP.@constraint(
-                    jump_model,
-                    lhs <= _rate_rhs_squared(rating),
-                )
-            end
+            _add_directional_flow_rate_rows!(
+                cons, jump_model, pflow, qflow, quad_slacks, name, time_steps,
+                _directional_flow_rating(rep, device_model),
+            )
         end
+    end
+    return
+end
+
+# Rows for one branch whose rating follows the time series: the right-hand side at each
+# step is the squared product of the parameter value and its multiplier.
+function _add_directional_flow_rate_rows!(
+    cons,
+    jump_model::JuMP.Model,
+    pflow,
+    qflow,
+    quad_slacks,
+    name::String,
+    time_steps,
+    param_container,
+    mult,
+)
+    param = get_parameter_column_refs(param_container, name)
+    for t in time_steps
+        lhs =
+            pflow[name, t]^2 + qflow[name, t]^2 -
+            _upper_slack_term(quad_slacks, name, t)
+        cons[name, t] = JuMP.@constraint(
+            jump_model,
+            lhs <= _rate_rhs_squared(param[t] * mult[name, t]),
+        )
+    end
+    return
+end
+
+# Rows for one branch with a static rating.
+function _add_directional_flow_rate_rows!(
+    cons,
+    jump_model::JuMP.Model,
+    pflow,
+    qflow,
+    quad_slacks,
+    name::String,
+    time_steps,
+    rating::Float64,
+)
+    for t in time_steps
+        lhs =
+            pflow[name, t]^2 + qflow[name, t]^2 -
+            _upper_slack_term(quad_slacks, name, t)
+        cons[name, t] = JuMP.@constraint(
+            jump_model,
+            lhs <= _rate_rhs_squared(rating),
+        )
     end
     return
 end

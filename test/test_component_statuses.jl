@@ -213,6 +213,68 @@ end
     )
 end
 
+# c_sys5_uc with every forecast rebuilt as three windows starting every 90 minutes at an hourly
+# resolution, from the first window of each, and an availability schedule on Brighton read
+# the same way. The step before the second window, at 00:30, is no sample of the first one.
+function _off_grid_forecast_system()
+    sys = _c_sys5_uc()
+    off_grid(window) = SortedDict(_T0 + k * Dates.Minute(90) => window for k in 0:2)
+    for component in collect(PSY.get_components(PSY.Device, sys))
+        for forecast in
+            collect(PSY.get_time_series_multiple(component; type = PSY.Deterministic))
+            first_window = first(values(PSY.get_data(forecast)))
+            PSY.remove_time_series!(
+                sys,
+                PSY.Deterministic,
+                component,
+                PSY.get_name(forecast),
+            )
+            PSY.add_time_series!(
+                sys,
+                component,
+                PSY.Deterministic(
+                    PSY.get_name(forecast),
+                    off_grid(first_window),
+                    PSY.get_resolution(forecast),
+                    Dates.Minute(90);
+                    units = IS.get_units(forecast),
+                    quantity_kind = IS.get_quantity_kind(forecast),
+                    per_unit_of = IS.get_per_unit_of(forecast),
+                ),
+            )
+        end
+    end
+    unit = PSY.get_component(PSY.ThermalStandard, sys, "Brighton")
+    PSY.add_time_series!(
+        sys,
+        unit,
+        PSY.Deterministic(;
+            name = _AVAILABLE,
+            data = off_grid(ones(24)),
+            resolution = Dates.Hour(1),
+        ),
+    )
+    return sys
+end
+
+@testset "A forecast schedule whose interval is not a multiple of its resolution is rejected" begin
+    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    model = DecisionModel(
+        template,
+        _off_grid_forecast_system();
+        optimizer = HiGHS_optimizer,
+        initial_time = _T0 + Dates.Minute(90),
+    )
+    @test _build_for_log(model) == IOM.ModelBuildStatus.FAILED
+    # The log prints the error message with its quotes escaped.
+    @test occursin(
+        r"Time series \\?\"available\\?\" of ThermalStandard \\?\"Brighton\\?\" has windows starting every 1 hour, 30 minutes",
+        _read_build_log(model),
+    )
+end
+
 @testset "An open switch with only an availability schedule is out at every step" begin
     sys, _, switch, _ = _status_test_system()
     PSY.set_branch_status!(switch, PSY.DiscreteControlledBranchStatus.OPEN)
@@ -415,20 +477,20 @@ end
     @test line_statuses(explicit_model) == line_statuses(default_model)
 end
 
-# One simulation step of a model that rebuilds every step: the model refreshes its own
-# parameters, then rebuilds for the window that starts at `initial_time`.
-function _simulation_step!(model, initial_time)
-    container = IOM.get_optimization_container(model)
-    IOM.update_model_parameters!(container, model, nothing)
-    IOM.rebuild_model!(model; initial_time = initial_time)
+# One simulation step to the window that starts at `initial_times[window]`: the model's
+# current time moves to that window, the model refreshes its parameters, then rebuilds.
+function _step_to_window!(model, initial_times, window)
+    IOM.set_execution_count!(model, window - 1)
+    IOM.update_model_parameters!(IOM.get_optimization_container(model), model, nothing)
+    IOM.rebuild_model!(model; initial_time = initial_times[window])
     return
 end
 
 function _two_simulation_steps!(model, sys)
     initial_times = sort!(collect(PSY.get_forecast_initial_times(sys)))
     @test length(initial_times) >= 2
-    for initial_time in initial_times[1:2]
-        _simulation_step!(model, initial_time)
+    for window in 1:2
+        _step_to_window!(model, initial_times, window)
     end
     return
 end
@@ -485,15 +547,6 @@ end
     components = POM.get_scheduled_components(POM.scheduled_components(model))
     @test !_holds(components, lines[1])
     @test _holds(components, lines[2])
-end
-
-# One simulation step to the window that starts at `initial_times[window]`: the model's
-# current time moves to that window, the model refreshes its parameters, then rebuilds.
-function _step_to_window!(model, initial_times, window)
-    IOM.set_execution_count!(model, window - 1)
-    IOM.update_model_parameters!(IOM.get_optimization_container(model), model, nothing)
-    IOM.rebuild_model!(model; initial_time = initial_times[window])
-    return
 end
 
 # An availability schedule on `component` that is out at `out_steps` of the window starting

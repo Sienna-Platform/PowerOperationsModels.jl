@@ -53,7 +53,7 @@ const _WINDY_STEPS = 12:14
     @test all(t -> shared[t] > 0.0, _WINDY_STEPS)
     for t in IOM.get_time_steps(container)
         out = t in _WINDY_STEPS
-        @test _fixed_at_zero(p[name, t]) == out
+        @test _fixed_at_zero_only_when(p[name, t], out)
         @test mult[name, t] == PSY.get_max_active_power(unit, u"SU")
         if out
             expected_rhs = 0.0
@@ -192,7 +192,7 @@ end
     entries = [(index, v) for (index, v) in reserve.data if index[2] == _UC_UNIT]
     @test !isempty(entries)
     for (index, v) in entries
-        @test _fixed_at_zero(v) == (last(index) in 4:6)
+        @test _fixed_at_zero_only_when(v, last(index) in 4:6)
     end
 end
 
@@ -840,7 +840,7 @@ end
 
 function _check_fixed_only_when_out(variable, name, steps)
     for t in axes(variable, 2)
-        @test _fixed_at_zero(variable[name, t]) == (t in steps)
+        @test _fixed_at_zero_only_when(variable[name, t], t in steps)
     end
     return
 end
@@ -908,6 +908,34 @@ end
     end
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     @test iszero(JuMP.value(flow[PSY.get_name(line), 2]))
+end
+
+# A template without a model for the HVDC line's type ignores its schedule with a warning, as
+# it does for an injector. A network formulation that cannot follow scheduled AC branches
+# still models a scheduled HVDC line through its status.
+@testset "A schedule on an HVDC line does not fail an ACPNetworkModel build" begin
+    sys = _sys_with_hvdc_tie_out(1:1)
+    acp_model(template) = DecisionModel(
+        template,
+        sys;
+        optimizer = ipopt_optimizer,
+        horizon = _SHORT_HORIZON,
+    )
+    template = PowerOperationsProblemTemplate(NetworkModel(ACPNetworkModel))
+    set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    set_device_model!(template, Line, StaticBranch)
+    unmodeled = acp_model(template)
+    @test_logs (:warn, r"TwoTerminalGenericHVDCLine") match_mode = :any POM.validate_template(
+        unmodeled,
+    )
+    @test build!(unmodeled; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    modeled = acp_model(_hvdc_template(ACPNetworkModel, HVDCTwoTerminalLossless))
+    @test build!(modeled; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    flow = _var(modeled, FlowActivePowerVariable, PSY.TwoTerminalGenericHVDCLine)
+    _check_fixed_only_when_out(flow, "hvdc_tie", 1:1)
 end
 
 # The converter formulations carry constant terms that no status scales, such as the
@@ -1502,10 +1530,22 @@ const _APPROVED_FREE_WHILE_OUT = Dict{DataType, Set{DataType}}(
         ),
     )
     model = _built_model(template, sys)
-    @test any(
-        k -> IOM.get_entry_type(k) === POM.PostContingencyDeploymentVariable,
-        keys(IOM.get_variables(_container(model))),
-    )
+    deployment_keys = [
+        k for k in keys(IOM.get_variables(_container(model))) if
+        IOM.get_entry_type(k) === POM.PostContingencyDeploymentVariable
+    ]
+    @test !isempty(deployment_keys)
+    # Deployments are indexed (service, device, outage, t).
+    scheduled = [
+        (index, v) for k in deployment_keys for
+        (index, v) in IOM.get_variables(_container(model))[k].data if
+        index[2] == PSY.get_name(last(contributors))
+    ]
+    @test !isempty(scheduled)
+    @test issubset(4:6, Set(last(index) for (index, _) in scheduled))
+    for (index, v) in scheduled
+        @test _fixed_at_zero_only_when(v, last(index) in 4:6)
+    end
     _merge_free_types!(free, model)
 
     @test free == _APPROVED_FREE_WHILE_OUT
@@ -1570,6 +1610,6 @@ end
     entries = [(index, v) for (index, v) in reserve.data if index[2] == _UC_UNIT]
     @test !isempty(entries)
     for (index, v) in entries
-        @test _fixed_at_zero(v) == (last(index) in out)
+        @test _fixed_at_zero_only_when(v, last(index) in out)
     end
 end

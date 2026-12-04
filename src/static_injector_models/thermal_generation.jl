@@ -119,8 +119,9 @@ initial_condition_default(::DeviceStatus, d::PSY.ThermalGen, ::AbstractThermalFo
 initial_condition_variable(::DeviceStatus, d::PSY.ThermalGen, ::AbstractThermalFormulation) = OnVariable()
 initial_condition_default(::DevicePower, d::PSY.ThermalGen, ::AbstractThermalFormulation) = PSY.get_active_power(d, u"SU")
 initial_condition_variable(::DevicePower, d::PSY.ThermalGen, ::AbstractThermalFormulation) = ActivePowerVariable()
-# The initial power above the minimum uses the minimum of the first step.
-initial_condition_default(::DeviceAboveMinPower, d::PSY.ThermalGen, ::AbstractThermalFormulation, container::OptimizationContainer) = max(0.0, PSY.get_active_power(d, u"SU") - first(min_active_power_values(container, d)))
+# The initial power above the minimum uses the first minimum of the ramp rows: the minimum of
+# the first step, or the first in-service minimum when the unit is out at the first step.
+initial_condition_default(::DeviceAboveMinPower, d::PSY.ThermalGen, ::AbstractThermalFormulation, container::OptimizationContainer) = max(0.0, PSY.get_active_power(d, u"SU") - first(ramp_minimum_values(container, d)))
 initial_condition_variable(::DeviceAboveMinPower, d::PSY.ThermalGen, ::AbstractCompactUnitCommitment) = PowerAboveMinimumVariable()
 initial_condition_variable(::DeviceAboveMinPower, d::PSY.ThermalGen, ::ThermalCompactDispatch) = PowerAboveMinimumVariable()
 initial_condition_variable(::InitialTimeDurationOn, d::PSY.ThermalGen, ::AbstractThermalFormulation) = OnVariable()
@@ -1486,17 +1487,23 @@ function IOM.get_ramp_constraint_devices(
     container::OptimizationContainer,
     ::Type{T},
     devices,
-    model::DeviceModel{U},
-) where {T <: ConstraintType, U <: PSY.StaticInjection}
-    generic = IOM._get_ramp_constraint_devices(container, T, devices, model)
-    kept = Set{String}(PSY.get_name(d) for d in generic)
+    model::DeviceModel{U, W},
+) where {T <: ConstraintType, U <: PSY.StaticInjection, W <: AbstractDeviceFormulation}
+    kept = Set{String}(
+        PSY.get_name(d) for
+        d in IOM.default_ramp_constraint_devices(container, T, devices, model)
+    )
     scheduled = _parameter_names(container, InjectorStatusParameter, U)
     committed = _committed_names(container, model)
-    return filter(collect(devices)) do d
+    selected = Vector{U}()
+    for d in devices
         name = PSY.get_name(d)
-        name in kept && return true
-        return name in scheduled && !(name in committed) && !isnothing(_get_ramp_limits(d))
+        if name in kept ||
+           (name in scheduled && !(name in committed) && IOM.has_ramp_limits(d, T, W))
+            push!(selected, d)
+        end
     end
+    return selected
 end
 
 # Names of the `V` units whose commitment is a variable or an on status that a
@@ -1534,6 +1541,7 @@ function add_constraints!(
         W,
     )
     check_outage_ramps!(container, T, devices, model)
+    check_first_step_shutdown!(container, T, devices, model)
     return
 end
 
@@ -1558,6 +1566,7 @@ function add_constraints!(
         W,
     )
     add_min_power_level_change_to_ramps!(container, T, devices, model)
+    check_first_step_shutdown!(container, T, devices, model)
     return
 end
 
@@ -1620,6 +1629,7 @@ function add_constraints!(
 ) where {U <: AbstractNetworkModel}
     add_linear_ramp_constraints!(container, T, PowerAboveMinimumVariable, devices, model, U)
     add_min_power_level_change_to_ramps!(container, T, devices, model)
+    check_first_step_shutdown!(container, T, devices, model)
     return
 end
 

@@ -615,16 +615,17 @@ respective balances under any `<:AbstractNetworkModel`.
 Two series can force a thermal unit off.
 Use `"available"` for a planned outage; `"status"` `OFFLINE` is a commitment restriction under unit commitment.
 
-|                    | `"available"` at 0                                                             | `"status"` `OFFLINE`                                   |
-|:------------------ |:------------------------------------------------------------------------------ |:------------------------------------------------------ |
-| Meaning            | Planned outage: the unit is out of service                                     | Commitment restriction: the unit may not be committed  |
-| Formulations       | Every formulation, dispatch and unit commitment                                | Unit commitment formulations only                      |
-| Effect on the unit | Its power, commitment and reserve variables are fixed to zero at the out steps | ``u_t \le s_t``, with ``s_t = 0`` at `OFFLINE` steps   |
-| Reserves           | Removed: the unit offers no reserve, offline reserves included                 | Kept: offline reserves stay available                  |
-| Must-run units     | Applies: the unit is off at the out steps                                      | Ignored with a warning, since there is no `OnVariable` |
-| Simulation         | Changes the model's shape, so the model is rebuilt every step                  | Updated in place, without a rebuild                    |
+|                    | `"available"` at 0                                                                                                                                                                  | `"status"` `OFFLINE`                                   |
+|:------------------ |:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |:------------------------------------------------------ |
+| Meaning            | Planned outage: the unit is out of service                                                                                                                                          | Commitment restriction: the unit may not be committed  |
+| Formulations       | Every formulation, dispatch and unit commitment                                                                                                                                     | Unit commitment formulations only                      |
+| Effect on the unit | Its output is zero at the out steps: its power, commitment and reserve variables are fixed to zero, and under `FixedOutput`, which has no variable, its injection is scaled to zero | ``u_t \le s_t``, with ``s_t = 0`` at `OFFLINE` steps   |
+| Reserves           | Removed: the unit offers no reserve, offline reserves included                                                                                                                      | Kept: offline reserves stay available                  |
+| Must-run units     | Applies: the unit is off at the out steps                                                                                                                                           | Ignored with a warning, since there is no `OnVariable` |
+| Simulation         | Changes the model's shape, so the model is rebuilt every step                                                                                                                       | Updated in place, without a rebuild                    |
 
-A unit can carry both series: it is off wherever either one says so, and only `"available"` removes its reserves.
+A unit under unit commitment that carries both series is off wherever either one says so, and only `"available"` removes its reserves.
+A must-run unit reads only `"available"`: it has no `OnVariable`, so it stays committed at `"status"` `OFFLINE` steps where it is available.
 The `"available"` series takes the values 0 and 1, and any other value fails the build.
 
 ## [RenewableGen Formulations](@id PowerSystems.RenewableGen-Formulations)
