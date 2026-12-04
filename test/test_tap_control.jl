@@ -437,18 +437,96 @@ end
     end
 end
 
-@testset "two voltage regulators in one zero-impedance group are rejected" begin
+# Trans1 regulates Bus 4 and Trans2 regulates Bus 2, which Bus 4 merges into, so both
+# bands act on Bus 2's voltage.
+function _two_bands_behind_jumper_sys(trans1_band, trans2_band)
+    sys = _regulated_bus_behind_jumper_sys()
+    for (name, bus, band) in (("Trans1", 4, trans1_band), ("Trans2", 2, trans2_band))
+        circuit =
+            PSY.get_circuit(PSY.get_component(PSY.TwoWindingTransformer, sys, name))
+        PSY.set_control_objective!(circuit, VOLTAGE_CONTROL)
+        PSY.set_regulated_bus!(circuit, PSY.get_bus(sys, bus))
+        _set_control_bands!(
+            circuit, VOLTAGE_CONTROL, band, _default_control_limits(VOLTAGE_CONTROL),
+        )
+    end
+    return sys
+end
+
+@testset "overlapping voltage bands in one zero-impedance group build on the kept bus" begin
+    trans1_band = (min = 0.94, max = 1.05)
+    trans2_band = (min = 1.03, max = 1.06)
+    for network_formulation in (ACPNetworkModel, LPACCNetworkModel)
+        sys = _two_bands_behind_jumper_sys(trans1_band, trans2_band)
+        model, status = _build_controlled(
+            sys, network_formulation, PSY.TwoWindingTransformer;
+            optimizer = ipopt_optimizer,
+        )
+        @test status == IOM.ModelBuildStatus.BUILT
+        container = IOM.get_optimization_container(model)
+        cons = IOM.get_constraint(
+            container, VoltageControlConstraint, PSY.TwoWindingTransformer,
+        )
+        @test sort!(collect(axes(cons)[1])) == ["Trans1", "Trans2"]
+        shift = network_formulation === LPACCNetworkModel ? 1.0 : 0.0
+        for t in IOM.get_time_steps(container)
+            expected = _regulated_voltage_term(container, "Bus 2", t, network_formulation)
+            for (name, band) in (("Trans1", trans1_band), ("Trans2", trans2_band))
+                lower = JuMP.constraint_object(cons[name, 1, t])
+                upper = JuMP.constraint_object(cons[name, 2, t])
+                @test JuMP.isequal_canonical(lower.func, expected)
+                @test JuMP.isequal_canonical(upper.func, expected)
+                @test lower.set == MOI.GreaterThan(band.min - shift)
+                @test upper.set == MOI.LessThan(band.max - shift)
+            end
+        end
+        if network_formulation === ACPNetworkModel
+            @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+            vm = IOM.get_variable(container, VoltageMagnitude, PSY.ACBus)
+            for t in IOM.get_time_steps(container)
+                @test 1.03 - 1e-6 <= JuMP.value(vm["Bus 2", t]) <= 1.05 + 1e-6
+            end
+        end
+    end
+end
+
+@testset "disjoint voltage bands in one zero-impedance group are rejected" begin
+    for network_formulation in (ACPNetworkModel, LPACCNetworkModel)
+        sys =
+            _two_bands_behind_jumper_sys((min = 0.94, max = 0.98), (min = 1.0, max = 1.06))
+        dir = mktempdir(; cleanup = true)
+        _, status = _build_controlled(
+            sys, network_formulation, PSY.TwoWindingTransformer;
+            optimizer = ipopt_optimizer, output_dir = dir,
+        )
+        @test status == IOM.ModelBuildStatus.FAILED
+        log = read(joinpath(dir, "operation_problem.log"), String)
+        @test occursin("ConflictingInputsError", log)
+        @test occursin(r"Bus 2 carries the voltage of buses a zero-impedance merge", log)
+        @test occursin(
+            r"TwoWindingTransformer Trans1_winding_1 at bus Bus 4 \(4\) holds \|V\| in \[0\.94, 0\.98\]",
+            log,
+        )
+        @test occursin(
+            r"TwoWindingTransformer Trans2_winding_1 at bus Bus 2 \(2\) holds \|V\| in \[1\.0, 1\.06\]",
+            log,
+        )
+        @test occursin("do not overlap", log)
+    end
+end
+
+@testset "two voltage regulators on one bus are rejected" begin
     for network_formulation in (ACPNetworkModel, LPACCNetworkModel)
         sys = _regulated_bus_behind_jumper_sys()
-        # Trans2 regulates Bus 2, the bus that Bus 4 merges into.
+        # Trans3 regulates Bus 4 too, with the same band as Trans1.
         circuit =
-            PSY.get_circuit(PSY.get_component(PSY.TwoWindingTransformer, sys, "Trans2"))
+            PSY.get_circuit(PSY.get_component(PSY.TwoWindingTransformer, sys, "Trans3"))
         PSY.set_control_objective!(circuit, VOLTAGE_CONTROL)
-        PSY.set_regulated_bus!(circuit, PSY.get_bus(sys, 2))
+        PSY.set_regulated_bus!(circuit, PSY.get_bus(sys, 4))
         _set_control_bands!(
             circuit,
             VOLTAGE_CONTROL,
-            PSY.get_voltage_limits(PSY.get_bus(sys, 2), u"CU"),
+            PSY.get_voltage_limits(PSY.get_bus(sys, 4), u"CU"),
             _default_control_limits(VOLTAGE_CONTROL),
         )
         dir = mktempdir(; cleanup = true)
@@ -458,9 +536,46 @@ end
         )
         @test status == IOM.ModelBuildStatus.FAILED
         log = read(joinpath(dir, "operation_problem.log"), String)
-        @test occursin(r"Bus 2 is voltage-regulated by multiple devices \([^)]*Trans1", log)
-        @test occursin(r"Bus 2 is voltage-regulated by multiple devices \([^)]*Trans2", log)
+        @test occursin("Bus 4 (4) is voltage-regulated by multiple devices", log)
+        @test occursin("TwoWindingTransformer Trans1_winding_1 at bus Bus 4 (4)", log)
+        @test occursin("TwoWindingTransformer Trans3_winding_1 at bus Bus 4 (4)", log)
     end
+end
+
+@testset "regulators merged onto one bus agree within VOLTAGE_SETPOINT_TOLERANCE" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys14")
+    bus_2, bus_4 = PSY.get_bus(sys, 2), PSY.get_bus(sys, 4)
+    tol = POM.VOLTAGE_SETPOINT_TOLERANCE
+    fixed(name, bus, v) =
+        POM._VoltageRegulator(:Device, name, bus, POM.FixedVoltageSetpoint(v))
+    band(name, bus, lo, hi) =
+        POM._VoltageRegulator(:Device, name, bus, POM.VoltageBand(lo, hi))
+    agree(regulators...) = POM._check_merged_regulators_agree("Bus 2", collect(regulators))
+    conflict_message(regulators...) =
+        sprint(
+            showerror,
+            (@test_throws IS.ConflictingInputsError agree(regulators...)).value,
+        )
+
+    @test isnothing(agree(fixed("a", bus_2, 1.02), fixed("b", bus_4, 1.02 + tol / 2)))
+    message = conflict_message(fixed("a", bus_2, 1.02), fixed("b", bus_4, 1.02 + 2 * tol))
+    @test occursin("Device a at bus Bus 2 (2) fixes |V| = 1.02 pu", message)
+    @test occursin("Device b at bus Bus 4 (4) fixes |V|", message)
+
+    @test isnothing(agree(fixed("a", bus_2, 1.02), band("b", bus_4, 1.0, 1.05)))
+    @test isnothing(agree(fixed("a", bus_2, 1.05 + tol / 2), band("b", bus_4, 1.0, 1.05)))
+    message = conflict_message(fixed("a", bus_2, 1.07), band("b", bus_4, 1.0, 1.05))
+    @test occursin("Device b at bus Bus 4 (4) holds |V| in [1.0, 1.05] pu", message)
+    @test occursin("a fixed setpoint lies outside the bands' common range", message)
+    message = conflict_message(
+        fixed("a", bus_2, 1.06), band("b", bus_4, 1.0, 1.05),
+        band("c", bus_4, 1.04, 1.1),
+    )
+    @test occursin("[1.04, 1.05]", message)
+
+    @test isnothing(agree(band("a", bus_2, 0.95, 1.0), band("b", bus_4, 1.0, 1.05)))
+    message = conflict_message(band("a", bus_2, 0.95, 0.99), band("b", bus_4, 1.0, 1.05))
+    @test occursin("the voltage bands do not overlap", message)
 end
 
 ################################ static tap ############################################

@@ -812,112 +812,279 @@ function _check_outage_monitored_components(
 end
 
 # Under ACP a VOLTAGE-control device pins the shared network VoltageMagnitude at its
-# regulated bus via JuMP.fix(force=true); two devices on one bus silently override
-# each other (last write wins). Detect that at validation. LPACC has the same shape
-# (the shared VoltageDeviation is pinned directly). Under ACR/IVR each device owns a
-# (component, tag) RegulatedVoltageMagnitude aux variable, so the same clash is
-# solver-infeasibility, not a silent override — those networks skip the check.
+# regulated bus via JuMP.fix(force=true), and a VOLTAGE-controlled transformer bounds it
+# with a band; LPACC has the same shape on the shared VoltageDeviation. Several devices
+# acting on one voltage variable must therefore agree, which validation checks. Under
+# ACR/IVR each device owns a (component, tag) RegulatedVoltageMagnitude aux variable, so a
+# clash is solver infeasibility, not a silent override; those networks skip the check.
 _voltage_regulation_can_collide(::NetworkModel) = false
 _voltage_regulation_can_collide(::NetworkModel{ACPNetworkModel}) = true
 _voltage_regulation_can_collide(::NetworkModel{LPACCNetworkModel}) = true
 
-# (device name, regulated ACBus) for the components this model puts in a voltage-
-# control mode. Default: nothing regulates voltage (DeviceModelForBranches is a
-# DeviceModel alias, so this one default covers both device and branch models). One
-# specialization per regulating formulation, reusing each family's regulated-bus
-# resolver.
-_voltage_regulated_buses(::IOM.DeviceModel, ::PSY.System, ::NetworkModel) =
-    Tuple{String, PSY.ACBus}[]
+# Largest difference, in per unit of the bus base voltage, between voltage magnitudes that
+# validation treats as the same value: two fixed setpoints, a fixed setpoint and a band
+# edge, or the edges of two bands. LPACC fixes and bounds |V| - 1, a shift by a constant,
+# so the comparison holds unchanged there.
+const VOLTAGE_SETPOINT_TOLERANCE = 1e-6
 
-# Regulated buses from VOLTAGE-controlled transformers on AC networks
-function _voltage_regulated_buses(
+# A regulator that fixes |V| at its regulated bus to `value`.
+struct FixedVoltageSetpoint
+    value::Float64
+end
+
+# A regulator that holds |V| at its regulated bus within [min, max].
+struct VoltageBand
+    min::Float64
+    max::Float64
+end
+
+const _VoltageRegulation = Union{FixedVoltageSetpoint, VoltageBand}
+
+_describe(r::FixedVoltageSetpoint) = "fixes |V| = $(r.value) pu"
+_describe(r::VoltageBand) = "holds |V| in [$(r.min), $(r.max)] pu"
+
+# A device (or one terminal or winding of it) in a voltage-control mode, with the bus it
+# regulates as the system defines it, before any network reduction.
+struct _VoltageRegulator
+    device_type::Symbol
+    name::String
+    bus::PSY.ACBus
+    regulation::_VoltageRegulation
+end
+
+function _VoltageRegulator(
+    d::PSY.Component,
+    name::String,
+    bus::PSY.ACBus,
+    regulation::_VoltageRegulation,
+)
+    return _VoltageRegulator(nameof(typeof(d)), name, bus, regulation)
+end
+
+_describe(r::_VoltageRegulator) =
+    "$(r.device_type) $(r.name) at bus $(PSY.get_name(r.bus)) " *
+    "($(PSY.get_number(r.bus))) $(_describe(r.regulation))"
+
+# The voltage regulators this model creates. Default: none (DeviceModelForBranches is a
+# DeviceModel alias, so this one default covers both device and branch models). One
+# specialization per regulating formulation, reusing each family's regulated-bus and
+# setpoint resolvers.
+_voltage_regulators(::IOM.DeviceModel, ::PSY.System, ::NetworkModel) =
+    _VoltageRegulator[]
+
+# VOLTAGE-controlled transformer circuits bound the regulated bus with
+# `controlled_voltage_limits`.
+function _voltage_regulators(
     device_model::DeviceModel{<:_TRANSFORMERS, F},
     sys::PSY.System,
     network_model::NetworkModel,
 ) where {F <: AbstractBranchFormulation}
-    pairs = Tuple{String, PSY.ACBus}[]
-    _control_enabled(device_model) || return pairs
+    regulators = _VoltageRegulator[]
+    _control_enabled(device_model) || return regulators
+    _supports_tap_control(network_model) || return regulators
     for d in get_available_components(device_model, sys)
         for (i, circuit) in enumerate(PSY.get_circuits(d))
             PSY.get_control_objective(circuit) === _VOLTAGE_CONTROL || continue
-            _supports_tap_control(network_model) || continue
-            push!(pairs, ("$(PSY.get_name(d))_winding_$i", _regulated_bus(circuit)))
+            band = _quantity_limits(circuit)
+            push!(
+                regulators,
+                _VoltageRegulator(
+                    d, "$(PSY.get_name(d))_winding_$i", _regulated_bus(circuit),
+                    VoltageBand(band.min, band.max),
+                ),
+            )
         end
     end
-    return pairs
+    return regulators
 end
 
-function _voltage_regulated_buses(
+function _voltage_regulators(
     device_model::IOM.DeviceModel{T, ShuntSusceptanceDispatch},
     sys::PSY.System,
     ::NetworkModel,
 ) where {T <: PSY.FACTSControlDevice}
-    pairs = Tuple{String, PSY.ACBus}[]
+    regulators = _VoltageRegulator[]
     for d in get_available_components(device_model, sys)
         if PSY.get_control_mode(d) == PSY.FACTSOperationModes.NML
-            push!(pairs, (PSY.get_name(d), _facts_regulated_bus(d)))
+            bus = _facts_regulated_bus(d)
+            push!(
+                regulators,
+                _VoltageRegulator(
+                    d, PSY.get_name(d), bus,
+                    FixedVoltageSetpoint(_bus_voltage_setpoint(bus, d)),
+                ),
+            )
         end
     end
-    return pairs
+    return regulators
 end
 
-function _voltage_regulated_buses(
+function _voltage_regulators(
     device_model::IOM.DeviceModel{T, VoltageControlConverter},
     sys::PSY.System,
     ::NetworkModel,
 ) where {T <: PSY.InterconnectingConverter}
-    pairs = Tuple{String, PSY.ACBus}[]
+    regulators = _VoltageRegulator[]
     for d in get_available_components(device_model, sys)
         if PSY.get_ac_control(d) == PSY.VSCACControlModes.AC_VOLTAGE
-            push!(pairs, (PSY.get_name(d), _ic_regulated_bus(d)))
+            push!(
+                regulators,
+                _VoltageRegulator(
+                    d, PSY.get_name(d), _ic_regulated_bus(d),
+                    FixedVoltageSetpoint(_ic_ac_voltage_setpoint(d)),
+                ),
+            )
         end
     end
-    return pairs
+    return regulators
 end
 
-function _voltage_regulated_buses(
+function _voltage_regulators(
     device_model::IOM.DeviceModelForBranches{T, VoltageControlVSC},
     sys::PSY.System,
     ::NetworkModel,
 ) where {T <: PSY.TwoTerminalVSCLine}
-    pairs = Tuple{String, PSY.ACBus}[]
+    regulators = _VoltageRegulator[]
     for d in get_available_components(device_model, sys)
         if PSY.get_ac_control_from(d) == PSY.VSCACControlModes.AC_VOLTAGE
-            push!(pairs, ("$(PSY.get_name(d))_from", _vsc_regulated_bus_from(d)))
+            bus = _vsc_regulated_bus_from(d)
+            push!(
+                regulators,
+                _VoltageRegulator(
+                    d, "$(PSY.get_name(d))_from", bus,
+                    FixedVoltageSetpoint(_bus_voltage_setpoint(bus, d)),
+                ),
+            )
         end
         if PSY.get_ac_control_to(d) == PSY.VSCACControlModes.AC_VOLTAGE
-            push!(pairs, ("$(PSY.get_name(d))_to", _vsc_regulated_bus_to(d)))
+            bus = _vsc_regulated_bus_to(d)
+            push!(
+                regulators,
+                _VoltageRegulator(
+                    d, "$(PSY.get_name(d))_to", bus,
+                    FixedVoltageSetpoint(_bus_voltage_setpoint(bus, d)),
+                ),
+            )
         end
     end
-    return pairs
+    return regulators
 end
 
-# Reject templates where two voltage regulators target one bus under ACP or LPACC. Buses
-# that a zero-impedance merge joined share one voltage variable, so their regulators
-# collide too. Runs once the network is reduced.
+# What every regulator on one voltage variable asks of it together: the range of the
+# fixed setpoints and the intersection of the bands. The empty envelope fixes nothing
+# and bounds nothing.
+struct _VoltageEnvelope
+    fixed_min::Float64
+    fixed_max::Float64
+    band_min::Float64
+    band_max::Float64
+end
+
+_VoltageEnvelope() = _VoltageEnvelope(Inf, -Inf, -Inf, Inf)
+
+_absorb(e::_VoltageEnvelope, r::FixedVoltageSetpoint) = _VoltageEnvelope(
+    min(e.fixed_min, r.value), max(e.fixed_max, r.value), e.band_min, e.band_max,
+)
+_absorb(e::_VoltageEnvelope, r::VoltageBand) = _VoltageEnvelope(
+    e.fixed_min, e.fixed_max, max(e.band_min, r.min), min(e.band_max, r.max),
+)
+
+_has_fixed_setpoint(e::_VoltageEnvelope) = e.fixed_min <= e.fixed_max
+
+# Why the regulators behind `e` cannot hold together; empty when they can.
+function _envelope_conflicts(e::_VoltageEnvelope)
+    reasons = String[]
+    tol = VOLTAGE_SETPOINT_TOLERANCE
+    if _has_fixed_setpoint(e) && e.fixed_max - e.fixed_min > tol
+        push!(
+            reasons,
+            "the fixed setpoints range from $(e.fixed_min) to $(e.fixed_max) pu, " *
+            "while one voltage variable can hold only one",
+        )
+    end
+    if e.band_min - e.band_max > tol
+        push!(
+            reasons,
+            "the voltage bands do not overlap (the tightest lower edge " *
+            "$(e.band_min) pu is above the tightest upper edge $(e.band_max) pu)",
+        )
+    elseif _has_fixed_setpoint(e) &&
+           (e.fixed_min < e.band_min - tol || e.fixed_max > e.band_max + tol)
+        push!(
+            reasons,
+            "a fixed setpoint lies outside the bands' common range " *
+            "[$(e.band_min), $(e.band_max)] pu",
+        )
+    end
+    return reasons
+end
+
+# More than one regulator on one bus of the system is rejected, whatever the setpoints:
+# the template must name one device per regulated bus.
+function _check_one_regulator_per_bus(regulators::Vector{_VoltageRegulator})
+    by_bus = Dict{Int, Vector{_VoltageRegulator}}()
+    for r in regulators
+        push!(get!(Vector{_VoltageRegulator}, by_bus, PSY.get_number(r.bus)), r)
+    end
+    for bus_number in sort!(collect(keys(by_bus)))
+        on_bus = by_bus[bus_number]
+        length(on_bus) > 1 || continue
+        throw(
+            IS.ConflictingInputsError(
+                "Bus $(PSY.get_name(first(on_bus).bus)) ($(bus_number)) is voltage-" *
+                "regulated by multiple devices ($(join(_describe.(on_bus), "; "))) " *
+                "under a network with a shared per-bus voltage variable (ACP/LPACC). " *
+                "Keep at most one voltage regulator per bus.",
+            ),
+        )
+    end
+    return
+end
+
+# Regulators on different buses that a zero-impedance merge joined act on the voltage
+# variable of the bus the merge kept, so they must agree on it.
+function _check_merged_regulators_agree(
+    kept_bus::String,
+    regulators::Vector{_VoltageRegulator},
+)
+    length(regulators) > 1 || return
+    envelope = foldl(_absorb, (r.regulation for r in regulators); init = _VoltageEnvelope())
+    reasons = _envelope_conflicts(envelope)
+    isempty(reasons) && return
+    throw(
+        IS.ConflictingInputsError(
+            "Bus $(kept_bus) carries the voltage of buses a zero-impedance merge " *
+            "joined, and their voltage regulators conflict: " *
+            "$(join(_describe.(regulators), "; ")). Conflict: $(join(reasons, "; ")) " *
+            "(tolerance $(VOLTAGE_SETPOINT_TOLERANCE) pu). Align the setpoints or bands, " *
+            "or keep one of these regulators.",
+        ),
+    )
+end
+
+# Validate the voltage regulators of a template under ACP or LPACC, once the network is
+# reduced: at most one per bus of the system, and those that a zero-impedance merge put
+# on one voltage variable must agree on it. Setpoints are static bus and device fields,
+# so one check covers every time step.
 function _check_voltage_regulation_conflicts!(
     template::IOM.AbstractProblemTemplate,
     sys::PSY.System,
     network_model::NetworkModel,
 )
     _voltage_regulation_can_collide(network_model) || return
-    bus_regulators = Dict{String, Vector{String}}()
+    regulators = _VoltageRegulator[]
     for device_model in
         Iterators.flatten((values(template.devices), values(template.branches)))
-        for (dev_name, bus) in _voltage_regulated_buses(device_model, sys, network_model)
-            bus_name =
-                _voltage_bus_name(network_model, bus, "bus regulated by $(dev_name)")
-            push!(get!(Vector{String}, bus_regulators, bus_name), dev_name)
-        end
+        append!(regulators, _voltage_regulators(device_model, sys, network_model))
     end
-    for (bus_name, regulators) in bus_regulators
-        if length(regulators) > 1
-            throw(
-                IS.ConflictingInputsError(
-                    "Bus $(bus_name) is voltage-regulated by multiple devices ($(regulators)) under a network with a shared per-bus voltage variable (ACP/LPACC); their setpoints would silently override each other (JuMP.fix). A bus that a zero-impedance branch merged into another counts as that bus. Keep at most one voltage regulator per bus.",
-                ),
-            )
-        end
+    _check_one_regulator_per_bus(regulators)
+    by_kept_bus = Dict{String, Vector{_VoltageRegulator}}()
+    for r in regulators
+        kept_bus = _voltage_bus_name(network_model, r.bus, "bus regulated by $(r.name)")
+        push!(get!(Vector{_VoltageRegulator}, by_kept_bus, kept_bus), r)
+    end
+    for kept_bus in sort!(collect(keys(by_kept_bus)))
+        _check_merged_regulators_agree(kept_bus, by_kept_bus[kept_bus])
     end
     return
 end

@@ -580,3 +580,64 @@ end
         end
     end
 end
+
+# The "to" terminal regulates nodeB and the "from" terminal regulates nodeC remotely; the
+# zero-impedance line "4" merges nodeB into nodeC, so both terminals act on nodeC's voltage.
+function _vsc_two_terminals_behind_jumper_sys(setpoint_b, setpoint_c)
+    sys = _build_vsc_reactive_sys(;
+        ac_control_to = VSCACControlModes.AC_VOLTAGE,
+        ac_setpoint_to = setpoint_b,
+    )
+    nodeC = get_component(ACBus, sys, "nodeC")
+    set_voltage_setpoint!(nodeC, setpoint_c)
+    set_remote_regulated_bus_from!(get_component(TwoTerminalVSCLine, sys, "1"), nodeC)
+    _make_jumper!(sys, "4")
+    return sys
+end
+
+@testset "VoltageControlVSC terminals with equal setpoints share the bus a zero-impedance merge kept" begin
+    setpoint = 1.02
+    for network_formulation in (ACPNetworkModel, LPACCNetworkModel)
+        sys = _vsc_two_terminals_behind_jumper_sys(setpoint, setpoint)
+        model = DecisionModel(
+            _vsc_reactive_template(network_formulation), sys;
+            optimizer = ipopt_optimizer,
+        )
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+        @test _zero_impedance_survivor(model, 2) == 3
+        container = IOM.get_optimization_container(model)
+        _test_bus_voltage_pinned(
+            container, network_formulation, "nodeC", setpoint, TwoTerminalVSCLine,
+            "1", "to",
+        )
+        if network_formulation === ACPNetworkModel
+            @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+            vm = IOM.get_variable(container, VoltageMagnitude, ACBus)
+            for t in IOM.get_time_steps(container)
+                @test JuMP.value(vm["nodeC", t]) ≈ setpoint
+            end
+        end
+    end
+end
+
+@testset "VoltageControlVSC terminals with different setpoints on one zero-impedance group are rejected" begin
+    for network_formulation in (ACPNetworkModel, LPACCNetworkModel)
+        sys = _vsc_two_terminals_behind_jumper_sys(1.02, 1.04)
+        model = DecisionModel(
+            _vsc_reactive_template(network_formulation), sys;
+            optimizer = ipopt_optimizer,
+        )
+        dir = mktempdir(; cleanup = true)
+        @test build!(model; output_dir = dir) == IOM.ModelBuildStatus.FAILED
+        log = read(joinpath(dir, "operation_problem.log"), String)
+        @test occursin("ConflictingInputsError", log)
+        @test occursin("Bus nodeC carries the voltage of buses a zero-impedance merge", log)
+        @test occursin(
+            "TwoTerminalVSCLine 1_from at bus nodeC (3) fixes |V| = 1.04 pu",
+            log,
+        )
+        @test occursin("TwoTerminalVSCLine 1_to at bus nodeB (2) fixes |V| = 1.02 pu", log)
+        @test occursin("the fixed setpoints range from 1.02 to 1.04 pu", log)
+    end
+end
