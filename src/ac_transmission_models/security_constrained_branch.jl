@@ -431,7 +431,7 @@ function _step_post_contingency_ratings(
     applies::Union{Bool, Vector{Bool}},
 )
     step_ratings = _per_step(_StepRating, ts, time_steps) do t
-        _at(applies, t) || return _OWN_ENTRY_RATING
+        _at(applies, t) || return _UNUSED_RATING
         return _step_rating(
             PostContingencyBranchRatingTimeSeriesParameter, container, param_container,
             rep, ts, t, device_model,
@@ -522,7 +522,7 @@ function _add_rating_rows!(
     outage_id::String,
     name::String,
     time_steps::UnitRange{Int},
-    bounds::Union{_ScaledRatingBounds, _FlowLimits, Vector{_FlowLimits}},
+    bounds,
 ) where {V <: PSY.ACTransmission}
     jump_model = get_jump_model(container)
     for t in time_steps
@@ -1140,7 +1140,7 @@ function _step_own_shifts(
             _own_entry_conducts(rep, entry),
         )
     end
-    return first.(own), last.(own)
+    return first.(own), Bool[last(x) for x in own]
 end
 
 function _contingency_steps(
