@@ -140,6 +140,47 @@ end
 ########### RUN OF RIVER TESTS ##########
 #########################################
 
+# A turbine at efficiency η draws P / η from its head reservoir to deliver P.
+@testset "HydroEnergyModelReservoir drains a HydroTurbine's output over its efficiency" begin
+    efficiency = 0.8
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")
+    turbine = first(get_components(HydroTurbine, sys))
+    set_efficiency!(turbine, efficiency)
+    reservoir = only(get_connected_head_reservoirs(sys, turbine))
+
+    model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
+    mock_construct_device!(model, DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch))
+    mock_construct_device!(
+        model,
+        DeviceModel(
+            HydroReservoir,
+            HydroEnergyModelReservoir;
+            attributes = Dict{String, Any}(
+                "energy_target" => false,
+                "hydro_budget" => true,
+            ),
+        ),
+    )
+    container = IOM.get_optimization_container(model)
+    turbine_name = get_name(turbine)
+    reservoir_name = get_name(reservoir)
+    power = IOM.get_variable(container, ActivePowerVariable, HydroTurbine)
+    outgoing =
+        IOM.get_expression(container, TotalHydroPowerReservoirOutgoing, HydroReservoir)
+    balance = IOM.get_constraint(container, EnergyBalanceConstraint, HydroReservoir)
+    budget = IOM.get_constraint(container, EnergyBudgetConstraint, HydroReservoir)
+    fraction_of_hour = IOM.get_resolution_in_hours(container)
+
+    for t in IOM.get_time_steps(container)
+        p = power[turbine_name, t]
+        @test JuMP.coefficient(outgoing[reservoir_name, t], p) ≈ 1 / efficiency
+        @test JuMP.normalized_coefficient(balance[reservoir_name, t], p) ≈
+              fraction_of_hour / efficiency
+        @test JuMP.normalized_coefficient(budget[reservoir_name, "horizon"], p) ≈
+              fraction_of_hour / efficiency
+    end
+end
+
 @testset "Solving ED Hydro System using Dispatch Run of River" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_hy")
     networks = [ACPNetworkModel, DCPNetworkModel]

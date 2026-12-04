@@ -2334,11 +2334,14 @@ function add_expressions!(
         )
         isempty(turbines) && continue
         variable = get_variable(container, ActivePowerVariable, PSY.HydroTurbine)
-        turbine_names = PSY.get_name.(turbines)
         reservoir_name = PSY.get_name(d)
         for t in time_steps
+            # More power has to be taken from the head reservoir to produce the turbine power
             JuMP.add_to_expression!(expression[reservoir_name, t],
-                sum(variable[name, t] for name in turbine_names))
+                sum(
+                    variable[PSY.get_name(turbine), t] / PSY.get_efficiency(turbine)
+                    for turbine in turbines
+                ))
         end
     end
     ## Add power going to downstream PumpTurbines
