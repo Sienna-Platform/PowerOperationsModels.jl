@@ -2242,9 +2242,8 @@ end
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"))
     monitored = PSY.get_component(PSY.Line, sys, "2")
     PSY.set_rating_b!(monitored, 0.0 * u"SU")
-    outage = PSY.GeometricDistributionForcedOutage(;
-        mean_time_to_recovery = 10,
-        outage_transition_probability = 0.9999,
+    outage = PSY.FixedForcedOutage(;
+        outage_status = 1.0,
         monitored_components = [monitored],
     )
     PSY.add_supplemental_attribute!(sys, PSY.get_component(PSY.Line, sys, "1"), outage)
