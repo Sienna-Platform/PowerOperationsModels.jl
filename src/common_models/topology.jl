@@ -161,11 +161,9 @@ function _check_island_consistency(
     network_model::NetworkModel,
     sys::PSY.System,
 )
-    isolated = _isolated_buses_by_step(
-        get_topology_sequence(network_model),
-        get_time_steps(container),
-    )
-    all(isempty, isolated) && return
+    time_steps = get_time_steps(container)
+    isolated = _isolated_buses_by_step(get_topology_sequence(network_model), time_steps)
+    _isolates_nothing(isolated, time_steps) && return
     reduction = get_network_reduction(network_model)
     violations = _IslandViolations()
     models = Iterators.flatten((
@@ -173,7 +171,9 @@ function _check_island_consistency(
         values(get_branch_models(template)),
     ))
     for model in models
-        _collect_island_violations!(violations, container, model, isolated, reduction, sys)
+        _collect_island_violations!(
+            violations, container, model, isolated, time_steps, reduction, sys,
+        )
     end
     isempty(violations) && return
     throw(IS.ConflictingInputsError(_island_violation_message(violations, reduction)))
@@ -185,6 +185,15 @@ const _IsolatedInjector = @NamedTuple{type_name::String, name::String, schedulab
 
 # The steps at which each injector is isolated, by island (its sorted retained buses).
 const _IslandViolations = Dict{Vector{Int}, Dict{_IsolatedInjector, Vector{Int}}}
+
+# The sorted island of every isolated bus, by bus: at one step, or for a whole window.
+const _IsolatedBuses = Dict{Int, Vector{Int}}
+
+# The isolated buses of every step, in the form `_per_step` returns.
+const _StepIsolatedBuses = Union{_IsolatedBuses, Vector{_IsolatedBuses}}
+
+_isolates_nothing(isolated::_StepIsolatedBuses, time_steps::UnitRange{Int}) =
+    all(t -> isempty(_at(isolated, t)), time_steps)
 
 # For each step, the sorted island of every retained bus outside the reference islands.
 # Steps sharing a topology share the result.
@@ -219,7 +228,8 @@ function _collect_island_violations!(
     violations::_IslandViolations,
     container::OptimizationContainer,
     device_model::DeviceModel{D},
-    isolated::Vector{Dict{Int, Vector{Int}}},
+    isolated::_StepIsolatedBuses,
+    time_steps::UnitRange{Int},
     reduction::PNM.NetworkReductionData,
     sys::PSY.System,
 ) where {D <: PSY.Component}
@@ -228,11 +238,12 @@ function _collect_island_violations!(
         _injects(device) || continue
         bus = PNM.get_mapped_bus_number(reduction, PSY.get_bus(device))
         name = PSY.get_name(device)
-        status_row = _status_row(status, name, eachindex(isolated))
+        status_row = _status_row(status, name, time_steps)
         injector = _IsolatedInjector((
             string(nameof(D)), name, _can_carry_planned_outage(device),
         ))
-        for (t, isolated_at_t) in enumerate(isolated)
+        for t in time_steps
+            isolated_at_t = _at(isolated, t)
             haskey(isolated_at_t, bus) || continue
             iszero(status_row[t]) && continue
             _push_violation!(violations, isolated_at_t[bus], injector, t)
@@ -247,7 +258,8 @@ _collect_island_violations!(
     ::_IslandViolations,
     ::OptimizationContainer,
     ::DeviceModel{<:PSY.Branch},
-    ::Vector{Dict{Int, Vector{Int}}},
+    ::_StepIsolatedBuses,
+    ::UnitRange{Int},
     ::PNM.NetworkReductionData,
     ::PSY.System,
 ) = nothing
@@ -258,7 +270,8 @@ function _collect_island_violations!(
     violations::_IslandViolations,
     container::OptimizationContainer,
     device_model::DeviceModel{D},
-    isolated::Vector{Dict{Int, Vector{Int}}},
+    isolated::_StepIsolatedBuses,
+    time_steps::UnitRange{Int},
     reduction::PNM.NetworkReductionData,
     sys::PSY.System,
 ) where {D <: PSY.TwoTerminalHVDC}
@@ -270,9 +283,10 @@ function _collect_island_violations!(
             PNM.get_mapped_bus_number(reduction, PSY.get_to(arc)),
         )
         name = PSY.get_name(line)
-        status_row = _status_row(status, name, eachindex(isolated))
+        status_row = _status_row(status, name, time_steps)
         injector = _IsolatedInjector((string(nameof(D)), name, true))
-        for (t, isolated_at_t) in enumerate(isolated), bus in terminals
+        for t in time_steps, bus in terminals
+            isolated_at_t = _at(isolated, t)
             haskey(isolated_at_t, bus) || continue
             iszero(status_row[t]) && continue
             _push_violation!(violations, isolated_at_t[bus], injector, t)
@@ -426,11 +440,11 @@ function _islanding_contingency_messages(
         isolated = _post_contingency_isolated_buses(
             labels, matrix, ts, network_model, uuid, time_steps,
         )
-        all(isempty, isolated) && continue
+        _isolates_nothing(isolated, time_steps) && continue
         violations = _IslandViolations()
         for model in models
             _collect_island_violations!(
-                violations, container, model, isolated, reduction, sys,
+                violations, container, model, isolated, time_steps, reduction, sys,
             )
         end
         isempty(violations) && continue
@@ -439,18 +453,22 @@ function _islanding_contingency_messages(
     return messages
 end
 
-# For each step, the sorted island of every retained bus outside the reference islands of
-# the contingency `uuid`'s post-contingency network.
+# The sorted island of every retained bus outside the reference islands of the contingency
+# `uuid`'s post-contingency network, in the form `_per_step` returns: per step under a topology
+# sequence, one for the window on the base network.
 function _post_contingency_isolated_buses(
     labels::Dict{PNM.PostContingencyNetwork, Dict{Int, Vector{Int}}},
     matrix::PNM.VirtualMODF,
     ::NoTopologySchedule,
     ::NetworkModel,
     uuid::Int,
-    time_steps::UnitRange{Int},
+    ::UnitRange{Int},
 )
-    net = PNM.PostContingencyNetwork(matrix, uuid)
-    return fill(_network_isolated_buses!(labels, matrix, net), length(time_steps))
+    return _network_isolated_buses!(
+        labels,
+        matrix,
+        PNM.PostContingencyNetwork(matrix, uuid),
+    )
 end
 
 function _post_contingency_isolated_buses(
