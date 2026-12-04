@@ -1346,23 +1346,7 @@ function construct_device!(
         network_model,
     )
 
-    if haskey(get_time_series_names(device_model), BranchRatingTimeSeriesParameter)
-        add_flow_rate_constraint_with_parameters!(
-            container,
-            FlowRateConstraint,
-            devices,
-            device_model,
-            network_model,
-        )
-    else
-        add_constraints!(
-            container,
-            FlowRateConstraint,
-            devices,
-            device_model,
-            network_model,
-        )
-    end
+    add_constraints!(container, FlowRateConstraint, devices, device_model, network_model)
     _add_transformer_control_constraints!(
         container,
         sys,
