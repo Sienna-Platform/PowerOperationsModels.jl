@@ -257,6 +257,7 @@ include("core/problem_template.jl")
 include("core/feedforward_interface.jl")
 include("feedforward/feedforwards.jl")
 include("core/initial_conditions.jl")
+include("core/output_traits.jl")
 
 include("event_models/event_model.jl")
 include("event_models/event_traits.jl")
@@ -381,6 +382,7 @@ include("operation/build_problem.jl")
 include("operation/parameter_time_series_store.jl")
 include("initial_conditions/initialization.jl")
 include("operation/template_validation.jl")
+include("operation/outputs_hooks.jl")
 include("operation/decision_model.jl")
 include("operation/emulation_model.jl")
 
@@ -716,6 +718,7 @@ export HydroPumpEnergyCommitment
 ######## Hydro Variables ########
 export WaterSpillageVariable
 export HydroEnergyShortageVariable
+export HydroVolumeShortageVariable
 export HydroEnergySurplusVariable
 export HydroWaterShortageVariable
 export HydroWaterSurplusVariable
@@ -735,9 +738,12 @@ export EnergyBudgetTimeSeriesParameter
 export WaterTargetTimeSeriesParameter
 export WaterBudgetTimeSeriesParameter
 export InflowTimeSeriesParameter
+export WaterInflowTimeSeriesParameter
 export OutflowTimeSeriesParameter
 export EnergyCapacityTimeSeriesParameter
 export ReservoirTargetParameter
+export ReservoirVolumeTargetParameter
+export ReservoirVolumeLimitParameter
 export ReservoirLimitParameter
 export HydroUsageLimitParameter
 export WaterLevelBudgetParameter

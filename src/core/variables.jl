@@ -638,6 +638,13 @@ Docs abbreviation: ``e^\\text{shortage}``
 struct HydroEnergyShortageVariable <: VariableType end
 
 """
+Struct to dispatch the creation of a slack variable for reservoir volume < target volume, in cubic kilometers
+
+Docs abbreviation: ``v^\\text{shortage}``
+"""
+struct HydroVolumeShortageVariable <: VariableType end
+
+"""
 Struct to dispatch the creation of a slack variable for energy storage levels > target storage levels
 
 Docs abbreviation: ``e^\\text{surplus}``
@@ -897,9 +904,6 @@ struct PostGeneratorContingencyFlowSlackLowerBound <: VariableType end
 
 const MULTI_START_VARIABLES = (HotStartVariable, WarmStartVariable, ColdStartVariable)
 
-should_write_resulting_value(::Type{PiecewiseLinearCostVariable}) = false
-should_write_resulting_value(::Type{PiecewiseLinearBlockIncrementalOffer}) = false
-should_write_resulting_value(::Type{PiecewiseLinearBlockDecrementalOffer}) = false
 should_write_resulting_value(::Type{PiecewiseLinearBlockReserveOffer}) = false
 should_write_resulting_value(::Type{HVDCPiecewiseLossVariable}) = false
 should_write_resulting_value(::Type{HVDCPiecewiseBinaryLossVariable}) = false

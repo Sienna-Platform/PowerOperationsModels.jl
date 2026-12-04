@@ -1234,7 +1234,7 @@ function construct_device!(
         get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
     )
 
-    add_parameters!(container, InflowTimeSeriesParameter, devices, model)
+    add_parameters!(container, WaterInflowTimeSeriesParameter, devices, model)
     add_feedforward_arguments!(container, sys, model, devices)
     return
 end
@@ -1543,7 +1543,7 @@ function construct_device!(
         get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
     )
 
-    add_parameters!(container, InflowTimeSeriesParameter, devices, model)
+    add_parameters!(container, WaterInflowTimeSeriesParameter, devices, model)
     add_parameters!(container, OutflowTimeSeriesParameter, devices, model)
     if get_attribute(model, "hydro_target")
         add_parameters!(container, WaterTargetTimeSeriesParameter, devices, model)
