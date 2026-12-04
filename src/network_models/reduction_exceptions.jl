@@ -23,9 +23,9 @@ function _push_kept_branch!(branches::Set{PSY.ACTransmission}, branch::PSY.ACTra
     return
 end
 
-_push_kept_branch!(::Set{PSY.ACTransmission}, ::Any) = nothing
+_push_kept_branch!(::Set{PSY.ACTransmission}, ::PSY.Component) = nothing
 
-function _push_component_buses!(exc::_ReductionExceptions, component)
+function _push_component_buses!(exc::_ReductionExceptions, component::PSY.Component)
     _push_component_buses!(exc.buses, component)
     _push_kept_branch!(exc.branches, component)
     return
@@ -125,12 +125,15 @@ end
 
 _pin_interface_branch_buses!(::_ReductionExceptions, ::ServiceModel) = nothing
 
-# A converter's AC terminal must survive the reduction. Merging one away drops the
-# converter from the model without a word, so this is keyed on the system rather than on a
-# DeviceModel — the exposure exists whether or not the template happens to model the
-# converter's type. Unconditional, unlike PowerFlows' matching set, which skips `g == 0`
-# VSC lines because it treats an open DC link as unmodelable; POM builds device models for
-# whatever the template declares and has no such exclusion.
+# A converter's AC terminal must survive the radial, degree-two and Ward reductions:
+# removing one drops the converter from the model without a word. A zero-impedance branch
+# can still merge the terminal into a neighbour; the converter then reads the voltage of,
+# and injects at, the bus the merge kept, which is exact because merged buses share one
+# voltage. Keyed on the system rather than on a DeviceModel — the exposure exists whether
+# or not the template happens to model the converter's type. Unconditional, unlike
+# PowerFlows' matching set, which skips `g == 0` VSC lines because it treats an open DC link
+# as unmodelable; POM builds device models for whatever the template declares and has no
+# such exclusion.
 function _pin_dc_converter_buses!(exc::_ReductionExceptions, sys::PSY.System)
     for line in PSY.get_available_components(PSY.TwoTerminalVSCLine, sys)
         _push_component_buses!(exc, line)
@@ -142,8 +145,10 @@ function _pin_dc_converter_buses!(exc::_ReductionExceptions, sys::PSY.System)
 end
 
 # The voltage-control builders read the voltage variables of a regulated bus, so that bus
-# must survive the reduction. The key is the system for the same reason as above. Without a
-# remote bus, the resolvers return the device terminal.
+# must survive the radial, degree-two and Ward reductions. A zero-impedance branch can still
+# merge it into a neighbour; the builders then read the bus the merge kept, at the same
+# voltage. The key is the system for the same reason as above. Without a remote bus, the
+# resolvers return the device terminal.
 function _pin_regulated_buses!(exc::_ReductionExceptions, sys::PSY.System)
     for line in PSY.get_available_components(PSY.TwoTerminalVSCLine, sys)
         _push_component_buses!(exc, _vsc_regulated_bus_from(line))
