@@ -594,46 +594,34 @@ _unparameterized_rating(
 ) =
     _branch_rating(entry, model)
 
-# Rating of parameter `P` at step `t`: `param_t * stored` while the arc's own entry conducts
-# (or the arc is out, which leaves its rating row inert). Otherwise the in-service entry
-# rates the arc, resolved once per topology into `resolved`: `param_t` scaled by the entry's
-# multiplier when the entry holds the arc's one series carrier, and the entry's static rating
-# when the carrier is out.
-_parameterized_rating_at(
-    ::Type{<:ParameterType},
-    ::OptimizationContainer,
-    ::Any,
-    ::RepresentativeBranch,
-    ::NoTopologySchedule,
-    ::Int,
-    param_t,
-    stored::Float64,
-    ::DeviceModel,
-    ::Dict{Int, Tuple{Bool, Float64}},
-) = param_t * stored
+# Which rating applies to the arc at a step. The arc's own entry, which also stands while
+# the arc is out and its rating row is inert, takes `param_t * stored`. Another entry in
+# service takes `param_t * value` when it holds the arc's one series carrier (`scaled`), and
+# its static rating `value` when the carrier is out.
+const _StepRating = @NamedTuple{own::Bool, scaled::Bool, value::Float64}
 
-function _parameterized_rating_at(
+# The rating source of parameter `P` at every step, in the form `_per_step` returns.
+function _step_ratings(
     ::Type{P},
     container::OptimizationContainer,
     param_container,
     rep::RepresentativeBranch,
-    ts::PNM.TopologySequence,
-    t::Int,
-    param_t,
-    stored::Float64,
+    ts::StepTopology,
     model::DeviceModel,
-    resolved::Dict{Int, Tuple{Bool, Float64}},
+    time_steps,
 ) where {P <: ParameterType}
-    entry = _entry_at(rep, ts, t)
-    entry === rep.branch && return param_t * stored
-    scaled, value = get!(resolved, PNM.get_topology_index(ts, t)) do
-        _in_service_rating(P, container, param_container, rep, entry, model)
+    return _per_step(_StepRating, ts, time_steps) do t
+        entry = _entry_at(rep, ts, t)
+        entry === rep.branch && return _StepRating((true, true, 1.0))
+        scaled, value = _in_service_rating(P, container, param_container, rep, entry, model)
+        return _StepRating((false, scaled, value))
     end
-    if scaled
-        return param_t * value
-    else
-        return one(param_t) * value
-    end
+end
+
+function _parameterized_rating(rating::_StepRating, param_t, stored::Float64)
+    rating.own && return param_t * stored
+    rating.scaled && return param_t * rating.value
+    return one(param_t) * rating.value
 end
 
 function _in_service_rating(
@@ -843,21 +831,19 @@ function _add_flow_rate_constraint_with_parameters!(
         get_parameter(container, BranchRatingTimeSeriesParameter, T)
     param = get_parameter_column_refs(param_container, name)
     mult = get_multiplier_array(param_container)
-    resolved = Dict{Int, Tuple{Bool, Float64}}()
+    time_steps = get_time_steps(container)
+    step_ratings = _step_ratings(
+        BranchRatingTimeSeriesParameter,
+        container,
+        param_container,
+        rep,
+        ts,
+        device_model,
+        time_steps,
+    )
     ratings = [
-        _parameterized_rating_at(
-            BranchRatingTimeSeriesParameter,
-            container,
-            param_container,
-            rep,
-            ts,
-            t,
-            param[t],
-            mult[name, t],
-            device_model,
-            resolved,
-        )
-        for t in get_time_steps(container)
+        _parameterized_rating(_at(step_ratings, t), param[t], mult[name, t]) for
+        t in time_steps
     ]
     if use_slacks
         add_parameterized_rating_constraints!(
