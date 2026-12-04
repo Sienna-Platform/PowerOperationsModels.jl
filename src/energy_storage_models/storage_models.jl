@@ -1019,6 +1019,11 @@ Energy a deployment of `service` adds to (down) or draws from (up) storage per h
 deployment, priced at the larger of the two ways the device can deliver it. An up award costs
 `1/η_out` per MWh whether it stops charging or adds discharge. A down award costs `η_in` when it
 adds charging and `1/η_out` when it stops discharging.
+
+The two directions differ: an up award prices both sides at the larger rate, but a down award
+prices each side at its own rate. If a down award can also be delivered on either side, the
+larger rate, `1/η_out`, applies to both sides. The per-product and complete coverage rows share
+these rates.
 """
 function _deployment_energy_rate(
     ::UP_RESERVE,
@@ -1152,6 +1157,120 @@ function _add_deployment_rows!(
             rows[name, t, j] = _deployment_coverage_row(
                 service, jump_model, energy, deployed, soc_limits)
         end
+    end
+    return
+end
+
+"""
+Deployment points of a set of products that start together: every step boundary inside the
+longest deployment and the end of each deployment, in steps.
+"""
+function _complete_deployment_points(durations::Vector{Float64})
+    points = collect(1.0:floor(maximum(durations)))
+    append!(points, durations)
+    return sort!(unique!(points))
+end
+
+"""
+Coverage rows for all the reserve awards of one direction deployed together, used when the
+reservation binary is off. See [`ReserveCompleteCoverageConstraint`](@ref).
+
+Row `(name, t, j)` of the `side` container checks the `j`-th deployment point of the direction. A device whose
+products all end before that point repeats the row at its own longest deployment.
+"""
+function _add_complete_deployment_coverage!(
+    container::OptimizationContainer,
+    devices::Vector{V},
+) where {V <: PSY.Storage}
+    time_steps = get_time_steps(container)
+    step_seconds = Dates.value(Dates.Second(get_resolution(container)))
+    step_hours = step_seconds / SECONDS_IN_HOUR
+    names = [PSY.get_name(x) for x in devices]
+    jump_model = get_jump_model(container)
+    initial_conditions = get_initial_condition(container, InitialEnergyLevel(), V)
+    energy_var = get_variable(container, EnergyVariable, V)
+
+    durations_by_side = OrderedDict{String, Vector{Float64}}()
+    for ic in initial_conditions, service in PSY.get_services(IOM.get_component(ic))
+        durations = get!(Vector{Float64}, durations_by_side, _deployment_side(service))
+        push!(durations, PSY.get_sustained_time(service) / step_seconds)
+    end
+    points_by_side = OrderedDict{String, Vector{Float64}}()
+    for (side, durations) in durations_by_side
+        points = _complete_deployment_points(durations)
+        points_by_side[side] = points
+        add_constraints_container!(container, ReserveCompleteCoverageConstraint, V, names,
+            time_steps, 1:length(points); meta = side)
+    end
+
+    for ic in initial_conditions
+        storage = IOM.get_component(ic)
+        name = PSY.get_name(storage)
+        efficiency = PSY.get_efficiency(storage)
+        soc_limits = get_min_max_bounds(
+            storage,
+            StateofChargeLimitsConstraint,
+            StorageDispatchWithReserves,
+        )
+        services_by_side = OrderedDict{String, Vector{PSY.Service}}()
+        for service in PSY.get_services(storage)
+            push!(get!(Vector{PSY.Service}, services_by_side, _deployment_side(service)),
+                service)
+        end
+        for (side, services) in services_by_side
+            rates = Matrix{JuMP.AffExpr}(undef, length(services), length(time_steps))
+            durations = Vector{Float64}(undef, length(services))
+            for (p, service) in enumerate(services)
+                meta = _service_container_meta(service)
+                reserve_discharge =
+                    get_variable(container, AncillaryServiceVariableDischarge, V, meta)
+                reserve_charge =
+                    get_variable(container, AncillaryServiceVariableCharge, V, meta)
+                durations[p] = PSY.get_sustained_time(service) / step_seconds
+                for t in time_steps
+                    rates[p, t] = _deployment_energy_rate(service,
+                        reserve_discharge[name, t], reserve_charge[name, t], efficiency,
+                    )
+                end
+            end
+            rows = get_constraint(container, ReserveCompleteCoverageConstraint(), V, side)
+            _add_complete_deployment_rows!(rows, first(services), jump_model, energy_var,
+                rates, durations, points_by_side[side], get_value(ic), soc_limits, name,
+                time_steps, step_hours)
+        end
+    end
+    return
+end
+
+# Function barrier: the container lookups return the abstract JuMPArray. All `services` of a
+# side share one direction, so `service` stands for the direction of the row.
+function _add_complete_deployment_rows!(
+    rows,
+    service::PSY.Service,
+    jump_model::JuMP.Model,
+    energy_var,
+    rates::Matrix{JuMP.AffExpr},
+    durations::Vector{Float64},
+    points::Vector{Float64},
+    initial_energy,
+    soc_limits,
+    name::String,
+    time_steps::UnitRange{Int},
+    step_hours::Float64,
+)
+    last_step = last(time_steps)
+    longest = maximum(durations)
+    for t in time_steps, (j, point) in enumerate(points)
+        elapsed_steps = min(point, longest)
+        energy = _planned_energy_at(
+            initial_energy, energy_var, name, t, elapsed_steps, last_step)
+        deployed = JuMP.AffExpr(0.0)
+        for p in eachindex(durations)
+            JuMP.add_to_expression!(
+                deployed, min(elapsed_steps, durations[p]) * step_hours, rates[p, t])
+        end
+        rows[name, t, j] =
+            _deployment_coverage_row(service, jump_model, energy, deployed, soc_limits)
     end
     return
 end

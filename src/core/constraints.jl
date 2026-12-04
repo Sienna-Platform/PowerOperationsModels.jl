@@ -1179,12 +1179,30 @@ The specified constraints are formulated as:
 & \\sum_{p \\in \\mathcal{P}^{\\text{as}_\\text{up}}} sb_{std,p,t}  \\frac{1}{\\eta^{ds}_{st}} N_{p} \\Delta t \\leq e^{st}_{t-1}- E^{min}_{st}, \\quad \\forall t \\in \\{2,\\dots, T\\}
 \\end{align*}
 ```
+
+With `reservation = false` all awards of a direction deploy together from the start of step
+``t``, each over its own ``N_p`` steps. The rows check the planned energy, less (up) or plus
+(down) the energy deployed so far, at every step boundary inside the longest deployment and at
+the end of each deployment, ``\\tau \\in \\mathcal{K}``:
+
+```math
+\\begin{align*}
+& e^{st}_{t-1+\\tau} + \\sum_{p \\in \\mathcal{P}^{as_{dn}}} \\min(\\tau, N_p) \\Delta t \\left(\\eta^{ch}_{st} sb_{stc,p,t} + \\frac{sb_{std,p,t}}{\\eta^{ds}_{st}}\\right) \\le E_{st}^{max}, \\quad \\forall t \\in \\{1,\\dots, T\\} \\\\
+& e^{st}_{t-1+\\tau} - \\sum_{p \\in \\mathcal{P}^{as_{up}}} \\min(\\tau, N_p) \\Delta t \\, \\frac{sb_{std,p,t} + sb_{stc,p,t}}{\\eta^{ds}_{st}} \\ge E^{min}_{st}, \\quad \\forall t \\in \\{1,\\dots, T\\}
+\\end{align*}
+```
+
+The containers are keyed by direction (`"discharge"` for up, `"charge"` for down) with axes
+`(name, t, j)`. Energy inside a step is interpolated between its boundaries, and boundaries
+past the horizon hold ``e^{st}_T``. A device whose products end before a point repeats the row
+at its own longest deployment.
 """
 struct ReserveCompleteCoverageConstraint <: ConstraintType end
 
 """
 Struct to specify all products ancillary service coverage at the end of the period for charge and discharge variables.
-Used when the attribute `complete_coverage = true`.
+Used when the attributes `complete_coverage = true` and `reservation = true`; without the binary,
+[`ReserveCompleteCoverageConstraint`](@ref) checks every point of the deployment.
 
 The specified constraints are formulated as:
 

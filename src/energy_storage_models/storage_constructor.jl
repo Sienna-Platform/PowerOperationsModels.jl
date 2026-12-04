@@ -421,7 +421,11 @@ function _energy_constraints_and_objective!(
 
     if has_service_model(model)
         if get_attribute(model, "complete_coverage")
-            if get_attribute(model, "reserve_coverage")
+            if !get_attribute(model, "reserve_coverage")
+                @warn "complete_coverage = true is ignored because reserve_coverage = false: " *
+                      "SOC coverage of AS awards (individual and complete) is disabled when " *
+                      "energy and ancillary services are decoupled."
+            elseif get_attribute(model, "reservation")
                 add_constraints!(
                     container,
                     ReserveCompleteCoverageConstraint,
@@ -437,9 +441,7 @@ function _energy_constraints_and_objective!(
                     network_model,
                 )
             else
-                @warn "complete_coverage = true is ignored because reserve_coverage = false: " *
-                      "SOC coverage of AS awards (individual and complete) is disabled when " *
-                      "energy and ancillary services are decoupled."
+                _add_complete_deployment_coverage!(container, devices)
             end
         end
     end
