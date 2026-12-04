@@ -491,41 +491,26 @@ function _rating_row_slacks(
     return upper, lower
 end
 
-# Rating rows of a monitored arc under one outage, bounded at each step by the
-# post-contingency rating parameter of the entry in service scaled to its share of the
-# rating in service.
-function _add_rating_rows!(
-    container::OptimizationContainer,
-    con_ub::SparseAxisArray,
-    con_lb::SparseAxisArray,
-    slacks::_RatingRowSlacks,
-    expressions::SparseAxisArray,
-    ::Type{V},
-    outage_id::String,
-    name::String,
-    time_steps::UnitRange{Int},
-    ratings::AbstractVector,
-    shares::Union{Float64, Vector{Float64}},
-) where {V <: PSY.ACTransmission}
-    jump_model = get_jump_model(container)
-    for t in time_steps
-        expression = expressions[outage_id, name, t]
-        upper_slack, lower_slack =
-            _rating_row_slacks(slacks, container, V, outage_id, name, t)
-        limit = _at(shares, t) * ratings[t]
-        con_ub[outage_id, name, t] = _add_rating_row!(
-            jump_model, expression, upper_slack, -1.0, JuMP.MOI.LessThan{Float64}, limit,
-        )
-        con_lb[outage_id, name, t] = _add_rating_row!(
-            jump_model, expression, lower_slack, 1.0, JuMP.MOI.GreaterThan{Float64},
-            -1.0 * limit,
-        )
-    end
-    return
+# The bounds of a monitored arc's rating rows under one outage: the post-contingency rating
+# parameter of the entry in service at each step, scaled to its share of the rating in service.
+struct _ScaledRatingBounds{R <: AbstractVector, S <: Union{Float64, Vector{Float64}}}
+    ratings::R
+    shares::S
 end
 
-# Rating rows of a monitored arc under one outage, bounded at each step by the fixed
-# emergency limits of the entry in service.
+# The upper and lower bound of the rating rows at step `t`, from the scaled rating parameter or
+# from the fixed emergency limits of the entry in service.
+function _row_bounds(bounds::_ScaledRatingBounds, t::Int)
+    limit = _at(bounds.shares, t) * bounds.ratings[t]
+    return limit, -1.0 * limit
+end
+
+function _row_bounds(step_limits::Union{_FlowLimits, Vector{_FlowLimits}}, t::Int)
+    limits = _at(step_limits, t)
+    return limits.max, limits.min
+end
+
+# Rating rows of a monitored arc under one outage, bounded at each step by `_row_bounds`.
 function _add_rating_rows!(
     container::OptimizationContainer,
     con_ub::SparseAxisArray,
@@ -536,21 +521,19 @@ function _add_rating_rows!(
     outage_id::String,
     name::String,
     time_steps::UnitRange{Int},
-    step_limits::Union{_FlowLimits, Vector{_FlowLimits}},
+    bounds::Union{_ScaledRatingBounds, _FlowLimits, Vector{_FlowLimits}},
 ) where {V <: PSY.ACTransmission}
     jump_model = get_jump_model(container)
     for t in time_steps
         expression = expressions[outage_id, name, t]
-        limits = _at(step_limits, t)
         upper_slack, lower_slack =
             _rating_row_slacks(slacks, container, V, outage_id, name, t)
+        upper, lower = _row_bounds(bounds, t)
         con_ub[outage_id, name, t] = _add_rating_row!(
-            jump_model, expression, upper_slack, -1.0, JuMP.MOI.LessThan{Float64},
-            limits.max,
+            jump_model, expression, upper_slack, -1.0, JuMP.MOI.LessThan{Float64}, upper,
         )
         con_lb[outage_id, name, t] = _add_rating_row!(
-            jump_model, expression, lower_slack, 1.0, JuMP.MOI.GreaterThan{Float64},
-            limits.min,
+            jump_model, expression, lower_slack, 1.0, JuMP.MOI.GreaterThan{Float64}, lower,
         )
     end
     return
@@ -719,7 +702,7 @@ function _add_arc_rating_rows!(
         )
         _add_rating_rows!(
             container, con_ub, con_lb, slacks, expressions, V, outage_id, name,
-            time_steps, ratings, shares,
+            time_steps, _ScaledRatingBounds(ratings, shares),
         )
     else
         _add_rating_rows!(
