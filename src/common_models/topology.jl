@@ -36,8 +36,9 @@ function construct_topology_sequence!(
         _collect_removed!(removed, IOM.get_component_type(key), container, key, sys)
     end
     ts = PNM.TopologySequence(matrix, sys, removed)
+    first_steps = _topology_first_steps(ts, time_steps)
     post_contingency = _PostContingencyNetworks(
-        uuid => _post_contingency_networks(ts, uuid, time_steps) for
+        uuid => _post_contingency_networks(ts, uuid, time_steps, first_steps) for
         uuid in keys(PNM.get_registered_contingencies(matrix))
     )
     PNM.retain_modifications!(
@@ -52,21 +53,22 @@ end
 """
 The `PNM.PostContingencyNetwork` of the registered contingency `uuid` at every step of a
 topology sequence, marked as no change where every one of its components is already out.
-PNM resolves each topology once, on its first step, and steps on the same topology share
-that network object.
+PNM resolves each topology once, on its first step `first_steps[t]` as
+`_topology_first_steps` returns it, and steps on the same topology share that network
+object.
 """
 function _post_contingency_networks(
     ts::PNM.TopologySequence,
     uuid::Int,
     time_steps::UnitRange{Int},
+    first_steps::Vector{Int},
 )
     networks = _StepPostContingencyNetworks(
         Vector{PNM.PostContingencyNetwork}(undef, length(time_steps)),
         falses(length(time_steps)),
     )
-    first_step_of_topology = Dict{Int, Int}()
     for t in time_steps
-        first_step = get!(first_step_of_topology, PNM.get_topology_index(ts, t), t)
+        first_step = first_steps[t]
         if first_step == t
             PNM.has_post_contingency_network(ts, t, uuid) || continue
             _store_post_contingency_network!(
