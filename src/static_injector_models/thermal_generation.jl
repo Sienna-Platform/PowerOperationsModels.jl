@@ -1474,10 +1474,27 @@ function add_constraints!(
     V <: AbstractThermalDispatchFormulation,
     W <: AbstractNetworkModel,
 }
+    if !has_container_key(container, OnStatusParameter, U)
+        add_linear_ramp_constraints!(container, T, ActivePowerVariable, devices, model, W)
+        return
+    end
+    # The gated rows read the status before t = 1. A dispatch model has that status only
+    # with an OnStatusParameter, whose source also fills the simulation state.
+    add_initial_condition!(container, devices, V(), DeviceStatus())
+    initial_status = Dict{String, IOM.JuMPOrFloat}()
+    for ic in get_initial_condition(container, DeviceStatus(), U)
+        initial_status[get_component_name(ic)] = _initial_status_quantity(get_value(ic))
+    end
     add_commitment_gated_linear_ramp_constraints!(
-        container, T, ActivePowerVariable, devices, model, W)
+        container, T, ActivePowerVariable,
+        IOM.get_parameter_array(container, OnStatusParameter, U), initial_status,
+        devices, model)
     return
 end
+
+# A must-run unit has a DeviceStatus initial condition with no value: it is always on.
+_initial_status_quantity(::Nothing) = 1.0
+_initial_status_quantity(value::IOM.JuMPOrFloat) = value
 
 # multi-start commitment ramping limits: linear with PowerAboveMinimumVariable.
 function add_constraints!(

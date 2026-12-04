@@ -154,6 +154,24 @@ function mock_construct_devices!(
     models;
     built_for_recurrent_solves = false,
 )
+    _mock_prepare!(problem, models, built_for_recurrent_solves)
+    _mock_construct_stages!(problem, models)
+    return
+end
+
+# A rebuild as in `IOM.rebuild_model!`: the reset keeps the parameter containers, so the
+# second build reads the parameter values that the test wrote after the first build.
+function mock_rebuild_devices!(problem::IOM.DecisionModel{MockOperationProblem}, models)
+    IOM.reset_optimization_model!(IOM.get_optimization_container(problem))
+    _mock_construct_stages!(problem, models)
+    return
+end
+
+function _mock_prepare!(
+    problem::IOM.DecisionModel{MockOperationProblem},
+    models,
+    built_for_recurrent_solves::Bool,
+)
     for model in models
         set_device_model!(problem.template, model)
         # The mock skips `validate_template!`, which is what fills the device cache the
@@ -184,6 +202,11 @@ function mock_construct_devices!(
     )
     IOM.get_optimization_container(problem).built_for_recurrent_solves =
         built_for_recurrent_solves
+    return
+end
+
+function _mock_construct_stages!(problem::IOM.DecisionModel{MockOperationProblem}, models)
+    template = IOM.get_template(problem)
     POM.initialize_system_expressions!(
         IOM.get_optimization_container(problem),
         IOM.get_network_model(template),

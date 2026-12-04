@@ -678,7 +678,10 @@ function _add_reserves_variable_cost_to_objective!(
     @debug "PWL Variable Cost" _group = LOG_GROUP_COST_FUNCTIONS PSY.get_name(component)
     dir = _reserve_offer_direction(component)
     IS.@assert_op objective_function_multiplier(T, U) == IOM.get_objective_sign(dir)
-    _validate_pwl_cost_curve(dir, component, PSY.get_variable(component))
+    # A time series curve is checked at each time step when its parameter is filled.
+    if !_ordc_is_ts(component)
+        _validate_pwl_cost_curve(dir, component, PSY.get_variable(component))
+    end
     add_pwl_cost_term!(dir, container, component, T, U)
     return
 end

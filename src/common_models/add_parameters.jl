@@ -702,7 +702,7 @@ function _device_offer_curve_ts_key(
         AbstractPiecewiseLinearBreakpointParameter,
     },
 }
-    curve = _get_parameter_field(T, PSY.get_operation_cost(device))
+    curve = get_parameter_field(T, PSY.get_operation_cost(device))
     return IS.get_time_series_key(PSY.get_value_curve(curve))
 end
 
@@ -811,15 +811,8 @@ function _add_objective_function_parameters!(
     parent_mult = IOM.get_multiplier_array_data(param_container)
     for (i, (ts_name, device_name, device)) in
         enumerate(zip(ts_names, device_names, active_devices))
-        raw_ts_vals =
-            IOM.get_time_series_initial_values!(
-                container,
-                ts_type,
-                device,
-                ts_name;
-                interval = ts_interval,
-            )
-        _validate_offer_curve_values(T, device, raw_ts_vals)
+        raw_ts_vals = _initial_cost_parameter_values(
+            T, container, ts_type, device, ts_name, ts_interval)
         ts_vals = IOM.unwrap_for_param.((param_instance,), raw_ts_vals, (additional_axes,))
         @assert all(_size_wrapper.(ts_vals) .== (length.(additional_axes),))
         # PWL/cost-function path: parameter values from `unwrap_for_param` are
@@ -834,17 +827,29 @@ function _add_objective_function_parameters!(
     return
 end
 
-# Slopes and breakpoints share one series. Check it once, on the breakpoint parameter.
-_validate_offer_curve_values(::Type{<:ParameterType}, ::PSY.Component, ::AbstractVector) =
-    nothing
-
-function _validate_offer_curve_values(
-    ::Type{T},
+_initial_cost_parameter_values(
+    ::Type{<:ObjectiveFunctionParameter},
+    container::OptimizationContainer,
+    ts_type::Type{<:PSY.TimeSeriesData},
     device::PSY.Component,
-    raw_ts_vals::AbstractVector,
+    ts_name::String,
+    interval::Dates.Period,
+) = IOM.get_time_series_initial_values!(
+    container, ts_type, device, ts_name; interval = interval)
+
+# Slopes and breakpoints share one series. Check it once, on the breakpoint parameter.
+function _initial_cost_parameter_values(
+    ::Type{T},
+    container::OptimizationContainer,
+    ts_type::Type{<:PSY.TimeSeriesData},
+    device::PSY.Component,
+    ts_name::String,
+    interval::Dates.Period,
 ) where {T <: AbstractPiecewiseLinearBreakpointParameter}
-    _validate_pwl_cost_series(get_pwl_cost_sense(T), device, raw_ts_vals)
-    return
+    values = IOM.get_time_series_initial_values!(
+        container, ts_type, device, ts_name; interval = interval)
+    _validate_pwl_cost_series(get_pwl_cost_sense(T), device, values)
+    return values
 end
 
 # Device entry: batch all components of a type into one names-axis container
@@ -1051,15 +1056,19 @@ function _add_parameters!(
     W <: AbstractThermalFormulation,
 } where {D <: PSY.ThermalGen}
     @debug "adding" T D U _group = IOM.LOG_GROUP_OPTIMIZATION_CONTAINER
-    committable = [d for d in devices if !is_must_run(d)]
-    names = PSY.get_name.(committable)
+    names = [PSY.get_name(d) for d in devices if !is_must_run(d)]
     time_steps = get_time_steps(container)
     parameter_container =
         add_variable_value_parameter_container!(container, T, D, key, names, time_steps)
     jump_model = get_jump_model(container)
     parent_mult = IOM.get_multiplier_array_data(parameter_container)
     parent_param = IOM.get_parameter_array_data(parameter_container)
-    for (i, d) in enumerate(committable)
+    i = 0
+    for d in devices
+        if is_must_run(d)
+            continue
+        end
+        i += 1
         IOM._set_multiplier_at!(
             parent_mult,
             get_parameter_multiplier(T, d, W),

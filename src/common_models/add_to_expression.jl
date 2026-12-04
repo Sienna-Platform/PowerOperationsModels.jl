@@ -2751,27 +2751,6 @@ function add_to_expression!(
     return
 end
 
-function add_cost_to_expression!(
-    container::OptimizationContainer,
-    ::Type{S},
-    cost_expression::JuMP.AbstractJuMPScalar,
-    component::T,
-    time_period::Int,
-) where {
-    S <: CostExpressions,
-    T <: PSY.AbstractReserve,
-}
-    if has_container_key(container, S, T, PSY.get_name(component))
-        device_cost_expression = get_expression(container, S, T, PSY.get_name(component))
-        component_name = PSY.get_name(component)
-        JuMP.add_to_expression!(
-            device_cost_expression[component_name, time_period],
-            cost_expression,
-        )
-    end
-    return
-end
-
 # Per-device fuel consumption term builders, dispatched on the value-curve type so the
 # decision of how to translate the curve into JuMP terms is a method-resolution problem
 # rather than a runtime branch.
@@ -3057,30 +3036,6 @@ function add_to_expression!(
     component::T,
     time_period::Int,
 ) where {S <: Union{CostExpressions, FuelConsumptionExpression}, T <: PSY.Component}
-    if has_container_key(container, S, T)
-        device_cost_expression = get_expression(container, S, T)
-        component_name = PSY.get_name(component)
-        JuMP.add_to_expression!(
-            device_cost_expression[component_name, time_period],
-            cost_expression,
-        )
-    end
-    return
-end
-
-# Add a reserve service's demand-curve cost term into the dense `(service_name, time)`
-# cost-expression container at this service/time slot (a no-op if the container was not built).
-# Same shape as the device `ProductionCostExpression` path above.
-function add_to_expression!(
-    container::OptimizationContainer,
-    ::Type{S},
-    cost_expression::JuMP.AbstractJuMPScalar,
-    component::T,
-    time_period::Int,
-) where {
-    S <: CostExpressions,
-    T <: PSY.AbstractReserve,
-}
     if has_container_key(container, S, T)
         device_cost_expression = get_expression(container, S, T)
         component_name = PSY.get_name(component)

@@ -77,23 +77,17 @@ function validate_occ_component(
     ::Type{StartupCostParameter},
     device::PSY.ThermalMultiStart,
 )
-    startup = PSY.get_start_up(PSY.get_operation_cost(device))
-    return _validate_startup_eltype(startup, device)
-end
-
-# A TS-backed startup is a bare time-series key referencing NTuple{3, Float64} stages.
-# Keys carry no element type (`eltype(typeof(key))` is `Any` for every key type, so any
-# check against it is unsatisfiable); the referenced series' element type is validated
-# when the parameter is populated (IOM `time_series_utils`).
-_validate_startup_eltype(::IS.TimeSeriesKey, ::PSY.ThermalMultiStart) = nothing
-
-function _validate_startup_eltype(startup, device::PSY.ThermalMultiStart)
-    _validate_eltype(
-        Union{Float64, NTuple{3, Float64}, PSY.StartUpStages},
-        device,
-        startup,
-        " startup cost",
-    )
+    op_cost = PSY.get_operation_cost(device)
+    # A time series key has no element type. IOM checks the element type of the series
+    # when it fills the parameter.
+    if !_has_parameter_time_series(op_cost)
+        _validate_eltype(
+            Union{Float64, NTuple{3, Float64}, PSY.StartUpStages},
+            device,
+            PSY.get_start_up(op_cost),
+            " startup cost",
+        )
+    end
     return
 end
 
@@ -138,24 +132,15 @@ function validate_occ_component(
     return
 end
 
-function validate_occ_component(
-    ::Type{IncrementalCostAtMinParameter},
+function validate_market_bid_cost(
     device::Union{PSY.RenewableDispatch, PSY.Storage},
+    incremental::Bool,
+    decremental::Bool,
 )
+    _validate_market_bid_offers(device, incremental, decremental)
     offer = PSY.get_minimum_energy_offer(PSY.get_operation_cost(device))
     if _has_nonzero_static_cost(offer)
         @warn "Nonzero minimum-energy offer detected for renewable generation or storage device $(get_name(device))."
-    end
-    return
-end
-
-function validate_occ_component(
-    ::Type{DecrementalCostAtMinParameter},
-    device::PSY.Storage,
-)
-    offer = PSY.get_minimum_energy_offer(PSY.get_operation_cost(device))
-    if _has_nonzero_static_cost(offer)
-        @warn "Nonzero minimum-energy offer detected for storage device $(get_name(device))."
     end
     return
 end
@@ -340,7 +325,8 @@ end
 
 Multiplier of the offset of the link row, for each time step: the `OnVariable` of the
 unit, its `OnStatusParameter`, ones for a constant offset, or zeros for a row with no
-offset. The build and the offset update read it, so they cannot disagree.
+offset. The multiplier is zero at the steps where the component status is inactive. The
+build and the offset update read it, so they cannot disagree.
 """
 function get_pwl_offset_multipliers(
     container::OptimizationContainer,
@@ -352,7 +338,31 @@ function get_pwl_offset_multipliers(
     U <: VariableType,
     D <: Union{AbstractDeviceFormulation, AbstractServiceFormulation},
 }
-    return _kind_multipliers(pwl_offset_kind(T, U, D), container, component)
+    return _apply_component_statuses(
+        _kind_multipliers(pwl_offset_kind(T, U, D), container, component),
+        IOM.get_component_statuses(container, T),
+        PSY.get_name(component),
+        get_time_steps(container),
+    )
+end
+
+_apply_component_statuses(
+    multipliers::Vector,
+    ::IOM.AllComponentsActive,
+    ::String,
+    ::UnitRange{Int},
+) = multipliers
+
+function _apply_component_statuses(
+    multipliers::Vector,
+    statuses::IOM.ComponentStatusArray,
+    name::String,
+    time_steps::UnitRange{Int},
+)
+    return [
+        IOM.get_component_status(statuses, name, t) * multipliers[i] for
+        (i, t) in enumerate(time_steps)
+    ]
 end
 
 function _kind_multipliers(

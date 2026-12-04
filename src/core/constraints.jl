@@ -26,7 +26,8 @@ The specified constraint is generally formulated as:
 struct AreaParticipationAssignmentConstraint <: ConstraintType end
 struct BalanceAuxConstraint <: ConstraintType end
 # Links a device's per-service reserve OFFER blocks to its reserve award:
-# `Σ_k δ[(service, device, k, t)] == ActivePowerReserveVariable[(service, device, t)]`.
+# `ActivePowerReserveVariable[(service, device, t)] == Σ_k δ[(service, device, k, t)]`.
+# The row is stored in this order, so its dual has the opposite sign of the psy5 row.
 struct ReserveOfferLinkingConstraint <: IOM.AbstractPiecewiseLinearBlockConstraint end
 
 """
