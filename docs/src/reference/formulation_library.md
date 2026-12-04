@@ -817,6 +817,7 @@ With the default `"piecewise"`, the curve gets SOS2 rows on its breakpoint weigh
 It is exact whenever the extra steam is worth less than the CT fuel it would take; otherwise the model can mix far breakpoints and overstate the exhaust.
 `"max_load"` and `"min_load"` replace a convex curve with its last or first segment, extended over the whole range, which never overstates the exhaust and adds no SOS2 rows.
 A linear CT curve is exact under all four.
+The heat recovered from a CT at its lowest output must cover the HRSG heat loss, since the heat sent to steam turbines cannot be negative; otherwise the build fails.
 Duct firing with a positive minimum, a no-load fuel, a VOM cost, a startup offtake or a time series price is refused.
 A block whose steam turbine takes HEAT, with no plant model in the template, fails the build.
 

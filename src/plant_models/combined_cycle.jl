@@ -625,17 +625,104 @@ function add_exhaust_sos2!(
     return
 end
 
-# The lowest output the steam turbine makes from recovered heat at each step.
-heat_only_min_power(
+# The lowest output a unit runs at when on, at each step, under its formulation.
+formulation_min_power(
     container::OptimizationContainer,
     device::PSY.ThermalGen,
     ::Type{<:AbstractDeviceFormulation},
 ) = min_active_power_values(container, device)
-heat_only_min_power(
+formulation_min_power(
     container::OptimizationContainer,
     ::PSY.ThermalGen,
     ::Type{ThermalDispatchNoMin},
 ) = zeros(length(get_time_steps(container)))
+
+# The CT fuel the exhaust reads at the CT's lowest output. The weights of a piecewise curve
+# put that output on its first breakpoint.
+function lowest_exhaust_fuel(
+    container::OptimizationContainer,
+    devices_template::DevicesModelContainer,
+    exhaust::ExhaustLine,
+    ct::PSY.ThermalGen,
+)
+    curve = member_energy_input_curve(ct)
+    return lowest_exhaust_fuel(
+        container, devices_template, exhaust, ct, curve, PSY.get_value_curve(curve))
+end
+
+function lowest_exhaust_fuel(
+    container::OptimizationContainer,
+    devices_template::DevicesModelContainer,
+    ::ExhaustLine,
+    ct::D,
+    curve::PSY.EnergyInputCurve,
+    value_curve::PSY.LinearCurve,
+) where {D <: PSY.ThermalGen}
+    formulation = get_formulation(devices_template[nameof(D)])
+    pmin = minimum(formulation_min_power(container, ct, formulation))
+    return system_slope(container, ct, curve) * pmin + PSY.get_constant_term(value_curve)
+end
+
+lowest_exhaust_fuel(
+    ::OptimizationContainer,
+    devices_template::DevicesModelContainer,
+    ::ExhaustLine,
+    ct::PSY.ThermalGen,
+    ::PSY.EnergyInputCurve,
+    value_curve::PSY.PiecewisePointCurve,
+) = first(PSY.get_y_coords(device_breakpoints(devices_template, ct, value_curve)))
+
+function lowest_exhaust_fuel(
+    ::OptimizationContainer,
+    devices_template::DevicesModelContainer,
+    exhaust::SegmentExhaust,
+    ct::PSY.ThermalGen,
+    ::PSY.EnergyInputCurve,
+    value_curve::PSY.PiecewisePointCurve,
+)
+    data = IS.get_function_data(value_curve)
+    slopes = IS.get_slopes(data)
+    k = segment_index(exhaust, slopes)
+    point = PSY.get_points(data)[k]
+    x_low = first(PSY.get_x_coords(device_breakpoints(devices_template, ct, value_curve)))
+    return point.y + slopes[k] * (x_low - point.x)
+end
+
+heat_loss_hint(::ExhaustLine) =
+    "lower the block's `hrsg_heat_loss` or check the CT fuel curve"
+heat_loss_hint(::MaxLoadExhaust) =
+    "use the \"min_load\" or \"piecewise\" `$(EXHAUST_LINE_ATTRIBUTE)`, or lower the " *
+    "block's `hrsg_heat_loss`"
+
+"""
+The heat the HRSG row recovers from a committed CT must cover the HRSG heat loss, since the
+heat sent to steam turbines cannot be negative. Otherwise the row keeps the CT from its low
+range, and a CT that is always on can leave the model infeasible.
+"""
+function check_exhaust_covers_heat_loss(
+    container::OptimizationContainer,
+    devices_template::DevicesModelContainer,
+    exhaust::ExhaustLine,
+    block::PSY.CombinedCycleBlock,
+    ct::PSY.ThermalGen,
+)
+    recovered =
+        PSY.get_heat_recovery_to_steam_factor(block) *
+        lowest_exhaust_fuel(container, devices_template, exhaust, ct)
+    heat_loss = PSY.get_hrsg_heat_loss(block)
+    if recovered < heat_loss
+        units = PSY.get_energy_input_units(member_energy_input_curve(ct))
+        throw(
+            IS.ConflictingInputsError(
+                "CT $(PSY.get_name(ct)) in block $(PSY.get_name(block)) recovers " *
+                "$(round(recovered; digits = 3)) $(units)/h at its lowest output, below " *
+                "the HRSG heat loss of $(heat_loss) $(units)/h, so it could not run " *
+                "there; $(heat_loss_hint(exhaust))",
+            ),
+        )
+    end
+    return
+end
 
 ################################## Variables ###############################################
 
@@ -823,34 +910,43 @@ function add_constraints!(
     return
 end
 
-"""
-Rows of the steam turbines with duct firing: the duct limit by committed CT share, the range
-of the output from recovered heat, and the duct fuel, priced at the duct curve's fuel price
-in the block's `FuelConsumptionExpression`, `FuelCostExpression` and the objective.
-"""
-# Checked here, not in validation, to see the formulation's minimum and its time series.
+# Checked here, not in validation, to see the formulation's minimum and its time series. A
+# turbine that can turn off is off in the steps its minimum is above the cap, so it fails
+# only when no step is left; a turbine that is always on fails at any such step.
 function check_heat_only_range(
     block::PSY.CombinedCycleBlock,
     ca::PSY.ThermalGen,
     heat_only_max::Float64,
     pmin::Vector{Float64},
     base_power::Float64,
+    can_turn_off::Bool,
 )
-    if heat_only_max < maximum(pmin)
-        heat_only_mw = round(heat_only_max * base_power; digits = 3)
-        pmin_mw = round(maximum(pmin) * base_power; digits = 3)
-        throw(
-            IS.ConflictingInputsError(
-                "Duct firing of steam turbine $(PSY.get_name(ca)) in block " *
-                "$(PSY.get_name(block)) leaves at most $(heat_only_mw) MW from recovered " *
-                "heat, below the turbine's minimum of $(pmin_mw) MW; the turbine could " *
-                "never be on",
-            ),
-        )
+    conflicting = pmin .> heat_only_max
+    any(conflicting) || return
+    if can_turn_off && !all(conflicting)
+        return
     end
-    return
+    heat_only_mw = round(heat_only_max * base_power; digits = 3)
+    pmin_mw = round(minimum(pmin[conflicting]) * base_power; digits = 3)
+    if can_turn_off
+        reason = "the turbine could never be on"
+    else
+        reason = "the turbine is always on"
+    end
+    throw(
+        IS.ConflictingInputsError(
+            "Duct firing of steam turbine $(PSY.get_name(ca)) in block " *
+            "$(PSY.get_name(block)) leaves at most $(heat_only_mw) MW from recovered " *
+            "heat, below the turbine's minimum of $(pmin_mw) MW; $(reason)",
+        ),
+    )
 end
 
+"""
+Rows of the steam turbines with duct firing: the duct limit by committed CT share, the range
+of the output from recovered heat, and the duct fuel, priced at the duct curve's fuel price
+in the block's `FuelConsumptionExpression`, `FuelCostExpression` and the objective.
+"""
 function add_duct_firing!(
     container::OptimizationContainer,
     blocks::Vector{CombinedCycleBlockData},
@@ -890,9 +986,10 @@ function add_duct_firing!(
         n_cts = length(unique(id for hrsg in feeding for id in hrsg.ct_ids))
         cts = unique(IS.get_id, PSY.ThermalGen[ct for hrsg in feeding for ct in hrsg.cts])
         formulation = get_formulation(devices_template[nameof(typeof(ca))])
-        pmin = heat_only_min_power(container, ca, formulation)
+        pmin = formulation_min_power(container, ca, formulation)
         heat_only_max = PSY.get_active_power_limits(ca, u"SU").max - duct_max
-        check_heat_only_range(block, ca, heat_only_max, pmin, base_power)
+        check_heat_only_range(block, ca, heat_only_max, pmin, base_power,
+            !has_constant_commitment(container, devices_template, ca))
         fuel_rate = system_slope(container, ca, curve) * dt
         price = IS.get_energy_input_cost(curve)
         for t in time_steps

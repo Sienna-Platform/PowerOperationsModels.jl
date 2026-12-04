@@ -371,6 +371,31 @@ end
     end
 end
 
+const _CC_STEEP_PWL =
+    PSY.PiecewisePointCurve([(65.0, 300.0), (100.0, 500.0), (170.0, 1700.0)])
+
+@testset "Combined cycle exhaust at the CT minimum may sit on the first segment" begin
+    # The first segment is exact at 65 MW: 0.3 * 300 covers the heat loss of 5.
+    _, status, _ =
+        _cc_build(
+            _cc_system(; ct_curve = _CC_STEEP_PWL),
+            _cc_template(; exhaust = "min_load"),
+        )
+    @test status == IOM.ModelBuildStatus.BUILT
+end
+
+@testset "Combined cycle heat-only cap against a minimum that changes over time" begin
+    sys = _cc_system()
+    block = only(PSY.get_supplemental_attributes(PSY.CombinedCycleBlock, sys))
+    alta = get_component(PSY.ThermalStandard, sys, "Alta")
+    # A turbine that can turn off is off in the step whose minimum is above the cap.
+    @test isnothing(POM.check_heat_only_range(block, alta, 0.7, [0.5, 0.8], 100.0, true))
+    @test_throws "minimum of 80.0 MW; the turbine is always on" POM.check_heat_only_range(
+        block, alta, 0.7, [0.5, 0.8], 100.0, false)
+    @test_throws "minimum of 75.0 MW; the turbine could never be on" POM.check_heat_only_range(
+        block, alta, 0.7, [0.75, 0.8], 100.0, true)
+end
+
 @testset "Combined cycle validation errors" begin
     cases = [
         (
@@ -390,6 +415,18 @@ end
             _cc_system(; duct = _cc_duct(; max = 25.0)),
             _cc_template(),
             "leaves at most 15.0 MW from recovered heat, below the turbine's minimum of 20.0 MW",
+        ),
+        # 0.3 * (9 * 65 + 50) MMBtu/h at Park City's 65 MW minimum.
+        (
+            _cc_system(; heat_loss = 1000.0),
+            _cc_template(),
+            "CT Park City in block cc recovers 190.5 MMBtu/h at its lowest output, below the HRSG heat loss of 1000.0 MMBtu/h",
+        ),
+        # The last segment, 17.14 MMBtu/MWh through (100, 500), is -100 at Park City's 65 MW.
+        (
+            _cc_system(; ct_curve = _CC_STEEP_PWL),
+            _cc_template(; exhaust = "max_load"),
+            "recovers -30.0 MMBtu/h at its lowest output",
         ),
         (
             _cc_system(),
