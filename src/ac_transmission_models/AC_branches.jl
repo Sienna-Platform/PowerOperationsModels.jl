@@ -633,16 +633,9 @@ function _add_flow_rate_constraints!(
         container, FlowRateConstraint, T, branch_names, time_steps; meta = "ub",
     )
 
-    # Gated on the parameter container: a configured rating time series that no branch of
-    # this type carries creates no container, and every branch takes its static rating.
-    ts_branch_names = Set{String}()
-    if has_container_key(container, BranchRatingTimeSeriesParameter, T)
-        param_container = get_parameter(container, BranchRatingTimeSeriesParameter, T)
-        ts_branch_names = Set(axes(get_multiplier_array(param_container), 1))
-    end
-
+    ts_branch_names = _rating_ts_branch_names(container, T)
     use_slacks = get_use_slacks(device_model)
-    _foreach_branch(reps) do rep
+    for rep in reps
         if rep.name in ts_branch_names
             _add_flow_rate_constraint_with_parameters!(
                 container,
@@ -666,6 +659,19 @@ function _add_flow_rate_constraints!(
         end
     end
     return
+end
+
+# Gated on the parameter container: a configured rating time series that no branch of this
+# type carries creates no container, and every branch takes its static rating.
+function _rating_ts_branch_names(
+    container::OptimizationContainer,
+    ::Type{T},
+) where {T <: PSY.ACTransmission}
+    if !has_container_key(container, BranchRatingTimeSeriesParameter, T)
+        return Set{String}()
+    end
+    param_container = get_parameter(container, BranchRatingTimeSeriesParameter, T)
+    return Set{String}(axes(get_multiplier_array(param_container), 1))
 end
 
 function _add_flow_rate_constraint_with_parameters!(
