@@ -218,11 +218,16 @@ function add_expressions!(
     shift_down = get_variable(container, ShiftDownActivePowerVariable, D)
     param_container = get_parameter(container, ActivePowerTimeSeriesParameter, D)
     multiplier = get_multiplier_array(param_container)
-    for t in time_steps, d in devices
+    status = get_component_statuses(container, D)
+    for d in devices
         name = PSY.get_name(d)
-        expression[name, t] =
-            get_parameter_column_refs(param_container, name)[t] * multiplier[name, t] +
-            shift_up[name, t] - shift_down[name, t]
+        status_row = _status_row(status, name, time_steps)
+        refs = get_parameter_column_refs(param_container, name)
+        for t in time_steps
+            expression[name, t] =
+                refs[t] * (multiplier[name, t] * status_row[t]) +
+                shift_up[name, t] - shift_down[name, t]
+        end
     end
     return
 end

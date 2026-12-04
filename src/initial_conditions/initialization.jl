@@ -103,10 +103,13 @@ function build_initial_conditions_model!(
     )
     TimerOutputs.disable_timer!(BUILD_PROBLEMS_TIMER)
 
+    # The initial conditions template models the same component types as the model's
+    # template, so it reads the same schedules.
     build_problem!(
         model.internal.initial_conditions_model_container,
         template,
         get_system(model),
+        scheduled_components(model),
     )
     TimerOutputs.enable_timer!(BUILD_PROBLEMS_TIMER)
     return template
