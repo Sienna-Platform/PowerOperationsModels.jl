@@ -254,8 +254,34 @@ function IOM.get_min_max_bound_values(
     W <: AbstractThermalFormulation,
 }
     limits = get_min_max_bounds(d, RampConstraint, W)
-    return _min_max_bound_values(
-        AbsoluteBase(), limits, d, min_active_power_values(container, d))
+    pmin = _in_service_minimum(
+        min_active_power_values(container, d),
+        _status_row(
+            get_component_statuses(container, V),
+            PSY.get_name(d),
+            get_time_steps(container),
+        ),
+    )
+    return _min_max_bound_values(AbsoluteBase(), limits, d, pmin)
+end
+
+# The ramp rows allow a shutdown at step `t` to drop by the minimum at `t`. At a step where
+# the unit is out of service, the minimum is the one it shuts down from: that of the last
+# in-service step before it. Before the first in-service step, as at an outage from the
+# first step, it is the first in-service minimum. A unit out at every step keeps `pmin`.
+function _in_service_minimum(pmin::Vector{Float64}, status_row::Vector{Float64})
+    first_in = findfirst(!iszero, status_row)
+    isnothing(first_in) && return pmin
+    values = copy(pmin)
+    previous = pmin[first_in]
+    for t in eachindex(values)
+        if iszero(status_row[t])
+            values[t] = previous
+        else
+            previous = values[t]
+        end
+    end
+    return values
 end
 
 function _static_limit_values(container::OptimizationContainer, limits)
