@@ -179,17 +179,17 @@ function initial_conditions!(
 end
 
 ############################# Power Constraints ###########################
-get_min_max_limits(
+get_min_max_bounds(
     device::PSY.Storage,
     ::Type{<:ReactivePowerVariableLimitsConstraint},
     ::Type{<:AbstractStorageFormulation},
 ) = PSY.get_reactive_power_limits(device, u"SU")
-get_min_max_limits(
+get_min_max_bounds(
     device::PSY.Storage,
     ::Type{InputActivePowerVariableLimitsConstraint},
     ::Type{<:AbstractStorageFormulation},
 ) = PSY.get_input_active_power_limits(device, u"SU")
-get_min_max_limits(
+get_min_max_bounds(
     device::PSY.Storage,
     ::Type{OutputActivePowerVariableLimitsConstraint},
     ::Type{<:AbstractStorageFormulation},
@@ -262,16 +262,18 @@ function _add_deployment_upper_bound!(
     ss_var = with_reservation ? get_variable(container, ReservationVariable, V) : nothing
 
     constraint = add_constraints_container!(container, T, V, names, time_steps)
-    for d in devices, t in time_steps
+    for d in devices
         ci_name = PSY.get_name(d)
-        effective_power =
-            power_var[ci_name, t] + r_inc[ci_name, t] - r_dec[ci_name, t]
-        bound = IOM.get_bound(IOM.UpperBound(), IOM.get_min_max_limits(d, T, W))
-        bin = with_reservation ? _reservation_factor(T, ss_var, ci_name, t) : 1.0
-        IOM.add_range_bound_constraint!(
-            IOM.UpperBound(), jump_model, constraint, ci_name, t,
-            effective_power, bound, bin,
-        )
+        bound = IOM.get_bound(IOM.UpperBound(), IOM.get_min_max_bounds(d, T, W))
+        for t in time_steps
+            effective_power =
+                power_var[ci_name, t] + r_inc[ci_name, t] - r_dec[ci_name, t]
+            bin = with_reservation ? _reservation_factor(T, ss_var, ci_name, t) : 1.0
+            IOM.add_range_bound_constraint!(
+                IOM.UpperBound(), jump_model, constraint, ci_name, t,
+                effective_power, bound, bin,
+            )
+        end
     end
     return
 end
@@ -320,13 +322,15 @@ function add_reservation_exclusivity_constraints!(
     ss_var = get_variable(container, ReservationVariable, V)
     constraint =
         add_constraints_container!(container, T, V, names, time_steps; meta = "exclusivity")
-    for d in devices, t in time_steps
+    for d in devices
         name = PSY.get_name(d)
-        bound = IOM.get_bound(IOM.UpperBound(), IOM.get_min_max_limits(d, T, W))
-        IOM.add_range_bound_constraint!(
-            IOM.UpperBound(), jump_model, constraint, name, t,
-            power_var[name, t], bound, _reservation_factor(T, ss_var, name, t),
-        )
+        bound = IOM.get_bound(IOM.UpperBound(), IOM.get_min_max_bounds(d, T, W))
+        for t in time_steps
+            IOM.add_range_bound_constraint!(
+                IOM.UpperBound(), jump_model, constraint, name, t,
+                power_var[name, t], bound, _reservation_factor(T, ss_var, name, t),
+            )
+        end
     end
     return
 end
@@ -347,7 +351,7 @@ end
 """
 Min and max limits for Energy Capacity Constraint and AbstractStorageFormulation
 """
-function get_min_max_limits(
+function get_min_max_bounds(
     d::PSY.Storage,
     ::Type{StateofChargeLimitsConstraint},
     ::Type{<:AbstractStorageFormulation},
@@ -999,8 +1003,9 @@ function _planned_energy_at(
     elapsed_steps::Float64,
     last_step::Int,
 )
-    b = t - 1 + ceil(Int, elapsed_steps)
-    fraction = elapsed_steps - (ceil(Int, elapsed_steps) - 1)
+    k = ceil(Int, elapsed_steps)
+    b = t - 1 + k
+    fraction = elapsed_steps - (k - 1)
     at_boundary = _planned_energy(initial_energy, energy_var, name, b, last_step)
     if fraction >= 1.0
         return at_boundary
@@ -1069,11 +1074,9 @@ whole deployment.
 """
 function _add_deployment_coverage!(
     container::OptimizationContainer,
-    ::Type{T},
     devices::Vector{V},
-) where {T <: ConstraintType, V <: PSY.Storage}
+) where {V <: PSY.Storage}
     time_steps = get_time_steps(container)
-    last_step = last(time_steps)
     step_seconds = Dates.value(Dates.Second(get_resolution(container)))
     step_hours = step_seconds / SECONDS_IN_HOUR
     names = [PSY.get_name(x) for x in devices]
@@ -1087,8 +1090,8 @@ function _add_deployment_coverage!(
     end
     for service in services_set
         n_steps = PSY.get_sustained_time(service) / step_seconds
-        add_constraints_container!(container, T, V, names, time_steps,
-            1:ceil(Int, n_steps);
+        add_constraints_container!(container, ReserveCoverageConstraint, V, names,
+            time_steps, 1:ceil(Int, n_steps);
             meta = "$(_service_container_meta(service))_$(_deployment_side(service))",
         )
     end
@@ -1098,11 +1101,11 @@ function _add_deployment_coverage!(
         name = PSY.get_name(storage)
         initial_energy = get_value(ic)
         efficiency = PSY.get_efficiency(storage)
-        capacity =
-            PSY.get_storage_capacity(storage, u"SU") *
-            PSY.get_conversion_factor(storage)
-        level_limits = PSY.get_storage_level_limits(storage)
-        soc_limits = (min = level_limits.min * capacity, max = level_limits.max * capacity)
+        soc_limits = get_min_max_bounds(
+            storage,
+            StateofChargeLimitsConstraint,
+            StorageDispatchWithReserves,
+        )
         for service in PSY.get_services(storage)
             meta = _service_container_meta(service)
             n_steps = PSY.get_sustained_time(service) / step_seconds
@@ -1110,19 +1113,44 @@ function _add_deployment_coverage!(
                 get_variable(container, AncillaryServiceVariableDischarge, V, meta)
             reserve_charge =
                 get_variable(container, AncillaryServiceVariableCharge, V, meta)
-            rows = get_constraint(container, T(), V, "$(meta)_$(_deployment_side(service))")
-            for t in time_steps
-                rate = _deployment_energy_rate(service,
-                    reserve_discharge[name, t], reserve_charge[name, t], efficiency)
-                for j in 1:ceil(Int, n_steps)
-                    elapsed_steps = min(Float64(j), n_steps)
-                    energy = _planned_energy_at(
-                        initial_energy, energy_var, name, t, elapsed_steps, last_step)
-                    deployed = (elapsed_steps * step_hours) * rate
-                    rows[name, t, j] = _deployment_coverage_row(
-                        service, jump_model, energy, deployed, soc_limits)
-                end
-            end
+            rows = get_constraint(container, ReserveCoverageConstraint(), V,
+                "$(meta)_$(_deployment_side(service))")
+            _add_deployment_rows!(rows, service, jump_model, energy_var,
+                reserve_discharge, reserve_charge, initial_energy, efficiency, soc_limits,
+                name, time_steps, n_steps, step_hours)
+        end
+    end
+    return
+end
+
+# Function barrier: the container lookups return the abstract JuMPArray.
+function _add_deployment_rows!(
+    rows,
+    service::PSY.Service,
+    jump_model::JuMP.Model,
+    energy_var,
+    reserve_discharge,
+    reserve_charge,
+    initial_energy,
+    efficiency,
+    soc_limits,
+    name::String,
+    time_steps::UnitRange{Int},
+    n_steps::Float64,
+    step_hours::Float64,
+)
+    last_step = last(time_steps)
+    n_rows = ceil(Int, n_steps)
+    for t in time_steps
+        rate = _deployment_energy_rate(service,
+            reserve_discharge[name, t], reserve_charge[name, t], efficiency)
+        for j in 1:n_rows
+            elapsed_steps = min(Float64(j), n_steps)
+            energy = _planned_energy_at(
+                initial_energy, energy_var, name, t, elapsed_steps, last_step)
+            deployed = (elapsed_steps * step_hours) * rate
+            rows[name, t, j] = _deployment_coverage_row(
+                service, jump_model, energy, deployed, soc_limits)
         end
     end
     return
@@ -1139,10 +1167,6 @@ function add_constraints!(
     V <: PSY.Storage,
     X <: AbstractNetworkModel,
 }
-    if !get_attribute(model, "reservation")
-        _add_deployment_coverage!(container, T, devices)
-        return
-    end
     time_steps = get_time_steps(container)
     resolution = get_resolution(container)
     fraction_of_hour = Dates.value(Dates.Minute(resolution)) / MINUTES_IN_HOUR

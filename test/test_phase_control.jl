@@ -492,19 +492,6 @@ function _phase_affexpr_approx_equal(actual, expected; atol = 1e-8)
     return coeff_resid <= atol && abs(JuMP.constant(d)) <= atol
 end
 
-@testset "N-1 on a DCP network rejects any transformer phase shift" begin
-    # The DCP post-contingency flow is `MODF * injections`, and the injections are recovered
-    # from the branch-flow variables of the nodal balance, which carry no phase-shift term
-    # (on DCP the shift lives in the Ohm's law constraint instead). Either shift source
-    # would leave the N-1 rows silently wrong. `build!` swallows the throw into a FAILED
-    # status, so assert against `validate_template` directly.
-    for (control, alpha, enable) in ((true, nothing, true), (false, 0.05, false))
-        sys, _, _ = _sc_phase_system(; control = control, alpha = alpha)
-        model = _sc_phase_model(DCPNetworkModel, sys; enable = enable)
-        @test_throws IS.ConflictingInputsError POM.validate_template(model)
-    end
-end
-
 @testset "N-1 on a DCP network accepts a transformer with no effective phase shift" begin
     # A control objective with `enable_controls` off builds no PhaseShifterAngle, and α = 0
     # contributes no constant shift, so neither case may be rejected.
@@ -788,33 +775,6 @@ function _add_pst_outage!(sys, transformer)
     )
     PSY.add_supplemental_attribute!(sys, transformer, outage)
     return string(IS.get_id(outage))
-end
-
-@testset "N-1 on a DCP network rejects a phase shifter as the outaged element" begin
-    # The DCP check sweeps every transformer with a DeviceModel; an outaged shifter must
-    # be caught whether its angle is static or controlled.
-    for (control, alpha, enable) in ((true, nothing, true), (false, 0.05, false))
-        sys, transformer, _ = _sc_phase_system(;
-            control = control,
-            alpha = alpha,
-            monitor_transformer = false,
-        )
-        _add_pst_outage!(sys, transformer)
-        model = _sc_phase_model(
-            DCPNetworkModel,
-            sys;
-            transformer_formulation = POM.SecurityConstrainedStaticBranch,
-            enable = enable,
-        )
-        err = try
-            POM.validate_template(model)
-            nothing
-        catch e
-            e
-        end
-        @test err isa IS.ConflictingInputsError
-        @test occursin("DCP", sprint(showerror, err))
-    end
 end
 
 # PTDF of `sys` with `name` out of service: the reference every outaged-shifter row is
@@ -1196,4 +1156,153 @@ end
         n_rows += 1
     end
     @test n_rows > 0
+end
+
+############################ phase shift under N-1 on DCP ##############################
+
+_phase_flows(
+    container,
+    ::Type{POM.SecurityConstrainedStaticBranch},
+    ::Type{DCPNetworkModel},
+    device_type,
+) = IOM.get_variable(container, FlowActivePowerVariable, device_type)
+
+# Kirchhoff's current law on the raw PSY arcs: a flow leaves `from` and arrives at `to`.
+function _add_kcl_flows!(injections, container, sys, ::Type{F}, ::Type{T}) where {F, T}
+    flows = _phase_flows(container, F, DCPNetworkModel, T)
+    for branch in get_components(T, sys)
+        from_no, to_no = PNM.get_arc_tuple(branch)
+        for t in get_time_steps(container)
+            flow = flows[PSY.get_name(branch), t]
+            JuMP.add_to_expression!(injections[(from_no, t)], 1.0, flow)
+            JuMP.add_to_expression!(injections[(to_no, t)], -1.0, flow)
+        end
+    end
+    return
+end
+
+# Independent DCP oracle: `P[bus] = Σ flow leaving − Σ flow arriving`, built without
+# `POM._dcp_nodal_injection_expressions`. `F` is the transformer formulation.
+function _dcp_kcl_injections(container, sys, bus_axis, ::Type{F}) where {F}
+    injections = Dict{Tuple{Int, Int}, JuMP.AffExpr}()
+    for bus_no in bus_axis, t in get_time_steps(container)
+        injections[(bus_no, t)] = zero(JuMP.AffExpr)
+    end
+    _add_kcl_flows!(
+        injections, container, sys, POM.SecurityConstrainedStaticBranch, PSY.Line,
+    )
+    _add_kcl_flows!(injections, container, sys, F, PSY.TwoWindingTransformer)
+    return injections
+end
+
+# `Σ_i col[i]·injections[(bus_axis[i], t)]`, skipping numerically zero entries.
+function _kcl_product(col, injections, bus_axis, t)
+    expr = zero(JuMP.AffExpr)
+    for i in eachindex(col)
+        abs(col[i]) > POM.PTDF_ZERO_TOL || continue
+        JuMP.add_to_expression!(expr, col[i], injections[(bus_axis[i], t)])
+    end
+    return expr
+end
+
+const _DCP_STATIC_ALPHA = 0.05
+
+# The shifter's `b·α` at time step `t`: the stored constant, or the control variable.
+_static_shift_term(container, b::Float64, t::Int) = JuMP.AffExpr(b * _DCP_STATIC_ALPHA)
+_controlled_shift_term(container, b::Float64, t::Int) = JuMP.AffExpr(
+    0.0,
+    IOM.get_variable(container, PhaseShifterAngle, PSY.TwoWindingTransformer)[
+        _PST_NAME,
+        t,
+    ] => b,
+)
+
+const _DCP_SHIFT_CASES = (
+    (
+        control = false,
+        alpha = _DCP_STATIC_ALPHA,
+        enable = false,
+        shift_term = _static_shift_term,
+    ),
+    (control = true, alpha = nothing, enable = true, shift_term = _controlled_shift_term),
+)
+
+@testset "N-1 DCP post-contingency flows carry a live phase shifter" begin
+    # Expected row: `MODF·(P + S) − b·α`, the last term only on the shifter's own row.
+    for case in _DCP_SHIFT_CASES
+        sys, transformer, outage_id =
+            _sc_phase_system(; control = case.control, alpha = case.alpha)
+        model = _sc_phase_model(DCPNetworkModel, sys; enable = case.enable)
+        @test isnothing(POM.validate_template(model))
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+
+        container = IOM.get_optimization_container(model)
+        network_model = IOM.get_network_model(IOM.get_template(model))
+        pcbf = IOM.get_expression(container, POM.PostContingencyBranchFlow, PSY.Line)
+        modf = PNM.VirtualMODF(sys)
+        contingency = PNM.get_registered_contingencies(modf)[outage_id]
+        bus_axis = PNM.get_bus_axis(modf)
+        injections = _dcp_kcl_injections(container, sys, bus_axis, StaticBranch)
+        b = PNM.get_series_susceptance(transformer, u"SU")
+        from_no, to_no = PNM.get_arc_tuple(transformer)
+        for t in get_time_steps(container)
+            shift = case.shift_term(container, b, t)
+            JuMP.add_to_expression!(injections[(from_no, t)], 1.0, shift)
+            JuMP.add_to_expression!(injections[(to_no, t)], -1.0, shift)
+        end
+
+        own_rows = 0
+        for (outage_str, name, t) in keys(pcbf.data)
+            col = modf[_catalog_arc(network_model, name), contingency]
+            expected = _kcl_product(col, injections, bus_axis, t)
+            if name == _PST_NAME
+                JuMP.add_to_expression!(expected, -1.0, case.shift_term(container, b, t))
+                own_rows += 1
+            end
+            @test _phase_affexpr_approx_equal(pcbf.data[(outage_str, name, t)], expected)
+        end
+        @test own_rows > 0
+    end
+end
+
+@testset "a phase shifter as the outaged element on a DCP network matches a rebuilt PTDF" begin
+    # The network after the outage has no shifter, so the expected row is `PTDF_ref·P`.
+    for case in _DCP_SHIFT_CASES
+        sys, transformer, _ = _sc_phase_system(;
+            control = case.control,
+            alpha = case.alpha,
+            monitor_transformer = false,
+        )
+        pst_outage = _add_pst_outage!(sys, transformer)
+        model = _sc_phase_model(
+            DCPNetworkModel,
+            sys;
+            transformer_formulation = POM.SecurityConstrainedStaticBranch,
+            enable = case.enable,
+        )
+        @test isnothing(POM.validate_template(model))
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+
+        container = IOM.get_optimization_container(model)
+        network_model = IOM.get_network_model(IOM.get_template(model))
+        pcbf = _all_post_contingency_rows(container)
+        ptdf_ref = _reference_ptdf_without(sys, _PST_NAME)
+        bus_axis = PNM.get_bus_axis(ptdf_ref)
+        injections = _dcp_kcl_injections(
+            container, sys, bus_axis, POM.SecurityConstrainedStaticBranch,
+        )
+        name_to_arc =
+            PNM.get_name_to_arc_map(POM.get_branch_catalog(network_model), PSY.Line)
+        n_rows = 0
+        for (outage_str, name, t) in keys(pcbf)
+            outage_str == pst_outage || continue
+            expected =
+                _kcl_product(ptdf_ref[name_to_arc[name], :], injections, bus_axis, t)
+            @test _phase_affexpr_approx_equal(pcbf[(outage_str, name, t)], expected)
+            n_rows += 1
+        end
+        @test n_rows > 0
+    end
 end

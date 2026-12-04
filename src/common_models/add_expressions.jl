@@ -220,8 +220,8 @@ end
 """
 Cost-expression container for reserve services, e.g. `ProductionCostExpression` for an
 operating reserve demand curve: one dense `(service_name, time)` container per service type,
-the same shape as the device `ProductionCostExpression`. Read and written by
-`add_to_expression!(container, ::CostExpressions, cost, ::AbstractReserve, t)`.
+the same shape as the device `ProductionCostExpression`. The IOM PWL cost driver writes to
+it through `add_cost_to_expression!(container, ProductionCostExpression, cost, C, name, t)`.
 """
 function add_expressions!(
     container::OptimizationContainer,

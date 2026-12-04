@@ -109,17 +109,17 @@ get_variable_binary(
     ::Type{<:AbstractHybridFormulation},
 ) = true
 
-get_min_max_limits(
+get_min_max_bounds(
     d::PSY.HybridSystem,
     ::Type{InputActivePowerVariableLimitsConstraint},
     ::Type{<:AbstractHybridFormulation},
 ) = PSY.get_input_active_power_limits(d, u"SU")
-get_min_max_limits(
+get_min_max_bounds(
     d::PSY.HybridSystem,
     ::Type{OutputActivePowerVariableLimitsConstraint},
     ::Type{<:AbstractHybridFormulation},
 ) = PSY.get_output_active_power_limits(d, u"SU")
-get_min_max_limits(
+get_min_max_bounds(
     d::PSY.HybridSystem,
     ::Type{ReactivePowerVariableLimitsConstraint},
     ::Type{<:AbstractHybridFormulation},
@@ -2216,10 +2216,11 @@ function _add_hybrid_subcomponent_variable_cost!(
         sub = accessor(d)
         sub === nothing && continue
         op_cost = PSY.get_operation_cost(sub)
-        # Use IOM's add_variable_cost_to_objective! with the hybrid device
-        # but the subcomponent's cost data. The dispatch on (V, HybridSystem, W)
-        # is what variable_cost(op_cost, V, HybridSystem, W) needs to see.
-        add_variable_cost_to_objective!(container, V, d, op_cost, W)
+        # The cost data and its base power come from the subcomponent; the variable is keyed
+        # by the hybrid.
+        data = variable_cost(op_cost, V, typeof(d), W)
+        multiplier = units_scaling_multiplier(container, sub, data)
+        add_variable_cost_to_objective!(container, V, d, data, W, multiplier)
     end
     return
 end

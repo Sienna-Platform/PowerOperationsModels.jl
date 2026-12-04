@@ -390,6 +390,13 @@ end
     )
 
     sys = build_system(PSISystems, "sys10_pjm_ac_dc")
+    # With the default limit of the system (1.0e8 kA), bin2 builds 20 million variables.
+    for ic in get_components(InterconnectingConverter, sys)
+        set_max_dc_current!(
+            ic,
+            2.0 * get_base_power(sys) / get_base_voltage(get_dc_bus(ic)),
+        )
+    end
     _test_converter_ac_side_contribution(
         sys,
         PTDFNetworkModel,

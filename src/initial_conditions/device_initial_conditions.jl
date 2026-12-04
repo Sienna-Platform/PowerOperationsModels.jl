@@ -57,7 +57,7 @@ function add_initial_condition!(
 
     ini_cond_vector = add_initial_condition_container!(container, D(), T, components)
     for (ix, component) in enumerate(components)
-        if _is_must_run(component)
+        if is_must_run(component)
             ini_cond_vector[ix] = InitialCondition{D, Nothing}(component, nothing)
         else
             ini_cond_vector[ix] =

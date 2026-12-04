@@ -432,7 +432,7 @@ function _write_component_contributions!(
 ) where {category, T, U}
     result = lookup_value(container, key)
     c = pf_contribution(Val(category), T, U)
-    sys_base = IOM.get_model_base_power(container)
+    sys_base = IOM.get_global_normalization_constant(container)
     for (device_id, device_name) in component_map
         comp = PSY.get_component(U, sys, device_name)
         val = result[device_id, time_step]
@@ -456,7 +456,7 @@ function _write_component_contributions!(
 }
     result = lookup_value(container, key)
     quantity = _contribution_quantity(T)
-    sys_base = IOM.get_model_base_power(container)
+    sys_base = IOM.get_global_normalization_constant(container)
     for (device_id, device_name) in component_map
         comp = PSY.get_component(U, sys, device_name)
         _write_contribution!(

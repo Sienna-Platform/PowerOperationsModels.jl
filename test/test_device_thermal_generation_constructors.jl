@@ -1973,7 +1973,27 @@ end
     # The step before the first hot temperature row has no look-back window inside the
     # horizon, so the initial-condition row must cover it.
     t_first = minimum(t for (n, t) in keys(hot.data) if n == "115_STEAM_1")
-    @test haskey(ic_ub.data, ("115_STEAM_1", t_first - 1, 1))
+    @test haskey(ic_ub.data, ("115_STEAM_1", 1, t_first - 1))
+end
+
+@testset "Multi-start initial-condition outputs have time steps as rows" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_pglib")
+    container = _mock_container(sys, ThermalMultiStart, ThermalMultiStartUnitCommitment)
+    for meta in ("ub", "lb")
+        key = IOM.ConstraintKey(
+            POM.StartupInitialConditionConstraint,
+            ThermalMultiStart,
+            meta,
+        )
+        con = IOM.get_constraint(container, key)
+        @test !isempty(con.data)
+        values = JuMP.Containers.SparseAxisArray(Dict(k => 1.0 for k in keys(con.data)))
+        df = IOM.to_dataframe(values, key)
+        # Columns are (unit, stage) pairs and rows are the time steps up to the last row.
+        @test DataFrames.nrow(df) == maximum(k -> k[end], keys(con.data))
+        @test "115_STEAM_1__1" in names(df)
+        @test all(k -> k[2] in 1:(POM.MAX_START_STAGES - 1), keys(con.data))
+    end
 end
 
 # Each row of one temperature stage holds its own start variable and no other.
@@ -2033,7 +2053,7 @@ const _START_TYPE_COEFFICIENTS = (
                 meta,
             ),
         )
-        for ((name, t, stage), c) in con.data
+        for ((name, stage, t), c) in con.data
             _check_ic_stage_row(c, stage, hot[name, t], warm[name, t])
         end
     end
@@ -2271,4 +2291,26 @@ end
     @test all(isfinite, Matrix(time_on[!, ["Alta"]]))
     @test time_on[!, "Alta"] == collect(1.0:24.0)
     @test all(==(0.0), time_off[!, "Alta"])
+end
+
+@testset "is_must_run predicate" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
+    sundance = get_component(ThermalStandard, sys, "Sundance")
+    @test !is_must_run(sundance)
+    set_commitment_mode!(sundance, CommitmentModes.MUST_RUN)
+    @test is_must_run(sundance)
+    re_sys = PSB.build_system(PSITestSystems, "c_sys5_re")
+    @test !is_must_run(first(get_components(RenewableDispatch, re_sys)))
+end
+
+@testset "Thermal get_ramp_limits errors when the device has no ramp limits" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
+    d = first(PSY.get_components(PSY.ThermalStandard, sys))
+    PSY.set_ramp_limits!(d, nothing)
+    @test !IOM.has_ramp_limits(d, RampConstraint, ThermalBasicUnitCommitment)
+    @test_throws ErrorException IOM.get_ramp_limits(
+        d,
+        RampConstraint,
+        ThermalBasicUnitCommitment,
+    )
 end

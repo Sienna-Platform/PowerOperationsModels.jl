@@ -68,7 +68,7 @@ function _feedforward_bound_range_with_parameter!(
 ) where {V <: PSY.Component}
     time_steps = axes(constraint_container)[2]
     for device in devices
-        _is_must_run(device) && continue
+        is_must_run(device) && continue
         name = PSY.get_name(device)
         for t in time_steps
             IOM.add_range_bound_constraint!(
@@ -206,7 +206,7 @@ function add_feedforward_constraints!(
         # `_feedforward_bound_range_with_parameter!` skips it, so clearing the bound here
         # would leave it with no lower bound at all.
         for d in devices
-            _is_must_run(d) && continue
+            is_must_run(d) && continue
             for v in variable[PSY.get_name(d), :]
                 if JuMP.has_lower_bound(v) && JuMP.lower_bound(v) > 0.0
                     @debug "lb reset $(PSY.get_name(d))" JuMP.lower_bound(v) v _group =

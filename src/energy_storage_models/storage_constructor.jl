@@ -89,17 +89,14 @@ function _add_ancillary_services!(
 ) where {T <: PSY.Storage, U <: StorageDispatchWithReserves, V <: AbstractNetworkModel}
     # SOC coverage is physical feasibility, not market clearing - skipped when decoupled.
     if get_attribute(model, "reserve_coverage")
-        add_constraints!(
-            container,
-            ReserveCoverageConstraint,
-            devices,
-            model,
-            network_model,
-        )
-
-        # Without the reservation binary the ReserveCoverageConstraint rows already check
-        # every step boundary a deployment reaches.
         if get_attribute(model, "reservation")
+            add_constraints!(
+                container,
+                ReserveCoverageConstraint,
+                devices,
+                model,
+                network_model,
+            )
             add_constraints!(
                 container,
                 ReserveCoverageConstraintEndOfPeriod,
@@ -107,6 +104,8 @@ function _add_ancillary_services!(
                 model,
                 network_model,
             )
+        else
+            _add_deployment_coverage!(container, devices)
         end
     end
 
@@ -372,7 +371,7 @@ function construct_device!(
     if has_service_model(model)
         _add_ancillary_services!(container, devices, stage, model, network_model)
     end
-    process_market_bid_parameters!(container, devices, model, true, true)
+    process_cost_parameters!(container, devices, model, true, true)
 
     add_feedforward_arguments!(container, sys, model, devices)
     add_event_arguments!(container, devices, model, network_model)
@@ -536,7 +535,7 @@ function construct_device!(
         _add_ancillary_services!(container, devices, stage, model, network_model)
     end
 
-    process_market_bid_parameters!(container, devices, model, true, true)
+    process_cost_parameters!(container, devices, model, true, true)
 
     add_feedforward_arguments!(container, sys, model, devices)
     add_event_arguments!(container, devices, model, network_model)

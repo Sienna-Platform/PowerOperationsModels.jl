@@ -512,7 +512,7 @@ end
     container = IOM.get_optimization_container(m)
     p_re = IOM.get_variable(container, POM.HybridRenewableActivePower, PSY.HybridSystem)
     obj = JuMP.objective_function(IOM.get_jump_model(container))
-    base = IOM.get_model_base_power(container)
+    base = IOM.get_global_normalization_constant(container)
     dt = Dates.value(IOM.get_resolution(container)) / 3.6e6
     name = PSY.get_name(hybrid)
     for t in IOM.get_time_steps(container)

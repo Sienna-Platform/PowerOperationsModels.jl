@@ -12,8 +12,11 @@ struct MyCustomDeviceFormulation <: IOM.AbstractDeviceFormulation end
 
 ########################### Thermal Generation Formulations ################################
 # AbstractThermalFormulation: in IS
-# AbstractThermalDispatchFormuation, UnitCommentment: in IOM
 
+"Supertype of the thermal formulations that have no commitment variables."
+abstract type AbstractThermalDispatchFormulation <: AbstractThermalFormulation end
+"Supertype of the thermal formulations that have commitment variables."
+abstract type AbstractThermalUnitCommitment <: AbstractThermalFormulation end
 abstract type AbstractStandardUnitCommitment <: AbstractThermalUnitCommitment end
 abstract type AbstractCompactUnitCommitment <: AbstractThermalUnitCommitment end
 
