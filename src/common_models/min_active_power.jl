@@ -69,7 +69,9 @@ _static_maximum(::Type{MinActivePowerTimeSeriesParameter}, d::PSY.Component) =
 _static_maximum(::Type{MinActivePowerInTimeSeriesParameter}, d::PSY.Component) =
     PSY.get_active_power_limits_pump(d, u"SU").max
 
-# The series upper bound at step `t`, when the device model maps one for `d`.
+# The series upper bound at step `t`, when the device model maps one for `d`. Steps where
+# `d` is out of service are not checked: an out unit has no minimum, and its maximum series
+# multiplier is zero there.
 function _check_below_upper_series(
     ::Type{MinActivePowerTimeSeriesParameter},
     container::OptimizationContainer,
@@ -84,7 +86,9 @@ function _check_below_upper_series(
     haskey(get_attributes(param_container).component_name_to_ts_uuid, name) || return
     upper = IOM.jump_fixed_value.(get_parameter_column_refs(param_container, name))
     multiplier = get_multiplier_array(param_container)[name, :]
+    status_row = _status_row(get_component_statuses(container, V), name, eachindex(values))
     for t in eachindex(values)
+        iszero(status_row[t]) && continue
         upper_t = upper[t] * multiplier[t]
         if !isfinite(upper_t)
             throw(
@@ -115,15 +119,19 @@ _check_below_upper_series(
     ::Vector{Float64},
 ) = nothing
 
+# Checks the minimum of `d` at the steps it is in service.
 function _validate_min_active_power!(
     container::OptimizationContainer,
     ::Type{P},
     d::V,
     model::DeviceModel,
 ) where {P <: AbstractMinActivePowerParameter, V <: PSY.Component}
-    values = get_lhs_parameter_values(container, IOM.ParameterKey(P, V), PSY.get_name(d))
+    name = PSY.get_name(d)
+    values = get_lhs_parameter_values(container, IOM.ParameterKey(P, V), name)
     pmax = _static_maximum(P, d)
+    status_row = _status_row(get_component_statuses(container, V), name, eachindex(values))
     for t in eachindex(values)
+        iszero(status_row[t]) && continue
         if values[t] < 0.0
             throw(
                 IS.ConflictingInputsError(
@@ -437,13 +445,24 @@ function _on_status_lb_multipliers(
     return _static_on_status_multipliers(container, ActivePowerRangeExpressionLB, d, W)
 end
 
-# Names of the devices that have a row in the `OnStatusParameter`.
-function _on_status_names(
+# Names of the `V` devices that have a row in the parameter `P`.
+function _parameter_names(
     container::OptimizationContainer,
+    ::Type{P},
     ::Type{V},
+) where {P <: ParameterType, V <: PSY.Component}
+    has_container_key(container, P, V) || return Set{String}()
+    return Set{String}(axes(IOM.get_parameter_array(container, P, V), 1))
+end
+
+# Names of the units whose on status a semicontinuous feedforward supplies through the
+# `OnStatusParameter`. Without one the parameter holds the constant 1.0 for every unit.
+function _feedforward_on_status_names(
+    container::OptimizationContainer,
+    model::DeviceModel{V},
 ) where {V <: PSY.Component}
-    has_container_key(container, OnStatusParameter, V) || return Set{String}()
-    return Set{String}(axes(IOM.get_parameter_array(container, OnStatusParameter, V), 1))
+    has_semicontinuous_feedforward(model) || return Set{String}()
+    return _parameter_names(container, OnStatusParameter, V)
 end
 
 function _add_to_row_coefficient!(row::JuMP.ConstraintRef, var::JuMP.VariableRef, value)
@@ -464,27 +483,176 @@ function _level_change_steps(pmin::Vector{Float64})
     ]
 end
 
+# Injector status of `d` at the step before the horizon. Without a schedule `d` is in service.
+# With one, the schedule decides wherever it has a value at that step; before its first value,
+# as in the first window of a run, the initial power of `d` does.
+function _status_before_horizon(container::OptimizationContainer, d::V) where {V}
+    PSY.get_name(d) in _parameter_names(container, InjectorStatusParameter, V) || return 1.0
+    window = status_window(container, get_initial_time(get_settings(container)))
+    if has_status_before_window(d, window)::Bool
+        return status_before_window(d, window)::Float64
+    end
+    if PSY.get_active_power(d, u"SU") > 0.0
+        return 1.0
+    end
+    return 0.0
+end
+
+# The steps `t` where the minimum power of a unit with a constant on status changes, with
+# the change `s_t Pmin_t - s_{t-1} Pmin_{t-1}`, where `s` is the injector status. Before the
+# first step the unit is at its first minimum when it was in service there, and at zero
+# otherwise. Without ramp slacks in `model`, an outage the ramp rows cannot follow is an error.
+function _constant_status_level_steps(
+    container::OptimizationContainer,
+    d::V,
+    model::DeviceModel{V},
+) where {V <: PSY.Component}
+    status, level = _status_and_level(container, d)
+    # The compact rows at the first step compare the power above the minimum with its
+    # initial value, which is at least zero: a drop there is at least the minimum before the
+    # horizon, and a return there is not checked.
+    get_use_slacks(model) || _check_outage_ramps(container, d, status, level, level[1], 0.0)
+    return [(t - 1, delta) for (t, delta) in _level_change_steps(level)]
+end
+
+# The injector status `s` of `d` and its status-weighted minimum `s_t Pmin_t`, from the step
+# before the horizon, where the minimum is the first one, through the last step.
+function _status_and_level(
+    container::OptimizationContainer,
+    d::V,
+) where {V <: PSY.Component}
+    pmin = min_active_power_values(container, d)
+    status = vcat(
+        _status_before_horizon(container, d),
+        _status_row(get_component_statuses(container, V), PSY.get_name(d), eachindex(pmin)),
+    )
+    return status, status .* vcat(first(pmin), pmin)
+end
+
+# A unit with a constant commitment holds at least its minimum while in service, and its power
+# is fixed to zero while out. Its ramp rows then cannot follow an outage whose drop from the
+# minimum exceeds the ramp-down limit, or a return to the minimum beyond the ramp-up limit.
+# `status` and `level` start at the step before the horizon. The row at the first step
+# compares with the initial condition, so the drop and the rise there are given.
+function _check_outage_ramps(
+    container::OptimizationContainer,
+    d::PSY.Component,
+    status::Vector{Float64},
+    level::Vector{Float64},
+    first_drop::Float64,
+    first_rise::Float64,
+)
+    ramp = PSY.get_ramp_limits(d, u"SU/minute")
+    minutes = IOM.get_minutes_per_period(container)
+    for k in 2:length(status)
+        drop = level[k - 1]
+        rise = level[k]
+        if k == 2
+            drop = first_drop
+            rise = first_rise
+        end
+        if isone(status[k - 1]) && iszero(status[k])
+            _check_outage_ramp(
+                d, k - 1, "goes out of service", "drop from", drop, "ramp-down",
+                ramp.down * minutes,
+            )
+        elseif iszero(status[k - 1]) && isone(status[k])
+            _check_outage_ramp(
+                d, k - 1, "returns to service", "rise to", rise, "ramp-up",
+                ramp.up * minutes,
+            )
+        end
+    end
+    return
+end
+
+"""
+Fail the build when the ramp rows of a scheduled unit with a constant commitment cannot
+follow its outage, for the formulations whose ramp rows are on total power. The row at the
+first step compares with the initial power: an outage there drops from it, and a return
+there rises from it to the first minimum. Units under a device model with ramp slacks, and
+units whose commitment a variable or a feedforward supplies, are not checked.
+"""
+function check_outage_ramps!(
+    container::OptimizationContainer,
+    ::Type{T},
+    devices::Vector{V},
+    model::DeviceModel{V, W},
+) where {T <: RampConstraint, V <: PSY.ThermalGen, W <: AbstractThermalFormulation}
+    get_use_slacks(model) && return
+    has_container_key(container, InjectorStatusParameter, V) || return
+    has_container_key(container, T, V, "up") || return
+    ramp_names = Set(axes(IOM.get_constraint(container, IOM.ConstraintKey(T, V, "up")), 1))
+    scheduled = _parameter_names(container, InjectorStatusParameter, V)
+    committed = _committed_names(container, model)
+    initial_power = Dict(
+        IOM.get_component_name(ic) => IOM.get_value(ic) for ic in
+        IOM.get_initial_condition(container, _get_initial_condition_type(T, V, W), V)
+    )
+    for d in devices
+        name = PSY.get_name(d)
+        name in ramp_names && name in scheduled && !(name in committed) || continue
+        status, level = _status_and_level(container, d)
+        first_drop, first_rise = _first_step_changes(initial_power[name], level[2])
+        _check_outage_ramps(container, d, status, level, first_drop, first_rise)
+    end
+    return
+end
+
+# The drop to zero and the rise to `first_minimum` at the first step, from a numeric initial
+# power. An initial power that is a variable or a parameter is not known at build.
+_first_step_changes(initial_power::Float64, first_minimum::Float64) =
+    (initial_power, first_minimum - initial_power)
+_first_step_changes(_, ::Float64) = (0.0, 0.0)
+
+function _check_outage_ramp(
+    d::PSY.Component,
+    t::Int,
+    event::String,
+    change::String,
+    amount::Float64,
+    direction::String,
+    limit::Float64,
+)
+    amount > limit + 1e-9 || return
+    throw(
+        IS.ConflictingInputsError(
+            "$(nameof(typeof(d))) $(PSY.get_name(d)) $event at step $t with a $change its \
+             minimum of $(round(amount; sigdigits = 6)) p.u., more than its $direction \
+             limit of $(round(limit; sigdigits = 6)) p.u. per step, so its ramp rows are \
+             infeasible. Add ramp slacks to its device model, raise the limit or move the \
+             outage.",
+        ),
+    )
+end
+
 """
 Add the change of the minimum power to the compact ramp rows. The compact rows are on the
 power above the minimum. The change of total power has the extra term
-`(Pmin_t - Pmin_{t-1}) * (u_t - start_t)`. Acts only on devices that have a minimum power
-series and a ramp row. The first step has no term.
+`(Pmin_t - Pmin_{t-1}) * (u_t - start_t)`. For a unit whose on status is a constant, the
+term is the change of `s_t Pmin_t`, with `s` its injector status, so an outage enters its
+ramp rows as the drop to zero and the return from it. Acts only on devices that have a ramp
+row and a minimum power series or a schedule.
 """
 function add_min_power_level_change_to_ramps!(
     container::OptimizationContainer,
     ::Type{T},
     devices::Vector{V},
-    ::DeviceModel{V, W},
+    model::DeviceModel{V, W},
 ) where {T <: RampConstraint, V <: PSY.ThermalGen, W <: AbstractThermalFormulation}
-    has_container_key(container, MinActivePowerTimeSeriesParameter, V) || return
+    has_container_key(container, MinActivePowerTimeSeriesParameter, V) ||
+        has_container_key(container, InjectorStatusParameter, V) || return
     up = IOM.get_constraint(container, IOM.ConstraintKey(T, V, "up"))
     dn = IOM.get_constraint(container, IOM.ConstraintKey(T, V, "dn"))
     ramp_names = Set(axes(up, 1))
-    profiled = [
-        d for d in devices if PSY.get_name(d) in ramp_names &&
-        has_min_active_power_series(container, MinActivePowerTimeSeriesParameter, d)
+    scheduled = _parameter_names(container, InjectorStatusParameter, V)
+    affected = [
+        d for d in devices if PSY.get_name(d) in ramp_names && (
+            has_min_active_power_series(container, MinActivePowerTimeSeriesParameter, d) ||
+            PSY.get_name(d) in scheduled
+        )
     ]
-    _add_level_change_to_ramps!(container, up, dn, profiled, W)
+    _add_level_change_to_ramps!(container, up, dn, affected, model)
     return
 end
 
@@ -495,18 +663,22 @@ function _add_level_change_to_ramps!(
     up,
     dn,
     devices::Vector{V},
-    ::Type{<:AbstractCompactUnitCommitment},
+    model::DeviceModel{V, <:AbstractCompactUnitCommitment},
 ) where {V <: PSY.ThermalGen}
     isempty(devices) && return
     on = IOM.get_variable(container, OnVariable, V)
     start = IOM.get_variable(container, StartVariable, V)
     for d in devices
         name = PSY.get_name(d)
-        steps = _level_change_steps(min_active_power_values(container, d))
         if is_must_run(d)
-            _add_constant_level_change!(up, dn, name, steps)
+            _add_constant_level_change!(
+                up,
+                dn,
+                name,
+                _constant_status_level_steps(container, d, model),
+            )
         else
-            for (t, delta) in steps
+            for (t, delta) in _level_change_steps(min_active_power_values(container, d))
                 _add_to_row_coefficient!(up[name, t], on[name, t], delta)
                 _add_to_row_coefficient!(up[name, t], start[name, t], -delta)
                 _add_to_row_coefficient!(dn[name, t], on[name, t], -delta)
@@ -517,7 +689,7 @@ function _add_level_change_to_ramps!(
     return
 end
 
-# The status is 1 in every step: the term is the constant `delta`.
+# The on status is a constant: the term is the constant `delta`.
 function _add_constant_level_change!(up, dn, name::String, steps)
     for (t, delta) in steps
         _add_to_row_coefficient!(up[name, t], 1.0, delta)
@@ -526,25 +698,33 @@ function _add_constant_level_change!(up, dn, name::String, steps)
     return
 end
 
-# The dispatch ramp rows have no start variable. The status is the `OnStatusParameter`, when
-# a feedforward provides it. The rows are linear in the parameter variables, because the
-# simulation writes the status values after the build. Without the parameter, or for a
-# must-run unit, the status is 1.
+# The dispatch ramp rows have no start variable. Where a semicontinuous feedforward supplies
+# the on status, the status is the `OnStatusParameter`, and the rows are linear in the
+# parameter variables, because the simulation writes the status values after the build. Any
+# other unit, a must-run unit under a feedforward or every unit without one, has the constant
+# commitment 1: the term is the change of its status-weighted minimum, as in the compact
+# commitment formulations, so an outage enters its ramp rows as the drop to zero and the
+# return from it.
 function _add_level_change_to_ramps!(
     container::OptimizationContainer,
     up,
     dn,
     devices::Vector{V},
-    ::Type{ThermalCompactDispatch},
+    model::DeviceModel{V, ThermalCompactDispatch},
 ) where {V <: PSY.ThermalGen}
-    status_names = _on_status_names(container, V)
+    status_names = _feedforward_on_status_names(container, model)
+    time_steps = get_time_steps(container)
     for d in devices
         name = PSY.get_name(d)
-        steps = _level_change_steps(min_active_power_values(container, d))
         if name in status_names
             status = IOM.get_parameter_array(container, OnStatusParameter, V)
+            steps = _in_service_steps(
+                _level_change_steps(min_active_power_values(container, d)),
+                _status_row(get_component_statuses(container, V), name, time_steps),
+            )
             _add_status_level_change!(up, dn, name, steps, status)
         else
+            steps = _constant_status_level_steps(container, d, model)
             _add_constant_level_change!(up, dn, name, steps)
         end
     end
@@ -581,6 +761,13 @@ function _add_relaxed_product!(row::JuMP.ConstraintRef, q::Float64, s, sp)
     iszero(constant) || JuMP.set_normalized_rhs(row, JuMP.normalized_rhs(row) - constant)
     return
 end
+
+# The level changes at steps where the unit is in service at both `t - 1` and `t`. An out
+# step enters the product `s_t s_{t-1}` as a zero status, as a shutdown does.
+_in_service_steps(steps, status_row::Vector{Float64}) = [
+    (t, delta) for
+    (t, delta) in steps if !iszero(status_row[t]) && !iszero(status_row[t - 1])
+]
 
 function _add_status_level_change!(up, dn, name::String, steps, status)
     for (t, delta) in steps

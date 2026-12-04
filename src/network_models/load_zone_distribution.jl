@@ -500,8 +500,9 @@ function _write_zone_total!(
     name::String,
 )
     targets = _zone_bus_balance_targets(container, network_model, bus, name)
+    time_steps = get_time_steps(container)
     _apply_ts_terms_to_targets!(
-        targets, refs, multiplier, name, get_time_steps(container),
+        targets, refs, multiplier, ones(length(time_steps)), name, time_steps,
     )
     return
 end
