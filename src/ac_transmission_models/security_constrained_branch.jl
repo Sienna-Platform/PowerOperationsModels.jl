@@ -975,29 +975,26 @@ _PostContingencyRows() = _PostContingencyRows(
     Bool[],
 )
 
-# The post-contingency networks of the contingencies in `resolved` at every step, by outage
-# id: those the topology schedule resolved, or without a schedule each contingency's network
-# on the base network, the same at every step.
+# The post-contingency networks of the contingencies in `resolved`, by outage id: those the
+# topology schedule resolved at every step, or without a schedule each contingency's network
+# on the base network, one for the window.
 _step_post_contingency_networks(
     ::PNM.TopologySequence,
     network_model::NetworkModel,
     ::PNM.VirtualMODF,
     ::Vector{Pair{Int, Vector{RepresentativeBranch}}},
-    ::UnitRange{Int},
-) = get_post_contingency_networks(network_model)
+) = get_post_contingency_networks(network_model)::_PostContingencyNetworks
 
 function _step_post_contingency_networks(
     ::NoTopologySchedule,
     ::NetworkModel,
     modf_matrix::PNM.VirtualMODF,
     resolved::Vector{Pair{Int, Vector{RepresentativeBranch}}},
-    time_steps::UnitRange{Int},
 )
-    n = length(time_steps)
-    networks = _PostContingencyNetworks()
+    networks = Dict{Int, _StaticPostContingencyNetworks}()
     for (uuid, _) in resolved
         net = PNM.PostContingencyNetwork(modf_matrix, uuid)
-        networks[uuid] = _StepPostContingencyNetworks(fill(net, n), trues(n))
+        networks[uuid] = _StepPostContingencyNetworks(net, true)
     end
     return networks
 end
@@ -1010,7 +1007,7 @@ function _fill_post_contingency_rows!(
     modf_matrix::PNM.VirtualMODF,
     ts::StepTopology,
     resolved::Vector{Pair{Int, Vector{RepresentativeBranch}}},
-    networks::_PostContingencyNetworks,
+    networks::Dict{Int, <:_StepPostContingencyNetworks},
     time_steps::UnitRange{Int},
     first_steps::Vector{Int},
     energized_by_arc::_EnergizedByArc,
@@ -1053,30 +1050,33 @@ function _fill_post_contingency_rows!(
 end
 
 """
-One contingency's post-contingency data at every step, resolved on the dispatcher. Per
-monitored branch `i` and step `t`: `row_of_step[i][t]` indexes the post-contingency row (0
-where no post-contingency limit applies, leaving the flow zero), `own_shift[i][t]` is the
-branch arc's shift injection on the step network and `own_conducts[i][t]` whether its own
-entry carries the flow there. `adjustments[t]` are the step's shift adjustments.
+One contingency's post-contingency data, resolved on the dispatcher. Per monitored branch
+`i`, each in the form `_per_step` returns (one value per step under a topology sequence, one
+value for the window without a schedule; read a step's value with `_at`): `row_of_step[i]`
+indexes the post-contingency row (0 where no post-contingency limit applies, leaving the flow
+zero), `own_shift[i]` is the branch arc's shift injection on the step network and
+`own_conducts[i]` whether its own entry carries the flow there. `adjustments[t]` are the
+shift adjustments of step `t`.
 """
-struct _ContingencySteps
-    row_of_step::Vector{Vector{Int}}
-    own_shift::Vector{Vector{Float64}}
-    own_conducts::Vector{BitVector}
+struct _ContingencySteps{R, S, C}
+    row_of_step::Vector{R}
+    own_shift::Vector{S}
+    own_conducts::Vector{C}
     adjustments::Vector{Vector{OutageShiftAdjustment}}
 end
 
-# A monitored arc's shift injection and whether its own entry conducts, at every step,
-# resolved once per topology. Without a schedule the arc's own entry conducts at every step,
-# with its shift injection on the base network.
-function _step_own_shifts(
-    rep::RepresentativeBranch,
-    ::NoTopologySchedule,
-    time_steps::UnitRange{Int},
-)
-    n = length(time_steps)
-    return fill(_dc_shift_injection(rep), n), trues(n)
-end
+# Each monitored arc's shift injection and whether its own entry conducts, as
+# `_step_own_shifts` returns them, by arc.
+_own_shifts_by_arc(ts::StepTopology) = Dict{
+    Tuple{Int, Int},
+    Tuple{_per_step_type(ts, Float64), _per_step_type(ts, Bool)},
+}()
+
+# A monitored arc's shift injection and whether its own entry conducts, in the form
+# `_per_step` returns: resolved once per topology. Without a schedule the arc's own entry
+# conducts, with its shift injection on the base network.
+_step_own_shifts(rep::RepresentativeBranch, ::NoTopologySchedule, ::UnitRange{Int}) =
+    (_dc_shift_injection(rep), true)
 
 function _step_own_shifts(
     rep::RepresentativeBranch,
@@ -1091,14 +1091,14 @@ function _step_own_shifts(
             _own_entry_conducts(rep, entry),
         )
     end
-    return first.(own), BitVector(last.(own))
+    return first.(own), last.(own)
 end
 
 function _contingency_steps(
     ts::StepTopology,
     modf_matrix::PNM.VirtualMODF,
     rows::_PostContingencyRows,
-    own_by_arc::Dict{Tuple{Int, Int}, Tuple{Vector{Float64}, BitVector}},
+    own_by_arc::Dict{Tuple{Int, Int}, O},
     uuid::Int,
     reps::Vector{RepresentativeBranch},
     step_networks::_StepPostContingencyNetworks,
@@ -1109,8 +1109,7 @@ function _contingency_steps(
     controlled_carries::Dict{Tuple{Int, Int}, C},
     energized_by_arc::_EnergizedByArc,
     time_steps::UnitRange{Int},
-    first_steps::Vector{Int},
-) where {C <: Union{Bool, Vector{Bool}}}
+) where {O <: Tuple, C <: Union{Bool, Vector{Bool}}}
     adjustments_by_topology = Dict{Int, Vector{OutageShiftAdjustment}}()
     adjustments = Vector{Vector{OutageShiftAdjustment}}(undef, length(time_steps))
     for t in time_steps
@@ -1131,11 +1130,10 @@ function _contingency_steps(
             )
         end
     end
-    row_of_step = Vector{Vector{Int}}(undef, length(reps))
-    own_shift = Vector{Vector{Float64}}(undef, length(reps))
-    own_conducts = Vector{BitVector}(undef, length(reps))
+    row_of_step = Vector{_per_step_type(ts, Int)}(undef, length(reps))
+    own_shift = Vector{fieldtype(O, 1)}(undef, length(reps))
+    own_conducts = Vector{fieldtype(O, 2)}(undef, length(reps))
     for (i, rep) in enumerate(reps)
-        row_of_step[i] = zeros(Int, length(time_steps))
         own_shift[i], own_conducts[i] = get!(own_by_arc, rep.arc) do
             _step_own_shifts(rep, ts, time_steps)
         end
@@ -1146,15 +1144,9 @@ function _contingency_steps(
             energized_by_arc,
             time_steps,
         )
-        row = row_of_step[i]
-        for t in time_steps
-            first_step = first_steps[t]
-            if first_step < t
-                row[t] = row[first_step]
-                continue
-            end
-            _at(applies, t) || continue
-            row[t] = rows.index[(rep.arc, _post_contingency_network(step_networks, t))]
+        row_of_step[i] = _per_step(Int, ts, time_steps) do t
+            _at(applies, t) || return 0
+            return rows.index[(rep.arc, _post_contingency_network(step_networks, t))]
         end
     end
     return _ContingencySteps(row_of_step, own_shift, own_conducts, adjustments)
@@ -1235,8 +1227,10 @@ function _add_post_contingency_branch_flows!(
 )
     own_terms, b = _own_shift_terms(rep, phase_row)
     row_of_step = contingency.row_of_step[i]
+    own_shift = contingency.own_shift[i]
+    own_conducts = contingency.own_conducts[i]
     for t in time_steps
-        k = row_of_step[t]
+        k = _at(row_of_step, t)
         if iszero(k)
             push!(results, (rep.name, t, zero(JuMP.AffExpr)))
             continue
@@ -1254,8 +1248,8 @@ function _add_post_contingency_branch_flows!(
             expression,
             phase_row,
             b,
-            contingency.own_shift[i][t],
-            contingency.own_conducts[i][t],
+            _at(own_shift, t),
+            _at(own_conducts, t),
             t,
         )
         _add_shift_adjustments!(
@@ -1275,7 +1269,7 @@ end
 # buses. Each row is checked once, under the name of the first monitored branch that uses it.
 function _assert_post_contingency_row_dimensions(
     rows::_PostContingencyRows,
-    contingencies::Vector{_ContingencySteps},
+    contingencies::Vector{<:_ContingencySteps},
     resolved::Vector{Pair{Int, Vector{RepresentativeBranch}}},
     nodal_balance_expressions::Matrix{JuMP.AffExpr},
 )
@@ -1283,6 +1277,7 @@ function _assert_post_contingency_row_dimensions(
     for (contingency, (_, reps)) in zip(contingencies, resolved),
         (i, rep) in enumerate(reps)
 
+        # A number iterates as itself, so this reads one row for the window as well.
         for k in contingency.row_of_step[i]
             (iszero(k) || checked[k]) && continue
             checked[k] = true
@@ -1344,13 +1339,8 @@ function _add_modf_post_contingency_flow_expressions!(
         container, T, V, expression_container, resolved, time_steps,
     )
     isempty(fresh_resolved) && return
-    networks = _step_post_contingency_networks(
-        ts,
-        network_model,
-        modf_matrix,
-        fresh_resolved,
-        time_steps,
-    )
+    networks =
+        _step_post_contingency_networks(ts, network_model, modf_matrix, fresh_resolved)
 
     # Serial libklu pass: concurrent libklu calls are unsafe (PNM `_LIBKLU_LOCK`). Each
     # monitored arc's base column is solved once for all its post-contingency networks, and
@@ -1376,7 +1366,7 @@ function _add_modf_post_contingency_flow_expressions!(
         first_steps,
         energized_by_arc,
     )
-    own_by_arc = Dict{Tuple{Int, Int}, Tuple{Vector{Float64}, BitVector}}()
+    own_by_arc = _own_shifts_by_arc(ts)
     contingencies = [
         _contingency_steps(
             ts,
@@ -1390,7 +1380,6 @@ function _add_modf_post_contingency_flow_expressions!(
             controlled_carries,
             energized_by_arc,
             time_steps,
-            first_steps,
         ) for (uuid, reps) in fresh_resolved
     ]
 

@@ -35,17 +35,24 @@ abstract type AbstractTopologySchedule end
 struct NoTopologySchedule <: AbstractTopologySchedule end
 
 """
-The post-contingency network of one contingency at every step of a topology sequence.
+The post-contingency network of one contingency at every step, in the form `_per_step`
+returns. Under a topology sequence `networks` and `changes` hold one value per step:
 `changes[t]` is false at a step where every component of the contingency is already out, so
-the contingency changes nothing there and `networks[t]` is unassigned. Read it with
-`_has_post_contingency_network` and `_post_contingency_network`.
+the contingency changes nothing there and `networks[t]` is unassigned. Without a schedule they
+hold the contingency's network on the base network and `true`, which stand for every step.
+Read it with `_has_post_contingency_network` and `_post_contingency_network`.
 """
-struct _StepPostContingencyNetworks
-    networks::Vector{PNM.PostContingencyNetwork}
-    changes::BitVector
+struct _StepPostContingencyNetworks{N, C}
+    networks::N
+    changes::C
 end
 
-_has_post_contingency_network(n::_StepPostContingencyNetworks, t::Int) = n.changes[t]
+const _ScheduledPostContingencyNetworks =
+    _StepPostContingencyNetworks{Vector{PNM.PostContingencyNetwork}, BitVector}
+const _StaticPostContingencyNetworks =
+    _StepPostContingencyNetworks{PNM.PostContingencyNetwork, Bool}
+
+_has_post_contingency_network(n::_StepPostContingencyNetworks, t::Int) = _at(n.changes, t)
 
 function _post_contingency_network(n::_StepPostContingencyNetworks, t::Int)
     _has_post_contingency_network(n, t) || throw(
@@ -54,11 +61,12 @@ function _post_contingency_network(n::_StepPostContingencyNetworks, t::Int)
              already out. Check `_has_post_contingency_network` first.",
         ),
     )
-    return n.networks[t]
+    return _at(n.networks, t)
 end
 
-# The post-contingency networks of each registered contingency, by outage id.
-const _PostContingencyNetworks = Dict{Int, _StepPostContingencyNetworks}
+# The post-contingency networks of each registered contingency at every step of a topology
+# sequence, by outage id.
+const _PostContingencyNetworks = Dict{Int, _ScheduledPostContingencyNetworks}
 
 """
 Scheduled topology: the low-rank matrix built once per model on the base factorization,

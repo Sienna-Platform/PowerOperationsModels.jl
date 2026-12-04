@@ -86,7 +86,7 @@ function _post_contingency_networks(
 end
 
 function _store_post_contingency_network!(
-    networks::_StepPostContingencyNetworks,
+    networks::_ScheduledPostContingencyNetworks,
     t::Int,
     net::PNM.PostContingencyNetwork,
 )
