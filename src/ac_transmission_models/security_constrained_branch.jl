@@ -202,9 +202,9 @@ const _IslandsByNetwork = Dict{
 }
 
 # Whether the monitored arc `arc` conducts on the post-contingency network `net`: it is in
-# service after the contingency and both of its buses lie on an island with a reference bus. Where it
-# does not, its post-contingency flow is the zero expression, without the arc's own shift
-# offset or the shift adjustments. The topology decides, not the sparsified post-contingency
+# service after the contingency and both of its buses lie on an island with a reference bus.
+# Where it does not, its post-contingency flow is the zero expression, without the arc's own
+# shift offset or the shift adjustments. The topology decides, not the sparsified post-contingency
 # row, which an absolute tolerance can empty for an arc that conducts. The island labels are
 # resolved once per network in `islands_by_network`.
 function _conducts_after_contingency(
@@ -534,7 +534,8 @@ function _add_rating_rows!(
             jump_model, expression, upper_slack, -1.0, JuMP.MOI.LessThan{Float64}, upper,
         )
         con_lb[outage_id, name, t] = _add_rating_row!(
-            jump_model, expression, lower_slack, 1.0, JuMP.MOI.GreaterThan{Float64}, lower,
+            jump_model, expression, lower_slack, 1.0, JuMP.MOI.GreaterThan{Float64},
+            lower,
         )
     end
     return
