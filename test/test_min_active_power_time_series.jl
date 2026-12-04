@@ -2683,3 +2683,33 @@ end
     @test on_and_power(min_up, 2).on ≈ 1.0
     @test all(t -> isapprox(on_and_power(min_up, t).power, 0.0; atol = 1e-6), 3:5)
 end
+
+# The compact rows at the first step compare the power above the minimum with its initial
+# value. A must-run unit out through the previous window rises from zero to its minimum of
+# 0.625 p.u. at the first step, beyond its ramp-up limit of 0.25 p.u. per step.
+@testset "A must-run compact unit returning at the first step beyond its ramp-up limit" begin
+    kwargs = (;
+        initial_power = _ -> 0.0,
+        pattern = (t0, _) -> Float64(t0 < _SECOND_WINDOW),
+        initial_time = _SECOND_WINDOW,
+        minimum = 0.625,
+        ramp_up = _ -> 0.25 / 60,
+    )
+    without_slacks = _slow_must_run_model(ThermalCompactUnitCommitment; kwargs...)
+    @test _build_for_log(without_slacks) == ModelBuildStatus.FAILED
+    @test occursin(
+        r"ThermalStandard Brighton returns to service at step 1 .* ramp-up limit of 0\.25 p\.u\.",
+        _read_build_log(without_slacks),
+    )
+    with_slacks =
+        _slow_must_run_model(ThermalCompactUnitCommitment; kwargs..., use_slacks = true)
+    @test _build_for_log(with_slacks) == ModelBuildStatus.BUILT
+    @test solve!(with_slacks; console_level = Logging.AboveMaxLevel) ==
+          IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    slack = IOM.get_variable(
+        _container(with_slacks),
+        IOM.RateofChangeConstraintSlackUp,
+        ThermalStandard,
+    )
+    @test JuMP.value(slack["Brighton", 1]) ≈ 0.375 atol = 1e-6
+end
