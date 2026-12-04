@@ -637,8 +637,7 @@ formulation_min_power(
     ::Type{ThermalDispatchNoMin},
 ) = zeros(length(get_time_steps(container)))
 
-# The CT fuel the exhaust reads at the CT's lowest output. The weights of a piecewise curve
-# put that output on its first breakpoint.
+# The CT fuel the exhaust reads at the CT's lowest output when on.
 function lowest_exhaust_fuel(
     container::OptimizationContainer,
     devices_template::DevicesModelContainer,
@@ -663,29 +662,45 @@ function lowest_exhaust_fuel(
     return system_slope(container, ct, curve) * pmin + PSY.get_constant_term(value_curve)
 end
 
-lowest_exhaust_fuel(
-    ::OptimizationContainer,
-    devices_template::DevicesModelContainer,
-    ::ExhaustLine,
-    ct::PSY.ThermalGen,
-    ::PSY.EnergyInputCurve,
-    value_curve::PSY.PiecewisePointCurve,
-) = first(PSY.get_y_coords(device_breakpoints(devices_template, ct, value_curve)))
-
 function lowest_exhaust_fuel(
-    ::OptimizationContainer,
+    container::OptimizationContainer,
     devices_template::DevicesModelContainer,
-    exhaust::SegmentExhaust,
+    exhaust::ExhaustLine,
     ct::PSY.ThermalGen,
-    ::PSY.EnergyInputCurve,
+    curve::PSY.EnergyInputCurve,
     value_curve::PSY.PiecewisePointCurve,
 )
-    data = IS.get_function_data(value_curve)
+    data, x_low =
+        lowest_breakpoint_output(container, devices_template, ct, curve, value_curve)
+    return exhaust_fuel_at(exhaust, data, x_low)
+end
+
+# The CT's breakpoints in system base, and its lowest output when on: the formulation's
+# minimum, or the first breakpoint when the curve starts above it.
+function lowest_breakpoint_output(
+    container::OptimizationContainer,
+    devices_template::DevicesModelContainer,
+    ct::D,
+    curve::PSY.EnergyInputCurve,
+    value_curve::PSY.PiecewisePointCurve,
+) where {D <: PSY.ThermalGen}
+    data = IOM.get_piecewise_pointcurve_per_system_unit(
+        device_breakpoints(devices_template, ct, value_curve),
+        PSY.get_power_units(curve),
+        get_model_base_power(container),
+        PSY.get_base_power(ct, u"NU"),
+    )
+    formulation = get_formulation(devices_template[nameof(D)])
+    pmin = minimum(formulation_min_power(container, ct, formulation))
+    return data, max(first(PSY.get_x_coords(data)), pmin)
+end
+
+exhaust_fuel_at(::ExhaustLine, data::PSY.PiecewiseLinearData, x::Float64) = data(x)
+function exhaust_fuel_at(exhaust::SegmentExhaust, data::PSY.PiecewiseLinearData, x::Float64)
     slopes = IS.get_slopes(data)
     k = segment_index(exhaust, slopes)
     point = PSY.get_points(data)[k]
-    x_low = first(PSY.get_x_coords(device_breakpoints(devices_template, ct, value_curve)))
-    return point.y + slopes[k] * (x_low - point.x)
+    return point.y + slopes[k] * (x - point.x)
 end
 
 heat_loss_hint(::ExhaustLine) =

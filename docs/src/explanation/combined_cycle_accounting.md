@@ -63,6 +63,8 @@ For a block with CTs ``g`` and steam turbines ``s``:
 
   - **Plant fuel:** the sum of each CT's `FuelConsumptionExpression` entry and each of the block's `FuelConsumptionExpression` entries.
   - **Plant fuel cost:** the same sums over `FuelCostExpression`. The steam turbines' `HeatCostExpression` entries are zero.
+  - **No-load fuel of a CT with a linear fuel curve:** add the curve's constant term times the CT's commitment and ``\Delta t`` to the plant fuel, and the same times the fuel price to the plant fuel cost.
+    The CT's `FuelConsumptionExpression` and `FuelCostExpression` count only the fuel proportional to its output; the objective still pays the no-load fuel.
   - **Heat from the HRSGs into turbine ``s``:** the sum of its `HRSGHeatAllocationVariable` entries, times ``\Delta t``.
   - **Turbine output by source:** ``d_s`` from duct fuel and ``p_s - d_s`` from recovered heat.
   - **Turbine heat entry by source:** ``a_s (p_s - d_s) \Delta t`` from recovered heat and ``a_s d_s \Delta t`` from duct fuel.

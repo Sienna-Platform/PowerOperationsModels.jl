@@ -374,7 +374,21 @@ end
 const _CC_STEEP_PWL =
     PSY.PiecewisePointCurve([(65.0, 300.0), (100.0, 500.0), (170.0, 1700.0)])
 
-@testset "Combined cycle exhaust at the CT minimum may sit on the first segment" begin
+@testset "Combined cycle exhaust at the CT minimum" begin
+    # _CC_PWL starts at 50 MW, below Park City's 65 MW minimum. At 65 MW the curve and its
+    # first segment burn 720 MMBtu/h, which covers a heat loss of 200; the last segment,
+    # 10 p, burns 650 and recovers 195.
+    sys = _cc_system(; ct_curve = _CC_PWL, heat_loss = 200.0, duct = nothing)
+    for exhaust in ("piecewise", "piecewise_relaxed", "min_load")
+        _, status, _ = _cc_build(sys, _cc_template(; exhaust))
+        @test status == IOM.ModelBuildStatus.BUILT
+    end
+    _, status, output_dir = _cc_build(sys, _cc_template(; exhaust = "max_load"))
+    @test status == IOM.ModelBuildStatus.FAILED
+    @test occursin(
+        "recovers 195.0 MMBtu/h at its lowest output",
+        read(joinpath(output_dir, "operation_problem.log"), String),
+    )
     # The first segment is exact at 65 MW: 0.3 * 300 covers the heat loss of 5.
     _, status, _ =
         _cc_build(
