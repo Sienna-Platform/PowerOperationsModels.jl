@@ -1546,7 +1546,7 @@ const _APPROVED_FREE_WHILE_OUT = Dict{DataType, Set{DataType}}(
         index[2] == PSY.get_name(last(contributors))
     ]
     @test !isempty(scheduled)
-    @test any(((index, _),) -> last(index) in 4:6, scheduled)
+    @test issubset(4:6, Set(last(index) for (index, _) in scheduled))
     for (index, v) in scheduled
         @test _fixed_at_zero_only_when(v, last(index) in 4:6)
     end

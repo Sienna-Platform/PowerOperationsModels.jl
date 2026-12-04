@@ -372,26 +372,74 @@ function _schedule_values(component, name::String, window::StatusWindow)
 end
 
 """
-    status_before_window(component, window, unknown::Float64) -> Float64
+    has_status_before_window(component, window) -> Bool
+
+Whether the injector status of `component` at the step before `window` starts is known. A
+component without an availability schedule is in service there; a schedule decides wherever
+it has a value at that step, which it does not before the first window of a run.
+"""
+has_status_before_window(component::PSY.StaticInjection, window::StatusWindow)::Bool =
+    _has_status(_step_before_window(component, window))
+
+"""
+    status_before_window(component, window) -> Float64
 
 Injector status of `component` at the step before `window` starts, from its availability
-schedule: 1.0 in service, 0.0 out. A component without the schedule is in service. Where the
-schedule has no value at that step, as before the first window of a run, the status is
-`unknown`.
+schedule: 1.0 in service, 0.0 out. A component without the schedule is in service. Throws
+where [`has_status_before_window`](@ref) is false.
 """
-function status_before_window(
-    component::PSY.StaticInjection,
-    window::StatusWindow,
-    unknown::Float64,
-)::Float64
-    PSY.has_time_series(component, AVAILABLE_SCHEDULE) || return 1.0
+status_before_window(component::PSY.StaticInjection, window::StatusWindow)::Float64 =
+    _status(_step_before_window(component, window), component, window)
+
+# The step before a window, as the availability schedule of a component sees it: a component
+# without the schedule, one whose schedule has no series of the window's type, or a schedule
+# with its metadata and the timestamp of that step. Built with one metadata read, so a caller
+# that checks `_has_status` before `_status` reads the store once.
+struct _UnscheduledStep end
+struct _UnreadableStep end
+struct _ScheduledStep{M <: IS.TimeSeriesMetadata}
+    metadata::M
+    time::Dates.DateTime
+end
+
+function _step_before_window(component::PSY.StaticInjection, window::StatusWindow)
+    PSY.has_time_series(component, AVAILABLE_SCHEDULE) || return _UnscheduledStep()
     PSY.has_time_series(component, _series_type(window), AVAILABLE_SCHEDULE) ||
-        return unknown
+        return _UnreadableStep()
     metadata = _schedule_metadata(component, AVAILABLE_SCHEDULE, window)
-    previous = _step_before(metadata, window)
-    _has_value_at(metadata, previous) || return unknown
-    value = _schedule_value_at(metadata, component, AVAILABLE_SCHEDULE, previous, window)
-    _check_binary_schedule_value(value, component, AVAILABLE_SCHEDULE, previous)
+    return _ScheduledStep(metadata, _step_before(metadata, window))
+end
+
+_has_status(::_UnscheduledStep) = true
+_has_status(::_UnreadableStep) = false
+_has_status(step::_ScheduledStep) = _has_value_at(step.metadata, step.time)
+
+_status(::_UnscheduledStep, _, ::StatusWindow) = 1.0
+
+function _status(::_UnreadableStep, component, window::StatusWindow)
+    throw(
+        ArgumentError(
+            "$(nameof(typeof(component))) \"$(PSY.get_name(component))\" has no \
+             $(nameof(_series_type(window))) series named \"$(AVAILABLE_SCHEDULE)\", so \
+             its status before $(window.initial_time) is not known. Check \
+             has_status_before_window first.",
+        ),
+    )
+end
+
+function _status(step::_ScheduledStep, component, window::StatusWindow)
+    if !_has_status(step)
+        throw(
+            ArgumentError(
+                "Time series \"$(AVAILABLE_SCHEDULE)\" of $(nameof(typeof(component))) \
+                 \"$(PSY.get_name(component))\" has no value at $(step.time), the step \
+                 before $(window.initial_time). Check has_status_before_window first.",
+            ),
+        )
+    end
+    value = _schedule_value_at(
+        step.metadata, component, AVAILABLE_SCHEDULE, step.time, window)
+    _check_binary_schedule_value(value, component, AVAILABLE_SCHEDULE, step.time)
     return value
 end
 

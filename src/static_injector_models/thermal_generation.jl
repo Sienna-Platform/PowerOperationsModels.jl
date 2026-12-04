@@ -119,8 +119,9 @@ initial_condition_default(::DeviceStatus, d::PSY.ThermalGen, ::AbstractThermalFo
 initial_condition_variable(::DeviceStatus, d::PSY.ThermalGen, ::AbstractThermalFormulation) = OnVariable()
 initial_condition_default(::DevicePower, d::PSY.ThermalGen, ::AbstractThermalFormulation) = PSY.get_active_power(d, u"SU")
 initial_condition_variable(::DevicePower, d::PSY.ThermalGen, ::AbstractThermalFormulation) = ActivePowerVariable()
-# The initial power above the minimum uses the minimum of the first step.
-initial_condition_default(::DeviceAboveMinPower, d::PSY.ThermalGen, ::AbstractThermalFormulation, container::OptimizationContainer) = max(0.0, PSY.get_active_power(d, u"SU") - first(min_active_power_values(container, d)))
+# The initial power above the minimum uses the first minimum of the ramp rows: the minimum of
+# the first step, or the first in-service minimum when the unit is out at the first step.
+initial_condition_default(::DeviceAboveMinPower, d::PSY.ThermalGen, ::AbstractThermalFormulation, container::OptimizationContainer) = max(0.0, PSY.get_active_power(d, u"SU") - first(ramp_minimum_values(container, d)))
 initial_condition_variable(::DeviceAboveMinPower, d::PSY.ThermalGen, ::AbstractCompactUnitCommitment) = PowerAboveMinimumVariable()
 initial_condition_variable(::DeviceAboveMinPower, d::PSY.ThermalGen, ::ThermalCompactDispatch) = PowerAboveMinimumVariable()
 initial_condition_variable(::InitialTimeDurationOn, d::PSY.ThermalGen, ::AbstractThermalFormulation) = OnVariable()
@@ -1540,6 +1541,7 @@ function add_constraints!(
         W,
     )
     check_outage_ramps!(container, T, devices, model)
+    check_first_step_shutdown!(container, T, devices, model)
     return
 end
 
@@ -1564,6 +1566,7 @@ function add_constraints!(
         W,
     )
     add_min_power_level_change_to_ramps!(container, T, devices, model)
+    check_first_step_shutdown!(container, T, devices, model)
     return
 end
 
@@ -1626,6 +1629,7 @@ function add_constraints!(
 ) where {U <: AbstractNetworkModel}
     add_linear_ramp_constraints!(container, T, PowerAboveMinimumVariable, devices, model, U)
     add_min_power_level_change_to_ramps!(container, T, devices, model)
+    check_first_step_shutdown!(container, T, devices, model)
     return
 end
 
