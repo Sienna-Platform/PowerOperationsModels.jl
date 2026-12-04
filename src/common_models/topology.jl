@@ -68,6 +68,7 @@ function _post_contingency_networks(
     for t in time_steps
         first_step = get!(first_step_of_topology, PNM.get_topology_index(ts, t), t)
         if first_step == t
+            PNM.has_post_contingency_network(ts, t, uuid) || continue
             _store_post_contingency_network!(
                 networks,
                 t,
@@ -83,9 +84,6 @@ function _post_contingency_networks(
     end
     return networks
 end
-
-# PNM returns `nothing` for a contingency that changes nothing; such a step stays unmarked.
-_store_post_contingency_network!(::_StepPostContingencyNetworks, ::Int, ::Nothing) = nothing
 
 function _store_post_contingency_network!(
     networks::_StepPostContingencyNetworks,
