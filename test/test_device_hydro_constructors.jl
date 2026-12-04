@@ -2270,7 +2270,8 @@ const _PUMP_RESERVATION_MODEL = DeviceModel(
     attributes = Dict{String, Any}("reservation" => true),
 )
 
-# Row t ≥ 2 gets p_max * (2 - res[t - 1] - res[t]); row t = 1 gets p_max * (1 - res[1]).
+# Row t ≥ 2 gets p_max * (2 - res[t - 1] - res[t]); row t = 1 gets p_max * (2 - res_0 - res[1]).
+# The initial power of 0.0 SU gives res_0 = 0.
 @testset "Pump ramp rows with a reservation: coefficients" begin
     case = last(_HYDRO_RAMP_CASES)
     sys, unit = _hydro_ramp_system(case, 0.01)
@@ -2289,7 +2290,7 @@ const _PUMP_RESERVATION_MODEL = DeviceModel(
     p = IOM.get_variable(container, ActivePowerVariable, HydroPumpTurbine)
     res = IOM.get_variable(container, ReservationVariable, HydroPumpTurbine)
     for row in (up[name, 1], dn[name, 1])
-        @test JuMP.normalized_rhs(row) ≈ 0.6 + p_max
+        @test JuMP.normalized_rhs(row) ≈ 0.6 + 2 * p_max
         @test JuMP.normalized_coefficient(row, res[name, 1]) ≈ p_max
     end
     @test JuMP.normalized_coefficient(up[name, 1], p[name, 1]) ≈ 1.0
@@ -2308,7 +2309,8 @@ const _PUMP_RESERVATION_MODEL = DeviceModel(
     _test_no_pump_coefficient(container, up, dn, name, HydroPumpTurbine)
 end
 
-# Row t = 1 ramps from the initial power with p_max * (1 - res[1]), as in psy5 PSI.
+# The initial power of 1.0 SU gives res_0 = 1, so row t = 1 ramps from it with
+# p_max * (1 - res[1]).
 @testset "Pump ramp row t = 1 with a reservation reads the initial power" begin
     case = last(_HYDRO_RAMP_CASES)
     sys, unit = _hydro_ramp_system(case, 0.01)
@@ -2335,6 +2337,26 @@ end
         @test JuMP.normalized_coefficient(row, res[name, 1]) ≈ p_max
         @test length(JuMP.linear_terms(JuMP.constraint_object(row).func)) == 2
     end
+end
+
+# A pump that does not generate before t = 1 has res_0 = 0, so it can start to generate at
+# t = 1 above the ramp of 0.06 SU per step.
+@testset "Pump with a reservation starts to generate at t = 1 above the ramp" begin
+    case = last(_HYDRO_RAMP_CASES)
+    sys, unit = _hydro_ramp_system(case, 0.001)
+    set_active_power_limits!(unit, (min = 0.5 * u"SU", max = 2.0 * u"SU"))
+    name = PSY.get_name(unit)
+    model = _build_hydro_ramp_model(case, sys, _PUMP_RESERVATION_MODEL)
+    container = IOM.get_optimization_container(model)
+    ic = only(
+        IOM.get_initial_condition(container, DeviceReservationStatus(), HydroPumpTurbine),
+    )
+    @test IOM.get_value(ic) == 0.0
+    res = IOM.get_variable(container, ReservationVariable, HydroPumpTurbine)
+    p = IOM.get_variable(container, ActivePowerVariable, HydroPumpTurbine)
+    JuMP.fix(res[name, 1], 1; force = true)
+    JuMP.fix(p[name, 1], 1.0; force = true)
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 end
 
 # Pmin = 0.5 SU is above the ramp of 0.06 SU per step: only a gated row lets the pump

@@ -244,8 +244,10 @@ get_expression_multiplier(::Type{OnStatusParameter}, ::Type{ActivePowerRangeExpr
 get_expression_multiplier(::Type{OnStatusParameter}, ::Type{ActivePowerRangeExpressionLB}, d::PSY.HydroGen, ::Type{<:AbstractHydroFormulation}) = PSY.get_active_power_limits(d, u"SU").min
 
 #################### Initial Conditions for models ###############
-initial_condition_default(::DeviceStatus, d::PSY.HydroGen, ::AbstractHydroReservoirFormulation) = Float64(is_online(d))
-initial_condition_variable(::DeviceStatus, d::PSY.HydroGen, ::AbstractHydroReservoirFormulation) = OnVariable()
+initial_condition_default(::DeviceStatus, d::PSY.HydroGen, ::AbstractHydroDispatchFormulation) = Float64(is_online(d))
+initial_condition_variable(::DeviceStatus, d::PSY.HydroGen, ::AbstractHydroDispatchFormulation) = OnVariable()
+initial_condition_default(::DeviceReservationStatus, d::PSY.HydroPumpTurbine, ::HydroPumpEnergyDispatch) = Float64(PSY.get_active_power(d, u"SU") > 0.0)
+initial_condition_variable(::DeviceReservationStatus, d::PSY.HydroPumpTurbine, ::HydroPumpEnergyDispatch) = ReservationVariable()
 initial_condition_default(::DevicePower, d::PSY.HydroGen, ::AbstractHydroFormulation) = PSY.get_active_power(d, u"SU")
 # The t = 1 ramp row reads this value. Data outside the power range at t = 1 makes that row
 # infeasible. A min active power series sets the minimum at t = 1.
@@ -274,8 +276,8 @@ function initial_condition_default(
     p_min = first(min_active_power_values(container, d))
     return clamp(PSY.get_active_power(d, u"SU"), p_min, upper)
 end
-# Without a reservation the generation stays in [Pmin, Pmax]. With one, the t = 1 row is
-# feasible from Pmin also, because the unit can generate at Pmin.
+# The generation stays in [Pmin, Pmax]. With a reservation, a pump that does not generate
+# before t = 1 has a reservation status of 0, so the t = 1 rows do not read this value.
 function initial_condition_default(
     ::DevicePower,
     d::PSY.HydroPumpTurbine,
@@ -1056,8 +1058,7 @@ function add_constraints!(
     V <: AbstractHydroDispatchFormulation,
     W <: AbstractNetworkModel,
 }
-    add_commitment_gated_linear_ramp_constraints!(
-        container, T, ActivePowerVariable, devices, model, W)
+    _add_status_gated_ramp_constraints!(container, T, devices, model, W)
     return
 end
 
@@ -1071,14 +1072,17 @@ function add_constraints!(
 ) where {U <: PSY.HydroPumpTurbine, W <: AbstractNetworkModel}
     if get_attribute(model, "reservation")
         # ReservationVariable is 1 when the unit generates. It gates the ramp rows, so a step
-        # into or out of generation is not ramp limited. Row t = 1 ramps from the initial
-        # power with p_max * (1 - res[1]), as in psy5 PSI.
+        # into or out of generation is not ramp limited, also at t = 1 from the
+        # DeviceReservationStatus initial condition.
+        add_initial_condition!(
+            container, devices, HydroPumpEnergyDispatch(), DeviceReservationStatus())
         add_commitment_gated_linear_ramp_constraints!(
             container, T, ActivePowerVariable,
-            get_variable(container, ReservationVariable, U), devices, model)
+            get_variable(container, ReservationVariable, U),
+            _initial_status_by_name(container, DeviceReservationStatus(), U), devices, model,
+        )
     else
-        add_commitment_gated_linear_ramp_constraints!(
-            container, T, ActivePowerVariable, devices, model, W)
+        _add_status_gated_ramp_constraints!(container, T, devices, model, W)
     end
     return
 end
