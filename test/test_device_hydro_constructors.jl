@@ -352,7 +352,7 @@ end
     ts = SingleTimeSeries(
         "hydro_budget",
         TimeArray(tstamp, data);
-        PSB.natural_units("active_power", "MW")...,
+        PSB.natural_units("energy", "MW*hr")...,
     )
     add_time_series!(sys, hy, ts)
     transform_single_time_series!(sys, Hour(24), Hour(24))
@@ -404,7 +404,7 @@ end
     ts = SingleTimeSeries(
         "hydro_budget",
         TimeArray(tstamp, data);
-        PSB.natural_units("active_power", "MW")...,
+        PSB.natural_units("energy", "MW*hr")...,
     )
     add_time_series!(c_sys5_hy, first(get_components(HydroDispatch, c_sys5_hy)), ts)
     #remove_time_series!(c_sys5_hy, Deterministic)
@@ -442,6 +442,96 @@ end
     @test abs(hydro_power_sum - hydro_budget) <= eps
 end
 
+# The budget series is MWh per step and the dispatch is power, so the constraint weighs the
+# dispatch by the step length.
+@testset "Hydro Dispatch Run Of River budget is energy at 5-minute steps" begin
+    budget_per_step = 0.5 # MWh
+    device_model = DeviceModel(HydroDispatch, HydroDispatchRunOfRiver;
+        use_slacks = true,
+        attributes = Dict("hydro_budget" => true, "hydro_budget_interval" => Hour(12)))
+
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_ed"; add_single_time_series = true)
+    hy = only(get_components(HydroDispatch, sys))
+    tstamp = timestamp(get_time_series_array(SingleTimeSeries, hy, "max_active_power"))
+    @test tstamp[2] - tstamp[1] == Minute(5)
+    ts = SingleTimeSeries(
+        "hydro_budget",
+        TimeArray(tstamp, fill(budget_per_step, length(tstamp)));
+        PSB.natural_units("energy", "MW*hr")...,
+    )
+    add_time_series!(sys, hy, ts)
+    transform_single_time_series!(sys, Hour(24), Hour(24))
+
+    model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+    mock_construct_device!(model, device_model)
+    container = IOM.get_optimization_container(model)
+    base_power = IOM.get_global_normalization_constant(container)
+    name = get_name(hy)
+    power = IOM.get_variable(container, ActivePowerVariable, HydroDispatch)
+    slack = IOM.get_variable(container, HydroEnergyShortageVariable, HydroDispatch)
+    budget = IOM.get_constraint(container, EnergyBudgetConstraint, HydroDispatch)
+
+    steps_per_window = 144
+    @test size(budget) == (1, 2)
+    for (w, window) in enumerate((1:144, 145:288))
+        con = budget[name, w]
+        @test JuMP.normalized_rhs(con) ≈ steps_per_window * budget_per_step / base_power
+        for t in window
+            @test JuMP.normalized_coefficient(con, power[name, t]) ≈ 1 / 12
+            @test JuMP.normalized_coefficient(con, slack[name, t]) ≈ -1.0
+        end
+        other_window = setdiff(1:288, window)
+        @test all(
+            iszero(JuMP.normalized_coefficient(con, power[name, t]))
+            for t in other_window
+        )
+    end
+end
+
+@testset "Hydro Dispatch Run Of River uses the same energy at 1-hour and 5-minute steps" begin
+    daily_budget = 24.0 # MWh
+
+    function energy_used(sys_name, resolution)
+        sys = PSB.build_system(PSITestSystems, sys_name; add_single_time_series = true)
+        hy = only(get_components(HydroDispatch, sys))
+        tstamp =
+            timestamp(get_time_series_array(SingleTimeSeries, hy, "max_active_power"))
+        @test tstamp[2] - tstamp[1] == resolution
+        steps_per_day = Dates.Millisecond(Hour(24)) ÷ Dates.Millisecond(resolution)
+        ts = SingleTimeSeries(
+            "hydro_budget",
+            TimeArray(tstamp, fill(daily_budget / steps_per_day, length(tstamp)));
+            PSB.natural_units("energy", "MW*hr")...,
+        )
+        add_time_series!(sys, hy, ts)
+        transform_single_time_series!(sys, Hour(24), Hour(24))
+
+        template = PowerOperationsProblemTemplate()
+        set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
+        set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
+        set_device_model!(template, PowerLoad, StaticPowerLoad)
+        set_device_model!(template, RenewableNonDispatch, FixedOutput)
+        set_device_model!(
+            template,
+            DeviceModel(HydroDispatch, HydroDispatchRunOfRiver;
+                attributes = Dict("hydro_budget" => true)),
+        )
+        model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+        output_dir = mktempdir(; cleanup = true)
+        @test build!(model; output_dir = output_dir) == ModelBuildStatus.BUILT
+        @test solve!(model; output_dir = output_dir) ==
+              IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
+        df = read_variable(
+            OptimizationProblemOutputs(model),
+            "ActivePowerVariable__HydroDispatch",
+        )
+        return sum(df[!, :value]) * Dates.Millisecond(resolution).value / 3.6e6
+    end
+
+    @test energy_used("c_sys5_hy", Hour(1)) ≈ daily_budget atol = 1e-6
+    @test energy_used("c_sys5_hy_ed", Minute(5)) ≈ daily_budget atol = 1e-6
+end
+
 @testset "Make Hydro Dispatch Run Of River with Reserves" begin
     output_dir = mktempdir(; cleanup = true)
 
@@ -477,7 +567,7 @@ end
     ts = SingleTimeSeries(
         "hydro_budget",
         TimeArray(tstamp, data);
-        PSB.natural_units("active_power", "MW")...,
+        PSB.natural_units("energy", "MW*hr")...,
     )
     add_time_series!(c_sys5_hy, first(get_components(HydroDispatch, c_sys5_hy)), ts)
 

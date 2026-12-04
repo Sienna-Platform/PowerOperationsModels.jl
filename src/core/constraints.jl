@@ -874,14 +874,15 @@ struct WaterTargetConstraint <: ConstraintType end
 struct EnergyShortageVariableLimitsConstraint <: ConstraintType end
 
 """
-Struct to create the constraint that limits the budget for reservoir formulations.
+Struct to create the constraint that limits the energy a hydro generator or an energy
+reservoir releases. The budget series is energy per time step.
 
 For more information check [HydroPowerSimulations Formulations](@ref HydroPowerSimulations-Formulations).
 
 The specified constraint is formulated as:
 
 ```math
-\\sum_{t=1}^T p^\\text{hy}_t \\le \\sum_{t=1}^T \\text{EnergyBudgetTimeSeriesParameter}_t,
+\\sum_{t=1}^T p^\\text{hy}_t \\Delta t \\le \\sum_{t=1}^T \\text{EnergyBudgetTimeSeriesParameter}_t,
 ```
 """
 struct EnergyBudgetConstraint <: ConstraintType end
