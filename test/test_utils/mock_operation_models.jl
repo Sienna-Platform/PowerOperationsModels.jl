@@ -195,7 +195,7 @@ function _mock_prepare!(
     # bus through `get_mapped_bus_number(network_reduction, ...)`, so the network model
     # must carry a reduction. The mock applies none, so use the identity reduction.
     mock_ybus = PNM.Ybus(IOM.get_system(problem))
-    IOM.set_network_data!(
+    POM.set_network_data!(
         IOM.get_network_model(template),
         POM.YbusNetworkData(
             mock_ybus,

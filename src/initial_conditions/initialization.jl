@@ -16,7 +16,7 @@ function get_initial_conditions_template(model::IOM.AbstractOptimizationModel)
     # security-constrained branch models. Sharing the source and the derived data by
     # reference is what makes an IC/main network divergence structurally impossible —
     # the IC build reads the reduction, it does not extend it.
-    IOM.set_network_data!(network_model, get_network_data(main_network_model))
+    set_network_data!(network_model, get_network_data(main_network_model))
     network_model.subnetworks = get_subnetworks(main_network_model)
     bus_area_map = get_bus_area_map(get_network_model(model.template))
 
@@ -24,7 +24,7 @@ function get_initial_conditions_template(model::IOM.AbstractOptimizationModel)
         network_model.bus_area_map = get_bus_area_map(get_network_model(model.template))
     end
     network_model.modeled_branch_types =
-        IOM.get_modeled_branch_types(get_network_model(model.template))
+        get_modeled_branch_types(get_network_model(model.template))
     ic_template = PowerOperationsProblemTemplate(network_model)
     ic_template.hvdc_network_model = get_hvdc_network_model(model.template)
     # Do not copy events here for initialization

@@ -6,6 +6,26 @@ function Base.show(io::IO, ::MIME"text/html", input::PowerOperationsProblemTempl
     _show_method(io, input, :html; stand_alone = false, table_format = PSY.tf_html_simple)
 end
 
+function _show_method(io::IO, network_model::NetworkModel, backend::Symbol; kwargs...)
+    table = [
+        "Network Model" string(get_network_formulation(network_model))
+        "Slacks" get_use_slacks(network_model)
+        "Network Data" !isnothing(get_network_data(network_model))
+        "Duals" join(string.(get_duals(network_model)), " ")
+    ]
+
+    PrettyTables.pretty_table(
+        io,
+        table;
+        backend = backend,
+        column_labels = ["Field", "Value"],
+        title = "Network Model",
+        alignment = :l,
+        kwargs...,
+    )
+    return
+end
+
 function _show_method(
     io::IO,
     template::PowerOperationsProblemTemplate,

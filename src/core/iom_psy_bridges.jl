@@ -47,5 +47,3 @@ IOM.get_subsystem_components(
 # TODO TS refactor:
 IOM.get_time_series_counts_by_type(sys::PSY.System) =
     IS.get_time_series_counts_by_type(sys.data)
-
-IOM.component_for_network_dual(::Nothing) = PSY.ACBus

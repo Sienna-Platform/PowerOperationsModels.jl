@@ -14,7 +14,7 @@ function construct_device!(
     ::IS.ComponentContainer,
     ::M,
     model::IOM.DeviceModel{D, F},
-    network_model::IOM.NetworkModel{S},
+    network_model::NetworkModel{S},
 ) where {
     M <: IOM.ConstructStage,
     D <: IS.InfrastructureSystemsComponent,
@@ -34,7 +34,7 @@ function construct_service!(
     model::IOM.ServiceModel{S, F},
     devices_template::Dict{Symbol, IOM.DeviceModel},
     incompatible_device_types::Set{<:DataType},
-    network_model::IOM.NetworkModel{N},
+    network_model::NetworkModel{N},
 ) where {S <: PSY.Service, F <: IOM.AbstractServiceFormulation, N}
     error(
         "construct_service! not implemented for service type $S with formulation $F.",
@@ -68,7 +68,7 @@ function add_constraints!(
     ::Type{T},
     devices::Vector{U},
     model::IOM.DeviceModel{U, F},
-    network_model::IOM.NetworkModel{S},
+    network_model::NetworkModel{S},
 ) where {
     T <: IOM.ConstraintType,
     U <: IS.InfrastructureSystemsComponent,

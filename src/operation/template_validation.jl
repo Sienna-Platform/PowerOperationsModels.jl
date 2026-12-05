@@ -103,7 +103,7 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
             _validate_branch_slack_request(k, device_model, network_formulation)
             _check_operational_flow_limits(device_model)
             push!(
-                IOM.get_modeled_branch_types(network_model),
+                get_modeled_branch_types(network_model),
                 get_component_type(device_model),
             )
         end

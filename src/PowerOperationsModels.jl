@@ -100,11 +100,6 @@ import InfrastructureOptimizationModels:
     # Printing dispatch shared with IOM (POM adds the template method in utils/print.jl);
     # without this import POM would shadow IOM._show_method and break show(::DecisionModel).
     _show_method,
-    # Network model compatibility checks (extended in core/network_formulations.jl)
-    requires_all_branch_models,
-    supports_branch_filtering,
-    ignores_branch_filtering,
-    branches_modeled,
     # Model rebuilds (`IOM.rebuild_model!`) build through this extension point
     build_problem!
 
@@ -237,6 +232,7 @@ import InfrastructureOptimizationModels:
 # and extend should_write_resulting_value/convert_output_to_natural_units
 #################################################################################
 include("core/definitions.jl")
+include("core/network_model.jl")
 include("core/offer_curve_types.jl")
 include("core/problem_types.jl")
 include("core/interfaces.jl")
@@ -436,6 +432,15 @@ export DefaultPowerEmulationProblem
 
 # Network
 export NetworkModel
+export AbstractNetworkSource, AbstractNetworkData, DefaultNetworkSource
+export AbstractBranchReductionTracker
+export get_network_matrix, get_contingency_matrix, get_network_reduction
+export get_network_source, get_irreducible_buses, get_network_data, set_network_data!
+export get_reference_buses, get_subnetworks, get_bus_area_map, has_subnetworks
+export get_reduced_branch_tracker, set_reduced_branch_tracker!, get_modeled_branch_types
+export add_dual!
+export requires_all_branch_models, supports_branch_filtering, ignores_branch_filtering
+export validate_network_model
 
 # Model Container Types
 export DeviceModel
@@ -1137,7 +1142,7 @@ export get_resolution
 export BranchRatingTimeSeriesParameter
 export PostContingencyBranchRatingTimeSeriesParameter
 
-# Network model capability traits (IOM default + POM overrides in core/network_formulations.jl)
+# Network model capability traits (overrides in core/network_formulations.jl)
 export branches_modeled
 
 end

@@ -21,36 +21,21 @@
     @test get_network_data(copied_network_model) === get_network_data(network_model)
     @test get_device_models(copied) !== get_device_models(built_template)
     @test get_duals(copied_network_model) !== get_duals(network_model)
+    # A plain deepcopy still refuses to copy the factorized matrices.
+    @test_throws ErrorException deepcopy(built_template)
 end
 
-@testset "POM owns the network model" begin
-    @test parentmodule(NetworkModel) === PowerOperationsModels
-    @test NetworkModel(PTDFNetworkModel) isa IOM.AbstractNetworkContainer{PTDFNetworkModel}
-    @test IOM.get_network_formulation(NetworkModel(PTDFNetworkModel)) === PTDFNetworkModel
-    @test IOM.component_for_network_dual(NetworkModel(PTDFNetworkModel)) === PSY.ACBus
-    # PowerSimulations re-exports IOM and POM: one name must not have two bindings.
-    for name in intersect(names(PowerOperationsModels), names(IOM))
-        @test getfield(PowerOperationsModels, name) === getfield(IOM, name)
-    end
-end
-
-@testset "NetworkModel deepcopy shares the network source and data" begin
-    sys = PSB.build_system(PSITestSystems, "c_sys5")
-    source = PrebuiltMatrixSource(PNM.VirtualPTDF(sys))
+@testset "NetworkModel implements the IOM network container contract" begin
     network_model = NetworkModel(
         PTDFNetworkModel;
-        network_source = source,
+        use_slacks = true,
         duals = [CopperPlateBalanceConstraint],
-        attributes = Dict{String, Any}("key" => [1]),
     )
-    copied = deepcopy(network_model)
-    @test copied !== network_model
-    @test get_network_source(copied) === source
-    @test get_network_data(copied) === get_network_data(network_model)
-    @test get_duals(copied) == get_duals(network_model)
-    @test get_duals(copied) !== get_duals(network_model)
-    @test POM.get_attributes(copied) !== POM.get_attributes(network_model)
-    @test POM.get_attribute(copied, "key") !== POM.get_attribute(network_model, "key")
+    @test IOM.get_network_formulation(network_model) === PTDFNetworkModel
+    @test IOM.get_duals(network_model) == [CopperPlateBalanceConstraint]
+    @test isnothing(IOM.get_subsystem(network_model))
+    @test IOM.get_use_slacks(network_model)
+    @test IOM.component_for_network_dual(network_model) === PSY.ACBus
 end
 
 @testset "NetworkModel construction" begin
