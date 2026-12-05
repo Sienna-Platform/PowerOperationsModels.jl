@@ -406,6 +406,12 @@ struct LosslessLine <: AbstractDCLineFormulation end
 ############################## HVDC Network Model Formulations ##################################
 
 """
+Abstract type for HVDC network model formulations.
+Subtypes define how the DC network is modeled (for example transport or voltage dispatch).
+"""
+abstract type AbstractHVDCNetworkModel end
+
+"""
 Transport Lossless HVDC network model. No DC voltage variables are added and DC lines are modeled as lossless power transport elements
 """
 struct TransportHVDCNetworkModel <: AbstractHVDCNetworkModel end

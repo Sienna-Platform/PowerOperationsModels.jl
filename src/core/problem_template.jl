@@ -23,6 +23,7 @@ template = PowerOperationsProblemTemplate(
 """
 mutable struct PowerOperationsProblemTemplate <: IOM.AbstractProblemTemplate
     network_model::NetworkModel{<:AbstractNetworkModel}
+    hvdc_network_model::Union{Nothing, AbstractHVDCNetworkModel}
     devices::DevicesModelContainer
     branches::BranchModelContainer
     services::ServicesModelContainer
@@ -34,6 +35,7 @@ mutable struct PowerOperationsProblemTemplate <: IOM.AbstractProblemTemplate
     ) where {T <: AbstractNetworkModel}
         new(
             network,
+            nothing,
             DevicesModelContainer(),
             BranchModelContainer(),
             ServicesModelContainer(),
@@ -85,8 +87,12 @@ _reads_schedule(
 
 get_network_formulation(template::PowerOperationsProblemTemplate) =
     get_network_formulation(get_network_model(template))
+
+"""
+Return the HVDC network model of a template, or `nothing` when none is set.
+"""
 get_hvdc_network_model(template::PowerOperationsProblemTemplate) =
-    template.network_model.hvdc_network_model
+    template.hvdc_network_model
 
 """
 The `IOM.AbstractSolveContext` of one solve of a `PowerOperationsProblemTemplate`.
@@ -158,24 +164,22 @@ function set_network_model!(
 end
 
 """
-Sets the network model in a template.
+Sets the HVDC network model in a template from its formulation type.
+The template keeps it across later calls to `set_network_model!`.
 """
 function set_hvdc_network_model!(
     template::PowerOperationsProblemTemplate,
-    model::Union{Nothing, AbstractHVDCNetworkModel},
-)
-    set_hvdc_network_model!(template.network_model, model)
+    ::Type{U},
+) where {U <: AbstractHVDCNetworkModel}
+    template.hvdc_network_model = U()
     return
 end
 
 """
-Sets the network model in a template.
+Removes the HVDC network model from a template.
 """
-function set_hvdc_network_model!(
-    template::PowerOperationsProblemTemplate,
-    model::Type{U},
-) where {U <: AbstractHVDCNetworkModel}
-    set_hvdc_network_model!(template.network_model, model())
+function set_hvdc_network_model!(template::PowerOperationsProblemTemplate, ::Nothing)
+    template.hvdc_network_model = nothing
     return
 end
 
