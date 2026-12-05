@@ -1143,6 +1143,30 @@ end
     @test occursin("zero rating", log_text)
 end
 
+# Line "1" carries the rating series but has a zero static rating, so the series has no
+# ratio by which to scale its group. The error names the carrier and the entry it scales,
+# in words that also fit a single branch in service at some steps.
+@testset "A zero-rated rating-series carrier is rejected by name" begin
+    sys = _c_sys5_uc_with_parallel_line((0.0, 0.8))
+    line = PSY.get_component(PSY.Line, sys, "1")
+    _attach_rating_series!(sys, line, "branch_rating", h -> 0.5, 0.8)
+    template = _template_with_line_model(
+        DeviceModel(
+            PSY.Line,
+            StaticBranch;
+            time_series_names = Dict(BranchRatingTimeSeriesParameter => "branch_rating"),
+        ),
+    )
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test _build_for_log(model) == IOM.ModelBuildStatus.FAILED
+    log_text = _read_build_log(model)
+    @test occursin(
+        "Branch 1 carries a rating series that scales the static rating",
+        log_text,
+    )
+    @test occursin("which needs the static ratings of both; 1 has 0.0", log_text)
+end
+
 # A target band with a positive minimum cannot hold on a transformer that carries no flow,
 # so its rows are inert while the transformer is out. Every step keeps its rows, and the
 # duals keep one output row per step.

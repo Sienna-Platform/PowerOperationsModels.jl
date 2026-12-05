@@ -515,10 +515,12 @@ function _carrier_ratio(
     entry_rating = _static_arc_rating(P, entry)
     member_rating = _static_arc_rating(P, member)
     if isnothing(entry_rating) || isnothing(member_rating) || iszero(member_rating)
+        member_name = PSY.get_name(member)
+        entry_name = PNM.get_name(entry)
         error(
-            "Branch $(PSY.get_name(member)) carries the rating series of the reduced arc " *
-            "$(PNM.get_name(entry)), which needs the static ratings of both to scale " *
-            "the arc's rating; member rating: $member_rating, arc rating: $entry_rating.",
+            "Branch $(member_name) carries a rating series that scales the static rating " *
+            "of $(entry_name), which needs the static ratings of both; $(member_name) " *
+            "has $(member_rating) and $(entry_name) has $(entry_rating).",
         )
     end
     return entry_rating / member_rating
