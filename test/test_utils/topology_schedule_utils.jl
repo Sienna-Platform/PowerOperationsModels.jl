@@ -605,8 +605,8 @@ function _limited_post_contingency_steps(model, V, outage_id, name)
     limited = Int[]
     for t in 1:_n_steps(model)
         key = (outage_id, name, t)
-        @test haskey(flows.data, key)
-        @test all(haskey(c.data, key) for c in rows)
+        @test haskey(flows, key)
+        @test all(haskey(c, key) for c in rows)
         if _is_zero_expression(flows[key...])
             @test all(_is_inert_row(c[key...], slacks) for c in rows)
         else

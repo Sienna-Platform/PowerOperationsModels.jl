@@ -60,7 +60,7 @@ function _check_post_contingency_flows(model, ids, reference)
     flows = _post_contingency_flows(model, PSY.Line)
     names = PSY.get_name.(_monitored_lines(IOM.get_system(model)))
     for (ctg, outage_id) in ids, name in names, t in 1:_n_steps(model)
-        present = haskey(flows.data, (outage_id, name, t))
+        present = haskey(flows, (outage_id, name, t))
         @test present
         present || continue
         ctg == "3" && t in _OUT_STEPS && continue
