@@ -62,7 +62,7 @@ function get_initial_conditions_template(model::IOM.AbstractOptimizationModel)
     # The IC sub-model never runs `instantiate_network_model!`: it reads the main model's
     # derived matrices and reduction by reference, so the IC and main networks cannot diverge.
     # Its branch models carry no outages, so it builds no N-1 rows.
-    IOM.set_network_data!(network_model, get_network_data(main_network_model))
+    set_network_data!(network_model, get_network_data(main_network_model))
     network_model.subnetworks = get_subnetworks(main_network_model)
     bus_area_map = get_bus_area_map(get_network_model(model.template))
 
@@ -70,7 +70,7 @@ function get_initial_conditions_template(model::IOM.AbstractOptimizationModel)
         network_model.bus_area_map = get_bus_area_map(get_network_model(model.template))
     end
     network_model.modeled_branch_types =
-        IOM.get_modeled_branch_types(get_network_model(model.template))
+        get_modeled_branch_types(get_network_model(model.template))
     ic_template = PowerOperationsProblemTemplate(network_model)
     ic_template.hvdc_network_model = get_hvdc_network_model(model.template)
     # Do not copy events here for initialization

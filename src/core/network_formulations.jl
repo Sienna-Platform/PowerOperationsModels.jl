@@ -29,7 +29,7 @@ struct AreaPTDFNetworkModel <: AbstractPTDFNetworkModel end
 # These functions define capabilities for different network formulations
 #################################################################################
 
-# Defaults are in IOM; POM only provides overrides for specific formulations
+# Defaults are in core/network_model.jl; these override them for specific formulations
 supports_branch_filtering(::Type{<:AbstractPTDFNetworkModel}) = true
 
 ignores_branch_filtering(::Type{CopperPlateNetworkModel}) = true

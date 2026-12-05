@@ -9,7 +9,7 @@ _step_hours(step::Dates.Period) = Dates.value(Dates.Millisecond(step)) / 3_600_0
 # Every thermal capped at zero, so the balance slack carries the whole load.
 function _balance_slack_model(
     sys_name::String;
-    slack_penalty::Float64 = IOM.BALANCE_SLACK_COST,
+    slack_penalty::Float64 = POM.BALANCE_SLACK_COST,
 )
     sys = PSB.build_system(PSITestSystems, sys_name)
     for g in PSY.get_components(PSY.ThermalStandard, sys)
@@ -61,7 +61,7 @@ end
         dt = _step_hours(step)
         @test IOM.get_resolution_in_hours(container) == dt
         obj = JuMP.objective_function(IOM.get_jump_model(container))
-        expected = IOM.BALANCE_SLACK_COST * dt
+        expected = POM.BALANCE_SLACK_COST * dt
         for S in (SystemBalanceSlackUp, SystemBalanceSlackDown)
             slack = IOM.get_variable(container, S, PSY.System)
             @test all(JuMP.coefficient(obj, v) == expected for v in slack)
@@ -70,7 +70,7 @@ end
         up = IOM.get_variable(container, SystemBalanceSlackUp, PSY.System)
         @test all(JuMP.value(v) > 1e-6 for v in up)
         balance = IOM.get_constraint(container, CopperPlateBalanceConstraint, PSY.System)
-        @test all(abs(JuMP.dual(c)) / dt ≈ IOM.BALANCE_SLACK_COST for c in balance)
+        @test all(abs(JuMP.dual(c)) / dt ≈ POM.BALANCE_SLACK_COST for c in balance)
     end
 end
 
@@ -207,7 +207,7 @@ end
         @test IOM.get_resolution(container) == Dates.Millisecond(step)
         dt = _step_hours(step)
         @test IOM.get_resolution_in_hours(container) == dt
-        @test all(c == IOM.BALANCE_SLACK_COST * dt for c in coefs)
+        @test all(c == POM.BALANCE_SLACK_COST * dt for c in coefs)
     end
 end
 

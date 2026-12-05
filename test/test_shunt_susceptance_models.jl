@@ -281,7 +281,7 @@ end
                     PSY.System,
                     stage,
                     IOM.DeviceModel{D, ShuntSusceptanceDispatch},
-                    IOM.NetworkModel{ACPNetworkModel},
+                    POM.NetworkModel{ACPNetworkModel},
                 },
             )
             @test basename(string(m.file)) == "shunt_constructor.jl"
@@ -296,7 +296,7 @@ end
                     PSY.System,
                     stage,
                     IOM.DeviceModel{D, ShuntSusceptanceDispatch},
-                    IOM.NetworkModel{ACPNetworkModel},
+                    POM.NetworkModel{ACPNetworkModel},
                 },
             )
             @test basename(string(m.file)) == "interfaces.jl"

@@ -140,7 +140,7 @@ end
 
 @testset "a subnetwork bus that the System lacks throws" begin
     model = _ptdf_model(_c_sys5_uc())
-    subnetworks = IOM.get_subnetworks(IOM.get_network_model(IOM.get_template(model)))
+    subnetworks = POM.get_subnetworks(IOM.get_network_model(IOM.get_template(model)))
     reference = only(keys(subnetworks))
     push!(subnetworks[reference], 999_999)
     key = IOM.ExpressionKey(ActivePowerBalance, PSY.System)

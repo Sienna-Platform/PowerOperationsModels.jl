@@ -1,12 +1,10 @@
 #=
 Branch-reduction tracking and network-reduction axis helpers, dispatching on the
-concrete PowerNetworkMatrices types. Moved here from IOM so that IOM stays
-independent of power-network modeling; IOM's `NetworkModel` carries the tracker
-behind `IOM.AbstractBranchReductionTracker` and the reduction data behind
-`IS.InfrastructureMatrices.AbstractInfrastructureNetworkReductionData`.
+concrete PowerNetworkMatrices types. `NetworkModel` carries the tracker behind
+`AbstractBranchReductionTracker`.
 =#
 
-mutable struct BranchReductionOptimizationTracker <: IOM.AbstractBranchReductionTracker
+mutable struct BranchReductionOptimizationTracker <: AbstractBranchReductionTracker
     variable_dict::Dict{
         Type{<:VariableType},
         Dict{Tuple{Int, Int}, Vector{JuMP.VariableRef}},
@@ -349,12 +347,12 @@ end
 
 """
 Install a fresh branch-reduction tracker on `model` sized for `number_of_steps`.
-The tracker lives behind `IOM.AbstractBranchReductionTracker`; `build_problem!` installs a
+The tracker lives behind `AbstractBranchReductionTracker`; `build_problem!` installs a
 new one at the start of every build, so it is `nothing` until the first build.
 """
 function _reset_reduced_branch_tracker!(model::NetworkModel, number_of_steps::Int)
     tracker = BranchReductionOptimizationTracker()
     set_number_of_steps!(tracker, number_of_steps)
-    IOM.set_reduced_branch_tracker!(model, tracker)
+    set_reduced_branch_tracker!(model, tracker)
     return
 end

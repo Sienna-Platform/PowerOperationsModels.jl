@@ -67,7 +67,7 @@ _dcp_transformer_flow(container, ::Type{POM.SecurityConstrainedStaticBranch}, na
 
     container = IOM.get_optimization_container(ps_model)
     network_model = IOM.get_network_model(IOM.get_template(ps_model))
-    @test IOM.get_contingency_matrix(network_model) isa PNM.VirtualMODF
+    @test POM.get_contingency_matrix(network_model) isa PNM.VirtualMODF
 
     # Fresh VirtualMODF for the ground-truth column (independent solver pool so
     # a build-time race cannot pass the test by being read identically). The
@@ -188,7 +188,7 @@ end
 
     # MODF should have been derived during build
     nm = IOM.get_network_model(IOM.get_template(ps_model))
-    @test !isnothing(IOM.get_contingency_matrix(nm))
+    @test !isnothing(POM.get_contingency_matrix(nm))
 
     constraint_keys = [
         IOM.ConstraintKey(POM.PostContingencyFlowRateConstraint, PSY.Line, "lb"),
@@ -218,7 +218,7 @@ end
 
     container = IOM.get_optimization_container(ps_model)
     network_model = IOM.get_network_model(IOM.get_template(ps_model))
-    @test IOM.get_network_matrix(network_model) isa PNM.VirtualPTDF
+    @test POM.get_network_matrix(network_model) isa PNM.VirtualPTDF
 
     ground_truth_ptdf = PNM.VirtualPTDF(c_sys14)
 
@@ -565,7 +565,7 @@ end
     )
     container = _build_t3w_model!(model)
     network_model = IOM.get_network_model(IOM.get_template(model))
-    bus_axis = PNM.get_bus_axis(IOM.get_contingency_matrix(network_model))
+    bus_axis = PNM.get_bus_axis(POM.get_contingency_matrix(network_model))
     @test issubset((T3W_TERMINALS..., T3W_STAR_NUMBER), bus_axis)
     @test bus_axis == PNM.get_bus_axis(PNM.VirtualMODF(sys))
     @test length(_t3w_contingency(sys, outage).modification.arc_modifications) == 3
@@ -710,7 +710,7 @@ end
 
     container = IOM.get_optimization_container(ps_model)
     network_model = IOM.get_network_model(IOM.get_template(ps_model))
-    @test IOM.get_contingency_matrix(network_model) isa PNM.VirtualMODF
+    @test POM.get_contingency_matrix(network_model) isa PNM.VirtualMODF
 
     ground_truth_modf = PNM.VirtualMODF(c_sys14)
     ground_truth_registered = PNM.get_registered_contingencies(ground_truth_modf)
@@ -798,7 +798,7 @@ end
 _registered_outages(model) = Set(
     keys(
         PNM.get_registered_contingencies(
-            IOM.get_contingency_matrix(IOM.get_network_model(IOM.get_template(model))),
+            POM.get_contingency_matrix(IOM.get_network_model(IOM.get_template(model))),
         ),
     ),
 )
@@ -1099,7 +1099,7 @@ end
 
     container = IOM.get_optimization_container(ps_model)
     network_model = IOM.get_network_model(IOM.get_template(ps_model))
-    tracker = IOM.get_reduced_branch_tracker(network_model)
+    tracker = POM.get_reduced_branch_tracker(network_model)
     net_reduction_data = POM.get_branch_catalog(network_model)
 
     # Derive the representative name from the reduction map (PNM names it after the arc,
@@ -1262,7 +1262,7 @@ end
 
     container = IOM.get_optimization_container(ps_model)
     network_model = IOM.get_network_model(IOM.get_template(ps_model))
-    @test !isnothing(IOM.get_contingency_matrix(network_model))
+    @test !isnothing(POM.get_contingency_matrix(network_model))
     time_steps = IOM.get_time_steps(container)
 
     # Base-case DCP structure is intact: flow limits and the DC Ohm's law exist
@@ -2078,13 +2078,13 @@ _sc_retained_buses(nrd) = Set(keys(PNM.get_bus_reduction_map(nrd)))
 
     nm = IOM.get_network_model(IOM.get_template(model))
     ptdf_retained = _sc_retained_buses(
-        PNM.get_network_reduction_data(IOM.get_network_matrix(nm)),
+        PNM.get_network_reduction_data(POM.get_network_matrix(nm)),
     )
     modf_retained = _sc_retained_buses(
-        PNM.get_network_reduction_data(IOM.get_contingency_matrix(nm)),
+        PNM.get_network_reduction_data(POM.get_contingency_matrix(nm)),
     )
     @test ptdf_retained == modf_retained
-    @test _sc_retained_buses(IOM.get_network_reduction(nm)) == modf_retained
+    @test _sc_retained_buses(POM.get_network_reduction(nm)) == modf_retained
 
     # The container nodal balance must be dimensioned on the same bus set the
     # MODF columns are indexed on (the guard's invariant).

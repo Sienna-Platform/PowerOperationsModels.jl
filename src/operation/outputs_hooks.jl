@@ -345,7 +345,7 @@ function _aggregate_rows(
     )
     members = _AggregateMembers()
     for (reference, numbers) in
-        IOM.get_subnetworks(get_network_model(get_template(model)))
+        get_subnetworks(get_network_model(get_template(model)))
         label = string(reference)
         unknown = sort!([n for n in numbers if !haskey(bus_by_number, n)])
         if !isempty(unknown)
@@ -480,7 +480,7 @@ _factor_attachments(::NetworkModel{<:IOM.AbstractNetworkModel}) = IS.OutputAttac
 function _factor_attachments(m::NetworkModel{<:AbstractPTDFNetworkModel})
     return _factor_attachments(get_network_data(m))
 end
-_factor_attachments(::IOM.AbstractNetworkData) = IS.OutputAttachment[]
+_factor_attachments(::AbstractNetworkData) = IS.OutputAttachment[]
 function _factor_attachments(::PTDFNetworkData{<:Any, <:Any, NoTopologySchedule})
     return [network_factors_attachment()]
 end
