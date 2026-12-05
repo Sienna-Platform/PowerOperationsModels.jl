@@ -414,12 +414,13 @@ _add_slack_term!(row::JuMP.AffExpr, ::NoRatingRowSlack, ::Float64) = row
 _add_slack_term!(row::JuMP.AffExpr, slack::JuMP.VariableRef, coefficient::Float64) =
     JuMP.add_to_expression!(row, coefficient, slack)
 
-# Post-contingency rating of the entry in service at every step in `applies`, read from the
-# rating parameter; the rating source is resolved once per topology, and only on topologies
-# where a limit applies, so a rating the limit never uses is not read. The other steps take
-# the placeholder `_NO_POST_CONTINGENCY_LIMIT.max`, built with the parameter's type so every
-# step's rating has one concrete type.
-function _step_post_contingency_ratings(
+# Upper bound of the rating rows at every step in `applies`: the post-contingency rating of
+# the entry in service, read from the rating parameter, times the entry's share `shares` of
+# it under the outage. The rating source is resolved once per topology, and only on
+# topologies where a limit applies, so a rating the limit never uses is not read. The other
+# steps take the placeholder `_NO_POST_CONTINGENCY_LIMIT.max`, built with the parameter's
+# type so every step's bound has one concrete type.
+function _step_post_contingency_limits(
     container::OptimizationContainer,
     param_container,
     rep::RepresentativeBranch,
@@ -427,6 +428,7 @@ function _step_post_contingency_ratings(
     time_steps::UnitRange{Int},
     param::AbstractVector,
     multiplier::AbstractVector,
+    shares::Union{Float64, Vector{Float64}},
     device_model::DeviceModel,
     applies::Union{Bool, Vector{Bool}},
 )
@@ -439,8 +441,23 @@ function _step_post_contingency_ratings(
     end
     return map(time_steps) do t
         _at(applies, t) || return one(param[t]) * _NO_POST_CONTINGENCY_LIMIT.max
-        return _parameterized_rating(_at(step_ratings, t), param[t], multiplier[t])
+        return _post_contingency_limit(
+            _at(step_ratings, t), _at(shares, t), param[t], multiplier[t],
+        )
     end
+end
+
+# The upper bound of a rating row: `share` times the rating from the source `rating`, the
+# parameter value `param_t` and its stored multiplier. On the arc's own entry it multiplies
+# left to right, `share * param_t * stored`.
+function _post_contingency_limit(
+    rating::_StepRating,
+    share::Float64,
+    param_t,
+    stored::Float64,
+)
+    rating.own && return share * param_t * stored
+    return share * _parameterized_rating(rating, param_t, stored)
 end
 
 const _PostContingencySlackContainer =
@@ -492,17 +509,17 @@ function _rating_row_slacks(
     return upper, lower
 end
 
-# The bounds of a monitored arc's rating rows under one outage: the post-contingency rating
-# parameter of the entry in service at each step, scaled to its share of the rating in service.
-struct _ScaledRatingBounds{R <: AbstractVector, S <: Union{Float64, Vector{Float64}}}
-    ratings::R
-    shares::S
+# The bounds of a monitored arc's rating rows under one outage: `limits[t]`, the
+# post-contingency rating parameter of the entry in service at step `t` scaled to its share of
+# the rating in service, bounds the flow above and its negative bounds it below.
+struct _ScaledRatingBounds{R <: AbstractVector}
+    limits::R
 end
 
 # The upper and lower bound of the rating rows at step `t`, from the scaled rating parameter or
 # from the fixed emergency limits of the entry in service.
 function _row_bounds(bounds::_ScaledRatingBounds, t::Int)
-    limit = _at(bounds.shares, t) * bounds.ratings[t]
+    limit = bounds.limits[t]
     return limit, -1.0 * limit
 end
 
@@ -695,16 +712,16 @@ function _add_arc_rating_rows!(
     if _has_post_contingency_rate(container, _monitored_type(rep), name)
         param, multiplier, param_container =
             _post_contingency_rate_columns(container, _monitored_type(rep), name)
-        ratings = _step_post_contingency_ratings(
-            container, param_container, rep, ts, time_steps, param, multiplier,
-            device_model, applies,
-        )
         shares = _step_post_contingency_shares(
             rep, ts, time_steps, tripped, outage_id, applies,
         )
+        limits = _step_post_contingency_limits(
+            container, param_container, rep, ts, time_steps, param, multiplier, shares,
+            device_model, applies,
+        )
         _add_rating_rows!(
             container, con_ub, con_lb, slacks, expressions, V, outage_id, name,
-            time_steps, _ScaledRatingBounds(ratings, shares),
+            time_steps, _ScaledRatingBounds(limits),
         )
     else
         _add_rating_rows!(

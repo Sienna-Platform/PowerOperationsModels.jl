@@ -706,6 +706,52 @@ function _sc_template_with_rating_series()
     return template
 end
 
+# Without a schedule, a contingency that trips one member of a monitored parallel group bounds
+# the group's rating rows by `share * param[t] * multiplier[t]`, multiplied left to right.
+@testset "A static rating series bounds a partly-tripped parallel group by share * param * multiplier" begin
+    sys = _c_sys5_uc_with_parallel_line((1.0, 2.0))
+    line, tripped = [PSY.get_component(PSY.Line, sys, n) for n in ("1", "1_copy1")]
+    _attach_rating_series!(
+        sys,
+        line,
+        "pc_rating",
+        h -> 0.9 + 0.013 * h,
+        PNM.get_equivalent_emergency_rating(line),
+    )
+    outage_id = _add_contingency!(sys, [tripped], _monitored_lines(sys))
+    model = _built_model(_sc_template_with_rating_series(), sys)
+    network_model = _network_model(model)
+    @test POM.get_topology(network_model) === POM.NoTopologySchedule()
+    group = POM._representative_branch(network_model, PSY.Line, "1")
+    name = group.name
+    share = POM._post_contingency_share(
+        group.branch,
+        Set{PSY.ACTransmission}([tripped]),
+        outage_id,
+    )
+    @test share < 1.0
+    param, multiplier, _ = POM._post_contingency_rate_columns(
+        _container(model),
+        POM._monitored_type(group),
+        name,
+    )
+    flows = _post_contingency_flows(model, PSY.Line)
+    ub = _post_contingency_constraints(model, PSY.Line, "ub")
+    lb = _post_contingency_constraints(model, PSY.Line, "lb")
+    steps = 1:_n_steps(model)
+    for t in steps
+        limit = share * param[t] * multiplier[t]
+        offset = JuMP.constant(flows[outage_id, name, t])
+        @test JuMP.normalized_rhs(ub[outage_id, name, t]) == limit - offset
+        @test JuMP.normalized_rhs(lb[outage_id, name, t]) == -1.0 * limit - offset
+    end
+    # The two multiplication orders differ at some step of the fixture.
+    @test any(
+        t -> share * param[t] * multiplier[t] != share * (param[t] * multiplier[t]),
+        steps,
+    )
+end
+
 @testset "Post-contingency rating time series of a partly-out monitored parallel group" begin
     fraction(h) = 0.9 + 0.001 * h
     sys = _c_sys5_uc_with_parallel_line((1.0, 0.8))
