@@ -954,6 +954,76 @@ end
     end
 end
 
+# Only line "1" has an operational limit. While it is out, no member in service on the arc
+# has one, as in a rebuild without "1", whose arc has no operational limit rows. The arc keeps
+# its rows with the zero expression as its flow, so they bind nothing: the overload of
+# "1_copy1", which the dispatch cannot avoid, is charged once, to its rating slack.
+@testset "Operational limit rows bind nothing while no member in service has a limit" begin
+    @testset "$(network)" for network in _TOPOLOGY_NETWORKS
+        function system(; out)
+            sys = _c_sys5_uc_with_parallel_line((1.0, 0.8))
+            line = PSY.get_component(PSY.Line, sys, "1")
+            PSY.set_operational_flow_limit!(
+                line,
+                (from_to = (min = 0.0 * u"MW", max = 60.0 * u"MW"),
+                    to_from = (min = 0.0 * u"MW", max = 70.0 * u"MW")),
+            )
+            out && _schedule_outage!(sys, line, _maintenance)
+            return sys
+        end
+        template = _template_with_line_model(
+            DeviceModel(PSY.Line, StaticBranch; use_slacks = true);
+            network = network,
+        )
+        model = _ptdf_model(system(; out = true); template = template)
+        reference = _ptdf_model(
+            _system_without(() -> system(; out = false), PSY.Line, ["1"]);
+            template = template,
+        )
+        @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+        @test solve!(reference) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+        group = POM._representative_branch(_network_model(model), PSY.Line, "1")
+        copy = POM._representative_branch(_network_model(reference), PSY.Line, "1_copy1")
+        slack(m, T, meta...) = IOM.get_variable(_container(m), T, PSY.Line, meta...)
+        rows(meta) = IOM.get_constraint(
+            _container(model),
+            POM.OperationalFlowLimitConstraint,
+            PSY.Line,
+            meta,
+        )
+        rating_slacks =
+            (POM.FlowActivePowerSlackUpperBound, POM.FlowActivePowerSlackLowerBound)
+        dispatch = _dispatch_values(model)
+        ref_dispatch = _dispatch_values(reference)
+        for t in 1:_n_steps(model)
+            for (meta, slack_meta) in (("ft", "ofl_ft"), ("tf", "ofl_tf"))
+                row = rows(meta)[group.name, t]
+                terms = JuMP.constraint_object(row).func.terms
+                ofl_slack = slack(model, POM.FlowActivePowerSlackUpperBound, slack_meta)
+                if t in _OUT_STEPS
+                    @test collect(keys(terms)) == [ofl_slack[group.name, t]]
+                    @test JuMP.normalized_rhs(row) > 0.0
+                    @test isapprox(JuMP.value(ofl_slack[group.name, t]), 0.0; atol = 1e-6)
+                else
+                    @test length(terms) > 1
+                end
+            end
+            t in _OUT_STEPS || continue
+            for T in rating_slacks
+                @test isapprox(
+                    JuMP.value(slack(model, T)[group.name, t]),
+                    JuMP.value(slack(reference, T)[copy.name, t]);
+                    atol = 1e-6,
+                )
+            end
+            @test all(
+                isapprox(dispatch[g, t], ref_dispatch[g, t]; atol = 1e-5) for
+                g in axes(ref_dispatch, 1)
+            )
+        end
+    end
+end
+
 # Line "1" has a zero-rated parallel copy: the arc is bounded by the line's rating while
 # both conduct, but the copy alone would pin the arc to zero flow while the line is out.
 @testset "A zero-rated circuit left alone on its arc by an outage is rejected" begin

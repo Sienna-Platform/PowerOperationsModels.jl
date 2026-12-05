@@ -176,16 +176,30 @@ end
 
 const _DirectionalLimits = NamedTuple{(:from_to, :to_from), Tuple{Float64, Float64}}
 
+# The operational limits of an arc at one step, and whether they apply: whether a member in
+# service on the arc has an operational limit.
+const _StepOperationalLimits =
+    @NamedTuple{applies::Bool, from_to::Float64, to_from::Float64}
+
+# Bounds of the operational limit rows at a step where no limit applies. The flow in the rows
+# there is the zero expression, so any positive bound leaves them slack: they bind nothing and
+# their duals are zero.
+const _NO_OPERATIONAL_LIMIT = _StepOperationalLimits((false, 1.0, 1.0))
+
 # Operational limits of the arc at every time step, from the entry in service at each step,
-# in the form `_per_step` returns.
+# in the form `_per_step` returns. The arc's own entry has a limit, so without a schedule the
+# limit applies at every step.
 function _step_operational_flow_limits(
     rep::RepresentativeBranch,
     ts::StepTopology,
     time_steps,
     model::DeviceModel,
 )
-    return _per_step(_DirectionalLimits, ts, time_steps) do t
-        _operational_flow_limits(rep, _entry_at(rep, ts, t), model)
+    return _per_step(_StepOperationalLimits, ts, time_steps) do t
+        entry = _entry_at(rep, ts, t)
+        _has_device_operational_flow_limit(entry) || return _NO_OPERATIONAL_LIMIT
+        lims = _operational_flow_limits(rep, entry, model)
+        return _StepOperationalLimits((true, lims.from_to, lims.to_from))
     end
 end
 
@@ -385,10 +399,39 @@ function _operational_rhs(
     return rhs
 end
 
+# The flows of the operational limit rows of `names`: each flow where its arc's limit
+# applies, per `static`, and the zero expression at the other steps.
+_limited_flows(flows, ::Dict, ::Vector{String}, ::NoTopologySchedule, _) = flows
+
+function _limited_flows(
+    flows,
+    static::Dict{String, Vector{_StepOperationalLimits}},
+    names::Vector{String},
+    ::PNM.TopologySequence,
+    time_steps::UnitRange{Int},
+)
+    return map(flows) do (flow, flow_sign)
+        limited = DenseAxisArray{JuMP.AffExpr}(undef, names, time_steps)
+        for name in names, t in time_steps
+            limited[name, t] = _limited_flow(flow[name, t], _at(static[name], t).applies)
+        end
+        return (limited, flow_sign)
+    end
+end
+
+function _limited_flow(flow, applies::Bool)
+    if applies
+        return convert(JuMP.AffExpr, flow)
+    end
+    return zero(JuMP.AffExpr)
+end
+
 """
 Add `OperationalFlowLimitConstraint` rows for the arcs whose devices carry an
 `operational_flow_limit`. Under a topology sequence each step takes the limit of the entry in
-service on the arc. The rating rows do not change.
+service on the arc. At a step where no member in service on the arc has an operational limit,
+the arc keeps its rows with the zero expression as its flow, so they bind nothing, as a model
+built without the limited members has no rows for the arc. The rating rows do not change.
 """
 function add_operational_flow_limit_constraints!(
     container::OptimizationContainer,
@@ -407,9 +450,10 @@ function add_operational_flow_limit_constraints!(
         _operational_rhs(T, container, IOM.FromTo(), static, reps, names, ts),
         _operational_rhs(T, container, IOM.ToFrom(), static, reps, names, ts),
     )
+    flows = _operational_flows(container, T, network_model)
     _add_operational_limit_rows!(
         container, T, device_model, names,
-        _operational_flows(container, T, network_model), limits,
+        _limited_flows(flows, static, names, ts, time_steps), limits,
     )
     return
 end
