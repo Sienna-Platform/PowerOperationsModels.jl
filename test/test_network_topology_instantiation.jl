@@ -56,8 +56,11 @@ _unregistered_modf(core, sys) =
     @test POM.get_topology_matrix(topology) === matrix
     @test_throws r"topology sequence has not been set" POM.get_topology_sequence(topology)
     ts = PNM.TopologySequence(matrix, sys, [Set{PSY.Component}()])
-    POM.set_topology_sequence!(topology, ts)
+    @test !applicable(POM.set_topology_sequence!, topology, ts)
+    post_contingency = POM._PostContingencyNetworks()
+    POM.set_topology_sequence!(topology, ts, post_contingency)
     @test POM.get_topology_sequence(topology) === ts
+    @test POM.get_post_contingency_networks(topology) === post_contingency
     POM.reset_topology_sequence!(topology)
     @test_throws r"topology sequence has not been set" POM.get_topology_sequence(topology)
 end
@@ -95,9 +98,13 @@ end
     @test POM.get_topology_matrix(nm) isa PNM.VirtualMODF
 end
 
-@testset "Security-constrained branch models reject AC branch schedules" begin
+@testset "Security-constrained models share their contingency matrix" begin
     sys, switch = _sys_with_scheduled_switch()
     line = first(sort!(collect(PSY.get_components(PSY.Line, sys)); by = PSY.get_name))
+    # The switch rates its arc once the parallel line trips.
+    PSY.set_rating!(switch, PSY.get_rating(line, u"SU") * u"SU")
+    PSY.set_rating_b!(switch, nothing)
+    PSY.set_rating_c!(switch, nothing)
     PSY.add_supplemental_attribute!(
         sys,
         line,
@@ -107,11 +114,10 @@ end
     set_device_model!(template, PSY.Line, SecurityConstrainedStaticBranch)
     set_device_model!(template, PSY.DiscreteControlledACBranch, StaticBranch)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
-    output_dir = mktempdir(; cleanup = true)
-    @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.FAILED
-    log = read(joinpath(output_dir, IOM.PROBLEM_LOG_FILENAME), String)
-    @test occursin("Security-constrained branch formulations do not model scheduled", log)
-    @test occursin(PSY.get_name(switch), log)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    nm = IOM.get_network_model(IOM.get_template(model))
+    @test POM.get_topology_matrix(nm) === IOM.get_contingency_matrix(nm)
 end
 
 @testset "A prebuilt source without the scheduled switch is rejected" begin

@@ -599,11 +599,27 @@ function _step_ratings(
     time_steps,
 ) where {P <: BranchRatingSeriesParameter}
     return _per_step(_StepRating, ts, time_steps) do t
-        entry = _entry_at(rep, ts, t)
-        entry === rep.branch && return _StepRating((true, true, 1.0))
-        return _in_service_rating(P, container, param_container, rep, entry, model)
+        _step_rating(P, container, param_container, rep, ts, t, model)
     end
 end
+
+# The rating source of parameter `P` at step `t`.
+function _step_rating(
+    ::Type{P},
+    container::OptimizationContainer,
+    param_container,
+    rep::RepresentativeBranch,
+    ts::StepTopology,
+    t::Int,
+    model::DeviceModel,
+) where {P <: BranchRatingSeriesParameter}
+    entry = _entry_at(rep, ts, t)
+    entry === rep.branch && return _StepRating((true, true, 1.0))
+    return _in_service_rating(P, container, param_container, rep, entry, model)
+end
+
+# The rating source of a step whose rating is never read.
+const _UNUSED_RATING = _StepRating((true, true, 1.0))
 
 function _parameterized_rating(rating::_StepRating, param_t, stored::Float64)
     rating.own && return param_t * stored
@@ -886,12 +902,19 @@ function _assert_flow_expression_dimensions(
     return
 end
 
+# The indices and values of the entries of a PTDF or MODF row above `PTDF_ZERO_TOL` in
+# magnitude. A sparse row follows the same rule as a dense one: a stored entry at or below the
+# tolerance is dropped.
 function _nz_entries(ptdf_col::Vector{Float64})
     idx = [i for i in eachindex(ptdf_col) if abs(ptdf_col[i]) > PTDF_ZERO_TOL]
     return idx, ptdf_col[idx]
 end
-_nz_entries(ptdf_col::SparseArrays.SparseVector{Float64, Int}) =
-    (SparseArrays.nonzeroinds(ptdf_col), SparseArrays.nonzeros(ptdf_col))
+
+function _nz_entries(ptdf_col::SparseArrays.SparseVector{Float64, Int})
+    vals = SparseArrays.nonzeros(ptdf_col)
+    keep = findall(v -> abs(v) > PTDF_ZERO_TOL, vals)
+    return SparseArrays.nonzeroinds(ptdf_col)[keep], vals[keep]
+end
 
 # Upper bound on the merged term count: one variable can appear at several buses.
 _flow_term_hint(nodal::Matrix{JuMP.AffExpr}, nz_idx::Vector{Int}, t::Int) =
@@ -986,22 +1009,24 @@ struct _TopologyColumns
     column_length::Int
 end
 
+# `first_steps` is the first step of each step's topology, as `_topology_first_steps` returns
+# it; the steps that are their own first step introduce the distinct topologies, in order.
 function _topology_columns(
     ts::PNM.TopologySequence,
     rep::RepresentativeBranch,
-    time_steps::UnitRange{Int},
+    first_steps::Vector{Int},
 )
-    position_of_topology = Dict{Int, Int}()
-    topologies = Int[]
     first_step = Int[]
-    topology_of_step = Vector{Int}(undef, length(time_steps))
-    for t in time_steps
-        topology_of_step[t] = get!(position_of_topology, PNM.get_topology_index(ts, t)) do
-            push!(topologies, PNM.get_topology_index(ts, t))
+    topology_of_step = Vector{Int}(undef, length(first_steps))
+    for (t, s) in enumerate(first_steps)
+        if s == t
             push!(first_step, t)
-            length(topologies)
+            topology_of_step[t] = length(first_step)
+        else
+            topology_of_step[t] = topology_of_step[s]
         end
     end
+    topologies = [PNM.get_topology_index(ts, t) for t in first_step]
     columns = PNM.get_topology_ptdf_rows(ts, rep.arc, topologies)
     entries = [_nz_entries(column) for column in columns]
     shifts = [_energized_shift_injection(ts, rep.arc, t) for t in first_step]
@@ -1040,11 +1065,12 @@ function _column_length(columns::AbstractVector)
 end
 
 # The flow data of one arc, read on the dispatcher: the network matrix's column without a
-# topology sequence, and every column the arc takes over the window with one.
-_flow_columns(ptdf, ::NoTopologySchedule, rep::RepresentativeBranch, ::UnitRange{Int}) =
+# topology sequence, and every column the arc takes over the window with one. `first_steps`
+# is `_topology_first_steps` of the window.
+_flow_columns(ptdf, ::NoTopologySchedule, rep::RepresentativeBranch, ::Vector{Int}) =
     ptdf[rep.arc, :]
-_flow_columns(_, ts::PNM.TopologySequence, rep::RepresentativeBranch, time_steps) =
-    _topology_columns(ts, rep, time_steps)
+_flow_columns(_, ts::PNM.TopologySequence, rep::RepresentativeBranch, first_steps) =
+    _topology_columns(ts, rep, first_steps)
 
 function _add_column_terms!(
     acc::JuMP.AffExpr,
@@ -1144,12 +1170,13 @@ function add_ptdf_branch_flow_expressions!(
     # sequence, so all steps share one reference and slack convention.
     ts = get_step_topology(network_model)
     nodal_balance_expressions = get_expression(container, ActivePowerBalance, PSY.ACBus)
+    first_steps = _topology_first_steps(ts, time_steps)
     # PTDF rows are KLU solves; libklu is not concurrency-safe, so the solves run serially
     # on the dispatcher and only the JuMP `AffExpr` build is parallelized via
     # `Threads.@spawn`. The try/catch below surfaces the inner exception -- the default
     # handler shows only the wrapping `TaskFailedException`.
     tasks = map(branches) do rep
-        data = _flow_columns(ptdf, ts, rep, time_steps)
+        data = _flow_columns(ptdf, ts, rep, first_steps)
         # The variable row is materialized on the dispatcher: the container lookup and the
         # `DenseAxisArray` slice are both type-unstable, and keeping them out of the task
         # leaves the spawned body monomorphic.

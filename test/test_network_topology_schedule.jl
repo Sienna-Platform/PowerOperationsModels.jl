@@ -366,6 +366,10 @@ end
     )
     nm = _network_model(copper_plate)
     @test POM.get_topology(nm) === POM.NoTopologySchedule()
-    @test_throws MethodError POM.set_topology_sequence!(POM.get_topology(nm), ts)
+    @test_throws MethodError POM.set_topology_sequence!(
+        POM.get_topology(nm),
+        ts,
+        POM._PostContingencyNetworks(),
+    )
     @test_throws r"no topology schedule.*only DCP and PTDF" POM.get_topology_sequence(nm)
 end
