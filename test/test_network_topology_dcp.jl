@@ -326,6 +326,20 @@ end
     end
 end
 
+@testset "The DCP rebuild check reads a flow the rebuild files on the reversed arc" begin
+    builder = () -> _c_sys5_uc_with_antiparallel_line((min = -π / 2, max = π / 2))
+    sys = builder()
+    _schedule_outage!(sys, PSY.get_component(PSY.Line, sys, "1"), _maintenance)
+    model = _dcp_model(sys)
+    group = POM._representative_branch(_network_model(model), PSY.Line, "1")
+    ref_sys = builder()
+    PSY.set_available!(PSY.get_component(PSY.Line, ref_sys, "1"), false)
+    ref_catalog = POM.get_branch_catalog(_network_model(_dcp_model(ref_sys)))
+    @test PNM.get_name_to_arc_map(ref_catalog, PSY.Line)["1_rev"] == reverse(group.arc)
+    out = _out_by_step(_n_steps(model), _OUT_STEPS, [(PSY.Line, "1")])
+    _check_dcp_against_rebuild(model, builder, out)
+end
+
 @testset "A lone anti-parallel member's operational limits apply in its own frame" begin
     set_limit!(line, ft_mw, tf_mw) = PSY.set_operational_flow_limit!(
         line,
@@ -461,7 +475,7 @@ end
 
 @testset "DCP partial outage of a parallel group holding a phase shifter" begin
     # "T" shifts by α = 0.08 and its two copies do not, so every partial outage changes the
-    # group's susceptance-weighted shift.
+    # group's susceptance, and an outage of "T" removes the group's shift injection.
     builder = () -> _c_sys5_uc_with_transformers((0.08, 0.0, 0.0))
     for out_name in ("T_copy2", "T")
         sys = builder()
@@ -485,16 +499,21 @@ end
             "T_copy1",
         )
         expected_b = POM._dc_susceptance(ref_rep)
-        expected_shift = POM._dc_shift(ref_rep)
-        @test !isapprox(expected_shift, POM._dc_shift(rep))
+        expected_injection = POM._dc_shift_injection(ref_rep)
+        @test !isapprox(expected_b, POM._dc_susceptance(rep))
+        @test isapprox(
+            expected_injection,
+            POM._dc_shift_injection(rep);
+            atol = 1e-12,
+        ) == (out_name == "T_copy2")
         for t in _OUT_STEPS
-            b, shift = POM._dc_parameters_at(
+            b, injection = POM._dc_parameters_at(
                 rep,
                 ts,
                 PNM.get_in_service_entry(ts, rep.arc, t),
             )
             @test isapprox(b, expected_b; rtol = 1e-12)
-            @test isapprox(shift, expected_shift; atol = 1e-12)
+            @test isapprox(injection, expected_injection; atol = 1e-12)
         end
     end
 end
@@ -607,5 +626,181 @@ end
     for name in axes(ptdf_flows, 1), t in 1:_n_steps(dcp)
         @test isfinite(dcp_flows[name, t])
         @test isapprox(dcp_flows[name, t], ptdf_flows[name, t]; atol = 1e-5)
+    end
+end
+
+# `c_sys5_uc_pocket` with "P" shifting by `alpha` and its pocket closed into the ring 6-7-8 by
+# bus 8 and the lines "R1" (6-8) and "R2" (8-7), each rated `rating`. "A" and "E" are out at
+# `_OUT_STEPS`, which cuts the ring off from every reference bus, and "R1" is out at the other
+# steps, so the ring closes only while it is cut off.
+function _c_sys5_uc_pocket_ring(; alpha, rating)
+    sys = _c_sys5_uc_pocket(; alpha = alpha)
+    bus6 = PSY.get_bus(sys, 6)
+    bus8 = PSY.ACBus(;
+        input_basis = u"CU",
+        number = 8,
+        name = "pocket_8",
+        available = true,
+        bustype = PSY.ACBusTypes.PQ,
+        angle = 0.0,
+        magnitude = 1.0,
+        voltage_limits = (min = 0.95, max = 1.05),
+        base_voltage = PSY.get_base_voltage(bus6),
+        area = PSY.get_area(bus6),
+        load_zone = PSY.get_load_zone(bus6),
+    )
+    PSY.add_component!(sys, bus8)
+    tie = PSY.get_component(PSY.Line, sys, "A")
+    for (name, from, to) in (("R1", bus6, bus8), ("R2", bus8, PSY.get_bus(sys, 7)))
+        arc = PSY.Arc(; from = from, to = to)
+        PSY.add_component!(sys, arc)
+        line = get_copied_line(tie)
+        PSY.set_name!(line, name)
+        PSY.set_arc!(line, arc)
+        PSY.add_component!(sys, line)
+        PSY.set_rating!(line, rating * u"SU")
+    end
+    _cut_off_pocket!(sys)
+    _schedule_outage!(
+        sys,
+        PSY.get_component(PSY.Line, sys, "R1"),
+        h -> 1.0 - _maintenance(h),
+    )
+    return sys
+end
+
+@testset "A shifted ring on an island without a reference bus carries no flow" begin
+    # Cut off, the ring holds no injector, yet a fixed shift of 0.1 rad on "P" would drive
+    # about 0.64 SU around it, far above the ring's rating of 0.05.
+    builder = () -> _c_sys5_uc_pocket_ring(; alpha = 0.1, rating = 0.05)
+    dcp = _dcp_model(builder())
+    ptdf = _ptdf_model(builder())
+    ring = ((PSY.TwoWindingTransformer, "P"), (PSY.Line, "R1"), (PSY.Line, "R2"))
+    for (T, name) in ring, t in _OUT_STEPS
+        flow = _btheta(dcp, T)[name, t]
+        @test isempty(JuMP.linear_terms(flow))
+        @test iszero(JuMP.constant(flow))
+    end
+    @test solve!(dcp) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    @test solve!(ptdf) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    for T in (PSY.Line, PSY.TwoWindingTransformer)
+        dcp_flows = JuMP.value.(_btheta(dcp, T))
+        ptdf_flows =
+            JuMP.value.(IOM.get_expression(_container(ptdf), POM.PTDFBranchFlow, T))
+        for name in axes(ptdf_flows, 1), t in 1:_n_steps(dcp)
+            @test isapprox(dcp_flows[name, t], ptdf_flows[name, t]; atol = 1e-5)
+        end
+    end
+    @test isapprox(
+        JuMP.objective_value(IOM.get_jump_model(_container(dcp))),
+        JuMP.objective_value(IOM.get_jump_model(_container(ptdf)));
+        rtol = 1e-6,
+    )
+end
+
+# `_c_sys5_uc_with_transformer` with "T" shifting by `alpha` and the purely resistive line "R"
+# (x = 0, r > 0) on its arc, so the two form one parallel group.
+function _c_sys5_uc_with_resistive_line_beside_shifter(; alpha)
+    sys = _c_sys5_uc_with_transformer(; alpha = alpha)
+    line = PSY.Line(;
+        input_basis = u"CU",
+        name = "R",
+        available = true,
+        active_power_flow = 0.0,
+        reactive_power_flow = 0.0,
+        arc = PSY.get_arc(PSY.get_component(PSY.TwoWindingTransformer, sys, "T")),
+        r = 0.05,
+        x = 0.0,
+        b = (from = 0.0, to = 0.0),
+        rating = 10.0,
+        angle_limits = (min = -1.5, max = 1.5),
+    )
+    PSY.add_component!(sys, line; skip_validation = true)
+    return sys
+end
+
+# The flows of every reduced arc in the `E` expressions, by arc name; a group mixing branch
+# types has its row under one of them.
+function _arc_flows(model, ::Type{E}) where {E}
+    container = _container(model)
+    flows = Dict{String, Vector{JuMP.AffExpr}}()
+    for T in _FLOW_BRANCH_TYPES
+        IOM.has_container_key(container, E, T) || continue
+        expressions = IOM.get_expression(container, E, T)
+        for name in axes(expressions, 1)
+            flows[name] = collect(expressions[name, :])
+        end
+    end
+    return flows
+end
+
+@testset "A parallel group with a purely resistive member takes PNM's shift injection on DCP" begin
+    # "R" has no DC susceptance, so the group's offset `b·α` is the shift injection of "T"
+    # alone, which is what the PTDF models subtract.
+    alpha = 0.1
+    builder = () -> _c_sys5_uc_with_resistive_line_beside_shifter(; alpha = alpha)
+    @testset "scheduled = $(scheduled)" for scheduled in (false, true)
+        sys = builder()
+        shifter = PSY.get_component(PSY.TwoWindingTransformer, sys, "T")
+        if scheduled
+            _schedule_outage!(sys, PSY.get_component(PSY.Line, sys, "R"), _maintenance)
+        end
+        model = _dcp_model(sys)
+        nm = _network_model(model)
+        nr = IOM.get_network_reduction(nm)
+        rep = POM._representative_branch(nm, PSY.TwoWindingTransformer, "T")
+        @test rep.branch isa PNM.AbstractBranchesParallel
+        flows = _arc_flows(model, POM.BThetaBranchFlow)[rep.name]
+        own_injection = PNM.arc_dc_shift_injection(nr, rep.arc)
+        b_alpha = PNM.get_dc_arc_susceptance(shifter, nr) * alpha
+        @test isapprox(own_injection, b_alpha; rtol = 1e-9)
+        for t in 1:_n_steps(model)
+            expected = if scheduled && t in _OUT_STEPS
+                PNM.get_arc_shift_injection(POM.get_topology_sequence(nm), rep.arc, t)
+            else
+                own_injection
+            end
+            @test -JuMP.constant(flows[t]) == expected
+            @test isapprox(-JuMP.constant(flows[t]), b_alpha; rtol = 1e-9)
+        end
+    end
+    dcp = _dcp_model(builder())
+    ptdf = _ptdf_model(builder())
+    @test solve!(dcp) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    @test solve!(ptdf) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    dcp_flows = _arc_flows(dcp, POM.BThetaBranchFlow)
+    ptdf_flows = _arc_flows(ptdf, POM.PTDFBranchFlow)
+    @test keys(dcp_flows) == keys(ptdf_flows)
+    for (name, flows) in ptdf_flows, t in eachindex(flows)
+        @test isapprox(
+            JuMP.value(dcp_flows[name][t]),
+            JuMP.value(flows[t]);
+            atol = 1e-5,
+        )
+    end
+    @test isapprox(
+        JuMP.objective_value(IOM.get_jump_model(_container(dcp))),
+        JuMP.objective_value(IOM.get_jump_model(_container(ptdf)));
+        rtol = 1e-6,
+    )
+    # DCPLL subtracts the same offset: `p_ft == b·(θ_from − θ_to) − b·α`.
+    dcpll = DecisionModel(
+        get_thermal_dispatch_template_network(NetworkModel(DCPLLNetworkModel)),
+        builder();
+        optimizer = ipopt_optimizer,
+    )
+    @test build!(dcpll; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    nm = _network_model(dcpll)
+    rep = POM._representative_branch(nm, PSY.TwoWindingTransformer, "T")
+    injection = PNM.arc_dc_shift_injection(IOM.get_network_reduction(nm), rep.arc)
+    rows = [
+        IOM.get_constraint(_container(dcpll), POM.NetworkFlowConstraint, T)
+        for T in (PSY.Line, PSY.TwoWindingTransformer) if
+        IOM.has_container_key(_container(dcpll), POM.NetworkFlowConstraint, T)
+    ]
+    cons = only(filter(c -> rep.name in axes(c, 1), rows))
+    for t in 1:_n_steps(dcpll)
+        @test JuMP.normalized_rhs(cons[rep.name, t]) == -injection
     end
 end

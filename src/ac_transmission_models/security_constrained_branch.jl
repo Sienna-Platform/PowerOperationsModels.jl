@@ -254,7 +254,7 @@ _post_contingency_limit_steps(
     time_steps::UnitRange{Int},
 ) = _post_contingency_limit_steps(
     ts,
-    get_post_contingency_networks(network_model)[uuid],
+    get_post_contingency_networks(get_topology(network_model))[uuid],
     rep,
     energized_by_arc,
     time_steps,
@@ -990,7 +990,7 @@ _step_post_contingency_networks(
     network_model::NetworkModel,
     ::PNM.VirtualMODF,
     ::Vector{Pair{Int, Vector{RepresentativeBranch}}},
-) = get_post_contingency_networks(network_model)::_PostContingencyNetworks
+) = get_post_contingency_networks(get_topology(network_model))::_PostContingencyNetworks
 
 function _step_post_contingency_networks(
     ::NoTopologySchedule,

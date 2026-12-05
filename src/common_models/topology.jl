@@ -19,14 +19,35 @@ injector of a modeled device type that is in service at a step where its bus lie
 the islands holding a reference bus, and every modeled two-terminal HVDC line in service at
 a step where either terminal does.
 """
-function construct_topology_sequence!(
+construct_topology_sequence!(
     container::OptimizationContainer,
     template::PowerOperationsProblemTemplate,
     network_model::NetworkModel,
     sys::PSY.System,
+) = construct_topology_sequence!(
+    container,
+    template,
+    network_model,
+    get_topology(network_model),
+    sys,
 )
-    has_topology_schedule(network_model) || return
-    matrix = get_topology_matrix(network_model)
+
+construct_topology_sequence!(
+    ::OptimizationContainer,
+    ::PowerOperationsProblemTemplate,
+    ::NetworkModel,
+    ::NoTopologySchedule,
+    ::PSY.System,
+) = nothing
+
+function construct_topology_sequence!(
+    container::OptimizationContainer,
+    template::PowerOperationsProblemTemplate,
+    network_model::NetworkModel,
+    topology::TopologySchedule,
+    sys::PSY.System,
+)
+    matrix = get_topology_matrix(topology)
     time_steps = get_time_steps(container)
     # Topology indices are stored in vectors indexed by the step itself.
     @assert_op first(time_steps) == 1
@@ -45,7 +66,7 @@ function construct_topology_sequence!(
         matrix,
         _networks_in_use(ts, post_contingency, time_steps),
     )
-    set_topology_sequence!(network_model, ts, post_contingency)
+    set_topology_sequence!(topology, ts, post_contingency)
     _check_island_consistency(container, template, network_model, sys)
     return
 end
@@ -479,7 +500,7 @@ function _post_contingency_isolated_buses(
     uuid::Int,
     time_steps::UnitRange{Int},
 )
-    networks = get_post_contingency_networks(network_model)[uuid]
+    networks = get_post_contingency_networks(get_topology(network_model))[uuid]
     return _per_step(Dict{Int, Vector{Int}}, ts, time_steps) do t
         _has_post_contingency_network(networks, t) || return Dict{Int, Vector{Int}}()
         return _network_isolated_buses!(

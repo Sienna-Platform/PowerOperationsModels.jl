@@ -189,7 +189,8 @@ end
         arc = _arc_of(model, PSY.TwoWindingTransformer, "T4")
         n = _n_steps(model)
         if scheduled
-            nets = POM.get_post_contingency_networks(nm)[parse(Int, outage_id)]
+            post_contingency = POM.get_post_contingency_networks(POM.get_topology(nm))
+            nets = post_contingency[parse(Int, outage_id)]
             @test all(
                 t -> _post_contingency_row_is_empty(
                     matrix,
@@ -254,7 +255,7 @@ end
         )
         static = _built_model(_sc_template(; network = network), static_sys)
         scheduled = _built_model(_sc_template(; network = network), scheduled_sys)
-        @test !POM.has_topology_schedule(_network_model(static))
+        @test POM.get_topology(_network_model(static)) === POM.NoTopologySchedule()
         @test POM.get_topology_sequence(_network_model(scheduled)) isa PNM.TopologySequence
         static_id = Dict(zip(scheduled_ids, static_ids))
         rename(k) = (static_id[k[1]], k[2], k[3])
@@ -531,8 +532,8 @@ end
     end
     model = _built_model(template, sys)
     n = _n_steps(model)
-    networks =
-        POM.get_post_contingency_networks(_network_model(model))[parse(Int, outage_id)]
+    topology = POM.get_topology(_network_model(model))
+    networks = POM.get_post_contingency_networks(topology)[parse(Int, outage_id)]
     @test [POM._has_post_contingency_network(networks, t) for t in 1:n] == (1:n .>= 3)
     @test_throws ArgumentError POM._post_contingency_network(networks, 1)
     @test POM._post_contingency_network(networks, 3) isa PNM.PostContingencyNetwork
@@ -736,7 +737,9 @@ end
     end
 end
 
-@testset "A post-contingency rating series stops applying while its parallel member is out" begin
+# The series on line "1" rates it at half its emergency rating. While "1" is out, the series
+# rates "1_copy1", left alone on the arc, at the same ratio.
+@testset "A post-contingency rating series keeps its ratio on the parallel member left while its carrier is out" begin
     sys = _c_sys5_uc_with_parallel_line((1.0, 0.8))
     line = PSY.get_component(PSY.Line, sys, "1")
     copy = PSY.get_component(PSY.Line, sys, "1_copy1")
@@ -769,13 +772,13 @@ end
     flows = _post_contingency_flows(model, PSY.Line)
     ub = _post_contingency_constraints(model, PSY.Line, "ub")
     lb = _post_contingency_constraints(model, PSY.Line, "lb")
-    summed = PNM.get_equivalent_emergency_rating(group.branch)
     for t in 1:_n_steps(model)
-        expected = if t in _OUT_STEPS
-            PNM.get_equivalent_emergency_rating(copy)
+        entry = if t in _OUT_STEPS
+            copy
         else
-            0.5 * summed
+            group.branch
         end
+        expected = 0.5 * PNM.get_equivalent_emergency_rating(entry)
         flow = flows[outage_id, group.name, t]
         @test isapprox(
             _rating_of(ub[outage_id, group.name, t], flow),
@@ -833,7 +836,7 @@ _base_network() = PNM.NetworkModification("", PNM.ArcModification[])
         @test all(t -> PNM.is_arc_out(ts, _arc_of(model, PSY.Line, out), t), steps)
         in_use = POM._networks_in_use(
             ts,
-            POM.get_post_contingency_networks(network_model),
+            POM.get_post_contingency_networks(POM.get_topology(network_model)),
             1:n_steps,
         )
         topologies = Set(e for e in in_use if e isa PNM.NetworkModification)
@@ -898,7 +901,7 @@ end
     @test length(PNM.get_registered_contingencies(matrix)) == 3
     # A row asked for again is recomputed: the contingency on line "1" with line "3" out,
     # at the maintenance steps, gives the union rebuild's row.
-    post_contingency = POM.get_post_contingency_networks(network_model)
+    post_contingency = POM.get_post_contingency_networks(POM.get_topology(network_model))
     net = POM._post_contingency_network(
         post_contingency[parse(Int, ids["1"])],
         first(_OUT_STEPS),
@@ -1229,7 +1232,8 @@ end
     model = _built_model(_pocket_template(), sys)
     network_model = _network_model(model)
     matrix = IOM.get_contingency_matrix(network_model)
-    networks = POM.get_post_contingency_networks(network_model)[parse(Int, outage_id)]
+    post_contingency = POM.get_post_contingency_networks(POM.get_topology(network_model))
+    networks = post_contingency[parse(Int, outage_id)]
     bus_lookup = PNM.get_bus_lookup(matrix)
     n = _n_steps(model)
     flows = _post_contingency_flows(model, PSY.TwoWindingTransformer)

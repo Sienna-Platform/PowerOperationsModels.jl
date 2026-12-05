@@ -200,28 +200,68 @@ end
     end
 end
 
-@testset "A rating time series stops applying while its parallel member is out" begin
-    sys = _c_sys5_uc_with_parallel_line((1.0, 0.8))
-    line = PSY.get_component(PSY.Line, sys, "1")
-    copy = PSY.get_component(PSY.Line, sys, "1_copy1")
-    _attach_rating_series!(sys, line, "branch_rating", h -> 0.5, 1.0)
-    _schedule_outage!(sys, line, _maintenance)
-    line_model = DeviceModel(
-        PSY.Line,
-        StaticBranch;
-        time_series_names = Dict(BranchRatingTimeSeriesParameter => "branch_rating"),
-    )
-    model = _ptdf_model(sys; template = _template_with_line_model(line_model))
-    group = POM._representative_branch(_network_model(model), PSY.Line, "1")
-    ub = _rate_constraint(model, PSY.Line, "ub")
-    lb = _rate_constraint(model, PSY.Line, "lb")
-    flows = _flows(model, PSY.Line)
-    summed = PNM.get_sum_of_max_rating(group.branch)
-    for t in 1:_n_steps(model)
-        expected = ifelse(t in _OUT_STEPS, PSY.get_rating(copy, u"SU"), 0.5 * summed)
-        flow = flows[group.name, t]
-        @test isapprox(_rating_of(ub[group.name, t], flow), expected; rtol = 1e-9)
-        @test isapprox(_rating_of(lb[group.name, t], flow), -expected; rtol = 1e-9)
+# Line "1" carries the series, at `fraction(h)` of its static rating. While it is out, the
+# members in service keep that fraction of their static rating, as the members a contingency
+# leaves in service do: a lone copy of its own rating, and a smaller group of its sum.
+@testset "The members in service keep the rating series ratio while its carrier is out" begin
+    fraction(h) = 0.5 + 0.001 * h
+    for ratings in ((2.0, 0.8), (2.0, 0.8, 0.5))
+        sys = _c_sys5_uc_with_parallel_line(ratings)
+        carrier = PSY.get_component(PSY.Line, sys, "1")
+        survivors =
+            [PSY.get_component(PSY.Line, sys, "1_copy$k") for k in 1:(length(ratings) - 1)]
+        _attach_rating_series!(sys, carrier, "branch_rating", fraction, first(ratings))
+        _schedule_outage!(sys, carrier, _maintenance)
+        line_model = DeviceModel(
+            PSY.Line,
+            StaticBranch;
+            time_series_names = Dict(BranchRatingTimeSeriesParameter => "branch_rating"),
+        )
+        model = _ptdf_model(sys; template = _template_with_line_model(line_model))
+        group = POM._representative_branch(_network_model(model), PSY.Line, "1")
+        in_service = if length(survivors) == 1
+            only(survivors)
+        else
+            PNM.BranchesParallel(survivors)
+        end
+        partial = _static_series_rating(in_service)
+        full = _static_series_rating(group.branch)
+        ub = _rate_constraint(model, PSY.Line, "ub")
+        lb = _rate_constraint(model, PSY.Line, "lb")
+        flows = _flows(model, PSY.Line)
+        for t in 1:_n_steps(model)
+            expected = fraction(t) * ifelse(t in _OUT_STEPS, partial, full)
+            flow = flows[group.name, t]
+            @test isapprox(_rating_of(ub[group.name, t], flow), expected; rtol = 1e-9)
+            @test isapprox(_rating_of(lb[group.name, t], flow), -expected; rtol = 1e-9)
+        end
+    end
+end
+
+# The series scales the sum of the group's ratings whatever the rating method, which the build
+# warns about once for the arc, and not again for an entry in service at some steps, whether
+# it holds the carrier or not.
+@testset "The parallel rating series warning appears once per arc" begin
+    for out in ("1", "1_copy2")
+        sys = _c_sys5_uc_with_parallel_line((2.0, 0.8, 0.5))
+        line = PSY.get_component(PSY.Line, sys, "1")
+        _attach_rating_series!(sys, line, "branch_rating", h -> 0.5, 2.0)
+        _schedule_outage!(sys, PSY.get_component(PSY.Line, sys, out), _maintenance)
+        line_model = DeviceModel(
+            PSY.Line,
+            StaticBranch;
+            time_series_names = Dict(BranchRatingTimeSeriesParameter => "branch_rating"),
+        )
+        model = DecisionModel(
+            _template_with_line_model(line_model),
+            sys;
+            optimizer = HiGHS_optimizer,
+        )
+        @test _build_for_log(model) == IOM.ModelBuildStatus.BUILT
+        @test count(
+            "has a member with a branch rating time series",
+            _read_build_log(model),
+        ) == 1
     end
 end
 
@@ -459,28 +499,42 @@ end
 
 _has_term(expression, variable) = !iszero(JuMP.coefficient(expression, variable))
 
+# The flow expression of a `StaticBranch` branch on `network`.
+_static_branch_flow(::Type{PTDFNetworkModel}) = POM.PTDFBranchFlow
+_static_branch_flow(::Type{DCPNetworkModel}) = POM.BThetaBranchFlow
+
 # A phase-controlled "P" on the cut-off pocket drops its angle term at `_OUT_STEPS`, from its
 # flow and from the pocket's nodal balances, and keeps it at the other steps.
 @testset "A phase-controlled branch on an island without a reference bus carries no flow" begin
-    model = _phase_controlled_pocket_model(_default_quantity_limits(P_FLOW_CONTROL))
-    container = _container(model)
-    angle = IOM.get_variable(container, POM.PhaseShifterAngle, PSY.TwoWindingTransformer)
-    flows = _flows(model, PSY.TwoWindingTransformer)
-    nodal = IOM.get_expression(container, POM.ActivePowerBalance, PSY.ACBus)
-    for t in 1:_n_steps(model)
-        connected = !(t in _OUT_STEPS)
-        @test isempty(JuMP.linear_terms(flows["P", t])) == !connected
-        @test _has_term(flows["P", t], angle["P", t]) == connected
-        connected || @test iszero(JuMP.constant(flows["P", t]))
-        for bus in (6, 7)
-            @test _has_term(nodal[bus, t], angle["P", t]) == connected
+    @testset "$(network)" for network in _TOPOLOGY_NETWORKS
+        model = _phase_controlled_pocket_model(
+            _default_quantity_limits(P_FLOW_CONTROL);
+            network = network,
+        )
+        container = _container(model)
+        angle =
+            IOM.get_variable(container, POM.PhaseShifterAngle, PSY.TwoWindingTransformer)
+        flows = IOM.get_expression(
+            container,
+            _static_branch_flow(network),
+            PSY.TwoWindingTransformer,
+        )
+        nodal = IOM.get_expression(container, POM.ActivePowerBalance, PSY.ACBus)
+        for t in 1:_n_steps(model)
+            connected = !(t in _OUT_STEPS)
+            @test isempty(JuMP.linear_terms(flows["P", t])) == !connected
+            @test _has_term(flows["P", t], angle["P", t]) == connected
+            connected || @test iszero(JuMP.constant(flows["P", t]))
+            for bus in (6, 7)
+                @test _has_term(nodal[bus, t], angle["P", t]) == connected
+            end
         end
     end
 end
 
 # A target band that excludes zero has inert rows where the cut-off pocket carries no flow,
-# so the model stays feasible. On DCP the radial pocket's zero nodal balances force its flow
-# to zero whatever the phase angle.
+# so the model stays feasible. On DCP, as on PTDF, the cut-off pocket's flow is the zero
+# expression whatever the phase angle.
 @testset "A flow-control band does not apply on an island without a reference bus" begin
     @testset "$(network)" for network in _TOPOLOGY_NETWORKS
         model = _phase_controlled_pocket_model((min = 0.2, max = 0.5); network = network)
@@ -609,6 +663,46 @@ end
         expected = ifelse(t in _OUT_STEPS, PNM.get_equivalent_rating(ward), own)
         @test isapprox(_rating_of(ub[name, t], flows[name, t]), expected; rtol = 1e-12)
     end
+end
+
+# The line on arc (4, 5) carries a rating series that drops to zero at an out step, as a
+# rating series may while its branch is out. The Ward equivalent that conducts in the line's
+# place is not a member the series rates, so at the out steps the rows hold its static flow
+# limit, not a fraction of it that would pin its flow to zero.
+@testset "A Ward equivalent in place of the rating-series carrier keeps its own limit" begin
+    study = [1, 2, 3, 4, 5]
+    arc = (4, 5)
+    fraction(h) = ifelse(h == 4, 0.0, 0.5 + 0.001 * h)
+    sys = _c_sys14()
+    line = _component_on_arc(PSY.Line, sys, arc)
+    name = PSY.get_name(line)
+    own = PSY.get_rating(line, u"SU")
+    _attach_rating_series!(sys, line, "branch_rating", fraction, own)
+    _schedule_outage!(sys, line, _maintenance)
+    template = get_thermal_dispatch_template_network(
+        NetworkModel(PTDFNetworkModel; network_source = _ward_source(study)),
+    )
+    set_device_model!(
+        template,
+        DeviceModel(
+            PSY.Line,
+            StaticBranch;
+            time_series_names = Dict(BranchRatingTimeSeriesParameter => "branch_rating"),
+        ),
+    )
+    model = _ptdf_model(sys; template = template)
+    nm = _network_model(model)
+    ward = PNM.get_added_arc_impedance_map(IOM.get_network_reduction(nm))[arc]
+    limit = PNM.get_equivalent_rating(ward)
+    flows = _flows(model, PSY.Line)
+    ub = _rate_constraint(model, PSY.Line, "ub")
+    lb = _rate_constraint(model, PSY.Line, "lb")
+    for t in 1:_n_steps(model)
+        expected = ifelse(t in _OUT_STEPS, limit, fraction(t) * own)
+        @test isapprox(_rating_of(ub[name, t], flows[name, t]), expected; rtol = 1e-12)
+        @test isapprox(_rating_of(lb[name, t], flows[name, t]), -expected; rtol = 1e-12)
+    end
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 end
 
 @testset "A phase-controlled transformer out of a Ward-shared arc drops its angle" begin
@@ -914,6 +1008,76 @@ end
     end
 end
 
+# Only line "1" has an operational limit. While it is out, no member in service on the arc
+# has one, as in a rebuild without "1", whose arc has no operational limit rows. The arc keeps
+# its rows with the zero expression as its flow, so they bind nothing: the overload of
+# "1_copy1", which the dispatch cannot avoid, is charged once, to its rating slack.
+@testset "Operational limit rows bind nothing while no member in service has a limit" begin
+    @testset "$(network)" for network in _TOPOLOGY_NETWORKS
+        function system(; out)
+            sys = _c_sys5_uc_with_parallel_line((1.0, 0.8))
+            line = PSY.get_component(PSY.Line, sys, "1")
+            PSY.set_operational_flow_limit!(
+                line,
+                (from_to = (min = 0.0 * u"MW", max = 60.0 * u"MW"),
+                    to_from = (min = 0.0 * u"MW", max = 70.0 * u"MW")),
+            )
+            out && _schedule_outage!(sys, line, _maintenance)
+            return sys
+        end
+        template = _template_with_line_model(
+            DeviceModel(PSY.Line, StaticBranch; use_slacks = true);
+            network = network,
+        )
+        model = _ptdf_model(system(; out = true); template = template)
+        reference = _ptdf_model(
+            _system_without(() -> system(; out = false), PSY.Line, ["1"]);
+            template = template,
+        )
+        @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+        @test solve!(reference) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+        group = POM._representative_branch(_network_model(model), PSY.Line, "1")
+        copy = POM._representative_branch(_network_model(reference), PSY.Line, "1_copy1")
+        slack(m, T, meta...) = IOM.get_variable(_container(m), T, PSY.Line, meta...)
+        rows(meta) = IOM.get_constraint(
+            _container(model),
+            POM.OperationalFlowLimitConstraint,
+            PSY.Line,
+            meta,
+        )
+        rating_slacks =
+            (POM.FlowActivePowerSlackUpperBound, POM.FlowActivePowerSlackLowerBound)
+        dispatch = _dispatch_values(model)
+        ref_dispatch = _dispatch_values(reference)
+        for t in 1:_n_steps(model)
+            for (meta, slack_meta) in (("ft", "ofl_ft"), ("tf", "ofl_tf"))
+                row = rows(meta)[group.name, t]
+                terms = JuMP.constraint_object(row).func.terms
+                ofl_slack = slack(model, POM.FlowActivePowerSlackUpperBound, slack_meta)
+                if t in _OUT_STEPS
+                    @test collect(keys(terms)) == [ofl_slack[group.name, t]]
+                    @test JuMP.normalized_rhs(row) > 0.0
+                    @test isapprox(JuMP.value(ofl_slack[group.name, t]), 0.0; atol = 1e-6)
+                else
+                    @test length(terms) > 1
+                end
+            end
+            t in _OUT_STEPS || continue
+            for T in rating_slacks
+                @test isapprox(
+                    JuMP.value(slack(model, T)[group.name, t]),
+                    JuMP.value(slack(reference, T)[copy.name, t]);
+                    atol = 1e-6,
+                )
+            end
+            @test all(
+                isapprox(dispatch[g, t], ref_dispatch[g, t]; atol = 1e-5) for
+                g in axes(ref_dispatch, 1)
+            )
+        end
+    end
+end
+
 # Line "1" has a zero-rated parallel copy: the arc is bounded by the line's rating while
 # both conduct, but the copy alone would pin the arc to zero flow while the line is out.
 @testset "A zero-rated circuit left alone on its arc by an outage is rejected" begin
@@ -952,8 +1116,8 @@ end
     @test occursin("zero rating", log_text)
 end
 
-# Line "1" carries the rating series; while it is out, its zero-rated copy alone rates the
-# arc with its static rating.
+# Line "1" carries the rating series; while it is out, its zero-rated copy alone carries the
+# arc, and the series' ratio of a zero rating would pin the arc to zero flow.
 @testset "A zero-rated circuit left alone by the rating-series carrier is rejected" begin
     function system(; out)
         sys = _c_sys5_uc_with_parallel_line((2.0, 0.0))
@@ -977,6 +1141,30 @@ end
     log_text = _read_build_log(model)
     @test occursin("1_copy1", log_text)
     @test occursin("zero rating", log_text)
+end
+
+# Line "1" carries the rating series but has a zero static rating, so the series has no
+# ratio by which to scale its group. The error names the carrier and the entry it scales,
+# in words that also fit a single branch in service at some steps.
+@testset "A zero-rated rating-series carrier is rejected by name" begin
+    sys = _c_sys5_uc_with_parallel_line((0.0, 0.8))
+    line = PSY.get_component(PSY.Line, sys, "1")
+    _attach_rating_series!(sys, line, "branch_rating", h -> 0.5, 0.8)
+    template = _template_with_line_model(
+        DeviceModel(
+            PSY.Line,
+            StaticBranch;
+            time_series_names = Dict(BranchRatingTimeSeriesParameter => "branch_rating"),
+        ),
+    )
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test _build_for_log(model) == IOM.ModelBuildStatus.FAILED
+    log_text = _read_build_log(model)
+    @test occursin(
+        "Branch 1 carries a rating series that scales the static rating",
+        log_text,
+    )
+    @test occursin("which needs the static ratings of both; 1 has 0.0", log_text)
 end
 
 # A target band with a positive minimum cannot hold on a transformer that carries no flow,

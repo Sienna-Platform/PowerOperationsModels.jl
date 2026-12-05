@@ -286,23 +286,11 @@ function _static_branch_bounds(
     )
 end
 
-function _branch_variable_bounds(
-    ::Type{V},
-    rep::RepresentativeBranch,
-    device_model::DeviceModel{D, StaticBranchBounds},
-    ::NetworkModel,
-) where {
-    V <: Union{AbstractACActivePowerFlow, AbstractACReactivePowerFlow},
-    D <: PSY.ACTransmission,
-}
-    return _static_branch_bounds(V, rep, rep.branch, device_model)
-end
-
 const _VariableBounds = Tuple{Union{Nothing, Float64}, Union{Nothing, Float64}}
 
 # Variable bounds at every time step, in the form `_per_step` returns. They are fixed over the
 # window except for the StaticBranchBounds flow bounds, which follow the rating of the entry
-# in service.
+# in service on every network but DCPLL.
 _step_branch_variable_bounds(
     ::Type{V},
     rep::RepresentativeBranch,
@@ -329,6 +317,8 @@ _step_branch_variable_bounds(
     time_steps,
 )
 
+# DCPLL rates its directional pair with `FlowRateConstraint` rows against the loss-coupled
+# flows, so the rating must not also land on the variables.
 _step_branch_variable_bounds(
     ::Type{V},
     rep::RepresentativeBranch,
@@ -352,18 +342,6 @@ function _step_static_branch_bounds(
         return _static_branch_bounds(V, rep, entry, device_model)
     end
 end
-
-# DCPLL rates its directional pair with `FlowRateConstraint` rows against the loss-coupled
-# flows, so the rating must not also land on the variables.
-_branch_variable_bounds(
-    ::Type{V},
-    rep::RepresentativeBranch,
-    ::DeviceModel{D, StaticBranchBounds},
-    ::NetworkModel{DCPLLNetworkModel},
-) where {V <: AbstractACActivePowerFlow, D <: PSY.ACTransmission} = (
-    get_variable_lower_bound(V, rep.branch, StaticBranchBounds),
-    get_variable_upper_bound(V, rep.branch, StaticBranchBounds),
-)
 
 _branch_variable_start(::Type{CosineApproximation}) = 1.0
 _branch_variable_start(::Type{TapRatioVariable}) = 1.0
@@ -523,29 +501,48 @@ function _rating_series_scale(
     entry::PNM.AbstractReductionAggregate,
     member::PSY.ACTransmission,
 ) where {P <: BranchRatingSeriesParameter}
+    _warn_series_rating_basis(P, entry)
+    return _carrier_ratio(P, entry, member)
+end
+
+# Ratio of the static rating of `entry` to that of `member`, the branch carrying a rating
+# series of `P`: the series scales `entry` by the ratio it scales `member`.
+function _carrier_ratio(
+    ::Type{P},
+    entry::PSY.ACTransmission,
+    member::PSY.ACTransmission,
+) where {P <: BranchRatingSeriesParameter}
     entry_rating = _static_arc_rating(P, entry)
     member_rating = _static_arc_rating(P, member)
     if isnothing(entry_rating) || isnothing(member_rating) || iszero(member_rating)
+        member_name = PSY.get_name(member)
+        entry_name = PNM.get_name(entry)
         error(
-            "Branch $(PSY.get_name(member)) carries the rating series of the reduced arc " *
-            "$(PNM.get_name(entry)), which needs the static ratings of both to scale " *
-            "the arc's rating; member rating: $member_rating, arc rating: $entry_rating.",
+            "Branch $(member_name) carries a rating series that scales the static rating " *
+            "of $(entry_name), which needs the static ratings of both; $(member_name) " *
+            "has $(member_rating) and $(entry_name) has $(entry_rating).",
         )
     end
     return entry_rating / member_rating
 end
 
-_static_arc_rating(::Type{BranchRatingTimeSeriesParameter}, branch::PSY.ACTransmission) =
-    PNM.get_equivalent_rating(branch)
-function _static_arc_rating(
+_warn_series_rating_basis(::Type, ::PNM.AbstractReductionAggregate) = nothing
+function _warn_series_rating_basis(
     ::Type{BranchRatingTimeSeriesParameter},
     group::PNM.AbstractBranchesParallel,
 )
     @warn "Parallel reduction $(PNM.get_name(group)) has a member with a branch rating \
            time series; the series scales the group's sum_of_max rating, regardless of \
            the `$PARALLEL_BRANCH_MAX_RATING_KEY` attribute."
-    return PNM.get_sum_of_max_rating(group)
+    return
 end
+
+_static_arc_rating(::Type{BranchRatingTimeSeriesParameter}, branch::PSY.ACTransmission) =
+    PNM.get_equivalent_rating(branch)
+_static_arc_rating(
+    ::Type{BranchRatingTimeSeriesParameter},
+    group::PNM.AbstractBranchesParallel,
+) = PNM.get_sum_of_max_rating(group)
 _static_arc_rating(
     ::Type{PostContingencyBranchRatingTimeSeriesParameter},
     branch::PSY.ACTransmission,
@@ -585,24 +582,10 @@ _resolve_branch_multiplier(
     ::Any,
 ) = 1.0
 
-# Static rating that replaces a rating time series at a step where no member carrying it is
-# in service.
-_unparameterized_rating(
-    ::Type{BranchRatingTimeSeriesParameter},
-    entry,
-    model::DeviceModel,
-) =
-    _branch_rating(entry, model)
-_unparameterized_rating(
-    ::Type{PostContingencyBranchRatingTimeSeriesParameter},
-    entry,
-    ::DeviceModel,
-) = _emergency_rating(entry)
-
 # Which rating applies to the arc at a step. The arc's own entry, which also stands while
 # the arc is out and its rating row is inert, takes `param_t * stored`. Another entry in
-# service takes `param_t * value` when it holds the arc's one series carrier (`scaled`), and
-# its static rating `value` when the carrier is out.
+# service takes `param_t * value` when the series scales it (`scaled`), and its static
+# rating `value` otherwise.
 const _StepRating = @NamedTuple{own::Bool, scaled::Bool, value::Float64}
 
 # The rating source of parameter `P` at every step, in the form `_per_step` returns.
@@ -614,7 +597,7 @@ function _step_ratings(
     ts::StepTopology,
     model::DeviceModel,
     time_steps,
-) where {P <: ParameterType}
+) where {P <: BranchRatingSeriesParameter}
     return _per_step(_StepRating, ts, time_steps) do t
         _step_rating(P, container, param_container, rep, ts, t, model)
     end
@@ -629,11 +612,10 @@ function _step_rating(
     ts::StepTopology,
     t::Int,
     model::DeviceModel,
-) where {P <: ParameterType}
+) where {P <: BranchRatingSeriesParameter}
     entry = _entry_at(rep, ts, t)
     entry === rep.branch && return _StepRating((true, true, 1.0))
-    scaled, value = _in_service_rating(P, container, param_container, rep, entry, model)
-    return _StepRating((false, scaled, value))
+    return _in_service_rating(P, container, param_container, rep, entry, model)
 end
 
 # The rating source of a step whose rating is never read.
@@ -645,24 +627,42 @@ function _parameterized_rating(rating::_StepRating, param_t, stored::Float64)
     return one(param_t) * rating.value
 end
 
+# The rating of parameter `P` while `entry` conducts on the arc of `rep` in place of its own
+# entry. The series scales the static rating of `entry` by the ratio it scales that of the
+# arc's carrier, whether `entry` holds the carrier or the carrier is out: the members in
+# service keep the carrier's ratio, as they do after a contingency.
 function _in_service_rating(
     ::Type{P},
     container::OptimizationContainer,
     param_container,
     rep::RepresentativeBranch,
     entry,
-    model::DeviceModel{T, F},
-) where {P <: ParameterType, T, F}
+    ::DeviceModel{T, F},
+) where {P <: BranchRatingSeriesParameter, T, F}
     attributes = IOM.get_attributes(param_container)
     ts_type = IOM.get_time_series_type(attributes)
     ts_name = IOM.get_time_series_name(attributes)
-    carrier = get_branch_with_time_series(entry, ts_type, ts_name)
-    if isnothing(carrier)
-        rating = _unparameterized_rating(P, entry, model)
-        return (false, _substitute_rating(rep, entry, rating))
-    end
+    carrier = get_branch_with_time_series(rep.branch, ts_type, ts_name)
     md = get_model_series_metadata(container, carrier, ts_type, ts_name)
-    return (true, _resolve_branch_multiplier(P, entry, F, model, carrier, md))
+    _check_rating_series_member(carrier, md)
+    # The ratio is zero exactly when the static rating of `entry` is.
+    ratio = _substitute_rating(rep, entry, _carrier_ratio(P, entry, carrier))
+    return _StepRating((false, true, time_series_unit_factor(P, carrier, F, md) * ratio))
+end
+
+# A generic arc impedance, such as the Ward equivalent that conducts on the arc once its own
+# branches are out, is not a member the series rates: it keeps its static flow limit, which
+# is infinite when it has no operational flow limit.
+function _in_service_rating(
+    ::Type{P},
+    ::OptimizationContainer,
+    ::Any,
+    rep::RepresentativeBranch,
+    entry::PSY.GenericArcImpedance,
+    ::DeviceModel,
+) where {P <: BranchRatingSeriesParameter}
+    rating = _substitute_rating(rep, entry, _static_arc_rating(P, entry))
+    return _StepRating((false, false, rating))
 end
 
 function _add_flow_rate_constraint!(
@@ -1043,7 +1043,7 @@ end
 # Whether the arc's own entry carries flow at each step, in the form `_per_step` returns.
 # Under a topology sequence, an arc on an island without a reference bus carries none
 # although its own entry is in service: on PTDF its flow is the zero expression, and on DCP
-# the island's zero nodal balances hold a radial pocket's flows at zero.
+# so is its B-θ flow.
 _step_carries_flow(::RepresentativeBranch, ::NoTopologySchedule, time_steps) = true
 
 function _step_carries_flow(
@@ -2510,33 +2510,31 @@ function add_constraints!(
     return
 end
 
-# The DC phase-shift term for one (branch, time step): the `PhaseShifterAngle` variable when
-# the circuit is under active-power control and conducts, else the step's fixed shift, which
-# the caller builds once per topology.
-function _shift_term(
+# The DC flow `b·(θ_from − θ_to) − b·α` of one (branch, time step). A circuit under
+# active-power control takes its `PhaseShifterAngle` variable as `α`; any other branch
+# subtracts the fixed phase-shift injection `shift_injection`.
+function _dc_flow(
     container::OptimizationContainer,
     ::Type{T},
     phase_controlled::Bool,
     name::String,
     t::Int,
-    static::JuMP.AffExpr,
-) where {T <: PSY.ACTransmission}
-    phase_controlled || return static
-    return JuMP.AffExpr(0.0, get_variable(container, PhaseShifterAngle, T)[name, t] => 1.0)
-end
-
-# `b·(θ_from − θ_to − shift)`; an out arc (`b = 0`) carries the zero expression.
-function _btheta_flow(
-    jump_model::JuMP.Model,
     b::Float64,
     va_from::JuMP.VariableRef,
     va_to::JuMP.VariableRef,
-    shift::JuMP.AffExpr,
-)
-    iszero(b) && return JuMP.AffExpr(0.0)
-    return JuMP.@expression(jump_model, b * (va_from - va_to - shift))
+    shift_injection::Float64,
+) where {T <: PSY.ACTransmission}
+    jump_model = get_jump_model(container)
+    if phase_controlled
+        phase = get_variable(container, PhaseShifterAngle, T)[name, t]
+        return JuMP.@expression(jump_model, b * (va_from - va_to - phase))
+    end
+    return JuMP.@expression(jump_model, b * (va_from - va_to) - shift_injection)
 end
 
+# The B-θ flow of one (branch, time step) with the step's DC parameters. The angle variable
+# applies only while the controlled circuit conducts, and an arc without susceptance at the
+# step (`b = 0`), such as one that does not conduct, carries the zero expression.
 function _btheta_flow(
     container::OptimizationContainer,
     ::Type{T},
@@ -2548,15 +2546,17 @@ function _btheta_flow(
     to_name::String,
     t::Int,
 ) where {T <: PSY.ACTransmission}
-    shift = _shift_term(
-        container, T, phase_controlled && step.own, rep.name, t, step.shift,
-    )
-    return _btheta_flow(
-        get_jump_model(container),
+    iszero(step.b) && return JuMP.AffExpr(0.0)
+    return _dc_flow(
+        container,
+        T,
+        phase_controlled && step.own,
+        rep.name,
+        t,
         step.b,
         va[from_name, t],
         va[to_name, t],
-        shift,
+        step.shift_injection,
     )
 end
 
@@ -2618,10 +2618,12 @@ end
 """
 Add the B-θ branch-flow expression for ACBranch StaticBranch under DCPNetworkModel:
 
-    BThetaBranchFlow = b * (va_fr - va_to - shift)
+    BThetaBranchFlow = b * (va_fr - va_to) - b·α
 
-with the DC `b`/`shift` pair described on the `NetworkFlowConstraint` builder above, so the
-`b·shift` offset matches PNM's `arc_dc_shift_injection`.
+with the arc's DC susceptance `b` as `BA_Matrix` uses it and its DC phase-shift injection
+`b·α` from PNM (`arc_dc_shift_injection`, or the topology sequence's at a scheduled step),
+the offset the PTDF models subtract. A phase-controlled circuit takes its
+`PhaseShifterAngle` variable as `α`.
 """
 function add_btheta_branch_flow_expressions!(
     container::OptimizationContainer,
@@ -2988,16 +2990,23 @@ function add_constraints!(
     jump_model = get_jump_model(container)
     _foreach_branch(reps) do rep
         b = _dc_susceptance(rep)
-        static_shift = JuMP.AffExpr(_dc_shift(rep))
+        shift_injection = _dc_shift_injection(rep)
         from_name = _from_name(rep)
         to_name = _to_name(rep)
         phase_controlled = _phase_controlled(rep, device_model, network_model)
         for t in time_steps
-            shift = _shift_term(container, T, phase_controlled, rep.name, t, static_shift)
-            cons[rep.name, t] = JuMP.@constraint(
-                jump_model,
-                pft[rep.name, t] == b * (va[from_name, t] - va[to_name, t] - shift),
+            flow = _dc_flow(
+                container,
+                T,
+                phase_controlled,
+                rep.name,
+                t,
+                b,
+                va[from_name, t],
+                va[to_name, t],
+                shift_injection,
             )
+            cons[rep.name, t] = JuMP.@constraint(jump_model, pft[rep.name, t] == flow)
         end
     end
     return

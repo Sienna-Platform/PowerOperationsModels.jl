@@ -245,9 +245,19 @@ function _read_build_log(model)
     return read(joinpath(IOM.get_output_dir(model), IOM.PROBLEM_LOG_FILENAME), String)
 end
 
-# The build log at `path` with the escaped quotes and newlines of a printed error restored.
-# Only those two escapes are undone, so the backslashes of a Windows path stay as they are.
-_read_unescaped_log(path) = replace(read(path, String), "\\\"" => "\"", "\\n" => "\n")
+# The build log at `path` with each logged exception readable. The logger prints the value of
+# an `exception = ` field with `show`, which writes every string in it as an escaped Julia
+# literal; `Meta.parse` turns each literal on such a line back into its text. Every other line
+# is printed as is and stays unchanged, backslashes included.
+_read_unescaped_log(path) =
+    join(map(_unescape_exception_line, eachline(path; keep = true)))
+
+const _STRING_LITERAL = r"\"(?:[^\"\\]|\\.)*\""
+
+function _unescape_exception_line(line)
+    occursin("exception = ", line) || return line
+    return replace(line, _STRING_LITERAL => literal -> Meta.parse(literal)::String)
+end
 
 function _build_for_log(model)
     return build!(
@@ -406,10 +416,20 @@ end
 _angle_difference(solution, arc, t) =
     solution.angles[arc[1]][t] - solution.angles[arc[2]][t]
 
+# The flow of the rebuild `solution` on `arc` of type `T` at step `t`. A rebuild can file an
+# equivalent left on the arc in the opposite orientation, whose flow flips sign; an arc missing
+# from the rebuild in both orientations carries no flow.
+function _rebuild_flow(solution, T, arc, t)
+    haskey(solution.flows, (T, arc)) && return solution.flows[(T, arc)][t]
+    reversed = (T, (arc[2], arc[1]))
+    haskey(solution.flows, reversed) && return -solution.flows[reversed][t]
+    return 0.0
+end
+
 # The DCP rebuild oracle: solve `model`, and for every distinct entry of `out_by_step` solve
 # `make_model` on `builder()` with those components unavailable. At each step the dispatch,
 # the angle difference across every arc of `model`, and the flow of every arc agree with that
-# step's rebuild; an arc missing from the rebuild carries no flow.
+# step's rebuild, as `_rebuild_flow` reads it.
 # The comparison of solved values assumes each LP has a unique optimum, which holds on the
 # fixtures used here (generators with distinct costs, no ties). On a fixture with degenerate
 # optima the two solves could return different optimal points, so compare flows and objective
@@ -435,9 +455,7 @@ function _check_dcp_solution_against_rebuild(model, make_model, builder, out_by_
                     _angle_difference(expected, arc, t);
                     atol = 1e-5,
                 )
-                reference_flow =
-                    get(() -> zeros(length(values)), expected.flows, (T, arc))[t]
-                @test isapprox(values[t], reference_flow; atol = 1e-5)
+                @test isapprox(values[t], _rebuild_flow(expected, T, arc, t); atol = 1e-5)
             end
         end
     end

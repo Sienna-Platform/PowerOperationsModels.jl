@@ -290,8 +290,8 @@ end
 ################################ static phase shift ####################################
 
 @testset "a non-zero static phase shift agrees with a PowerFlows DC solve (c_sys14)" begin
-    # Guards `_dc_shift`'s sign against an independent DC solve. Static only: a variable α
-    # is not pushed to the power-flow evaluator.
+    # Guards the sign of the DCP shift offset against an independent DC solve. Static only: a
+    # variable α is not pushed to the power-flow evaluator.
     for branch_formulation in CONTROL_FORMULATIONS
         sys = PSB.build_system(PSITestSystems, "c_sys14")
         transformer =

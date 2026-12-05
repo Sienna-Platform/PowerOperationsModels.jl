@@ -91,13 +91,12 @@ end
     _schedule_outage!(sys, first(_sorted(PSY.Line, sys)), _out_at(3:5))
     model = _ptdf_model(sys)
     nm = _network_model(model)
-    @test POM.has_topology_sequence(nm)
     first_sequence = POM.get_topology_sequence(nm)
-    POM.reset_topology_sequence!(nm)
-    @test !POM.has_topology_sequence(nm)
+    @test first_sequence isa PNM.TopologySequence
+    POM.reset_topology_sequence!(POM.get_topology(nm))
     @test_throws r"topology sequence has not been set" POM.get_topology_sequence(nm)
     _rebuild!(model, sys)
-    @test POM.has_topology_sequence(nm)
+    @test POM.get_topology_sequence(nm) isa PNM.TopologySequence
     @test POM.get_topology_sequence(nm) !== first_sequence
 end
 
@@ -182,8 +181,20 @@ end
 
 @testset "A build log keeps the backslashes of a path" begin
     path = joinpath(mktempdir(; cleanup = true), IOM.PROBLEM_LOG_FILENAME)
-    write(path, "C:\\Program\\Pocket \\\"tie\\\"\\nnext")
-    @test _read_unescaped_log(path) == "C:\\Program\\Pocket \"tie\"\nnext"
+    message = "C:\\new\\case \"tie\" \$x\nnext"
+    open(path, "w") do io
+        Logging.with_logger(IS.FileLogger(io, Logging.Info)) do
+            @info "Output in C:\\new\\case"
+            try
+                error(message)
+            catch e
+                @error "Build failed" exception = e, catch_backtrace()
+            end
+        end
+    end
+    log = _read_unescaped_log(path)
+    @test occursin("Output in C:\\new\\case\n", log)
+    @test occursin(message, log)
 end
 
 # `c_sys5_uc_pocket` cut off at `_OUT_STEPS`, with the HVDC line "hvdc_pocket" from bus 1 into
@@ -353,8 +364,8 @@ end
         get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetworkModel)),
         sys,
     )
-    @test_throws r"CopperPlateNetworkModel holds no network topology" POM.set_topology_sequence!(
-        _network_model(copper_plate),
-        ts,
-    )
+    nm = _network_model(copper_plate)
+    @test POM.get_topology(nm) === POM.NoTopologySchedule()
+    @test_throws MethodError POM.set_topology_sequence!(POM.get_topology(nm), ts)
+    @test_throws r"no topology schedule.*only DCP and PTDF" POM.get_topology_sequence(nm)
 end

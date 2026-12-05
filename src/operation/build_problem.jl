@@ -95,7 +95,7 @@ function build_problem!(
     container::OptimizationContainer,
     template::PowerOperationsProblemTemplate,
     sys::PSY.System,
-    scheduled::ScheduledTopology,
+    scheduled::ScheduledComponents,
 )
     transmission = get_network_formulation(template)
     transmission_model = get_network_model(template)
@@ -105,7 +105,7 @@ function build_problem!(
     _reset_reduced_branch_tracker!(transmission_model, last(get_time_steps(container)))
     # Until `construct_topology_sequence!` sets this build's sequence, reading it errors
     # instead of returning the previous build's.
-    reset_topology_sequence!(transmission_model)
+    reset_topology_sequence!(get_topology(transmission_model))
     reset_zip_load_state!(transmission_model)
 
     initialize_system_expressions!(

@@ -101,17 +101,17 @@ end
 (f::_BusNumberFilter)(bus::PSY.ACBus) = PSY.get_number(bus) in f.numbers
 
 # Selects each scheduled branch by type and name.
-_scheduled_branch_selector(schedules::ScheduledTopology) = PSY.make_selector(
+_scheduled_branch_selector(scheduled::ScheduledComponents) = PSY.make_selector(
     (
         PSY.make_selector(typeof(branch), PSY.get_name(branch)) for
-        branch in get_scheduled_branches(schedules)
+        branch in get_scheduled_branches(scheduled)
     )...,
 )
 
 # The buses PNM keeps for the scheduled branches under its `irreducible_buses` rule: the
 # end buses of each available branch's arcs.
-_scheduled_branch_buses(sys::PSY.System, schedules::ScheduledTopology) =
-    PNM.get_irreducible_bus_numbers(sys, _scheduled_branch_selector(schedules))
+_scheduled_branch_buses(sys::PSY.System, scheduled::ScheduledComponents) =
+    PNM.get_irreducible_bus_numbers(sys, _scheduled_branch_selector(scheduled))
 
 # The irreducible buses of the build: `exceptions` and the buses of the scheduled branches,
 # which the reductions keep so each scheduled branch stays an arc. The selector drops an
@@ -119,9 +119,9 @@ _scheduled_branch_buses(sys::PSY.System, schedules::ScheduledTopology) =
 function _irreducible_bus_selector(
     sys::PSY.System,
     exceptions::Vector{Int},
-    schedules::ScheduledTopology,
+    scheduled::ScheduledComponents,
 )
-    numbers = union!(Set{Int}(exceptions), _scheduled_branch_buses(sys, schedules))
+    numbers = union!(Set{Int}(exceptions), _scheduled_branch_buses(sys, scheduled))
     unmatched = setdiff(numbers, PSY.get_bus_numbers(sys))
     isempty(unmatched) || throw(
         IS.ConflictingInputsError(
@@ -137,29 +137,29 @@ function _irreducible_bus_selector(
 end
 
 #=
-The scheduled topology a formulation's base network carries: the scheduled switches closed and
-the buses of scheduled branches kept out of reductions. Only formulations that resolve a
-`PNM.TopologySequence` carry it; every other formulation ignores branch schedules, so its base
-network holds each switch in its data state.
+The scheduled components a formulation's base network reads: it closes the scheduled
+switches and keeps the buses of scheduled branches out of reductions. Only formulations that
+resolve a `PNM.TopologySequence` read them; every other formulation ignores branch
+schedules, so its base network holds each switch in its data state.
 =#
-_scheduled_topology(::Type{<:AbstractNetworkModel}, ::ScheduledTopology) =
-    ScheduledTopology()
-_scheduled_topology(
+_network_scheduled_components(::Type{<:AbstractNetworkModel}, ::ScheduledComponents) =
+    ScheduledComponents()
+_network_scheduled_components(
     ::Type{<:Union{DCPNetworkModel, AbstractPTDFNetworkModel}},
-    schedules::ScheduledTopology,
-) = schedules
+    scheduled::ScheduledComponents,
+) = scheduled
 
 function _build_ybus(
     source::SystemNetworkSource,
     sys::PSY.System,
     exceptions::Vector{Int},
-    schedules::ScheduledTopology,
+    scheduled::ScheduledComponents,
 )
     return PNM.Ybus(
         sys;
         network_reductions = source.reductions,
-        irreducible_buses = _irreducible_bus_selector(sys, exceptions, schedules),
-        closed_switches = get_closed_switches(schedules),
+        irreducible_buses = _irreducible_bus_selector(sys, exceptions, scheduled),
+        closed_switches = get_scheduled_switches(scheduled),
     )
 end
 
@@ -167,11 +167,11 @@ function _build_ybus(
     ::IOM.DefaultNetworkSource,
     sys::PSY.System,
     exceptions::Vector{Int},
-    schedules::ScheduledTopology,
+    scheduled::ScheduledComponents,
 )
     return PNM.Ybus(
         sys;
-        irreducible_buses = _irreducible_bus_selector(sys, exceptions, schedules),
-        closed_switches = get_closed_switches(schedules),
+        irreducible_buses = _irreducible_bus_selector(sys, exceptions, scheduled),
+        closed_switches = get_scheduled_switches(scheduled),
     )
 end

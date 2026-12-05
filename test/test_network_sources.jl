@@ -2,14 +2,14 @@
     sys = PSB.build_system(PSITestSystems, "case11_network_reductions")
 
     plain =
-        POM._build_ybus(POM.SystemNetworkSource(), sys, Int[], POM.ScheduledTopology())
+        POM._build_ybus(POM.SystemNetworkSource(), sys, Int[], POM.ScheduledComponents())
     @test isempty(POM.PNM.get_reductions(POM.PNM.get_network_reduction_data(plain)))
 
     radial = POM._build_ybus(
         POM.SystemNetworkSource(POM.PNM.RadialReduction()),
         sys,
         Int[],
-        POM.ScheduledTopology(),
+        POM.ScheduledComponents(),
     )
     @test POM.PNM.has_radial_reduction(
         POM.PNM.get_reductions(POM.PNM.get_network_reduction_data(radial)),
@@ -19,7 +19,7 @@ end
 @testset "DefaultNetworkSource applies no reductions" begin
     sys = PSB.build_system(PSITestSystems, "case11_network_reductions")
     ybus =
-        POM._build_ybus(IOM.DefaultNetworkSource(), sys, Int[], POM.ScheduledTopology())
+        POM._build_ybus(IOM.DefaultNetworkSource(), sys, Int[], POM.ScheduledComponents())
     @test isempty(POM.PNM.get_reductions(POM.PNM.get_network_reduction_data(ybus)))
 end
 
@@ -30,13 +30,13 @@ end
         POM.SystemNetworkSource(POM.PNM.RadialReduction()),
         sys,
         Int[],
-        POM.ScheduledTopology(),
+        POM.ScheduledComponents(),
     )
     pinned = POM._build_ybus(
         POM.SystemNetworkSource(POM.PNM.RadialReduction()),
         sys,
         [8],
-        POM.ScheduledTopology(),
+        POM.ScheduledComponents(),
     )
     retained(y) = Set(
         keys(POM.PNM.get_bus_reduction_map(POM.PNM.get_network_reduction_data(y))),
@@ -48,7 +48,7 @@ end
 @testset "PTDFNetworkData shares one reduction between PTDF and MODF" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     ybus =
-        POM._build_ybus(POM.SystemNetworkSource(), sys, Int[], POM.ScheduledTopology())
+        POM._build_ybus(POM.SystemNetworkSource(), sys, Int[], POM.ScheduledComponents())
     core = POM.PNM.VirtualFactorCore(
         ybus;
         system_uuid = PSY.get_system_uuid(sys),
@@ -79,7 +79,7 @@ end
 @testset "get_network_data_contingency_matrix errors without a contingency matrix" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     ybus =
-        POM._build_ybus(POM.SystemNetworkSource(), sys, Int[], POM.ScheduledTopology())
+        POM._build_ybus(POM.SystemNetworkSource(), sys, Int[], POM.ScheduledComponents())
 
     dcp_without = POM.DCPNetworkData(
         ybus,
@@ -106,7 +106,7 @@ end
         POM.SystemNetworkSource(POM.PNM.RadialReduction()),
         sys,
         Int[],
-        POM.ScheduledTopology(),
+        POM.ScheduledComponents(),
     )
     core = POM.PNM.VirtualFactorCore(
         ybus;
@@ -117,7 +117,7 @@ end
 
     @test POM.get_matrix(source) === ptdf
     @test POM.PNM.RadialReduction() in POM._source_reductions(source)
-    @test !hasmethod(POM._build_ybus, Tuple{typeof(source), PSY.System, Vector{Int}, Any})
+    @test !applicable(POM._build_ybus, source, sys, Int[], POM.ScheduledComponents())
 
     dense = POM.PNM.PTDF(ybus)
     @test_throws MethodError POM.PrebuiltMatrixSource(dense)
@@ -129,7 +129,7 @@ end
         POM.SystemNetworkSource(POM.PNM.RadialReduction()),
         sys,
         Int[],
-        POM.ScheduledTopology(),
+        POM.ScheduledComponents(),
     )
     core = POM.PNM.VirtualFactorCore(
         ybus;
@@ -141,7 +141,7 @@ end
     @test POM._source_reductions(source) ==
           POM.PNM.get_applied_reductions(POM.PNM.get_network_reduction_data(core))
     @test POM.PNM.RadialReduction() in POM._source_reductions(source)
-    @test !hasmethod(POM._build_ybus, Tuple{typeof(source), PSY.System, Vector{Int}, Any})
+    @test !applicable(POM._build_ybus, source, sys, Int[], POM.ScheduledComponents())
 end
 
 @testset "PTDF and MODF share one reduction after a real build" begin
@@ -307,7 +307,7 @@ _bus_map(y) = POM.PNM.get_bus_reduction_map(POM.PNM.get_network_reduction_data(y
         POM.SystemNetworkSource(zibr),
         sys,
         Int[],
-        POM.ScheduledTopology(),
+        POM.ScheduledComponents(),
     )
     @test POM.PNM.get_zero_impedance_reduction(_reductions(ybus)) == zibr
 end
@@ -321,7 +321,7 @@ end
                     POM.SystemNetworkSource(_zibr(rt)),
                     sys,
                     Int[],
-                    POM.ScheduledTopology(),
+                    POM.ScheduledComponents(),
                 ),
             ),
         )
@@ -334,7 +334,7 @@ end
                 POM.SystemNetworkSource(),
                 sys,
                 Int[],
-                POM.ScheduledTopology(),
+                POM.ScheduledComponents(),
             ),
         ),
     ) == 11
@@ -349,7 +349,7 @@ end
         spec,
         sys,
         Int[],
-        POM.ScheduledTopology(),
+        POM.ScheduledComponents(),
     )
 end
 
@@ -361,13 +361,13 @@ end
         POM.SystemNetworkSource(zibr, radial),
         sys,
         Int[],
-        POM.ScheduledTopology(),
+        POM.ScheduledComponents(),
     )
     last_ybus = POM._build_ybus(
         POM.SystemNetworkSource(radial, zibr),
         sys,
         Int[],
-        POM.ScheduledTopology(),
+        POM.ScheduledComponents(),
     )
 
     for y in (first_ybus, last_ybus)
@@ -384,7 +384,7 @@ end
         POM.SystemNetworkSource(zibr),
         sys,
         Int[],
-        POM.ScheduledTopology(),
+        POM.ScheduledComponents(),
     )
     core = POM.PNM.VirtualFactorCore(
         ybus;
@@ -394,7 +394,7 @@ end
 
     @test zibr in POM._source_reductions(source)
 
-    rebuilt = POM._source_ybus(source, sys, Int[], POM.ScheduledTopology())
+    rebuilt = POM._source_ybus(source, sys, Int[], POM.ScheduledComponents())
     @test _bus_map(rebuilt) == _bus_map(core)
 end
 
@@ -543,7 +543,7 @@ end
 @testset "Source tolerance reaches the factorization core" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     ybus =
-        POM._build_ybus(POM.SystemNetworkSource(), sys, Int[], POM.ScheduledTopology())
+        POM._build_ybus(POM.SystemNetworkSource(), sys, Int[], POM.ScheduledComponents())
 
     absolute = POM._factor_core(ybus, sys, 1e-4)
     @test POM.PNM.get_cutoff(absolute) == POM.PNM.AbsoluteCutoff(1e-4)
