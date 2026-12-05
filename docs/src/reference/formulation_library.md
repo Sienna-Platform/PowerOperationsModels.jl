@@ -907,7 +907,7 @@ attach_feedforward!(
 
 `UpperBoundFeedforward` and `LowerBoundFeedforward` accept `add_slacks = true`, which relaxes the
 bound with a non-negative `UpperBoundFeedForwardSlack` / `LowerBoundFeedForwardSlack` penalized at
-`IOM.BALANCE_SLACK_COST` per hour of the time step when the bounded variable is a power, and at
+`POM.BALANCE_SLACK_COST` per hour of the time step when the bounded variable is a power, and at
 `FEEDFORWARD_SLACK_COST` per step otherwise.
 
 `SemiContinuousFeedforward` suppresses the affected formulation's own range constraints —

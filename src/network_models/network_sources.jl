@@ -18,7 +18,7 @@ A zero-impedance branch reduction is always applied first. Include a
 `ZeroImpedanceBranchReduction` to override its parameters; it replaces that step rather than
 adding one, so its position in the vector is irrelevant. More than one errors.
 """
-struct SystemNetworkSource <: IOM.AbstractNetworkSource
+struct SystemNetworkSource <: AbstractNetworkSource
     reductions::Vector{PNM.NetworkReduction}
     tolerance::Union{Float64, PNM.AutoTolerance}
 end
@@ -49,7 +49,7 @@ Only a `VirtualPTDF` is accepted: it carries the factorization core, so a MODF
 sharing its reduction can be derived from it. A dense `PNM.PTDF` carries no core and
 is deliberately not a valid source.
 """
-struct PrebuiltMatrixSource{M <: PNM.VirtualPTDF} <: IOM.AbstractNetworkSource
+struct PrebuiltMatrixSource{M <: PNM.VirtualPTDF} <: AbstractNetworkSource
     matrix::M
 end
 
@@ -57,7 +57,7 @@ end
 Reuse a factorization core the caller already built — the cheapest reuse, since the
 PTDF and MODF wrappers are derived from it without re-factorizing the ABA matrix.
 """
-struct PrebuiltCoreSource{C <: PNM.VirtualFactorCore} <: IOM.AbstractNetworkSource
+struct PrebuiltCoreSource{C <: PNM.VirtualFactorCore} <: AbstractNetworkSource
     core::C
 end
 
@@ -65,7 +65,7 @@ get_matrix(source::PrebuiltMatrixSource) = source.matrix
 get_core(source::PrebuiltCoreSource) = source.core
 
 _source_reductions(source::SystemNetworkSource) = source.reductions
-_source_reductions(::IOM.DefaultNetworkSource) = PNM.NetworkReduction[]
+_source_reductions(::DefaultNetworkSource) = PNM.NetworkReduction[]
 _source_reductions(source::PrebuiltMatrixSource) =
     PNM.get_applied_reductions(PNM.get_network_reduction_data(get_matrix(source)))
 _source_reductions(source::PrebuiltCoreSource) =
@@ -79,7 +79,7 @@ _source_irreducible_buses(reduction::PNM.NetworkReductionData) =
 # carries a core whose cutoff the caller already fixed, so it falls back to PNM's auto
 # rule: the value is consulted only on the paths that factorize a core of their own.
 _source_tolerance(source::SystemNetworkSource) = source.tolerance
-_source_tolerance(::IOM.AbstractNetworkSource) = PNM.AutoTolerance()
+_source_tolerance(::AbstractNetworkSource) = PNM.AutoTolerance()
 
 _is_radial_reduction(::PNM.NetworkReduction) = false
 _is_radial_reduction(::PNM.RadialReduction) = true
@@ -90,7 +90,7 @@ _is_degree_two_reduction(::PNM.DegreeTwoReduction) = true
 # bus. A prebuilt source fixed its reduction already, so the build adds no exceptions to it.
 _removes_buses_unmapped(source::SystemNetworkSource) =
     any(_is_degree_two_reduction, _source_reductions(source))
-_removes_buses_unmapped(::IOM.AbstractNetworkSource) = false
+_removes_buses_unmapped(::AbstractNetworkSource) = false
 
 # PNM takes the irreducible buses only as a selector, and a filter selector needs a
 # `Function`. This callable struct carries the collected bus numbers back to PNM.
@@ -130,7 +130,7 @@ function _build_ybus(
 end
 
 function _build_ybus(
-    ::IOM.DefaultNetworkSource,
+    ::DefaultNetworkSource,
     sys::PSY.System,
     exceptions::Vector{Int},
 )

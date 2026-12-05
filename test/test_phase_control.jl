@@ -831,7 +831,7 @@ end
 
     container = IOM.get_optimization_container(model)
     network_model = IOM.get_network_model(IOM.get_template(model))
-    modf = IOM.get_contingency_matrix(network_model)
+    modf = POM.get_contingency_matrix(network_model)
     nodal_balance = IOM.get_expression(container, POM.ActivePowerBalance, PSY.ACBus).data
     pcbf = _all_post_contingency_rows(container)
 
@@ -874,7 +874,7 @@ end
 
     container = IOM.get_optimization_container(model)
     network_model = IOM.get_network_model(IOM.get_template(model))
-    modf = IOM.get_contingency_matrix(network_model)
+    modf = POM.get_contingency_matrix(network_model)
     nodal_balance = IOM.get_expression(container, POM.ActivePowerBalance, PSY.ACBus).data
     pcbf = _all_post_contingency_rows(container)
     angle = IOM.get_variable(container, PhaseShifterAngle, PSY.TwoWindingTransformer)
@@ -1009,7 +1009,7 @@ end
 
     container = IOM.get_optimization_container(model)
     network_model = IOM.get_network_model(IOM.get_template(model))
-    modf = IOM.get_contingency_matrix(network_model)
+    modf = POM.get_contingency_matrix(network_model)
     nr = PNM.get_network_reduction_data(modf)
     nodal_balance = IOM.get_expression(container, POM.ActivePowerBalance, PSY.ACBus).data
     pcbf = _all_post_contingency_rows(container)

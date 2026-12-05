@@ -16,7 +16,7 @@ end
 
 @testset "DefaultNetworkSource applies no reductions" begin
     sys = PSB.build_system(PSITestSystems, "case11_network_reductions")
-    ybus = POM._build_ybus(IOM.DefaultNetworkSource(), sys, Int[])
+    ybus = POM._build_ybus(POM.DefaultNetworkSource(), sys, Int[])
     @test isempty(POM.PNM.get_reductions(POM.PNM.get_network_reduction_data(ybus)))
 end
 
@@ -147,9 +147,9 @@ end
           IOM.ModelBuildStatus.BUILT
 
     nm = get_network_model(get_template(model))
-    ptdf_nrd = POM.PNM.get_network_reduction_data(IOM.get_network_matrix(nm))
+    ptdf_nrd = POM.PNM.get_network_reduction_data(POM.get_network_matrix(nm))
     @test POM.PNM.get_bus_reduction_map(ptdf_nrd) ==
-          POM.PNM.get_bus_reduction_map(IOM.get_network_reduction(nm))
+          POM.PNM.get_bus_reduction_map(POM.get_network_reduction(nm))
 end
 
 @testset "A prebuilt VirtualPTDF reuses its own core" begin
@@ -163,7 +163,7 @@ end
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
-    @test IOM.get_network_matrix(get_network_model(get_template(model))) === vptdf
+    @test POM.get_network_matrix(get_network_model(get_template(model))) === vptdf
 end
 
 @testset "subnetworks is not a constructor keyword" begin
@@ -210,8 +210,8 @@ end
           IOM.ModelBuildStatus.BUILT
 
     nm = get_network_model(get_template(model))
-    ptdf = IOM.get_network_matrix(nm)
-    modf = IOM.get_contingency_matrix(nm)
+    ptdf = POM.get_network_matrix(nm)
+    modf = POM.get_contingency_matrix(nm)
     # Object identity, not equality: PTDF and MODF must wrap the exact same
     # VirtualFactorCore. Two independently-built cores would be `==`-comparable
     # in their reduction data but `!==`, which is exactly the regression this
@@ -260,7 +260,7 @@ end
           IOM.ModelBuildStatus.BUILT
 
     nm = get_network_model(get_template(model))
-    registered = PNM.get_registered_contingencies(IOM.get_contingency_matrix(nm))
+    registered = PNM.get_registered_contingencies(POM.get_contingency_matrix(nm))
     @test !isempty(registered)
 
     branch_models = IOM.get_branch_models(get_template(model))
@@ -390,7 +390,7 @@ end
         )
         # The default source is what these formulations always used.
         @test isnothing(
-            POM._validate_network_source(formulation, IOM.DefaultNetworkSource()),
+            POM._validate_network_source(formulation, POM.DefaultNetworkSource()),
         )
     end
 end
@@ -515,7 +515,7 @@ end
         )
         @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
               IOM.ModelBuildStatus.BUILT
-        matrix = IOM.get_network_matrix(get_network_model(get_template(model)))
+        matrix = POM.get_network_matrix(get_network_model(get_template(model)))
         return POM.PNM.get_cutoff(POM.PNM.get_core(matrix))
     end
 
@@ -552,6 +552,6 @@ end
           IOM.ModelBuildStatus.BUILT
 
     nm = get_network_model(get_template(model))
-    modf = IOM.get_contingency_matrix(nm)
+    modf = POM.get_contingency_matrix(nm)
     @test POM.PNM.get_cutoff(POM.PNM.get_core(modf)) == POM.PNM.AbsoluteCutoff(1e-4)
 end

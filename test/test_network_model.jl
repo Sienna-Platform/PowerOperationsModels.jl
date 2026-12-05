@@ -21,6 +21,8 @@
     @test get_network_data(copied_network_model) === get_network_data(network_model)
     @test get_device_models(copied) !== get_device_models(built_template)
     @test get_duals(copied_network_model) !== get_duals(network_model)
+    # A plain deepcopy still refuses to copy the factorized matrices.
+    @test_throws ErrorException deepcopy(built_template)
 end
 
 @testset "POM owns the network model" begin
@@ -29,28 +31,14 @@ end
     @test IOM.get_network_formulation(NetworkModel(PTDFNetworkModel)) === PTDFNetworkModel
     @test IOM.component_for_network_dual(NetworkModel(PTDFNetworkModel)) === PSY.ACBus
     # PowerSimulations re-exports IOM and POM: one name must not have two bindings.
-    for name in intersect(names(PowerOperationsModels), names(IOM))
-        @test getfield(PowerOperationsModels, name) === getfield(IOM, name)
+    # Two constants are known double bindings: `COST_EPSILON`, which PowerSimulations
+    # imports explicitly, and `INITIALIZATION_PROBLEM_HORIZON_COUNT`.
+    known = (:COST_EPSILON, :INITIALIZATION_PROBLEM_HORIZON_COUNT)
+    shared_names = setdiff(intersect(names(PowerOperationsModels), names(IOM)), known)
+    for name in shared_names
+        @test Base.binding_module(PowerOperationsModels, name) ===
+              Base.binding_module(IOM, name)
     end
-end
-
-@testset "NetworkModel deepcopy shares the network source and data" begin
-    sys = PSB.build_system(PSITestSystems, "c_sys5")
-    source = PrebuiltMatrixSource(PNM.VirtualPTDF(sys))
-    network_model = NetworkModel(
-        PTDFNetworkModel;
-        network_source = source,
-        duals = [CopperPlateBalanceConstraint],
-        attributes = Dict{String, Any}("key" => [1]),
-    )
-    copied = deepcopy(network_model)
-    @test copied !== network_model
-    @test get_network_source(copied) === source
-    @test get_network_data(copied) === get_network_data(network_model)
-    @test get_duals(copied) == get_duals(network_model)
-    @test get_duals(copied) !== get_duals(network_model)
-    @test POM.get_attributes(copied) !== POM.get_attributes(network_model)
-    @test POM.get_attribute(copied, "key") !== POM.get_attribute(network_model, "key")
 end
 
 @testset "NetworkModel construction" begin

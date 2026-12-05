@@ -1004,7 +1004,7 @@ end
     )
     @test status == IOM.ModelBuildStatus.BUILT
     nm = IOM.get_network_model(IOM.get_template(model))
-    nrd = PNM.get_network_reduction_data(IOM.get_network_matrix(nm))
+    nrd = PNM.get_network_reduction_data(POM.get_network_matrix(nm))
     @test !_bus_merged_away(nrd, from_bus)
     @test !_bus_merged_away(nrd, to_bus)
     container = IOM.get_optimization_container(model)
@@ -1015,7 +1015,7 @@ end
     model_d, status_d, _ = _build_zib_line(sys_d, NetworkModel(PTDFNetworkModel))
     @test status_d == IOM.ModelBuildStatus.BUILT
     nm_d = IOM.get_network_model(IOM.get_template(model_d))
-    nrd_d = PNM.get_network_reduction_data(IOM.get_network_matrix(nm_d))
+    nrd_d = PNM.get_network_reduction_data(POM.get_network_matrix(nm_d))
     @test _bus_merged_away(nrd_d, PSY.get_number(PSY.get_to(PSY.get_arc(line_d))))
 end
 
@@ -1073,7 +1073,7 @@ end
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     nm = IOM.get_network_model(IOM.get_template(model))
-    nrd = PNM.get_network_reduction_data(IOM.get_network_matrix(nm))
+    nrd = PNM.get_network_reduction_data(POM.get_network_matrix(nm))
     buses = PNM.get_user_irreducible_buses(PNM.get_reductions(nrd))
     for circuit in PSY.get_circuits(t3w)
         arc = PSY.get_arc(circuit)
