@@ -493,7 +493,7 @@ abstract type AbstractHydroReservoirFormulation <: AbstractHydroDispatchFormulat
 abstract type AbstractHydroUnitCommitment <: AbstractHydroFormulation end
 
 """
-Formulation type to add injection variables constrained by a maximum injection time series for [`PowerSystems.HydroGen`](@extref). Set the `"hydro_budget"` device-model attribute to `true` to additionally enforce an energy budget over the horizon.
+Formulation type to add injection variables constrained by a maximum injection time series for [`PowerSystems.HydroGen`](@extref). Set the `"hydro_budget"` device-model attribute to `true` to additionally enforce an energy budget over the horizon. The `"hydro_budget"` series is energy per time step (MWh).
 """
 struct HydroDispatchRunOfRiver <: AbstractHydroDispatchFormulation end
 
