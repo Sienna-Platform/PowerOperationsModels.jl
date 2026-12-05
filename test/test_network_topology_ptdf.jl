@@ -665,6 +665,46 @@ end
     end
 end
 
+# The line on arc (4, 5) carries a rating series that drops to zero at an out step, as a
+# rating series may while its branch is out. The Ward equivalent that conducts in the line's
+# place is not a member the series rates, so at the out steps the rows hold its static flow
+# limit, not a fraction of it that would pin its flow to zero.
+@testset "A Ward equivalent in place of the rating-series carrier keeps its own limit" begin
+    study = [1, 2, 3, 4, 5]
+    arc = (4, 5)
+    fraction(h) = ifelse(h == 4, 0.0, 0.5 + 0.001 * h)
+    sys = _c_sys14()
+    line = _component_on_arc(PSY.Line, sys, arc)
+    name = PSY.get_name(line)
+    own = PSY.get_rating(line, u"SU")
+    _attach_rating_series!(sys, line, "branch_rating", fraction, own)
+    _schedule_outage!(sys, line, _maintenance)
+    template = get_thermal_dispatch_template_network(
+        NetworkModel(PTDFNetworkModel; network_source = _ward_source(study)),
+    )
+    set_device_model!(
+        template,
+        DeviceModel(
+            PSY.Line,
+            StaticBranch;
+            time_series_names = Dict(BranchRatingTimeSeriesParameter => "branch_rating"),
+        ),
+    )
+    model = _ptdf_model(sys; template = template)
+    nm = _network_model(model)
+    ward = PNM.get_added_arc_impedance_map(IOM.get_network_reduction(nm))[arc]
+    limit = PNM.get_equivalent_rating(ward)
+    flows = _flows(model, PSY.Line)
+    ub = _rate_constraint(model, PSY.Line, "ub")
+    lb = _rate_constraint(model, PSY.Line, "lb")
+    for t in 1:_n_steps(model)
+        expected = ifelse(t in _OUT_STEPS, limit, fraction(t) * own)
+        @test isapprox(_rating_of(ub[name, t], flows[name, t]), expected; rtol = 1e-12)
+        @test isapprox(_rating_of(lb[name, t], flows[name, t]), -expected; rtol = 1e-12)
+    end
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+end
+
 @testset "A phase-controlled transformer out of a Ward-shared arc drops its angle" begin
     # With bus 9 in the study area, the Ward equivalent lands on Trans1's arc (4, 9).
     study = [1, 2, 3, 4, 5, 9]

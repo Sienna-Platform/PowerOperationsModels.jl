@@ -582,8 +582,9 @@ _resolve_branch_multiplier(
 
 # Which rating applies to the arc at a step. The arc's own entry, which also stands while
 # the arc is out and its rating row is inert, takes `param_t * stored`. Another entry in
-# service takes `param_t * value`, with `value` from `_in_service_rating`.
-const _StepRating = @NamedTuple{own::Bool, value::Float64}
+# service takes `param_t * value` when the series scales it (`scaled`), and its static
+# rating `value` otherwise.
+const _StepRating = @NamedTuple{own::Bool, scaled::Bool, value::Float64}
 
 # The rating source of parameter `P` at every step, in the form `_per_step` returns.
 function _step_ratings(
@@ -597,21 +598,21 @@ function _step_ratings(
 ) where {P <: BranchRatingSeriesParameter}
     return _per_step(_StepRating, ts, time_steps) do t
         entry = _entry_at(rep, ts, t)
-        entry === rep.branch && return _StepRating((true, 1.0))
-        value = _in_service_rating(P, container, param_container, rep, entry, model)
-        return _StepRating((false, value))
+        entry === rep.branch && return _StepRating((true, true, 1.0))
+        return _in_service_rating(P, container, param_container, rep, entry, model)
     end
 end
 
 function _parameterized_rating(rating::_StepRating, param_t, stored::Float64)
     rating.own && return param_t * stored
-    return param_t * rating.value
+    rating.scaled && return param_t * rating.value
+    return one(param_t) * rating.value
 end
 
-# The multiplier of the rating series of `P` while `entry` conducts on the arc of `rep` in
-# place of its own entry. The series scales the static rating of `entry` by the ratio it
-# scales that of the arc's carrier, whether `entry` holds the carrier or the carrier is out:
-# the members in service keep the carrier's ratio, as they do after a contingency.
+# The rating of parameter `P` while `entry` conducts on the arc of `rep` in place of its own
+# entry. The series scales the static rating of `entry` by the ratio it scales that of the
+# arc's carrier, whether `entry` holds the carrier or the carrier is out: the members in
+# service keep the carrier's ratio, as they do after a contingency.
 function _in_service_rating(
     ::Type{P},
     container::OptimizationContainer,
@@ -628,7 +629,22 @@ function _in_service_rating(
     _check_rating_series_member(carrier, md)
     # The ratio is zero exactly when the static rating of `entry` is.
     ratio = _substitute_rating(rep, entry, _carrier_ratio(P, entry, carrier))
-    return time_series_unit_factor(P, carrier, F, md) * ratio
+    return _StepRating((false, true, time_series_unit_factor(P, carrier, F, md) * ratio))
+end
+
+# A generic arc impedance, such as the Ward equivalent that conducts on the arc once its own
+# branches are out, is not a member the series rates: it keeps its static flow limit, which
+# is infinite when it has no operational flow limit.
+function _in_service_rating(
+    ::Type{P},
+    ::OptimizationContainer,
+    ::Any,
+    rep::RepresentativeBranch,
+    entry::PSY.GenericArcImpedance,
+    ::DeviceModel,
+) where {P <: BranchRatingSeriesParameter}
+    rating = _substitute_rating(rep, entry, _static_arc_rating(P, entry))
+    return _StepRating((false, false, rating))
 end
 
 function _add_flow_rate_constraint!(
