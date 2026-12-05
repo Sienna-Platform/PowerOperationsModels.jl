@@ -523,6 +523,17 @@ function _rating_series_scale(
     entry::PNM.AbstractReductionAggregate,
     member::PSY.ACTransmission,
 ) where {P <: BranchRatingSeriesParameter}
+    _warn_series_rating_basis(P, entry)
+    return _carrier_ratio(P, entry, member)
+end
+
+# Ratio of the static rating of `entry` to that of `member`, the branch carrying a rating
+# series of `P`: the series scales `entry` by the ratio it scales `member`.
+function _carrier_ratio(
+    ::Type{P},
+    entry::PSY.ACTransmission,
+    member::PSY.ACTransmission,
+) where {P <: BranchRatingSeriesParameter}
     entry_rating = _static_arc_rating(P, entry)
     member_rating = _static_arc_rating(P, member)
     if isnothing(entry_rating) || isnothing(member_rating) || iszero(member_rating)
@@ -535,17 +546,23 @@ function _rating_series_scale(
     return entry_rating / member_rating
 end
 
-_static_arc_rating(::Type{BranchRatingTimeSeriesParameter}, branch::PSY.ACTransmission) =
-    PNM.get_equivalent_rating(branch)
-function _static_arc_rating(
+_warn_series_rating_basis(::Type, ::PNM.AbstractReductionAggregate) = nothing
+function _warn_series_rating_basis(
     ::Type{BranchRatingTimeSeriesParameter},
     group::PNM.AbstractBranchesParallel,
 )
     @warn "Parallel reduction $(PNM.get_name(group)) has a member with a branch rating \
            time series; the series scales the group's sum_of_max rating, regardless of \
            the `$PARALLEL_BRANCH_MAX_RATING_KEY` attribute."
-    return PNM.get_sum_of_max_rating(group)
+    return
 end
+
+_static_arc_rating(::Type{BranchRatingTimeSeriesParameter}, branch::PSY.ACTransmission) =
+    PNM.get_equivalent_rating(branch)
+_static_arc_rating(
+    ::Type{BranchRatingTimeSeriesParameter},
+    group::PNM.AbstractBranchesParallel,
+) = PNM.get_sum_of_max_rating(group)
 _static_arc_rating(
     ::Type{PostContingencyBranchRatingTimeSeriesParameter},
     branch::PSY.ACTransmission,
@@ -585,20 +602,10 @@ _resolve_branch_multiplier(
     ::Any,
 ) = 1.0
 
-# Static rating that replaces a rating time series at a step where no member carrying it is
-# in service.
-_unparameterized_rating(
-    ::Type{BranchRatingTimeSeriesParameter},
-    entry,
-    model::DeviceModel,
-) =
-    _branch_rating(entry, model)
-
 # Which rating applies to the arc at a step. The arc's own entry, which also stands while
 # the arc is out and its rating row is inert, takes `param_t * stored`. Another entry in
-# service takes `param_t * value` when it holds the arc's one series carrier (`scaled`), and
-# its static rating `value` when the carrier is out.
-const _StepRating = @NamedTuple{own::Bool, scaled::Bool, value::Float64}
+# service takes `param_t * value`, with `value` from `_in_service_rating`.
+const _StepRating = @NamedTuple{own::Bool, value::Float64}
 
 # The rating source of parameter `P` at every step, in the form `_per_step` returns.
 function _step_ratings(
@@ -609,39 +616,41 @@ function _step_ratings(
     ts::StepTopology,
     model::DeviceModel,
     time_steps,
-) where {P <: ParameterType}
+) where {P <: BranchRatingSeriesParameter}
     return _per_step(_StepRating, ts, time_steps) do t
         entry = _entry_at(rep, ts, t)
-        entry === rep.branch && return _StepRating((true, true, 1.0))
-        scaled, value = _in_service_rating(P, container, param_container, rep, entry, model)
-        return _StepRating((false, scaled, value))
+        entry === rep.branch && return _StepRating((true, 1.0))
+        value = _in_service_rating(P, container, param_container, rep, entry, model)
+        return _StepRating((false, value))
     end
 end
 
 function _parameterized_rating(rating::_StepRating, param_t, stored::Float64)
     rating.own && return param_t * stored
-    rating.scaled && return param_t * rating.value
-    return one(param_t) * rating.value
+    return param_t * rating.value
 end
 
+# The multiplier of the rating series of `P` while `entry` conducts on the arc of `rep` in
+# place of its own entry. The series scales the static rating of `entry` by the ratio it
+# scales that of the arc's carrier, whether `entry` holds the carrier or the carrier is out:
+# the members in service keep the carrier's ratio, as they do after a contingency.
 function _in_service_rating(
     ::Type{P},
     container::OptimizationContainer,
     param_container,
     rep::RepresentativeBranch,
     entry,
-    model::DeviceModel{T, F},
-) where {P <: ParameterType, T, F}
+    ::DeviceModel{T, F},
+) where {P <: BranchRatingSeriesParameter, T, F}
     attributes = IOM.get_attributes(param_container)
     ts_type = IOM.get_time_series_type(attributes)
     ts_name = IOM.get_time_series_name(attributes)
-    carrier = get_branch_with_time_series(entry, ts_type, ts_name)
-    if isnothing(carrier)
-        rating = _unparameterized_rating(P, entry, model)
-        return (false, _substitute_rating(rep, entry, rating))
-    end
+    carrier = get_branch_with_time_series(rep.branch, ts_type, ts_name)
     md = get_model_series_metadata(container, carrier, ts_type, ts_name)
-    return (true, _resolve_branch_multiplier(P, entry, F, model, carrier, md))
+    _check_rating_series_member(carrier, md)
+    # The ratio is zero exactly when the static rating of `entry` is.
+    ratio = _substitute_rating(rep, entry, _carrier_ratio(P, entry, carrier))
+    return time_series_unit_factor(P, carrier, F, md) * ratio
 end
 
 function _add_flow_rate_constraint!(

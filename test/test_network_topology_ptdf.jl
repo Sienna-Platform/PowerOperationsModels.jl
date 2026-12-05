@@ -200,28 +200,68 @@ end
     end
 end
 
-@testset "A rating time series stops applying while its parallel member is out" begin
-    sys = _c_sys5_uc_with_parallel_line((1.0, 0.8))
-    line = PSY.get_component(PSY.Line, sys, "1")
-    copy = PSY.get_component(PSY.Line, sys, "1_copy1")
-    _attach_rating_series!(sys, line, "branch_rating", h -> 0.5, 1.0)
-    _schedule_outage!(sys, line, _maintenance)
-    line_model = DeviceModel(
-        PSY.Line,
-        StaticBranch;
-        time_series_names = Dict(BranchRatingTimeSeriesParameter => "branch_rating"),
-    )
-    model = _ptdf_model(sys; template = _template_with_line_model(line_model))
-    group = POM._representative_branch(_network_model(model), PSY.Line, "1")
-    ub = _rate_constraint(model, PSY.Line, "ub")
-    lb = _rate_constraint(model, PSY.Line, "lb")
-    flows = _flows(model, PSY.Line)
-    summed = PNM.get_sum_of_max_rating(group.branch)
-    for t in 1:_n_steps(model)
-        expected = ifelse(t in _OUT_STEPS, PSY.get_rating(copy, u"SU"), 0.5 * summed)
-        flow = flows[group.name, t]
-        @test isapprox(_rating_of(ub[group.name, t], flow), expected; rtol = 1e-9)
-        @test isapprox(_rating_of(lb[group.name, t], flow), -expected; rtol = 1e-9)
+# Line "1" carries the series, at `fraction(h)` of its static rating. While it is out, the
+# members in service keep that fraction of their static rating, as the members a contingency
+# leaves in service do: a lone copy of its own rating, and a smaller group of its sum.
+@testset "The members in service keep the rating series ratio while its carrier is out" begin
+    fraction(h) = 0.5 + 0.001 * h
+    for ratings in ((2.0, 0.8), (2.0, 0.8, 0.5))
+        sys = _c_sys5_uc_with_parallel_line(ratings)
+        carrier = PSY.get_component(PSY.Line, sys, "1")
+        survivors =
+            [PSY.get_component(PSY.Line, sys, "1_copy$k") for k in 1:(length(ratings) - 1)]
+        _attach_rating_series!(sys, carrier, "branch_rating", fraction, first(ratings))
+        _schedule_outage!(sys, carrier, _maintenance)
+        line_model = DeviceModel(
+            PSY.Line,
+            StaticBranch;
+            time_series_names = Dict(BranchRatingTimeSeriesParameter => "branch_rating"),
+        )
+        model = _ptdf_model(sys; template = _template_with_line_model(line_model))
+        group = POM._representative_branch(_network_model(model), PSY.Line, "1")
+        in_service = if length(survivors) == 1
+            only(survivors)
+        else
+            PNM.BranchesParallel(survivors)
+        end
+        partial = _static_series_rating(in_service)
+        full = _static_series_rating(group.branch)
+        ub = _rate_constraint(model, PSY.Line, "ub")
+        lb = _rate_constraint(model, PSY.Line, "lb")
+        flows = _flows(model, PSY.Line)
+        for t in 1:_n_steps(model)
+            expected = fraction(t) * ifelse(t in _OUT_STEPS, partial, full)
+            flow = flows[group.name, t]
+            @test isapprox(_rating_of(ub[group.name, t], flow), expected; rtol = 1e-9)
+            @test isapprox(_rating_of(lb[group.name, t], flow), -expected; rtol = 1e-9)
+        end
+    end
+end
+
+# The series scales the sum of the group's ratings whatever the rating method, which the build
+# warns about once for the arc, and not again for an entry in service at some steps, whether
+# it holds the carrier or not.
+@testset "The parallel rating series warning appears once per arc" begin
+    for out in ("1", "1_copy2")
+        sys = _c_sys5_uc_with_parallel_line((2.0, 0.8, 0.5))
+        line = PSY.get_component(PSY.Line, sys, "1")
+        _attach_rating_series!(sys, line, "branch_rating", h -> 0.5, 2.0)
+        _schedule_outage!(sys, PSY.get_component(PSY.Line, sys, out), _maintenance)
+        line_model = DeviceModel(
+            PSY.Line,
+            StaticBranch;
+            time_series_names = Dict(BranchRatingTimeSeriesParameter => "branch_rating"),
+        )
+        model = DecisionModel(
+            _template_with_line_model(line_model),
+            sys;
+            optimizer = HiGHS_optimizer,
+        )
+        @test _build_for_log(model) == IOM.ModelBuildStatus.BUILT
+        @test count(
+            "has a member with a branch rating time series",
+            _read_build_log(model),
+        ) == 1
     end
 end
 
@@ -952,8 +992,8 @@ end
     @test occursin("zero rating", log_text)
 end
 
-# Line "1" carries the rating series; while it is out, its zero-rated copy alone rates the
-# arc with its static rating.
+# Line "1" carries the rating series; while it is out, its zero-rated copy alone carries the
+# arc, and the series' ratio of a zero rating would pin the arc to zero flow.
 @testset "A zero-rated circuit left alone by the rating-series carrier is rejected" begin
     function system(; out)
         sys = _c_sys5_uc_with_parallel_line((2.0, 0.0))
