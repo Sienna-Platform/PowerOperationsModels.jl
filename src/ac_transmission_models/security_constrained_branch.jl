@@ -826,9 +826,11 @@ before the MODF row multiplies the injections:
     expr[m, k, t] += Σ_adj delta[t] · (MODF[m, k][from_pos] − MODF[m, k][to_pos])
 
 `outage_spec` describes the post-contingency network relative to the network the nodal
-balance describes: the base network, or the step's topology under a schedule, whose
-contingency change is that change. `out_controlled` lists the phase-controlled arcs already
-out of the balance's network: the balance holds no angle term for them.
+balance describes: the base network, or under a schedule the step's topology, in which case
+the modification of `outage_spec` is the contingency change of the step's post-contingency
+network.
+`out_controlled` lists the phase-controlled arcs already out of the balance's network: the
+balance holds no angle term for them.
 
 A phase-controlled arc is a single circuit alone on its arc, so its modification is a full
 removal and `-b · PhaseShifterAngle[t]` is the whole injection it loses.
