@@ -826,9 +826,9 @@ before the MODF row multiplies the injections:
     expr[m, k, t] += Σ_adj delta[t] · (MODF[m, k][from_pos] − MODF[m, k][to_pos])
 
 `outage_spec` describes the post-contingency network relative to the network the nodal
-balance describes: the base network, or the step's topology under a schedule, whose tier-2
-modification is that change. `out_controlled` lists the phase-controlled arcs already out of
-the balance's network: the balance holds no angle term for them.
+balance describes: the base network, or the step's topology under a schedule, whose
+contingency change is that change. `out_controlled` lists the phase-controlled arcs already
+out of the balance's network: the balance holds no angle term for them.
 
 A phase-controlled arc is a single circuit alone on its arc, so its modification is a full
 removal and `-b · PhaseShifterAngle[t]` is the whole injection it loses.
@@ -1026,7 +1026,7 @@ function _step_shift_adjustments!(
         net = _post_contingency_network(step_networks, t)
         adjustments = _outage_shift_adjustments(
             modf_matrix,
-            PNM.ContingencySpec(uuid, PNM.get_tier2_modification(net)),
+            PNM.ContingencySpec(uuid, PNM.get_contingency_change(net)),
             controlled_rows,
             time_steps;
             out_controlled = Set{Tuple{Int, Int}}(

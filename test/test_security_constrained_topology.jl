@@ -840,7 +840,7 @@ _base_network() = PNM.NetworkModification("", PNM.ArcModification[])
         networks = [e for e in in_use if e isa PNM.PostContingencyNetwork]
         # A network on the base topology is cached as the registered contingency.
         on_base = Set(
-            PNM.get_tier2_modification(net) for
+            PNM.get_contingency_change(net) for
             net in networks if net.topology == _base_network()
         )
         on_topology = Set(net for net in networks if net.topology != _base_network())
@@ -851,8 +851,8 @@ _base_network() = PNM.NetworkModification("", PNM.ArcModification[])
         @test Set(keys(PNM.get_row_caches(matrix))) ==
               union(topologies, on_base, [_base_network()])
         @test Set(keys(PNM.get_woodbury_cache(matrix))) == union(topologies, on_base)
-        @test Set(keys(PNM.get_tier2_row_caches(matrix))) == on_topology
-        @test Set(keys(PNM.get_tier2_factor_cache(matrix))) == on_topology
+        @test Set(keys(PNM.get_network_row_caches(matrix))) == on_topology
+        @test Set(keys(PNM.get_contingency_factor_cache(matrix))) == on_topology
         push!(
             holds_contingencies,
             issubset(contingencies, keys(PNM.get_row_caches(matrix))),
@@ -885,8 +885,8 @@ _holds_contingency_caches(matrix) =
 function _holds_no_contingency_caches(matrix)
     return isempty(PNM.get_woodbury_cache(matrix)) &&
            isempty(PNM.get_row_caches(matrix)) &&
-           isempty(PNM.get_tier2_factor_cache(matrix)) &&
-           isempty(PNM.get_tier2_row_caches(matrix))
+           isempty(PNM.get_contingency_factor_cache(matrix)) &&
+           isempty(PNM.get_network_row_caches(matrix))
 end
 
 @testset "A model built once frees its contingency caches and keeps its answer" begin
@@ -918,7 +918,7 @@ end
     model = _built_recurrent_model(_sc_template(), sys)
     matrix = IOM.get_contingency_matrix(_network_model(model))
     @test _holds_contingency_caches(matrix)
-    @test !isempty(PNM.get_tier2_factor_cache(matrix))
+    @test !isempty(PNM.get_contingency_factor_cache(matrix))
 end
 
 # c_sys5_uc with a contingency on line "1" monitoring every line, under a unit commitment
