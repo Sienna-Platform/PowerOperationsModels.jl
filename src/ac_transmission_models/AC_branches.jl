@@ -286,23 +286,11 @@ function _static_branch_bounds(
     )
 end
 
-function _branch_variable_bounds(
-    ::Type{V},
-    rep::RepresentativeBranch,
-    device_model::DeviceModel{D, StaticBranchBounds},
-    ::NetworkModel,
-) where {
-    V <: Union{AbstractACActivePowerFlow, AbstractACReactivePowerFlow},
-    D <: PSY.ACTransmission,
-}
-    return _static_branch_bounds(V, rep, rep.branch, device_model)
-end
-
 const _VariableBounds = Tuple{Union{Nothing, Float64}, Union{Nothing, Float64}}
 
 # Variable bounds at every time step, in the form `_per_step` returns. They are fixed over the
 # window except for the StaticBranchBounds flow bounds, which follow the rating of the entry
-# in service.
+# in service on every network but DCPLL.
 _step_branch_variable_bounds(
     ::Type{V},
     rep::RepresentativeBranch,
@@ -329,6 +317,8 @@ _step_branch_variable_bounds(
     time_steps,
 )
 
+# DCPLL rates its directional pair with `FlowRateConstraint` rows against the loss-coupled
+# flows, so the rating must not also land on the variables.
 _step_branch_variable_bounds(
     ::Type{V},
     rep::RepresentativeBranch,
@@ -352,18 +342,6 @@ function _step_static_branch_bounds(
         return _static_branch_bounds(V, rep, entry, device_model)
     end
 end
-
-# DCPLL rates its directional pair with `FlowRateConstraint` rows against the loss-coupled
-# flows, so the rating must not also land on the variables.
-_branch_variable_bounds(
-    ::Type{V},
-    rep::RepresentativeBranch,
-    ::DeviceModel{D, StaticBranchBounds},
-    ::NetworkModel{DCPLLNetworkModel},
-) where {V <: AbstractACActivePowerFlow, D <: PSY.ACTransmission} = (
-    get_variable_lower_bound(V, rep.branch, StaticBranchBounds),
-    get_variable_upper_bound(V, rep.branch, StaticBranchBounds),
-)
 
 _branch_variable_start(::Type{CosineApproximation}) = 1.0
 _branch_variable_start(::Type{TapRatioVariable}) = 1.0
