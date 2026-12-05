@@ -142,12 +142,12 @@ g1_model(template, sys) =
     DecisionModel(template, sys; resolution = Hour(1), optimizer = HiGHS_optimizer)
 
 function aff_exprs_approx_equal(actual::JuMP.AffExpr, expected::JuMP.AffExpr)
-    isapprox(actual.constant, expected.constant; atol = IOM.PTDF_ZERO_TOL) || return false
+    isapprox(actual.constant, expected.constant; atol = POM.PTDF_ZERO_TOL) || return false
     return all(
         isapprox(
             get(actual.terms, v, 0.0),
             get(expected.terms, v, 0.0);
-            atol = IOM.PTDF_ZERO_TOL,
+            atol = POM.PTDF_ZERO_TOL,
         ) for v in union(keys(actual.terms), keys(expected.terms))
     )
 end

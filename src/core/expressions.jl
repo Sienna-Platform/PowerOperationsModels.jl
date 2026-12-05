@@ -11,6 +11,13 @@ mapping, plus the interface flow slack variables when the model uses slacks. Und
 struct InterfaceTotalFlow <: ExpressionType end
 
 """
+Current balance expression of a DC bus under `VoltageDispatchHVDCNetworkModel`.
+"""
+struct DCCurrentBalance <: ExpressionType end
+IOM.output_unit_system(::Type{DCCurrentBalance}) = IS.SU
+IOM.quantity_kind(::Type{DCCurrentBalance}) = "CurrentFlow"
+
+"""
 Branch active-power flow expression for the PTDF network models. The flow is the PTDF row of the
 branch applied to the nodal `ActivePowerBalance` expressions, minus the phase-shift term for a
 phase-controlled branch. It is not a decision variable. `FlowRateConstraint` rows are written
@@ -183,6 +190,7 @@ struct PostContingencyTotalDeployment <: ExpressionType end
 
 # Method extensions for output writing
 should_write_resulting_value(::Type{InterfaceTotalFlow}) = true
+should_write_resulting_value(::Type{DCCurrentBalance}) = true
 should_write_resulting_value(::Type{PTDFBranchFlow}) = true
 should_write_resulting_value(::Type{BThetaBranchFlow}) = true
 should_write_resulting_value(::Type{RealizedShiftedLoad}) = true
