@@ -56,8 +56,11 @@ _unregistered_modf(core, sys) =
     @test POM.get_topology_matrix(topology) === matrix
     @test_throws r"topology sequence has not been set" POM.get_topology_sequence(topology)
     ts = PNM.TopologySequence(matrix, sys, [Set{PSY.Component}()])
-    POM.set_topology_sequence!(topology, ts)
+    @test !applicable(POM.set_topology_sequence!, topology, ts)
+    post_contingency = POM._PostContingencyNetworks()
+    POM.set_topology_sequence!(topology, ts, post_contingency)
     @test POM.get_topology_sequence(topology) === ts
+    @test POM.get_post_contingency_networks(topology) === post_contingency
     POM.reset_topology_sequence!(topology)
     @test_throws r"topology sequence has not been set" POM.get_topology_sequence(topology)
 end

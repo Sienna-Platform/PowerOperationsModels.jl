@@ -245,7 +245,7 @@ get_post_contingency_networks(::NoTopologySchedule) =
 function set_topology_sequence!(
     t::TopologySchedule,
     sequence::PNM.TopologySequence,
-    post_contingency::_PostContingencyNetworks = _PostContingencyNetworks(),
+    post_contingency::_PostContingencyNetworks,
 )
     t.sequence = sequence
     t.post_contingency = post_contingency
