@@ -18,7 +18,7 @@ function _show_method(
         "Slacks" get_use_slacks(network_model)
         "Network Data" !isnothing(get_network_data(network_model))
         "Duals" isempty(get_duals(network_model)) ? "None" : string.(get_duals(network_model))
-        "HVDC Network Model" isnothing(get_hvdc_network_model(network_model)) ? "None" : replace(string(get_hvdc_network_model(network_model)), r"[()]" => "")
+        "HVDC Network Model" isnothing(get_hvdc_network_model(template)) ? "None" : replace(string(get_hvdc_network_model(template)), r"[()]" => "")
     ]
 
     PrettyTables.pretty_table(

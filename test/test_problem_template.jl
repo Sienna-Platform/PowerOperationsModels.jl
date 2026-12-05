@@ -102,3 +102,29 @@ end
     @test IOM.get_formulation(template.devices[:ThermalStandard]) ==
           ThermalBasicUnitCommitment
 end
+
+@testset "HVDC network model lives on the template" begin
+    template = PowerOperationsProblemTemplate(NetworkModel(PTDFNetworkModel))
+    @test isnothing(get_hvdc_network_model(template))
+    set_hvdc_network_model!(template, TransportHVDCNetworkModel)
+    set_network_model!(template, NetworkModel(CopperPlateNetworkModel))
+    @test get_hvdc_network_model(template) isa TransportHVDCNetworkModel
+    set_hvdc_network_model!(template, nothing)
+    @test isnothing(get_hvdc_network_model(template))
+    @test_throws MethodError NetworkModel(
+        PTDFNetworkModel;
+        hvdc_network_model = TransportHVDCNetworkModel(),
+    )
+    set_hvdc_network_model!(template, TransportHVDCNetworkModel)
+    @test occursin(
+        "TransportHVDCNetworkModel",
+        sprint(show, MIME"text/plain"(), template),
+    )
+end
+
+@testset "DC key types declare their output units" begin
+    @test IOM.output_unit_system(DCVoltage) == IS.CU
+    @test IOM.quantity_kind(DCVoltage) == "Voltage"
+    @test IOM.output_unit_system(DCCurrentBalance) == IS.SU
+    @test IOM.quantity_kind(DCCurrentBalance) == "CurrentFlow"
+end

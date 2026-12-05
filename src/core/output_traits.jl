@@ -144,6 +144,7 @@ end
 @output_kind CurrentAbsoluteValueVariable "CurrentFlow"
 @output_kind DCLineCurrent "CurrentFlow"
 @output_kind DCLineCurrentFlowVariable "CurrentFlow"
+@output_kind DCVoltage "Voltage"
 @output_kind DeltaActivePowerDownVariable "ActivePower"
 @output_kind DeltaActivePowerUpVariable "ActivePower"
 @output_kind DuctFiringVariable "ActivePower"
@@ -315,6 +316,7 @@ IOM.writes_output_dataset(::Type{SteamHeatDrawConstraint}) = false
 # Expressions
 ################################################################################
 @output_kind BThetaBranchFlow "ActivePower"
+@output_kind DCCurrentBalance "CurrentFlow"
 @output_kind EnergyBalanceExpression "ElectricalEnergy"
 @output_kind HydroServedReserveDownExpression "ActivePower"
 @output_kind HydroServedReserveUpExpression "ActivePower"
