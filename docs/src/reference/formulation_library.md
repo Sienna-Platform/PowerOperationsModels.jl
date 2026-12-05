@@ -303,8 +303,9 @@ An outage of a `ThreeWindingTransformer` trips all of its in-service windings to
     or a terminal of an in-service HVDC line, on such an island, and names the injectors and
     their steps.
     A model built once logs one `@info` line per contingency.
-    A model built for recurrent solves is rebuilt every window, so it logs the number of such
-    contingencies at `@info` and the per-contingency lines at `@debug`.
+    A model built for recurrent solves logs the number of such contingencies at `@info` and
+    the per-contingency lines at `@debug`.
+    With a schedule, the model is rebuilt, and logs again, every window.
     The log does not stop the build.
     An island that a schedule makes without a contingency is an error instead: a step that
     leaves an in-service injector of a modeled device type on a bus cut off from every

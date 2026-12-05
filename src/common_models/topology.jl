@@ -398,10 +398,11 @@ Log the contingencies whose post-contingency network leaves an in-service inject
 modeled device type, or a terminal of an in-service HVDC line, on an island without a
 reference bus. The post-contingency flows leave that injection out, and nothing makes it up
 elsewhere. A model built once logs one `@info` line per such contingency, naming the
-injectors and their steps. A model built for recurrent solves is rebuilt every window, so it
-logs one `@info` line with their count and the per-contingency lines at `@debug`. A rebuild
-for the window the model last logged, which finds the same contingencies and steps, logs
-nothing: a simulation rebuilds a model for its first window right after building it.
+injectors and their steps. A model built for recurrent solves logs one `@info` line with
+their count and the per-contingency lines at `@debug`; with a schedule, it is rebuilt, and
+logs again, every window. A rebuild for the window the model last logged, which finds the
+same contingencies and steps, logs nothing: a simulation rebuilds a model for its first
+window right after building it.
 """
 function _log_post_contingency_islands(
     container::OptimizationContainer,
