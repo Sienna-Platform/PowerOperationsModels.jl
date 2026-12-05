@@ -689,6 +689,23 @@ end
     end
 end
 
+# `_sc_template()` with the line model reading its post-contingency ratings from the series
+# "pc_rating".
+function _sc_template_with_rating_series()
+    template = _sc_template()
+    line_model = DeviceModel(
+        PSY.Line,
+        SecurityConstrainedStaticBranch;
+        time_series_names = Dict(
+            POM.PostContingencyBranchRatingTimeSeriesParameter => "pc_rating",
+        ),
+    )
+    Logging.with_logger(Logging.NullLogger()) do
+        set_device_model!(template, line_model)
+    end
+    return template
+end
+
 @testset "Post-contingency rating time series of a partly-out monitored parallel group" begin
     fraction(h) = 0.9 + 0.001 * h
     sys = _c_sys5_uc_with_parallel_line((1.0, 0.8))
@@ -707,18 +724,7 @@ end
         _monitored_lines(sys),
     )
     _schedule_outage!(sys, last(members), _maintenance)
-    template = _sc_template()
-    line_model = DeviceModel(
-        PSY.Line,
-        SecurityConstrainedStaticBranch;
-        time_series_names = Dict(
-            POM.PostContingencyBranchRatingTimeSeriesParameter => "pc_rating",
-        ),
-    )
-    Logging.with_logger(Logging.NullLogger()) do
-        set_device_model!(template, line_model)
-    end
-    model = _built_model(template, sys)
+    model = _built_model(_sc_template_with_rating_series(), sys)
     group = POM._representative_branch(_network_model(model), PSY.Line, "1")
     flows = _post_contingency_flows(model, PSY.Line)
     ub = _post_contingency_constraints(model, PSY.Line, "ub")
@@ -756,18 +762,7 @@ end
         _monitored_lines(sys),
     )
     _schedule_outage!(sys, line, _maintenance)
-    template = _sc_template()
-    line_model = DeviceModel(
-        PSY.Line,
-        SecurityConstrainedStaticBranch;
-        time_series_names = Dict(
-            POM.PostContingencyBranchRatingTimeSeriesParameter => "pc_rating",
-        ),
-    )
-    Logging.with_logger(Logging.NullLogger()) do
-        set_device_model!(template, line_model)
-    end
-    model = _built_model(template, sys)
+    model = _built_model(_sc_template_with_rating_series(), sys)
     group = POM._representative_branch(_network_model(model), PSY.Line, "1")
     flows = _post_contingency_flows(model, PSY.Line)
     ub = _post_contingency_constraints(model, PSY.Line, "ub")
@@ -790,6 +785,70 @@ end
             -expected;
             rtol = 1e-9,
         )
+    end
+end
+
+# The upper and lower rating bounds of the parallel group on line "1" under `outage_id` at
+# every step.
+function _group_rating_bounds(model, outage_id)
+    name = POM._representative_branch(_network_model(model), PSY.Line, "1").name
+    flows = _post_contingency_flows(model, PSY.Line)
+    ub = _post_contingency_constraints(model, PSY.Line, "ub")
+    lb = _post_contingency_constraints(model, PSY.Line, "lb")
+    return [
+        (
+            _rating_of(ub[outage_id, name, t], flows[outage_id, name, t]),
+            _rating_of(lb[outage_id, name, t], flows[outage_id, name, t]),
+        ) for t in 1:_n_steps(model)
+    ]
+end
+
+# The series on line "1" scales the parallel group on its arc. The contingency trips "1" and
+# line "2". With "1" in service it trips the carrier; with "1" scheduled out at `_OUT_STEPS`
+# it trips line "2" alone there. Either way the members left on the arc are rated at the
+# carrier's ratio of their emergency ratings. With three members, the entry in service while
+# "1" is out is the group of the other two.
+@testset "A parallel group gets one post-contingency bound whether its carrier is tripped or scheduled out" begin
+    fraction(h) = 0.9 + 0.013 * h
+    @testset "$(length(ratings)) members" for ratings in ((1.0, 0.8), (1.0, 0.8, 0.5))
+        builds = map((false, true)) do scheduled
+            sys = _c_sys5_uc_with_parallel_line(ratings)
+            carrier = PSY.get_component(PSY.Line, sys, "1")
+            _attach_rating_series!(
+                sys,
+                carrier,
+                "pc_rating",
+                fraction,
+                PNM.get_equivalent_emergency_rating(carrier),
+            )
+            outage_id = _add_contingency!(
+                sys,
+                [carrier, PSY.get_component(PSY.Line, sys, "2")],
+                _monitored_lines(sys),
+            )
+            if scheduled
+                _schedule_outage!(sys, carrier, _maintenance)
+            end
+            model = _built_model(_sc_template_with_rating_series(), sys)
+            survivors = [
+                PSY.get_component(PSY.Line, sys, "1_copy$(k)") for
+                k in 1:(length(ratings) - 1)
+            ]
+            left = sum(PNM.get_equivalent_emergency_rating, survivors)
+            return model, _group_rating_bounds(model, outage_id), left
+        end
+        (tripped_model, tripped, left), (scheduled_model, scheduled_out, _) = builds
+        @test POM.get_topology(_network_model(tripped_model)) === POM.NoTopologySchedule()
+        network_model = _network_model(scheduled_model)
+        group = POM._representative_branch(network_model, PSY.Line, "1")
+        ts = POM.get_topology_sequence(network_model)
+        @test all(t -> POM._entry_at(group, ts, t) !== group.branch, _OUT_STEPS)
+        for t in eachindex(tripped)
+            @test isapprox(scheduled_out[t][1], tripped[t][1]; rtol = 1e-12)
+            @test isapprox(scheduled_out[t][2], tripped[t][2]; rtol = 1e-12)
+            @test isapprox(tripped[t][1], fraction(t) * left; rtol = 1e-9)
+            @test isapprox(tripped[t][2], -fraction(t) * left; rtol = 1e-9)
+        end
     end
 end
 
@@ -1371,16 +1430,7 @@ end
                 h -> 0.9,
                 PNM.get_equivalent_emergency_rating(line),
             )
-            line_model = DeviceModel(
-                PSY.Line,
-                SecurityConstrainedStaticBranch;
-                time_series_names = Dict(
-                    POM.PostContingencyBranchRatingTimeSeriesParameter => "pc_rating",
-                ),
-            )
-            Logging.with_logger(Logging.NullLogger()) do
-                set_device_model!(template, line_model)
-            end
+            template = _sc_template_with_rating_series()
         end
         if recurrent
             model = _built_recurrent_model(template, sys)
