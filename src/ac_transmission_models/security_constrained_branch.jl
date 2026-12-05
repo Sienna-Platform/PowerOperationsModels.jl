@@ -860,7 +860,7 @@ function _outage_shift_adjustments(
         Tuple{RepresentativeBranch, Vector{JuMP.VariableRef}},
     },
     time_steps::UnitRange{Int};
-    out_controlled::Set{Tuple{Int, Int}} = Set{Tuple{Int, Int}}(),
+    out_controlled::Set{Tuple{Int, Int}},
 )
     arc_axis = PNM.get_arc_axis(modf_matrix)
     bus_lookup = PNM.get_bus_lookup(modf_matrix)
