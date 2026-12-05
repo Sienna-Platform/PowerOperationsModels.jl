@@ -37,9 +37,13 @@ function IOM.add_pwl_term_to_objective!(
     ::String,
     ::Int,
     cost_expr::JuMP.AffExpr,
-    ::Bool,
+    variant::Bool,
 ) where {C <: IS.InfrastructureSystemsComponent}
-    add_to_objective_invariant_expression!(container, cost_expr)
+    if variant
+        IOM.add_to_objective_variant_expression!(container, cost_expr)
+    else
+        add_to_objective_invariant_expression!(container, cost_expr)
+    end
     return
 end
 
@@ -55,43 +59,98 @@ _cost_offers_reserve(
 ) = service in PSY.get_ancillary_service_offers(cost)
 _cost_offers_reserve(::PSY.OperationalCost, ::PSY.Service) = false
 
-# `d`'s offer curve for `service` at every time step, in system per unit:
-# `(breakpoints, slopes)` per step.
-function _reserve_offer_curves(
-    container::OptimizationContainer,
-    ::Type{D},
-    d::D,
-    service::PSY.Service,
-) where {D <: PSY.Component}
-    time_steps = get_time_steps(container)
-    bid = PSY.get_services_bid(
-        d, PSY.get_operation_cost(d), service;
-        start_time = IOM.get_initial_time(container), len = length(time_steps),
-    )
-    curves = values(bid)
-    return [_reserve_offer_curve(container, d, service, curves[t], t) for t in time_steps]
-end
+# `set_service_bid!` stores every reserve offer in natural units.
+const _RESERVE_OFFER_UNITS = IS.NaturalUnit()
 
-function _reserve_offer_curve(
+# `d`'s raw offer curve for `service` at every time step of the model window.
+function _reserve_offer_series(
     container::OptimizationContainer,
     d::PSY.Component,
     service::PSY.Service,
-    curve::IS.CostCurve,
-    t::Int,
 )
     service_name = PSY.get_name(service)
-    data = IS.get_function_data(IS.get_value_curve(curve))
-    if !IOM.validate_pwl_cost_data(ReserveOffer(service_name), data)
-        throw(
-            ArgumentError(
-                "Reserve offer curve of $(nameof(typeof(d))) $(PSY.get_name(d)) for " *
-                "$(service_name) is non-convex at time step $t",
-            ),
-        )
+    bid = PSY.get_services_bid(
+        d, PSY.get_operation_cost(d), service;
+        start_time = IOM.get_initial_time(container),
+        len = length(get_time_steps(container)),
+    )
+    series = IS.PiecewiseStepData[]
+    for (t, curve) in enumerate(values(bid))
+        data = IS.get_function_data(IS.get_value_curve(curve))
+        if !IOM.validate_pwl_cost_data(ReserveOffer(service_name), data)
+            throw(
+                ArgumentError(
+                    "Reserve offer curve of $(nameof(typeof(d))) $(PSY.get_name(d)) for " *
+                    "$(service_name) is non-convex at time step $t",
+                ),
+            )
+        end
+        push!(series, data)
     end
-    breakpoints, slopes, units = IOM.get_raw_pwl_data(curve)
-    return IOM.get_piecewise_curve_per_system_unit(
-        breakpoints, slopes, units_scaling_multiplier(container, d, units))
+    return series
+end
+
+# The series type `get_services_bid` reads the offers from.
+function _reserve_offer_ts_type(cost::PSY.OperationalCost)
+    offer_curves = PSY.get_incremental_offer_curves(cost)
+    IS.is_time_series_backed(offer_curves) || return IS.Deterministic
+    return IS.get_time_series_type(IS.get_time_series_key(PSY.get_value_curve(offer_curves)))
+end
+
+# The most blocks `d` offers into `service` in any window, so later windows fit the build.
+function _reserve_offer_max_tranches(d::PSY.Component, service::PSY.Service)
+    ts = PSY.get_time_series(
+        _reserve_offer_ts_type(PSY.get_operation_cost(d)), d, PSY.get_name(service))
+    return IOM.get_max_tranches(_ordc_ts_data(ts))
+end
+
+function _add_reserve_offer_parameter!(
+    container::OptimizationContainer,
+    ::Type{P},
+    ::Type{U},
+    service_name::String,
+    names::Vector{String},
+    tranche_axis::Vector{String},
+    series::Vector{Vector{IS.PiecewiseStepData}},
+) where {P <: ObjectiveFunctionParameter, U <: IS.InfrastructureSystemsComponent}
+    time_steps = get_time_steps(container)
+    param_container = add_cost_function_parameter_container!(
+        container, P, U, (PiecewiseLinearBlockReserveOffer,), names, tranche_axis,
+        time_steps; meta = service_name)
+    jump_model = get_jump_model(container)
+    parent_param = IOM.get_parameter_array_data(param_container)
+    parent_mult = IOM.get_multiplier_array_data(param_container)
+    for (i, s) in enumerate(series)
+        values = IOM.unwrap_for_param.((P(),), s, ((tranche_axis,),))
+        _set_parameter_series!(parent_param, jump_model, values, i, time_steps)
+        IOM._set_multiplier_at!(parent_mult, 1.0, i)
+    end
+    return
+end
+
+# The slope and breakpoint parameters of the offers of `D` into `service`, keyed by the
+# device-service pair and the service name. A rebuild reuses them with the updated values.
+function _reserve_offer_parameters!(
+    container::OptimizationContainer,
+    ::Type{D},
+    service::SR,
+    offering::Vector{<:PSY.Component},
+) where {D <: PSY.Component, SR <: PSY.Service}
+    service_name = PSY.get_name(service)
+    pair = IOM.ComponentPairKey{D, SR}
+    slope_key = ParameterKey(IncrementalPiecewiseLinearSlopeParameter, pair, service_name)
+    bp_key = ParameterKey(IncrementalPiecewiseLinearBreakpointParameter, pair, service_name)
+    if should_add_parameter(container, slope_key)
+        n = maximum(d -> _reserve_offer_max_tranches(d, service), offering)
+        names = [PSY.get_name(d) for d in offering]
+        series = [_reserve_offer_series(container, d, service) for d in offering]
+        _add_reserve_offer_parameter!(container, IncrementalPiecewiseLinearSlopeParameter,
+            pair, service_name, names, IOM.make_tranche_axis(n), series)
+        _add_reserve_offer_parameter!(container,
+            IncrementalPiecewiseLinearBreakpointParameter, pair, service_name, names,
+            IOM.make_tranche_axis(n + 1), series)
+    end
+    return get_parameter_array(container, slope_key), get_parameter_array(container, bp_key)
 end
 
 # Price every contributing device that offers into `service` by its offer curve; returns the set of
@@ -132,12 +191,19 @@ function add_reserve_offer_costs!(
         width =
             lazy_container_addition!(container, ReserveOfferBlockWidthConstraint,
                 device_type, [service_name], names, 1:1, time_steps; sparse = true)
+        slope_arr, bp_arr =
+            _reserve_offer_parameters!(container, device_type, service, offering)
         for d in offering
             dev_name = PSY.get_name(d)
             # Blocks are keyed by service name, so a same-name offer would overwrite them.
             _offered_services_by_name(d)
-            steps = _reserve_offer_curves(container, device_type, d, service)
-            for (t, (breakpoints, slopes)) in zip(time_steps, steps)
+            mult = units_scaling_multiplier(container, d, _RESERVE_OFFER_UNITS)
+            for t in time_steps
+                # Padded to the tranche axis, so a later window's blocks all exist.
+                breakpoints, slopes = IOM.get_piecewise_curve_per_system_unit(
+                    Vector{Float64}(bp_arr[dev_name, :, t].data),
+                    Vector{Float64}(slope_arr[dev_name, :, t].data),
+                    mult)
                 IOM.add_pwl_cost_step!(
                     ReserveOffer(service_name),
                     container,
@@ -150,7 +216,7 @@ function add_reserve_offer_costs!(
                     0.0,
                     cons,
                     width,
-                    false,
+                    true,
                 )
             end
             push!(offered, (device_type, dev_name))

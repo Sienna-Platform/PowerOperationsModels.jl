@@ -127,6 +127,98 @@ end
     )
 end
 
+@testset "Per-device reserve offers: parameters and variant objective" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true))
+    reserve = get_component(OnlineReserve{ReserveUp}, sys, "Reserve1")
+    contributors, base_slope = add_device_reserve_offers!(sys, reserve)
+    template = get_thermal_standard_uc_template()
+    set_service_model!(template, ServiceModel(OnlineReserve{ReserveUp}, RangeReserve))
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+
+    container = get_optimization_container(model)
+    sname = PSY.get_name(reserve)
+    base_p = IOM.get_global_normalization_constant(container)
+    blk = IOM.get_variable(container, POM.PiecewiseLinearBlockReserveOffer, ThermalStandard)
+    pair = IOM.ComponentPairKey{ThermalStandard, OnlineReserve{ReserveUp}}
+    slope = IOM.get_parameter_array(container,
+        IOM.ParameterKey(POM.IncrementalPiecewiseLinearSlopeParameter, pair, sname))
+    bp = IOM.get_parameter_array(container,
+        IOM.ParameterKey(POM.IncrementalPiecewiseLinearBreakpointParameter, pair, sname))
+    obj = IOM.get_objective_expression(container)
+    for g in contributors
+        gname = PSY.get_name(g)
+        @test slope[gname, :, 1].data == [base_slope[gname], 1.5 * base_slope[gname]]
+        @test bp[gname, :, 1].data == [0.0, 50.0, 100.0]
+        seg1 = blk[(sname, gname, 1, 1)]
+        @test JuMP.coefficient(IOM.get_variant_terms(obj), seg1) ≈
+              base_slope[gname] * base_p
+        @test iszero(JuMP.coefficient(IOM.get_invariant_terms(obj), seg1))
+    end
+end
+
+# `g` offers one block into `reserve` in the first window and two in the second.
+function add_two_window_reserve_offer!(sys, reserve, g; p = 10.0,
+    init_times = [DateTime("2024-01-01T00:00:00"), DateTime("2024-01-02T00:00:00")],
+    horizon = 24,
+)
+    data = Dict(
+        init_times[1] => fill(IS.PiecewiseStepData([0.0, 100.0], [p]), horizon),
+        init_times[2] =>
+            fill(IS.PiecewiseStepData([0.0, 50.0, 100.0], [p, 1.5 * p]), horizon),
+    )
+    ts = Deterministic(PSY.get_name(reserve), data, Hour(1))
+    PSY.set_service_bid!(sys, g, reserve, ts, IS.NaturalUnit())
+    return
+end
+
+@testset "Per-device reserve offers: tranches span every window" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true))
+    reserve = get_component(OnlineReserve{ReserveUp}, sys, "Reserve1")
+    other = get_component(OnlineReserve{ReserveUp}, sys, "Reserve11")
+    g = first(d for d in get_components(ThermalStandard, sys) if reserve in PSY.get_services(d))
+    other in PSY.get_services(g) || add_service!(g, other, sys)
+    energy_slope = PSY.get_proportional_term(
+        PSY.get_value_curve(PSY.get_variable_operation_cost(get_operation_cost(g))))
+    set_operation_cost!(
+        g,
+        MarketBidCost(;
+            minimum_energy_offer = LinearCurve(0.0),
+            start_up = (hot = 0.0, warm = 0.0, cold = 0.0),
+            shut_down = LinearCurve(0.0),
+            incremental_offer_curves = make_market_bid_curve(
+                [0.0, PSY.get_max_active_power(g, u"NU")], [energy_slope], 0.0;
+                power_units = IS.NaturalUnit()),
+        ),
+    )
+    add_two_window_reserve_offer!(sys, reserve, g; p = 10.0)
+    add_two_window_reserve_offer!(sys, other, g; p = 20.0)
+    template = get_thermal_standard_uc_template()
+    set_service_model!(template, ServiceModel(OnlineReserve{ReserveUp}, RangeReserve))
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+
+    container = get_optimization_container(model)
+    base_p = IOM.get_global_normalization_constant(container)
+    blk = IOM.get_variable(container, POM.PiecewiseLinearBlockReserveOffer, ThermalStandard)
+    width = IOM.get_constraint(
+        container, POM.ReserveOfferBlockWidthConstraint, ThermalStandard)
+    pair = IOM.ComponentPairKey{ThermalStandard, OnlineReserve{ReserveUp}}
+    gname = PSY.get_name(g)
+    for (r, p) in ((reserve, 10.0), (other, 20.0))
+        sname = PSY.get_name(r)
+        slope = IOM.get_parameter_array(container,
+            IOM.ParameterKey(POM.IncrementalPiecewiseLinearSlopeParameter, pair, sname))
+        @test length(axes(slope, 2)) == 2
+        @test slope[gname, :, 1].data == [p, 0.0]
+        @test haskey(blk.data, (sname, gname, 2, 1))
+        @test JuMP.normalized_rhs(width[(sname, gname, 1, 1)]) ≈ 100.0 / base_p
+        @test JuMP.normalized_rhs(width[(sname, gname, 2, 1)]) ≈ 0.0
+    end
+end
+
 @testset "StepwiseCostReserve prices per-device reserve offers (demand curve + offer supply)" begin
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true))
     ordc = first(get_components(PSY.has_demand_curve, PSY.OnlineReserve, sys))

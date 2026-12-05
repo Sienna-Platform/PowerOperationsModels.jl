@@ -301,13 +301,22 @@ function _offer_modeled(
     return haskey(blk.data, first_key)
 end
 
-# Step widths of `d`'s offer curve for `service`, per time step.
-_offer_widths(
+# Step widths of `d`'s offer curve for `service`, per time step, in system per unit.
+function _offer_widths(
     container::OptimizationContainer,
-    d::D,
+    d::PSY.Component,
     service::PSY.Service,
-) where {D <: PSY.Component} =
-    [diff(bp) for (bp, _) in _reserve_offer_curves(container, D, d, service)]
+)
+    mult = units_scaling_multiplier(container, d, _RESERVE_OFFER_UNITS)
+    return [
+        diff(
+            first(
+                IOM.get_piecewise_curve_per_system_unit(
+                    PSY.get_x_coords(data), PSY.get_y_coords(data), mult),
+            ),
+        ) for data in _reserve_offer_series(container, d, service)
+    ]
+end
 
 """
 Rows of `LinkedReserveOfferConstraint` for the devices of `model` that carry a
