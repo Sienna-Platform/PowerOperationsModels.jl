@@ -2108,6 +2108,29 @@ end
 _pump_rows(container, ::Type{T}, meta) where {T} =
     IOM.get_constraint(container, IOM.ConstraintKey(T, HydroPumpTurbine, meta))
 
+# The t = 1 ramp row reads the initial power. With a min series, the minimum at t = 1 is the
+# series value, not the static minimum.
+@testset "Pump initial power is clamped to the minimum of the series at t = 1" begin
+    sys, pump = _pump_system()
+    gen_max = PSY.get_max_active_power(pump, u"SU")
+    set_active_power_limits!(pump, (min = 0.5 * gen_max * u"SU", max = gen_max * u"SU"))
+    set_active_power!(pump, 0.0 * u"SU")
+    template = get_thermal_dispatch_template_network()
+    set_device_model!(
+        template,
+        DeviceModel(
+            HydroPumpTurbine,
+            HydroPumpEnergyDispatch;
+            time_series_names = PUMP_MIN_POWER_NAMES,
+        ),
+    )
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) == ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    ic = only(IOM.get_initial_condition(container, DevicePower(), HydroPumpTurbine))
+    @test IOM.get_value(ic) ≈ gen_max * PUMP_GEN_MIN_VALUES[1]
+end
+
 @testset "Pump dispatch without reservation: lower rows use both series" begin
     _, container, pump = _pump_container(HydroPumpEnergyDispatch; reservation = false)
     name = PSY.get_name(pump)

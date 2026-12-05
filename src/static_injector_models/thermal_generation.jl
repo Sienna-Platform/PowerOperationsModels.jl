@@ -1595,6 +1595,18 @@ function add_constraints!(
     V <: AbstractThermalDispatchFormulation,
     W <: AbstractNetworkModel,
 }
+    _add_status_gated_ramp_constraints!(container, T, devices, model, W)
+    return
+end
+
+# Ramp rows on ActivePowerVariable, gated by an OnStatusParameter when the model has one.
+function _add_status_gated_ramp_constraints!(
+    container::OptimizationContainer,
+    T::Type{RampConstraint},
+    devices::Vector{U},
+    model::DeviceModel{U, V},
+    ::Type{W},
+) where {U <: PSY.Component, V <: AbstractDeviceFormulation, W <: AbstractNetworkModel}
     if !has_container_key(container, OnStatusParameter, U)
         add_linear_ramp_constraints!(container, T, ActivePowerVariable, devices, model, W)
         check_outage_ramps!(container, T, devices, model)
@@ -1603,16 +1615,24 @@ function add_constraints!(
     # The gated rows read the status before t = 1. A dispatch model has that status only
     # with an OnStatusParameter, whose source also fills the simulation state.
     add_initial_condition!(container, devices, V(), DeviceStatus())
-    initial_status = Dict{String, IOM.JuMPOrFloat}()
-    for ic in get_initial_condition(container, DeviceStatus(), U)
-        initial_status[get_component_name(ic)] = _initial_status_quantity(get_value(ic))
-    end
     add_commitment_gated_linear_ramp_constraints!(
         container, T, ActivePowerVariable,
-        IOM.get_parameter_array(container, OnStatusParameter, U), initial_status,
-        devices, model)
+        IOM.get_parameter_array(container, OnStatusParameter, U),
+        _initial_status_by_name(container, DeviceStatus(), U), devices, model)
     check_outage_ramps!(container, T, devices, model)
     return
+end
+
+function _initial_status_by_name(
+    container::OptimizationContainer,
+    ic_type::InitialConditionType,
+    ::Type{U},
+) where {U <: PSY.Component}
+    initial_status = Dict{String, IOM.JuMPOrFloat}()
+    for ic in get_initial_condition(container, ic_type, U)
+        initial_status[get_component_name(ic)] = _initial_status_quantity(get_value(ic))
+    end
+    return initial_status
 end
 
 # A must-run unit has a DeviceStatus initial condition with no value: it is always on.

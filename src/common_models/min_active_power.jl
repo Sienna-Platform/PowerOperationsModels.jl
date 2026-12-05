@@ -217,15 +217,15 @@ function _limit_values_or_static(
 end
 
 IOM.has_ramp_limits(
-    d::PSY.ThermalGen,
+    d::Union{PSY.ThermalGen, PSY.HydroGen},
     ::Type{RampConstraint},
-    ::Type{<:AbstractThermalFormulation},
+    ::Type{<:Union{AbstractThermalFormulation, AbstractHydroFormulation}},
 ) = !isnothing(PSY.get_ramp_limits(d, u"SU/minute"))
 
 IOM.get_ramp_limits(
-    d::PSY.ThermalGen,
+    d::Union{PSY.ThermalGen, PSY.HydroGen},
     ::Type{RampConstraint},
-    ::Type{<:AbstractThermalFormulation},
+    ::Type{<:Union{AbstractThermalFormulation, AbstractHydroFormulation}},
 ) = _require_ramp_limits(d, PSY.get_ramp_limits(d, u"SU/minute"))
 
 _require_ramp_limits(::PSY.Component, limits::PSY.UpDown) = limits
@@ -239,9 +239,9 @@ end
 
 # Total active power, also for compact formulations: the ramp filter and the big-M read Pmax.
 get_min_max_bounds(
-    d::PSY.ThermalGen,
+    d::Union{PSY.ThermalGen, PSY.HydroGen},
     ::Type{RampConstraint},
-    ::Type{<:AbstractThermalFormulation},
+    ::Type{<:Union{AbstractThermalFormulation, AbstractHydroFormulation}},
 ) = PSY.get_active_power_limits(d, u"SU")
 
 function IOM.get_min_max_bound_values(
@@ -250,8 +250,8 @@ function IOM.get_min_max_bound_values(
     d::V,
     ::DeviceModel{V, W},
 ) where {
-    V <: PSY.ThermalGen,
-    W <: AbstractThermalFormulation,
+    V <: Union{PSY.ThermalGen, PSY.HydroGen},
+    W <: Union{AbstractThermalFormulation, AbstractHydroFormulation},
 }
     limits = get_min_max_bounds(d, RampConstraint, W)
     return _min_max_bound_values(
@@ -674,6 +674,16 @@ function check_outage_ramps!(
         first_drop, first_rise = _first_step_changes(initial_power[name], level[2])
         _check_outage_ramps(container, d, status, level, first_drop, first_rise)
     end
+    return
+end
+
+# Only thermal ramp rows are checked against an outage schedule.
+function check_outage_ramps!(
+    ::OptimizationContainer,
+    ::Type{<:RampConstraint},
+    ::Vector{<:PSY.Component},
+    ::DeviceModel,
+)
     return
 end
 

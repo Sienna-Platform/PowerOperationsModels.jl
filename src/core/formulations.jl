@@ -494,6 +494,8 @@ abstract type AbstractHydroUnitCommitment <: AbstractHydroFormulation end
 
 """
 Formulation type to add injection variables constrained by a maximum injection time series for [`PowerSystems.HydroGen`](@extref). Set the `"hydro_budget"` device-model attribute to `true` to additionally enforce an energy budget over the horizon.
+
+A unit with ramp limits gets `RampConstraint` rows. When the maximum injection time series falls faster than the ramp-down limit, a unit above the falling cap cannot ramp down to it, and the model is infeasible. Set `use_slacks = true` on the `DeviceModel` to relax the rows.
 """
 struct HydroDispatchRunOfRiver <: AbstractHydroDispatchFormulation end
 

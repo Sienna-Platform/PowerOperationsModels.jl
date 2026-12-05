@@ -490,6 +490,7 @@ export ActivePowerPumpOutageConstraint
 # Initial Conditions Quantities
 export DevicePower
 export DeviceStatus
+export DeviceReservationStatus
 export InitialTimeDurationOn
 export InitialTimeDurationOff
 export InitialEnergyLevel
