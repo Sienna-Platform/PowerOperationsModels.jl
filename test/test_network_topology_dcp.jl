@@ -609,3 +609,72 @@ end
         @test isapprox(dcp_flows[name, t], ptdf_flows[name, t]; atol = 1e-5)
     end
 end
+
+# `c_sys5_uc_pocket` with "P" shifting by `alpha` and its pocket closed into the ring 6-7-8 by
+# bus 8 and the lines "R1" (6-8) and "R2" (8-7), each rated `rating`. "A" and "E" are out at
+# `_OUT_STEPS`, which cuts the ring off from every reference bus, and "R1" is out at the other
+# steps, so the ring closes only while it is cut off.
+function _c_sys5_uc_pocket_ring(; alpha, rating)
+    sys = _c_sys5_uc_pocket(; alpha = alpha)
+    bus6 = PSY.get_bus(sys, 6)
+    bus8 = PSY.ACBus(;
+        input_basis = u"CU",
+        number = 8,
+        name = "pocket_8",
+        available = true,
+        bustype = PSY.ACBusTypes.PQ,
+        angle = 0.0,
+        magnitude = 1.0,
+        voltage_limits = (min = 0.95, max = 1.05),
+        base_voltage = PSY.get_base_voltage(bus6),
+        area = PSY.get_area(bus6),
+        load_zone = PSY.get_load_zone(bus6),
+    )
+    PSY.add_component!(sys, bus8)
+    tie = PSY.get_component(PSY.Line, sys, "A")
+    for (name, from, to) in (("R1", bus6, bus8), ("R2", bus8, PSY.get_bus(sys, 7)))
+        arc = PSY.Arc(; from = from, to = to)
+        PSY.add_component!(sys, arc)
+        line = get_copied_line(tie)
+        PSY.set_name!(line, name)
+        PSY.set_arc!(line, arc)
+        PSY.add_component!(sys, line)
+        PSY.set_rating!(line, rating * u"SU")
+    end
+    _cut_off_pocket!(sys)
+    _schedule_outage!(
+        sys,
+        PSY.get_component(PSY.Line, sys, "R1"),
+        h -> 1.0 - _maintenance(h),
+    )
+    return sys
+end
+
+@testset "A shifted ring on an island without a reference bus carries no flow" begin
+    # Cut off, the ring holds no injector, yet a fixed shift of 0.1 rad on "P" would drive
+    # about 0.64 SU around it, far above the ring's rating of 0.05.
+    builder = () -> _c_sys5_uc_pocket_ring(; alpha = 0.1, rating = 0.05)
+    dcp = _dcp_model(builder())
+    ptdf = _ptdf_model(builder())
+    ring = ((PSY.TwoWindingTransformer, "P"), (PSY.Line, "R1"), (PSY.Line, "R2"))
+    for (T, name) in ring, t in _OUT_STEPS
+        flow = _btheta(dcp, T)[name, t]
+        @test isempty(JuMP.linear_terms(flow))
+        @test iszero(JuMP.constant(flow))
+    end
+    @test solve!(dcp) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    @test solve!(ptdf) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    for T in (PSY.Line, PSY.TwoWindingTransformer)
+        dcp_flows = JuMP.value.(_btheta(dcp, T))
+        ptdf_flows =
+            JuMP.value.(IOM.get_expression(_container(ptdf), POM.PTDFBranchFlow, T))
+        for name in axes(ptdf_flows, 1), t in 1:_n_steps(dcp)
+            @test isapprox(dcp_flows[name, t], ptdf_flows[name, t]; atol = 1e-5)
+        end
+    end
+    @test isapprox(
+        JuMP.objective_value(IOM.get_jump_model(_container(dcp))),
+        JuMP.objective_value(IOM.get_jump_model(_container(ptdf)));
+        rtol = 1e-6,
+    )
+end

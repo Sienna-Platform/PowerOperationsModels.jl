@@ -205,8 +205,10 @@ _dc_step_parameters(rep::RepresentativeBranch, ::NoTopologySchedule, ::Int) =
     _DCStepParameters((_dc_susceptance(rep), JuMP.AffExpr(_dc_shift(rep)), true))
 
 function _dc_step_parameters(rep::RepresentativeBranch, ts::PNM.TopologySequence, t::Int)
-    # An out arc has no susceptance and no shift.
-    PNM.is_arc_out(ts, rep.arc, t) &&
+    # An arc that does not conduct, being out or on an island without a reference bus, has
+    # no susceptance and no shift: it carries no flow, as on PTDF, so a fixed shift drives no
+    # flow around a loop on such an island.
+    _arc_conducts(ts, rep.arc, t) ||
         return _DCStepParameters((0.0, JuMP.AffExpr(0.0), false))
     entry = PNM.get_in_service_entry(ts, rep.arc, t)
     b, shift = _dc_parameters_at(rep, ts, entry)

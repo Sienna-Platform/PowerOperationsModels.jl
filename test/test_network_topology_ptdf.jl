@@ -499,28 +499,42 @@ end
 
 _has_term(expression, variable) = !iszero(JuMP.coefficient(expression, variable))
 
+# The flow expression of a `StaticBranch` branch on `network`.
+_static_branch_flow(::Type{PTDFNetworkModel}) = POM.PTDFBranchFlow
+_static_branch_flow(::Type{DCPNetworkModel}) = POM.BThetaBranchFlow
+
 # A phase-controlled "P" on the cut-off pocket drops its angle term at `_OUT_STEPS`, from its
 # flow and from the pocket's nodal balances, and keeps it at the other steps.
 @testset "A phase-controlled branch on an island without a reference bus carries no flow" begin
-    model = _phase_controlled_pocket_model(_default_quantity_limits(P_FLOW_CONTROL))
-    container = _container(model)
-    angle = IOM.get_variable(container, POM.PhaseShifterAngle, PSY.TwoWindingTransformer)
-    flows = _flows(model, PSY.TwoWindingTransformer)
-    nodal = IOM.get_expression(container, POM.ActivePowerBalance, PSY.ACBus)
-    for t in 1:_n_steps(model)
-        connected = !(t in _OUT_STEPS)
-        @test isempty(JuMP.linear_terms(flows["P", t])) == !connected
-        @test _has_term(flows["P", t], angle["P", t]) == connected
-        connected || @test iszero(JuMP.constant(flows["P", t]))
-        for bus in (6, 7)
-            @test _has_term(nodal[bus, t], angle["P", t]) == connected
+    @testset "$(network)" for network in _TOPOLOGY_NETWORKS
+        model = _phase_controlled_pocket_model(
+            _default_quantity_limits(P_FLOW_CONTROL);
+            network = network,
+        )
+        container = _container(model)
+        angle =
+            IOM.get_variable(container, POM.PhaseShifterAngle, PSY.TwoWindingTransformer)
+        flows = IOM.get_expression(
+            container,
+            _static_branch_flow(network),
+            PSY.TwoWindingTransformer,
+        )
+        nodal = IOM.get_expression(container, POM.ActivePowerBalance, PSY.ACBus)
+        for t in 1:_n_steps(model)
+            connected = !(t in _OUT_STEPS)
+            @test isempty(JuMP.linear_terms(flows["P", t])) == !connected
+            @test _has_term(flows["P", t], angle["P", t]) == connected
+            connected || @test iszero(JuMP.constant(flows["P", t]))
+            for bus in (6, 7)
+                @test _has_term(nodal[bus, t], angle["P", t]) == connected
+            end
         end
     end
 end
 
 # A target band that excludes zero has inert rows where the cut-off pocket carries no flow,
-# so the model stays feasible. On DCP the radial pocket's zero nodal balances force its flow
-# to zero whatever the phase angle.
+# so the model stays feasible. On DCP, as on PTDF, the cut-off pocket's flow is the zero
+# expression whatever the phase angle.
 @testset "A flow-control band does not apply on an island without a reference bus" begin
     @testset "$(network)" for network in _TOPOLOGY_NETWORKS
         model = _phase_controlled_pocket_model((min = 0.2, max = 0.5); network = network)

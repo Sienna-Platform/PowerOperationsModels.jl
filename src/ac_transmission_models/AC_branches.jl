@@ -1022,7 +1022,7 @@ end
 # Whether the arc's own entry carries flow at each step, in the form `_per_step` returns.
 # Under a topology sequence, an arc on an island without a reference bus carries none
 # although its own entry is in service: on PTDF its flow is the zero expression, and on DCP
-# the island's zero nodal balances hold a radial pocket's flows at zero.
+# so is its B-θ flow.
 _step_carries_flow(::RepresentativeBranch, ::NoTopologySchedule, time_steps) = true
 
 function _step_carries_flow(
@@ -2502,7 +2502,8 @@ function _shift_term(
     return JuMP.AffExpr(0.0, get_variable(container, PhaseShifterAngle, T)[name, t] => 1.0)
 end
 
-# `b·(θ_from − θ_to − shift)`; an out arc (`b = 0`) carries the zero expression.
+# `b·(θ_from − θ_to − shift)`; an arc without susceptance at the step (`b = 0`), such as one
+# that does not conduct, carries the zero expression.
 function _btheta_flow(
     jump_model::JuMP.Model,
     b::Float64,
