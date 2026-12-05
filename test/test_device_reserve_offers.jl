@@ -23,48 +23,6 @@ function _read_awards(res, service_type::String)
     return reduce((a, b) -> innerjoin(a, b; on = :DateTime), frames)
 end
 
-# Give every contributing thermal device of `reserve` a MarketBidCost with an energy offer and a
-# per-device reserve OFFER curve (PiecewiseStepData, NaturalUnit) named after the service.
-function add_device_reserve_offers!(
-    sys,
-    reserve;
-    init_times = [DateTime("2024-01-01T00:00:00"), DateTime("2024-01-02T00:00:00")],
-    horizon = 24,
-    resolution = Hour(1),
-)
-    contributors =
-        [d for d in get_components(ThermalStandard, sys) if reserve in PSY.get_services(d)]
-    @assert !isempty(contributors) "reserve has no thermal contributors"
-    offer_curve(price) = IS.PiecewiseStepData([0.0, 50.0, 100.0], [price, price * 1.5])
-    # device name -> first-segment offer slope ($/MWh, natural units); segment 2 is 1.5x it.
-    base_slope = Dict{String, Float64}()
-    for (i, g) in enumerate(contributors)
-        pmax = PSY.get_max_active_power(g, u"NU")
-        # Keep the unit's own marginal energy cost: read the proportional (linear) term of its
-        # existing variable cost before overwriting, and use it as the single-block energy offer.
-        energy_slope = PSY.get_proportional_term(
-            PSY.get_value_curve(PSY.get_variable_operation_cost(get_operation_cost(g))),
-        )
-        set_operation_cost!(
-            g,
-            MarketBidCost(;
-                minimum_energy_offer = LinearCurve(0.0),
-                start_up = (hot = 0.0, warm = 0.0, cold = 0.0),
-                shut_down = LinearCurve(0.0),
-                incremental_offer_curves = make_market_bid_curve(
-                    [0.0, pmax], [energy_slope], 0.0; power_units = IS.NaturalUnit(),
-                ),
-            ),
-        )
-        price = 8.0 + 2.0 * i
-        base_slope[PSY.get_name(g)] = price
-        data = Dict(it => [offer_curve(price) for _ in 1:horizon] for it in init_times)
-        ts = Deterministic(PSY.get_name(reserve), data, resolution)
-        PSY.set_service_bid!(sys, g, reserve, ts, IS.NaturalUnit())
-    end
-    return contributors, base_slope
-end
-
 @testset "Per-device reserve offers: data model" begin
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true))
     reserve = get_component(OnlineReserve{ReserveUp}, sys, "Reserve1")

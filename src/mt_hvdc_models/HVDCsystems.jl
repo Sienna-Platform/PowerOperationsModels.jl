@@ -495,31 +495,38 @@ function add_constraints!(
     variable = get_variable(container, DCLineCurrent, T)
     dc_voltage = get_variable(container, DCVoltage, PSY.DCBus)
     time_steps = get_time_steps(container)
+    statuses = get_component_statuses(container, T)
     constraints = add_constraints_container!(container, DCLineCurrentConstraint,
         T,
         PSY.get_name.(devices),
         time_steps,
     )
 
+    # Ohm's law with the voltage difference scaled by the line status: an out line has zero
+    # current, and its terminal voltages stay free within their limits.
     for d in devices
         arc = PSY.get_arc(d)
         from_bus_name = PSY.get_name(arc.from)
         to_bus_name = PSY.get_name(arc.to)
         name = PSY.get_name(d)
         r = _tmodel_r_su(d)
+        status = _status_row(statuses, name, time_steps)
         if iszero(r)
             for t in time_steps
                 constraints[name, t] = JuMP.@constraint(
                     get_jump_model(container),
-                    dc_voltage[from_bus_name, t] == dc_voltage[to_bus_name, t]
+                    status[t] *
+                    (dc_voltage[from_bus_name, t] - dc_voltage[to_bus_name, t]) == 0.0
                 )
             end
         else
-            for t in get_time_steps(container)
+            for t in time_steps
                 constraints[name, t] = JuMP.@constraint(
                     get_jump_model(container),
                     variable[name, t] ==
-                    (dc_voltage[from_bus_name, t] - dc_voltage[to_bus_name, t]) / r
+                    status[t] *
+                    (dc_voltage[from_bus_name, t] - dc_voltage[to_bus_name, t]) /
+                    r
                 )
             end
         end

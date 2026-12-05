@@ -51,6 +51,7 @@ end
 # but not run in the tests and not yet refactored for IOM-POM split.
 function build_pre_step!(model::EmulationModel)
     TimerOutputs.@timeit BUILD_PROBLEMS_TIMER "Build pre-step" begin
+        IOM.reset_schedule_catalog!(model)
         if !isempty(model)
             @info "AbstractPowerEmulationProblem status not ModelBuildStatus.EMPTY. Resetting"
             reset!(model)
@@ -86,6 +87,7 @@ function build_model!(model::EmulationModel{<:AbstractPowerEmulationProblem})
         get_optimization_container(model),
         get_template(model),
         get_system(model),
+        scheduled_components(model),
     )
     IOM.serialize_metadata!(get_optimization_container(model), IOM.get_output_dir(model))
     log_values(get_settings(model))

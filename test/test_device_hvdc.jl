@@ -221,88 +221,6 @@ end
 ################ Two-Terminal VSC HVDC tests #################################
 ##############################################################################
 
-# Build a small AC test system and replace an AC line with a TwoTerminalVSCLine
-# so we have a concrete VSC device to exercise the formulation against.
-function _generate_test_vsc_sys(;
-    g = 50.0,
-    rating_from = 2.0,
-    rating_to = 2.0,
-    loss_a = 0.01,
-    loss_b = 0.0,
-    loss_c = 0.0,
-)
-    sys = build_system(PSITestSystems, "c_sys5_uc")
-    line = get_component(Line, sys, "1")
-    remove_component!(sys, line)
-    # PSY holds the VSC DC quantities in kV, S, and A. These are the old per-unit values
-    # on (rated_dc_voltage, system base); `g` stays a per-unit argument.
-    v_dc = 230.0
-    s_base = get_base_power(sys)
-
-    set_voltage_setpoint!(get_from(get_arc(line)), 1.0)
-    vsc = TwoTerminalVSCLine(;
-        name = get_name(line),
-        available = true,
-        arc = get_arc(line),
-        active_power_flow = 0.0,
-        rating = max(rating_from, rating_to),
-        g = g * s_base / v_dc^2,
-        dc_current = 0.0,
-        reactive_power_from = 0.0,
-        dc_control_from = VSCDCControlModes.DC_VOLTAGE,
-        ac_control_from = VSCACControlModes.AC_VOLTAGE,
-        dc_voltage_setpoint_from = 1.0,
-        rated_ac_voltage_from = get_base_voltage(get_from(get_arc(line))),
-        rated_dc_voltage = v_dc,
-        converter_loss_from = PSY.LossCurve(QuadraticCurve(loss_a, loss_b, loss_c), PSY.CU),
-        max_dc_current_from = 5.0 * s_base / v_dc,
-        rating_from = rating_from,
-        reactive_power_limits_from = (min = -rating_from, max = rating_from),
-        power_factor_weighting_fraction_from = 1.0,
-        voltage_limits_from = (min = 0.95 * v_dc, max = 1.05 * v_dc),
-        dc_voltage_droop_from = 0.0,
-        reactive_power_to = 0.0,
-        dc_control_to = VSCDCControlModes.DC_POWER,
-        ac_control_to = VSCACControlModes.AC_REACTIVE_POWER,
-        dc_power_setpoint_to = 0.0,
-        power_factor_setpoint_to = 1.0,
-        converter_loss_to = PSY.LossCurve(QuadraticCurve(loss_a, loss_b, loss_c), PSY.CU),
-        max_dc_current_to = 5.0 * s_base / v_dc,
-        rating_to = rating_to,
-        reactive_power_limits_to = (min = -rating_to, max = rating_to),
-        power_factor_weighting_fraction_to = 1.0,
-        voltage_limits_to = (min = 0.95 * v_dc, max = 1.05 * v_dc),
-        dc_voltage_droop_to = 0.0,
-        input_basis = u"CU",
-    )
-    add_component!(sys, vsc)
-    return sys
-end
-
-function _build_vsc_model(
-    converter_model::DeviceModel,
-    network,
-    optimizer;
-    sys = _generate_test_vsc_sys(),
-)
-    template = PowerOperationsProblemTemplate(NetworkModel(network))
-    set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
-    set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
-    set_device_model!(template, PowerLoad, StaticPowerLoad)
-    set_device_model!(template, DeviceModel(Line, StaticBranch))
-    set_device_model!(template, converter_model)
-    return DecisionModel(
-        template, sys;
-        store_variable_names = true, optimizer = optimizer, horizon = _SHORT_HORIZON,
-    )
-end
-
-# A single HVDCTwoTerminalVSC formulation, switched between MILP and exact (NLP)
-# via the "bilinear_approximation" attribute ("bin2" vs the default "none").
-_vsc_milp(attrs...) = DeviceModel(
-    TwoTerminalVSCLine, HVDCTwoTerminalVSC;
-    attributes = Dict{String, Any}("bilinear_approximation" => "bin2", attrs...),
-)
 _vsc_nlp() = DeviceModel(TwoTerminalVSCLine, HVDCTwoTerminalVSC)  # default "none"
 
 @testset "HVDC VSC kA converter loss is per unit on rated_dc_voltage" begin
@@ -416,6 +334,38 @@ end
     end
 end
 
+# The cable row of an out line reads `0 == I / g`, so it does not tie the terminal voltages:
+# with disjoint voltage limits, the line out at every step is still feasible.
+@testset "HVDC VSC cable row is inactive at the out steps" begin
+    sys = _generate_test_vsc_sys()
+    _schedule_outage!(sys, get_component(TwoTerminalVSCLine, sys, "1"), _out_at(2:2))
+    model = _build_vsc_model(_vsc_milp(), DCPNetworkModel, HiGHS_optimizer; sys = sys)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    c = IOM.get_optimization_container(model)
+    v_f = IOM.get_variable(c, POM.HVDCFromDCVoltage, TwoTerminalVSCLine)
+    v_t = IOM.get_variable(c, POM.HVDCToDCVoltage, TwoTerminalVSCLine)
+    rows = IOM.get_constraint(c, POM.HVDCCableOhmsLawConstraint, TwoTerminalVSCLine)
+    for (t, status) in ((1, 1.0), (2, 0.0))
+        @test JuMP.normalized_coefficient(rows["1", t], v_f["1", t]) == status
+        @test JuMP.normalized_coefficient(rows["1", t], v_t["1", t]) == -status
+    end
+
+    disjoint = _generate_test_vsc_sys(;
+        voltage_limits_from = (min = 0.95, max = 0.98),
+        voltage_limits_to = (min = 1.02, max = 1.05),
+    )
+    _schedule_outage!(
+        disjoint,
+        get_component(TwoTerminalVSCLine, disjoint, "1"),
+        _out_at(1:24),
+    )
+    model = _build_vsc_model(_vsc_milp(), DCPNetworkModel, HiGHS_optimizer; sys = disjoint)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+end
+
 @testset "HVDC VSC inside one PTDF island enters the system balance with its loss" begin
     # The constant converter loss keeps the link loss nonzero even at zero current.
     sys = _generate_test_vsc_sys(; loss_c = 0.02)
@@ -516,4 +466,88 @@ end
             @test occursin("no construct path", sprint(showerror, err.value))
         end
     end
+end
+
+@testset "An out VSC with constant converter losses carries no flow on $(network)" for (
+    network,
+    converter_model,
+    optimizer,
+) in (
+    (DCPNetworkModel, _vsc_milp("bilinear_relative_tolerance" => 0.1), HiGHS_optimizer),
+    (PTDFNetworkModel, _vsc_milp("bilinear_relative_tolerance" => 0.1), HiGHS_optimizer),
+)
+    sys = _generate_test_vsc_sys(; loss_b = 0.005, loss_c = 0.01)
+    vsc = get_component(TwoTerminalVSCLine, sys, "1")
+    _schedule_outage!(sys, vsc, _out_at(2:2))
+    model = _build_vsc_model(converter_model, network, optimizer; sys = sys)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    c = IOM.get_optimization_container(model)
+    for T in (FlowActivePowerFromToVariable, FlowActivePowerToFromVariable)
+        flow = IOM.get_variable(c, T, TwoTerminalVSCLine)
+        @test abs(JuMP.value(flow["1", 2])) < 1e-6
+        @test !JuMP.is_fixed(flow["1", 1])
+    end
+end
+
+@testset "An out TModelHVDCLine has no current under DCLossyLine (zero r: $(zero_r))" for zero_r in
+                                                                                          (
+    false,
+    true,
+)
+    sys = deepcopy(_generate_test_hvdc_sys())
+    for (name, cap) in (("Brighton-2", 2.0), ("Solitude-2", 2.0))
+        PSY.set_active_power_limits!(
+            get_component(ThermalStandard, sys, name),
+            (min = 0.0 * u"SU", max = cap * u"SU"),
+        )
+    end
+    line = first(sort!(collect(get_components(TModelHVDCLine, sys)); by = get_name))
+    if zero_r
+        PSY.set_r!(line, 0.0)
+    end
+    _schedule_outage!(sys, line, _out_at(2:2))
+    template = PowerOperationsProblemTemplate(NetworkModel(PTDFNetworkModel))
+    set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    set_device_model!(template, DeviceModel(Line, StaticBranch))
+    set_device_model!(template, TModelHVDCLine, DCLossyLine)
+    set_device_model!(
+        template,
+        DeviceModel(
+            InterconnectingConverter, QuadraticLossConverter;
+            attributes = Dict(
+                "bilinear_approximation" => "bin2",
+                "bilinear_relative_tolerance" => 0.35,
+            ),
+        ),
+    )
+    set_hvdc_network_model!(template, VoltageDispatchHVDCNetworkModel)
+    model = DecisionModel(
+        template, sys;
+        store_variable_names = true, optimizer = HiGHS_optimizer,
+        horizon = _SHORT_HORIZON,
+    )
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    current = IOM.get_variable(container, DCLineCurrent, TModelHVDCLine)
+    name = get_name(line)
+    @test JuMP.is_fixed(current[name, 2]) && iszero(JuMP.fix_value(current[name, 2]))
+    @test !JuMP.is_fixed(current[name, 1])
+    # The out line's current row does not tie its terminal voltages.
+    rows = IOM.get_constraint(container, POM.DCLineCurrentConstraint, TModelHVDCLine)
+    voltage = IOM.get_variable(container, DCVoltage, DCBus)
+    terminals = (get_name(get_from(get_arc(line))), get_name(get_to(get_arc(line))))
+    for (t, out) in ((1, false), (2, true))
+        coefficients =
+            [
+                JuMP.normalized_coefficient(rows[name, t], voltage[bus, t]) for
+                bus in terminals
+            ]
+        @test all(iszero, coefficients) == out
+    end
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    @test iszero(JuMP.value(current[name, 2]))
 end

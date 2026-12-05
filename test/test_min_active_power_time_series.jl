@@ -37,6 +37,7 @@ function _min_power_uc_model(
     initialize_model = true,
     formulation = ThermalStandardUnitCommitment,
     names = MIN_POWER_UC_NAMES,
+    use_slacks = false,
 )
     template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
@@ -46,6 +47,7 @@ function _min_power_uc_model(
             ThermalStandard,
             formulation;
             time_series_names = names,
+            use_slacks,
         ),
     )
     model = DecisionModel(
@@ -593,28 +595,22 @@ end
     end
 end
 
-# A recurrent build with a minimum power series must rebuild at each step, so the
-# OnStatusParameter holds numbers. The tests write the status after the first build, rebuild,
-# and read the status terms from the constants of the rows.
-function _build_with_on_status(
-    sys::PSY.System,
-    ::Type{N},
-    device_model::DeviceModel{T},
-    name::String,
-    status::Vector{Float64},
-) where {N <: AbstractNetworkModel, T <: PSY.Component}
-    model = DecisionModel(MockOperationProblem, N, sys; rebuild_model = true)
-    mock_construct_devices!(model, (device_model,); built_for_recurrent_solves = true)
+# A model with a minimum power series rebuilds at every step of a recurrent solve, so its
+# `OnStatusParameter` holds numbers that the rows read when they are built. A probe writes a
+# status pattern and rebuilds, as a simulation step does; the term of the status is the
+# change it makes in the rows.
+function _rebuild_with_on_status!(model, device_model, ::Type{D}, name, pattern) where {D}
     container = IOM.get_optimization_container(model)
-    param = IOM.get_parameter_array(container, OnStatusParameter, T)
-    for (t, value) in enumerate(status)
-        param[name, t] = value
+    status = IOM.get_parameter_array(container, OnStatusParameter, D)
+    for t in axes(status, 2)
+        status[name, t] = pattern[t]
     end
     mock_rebuild_devices!(model, (device_model,))
     return container
 end
 
-function _compact_dispatch_ff_build(sys::PSY.System, status::Vector{Float64})
+function _compact_dispatch_ff_model(values)
+    sys, unit = _min_power_system(values)
     ff = SemiContinuousFeedforward(;
         component_type = ThermalStandard,
         source = OnVariable,
@@ -626,20 +622,30 @@ function _compact_dispatch_ff_build(sys::PSY.System, status::Vector{Float64})
         time_series_names = MIN_POWER_UC_NAMES,
     )
     attach_feedforward!(device_model, ff)
-    return _build_with_on_status(sys, DCPNetworkModel, device_model, "Brighton", status)
+    model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
+    mock_construct_device!(model, device_model)
+    return unit, model, device_model
 end
 
 @testset "Compact dispatch with feedforward: range upper row follows the series" begin
-    sys, unit = _min_power_system(MIN_POWER_VALUES)
-    on = _compact_dispatch_ff_build(sys, ones(24))
-    off = _compact_dispatch_ff_build(sys, zeros(24))
+    unit, model, device_model = _compact_dispatch_ff_model(MIN_POWER_VALUES)
     pmax = PSY.get_max_active_power(unit, u"SU")
-    expr_on = IOM.get_expression(on, ActivePowerRangeExpressionUB, ThermalStandard)
-    expr_off = IOM.get_expression(off, ActivePowerRangeExpressionUB, ThermalStandard)
+    function constants(pattern)
+        container =
+            _rebuild_with_on_status!(
+                model,
+                device_model,
+                ThermalStandard,
+                "Brighton",
+                pattern,
+            )
+        expr = IOM.get_expression(container, ActivePowerRangeExpressionUB, ThermalStandard)
+        return [JuMP.constant(expr["Brighton", t]) for t in 1:24]
+    end
+    on = constants(ones(24))
+    off = constants(zeros(24))
     for t in 1:24
-        @test JuMP.constant(expr_on["Brighton", t]) -
-              JuMP.constant(expr_off["Brighton", t]) ≈
-              -(pmax - pmax * MIN_POWER_VALUES[t])
+        @test on[t] - off[t] ≈ -(pmax - pmax * MIN_POWER_VALUES[t])
     end
 end
 
@@ -1034,21 +1040,48 @@ end
     end
 end
 
-function _compact_dispatch_feedforward_build(s::Float64, status::Vector{Float64})
+function _compact_dispatch_feedforward_build(s::Float64)
     sys, unit = _linear_cost_system(MIN_POWER_VALUES; slope = s, constant = 3.0)
-    container = _compact_dispatch_ff_build(sys, status)
-    return unit, container, container.objective_function.invariant_terms
+    ff = SemiContinuousFeedforward(;
+        component_type = ThermalStandard,
+        source = OnVariable,
+        affected_values = [PowerAboveMinimumVariable],
+    )
+    device_model = DeviceModel(
+        ThermalStandard,
+        ThermalCompactDispatch;
+        time_series_names = MIN_POWER_UC_NAMES,
+    )
+    attach_feedforward!(device_model, ff)
+    model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
+    mock_construct_device!(model, device_model)
+    return unit, model, device_model
 end
 
 @testset "Compact dispatch with feedforward: the offset term uses the OnStatusParameter" begin
     slope = 17.0
-    for status in (zeros(24), ones(24), Float64.(isodd.(1:24)))
-        _, _, obj0 = _compact_dispatch_feedforward_build(0.0, status)
-        unit, container, obj1 = _compact_dispatch_feedforward_build(slope, status)
-        pmin = POM.min_active_power_values(container, unit)
-        base = IOM.get_global_normalization_constant(container)
-        @test JuMP.constant(obj1) - JuMP.constant(obj0) ≈
-              slope * base * sum(status .* pmin)
+    _, model0, device_model0 = _compact_dispatch_feedforward_build(0.0)
+    unit, model1, device_model1 = _compact_dispatch_feedforward_build(slope)
+    function objective_constant(model, device_model, pattern)
+        container = _rebuild_with_on_status!(
+            model, device_model, ThermalStandard, "Brighton", pattern)
+        return JuMP.constant(
+            IOM.get_invariant_terms(IOM.get_objective_expression(container)),
+        )
+    end
+    # The offset of each step is the change one status makes in the objective.
+    function offset(model, device_model, t)
+        step_pattern = zeros(24)
+        step_pattern[t] = 1.0
+        return objective_constant(model, device_model, step_pattern) -
+               objective_constant(model, device_model, zeros(24))
+    end
+    container = IOM.get_optimization_container(model1)
+    pmin = POM.min_active_power_values(container, unit)
+    base = IOM.get_global_normalization_constant(container)
+    for t in 1:24
+        delta = offset(model1, device_model1, t) - offset(model0, device_model0, t)
+        @test delta ≈ slope * base * pmin[t]
     end
 end
 
@@ -1160,6 +1193,518 @@ const STATIC_MIN_NAMES = Dict(ActivePowerTimeSeriesParameter => "max_active_powe
     end
 end
 
+# The level term of a must-run compact unit is the change of `s_t Pmin_t`, with `s` its
+# injector status and the unit in service at its first minimum before step 1.
+function _status_level(pmin, out_steps)
+    level = copy(pmin)
+    for t in eachindex(level)
+        if t in out_steps
+            level[t] = 0.0
+        end
+    end
+    previous_level = vcat(pmin[1], level[1:(end - 1)])
+    return level .- previous_level
+end
+
+@testset "Compact UC must-run ramp level term follows the outage, series $(profiled)" for profiled in
+                                                                                          (
+    true,
+    false,
+)
+    if profiled
+        names = MIN_POWER_UC_NAMES
+    else
+        names = STATIC_MIN_NAMES
+    end
+    function ramp_rows(out)
+        sys, unit = _min_power_system(MIN_POWER_VALUES)
+        PSY.set_commitment_mode!(unit, PSY.CommitmentModes.MUST_RUN)
+        out && _schedule_outage!(sys, unit, _maintenance)
+        # Ramp slacks keep the drop, which exceeds the unit's ramp-down limit, from failing
+        # the build.
+        _, container = _built_min_power_container(
+            sys;
+            formulation = ThermalCompactUnitCommitment,
+            names = names,
+            use_slacks = true,
+        )
+        return _ramp_rows(container, ThermalStandard), unit
+    end
+    rows, unit = ramp_rows(true)
+    ref, _ = ramp_rows(false)
+    pmin = if profiled
+        PSY.get_max_active_power(unit, u"SU") .* MIN_POWER_VALUES
+    else
+        fill(PSY.get_active_power_limits(unit, u"SU").min, 24)
+    end
+    shift = _status_level(pmin, _OUT_STEPS) .- _status_level(pmin, ())
+    @test any(!iszero, shift)
+    for t in 1:24
+        @test JuMP.normalized_rhs(rows.up["Brighton", t]) -
+              JuMP.normalized_rhs(ref.up["Brighton", t]) ≈ -shift[t] atol = 1e-9
+        @test JuMP.normalized_rhs(rows.dn["Brighton", t]) -
+              JuMP.normalized_rhs(ref.dn["Brighton", t]) ≈ shift[t] atol = 1e-9
+    end
+end
+
+# Scale every load's forecast by `factor`, keeping the metadata of each series.
+function _scale_load_forecasts!(sys, factor)
+    for load in PSY.get_components(PSY.PowerLoad, sys)
+        ts = PSY.get_time_series(PSY.Deterministic, load, "max_active_power")
+        data = SortedDict(k => factor .* v for (k, v) in PSY.get_data(ts))
+        PSY.remove_time_series!(sys, PSY.Deterministic, load, "max_active_power")
+        PSY.add_time_series!(sys, load, PSY.Deterministic(ts, data))
+    end
+    return
+end
+
+# Brighton must-run on c_sys5_uc with no minimum times, a ramp-up of `ramp_up(pmin)` per
+# minute (loose by default) and a ramp-down of `ramp_down` times its minimum per hour; at the
+# default of one half, a drop from its minimum to zero in one step is infeasible.
+# `pattern(t0, h)` is 1.0 where the unit is out at step `h` of the forecast window starting at
+# `t0`; values between 0 and 1 are not valid schedules.
+# The model starts at `initial_time`. The loads are scaled by `load_factor`. A `min_fraction`
+# lowers the maximum so that the minimum is that fraction of it. With `must_run = false` the
+# unit keeps its default commitment mode. With `others_ramp_freely`, every other unit can
+# cover its whole range in one step. `use_slacks` adds ramp slacks to its device model.
+# A `minimum` sets its minimum in p.u. With `min_power_series`, its device model maps a
+# minimum power series that is its minimum where it is in service and zero where it is out.
+# `time_limits` and `time_at_status` are its minimum up and down times and its time at its
+# initial status, in minutes.
+function _slow_must_run_model(
+    formulation;
+    initial_power,
+    pattern,
+    initial_time = nothing,
+    ramp_down = 0.5,
+    min_fraction = nothing,
+    load_factor = 0.4,
+    must_run = true,
+    others_ramp_freely = false,
+    ramp_up = _ -> 100.0,
+    use_slacks = false,
+    minimum = nothing,
+    min_power_series = false,
+    time_limits = nothing,
+    time_at_status = nothing,
+)
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
+    _scale_load_forecasts!(sys, load_factor)
+    unit = get_component(ThermalStandard, sys, "Brighton")
+    if must_run
+        PSY.set_commitment_mode!(unit, PSY.CommitmentModes.MUST_RUN)
+    end
+    if others_ramp_freely
+        for g in PSY.get_components(ThermalStandard, sys)
+            g === unit && continue
+            ramp = PSY.get_active_power_limits(g, u"SU").max
+            PSY.set_ramp_limits!(g, (up = ramp * u"SU/minute", down = ramp * u"SU/minute"))
+        end
+    end
+    _set_minimum!(unit, minimum)
+    _set_min_fraction!(unit, min_fraction)
+    PSY.set_time_limits!(unit, time_limits)
+    isnothing(time_at_status) || PSY.set_time_at_status!(unit, time_at_status)
+    pmin = PSY.get_active_power_limits(unit, u"SU").min
+    PSY.set_ramp_limits!(
+        unit,
+        (up = ramp_up(pmin) * u"SU/minute", down = ramp_down * pmin / 60 * u"SU/minute"),
+    )
+    PSY.set_active_power!(unit, initial_power(pmin) * u"SU")
+    data = SortedDict{Dates.DateTime, Vector{Float64}}(
+        t0 => [1.0 - pattern(t0, h) for h in 1:24] for
+        t0 in PSY.get_forecast_initial_times(sys)
+    )
+    PSY.add_time_series!(
+        sys,
+        unit,
+        PSY.Deterministic(;
+            name = POM.AVAILABLE_SCHEDULE,
+            data = data,
+            resolution = Hour(1),
+        ),
+    )
+    time_series_names = POM.get_default_time_series_names(ThermalStandard, formulation)
+    if min_power_series
+        pmin_mw = PSY.get_active_power_limits(unit, u"MW").min
+        PSY.add_time_series!(
+            sys,
+            unit,
+            PSY.Deterministic(;
+                name = "min_active_power",
+                data = SortedDict{Dates.DateTime, Vector{Float64}}(
+                    t0 => [pmin_mw * (1.0 - pattern(t0, h)) for h in 1:24] for
+                    t0 in PSY.get_forecast_initial_times(sys)
+                ),
+                resolution = Hour(1),
+                PSB.natural_units("active_power", "MW")...,
+            ),
+        )
+        time_series_names[MinActivePowerTimeSeriesParameter] = "min_active_power"
+    end
+    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    set_device_model!(
+        template,
+        DeviceModel(ThermalStandard, formulation; use_slacks, time_series_names),
+    )
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    if isnothing(initial_time)
+        kwargs = (;)
+    else
+        kwargs = (; initial_time = initial_time)
+    end
+    return DecisionModel(
+        template,
+        sys;
+        optimizer = HiGHS_optimizer,
+        initialize_model = false,
+        kwargs...,
+    )
+end
+
+_set_min_fraction!(_, ::Nothing) = nothing
+
+_set_minimum!(_, ::Nothing) = nothing
+
+function _set_minimum!(unit, pmin::Float64)
+    pmax = PSY.get_active_power_limits(unit, u"SU").max
+    PSY.set_active_power_limits!(unit, (min = pmin * u"SU", max = pmax * u"SU"))
+    return
+end
+
+function _set_min_fraction!(unit, fraction::Float64)
+    pmin = PSY.get_active_power_limits(unit, u"SU").min
+    PSY.set_active_power_limits!(unit, (min = pmin * u"SU", max = pmin / fraction * u"SU"))
+    return
+end
+
+# The run status and the solver termination status of the model, built and solved.
+function _slow_must_run_solve(formulation; kwargs...)
+    model = _slow_must_run_model(formulation; kwargs...)
+    @test _build_for_log(model) == ModelBuildStatus.BUILT
+    run = solve!(model; console_level = Logging.AboveMaxLevel)
+    jump_model = IOM.get_jump_model(IOM.get_optimization_container(model))
+    return (run = run, termination = JuMP.termination_status(jump_model))
+end
+
+_solves(result) = result.run == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+_infeasible(result) = result.termination == MOI.INFEASIBLE
+
+# Whether the build fails because the ramp rows of the unit cannot follow its outage.
+function _fails_on_outage_ramp(formulation; kwargs...)
+    model = _slow_must_run_model(formulation; kwargs...)
+    return _build_for_log(model) == ModelBuildStatus.FAILED &&
+           occursin("so its ramp rows are infeasible", _read_build_log(model))
+end
+
+const _SECOND_WINDOW = DateTime("2024-01-02T00:00:00")
+
+# In the first window the schedule has no value before the start, so the initial power decides
+# whether the unit was in service: from zero there is no drop to ramp down, from the minimum
+# there is. The compact formulation agrees with the standard one in both cases; both detect
+# the drop they cannot ramp down when they are built.
+@testset "A must-run unit out at the first step of the first window, initial power zero" begin
+    for formulation in (ThermalStandardUnitCommitment, ThermalCompactUnitCommitment)
+        @test _solves(
+            _slow_must_run_solve(
+                formulation;
+                initial_power = _ -> 0.0,
+                pattern = (_, _) -> 1.0,
+            ),
+        )
+    end
+end
+
+@testset "A must-run unit out at the first step of the first window, initial power at the minimum" begin
+    kwargs = (; initial_power = pmin -> pmin, pattern = (_, _) -> 1.0)
+    for formulation in (ThermalStandardUnitCommitment, ThermalCompactUnitCommitment)
+        fails = _fails_on_outage_ramp(formulation; kwargs...)
+        @test fails
+    end
+end
+
+# A later window reads the unit's status before its start from the schedule, not from the
+# stored initial power, which a simulation does not update between windows.
+@testset "A must-run compact unit in a window starting mid-outage follows the schedule" begin
+    # Out through the previous window and this one: no drop at the first step, even with the
+    # stored initial power still at the minimum. The standard formulation, given the initial
+    # power a simulation would carry over (zero), agrees.
+    @test _solves(
+        _slow_must_run_solve(
+            ThermalCompactUnitCommitment;
+            initial_power = pmin -> pmin,
+            pattern = (_, _) -> 1.0,
+            initial_time = _SECOND_WINDOW,
+        ),
+    )
+    @test _solves(
+        _slow_must_run_solve(
+            ThermalStandardUnitCommitment;
+            initial_power = _ -> 0.0,
+            pattern = (_, _) -> 1.0,
+            initial_time = _SECOND_WINDOW,
+        ),
+    )
+    # In service through the previous window and out through this one: the drop from the
+    # minimum at the first step must respect the ramp, even with a stored initial power of
+    # zero, so the build fails. The standard formulation, given the minimum as initial power,
+    # fails the same way.
+    function out_from_second_window(t0, _)
+        if t0 >= _SECOND_WINDOW
+            return 1.0
+        else
+            return 0.0
+        end
+    end
+    @test _fails_on_outage_ramp(
+        ThermalCompactUnitCommitment;
+        initial_power = _ -> 0.0,
+        pattern = out_from_second_window,
+        initial_time = _SECOND_WINDOW,
+    )
+    @test _fails_on_outage_ramp(
+        ThermalStandardUnitCommitment;
+        initial_power = pmin -> pmin,
+        pattern = out_from_second_window,
+        initial_time = _SECOND_WINDOW,
+    )
+    # The same window with a ramp-down that covers the drop solves: the failure above is the
+    # ramp, not the outage itself.
+    @test _solves(
+        _slow_must_run_solve(
+            ThermalCompactUnitCommitment;
+            initial_power = _ -> 0.0,
+            pattern = out_from_second_window,
+            initial_time = _SECOND_WINDOW,
+            ramp_down = 2.0,
+        ),
+    )
+end
+
+# With a minimum at 80% of the maximum, a ramp-down of half the minimum covers the whole range
+# in one step, but not the drop from the minimum to zero at an outage. The ramp rows of a
+# scheduled must-run unit stay, so that drop is ramp-limited and fails the build. The loads
+# stay at full size, so the minimum of the units in service does not exceed them.
+@testset "Ramp rows stay for a scheduled must-run unit with a narrow range under $(formulation)" for formulation in
+                                                                                                     (
+    ThermalStandardUnitCommitment,
+    ThermalCompactUnitCommitment,
+)
+    kwargs = (;
+        initial_power = pmin -> pmin,
+        pattern = (_, h) -> _maintenance(h),
+        min_fraction = 0.8,
+        load_factor = 1.0,
+    )
+    model = _slow_must_run_model(formulation; kwargs..., ramp_down = 2.0)
+    @test _build_for_log(model) == ModelBuildStatus.BUILT
+    @test "Brighton" in axes(_ramp_rows(_container(model), ThermalStandard).up, 1)
+    fails = _fails_on_outage_ramp(formulation; kwargs...)
+    @test fails
+    @test _solves(_slow_must_run_solve(formulation; kwargs..., ramp_down = 2.0))
+end
+
+# A dispatch formulation without a feedforward has the constant commitment 1: an out unit
+# drops from at least its minimum to zero, so a scheduled unit keeps its ramp rows even when
+# its range is narrow. A drop beyond the ramp-down limit fails the build. The other units ramp
+# freely, so they can pick up its output.
+@testset "Ramp rows stay for a scheduled unit with a narrow range under $(formulation)" for formulation in
+                                                                                            (
+    ThermalStandardDispatch,
+    ThermalCompactDispatch,
+)
+    kwargs = (;
+        initial_power = pmin -> pmin,
+        pattern = (_, h) -> _maintenance(h),
+        min_fraction = 0.8,
+        load_factor = 1.0,
+        must_run = false,
+        others_ramp_freely = true,
+    )
+    model = _slow_must_run_model(formulation; kwargs..., ramp_down = 2.0)
+    @test _build_for_log(model) == ModelBuildStatus.BUILT
+    @test "Brighton" in axes(_ramp_rows(_container(model), ThermalStandard).up, 1)
+    fails = _fails_on_outage_ramp(formulation; kwargs...)
+    @test fails
+    @test _solves(_slow_must_run_solve(formulation; kwargs..., ramp_down = 2.0))
+end
+
+# A unit with a constant commitment holds at least its minimum while in service, and its power
+# above the minimum is fixed to zero while out: without ramp slacks, an outage whose drop from
+# the minimum exceeds the ramp-down limit, or a return to the minimum beyond the ramp-up limit,
+# makes the ramp rows infeasible. The build fails and names the unit, the step and the limit.
+@testset "An outage beyond the ramp limits of a constant-commitment unit fails the build under $(formulation)" for (
+    formulation,
+    must_run,
+) in (
+    (ThermalStandardUnitCommitment, true),
+    (ThermalCompactUnitCommitment, true),
+    (ThermalStandardDispatch, false),
+    (ThermalCompactDispatch, false),
+)
+    kwargs = (;
+        initial_power = pmin -> pmin,
+        pattern = (_, h) -> _maintenance(h),
+        min_fraction = 0.8,
+        load_factor = 1.0,
+        must_run = must_run,
+        others_ramp_freely = true,
+    )
+    dropping = _slow_must_run_model(formulation; kwargs...)
+    @test _build_for_log(dropping) == ModelBuildStatus.FAILED
+    @test occursin(
+        r"ThermalStandard Brighton goes out of service at step 3, .* ramp-down limit of",
+        _read_build_log(dropping),
+    )
+    returning = _slow_must_run_model(
+        formulation;
+        kwargs...,
+        ramp_down = 2.0,
+        ramp_up = pmin -> 0.5 * pmin / 60,
+    )
+    @test _build_for_log(returning) == ModelBuildStatus.FAILED
+    @test occursin(
+        r"ThermalStandard Brighton returns to service at step 6, .* ramp-up limit of",
+        _read_build_log(returning),
+    )
+    # Ramp slacks absorb the shortfall, and a ramp-down that covers the drop needs none.
+    with_slacks = _slow_must_run_model(formulation; kwargs..., use_slacks = true)
+    @test _build_for_log(with_slacks) == ModelBuildStatus.BUILT
+    covered = _slow_must_run_model(formulation; kwargs..., ramp_down = 2.0)
+    @test _build_for_log(covered) == ModelBuildStatus.BUILT
+end
+
+# The status before a later window is the last value of the previous forecast window, which
+# the model does not read otherwise. A value there that is not 0 or 1 is rejected.
+@testset "A status before the window that is not 0 or 1 is rejected" begin
+    half_at_end_of_first_window(t0, h) = 0.5 * (t0 < _SECOND_WINDOW && h == 24)
+    model = _slow_must_run_model(
+        ThermalCompactUnitCommitment;
+        initial_power = pmin -> pmin,
+        pattern = half_at_end_of_first_window,
+        initial_time = _SECOND_WINDOW,
+    )
+    @test _build_for_log(model) == ModelBuildStatus.FAILED
+    # The log prints the error message with its quotes escaped.
+    @test occursin(
+        r"ThermalStandard \\?\"Brighton\\?\" has value 0\.5 at 2024-01-01T23:00:00",
+        _read_build_log(model),
+    )
+end
+
+# A compact dispatch template whose unit's on status a semicontinuous feedforward supplies.
+function _compact_dispatch_ff_template(; use_slacks = false)
+    device_model = DeviceModel(
+        ThermalStandard,
+        ThermalCompactDispatch;
+        time_series_names = MIN_POWER_UC_NAMES,
+        use_slacks,
+    )
+    attach_feedforward!(
+        device_model,
+        SemiContinuousFeedforward(;
+            component_type = ThermalStandard,
+            source = OnVariable,
+            affected_values = [PowerAboveMinimumVariable],
+        ),
+    )
+    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    set_device_model!(template, device_model)
+    return template
+end
+
+# Without a feedforward the on status of a compact dispatch unit is the constant 1, so an
+# outage enters its ramp rows as the drop to zero and the return from it, as for a must-run
+# unit.
+@testset "Compact dispatch without a feedforward: ramp level term follows the outage" begin
+    function ramp_rows(out)
+        sys, unit = _min_power_system(MIN_POWER_VALUES)
+        out && _schedule_outage!(sys, unit, _maintenance)
+        # Ramp slacks keep the drop, which exceeds the unit's ramp-down limit, from failing
+        # the build.
+        _, container = _built_min_power_container(
+            sys;
+            formulation = ThermalCompactDispatch,
+            use_slacks = true,
+        )
+        return _ramp_rows(container, ThermalStandard), unit
+    end
+    rows, unit = ramp_rows(true)
+    ref, _ = ramp_rows(false)
+    pmin = PSY.get_max_active_power(unit, u"SU") .* MIN_POWER_VALUES
+    shift = _status_level(pmin, _OUT_STEPS) .- _status_level(pmin, ())
+    @test any(!iszero, shift)
+    for t in 1:24
+        @test JuMP.normalized_rhs(rows.up["Brighton", t]) -
+              JuMP.normalized_rhs(ref.up["Brighton", t]) ≈ -shift[t] atol = 1e-9
+        @test JuMP.normalized_rhs(rows.dn["Brighton", t]) -
+              JuMP.normalized_rhs(ref.dn["Brighton", t]) ≈ shift[t] atol = 1e-9
+    end
+end
+
+# A feedforward supplies the on status of a compact dispatch unit through the
+# `OnStatusParameter`. An out step enters its level term as a zero status, so the terms
+# touching an out step drop. The up row also carries the start allowance on the status, which
+# changes at the out steps, so only its other steps isolate the level term.
+@testset "Compact dispatch with feedforward: ramp level term drops at the out steps" begin
+    function ramp_rows(out)
+        sys, unit = _min_power_system(MIN_POWER_VALUES)
+        out && _schedule_outage!(sys, unit, _maintenance)
+        container = _container(_built_model(_compact_dispatch_ff_template(), sys))
+        status = IOM.get_parameter_array(container, OnStatusParameter, ThermalStandard)
+        @test all(t -> isone(status["Brighton", t]), 1:24)
+        return _ramp_rows(container, ThermalStandard), unit
+    end
+    rows, unit = ramp_rows(true)
+    ref, _ = ramp_rows(false)
+    pmin = PSY.get_max_active_power(unit, u"SU") .* MIN_POWER_VALUES
+    dropped = (first(_OUT_STEPS)):(last(_OUT_STEPS) + 1)
+    for t in 2:24
+        delta = 0.0
+        if t in dropped
+            delta = pmin[t] - pmin[t - 1]
+        end
+        if !(t in _OUT_STEPS)
+            @test JuMP.normalized_rhs(rows.up["Brighton", t]) -
+                  JuMP.normalized_rhs(ref.up["Brighton", t]) ≈ delta atol = 1e-9
+        end
+        @test JuMP.normalized_rhs(rows.dn["Brighton", t]) -
+              JuMP.normalized_rhs(ref.dn["Brighton", t]) ≈ -delta atol = 1e-9
+    end
+end
+
+# Under a feedforward a must-run compact dispatch unit has no `OnStatusParameter`: its
+# commitment is the constant 1, so an outage enters its ramp rows as the drop to zero and the
+# return from it, as in the compact commitment formulations.
+@testset "Compact dispatch must-run with feedforward: ramp level term follows the outage" begin
+    function ramp_rows(out)
+        sys, unit = _min_power_system(MIN_POWER_VALUES)
+        PSY.set_commitment_mode!(unit, PSY.CommitmentModes.MUST_RUN)
+        out && _schedule_outage!(sys, unit, _maintenance)
+        # Ramp slacks keep the drop, which exceeds the unit's ramp-down limit, from failing
+        # the build.
+        template = _compact_dispatch_ff_template(; use_slacks = true)
+        container = _container(_built_model(template, sys))
+        @test !(
+            "Brighton" in
+            POM._parameter_names(container, POM.OnStatusParameter, ThermalStandard)
+        )
+        return _ramp_rows(container, ThermalStandard), unit
+    end
+    rows, unit = ramp_rows(true)
+    ref, _ = ramp_rows(false)
+    pmin = PSY.get_max_active_power(unit, u"SU") .* MIN_POWER_VALUES
+    shift = _status_level(pmin, _OUT_STEPS) .- _status_level(pmin, ())
+    @test any(!iszero, shift)
+    for t in 1:24
+        @test JuMP.normalized_rhs(rows.up["Brighton", t]) -
+              JuMP.normalized_rhs(ref.up["Brighton", t]) ≈ -shift[t] atol = 1e-9
+        @test JuMP.normalized_rhs(rows.dn["Brighton", t]) -
+              JuMP.normalized_rhs(ref.dn["Brighton", t]) ≈ shift[t] atol = 1e-9
+    end
+end
+
 # Rises and drops of the minimum. Step 1 has the static minimum 0.5.
 const DISPATCH_VALUES = vcat(0.5, 0.6, 0.6, 0.5, fill(0.5, 20))
 
@@ -1182,33 +1727,34 @@ const DISPATCH_VALUES = vcat(0.5, 0.6, 0.6, 0.5, fill(0.5, 20))
     end
 end
 
-function _compact_dispatch_ff_container(values, status::Vector{Float64})
-    sys, unit = _min_power_system(values)
-    return unit, _compact_dispatch_ff_build(sys, status)
-end
-
 const LEVEL_VALUES = vcat(0.5, 0.6, 0.7, 0.5, 0.6, 0.4, 0.5, fill(0.5, 17))
 
 # The compact dispatch rows have a term `Pmin_t - Pmax` on the status s_t in the up row, from
-# the start allowance. The term of the level change is what the pass adds on top of it. The
-# status terms are numbers, so they are in the right side of the row.
+# the start allowance. The term of the level change is what the pass adds on top of it. With
+# the statuses `values = (s_t, s_{t-1})` written before the build, every status term sits on
+# the right-hand side.
 function _level_term(row, ref_row, base_shift, values)
-    return JuMP.normalized_rhs(ref_row) - JuMP.normalized_rhs(row) - base_shift * values[1]
+    rhs = JuMP.normalized_rhs(ref_row) - JuMP.normalized_rhs(row)
+    return rhs - base_shift * values[1]
 end
 
 _relaxes(::JuMP.MOI.LessThan, term, exact) = term <= exact + 1e-9
 _relaxes(::JuMP.MOI.GreaterThan, term, exact) = term >= exact - 1e-9
 _row_set(row) = JuMP.constraint_object(row).set
 
+function _level_terms(prof, ref, pmax, t, values)
+    base_shift = pmax * (LEVEL_VALUES[t] - 0.5)
+    up = _level_term(prof.up["Brighton", t], ref.up["Brighton", t], base_shift, values)
+    dn = _level_term(prof.dn["Brighton", t], ref.dn["Brighton", t], 0.0, values)
+    return up, dn
+end
+
 function _check_level_term(prof, ref, pmax, t, values)
     delta = pmax * (LEVEL_VALUES[t] - LEVEL_VALUES[t - 1])
-    base_shift = pmax * (LEVEL_VALUES[t] - 0.5)
     exact = delta * values[1] * values[2]
-    up_row, dn_row = prof.up["Brighton", t], prof.dn["Brighton", t]
-    up = _level_term(up_row, ref.up["Brighton", t], base_shift, values)
-    dn = _level_term(dn_row, ref.dn["Brighton", t], 0.0, values)
-    @test _relaxes(_row_set(up_row), up, exact)
-    @test _relaxes(_row_set(dn_row), dn, -exact)
+    up, dn = _level_terms(prof, ref, pmax, t, values)
+    @test _relaxes(_row_set(prof.up["Brighton", t]), up, exact)
+    @test _relaxes(_row_set(prof.dn["Brighton", t]), dn, -exact)
     if isone(values[1] * values[2])
         @test up ≈ exact
         @test dn ≈ -exact
@@ -1216,31 +1762,60 @@ function _check_level_term(prof, ref, pmax, t, values)
     return
 end
 
-# Each step t sees every pair (s_t, s_t-1) in {0, 1}^2 across these four status patterns.
-@testset "Compact dispatch ramp level term: affine in the status" begin
-    for status in (zeros(24), ones(24), Float64.(isodd.(1:24)), Float64.(iseven.(1:24)))
-        unit, profiled = _compact_dispatch_ff_container(LEVEL_VALUES, status)
-        _, ref_container = _compact_dispatch_ff_container(fill(0.5, 24), status)
-        pmax = PSY.get_max_active_power(unit, u"SU")
-        prof = _ramp_rows(profiled, ThermalStandard)
-        ref = _ramp_rows(ref_container, ThermalStandard)
+# The profiled and reference models rebuilt with the same status pattern.
+function _level_rows(profiled, reference, pattern)
+    prof = _ramp_rows(
+        _rebuild_with_on_status!(profiled..., ThermalStandard, "Brighton", pattern),
+        ThermalStandard,
+    )
+    ref = _ramp_rows(
+        _rebuild_with_on_status!(reference..., ThermalStandard, "Brighton", pattern),
+        ThermalStandard,
+    )
+    return prof, ref
+end
+
+@testset "Compact dispatch ramp level term: affine in the status parameters" begin
+    unit, prof_model, prof_device = _compact_dispatch_ff_model(LEVEL_VALUES)
+    _, ref_model, ref_device = _compact_dispatch_ff_model(fill(0.5, 24))
+    profiled = (prof_model, prof_device)
+    reference = (ref_model, ref_device)
+    pmax = PSY.get_max_active_power(unit, u"SU")
+    steps = [t for t in 2:24 if !iszero(LEVEL_VALUES[t] - LEVEL_VALUES[t - 1])]
+    # Together the four patterns give every pair (s_t, s_{t-1}) at every step.
+    patterns = (
+        ones(24),
+        zeros(24),
+        Float64.(isodd.(1:24)),
+        Float64.(iseven.(1:24)),
+    )
+    dn_terms = Dict{Tuple{Int, Float64}, Float64}()
+    for pattern in patterns
+        prof, ref = _level_rows(profiled, reference, pattern)
         @test "Brighton" in axes(prof.up, 1)
-        for t in 2:24
-            iszero(LEVEL_VALUES[t] - LEVEL_VALUES[t - 1]) && continue
-            _check_level_term(prof, ref, pmax, t, (status[t], status[t - 1]))
+        for t in steps
+            values = (pattern[t], pattern[t - 1])
+            _check_level_term(prof, ref, pmax, t, values)
+            if values[1] == values[2]
+                dn_terms[(t, values[1])] = last(_level_terms(prof, ref, pmax, t, values))
+            end
         end
+    end
+    # The statuses carry the term, not a constant of the row.
+    for t in steps
+        @test !(dn_terms[(t, 1.0)] ≈ dn_terms[(t, 0.0)])
     end
 end
 
 @testset "Compact dispatch ramp level term: fixed status pattern" begin
+    unit, prof_model, prof_device = _compact_dispatch_ff_model(LEVEL_VALUES)
+    _, ref_model, ref_device = _compact_dispatch_ff_model(fill(0.5, 24))
+    pmax = PSY.get_max_active_power(unit, u"SU")
     # On-on steps 2, 3, 6; shut-downs 4, 7; start-up 5. Each step changes the minimum.
     pattern = vcat(1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 0.0, fill(1.0, 17))
-    unit, profiled = _compact_dispatch_ff_container(LEVEL_VALUES, pattern)
-    _, ref_container = _compact_dispatch_ff_container(fill(0.5, 24), pattern)
-    pmax = PSY.get_max_active_power(unit, u"SU")
-    prof = _ramp_rows(profiled, ThermalStandard)
-    ref = _ramp_rows(ref_container, ThermalStandard)
-    status = IOM.get_parameter_array(profiled, OnStatusParameter, ThermalStandard)
+    prof, ref = _level_rows((prof_model, prof_device), (ref_model, ref_device), pattern)
+    status = IOM.get_parameter_array(
+        IOM.get_optimization_container(prof_model), OnStatusParameter, ThermalStandard)
     @test [status["Brighton", t] for t in 1:24] == pattern
     on_on = Int[]
     for t in 2:24
@@ -1616,7 +2191,7 @@ end
     end
 end
 
-function _pump_feedforward_container(status::Vector{Float64}; profiled)
+function _pump_feedforward_container(; profiled)
     sys, pump = _pump_system(; profiled = profiled)
     ff = SemiContinuousFeedforward(;
         component_type = HydroPumpTurbine,
@@ -1630,42 +2205,51 @@ function _pump_feedforward_container(status::Vector{Float64}; profiled)
         attributes = Dict{String, Any}("reservation" => false),
     )
     attach_feedforward!(device_model, ff)
-    container = _build_with_on_status(
-        sys, CopperPlateNetworkModel, device_model, PSY.get_name(pump), status)
-    return container, pump
+    model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+    # A profiled pump carries a minimum power series, so it rebuilds instead of holding its
+    # statuses as JuMP parameters.
+    mock_construct_device!(model, device_model; built_for_recurrent_solves = !profiled)
+    return IOM.get_optimization_container(model), pump, model, device_model
 end
 
-# The status term of the lower range expression: its constant with the unit on minus the
-# constant with the unit off.
-function _pump_lb_status_terms(; profiled)
-    on, pump = _pump_feedforward_container(ones(24); profiled = profiled)
-    off, _ = _pump_feedforward_container(zeros(24); profiled = profiled)
+@testset "Pump with feedforward: lower expression coefficient is -Pmax * series" begin
+    _, pump, model, device_model = _pump_feedforward_container(; profiled = true)
     name = PSY.get_name(pump)
-    expr_on = IOM.get_expression(on, ActivePowerRangeExpressionLB, HydroPumpTurbine)
-    expr_off = IOM.get_expression(off, ActivePowerRangeExpressionLB, HydroPumpTurbine)
-    terms = [
-        JuMP.constant(expr_on[name, t]) - JuMP.constant(expr_off[name, t]) for t in 1:24
-    ]
-    return terms, pump
-end
-
-@testset "Pump with feedforward: lower expression status term is -Pmax * series" begin
-    terms, pump = _pump_lb_status_terms(; profiled = true)
     pmax = PSY.get_max_active_power(pump, u"SU")
-    @test terms ≈ -pmax .* PUMP_GEN_MIN_VALUES
+    function constants(pattern)
+        container =
+            _rebuild_with_on_status!(model, device_model, HydroPumpTurbine, name, pattern)
+        expr = IOM.get_expression(container, ActivePowerRangeExpressionLB, HydroPumpTurbine)
+        return [JuMP.constant(expr[name, t]) for t in 1:24]
+    end
+    on = constants(ones(24))
+    off = constants(zeros(24))
+    for t in 1:24
+        @test on[t] - off[t] ≈ -pmax * PUMP_GEN_MIN_VALUES[t]
+    end
 end
 
 @testset "Pump with feedforward without a series keeps the static minimum" begin
-    terms, pump = _pump_lb_status_terms(; profiled = false)
+    container, pump, _, _ = _pump_feedforward_container(; profiled = false)
+    name = PSY.get_name(pump)
     pmin = PSY.get_active_power_limits(pump, u"SU").min
-    @test terms ≈ fill(-pmin, 24)
+    param = IOM.get_parameter_array(container, OnStatusParameter, HydroPumpTurbine)
+    expr = IOM.get_expression(container, ActivePowerRangeExpressionLB, HydroPumpTurbine)
+    for t in 1:24
+        @test JuMP.coefficient(expr[name, t], param[name, t]) ≈ -pmin
+    end
 end
 
-function _multi_start_must_run_container(; profiled)
-    sys = PSB.build_system(PSITestSystems, "c_sys5_pglib")
+function _multi_start_must_run_model(; profiled, values = MIN_POWER_VALUES, out = false)
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_pglib"))
     unit = get_component(ThermalMultiStart, sys, "115_STEAM_1")
     PSY.set_commitment_mode!(unit, PSY.CommitmentModes.MUST_RUN)
-    profiled && add_min_power_series!(sys, unit, MIN_POWER_VALUES)
+    profiled && add_min_power_series!(sys, unit, values)
+    if out
+        ramp = PSY.get_active_power_limits(unit, u"SU").max
+        PSY.set_ramp_limits!(unit, (up = ramp * u"SU/minute", down = ramp * u"SU/minute"))
+        _schedule_outage!(sys, unit, _maintenance)
+    end
     template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, ThermalStandard, ThermalStandardDispatch)
@@ -1681,7 +2265,36 @@ function _multi_start_must_run_container(; profiled)
     )
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) == ModelBuildStatus.BUILT
+    return unit, model
+end
+
+function _multi_start_must_run_container(; kwargs...)
+    unit, model = _multi_start_must_run_model(; kwargs...)
     return unit, IOM.get_optimization_container(model)
+end
+
+# A minimum above the maximum at an out step is not validated. The upper rows of the out
+# steps have a zero ceiling, so that minimum cannot give them a negative right side.
+@testset "Multi-start must-run upper rows: zero ceiling at the out steps" begin
+    values = copy(MIN_POWER_VALUES)
+    values[first(_OUT_STEPS)] = 1.2
+    unit, model = _multi_start_must_run_model(; profiled = true, values, out = true)
+    container = IOM.get_optimization_container(model)
+    pmax = PSY.get_max_active_power(unit, u"SU")
+    name = "115_STEAM_1"
+    for meta in ("ubon", "uboff")
+        rows = IOM.get_constraint(
+            container,
+            IOM.ConstraintKey(ActivePowerVariableLimitsConstraint, ThermalMultiStart, meta),
+        )
+        steps = axes(rows, 2)
+        for t in intersect(steps, _OUT_STEPS)
+            @test JuMP.normalized_rhs(rows[name, t]) ≈ 0.0 atol = 1e-9
+        end
+        for t in setdiff(steps, _OUT_STEPS)
+            @test JuMP.normalized_rhs(rows[name, t]) ≈ pmax - pmax * values[t] atol = 1e-9
+        end
+    end
 end
 
 @testset "Multi-start must-run ramp level term: the right side shifts by the Pmin change" begin
@@ -1767,4 +2380,367 @@ end
         actual, expected = limit_at(thermal_rows, thermal, thermal_on, t, static_min)
         @test actual ≈ expected
     end
+end
+
+function _power_of(model, ::Type{V}, name) where {V}
+    res = IOM.OptimizationProblemOutputs(model)
+    power = read_variable(
+        res,
+        "ActivePowerVariable__$(nameof(V))";
+        table_format = TableFormat.WIDE,
+    )
+    return power[!, name]
+end
+
+# Ramp and minimum up and down time rows stay in the model, so the outage is feasible only
+# when every unit can cover its whole range in one step and the out unit has no minimum
+# times.
+function _allow_outage_transitions!(sys, unit)
+    for g in PSY.get_components(PSY.ThermalStandard, sys)
+        ramp = PSY.get_active_power_limits(g, u"SU").max
+        PSY.set_ramp_limits!(g, (up = ramp * u"SU/minute", down = ramp * u"SU/minute"))
+    end
+    PSY.set_time_limits!(unit, nothing)
+    return
+end
+
+@testset "A unit with minimum and maximum series scheduled out builds and is off under $(formulation)" for formulation in
+                                                                                                           (
+    ThermalStandardUnitCommitment,
+    ThermalBasicUnitCommitment,
+    ThermalStandardDispatch,
+)
+    sys, unit = _min_power_system(MIN_POWER_VALUES)
+    _allow_outage_transitions!(sys, unit)
+    _schedule_outage!(sys, unit, _maintenance)
+    model, container = _built_min_power_container(sys; formulation = formulation)
+    pmax = PSY.get_max_active_power(unit, u"SU")
+    rows = _limit_rows(container, "lb")
+    for t in setdiff(1:24, _OUT_STEPS)
+        func = JuMP.constraint_object(rows["Brighton", t]).func
+        if formulation == ThermalStandardDispatch
+            @test JuMP.normalized_rhs(rows["Brighton", t]) ≈ pmax * MIN_POWER_VALUES[t]
+        else
+            on = IOM.get_variable(container, OnVariable, ThermalStandard)
+            @test JuMP.coefficient(func, on["Brighton", t]) ≈ -pmax * MIN_POWER_VALUES[t]
+        end
+    end
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    power = _power_of(model, ThermalStandard, "Brighton")
+    @test all(iszero, power[collect(_OUT_STEPS)])
+end
+
+@testset "A must-run compact unit with minimum and maximum series scheduled out is off" begin
+    sys, unit = _min_power_system(MIN_POWER_VALUES)
+    PSY.set_commitment_mode!(unit, PSY.CommitmentModes.MUST_RUN)
+    _allow_outage_transitions!(sys, unit)
+    _schedule_outage!(sys, unit, _maintenance)
+    model, container =
+        _built_min_power_container(sys; formulation = ThermalCompactUnitCommitment)
+    pmax = PSY.get_max_active_power(unit, u"SU")
+    ub = _time_series_upper_rows(container)
+    for t in 1:24
+        if t in _OUT_STEPS
+            expected = 0.0
+        else
+            expected = pmax - pmax * MIN_POWER_VALUES[t]
+        end
+        @test JuMP.normalized_rhs(ub["Brighton", t]) ≈ expected atol = 1e-12
+    end
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    output = read_aux_variable(
+        IOM.OptimizationProblemOutputs(model),
+        "PowerOutput__ThermalStandard";
+        table_format = TableFormat.WIDE,
+    )[
+        !,
+        "Brighton",
+    ]
+    @test all(t -> isapprox(output[t], 0.0; atol = 1e-6), _OUT_STEPS)
+end
+
+@testset "Minimum above the maximum series: rejected in service, accepted while out" begin
+    for (step, status) in ((7, ModelBuildStatus.FAILED), (4, ModelBuildStatus.BUILT))
+        max_values = ones(24)
+        max_values[step] = 0.5
+        sys, unit = _min_power_system(fill(0.6, 24); max_values)
+        _schedule_outage!(sys, unit, _maintenance)
+        model = _min_power_uc_model(sys)
+        output_dir = mktempdir(; cleanup = true)
+        @test build!(model; output_dir = output_dir) == status
+        log = read(joinpath(output_dir, "operation_problem.log"), String)
+        @test occursin(
+            "MinActivePowerTimeSeriesParameter for Brighton at step $step",
+            log,
+        ) ==
+              (status == ModelBuildStatus.FAILED)
+    end
+end
+
+@testset "A hydro unit with minimum and maximum series scheduled out builds and is off under $(formulation)" for formulation in
+                                                                                                                 (
+    HydroDispatchRunOfRiver,
+    HydroCommitmentRunOfRiver,
+)
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy"))
+    unit = only(get_components(HydroDispatch, sys))
+    add_min_power_series!(sys, unit, HYDRO_MIN_VALUES)
+    _schedule_outage!(sys, unit, _maintenance)
+    template = get_thermal_dispatch_template_network()
+    set_device_model!(
+        template,
+        DeviceModel(HydroDispatch, formulation; time_series_names = HYDRO_MIN_POWER_NAMES),
+    )
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) == ModelBuildStatus.BUILT
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    power = _power_of(model, HydroDispatch, PSY.get_name(unit))
+    @test all(iszero, power[collect(_OUT_STEPS)])
+end
+
+const _IN_SERVICE_STEPS = setdiff(1:24, _OUT_STEPS)
+
+@testset "Compact linear cost: an out unit pays no minimum power cost under $(formulation), must-run $(must_run)" for (
+    formulation,
+    must_run,
+) in (
+    (ThermalCompactUnitCommitment, true),
+    (ThermalCompactDispatch, false),
+)
+    slope = 17.0
+    objective_constant(s) =
+        let (sys, unit) = _linear_cost_system(
+                MIN_POWER_VALUES;
+                slope = s,
+                constant = 3.0,
+                must_run = must_run,
+            )
+            _allow_outage_transitions!(sys, unit)
+            _schedule_outage!(sys, unit, _maintenance)
+            container, obj = _objective_of(sys; formulation = formulation)
+            (JuMP.constant(obj), IOM.get_global_normalization_constant(container), unit)
+        end
+    constant0, _, _ = objective_constant(0.0)
+    constant1, base, unit = objective_constant(slope)
+    pmax = PSY.get_max_active_power(unit, u"SU")
+    expected = slope * base * pmax * sum(MIN_POWER_VALUES[_IN_SERVICE_STEPS])
+    @test constant1 - constant0 ≈ expected
+end
+
+@testset "Compact fuel term: an out must-run unit consumes no fuel at its minimum" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_linear_fuel_test"))
+    unit = get_component(ThermalStandard, sys, "Test Unit")
+    PSY.set_commitment_mode!(unit, PSY.CommitmentModes.MUST_RUN)
+    values = MIN_POWER_VALUES[1:5]
+    add_min_power_series!(sys, unit, values)
+    _schedule_outage!(sys, unit, _maintenance)
+    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    set_device_model!(
+        template,
+        DeviceModel(
+            ThermalStandard,
+            ThermalCompactUnitCommitment;
+            time_series_names = Dict(
+                MinActivePowerTimeSeriesParameter => "min_active_power",
+            ),
+        ),
+    )
+    # The unit serves the whole load, so only the build is checked: with it out the load
+    # cannot be met.
+    model = DecisionModel(
+        template,
+        sys;
+        optimizer = HiGHS_optimizer,
+        initialize_model = false,
+    )
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) == ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    pmax = PSY.get_max_active_power(unit, u"SU")
+    dp = IOM.get_variable(container, PowerAboveMinimumVariable, ThermalStandard)
+    fuel = IOM.get_expression(container, FuelConsumptionExpression, ThermalStandard)
+    for t in 1:5
+        coef_dp = JuMP.coefficient(fuel["Test Unit", t], dp["Test Unit", t])
+        @test !iszero(coef_dp)
+        if t in _OUT_STEPS
+            expected = 0.0
+        else
+            expected = pmax * values[t]
+        end
+        @test JuMP.constant(fuel["Test Unit", t]) / coef_dp ≈ expected atol = 1e-12
+    end
+end
+
+@testset "An out must-run unit books no fixed cost at its out steps" begin
+    sys, unit = _min_power_system(MIN_POWER_VALUES)
+    PSY.set_commitment_mode!(unit, PSY.CommitmentModes.MUST_RUN)
+    cost = PSY.get_operation_cost(unit)
+    PSY.set_operation_cost!(
+        unit,
+        PSY.ThermalGenerationCost(;
+            variable_operation_cost = PSY.get_variable_operation_cost(cost),
+            fixed = 5.0,
+            start_up = PSY.get_start_up(cost),
+            shut_down = PSY.get_shut_down(cost),
+        ),
+    )
+    _schedule_outage!(sys, unit, _maintenance)
+    _, container = _built_min_power_container(sys; formulation = ThermalBasicUnitCommitment)
+    costs = IOM.get_expression(container, FixedCostExpression, ThermalStandard)
+    for t in 1:24
+        @test iszero(JuMP.constant(costs["Brighton", t])) == (t in _OUT_STEPS)
+    end
+end
+
+# The standard rows are on total power, so the row at the first step compares with the
+# initial power: a unit that starts from zero and is in service at the first step must rise
+# to its minimum within its ramp-up limit.
+@testset "A return at the first step rises from the initial power under $(formulation)" for (
+    formulation,
+    must_run,
+) in (
+    (ThermalStandardUnitCommitment, true),
+    (ThermalStandardDispatch, false),
+)
+    kwargs = (;
+        initial_power = _ -> 0.0,
+        pattern = (_, h) -> _maintenance(h),
+        min_fraction = 0.8,
+        load_factor = 1.0,
+        must_run = must_run,
+        others_ramp_freely = true,
+        ramp_down = 2.0,
+    )
+    slow = _slow_must_run_model(formulation; kwargs..., ramp_up = pmin -> 0.5 * pmin / 60)
+    @test _build_for_log(slow) == ModelBuildStatus.FAILED
+    @test occursin(
+        r"ThermalStandard Brighton returns to service at step 1, .* ramp-up limit of",
+        _read_build_log(slow),
+    )
+    @test _build_for_log(_slow_must_run_model(formulation; kwargs...)) ==
+          ModelBuildStatus.BUILT
+end
+
+# `ThermalBasicDispatch` has no ramp rows, so an outage of a unit that ramps slowly is no
+# ramp violation: the model builds and solves.
+@testset "An outage of a slow unit under ThermalBasicDispatch builds and solves" begin
+    @test _solves(
+        _slow_must_run_solve(
+            ThermalBasicDispatch;
+            initial_power = pmin -> pmin,
+            pattern = (_, h) -> _maintenance(h),
+            min_fraction = 0.8,
+            load_factor = 1.0,
+            must_run = false,
+            others_ramp_freely = true,
+        ),
+    )
+end
+
+# A committed unit at its minimum of 0.625 p.u. with a ramp-down limit of 0.125 p.u. per step,
+# and a minimum power series that is zero while it is out. Its shutdown row allows the drop
+# from the minimum before the outage, so it stays on until the outage and is off through it.
+@testset "Committed unit shuts down into an outage" begin
+    function solved(out_steps; kwargs...)
+        model = _slow_must_run_model(
+            ThermalStandardUnitCommitment;
+            initial_power = pmin -> pmin,
+            pattern = (_, h) -> Float64(h in out_steps),
+            minimum = 0.625,
+            ramp_down = 0.2,
+            must_run = false,
+            others_ramp_freely = true,
+            min_power_series = true,
+            kwargs...,
+        )
+        @test _build_for_log(model) == ModelBuildStatus.BUILT
+        @test solve!(model; console_level = Logging.AboveMaxLevel) ==
+              IOM.RunStatus.SUCCESSFULLY_FINALIZED
+        return model
+    end
+    on_and_power(model, t) = (
+        on = JuMP.value(
+            IOM.get_variable(_container(model), OnVariable, ThermalStandard)["Brighton", t],
+        ),
+        power = JuMP.value(
+            IOM.get_variable(_container(model), ActivePowerVariable, ThermalStandard)[
+                "Brighton",
+                t,
+            ],
+        ),
+    )
+    # Out from step 3: no shutdown before the outage.
+    from_step_3 = solved(3:5)
+    @test on_and_power(from_step_3, 2).on ≈ 1.0
+    @test all(t -> isapprox(on_and_power(from_step_3, t).power, 0.0; atol = 1e-6), 3:5)
+    # Out from step 1, committed by the initial condition: it shuts down at step 1.
+    from_step_1 = solved(1:3)
+    @test all(t -> isapprox(on_and_power(from_step_1, t).power, 0.0; atol = 1e-6), 1:3)
+    # A minimum up time of three steps, one of them before the horizon, keeps it on through
+    # step 2.
+    min_up = solved(3:5; time_limits = (up = 180.0, down = 0.0), time_at_status = 60.0)
+    @test on_and_power(min_up, 1).on ≈ 1.0
+    @test on_and_power(min_up, 2).on ≈ 1.0
+    @test all(t -> isapprox(on_and_power(min_up, t).power, 0.0; atol = 1e-6), 3:5)
+end
+
+# A committed unit out from the first step shuts down from its initial power. Its first
+# ramp-down row allows a drop of its ramp-down limit, 0.125 p.u., plus its minimum before the
+# outage, 0.625 p.u.: an initial power of 2.0 p.u. is beyond that drop and fails the build;
+# one of 0.7 p.u. builds and solves.
+@testset "A committed unit out from the first step above its shutdown drop under $(formulation)" for formulation in
+                                                                                                     (
+    ThermalStandardUnitCommitment,
+    ThermalCompactUnitCommitment,
+)
+    model(initial_power) = _slow_must_run_model(
+        formulation;
+        initial_power = _ -> initial_power,
+        pattern = (_, h) -> Float64(h in 1:3),
+        minimum = 0.625,
+        ramp_down = 0.2,
+        must_run = false,
+        others_ramp_freely = true,
+        min_power_series = true,
+    )
+    above = model(2.0)
+    @test _build_for_log(above) == ModelBuildStatus.FAILED
+    @test occursin(
+        r"ThermalStandard Brighton goes out of service at step 1 from an initial .* of 2\.0 p\.u\., more than the drop of 0\.75 p\.u\.",
+        _read_build_log(above),
+    )
+    within = model(0.7)
+    @test _build_for_log(within) == ModelBuildStatus.BUILT
+    @test solve!(within; console_level = Logging.AboveMaxLevel) ==
+          IOM.RunStatus.SUCCESSFULLY_FINALIZED
+end
+
+# The compact rows at the first step compare the power above the minimum with its initial
+# value. A must-run unit out through the previous window rises from zero to its minimum of
+# 0.625 p.u. at the first step, beyond its ramp-up limit of 0.25 p.u. per step.
+@testset "A must-run compact unit returning at the first step beyond its ramp-up limit" begin
+    kwargs = (;
+        initial_power = _ -> 0.0,
+        pattern = (t0, _) -> Float64(t0 < _SECOND_WINDOW),
+        initial_time = _SECOND_WINDOW,
+        minimum = 0.625,
+        ramp_up = _ -> 0.25 / 60,
+    )
+    without_slacks = _slow_must_run_model(ThermalCompactUnitCommitment; kwargs...)
+    @test _build_for_log(without_slacks) == ModelBuildStatus.FAILED
+    @test occursin(
+        r"ThermalStandard Brighton returns to service at step 1, which needs a rise of 0\.625 p\.u\. in one step, more than its ramp-up limit of 0\.25 p\.u\. per step",
+        _read_build_log(without_slacks),
+    )
+    with_slacks =
+        _slow_must_run_model(ThermalCompactUnitCommitment; kwargs..., use_slacks = true)
+    @test _build_for_log(with_slacks) == ModelBuildStatus.BUILT
+    @test solve!(with_slacks; console_level = Logging.AboveMaxLevel) ==
+          IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    slack = IOM.get_variable(
+        _container(with_slacks),
+        IOM.RateofChangeConstraintSlackUp,
+        ThermalStandard,
+    )
+    @test JuMP.value(slack["Brighton", 1]) ≈ 0.375 atol = 1e-6
 end
