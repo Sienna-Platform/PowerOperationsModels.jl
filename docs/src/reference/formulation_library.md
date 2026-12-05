@@ -282,7 +282,7 @@ An outage of a `ThreeWindingTransformer` trips all of its in-service windings to
     removed.
     Every `(outage, monitored branch, step)` entry exists, but no post-contingency limit applies
     at a step where every component of the contingency is already out, or where the monitored
-    branch itself is out.
+    branch is out or lies on an island without a reference bus.
     There the `PostContingencyBranchFlow` entry is the zero expression and its
     `PostContingencyFlowRateConstraint` rows bind nothing.
     A zero in the outputs at such a step therefore means "no post-contingency limit", not "no
@@ -297,12 +297,18 @@ An outage of a `ThreeWindingTransformer` trips all of its in-service windings to
     de-energized after the contingency.
     A monitored branch on the island has a zero `PostContingencyBranchFlow`, and injections on
     the island do not enter the post-contingency flow of any other branch.
-    The model does not check whether the island holds generation or load, and it does not
-    model how lost injections are made up elsewhere: post-contingency flows on the rest of the
+    Nothing makes up the lost injections elsewhere: post-contingency flows on the rest of the
     network use the pre-contingency injections of the buses still connected.
-    Scheduled topologies are checked when the model is built: a step that leaves an in-service
-    injector of a modeled device type on a bus cut off from every reference bus raises an
-    `IS.ConflictingInputsError`.
+    The build logs each contingency that leaves an in-service injector of a modeled device type,
+    or a terminal of an in-service HVDC line, on such an island, and names the injectors and
+    their steps.
+    A model built once logs one `@info` line per contingency.
+    A model built for recurrent solves is rebuilt every window, so it logs the number of such
+    contingencies at `@info` and the per-contingency lines at `@debug`.
+    The log does not stop the build.
+    An island that a schedule makes without a contingency is an error instead: a step that
+    leaves an in-service injector of a modeled device type on a bus cut off from every
+    reference bus raises an `IS.ConflictingInputsError` when the model is built.
 
 #### Transformer tap control
 
