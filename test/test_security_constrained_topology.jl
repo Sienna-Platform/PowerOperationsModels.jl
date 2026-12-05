@@ -1018,6 +1018,8 @@ end
     matrix = IOM.get_contingency_matrix(network_model)
     @test _holds_no_contingency_caches(matrix)
     @test length(PNM.get_registered_contingencies(matrix)) == 3
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    @test _holds_no_contingency_caches(matrix)
     # A row asked for again is recomputed: the contingency on line "1" with line "3" out,
     # at the maintenance steps, gives the union rebuild's row.
     post_contingency = POM.get_post_contingency_networks(POM.get_topology(network_model))
@@ -1032,7 +1034,6 @@ end
         isapprox(row[i], rebuilt[monitored, bus]; atol = 1e-8) for
         (bus, i) in PNM.get_bus_lookup(matrix)
     )
-    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 end
 
 @testset "A model built for recurrent solves keeps its contingency caches" begin
