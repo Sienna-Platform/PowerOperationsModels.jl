@@ -1074,7 +1074,7 @@ end
           IOM.ModelBuildStatus.BUILT
     nm = IOM.get_network_model(IOM.get_template(model))
     nrd = PNM.get_network_reduction_data(IOM.get_network_matrix(nm))
-    buses = PNM.get_user_irreducible_buses(PNM.get_reductions(nrd))
+    buses = PNM.get_reduction_exempt_buses(PNM.get_reductions(nrd))
     for circuit in PSY.get_circuits(t3w)
         arc = PSY.get_arc(circuit)
         @test PSY.get_number(PSY.get_from(arc)) in buses

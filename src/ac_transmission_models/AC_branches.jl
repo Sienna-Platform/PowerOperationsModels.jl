@@ -235,15 +235,18 @@ function _branch_variable_bounds(
     return (-rating, rating)
 end
 
+# Active flow limits of `rep` while `entry` conducts on its arc: the rating, tightened per
+# direction by the operational limit when the model applies one.
 function _static_branch_rate_limits(
     ::Type{V},
     rep::RepresentativeBranch,
+    entry::PSY.ACTransmission,
     device_model::DeviceModel,
 ) where {V <: AbstractACActivePowerFlow}
-    if !_applies_operational_flow_limits(rep, device_model)
-        return _flow_limits(rep, device_model)
+    if !_applies_operational_flow_limits(entry, device_model)
+        return _flow_limits(entry, device_model)
     end
-    return _directional_bounds(V, _operational_flow_limits(rep, device_model))
+    return _directional_bounds(V, _operational_flow_limits(rep, entry, device_model))
 end
 
 # A to-from flow is measured at the to end, so its positive side is the to-from direction.
@@ -254,10 +257,11 @@ _directional_bounds(::Type{<:AbstractACActivePowerFlow}, lims) =
 
 function _static_branch_rate_limits(
     ::Type{<:AbstractACReactivePowerFlow},
-    rep::RepresentativeBranch,
+    ::RepresentativeBranch,
+    entry::PSY.ACTransmission,
     device_model::DeviceModel,
 )
-    rating = _branch_rating(rep, device_model)
+    rating = _branch_rating(entry, device_model)
     return (min = -rating, max = rating)
 end
 
@@ -266,17 +270,15 @@ _is_slack(
 ) = true
 _is_slack(::Type{<:VariableType}) = false
 
-function _branch_variable_bounds(
+# Flow bounds of `rep` rated by `entry`, the entry in service at the step being bounded.
+function _static_branch_bounds(
     ::Type{V},
     rep::RepresentativeBranch,
-    device_model::DeviceModel{D, StaticBranchBounds},
-    ::NetworkModel,
-) where {
-    V <: Union{AbstractACActivePowerFlow, AbstractACReactivePowerFlow},
-    D <: PSY.ACTransmission,
-}
+    entry::PSY.ACTransmission,
+    device_model::DeviceModel,
+) where {V <: VariableType}
     _is_slack(V) && return (0.0, nothing)
-    limits = _static_branch_rate_limits(V, rep, device_model)
+    limits = _static_branch_rate_limits(V, rep, entry, device_model)
     @assert limits.min <= limits.max "Infeasible rate limits for branch $(rep.name)"
     return (
         something(get_variable_lower_bound(V, rep.branch, StaticBranchBounds), limits.min),
@@ -284,17 +286,62 @@ function _branch_variable_bounds(
     )
 end
 
-# DCPLL rates its directional pair with `FlowRateConstraint` rows against the loss-coupled
-# flows, so the rating must not also land on the variables.
-_branch_variable_bounds(
+const _VariableBounds = Tuple{Union{Nothing, Float64}, Union{Nothing, Float64}}
+
+# Variable bounds at every time step, in the form `_per_step` returns. They are fixed over the
+# window except for the StaticBranchBounds flow bounds, which follow the rating of the entry
+# in service on every network but DCPLL.
+_step_branch_variable_bounds(
     ::Type{V},
     rep::RepresentativeBranch,
-    ::DeviceModel{D, StaticBranchBounds},
-    ::NetworkModel{DCPLLNetworkModel},
-) where {V <: AbstractACActivePowerFlow, D <: PSY.ACTransmission} = (
-    get_variable_lower_bound(V, rep.branch, StaticBranchBounds),
-    get_variable_upper_bound(V, rep.branch, StaticBranchBounds),
+    device_model::DeviceModel,
+    network_model::NetworkModel,
+    time_steps,
+) where {V <: VariableType} =
+    _branch_variable_bounds(V, rep, device_model, network_model)
+
+_step_branch_variable_bounds(
+    ::Type{V},
+    rep::RepresentativeBranch,
+    device_model::DeviceModel{D, StaticBranchBounds},
+    network_model::NetworkModel,
+    time_steps,
+) where {
+    V <: Union{AbstractACActivePowerFlow, AbstractACReactivePowerFlow},
+    D <: PSY.ACTransmission,
+} = _step_static_branch_bounds(
+    V,
+    rep,
+    get_step_topology(network_model),
+    device_model,
+    time_steps,
 )
+
+# DCPLL rates its directional pair with `FlowRateConstraint` rows against the loss-coupled
+# flows, so the rating must not also land on the variables.
+_step_branch_variable_bounds(
+    ::Type{V},
+    rep::RepresentativeBranch,
+    device_model::DeviceModel{D, StaticBranchBounds},
+    network_model::NetworkModel{DCPLLNetworkModel},
+    time_steps,
+) where {V <: AbstractACActivePowerFlow, D <: PSY.ACTransmission} =
+    _branch_variable_bounds(V, rep, device_model, network_model)
+
+function _step_static_branch_bounds(
+    ::Type{V},
+    rep::RepresentativeBranch,
+    ts::StepTopology,
+    device_model::DeviceModel,
+    time_steps,
+) where {V <: VariableType}
+    return _per_step(_VariableBounds, ts, time_steps) do t
+        entry = _entry_at(rep, ts, t)
+        entry === rep.branch ||
+            _substitute_rating(rep, entry, _branch_rating(entry, device_model))
+        return _static_branch_bounds(V, rep, entry, device_model)
+    end
+end
 
 _branch_variable_start(::Type{CosineApproximation}) = 1.0
 _branch_variable_start(::Type{TapRatioVariable}) = 1.0
@@ -336,8 +383,15 @@ function add_variables!(
             V,
         )
         if !has_entry
-            (lb, ub) = _branch_variable_bounds(V, branch, device_model, network_model)
+            bounds = _step_branch_variable_bounds(
+                V,
+                branch,
+                device_model,
+                network_model,
+                time_steps,
+            )
             for t in time_steps
+                (lb, ub) = _at(bounds, t)
                 var = JuMP.@variable(
                     jump_model,
                     base_name = "$(nameof(V))_$(nameof(T))_$(_reduction_label(branch))_{$(branch.name), $(t)}",
@@ -447,29 +501,48 @@ function _rating_series_scale(
     entry::PNM.AbstractReductionAggregate,
     member::PSY.ACTransmission,
 ) where {P <: BranchRatingSeriesParameter}
+    _warn_series_rating_basis(P, entry)
+    return _carrier_ratio(P, entry, member)
+end
+
+# Ratio of the static rating of `entry` to that of `member`, the branch carrying a rating
+# series of `P`: the series scales `entry` by the ratio it scales `member`.
+function _carrier_ratio(
+    ::Type{P},
+    entry::PSY.ACTransmission,
+    member::PSY.ACTransmission,
+) where {P <: BranchRatingSeriesParameter}
     entry_rating = _static_arc_rating(P, entry)
     member_rating = _static_arc_rating(P, member)
     if isnothing(entry_rating) || isnothing(member_rating) || iszero(member_rating)
+        member_name = PSY.get_name(member)
+        entry_name = PNM.get_name(entry)
         error(
-            "Branch $(PSY.get_name(member)) carries the rating series of the reduced arc " *
-            "$(PNM.get_name(entry)), which needs the static ratings of both to scale " *
-            "the arc's rating; member rating: $member_rating, arc rating: $entry_rating.",
+            "Branch $(member_name) carries a rating series that scales the static rating " *
+            "of $(entry_name), which needs the static ratings of both; $(member_name) " *
+            "has $(member_rating) and $(entry_name) has $(entry_rating).",
         )
     end
     return entry_rating / member_rating
 end
 
-_static_arc_rating(::Type{BranchRatingTimeSeriesParameter}, branch::PSY.ACTransmission) =
-    PNM.get_equivalent_rating(branch)
-function _static_arc_rating(
+_warn_series_rating_basis(::Type, ::PNM.AbstractReductionAggregate) = nothing
+function _warn_series_rating_basis(
     ::Type{BranchRatingTimeSeriesParameter},
     group::PNM.AbstractBranchesParallel,
 )
     @warn "Parallel reduction $(PNM.get_name(group)) has a member with a branch rating \
            time series; the series scales the group's sum_of_max rating, regardless of \
            the `$PARALLEL_BRANCH_MAX_RATING_KEY` attribute."
-    return PNM.get_sum_of_max_rating(group)
+    return
 end
+
+_static_arc_rating(::Type{BranchRatingTimeSeriesParameter}, branch::PSY.ACTransmission) =
+    PNM.get_equivalent_rating(branch)
+_static_arc_rating(
+    ::Type{BranchRatingTimeSeriesParameter},
+    group::PNM.AbstractBranchesParallel,
+) = PNM.get_sum_of_max_rating(group)
 _static_arc_rating(
     ::Type{PostContingencyBranchRatingTimeSeriesParameter},
     branch::PSY.ACTransmission,
@@ -509,6 +582,73 @@ _resolve_branch_multiplier(
     ::Any,
 ) = 1.0
 
+# Which rating applies to the arc at a step. The arc's own entry, which also stands while
+# the arc is out and its rating row is inert, takes `param_t * stored`. Another entry in
+# service takes `param_t * value` when the series scales it (`scaled`), and its static
+# rating `value` otherwise.
+const _StepRating = @NamedTuple{own::Bool, scaled::Bool, value::Float64}
+
+# The rating source of parameter `P` at every step, in the form `_per_step` returns.
+function _step_ratings(
+    ::Type{P},
+    container::OptimizationContainer,
+    param_container,
+    rep::RepresentativeBranch,
+    ts::StepTopology,
+    model::DeviceModel,
+    time_steps,
+) where {P <: BranchRatingSeriesParameter}
+    return _per_step(_StepRating, ts, time_steps) do t
+        entry = _entry_at(rep, ts, t)
+        entry === rep.branch && return _StepRating((true, true, 1.0))
+        return _in_service_rating(P, container, param_container, rep, entry, model)
+    end
+end
+
+function _parameterized_rating(rating::_StepRating, param_t, stored::Float64)
+    rating.own && return param_t * stored
+    rating.scaled && return param_t * rating.value
+    return one(param_t) * rating.value
+end
+
+# The rating of parameter `P` while `entry` conducts on the arc of `rep` in place of its own
+# entry. The series scales the static rating of `entry` by the ratio it scales that of the
+# arc's carrier, whether `entry` holds the carrier or the carrier is out: the members in
+# service keep the carrier's ratio, as they do after a contingency.
+function _in_service_rating(
+    ::Type{P},
+    container::OptimizationContainer,
+    param_container,
+    rep::RepresentativeBranch,
+    entry,
+    ::DeviceModel{T, F},
+) where {P <: BranchRatingSeriesParameter, T, F}
+    attributes = IOM.get_attributes(param_container)
+    ts_type = IOM.get_time_series_type(attributes)
+    ts_name = IOM.get_time_series_name(attributes)
+    carrier = get_branch_with_time_series(rep.branch, ts_type, ts_name)
+    md = get_model_series_metadata(container, carrier, ts_type, ts_name)
+    _check_rating_series_member(carrier, md)
+    # The ratio is zero exactly when the static rating of `entry` is.
+    ratio = _substitute_rating(rep, entry, _carrier_ratio(P, entry, carrier))
+    return _StepRating((false, true, time_series_unit_factor(P, carrier, F, md) * ratio))
+end
+
+# A generic arc impedance, such as the Ward equivalent that conducts on the arc once its own
+# branches are out, is not a member the series rates: it keeps its static flow limit, which
+# is infinite when it has no operational flow limit.
+function _in_service_rating(
+    ::Type{P},
+    ::OptimizationContainer,
+    ::Any,
+    rep::RepresentativeBranch,
+    entry::PSY.GenericArcImpedance,
+    ::DeviceModel,
+) where {P <: BranchRatingSeriesParameter}
+    rating = _substitute_rating(rep, entry, _static_arc_rating(P, entry))
+    return _StepRating((false, false, rating))
+end
+
 function _add_flow_rate_constraint!(
     container::OptimizationContainer,
     rep::RepresentativeBranch,
@@ -517,6 +657,7 @@ function _add_flow_rate_constraint!(
     con_ub::DenseAxisArray,
     var::DenseAxisArray,
     device_model::DeviceModel{T},
+    ts::StepTopology,
 ) where {T <: PSY.ACTransmission}
     name = rep.name
     time_steps = get_time_steps(container)
@@ -524,8 +665,9 @@ function _add_flow_rate_constraint!(
         slack_ub = get_variable(container, FlowActivePowerSlackUpperBound, T)[name, :]
         slack_lb = get_variable(container, FlowActivePowerSlackLowerBound, T)[name, :]
     end
-    limits = _flow_limits(rep, device_model)
+    step_limits = _step_flow_limits(rep, ts, time_steps, device_model)
     for t in time_steps
+        limits = _at(step_limits, t)
         if use_slacks
             ub_lhs = var[name, t] - slack_ub[t]
             lb_lhs = var[name, t] + slack_lb[t]
@@ -581,6 +723,7 @@ function add_constraints!(
     array = get_variable(container, FlowActivePowerVariable, T)
 
     use_slacks = get_use_slacks(device_model)
+    ts = get_step_topology(network_model)
     _foreach_branch(reps) do rep
         _add_flow_rate_constraint!(
             container,
@@ -590,6 +733,7 @@ function add_constraints!(
             con_ub,
             array,
             device_model,
+            ts,
         )
     end
     return
@@ -615,8 +759,8 @@ function add_constraints!(
     return
 end
 
-# One lb/ub rating pair per reduced arc on `flow`. A branch carrying a rating time series
-# takes the parameterized rating.
+# One lb/ub rating pair per reduced arc on `flow`, rated at each step by the entry in service.
+# A branch carrying a rating time series takes the parameterized rating.
 function _add_flow_rate_constraints!(
     container::OptimizationContainer,
     flow::DenseAxisArray,
@@ -635,16 +779,18 @@ function _add_flow_rate_constraints!(
 
     ts_branch_names = _rating_ts_branch_names(container, T)
     use_slacks = get_use_slacks(device_model)
+    ts = get_step_topology(network_model)
     for rep in reps
         if rep.name in ts_branch_names
             _add_flow_rate_constraint_with_parameters!(
                 container,
-                T,
+                rep,
                 use_slacks,
                 con_lb,
                 con_ub,
                 flow,
-                rep.name,
+                device_model,
+                ts,
             )
         else
             _add_flow_rate_constraint!(
@@ -655,6 +801,7 @@ function _add_flow_rate_constraints!(
                 con_ub,
                 flow,
                 device_model,
+                ts,
             )
         end
     end
@@ -676,26 +823,42 @@ end
 
 function _add_flow_rate_constraint_with_parameters!(
     container::OptimizationContainer,
-    ::Type{T},
+    rep::RepresentativeBranch,
     use_slacks::Bool,
     con_lb::DenseAxisArray,
     con_ub::DenseAxisArray,
     var::DenseAxisArray,
-    name::String,
+    device_model::DeviceModel{T},
+    ts::StepTopology,
 ) where {T <: PSY.ACTransmission}
+    name = rep.name
     param_container =
         get_parameter(container, BranchRatingTimeSeriesParameter, T)
     param = get_parameter_column_refs(param_container, name)
     mult = get_multiplier_array(param_container)
+    time_steps = get_time_steps(container)
+    step_ratings = _step_ratings(
+        BranchRatingTimeSeriesParameter,
+        container,
+        param_container,
+        rep,
+        ts,
+        device_model,
+        time_steps,
+    )
+    ratings = [
+        _parameterized_rating(_at(step_ratings, t), param[t], mult[name, t]) for
+        t in time_steps
+    ]
     if use_slacks
         add_parameterized_rating_constraints!(
-            container, con_ub, con_lb, var, name, param, mult,
+            container, con_ub, con_lb, var, name, ratings,
             get_variable(container, FlowActivePowerSlackUpperBound, T),
             get_variable(container, FlowActivePowerSlackLowerBound, T),
         )
     else
         add_parameterized_rating_constraints!(
-            container, con_ub, con_lb, var, name, param, mult,
+            container, con_ub, con_lb, var, name, ratings,
         )
     end
     return
@@ -766,6 +929,9 @@ function _ptdf_branch_flow(
     return rep.name, expressions
 end
 
+# The phase variable row of a branch without phase control.
+struct NoPhaseRow end
+
 # One branch's `PhaseShifterAngle` row as a concrete vector indexed by time step.
 _phase_row(phase_var, name::String) =
     JuMP.VariableRef[phase_var[name, t] for t in axes(phase_var)[2]]
@@ -804,6 +970,159 @@ function _ptdf_branch_flow(
     return rep.name, expressions
 end
 
+"""
+The PTDF data of one arc under a topology sequence, one entry per distinct topology in the
+window: the nonzero indices and values of its PTDF column, its own shift injection, and
+whether its own entry carries the flow. `topology_of_step[t]` picks the entry in effect at
+step `t`; `column_length` is the length of every column. An arc that does not conduct, being
+out or on an island without a reference bus, has a zero shift injection and its own entry
+carries no flow; its column only enters the flow sum.
+"""
+struct _TopologyColumns
+    entries::Vector{Tuple{Vector{Int}, Vector{Float64}}}
+    shifts::Vector{Float64}
+    carries_flow::BitVector
+    topology_of_step::Vector{Int}
+    column_length::Int
+end
+
+function _topology_columns(
+    ts::PNM.TopologySequence,
+    rep::RepresentativeBranch,
+    time_steps::UnitRange{Int},
+)
+    position_of_topology = Dict{Int, Int}()
+    topologies = Int[]
+    first_step = Int[]
+    topology_of_step = Vector{Int}(undef, length(time_steps))
+    for t in time_steps
+        topology_of_step[t] = get!(position_of_topology, PNM.get_topology_index(ts, t)) do
+            push!(topologies, PNM.get_topology_index(ts, t))
+            push!(first_step, t)
+            length(topologies)
+        end
+    end
+    columns = PNM.get_topology_ptdf_rows(ts, rep.arc, topologies)
+    entries = [_nz_entries(column) for column in columns]
+    shifts = [_energized_shift_injection(ts, rep.arc, t) for t in first_step]
+    carries_flow = BitVector([_own_entry_carries_flow(rep, ts, t) for t in first_step])
+    return _TopologyColumns(
+        entries,
+        shifts,
+        carries_flow,
+        topology_of_step,
+        _column_length(columns),
+    )
+end
+
+# Whether the arc's own entry carries flow at each step, in the form `_per_step` returns.
+# Under a topology sequence, an arc on an island without a reference bus carries none
+# although its own entry is in service: on PTDF its flow is the zero expression, and on DCP
+# so is its B-θ flow.
+_step_carries_flow(::RepresentativeBranch, ::NoTopologySchedule, time_steps) = true
+
+function _step_carries_flow(
+    rep::RepresentativeBranch,
+    ts::PNM.TopologySequence,
+    time_steps,
+)
+    return _per_step(t -> _own_entry_carries_flow(rep, ts, t), Bool, ts, time_steps)
+end
+
+_own_entry_carries_flow(rep::RepresentativeBranch, ts::PNM.TopologySequence, t::Int) =
+    _arc_conducts(ts, rep.arc, t) &&
+    _own_entry_conducts(rep, PNM.get_in_service_entry(ts, rep.arc, t))
+
+# Every column of one arc has the same length; a window with no topology has no columns.
+function _column_length(columns::AbstractVector)
+    isempty(columns) && return 0
+    return length(first(columns))
+end
+
+# The flow data of one arc, read on the dispatcher: the network matrix's column without a
+# topology sequence, and every column the arc takes over the window with one.
+_flow_columns(ptdf, ::NoTopologySchedule, rep::RepresentativeBranch, ::UnitRange{Int}) =
+    ptdf[rep.arc, :]
+_flow_columns(_, ts::PNM.TopologySequence, rep::RepresentativeBranch, time_steps) =
+    _topology_columns(ts, rep, time_steps)
+
+function _add_column_terms!(
+    acc::JuMP.AffExpr,
+    entries::Tuple{Vector{Int}, Vector{Float64}},
+    nodal_balance_expressions::Matrix{JuMP.AffExpr},
+    t::Int,
+)
+    nz_idx, nz_val = entries
+    @inbounds for k in eachindex(nz_idx)
+        JuMP.add_to_expression!(acc, nz_val[k], nodal_balance_expressions[nz_idx[k], t])
+    end
+    return
+end
+
+# Static shift path under a topology sequence
+function _ptdf_branch_flow(
+    rep::RepresentativeBranch,
+    time_steps::UnitRange{Int},
+    data::_TopologyColumns,
+    nodal_balance_expressions::Matrix{JuMP.AffExpr},
+)
+    _assert_flow_expression_dimensions(
+        rep.name,
+        data.column_length,
+        nodal_balance_expressions,
+    )
+    entries = data.entries
+    expressions = Vector{JuMP.AffExpr}(undef, length(time_steps))
+    for t in time_steps
+        k = data.topology_of_step[t]
+        acc = IOM.get_hinted_aff_expr(
+            _flow_term_hint(nodal_balance_expressions, first(entries[k]), t),
+        )
+        _add_column_terms!(acc, entries[k], nodal_balance_expressions, t)
+        JuMP.add_to_expression!(acc, -data.shifts[k])
+        expressions[t] = acc
+    end
+    return rep.name, expressions
+end
+
+# Variable shift path under a topology sequence
+function _ptdf_branch_flow(
+    rep::RepresentativeBranch,
+    time_steps::UnitRange{Int},
+    data::_TopologyColumns,
+    nodal_balance_expressions::Matrix{JuMP.AffExpr},
+    phase_row::Vector{JuMP.VariableRef},
+)
+    _assert_flow_expression_dimensions(
+        rep.name,
+        data.column_length,
+        nodal_balance_expressions,
+    )
+    entries = data.entries
+    expressions = Vector{JuMP.AffExpr}(undef, length(time_steps))
+    b = _dc_susceptance(rep)
+    for t in time_steps
+        k = data.topology_of_step[t]
+        acc = IOM.get_hinted_aff_expr(
+            _flow_term_hint(nodal_balance_expressions, first(entries[k]), t) + 1,
+        )
+        _add_column_terms!(acc, entries[k], nodal_balance_expressions, t)
+        if data.carries_flow[k]
+            JuMP.add_to_expression!(acc, -b, phase_row[t])
+        end
+        expressions[t] = acc
+    end
+    return rep.name, expressions
+end
+
+_ptdf_branch_flow(
+    rep::RepresentativeBranch,
+    time_steps::UnitRange{Int},
+    data,
+    nodal_balance_expressions::Matrix{JuMP.AffExpr},
+    ::NoPhaseRow,
+) = _ptdf_branch_flow(rep, time_steps, data, nodal_balance_expressions)
+
 function add_ptdf_branch_flow_expressions!(
     container::OptimizationContainer,
     devices::Vector{B},
@@ -821,38 +1140,32 @@ function add_ptdf_branch_flow_expressions!(
     )
 
     ptdf = get_network_matrix(network_model)
+    # With a topology sequence every column, the base network's included, comes from the
+    # sequence, so all steps share one reference and slack convention.
+    ts = get_step_topology(network_model)
     nodal_balance_expressions = get_expression(container, ActivePowerBalance, PSY.ACBus)
-    # `ptdf[arc, :]` is a KLU solve; libklu is not concurrency-safe, so the solves run
-    # serially on the dispatcher and only the JuMP `AffExpr` build is parallelized via
+    # PTDF rows are KLU solves; libklu is not concurrency-safe, so the solves run serially
+    # on the dispatcher and only the JuMP `AffExpr` build is parallelized via
     # `Threads.@spawn`. The try/catch below surfaces the inner exception -- the default
     # handler shows only the wrapping `TaskFailedException`.
     tasks = map(branches) do rep
-        ptdf_col = ptdf[rep.arc, :]
+        data = _flow_columns(ptdf, ts, rep, time_steps)
         # The variable row is materialized on the dispatcher: the container lookup and the
         # `DenseAxisArray` slice are both type-unstable, and keeping them out of the task
         # leaves the spawned body monomorphic.
         phase_row = if _phase_controlled(rep, device_model, network_model)
             _phase_row(get_variable(container, PhaseShifterAngle, B), rep.name)
         else
-            nothing
+            NoPhaseRow()
         end
         Threads.@spawn try
-            if isnothing(phase_row)
-                flow = _ptdf_branch_flow(
-                    rep,
-                    time_steps,
-                    ptdf_col,
-                    nodal_balance_expressions.data,
-                )
-            else
-                flow = _ptdf_branch_flow(
-                    rep,
-                    time_steps,
-                    ptdf_col,
-                    nodal_balance_expressions.data,
-                    phase_row,
-                )
-            end
+            flow = _ptdf_branch_flow(
+                rep,
+                time_steps,
+                data,
+                nodal_balance_expressions.data,
+                phase_row,
+            )
             foreach(IOM.round_to_zero_or_one!, last(flow))
             flow
         catch e
@@ -1758,17 +2071,13 @@ function _add_flow_control_constraints!(
 
     branches = _branches_for_cons(C, device_model, network_model)
     time_steps = get_time_steps(container)
-    cons = add_constraints_container!(
-        container,
-        C,
-        T,
-        _branch_names(branches),
-        1:2,
-        time_steps,
-    )
+    names = _branch_names(branches)
+    con_lb = add_constraints_container!(container, C, T, names, time_steps; meta = "lb")
+    con_ub = add_constraints_container!(container, C, T, names, time_steps; meta = "ub")
     flow = _flow_array(container, C, device_model, network_model)
 
     jump_model = get_jump_model(container)
+    ts = get_step_topology(network_model)
     _foreach_branch(branches) do rep
         cont_lims = _quantity_limits(rep)
         line_lims = _flow_limits(rep, device_model)
@@ -1776,11 +2085,27 @@ function _add_flow_control_constraints!(
         (line_lims.min <= cont_lims.min <= cont_lims.max <= line_lims.max) ||
             error("Control limits and line rating for circuit $(rep.name) disagree.")
 
+        # The target band belongs to the controlled circuit, so it does not apply at the
+        # steps the circuit carries no flow: it is out, another entry such as a Ward
+        # equivalent carries the arc's flow, or its arc sits on an island without a
+        # reference bus. The arc's flow need not be zero there, so the rows hold no flow
+        # term and a band widened to hold zero: they bind nothing while every step keeps
+        # its row for the outputs, like the inert post-contingency rating rows.
+        carries_flow = _step_carries_flow(rep, ts, time_steps)
+        inert_min = min(cont_lims.min, 0.0)
+        inert_max = max(cont_lims.max, 0.0)
         for t in time_steps
-            cons[rep.name, 1, t] =
-                JuMP.@constraint(jump_model, flow[rep.name, t] >= cont_lims.min)
-            cons[rep.name, 2, t] =
-                JuMP.@constraint(jump_model, flow[rep.name, t] <= cont_lims.max)
+            if _at(carries_flow, t)
+                con_lb[rep.name, t] =
+                    JuMP.@constraint(jump_model, flow[rep.name, t] >= cont_lims.min)
+                con_ub[rep.name, t] =
+                    JuMP.@constraint(jump_model, flow[rep.name, t] <= cont_lims.max)
+            else
+                con_lb[rep.name, t] =
+                    JuMP.@constraint(jump_model, zero(JuMP.AffExpr) >= inert_min)
+                con_ub[rep.name, t] =
+                    JuMP.@constraint(jump_model, zero(JuMP.AffExpr) <= inert_max)
+            end
         end
     end
     return
@@ -2140,7 +2465,7 @@ end
 
 """
 Add branch flow rate (rating) constraints for ACBranch under DCPNetworkModel: one lb/ub pair
-per reduced arc on the `FlowActivePowerVariable`.
+per reduced arc on the `FlowActivePowerVariable`, rated at each step by the entry in service.
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -2158,20 +2483,56 @@ function add_constraints!(
     return
 end
 
-# The DC phase-shift term for one (branch, time step): the `PhaseShifterAngle` variable when
-# the circuit is under active-power control, else the branch's fixed shift. `static` is built
-# once per branch by the caller, so the uncontrolled path allocates nothing per time step.
-function _shift_term(
+# The DC flow `b·(θ_from − θ_to) − b·α` of one (branch, time step). A circuit under
+# active-power control takes its `PhaseShifterAngle` variable as `α`; any other branch
+# subtracts the fixed phase-shift injection `shift_injection`.
+function _dc_flow(
     container::OptimizationContainer,
     ::Type{T},
     phase_controlled::Bool,
     name::String,
     t::Int,
-    static::JuMP.AffExpr,
+    b::Float64,
+    va_from::JuMP.VariableRef,
+    va_to::JuMP.VariableRef,
+    shift_injection::Float64,
 ) where {T <: PSY.ACTransmission}
-    phase_controlled || return static
-    return JuMP.AffExpr(0.0, get_variable(container, PhaseShifterAngle, T)[name, t] => 1.0)
+    jump_model = get_jump_model(container)
+    if phase_controlled
+        phase = get_variable(container, PhaseShifterAngle, T)[name, t]
+        return JuMP.@expression(jump_model, b * (va_from - va_to - phase))
+    end
+    return JuMP.@expression(jump_model, b * (va_from - va_to) - shift_injection)
 end
+
+# The B-θ flow of one (branch, time step) with the step's DC parameters. The angle variable
+# applies only while the controlled circuit conducts, and an arc without susceptance at the
+# step (`b = 0`), such as one that does not conduct, carries the zero expression.
+function _btheta_flow(
+    container::OptimizationContainer,
+    ::Type{T},
+    rep::RepresentativeBranch,
+    phase_controlled::Bool,
+    step::_DCStepParameters,
+    va::DenseAxisArray,
+    from_name::String,
+    to_name::String,
+    t::Int,
+) where {T <: PSY.ACTransmission}
+    iszero(step.b) && return JuMP.AffExpr(0.0)
+    return _dc_flow(
+        container,
+        T,
+        phase_controlled && step.own,
+        rep.name,
+        t,
+        step.b,
+        va[from_name, t],
+        va[to_name, t],
+        step.shift_injection,
+    )
+end
+
 function add_constraints!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -2200,10 +2561,10 @@ function add_constraints!(
     end
 
     jump_model = get_jump_model(container)
+    ts = get_step_topology(network_model)
     _foreach_branch(reps) do rep
         name = rep.name
-        b = _dc_susceptance(rep)
-        static_shift = JuMP.AffExpr(_dc_shift(rep))
+        steps = _step_dc_parameters(rep, ts, time_steps)
         from_name = _from_name(rep)
         to_name = _to_name(rep)
         phase_controlled = _phase_controlled(rep, device_model, network_model)
@@ -2217,11 +2578,11 @@ function add_constraints!(
                 else
                     p[name, t]
                 end
-            shift = _shift_term(container, T, phase_controlled, rep.name, t, static_shift)
-            cons[name, t] = JuMP.@constraint(
-                jump_model,
-                flow == b * (va[from_name, t] - va[to_name, t] - shift)
+            btheta = _btheta_flow(
+                container, T, rep, phase_controlled, _at(steps, t), va,
+                from_name, to_name, t,
             )
+            cons[name, t] = JuMP.@constraint(jump_model, flow == btheta)
         end
     end
     return
@@ -2230,10 +2591,12 @@ end
 """
 Add the B-θ branch-flow expression for ACBranch StaticBranch under DCPNetworkModel:
 
-    BThetaBranchFlow = b * (va_fr - va_to - shift)
+    BThetaBranchFlow = b * (va_fr - va_to) - b·α
 
-with the DC `b`/`shift` pair described on the `NetworkFlowConstraint` builder above, so the
-`b·shift` offset matches PNM's `arc_dc_shift_injection`.
+with the arc's DC susceptance `b` as `BA_Matrix` uses it and its DC phase-shift injection
+`b·α` from PNM (`arc_dc_shift_injection`, or the topology sequence's at a scheduled step),
+the offset the PTDF models subtract. A phase-controlled circuit takes its
+`PhaseShifterAngle` variable as `α`.
 """
 function add_btheta_branch_flow_expressions!(
     container::OptimizationContainer,
@@ -2256,9 +2619,9 @@ function add_btheta_branch_flow_expressions!(
     nodal_expr = get_expression(container, ActivePowerBalance, PSY.ACBus)
     jump_model = get_jump_model(container)
 
+    ts = get_step_topology(network_model)
     _foreach_branch(reps) do rep
-        b = _dc_susceptance(rep)
-        static_shift = JuMP.AffExpr(_dc_shift(rep))
+        steps = _step_dc_parameters(rep, ts, time_steps)
         from_name = _from_name(rep)
         to_name = _to_name(rep)
         from_no = _from_number(rep)
@@ -2266,10 +2629,9 @@ function add_btheta_branch_flow_expressions!(
 
         phase_controlled = _phase_controlled(rep, device_model, network_model)
         for t in time_steps
-            shift = _shift_term(container, T, phase_controlled, rep.name, t, static_shift)
-            flow = JuMP.@expression(
-                jump_model,
-                b * (va[from_name, t] - va[to_name, t] - shift)
+            flow = _btheta_flow(
+                container, T, rep, phase_controlled, _at(steps, t), va,
+                from_name, to_name, t,
             )
             bfe[rep.name, t] = flow
             add_proportional_to_jump_expression!(nodal_expr[from_no, t], flow, -1.0)
@@ -2322,10 +2684,13 @@ function add_constraints!(
 
     time_steps = get_time_steps(container)
     va = get_variable(container, VoltageAngle, PSY.ACBus)
+    ts = get_step_topology(network_model)
     # Angle limits are per-device data, so only direct entries carrying non-default
-    # limits receive a constraint; series/parallel equivalents have none.
+    # limits receive a constraint; series/parallel equivalents have none. With a topology
+    # sequence the entry is the one in service at each step, and every arc that some entry
+    # can limit keeps its rows, so the axis is the same in every window.
     constrained = filter(
-        _constrains_angle_difference,
+        rep -> _may_limit_angle_difference(rep, ts),
         _representative_branches(
             network_model, T, AngleDifferenceConstraint;
             number_to_name = _retained_number_to_name(sys, network_model),
@@ -2338,19 +2703,86 @@ function add_constraints!(
         container, AngleDifferenceConstraint, T, branch_names, time_steps,
     )
 
+    jump_model = get_jump_model(container)
     _foreach_branch(constrained) do rep
-        # angle limits are in radians — no per-unit conversion
-        lims = _angle_limits(rep)
-        from_name = _from_name(rep)
-        to_name = _to_name(rep)
-        for t in time_steps
+        _add_angle_difference_rows!(
+            cons, jump_model, va, rep, _step_angle_limits(rep, ts, time_steps), time_steps,
+        )
+    end
+    return
+end
+
+function _add_angle_difference_rows!(
+    cons::DenseAxisArray,
+    jump_model::JuMP.Model,
+    va::DenseAxisArray,
+    rep::RepresentativeBranch,
+    limits,
+    time_steps::UnitRange{Int},
+)
+    from_name = _from_name(rep)
+    to_name = _to_name(rep)
+    for t in time_steps
+        step = _at(limits, t)
+        angle_difference = va[from_name, t] - va[to_name, t]
+        if step.active
+            cons[rep.name, t] =
+                JuMP.@constraint(jump_model, step.min <= angle_difference <= step.max)
+        else
+            # The dense container needs a row at every step; a zero-weighted angle
+            # difference leaves the step's angles unconstrained.
             cons[rep.name, t] = JuMP.@constraint(
-                get_jump_model(container),
-                lims.min <= va[from_name, t] - va[to_name, t] <= lims.max,
+                jump_model,
+                step.min <= 0.0 * angle_difference <= step.max,
             )
         end
     end
     return
+end
+
+# Whether an entry that can conduct on the arc limits its angle difference. Without a schedule
+# that is the arc's own entry; under a topology sequence it is also any member of a parallel
+# group, which an outage of the other members leaves alone on the arc. The answer does not
+# depend on the schedule's values, so the rows of every window share one axis.
+_may_limit_angle_difference(rep::RepresentativeBranch, ::NoTopologySchedule) =
+    _constrains_angle_difference(rep.branch)
+_may_limit_angle_difference(rep::RepresentativeBranch, ::PNM.TopologySequence) =
+    _may_limit_angle_difference(rep.branch)
+_may_limit_angle_difference(entry) = _constrains_angle_difference(entry)
+_may_limit_angle_difference(group::PNM.AbstractBranchesParallel) =
+    any(_constrains_angle_difference, group)
+
+const _AngleStepLimits = @NamedTuple{active::Bool, min::Float64, max::Float64}
+
+const _INERT_ANGLE_LIMITS = _AngleStepLimits((false, -π, π))
+
+# The angle window an entry imposes; angle limits are in radians, so no per-unit conversion.
+function _angle_step_limits(entry::PSY.ACTransmission)
+    _constrains_angle_difference(entry) || return _INERT_ANGLE_LIMITS
+    lims = _angle_limits(entry)
+    return _AngleStepLimits((true, lims.min, lims.max))
+end
+
+# The window of the entry conducting on `rep`'s arc, in the arc's frame. A lone member of a
+# parallel group can be filed on the reversed arc; its window bounds the angle difference the
+# other way round.
+function _angle_step_limits(entry::PSY.ACTransmission, rep::RepresentativeBranch)
+    limits = _angle_step_limits(entry)
+    PNM.get_arc_tuple(entry, rep.nr) == reverse(rep.arc) || return limits
+    return _AngleStepLimits((limits.active, -limits.max, -limits.min))
+end
+
+# The angle window of every time step, in the form `_per_step` returns.
+_step_angle_limits(rep::RepresentativeBranch, ts::StepTopology, time_steps) =
+    _per_step(t -> _angle_limits_at(rep, ts, t), _AngleStepLimits, ts, time_steps)
+
+_angle_limits_at(rep::RepresentativeBranch, ::NoTopologySchedule, ::Int) =
+    _angle_step_limits(rep.branch)
+
+function _angle_limits_at(rep::RepresentativeBranch, ts::PNM.TopologySequence, t::Int)
+    # An out arc leaves its endpoints' angles free.
+    PNM.is_arc_out(ts, rep.arc, t) && return _INERT_ANGLE_LIMITS
+    return _angle_step_limits(PNM.get_in_service_entry(ts, rep.arc, t), rep)
 end
 
 """
@@ -2531,16 +2963,23 @@ function add_constraints!(
     jump_model = get_jump_model(container)
     _foreach_branch(reps) do rep
         b = _dc_susceptance(rep)
-        static_shift = JuMP.AffExpr(_dc_shift(rep))
+        shift_injection = _dc_shift_injection(rep)
         from_name = _from_name(rep)
         to_name = _to_name(rep)
         phase_controlled = _phase_controlled(rep, device_model, network_model)
         for t in time_steps
-            shift = _shift_term(container, T, phase_controlled, rep.name, t, static_shift)
-            cons[rep.name, t] = JuMP.@constraint(
-                jump_model,
-                pft[rep.name, t] == b * (va[from_name, t] - va[to_name, t] - shift),
+            flow = _dc_flow(
+                container,
+                T,
+                phase_controlled,
+                rep.name,
+                t,
+                b,
+                va[from_name, t],
+                va[to_name, t],
+                shift_injection,
             )
+            cons[rep.name, t] = JuMP.@constraint(jump_model, pft[rep.name, t] == flow)
         end
     end
     return

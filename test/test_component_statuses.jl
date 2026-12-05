@@ -32,7 +32,7 @@ _window(n) =
 function _status_error(sys, window)
     try
         POM.compute_component_statuses(
-            POM.topology_schedule_components(sys).components,
+            POM.get_scheduled_components(POM.topology_schedule_components(sys)),
             window,
         )
         return nothing
@@ -46,7 +46,7 @@ end
     _attach!(sys, line, _AVAILABLE, [1.0, 0.0, 0.0, 1.0])
     _attach!(sys, gen, _AVAILABLE, [1.0, 1.0, 0.0, 1.0])
     branches, injectors = POM.compute_component_statuses(
-        POM.topology_schedule_components(sys).components,
+        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
         _window(4),
     )
     @test branches[line] == [1.0, 0.0, 0.0, 1.0]
@@ -58,7 +58,7 @@ end
     _attach!(sys, switch, _BRANCH_STATUS, [1.0, 0.0, 1.0, 1.0])
     _attach!(sys, switch, _AVAILABLE, [1.0, 1.0, 0.0, 1.0])
     branches, _ = POM.compute_component_statuses(
-        POM.topology_schedule_components(sys).components,
+        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
         _window(4),
     )
     @test branches[switch] == [1.0, 0.0, 0.0, 1.0]
@@ -68,7 +68,7 @@ end
     sys, line, _, _ = _status_test_system()
     _attach!(sys, line, _BRANCH_STATUS, [0.0, 0.0])
     @test_throws IS.ConflictingInputsError POM.compute_component_statuses(
-        POM.topology_schedule_components(sys).components,
+        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
         _window(2),
     )
 end
@@ -78,13 +78,13 @@ end
     _attach!(sys, line, _AVAILABLE, [1.0, 1.0])
     PSY.set_available!(line, false)
     branches, injectors = POM.compute_component_statuses(
-        POM.topology_schedule_components(sys).components,
+        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
         _window(2),
     )
     @test isempty(branches) && isempty(injectors)
     sys2, _, _, _ = _status_test_system()
     branches2, injectors2 = POM.compute_component_statuses(
-        POM.topology_schedule_components(sys2).components,
+        POM.get_scheduled_components(POM.topology_schedule_components(sys2)),
         _window(2),
     )
     @test isempty(branches2) && isempty(injectors2)
@@ -156,7 +156,7 @@ _forecast_window(initial_time, len) =
 @testset "A forecast schedule shorter than the window names the series and both ranges" begin
     sys, line = _status_test_system_with_forecast()
     branches, _ = POM.compute_component_statuses(
-        POM.topology_schedule_components(sys).components,
+        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
         _forecast_window(_T0, 3),
     )
     @test branches[line] == ones(3)
@@ -200,7 +200,7 @@ end
     window(initial_time) = POM.StatusWindow(
         PSY.Deterministic, initial_time, 3, Dates.Hour(1), Dates.Hour(0))
     branches, _ = POM.compute_component_statuses(
-        POM.topology_schedule_components(sys).components,
+        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
         window(_T0),
     )
     @test branches[line] == [1.0, 0.0, 1.0]
@@ -280,7 +280,7 @@ end
     PSY.set_branch_status!(switch, PSY.DiscreteControlledBranchStatus.OPEN)
     _attach!(sys, switch, _AVAILABLE, [1.0, 0.0, 1.0])
     branches, _ = POM.compute_component_statuses(
-        POM.topology_schedule_components(sys).components,
+        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
         _window(3),
     )
     @test branches[switch] == [0.0, 0.0, 0.0]
@@ -289,7 +289,7 @@ end
     PSY.set_branch_status!(switch2, PSY.DiscreteControlledBranchStatus.CLOSED)
     _attach!(sys2, switch2, _AVAILABLE, [1.0, 0.0, 1.0])
     branches2, _ = POM.compute_component_statuses(
-        POM.topology_schedule_components(sys2).components,
+        POM.get_scheduled_components(POM.topology_schedule_components(sys2)),
         _window(3),
     )
     @test branches2[switch2] == [1.0, 0.0, 1.0]
@@ -300,7 +300,7 @@ end
     PSY.set_branch_status!(switch, PSY.DiscreteControlledBranchStatus.OPEN)
     _attach!(sys, switch, _BRANCH_STATUS, [0.0, 1.0, 0.0])
     branches, _ = POM.compute_component_statuses(
-        POM.topology_schedule_components(sys).components,
+        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
         _window(3),
     )
     @test branches[switch] == [0.0, 1.0, 0.0]
@@ -317,7 +317,7 @@ end
         IOM.UNSET_INTERVAL,
     )
     branches, _ = POM.compute_component_statuses(
-        POM.topology_schedule_components(sys).components,
+        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
         window,
     )
     @test branches[line] == [1.0, 0.0]
@@ -326,7 +326,7 @@ end
 function _scheduled_dispatch_model(;
     schedules = true,
     injector_schedule = false,
-    network = NetworkModel(CopperPlateNetworkModel),
+    network = NetworkModel(PTDFNetworkModel),
     evaluations = nothing,
     kwargs...,
 )
@@ -539,12 +539,12 @@ end
     @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.BUILT
     first_catalog = _catalog(model)
     lines = _sorted(PSY.Line, sys)
-    @test _holds(POM.scheduled_components(model).components, lines[1])
+    @test _holds(POM.get_scheduled_components(POM.scheduled_components(model)), lines[1])
     _attach_forecast_schedule!(sys, lines[2], _AVAILABLE, h -> 1.0)
     PSY.set_available!(lines[1], false)
     @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.BUILT
     @test _catalog(model) !== first_catalog
-    components = POM.scheduled_components(model).components
+    components = POM.get_scheduled_components(POM.scheduled_components(model))
     @test !_holds(components, lines[1])
     @test _holds(components, lines[2])
 end
@@ -728,7 +728,7 @@ function _scheduled_emulation_model(; kwargs...)
             data = TimeSeries.TimeArray(stamps, [0.0; ones(length(stamps) - 1)]),
         ),
     )
-    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
     model = EmulationModel(template, sys; optimizer = HiGHS_optimizer, kwargs...)
     return model, sys, line
 end
@@ -768,7 +768,7 @@ end
         initial_times[2] - initial_times[1],
     )
     branches, _ = POM.compute_component_statuses(
-        POM.topology_schedule_components(sys).components,
+        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
         window,
     )
     expected = ones(steps)
@@ -795,7 +795,7 @@ end
     PSY.transform_single_time_series!(sys, Dates.Hour(12), Dates.Hour(4))
     for initial_time in (_T0, _T0 + Dates.Hour(4))
         model = DecisionModel(
-            get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetworkModel)),
+            get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel)),
             sys;
             optimizer = HiGHS_optimizer,
             initial_time = initial_time,
@@ -833,46 +833,23 @@ end
     @test occursin("Branch schedules are ignored", _read_build_log(model))
 end
 
-@testset "AC branch schedules under $(network) fail the build" for network in
-                                                                   (
-    PTDFNetworkModel,
-    DCPNetworkModel,
-)
-    model, sys = _scheduled_dispatch_model(; network = NetworkModel(network))
-    @test _build_for_log(model) == IOM.ModelBuildStatus.FAILED
+@testset "Branch schedules under DCP build without the formulation messages" begin
+    model, _ = _scheduled_dispatch_model(; network = NetworkModel(DCPNetworkModel))
+    @test _build_for_log(model) == IOM.ModelBuildStatus.BUILT
     log_text = _read_build_log(model)
-    @test occursin("does not model scheduled AC branch outages", log_text)
-    line = first(sort!(collect(PSY.get_components(PSY.Line, sys)); by = PSY.get_name))
-    @test occursin(PSY.get_name(line), log_text)
-end
-
-@testset "A switch status schedule under PTDFNetworkModel fails the build" begin
-    sys, switch = _sys_with_scheduled_switch() do h
-        if h in 3:5
-            return 0.0
-        else
-            return 1.0
-        end
-    end
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
-    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
-    @test _build_for_log(model) == IOM.ModelBuildStatus.FAILED
-    log_text = _read_build_log(model)
-    @test occursin("does not model scheduled AC branch outages", log_text)
-    @test occursin(PSY.get_name(switch), log_text)
+    @test !occursin("Branch schedules are ignored", log_text)
+    @test !occursin("cannot model them", log_text)
 end
 
 @testset "Power flow in the loop rejects branch schedules but accepts injector schedules" begin
     evaluations() = power_flow_evaluations(ACPowerFlow())
-    network() = NetworkModel(PTDFNetworkModel)
-    model, _ = _scheduled_dispatch_model(; network = network(), evaluations = evaluations())
+    model, _ = _scheduled_dispatch_model(; evaluations = evaluations())
     @test _build_for_log(model) == IOM.ModelBuildStatus.FAILED
     @test occursin("cannot follow scheduled topology", _read_build_log(model))
 
     injector_model, _ = _scheduled_dispatch_model(;
         schedules = false,
         injector_schedule = true,
-        network = network(),
         evaluations = evaluations(),
     )
     @test _build_for_log(injector_model) == IOM.ModelBuildStatus.BUILT

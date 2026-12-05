@@ -166,12 +166,51 @@ _dc_shift(branch::PSY.ACTransmission, ::PNM.NetworkReductionData) =
     PNM.get_series_phase_shift(branch)
 _dc_shift(rep::RepresentativeBranch) = _dc_shift(rep.branch, rep.nr)
 
-# DC susceptance `1/(tap*x)` — tap-divided, not the r-inclusive π-model susceptance.
-_dc_susceptance(rep::RepresentativeBranch) =
-    PNM.get_series_susceptance(rep.branch, u"SU")
-_dc_resistance(rep::RepresentativeBranch) = PNM.arc_dc_resistance(rep.nr, rep.arc)
+# DC susceptance of the arc's entry exactly as `BA_Matrix` uses it, so DCP and PTDF models
+# couple the arc the same way: a purely resistive branch has none, and a zero-impedance
+# branch takes the reduction's substitute reactance.
+_dc_susceptance(rep::RepresentativeBranch) = PNM.get_dc_arc_susceptance(rep.branch, rep.nr)
+# The arc's DC phase-shift injection `b·α`, the offset PTDF models subtract from its flow.
+# DC models subtract it too, not the DC susceptance times the group's equivalent shift: that
+# shift weights a purely resistive member by a substitute susceptance the DC one leaves out.
 _dc_shift_injection(rep::RepresentativeBranch) =
     PNM.arc_dc_shift_injection(rep.nr, rep.arc)
+
+# DC susceptance and phase-shift injection of `entry`, the entry conducting on the arc. A
+# substitute entry (a lone member, a group of the members in service, or a Ward equivalent)
+# is not registered in `rep.nr` and may be framed opposite to the arc; the sequence gives its
+# injection in the arc's frame.
+_dc_parameters_at(
+    rep::RepresentativeBranch,
+    ts::PNM.TopologySequence,
+    entry::PSY.ACTransmission,
+) = (
+    PNM.get_dc_arc_susceptance(entry, rep.nr),
+    PNM.get_arc_shift_injection(ts, rep.arc, entry),
+)
+
+const _DCStepParameters = @NamedTuple{b::Float64, shift_injection::Float64, own::Bool}
+
+# The DC parameters of every time step, in the form `_per_step` returns: susceptance, fixed
+# phase-shift injection, and whether the arc's own entry conducts. Steps sharing a topology
+# share one entry, so its parameters are read once per topology.
+_step_dc_parameters(rep::RepresentativeBranch, ts::StepTopology, time_steps) =
+    _per_step(t -> _dc_step_parameters(rep, ts, t), _DCStepParameters, ts, time_steps)
+
+_dc_step_parameters(rep::RepresentativeBranch, ::NoTopologySchedule, ::Int) =
+    _DCStepParameters((_dc_susceptance(rep), _dc_shift_injection(rep), true))
+
+function _dc_step_parameters(rep::RepresentativeBranch, ts::PNM.TopologySequence, t::Int)
+    # An arc that does not conduct, being out or on an island without a reference bus, has
+    # no susceptance and no shift: it carries no flow, as on PTDF, so a fixed shift drives no
+    # flow around a loop on such an island.
+    _arc_conducts(ts, rep.arc, t) || return _DCStepParameters((0.0, 0.0, false))
+    entry = PNM.get_in_service_entry(ts, rep.arc, t)
+    b, shift_injection = _dc_parameters_at(rep, ts, entry)
+    return _DCStepParameters((b, shift_injection, _own_entry_conducts(rep, entry)))
+end
+
+_dc_resistance(rep::RepresentativeBranch) = PNM.arc_dc_resistance(rep.nr, rep.arc)
 
 ################################## Transformer control #####################################
 
@@ -337,6 +376,8 @@ _branch_rating(t::PSY.TwoWindingTransformer, ::DeviceModel) =
 _branch_rating(t::PNM.ThreeWindingTransformerCircuit, ::DeviceModel) =
     PSY.get_rating(t.circuit, u"SU")
 _branch_rating(entry::PNM.BranchesSeries, ::DeviceModel) = PNM.get_equivalent_rating(entry)
+_branch_rating(entry::PSY.GenericArcImpedance, ::DeviceModel) =
+    PNM.get_equivalent_rating(entry)
 _branch_rating(entry::PNM.AbstractBranchesParallel, model::DeviceModel) =
     _parallel_branches_rating(model, entry)
 _branch_rating(rep::RepresentativeBranch, model::DeviceModel) =
@@ -356,9 +397,77 @@ function _directional_flow_rating(rep::RepresentativeBranch, model::DeviceModel)
     return rating
 end
 
-function _flow_limits(rep::RepresentativeBranch, model::DeviceModel)
-    rating = _branch_rating(rep, model)
+_flow_limits(rep::RepresentativeBranch, model::DeviceModel) =
+    _flow_limits(rep.branch, model)
+
+function _flow_limits(entry, model::DeviceModel)
+    rating = _branch_rating(entry, model)
     return (min = -rating, max = rating)
+end
+
+# The entry whose rating applies at step `t`. An out arc's physical flow is zero, so its
+# rating row keeps the arc's own entry; with slacks, any nonzero flow on it appears as slack.
+_entry_at(rep::RepresentativeBranch, ts::StepTopology, t::Int) =
+    _conducting_entry(rep.branch, ts, rep.arc, t)
+
+# The entry conducting on `arc` at step `t`: `entry`, the arc's own entry, without a schedule
+# and while the arc is out, and the entry in service otherwise.
+_conducting_entry(entry, ::NoTopologySchedule, ::Tuple{Int, Int}, ::Int) = entry
+
+function _conducting_entry(entry, ts::PNM.TopologySequence, arc::Tuple{Int, Int}, t::Int)
+    PNM.is_arc_out(ts, arc, t) && return entry
+    return PNM.get_in_service_entry(ts, arc, t)
+end
+
+# Whether the arc's own entry is the one conducting on it, `entry` as
+# `PNM.get_in_service_entry` resolves it. A branch scheduled out may leave its arc conducting
+# through another entry, such as a Ward equivalent filed on the same arc.
+_own_entry_conducts(rep::RepresentativeBranch, entry) = entry === rep.branch
+
+# Whether `arc` conducts at step `t`: an entry is in service on it and both of its buses lie
+# on an island with a reference bus. An entry in service may still leave its buses apart, as a
+# purely resistive line with no DC susceptance does, so both buses are checked. The topology
+# decides, not the sparsified PTDF row, which an absolute tolerance can empty for an arc in
+# service.
+function _arc_conducts(ts::PNM.TopologySequence, arc::Tuple{Int, Int}, t::Int)
+    PNM.is_arc_out(ts, arc, t) && return false
+    islands, reference_islands = PNM.get_islands(ts, t)
+    from_bus, to_bus = arc
+    # Only the islands without a reference bus are searched; they are the small ones.
+    for (k, island) in enumerate(islands)
+        k in reference_islands && continue
+        (from_bus in island || to_bus in island) && return false
+    end
+    return true
+end
+
+const _FlowLimits = @NamedTuple{min::Float64, max::Float64}
+
+# Flow limits at every time step, in the form `_per_step` returns: those of the entry in
+# service. An entry conducting in place of the arc's own entry must have a nonzero rating.
+function _step_flow_limits(
+    rep::RepresentativeBranch,
+    ts::StepTopology,
+    time_steps,
+    model::DeviceModel,
+)
+    return _per_step(_FlowLimits, ts, time_steps) do t
+        entry = _entry_at(rep, ts, t)
+        limits = _flow_limits(entry, model)
+        entry === rep.branch || _substitute_rating(rep, entry, limits.max)
+        return limits
+    end
+end
+
+# The rating of an entry that conducts on the arc in place of its own entry. A zero rating
+# would pin the arc to zero flow at those steps.
+function _substitute_rating(rep::RepresentativeBranch, entry, rating::Real)
+    iszero(rating) && error(
+        "Branch $(PNM.get_name(entry)) carries the flow of arc $(rep.name) at the steps \
+         its other branches are out, and has a zero rating; the flow limit would force \
+         zero flow. Assign a non-zero thermal rating to it or use an unbounded formulation.",
+    )
+    return rating
 end
 
 """

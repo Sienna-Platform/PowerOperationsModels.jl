@@ -45,19 +45,19 @@ end
 @testset "Scheduled components, switches and branches" begin
     sys, switch, lines = _sys_with_schedules()
     r = POM.topology_schedule_components(sys)
-    @test _same_components(r.components, [switch, lines[1], lines[2]])
-    @test r.closed_switches == [switch]
-    @test r.scheduled_branches isa Vector{PSY.ACTransmission}
-    @test _same_components(r.scheduled_branches, [switch, lines[1], lines[2]])
+    @test _same_components(POM.get_scheduled_components(r), [switch, lines[1], lines[2]])
+    @test POM.get_scheduled_switches(r) == [switch]
+    @test POM.get_scheduled_branches(r) isa Vector{PSY.ACTransmission}
+    @test _same_components(POM.get_scheduled_branches(r), [switch, lines[1], lines[2]])
 end
 
-@testset "A switch with both schedule types is still closed" begin
+@testset "A switch with both schedule types is still a scheduled switch" begin
     sys, switch, lines = _sys_with_schedules()
     _add_schedule!(sys, switch, POM.AVAILABLE_SCHEDULE)
     r = POM.topology_schedule_components(sys)
-    @test r.closed_switches == [switch]
-    @test count(c -> c === switch, r.components) == 1
-    @test count(c -> c === switch, r.scheduled_branches) == 1
+    @test POM.get_scheduled_switches(r) == [switch]
+    @test count(c -> c === switch, POM.get_scheduled_components(r)) == 1
+    @test count(c -> c === switch, POM.get_scheduled_branches(r)) == 1
 end
 
 @testset "Unavailable scheduled components are excluded" begin
@@ -65,9 +65,9 @@ end
     PSY.set_available!(switch, false)
     PSY.set_available!(lines[1], false)
     r = POM.topology_schedule_components(sys)
-    @test PSY.get_name.(r.components) == [PSY.get_name(lines[2])]
-    @test isempty(r.closed_switches)
-    @test r.scheduled_branches == [lines[2]]
+    @test PSY.get_name.(POM.get_scheduled_components(r)) == [PSY.get_name(lines[2])]
+    @test isempty(POM.get_scheduled_switches(r))
+    @test POM.get_scheduled_branches(r) == [lines[2]]
 end
 
 @testset "An availability schedule on a generator is no scheduled branch" begin
@@ -75,18 +75,18 @@ end
     gen = first(PSY.get_components(PSY.ThermalStandard, sys))
     _add_schedule!(sys, gen, POM.AVAILABLE_SCHEDULE)
     r = POM.topology_schedule_components(sys)
-    @test r.components == [gen]
-    @test isempty(r.closed_switches)
-    @test isempty(r.scheduled_branches)
+    @test POM.get_scheduled_components(r) == [gen]
+    @test isempty(POM.get_scheduled_switches(r))
+    @test isempty(POM.get_scheduled_branches(r))
 end
 
 @testset "No schedules means nothing is scheduled" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     @test isempty(IOM.schedule_candidates(sys))
     r = POM.topology_schedule_components(sys)
-    @test isempty(r.components)
-    @test isempty(r.closed_switches)
-    @test isempty(r.scheduled_branches)
+    @test isempty(POM.get_scheduled_components(r))
+    @test isempty(POM.get_scheduled_switches(r))
+    @test isempty(POM.get_scheduled_branches(r))
 end
 
 @testset "A scheduled ThreeWindingTransformer is a scheduled branch" begin
@@ -94,9 +94,9 @@ end
     transformer = PSY.get_component(PSY.ThreeWindingTransformer, sys, T3W_NAME)
     _add_schedule!(sys, transformer, POM.AVAILABLE_SCHEDULE)
     r = POM.topology_schedule_components(sys)
-    @test r.components == [transformer]
-    @test isempty(r.closed_switches)
-    @test r.scheduled_branches == [transformer]
+    @test POM.get_scheduled_components(r) == [transformer]
+    @test isempty(POM.get_scheduled_switches(r))
+    @test POM.get_scheduled_branches(r) == [transformer]
 end
 
 @testset "A scheduled two-terminal HVDC line is no scheduled branch" begin
@@ -118,9 +118,9 @@ end
     PSY.add_component!(sys, hvdc)
     _add_schedule!(sys, hvdc, POM.AVAILABLE_SCHEDULE)
     r = POM.topology_schedule_components(sys)
-    @test r.components == [hvdc]
-    @test isempty(r.closed_switches)
-    @test isempty(r.scheduled_branches)
+    @test POM.get_scheduled_components(r) == [hvdc]
+    @test isempty(POM.get_scheduled_switches(r))
+    @test isempty(POM.get_scheduled_branches(r))
 end
 
 @testset "A branch_status series on a device other than a switch is rejected" begin
@@ -132,18 +132,27 @@ end
     )
 end
 
+function _test_same_schedule(a, b)
+    @test POM.get_scheduled_components(a) == POM.get_scheduled_components(b)
+    @test POM.get_scheduled_switches(a) == POM.get_scheduled_switches(b)
+    @test POM.get_scheduled_branches(a) == POM.get_scheduled_branches(b)
+    return
+end
+
 @testset "Schedule candidates give the same components as a full scan" begin
     sys, switch, lines = _sys_with_schedules()
     candidates = IOM.schedule_candidates(sys)
     @test candidates isa Vector{IS.InfrastructureSystemsComponent}
-    @test POM.topology_schedule_components(sys, candidates) ==
-          POM.topology_schedule_components(sys)
+    _test_same_schedule(
+        POM.topology_schedule_components(sys, candidates),
+        POM.topology_schedule_components(sys),
+    )
     PSY.set_available!(lines[1], false)
     @test any(c -> c === lines[1], IOM.schedule_candidates(sys))
     r = POM.topology_schedule_components(sys, candidates)
-    @test !any(c -> c === lines[1], r.components)
-    @test !any(c -> c === lines[1], r.scheduled_branches)
-    @test r == POM.topology_schedule_components(sys)
+    @test !any(c -> c === lines[1], POM.get_scheduled_components(r))
+    @test !any(c -> c === lines[1], POM.get_scheduled_branches(r))
+    _test_same_schedule(r, POM.topology_schedule_components(sys))
 end
 
 @testset "Schedule candidates reject a branch_status series on a device other than a switch" begin
