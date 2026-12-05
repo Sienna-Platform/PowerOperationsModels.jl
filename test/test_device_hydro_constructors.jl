@@ -445,6 +445,74 @@ end
     @test abs(hydro_power_sum - hydro_budget) <= eps
 end
 
+function _add_hydro_budget_series!(sys, per_step)
+    hy = only(get_components(HydroDispatch, sys))
+    tstamp = range(DateTime("2024-01-01T00:00:00"); step = Dates.Hour(1), length = 48)
+    ts = SingleTimeSeries(
+        "hydro_budget",
+        TimeArray(tstamp, fill(per_step, length(tstamp)));
+        PSB.natural_units("active_power", "MW")...,
+    )
+    add_time_series!(sys, hy, ts)
+    transform_single_time_series!(sys, Hour(24), Hour(24))
+    return hy
+end
+
+@testset "Hydro Commitment Run Of River with budget" begin
+    penalty = 321.0
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hy"; add_single_time_series = true)
+    hy = _add_hydro_budget_series!(sys, 1.0)
+    for (attributes, has_budget) in (
+        (Dict("hydro_budget" => true, "hydro_budget_interval" => Hour(12)), true),
+        (Dict{String, Any}(), false),
+    )
+        device_model = DeviceModel(HydroDispatch, HydroCommitmentRunOfRiver;
+            use_slacks = true, slack_penalty = penalty, attributes = attributes)
+        model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+        mock_construct_device!(model, device_model)
+        container = IOM.get_optimization_container(model)
+        budget_key = IOM.ConstraintKey(EnergyBudgetConstraint, HydroDispatch)
+        slack_key = IOM.VariableKey(HydroEnergyShortageVariable, HydroDispatch)
+        @test haskey(IOM.get_constraints(container), budget_key) == has_budget
+        @test haskey(IOM.get_variables(container), slack_key) == has_budget
+        has_budget || continue
+        @test size(IOM.get_constraint(container, EnergyBudgetConstraint, HydroDispatch)) ==
+              (1, 2)
+        base_power = IOM.get_global_normalization_constant(container)
+        coef =
+            obj_coef(container, HydroEnergyShortageVariable, HydroDispatch, get_name(hy), 1)
+        @test coef == penalty * base_power
+    end
+end
+
+@testset "Solve Hydro Commitment Run Of River with budget" begin
+    output_dir = mktempdir(; cleanup = true)
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hy"; add_single_time_series = true)
+    _add_hydro_budget_series!(sys, 1.0)
+
+    template_uc = PowerOperationsProblemTemplate()
+    set_device_model!(template_uc, ThermalStandard, ThermalBasicUnitCommitment)
+    set_device_model!(template_uc, RenewableDispatch, RenewableFullDispatch)
+    set_device_model!(template_uc, PowerLoad, StaticPowerLoad)
+    set_device_model!(template_uc, RenewableNonDispatch, FixedOutput)
+    set_device_model!(
+        template_uc,
+        DeviceModel(HydroDispatch, HydroCommitmentRunOfRiver;
+            attributes = Dict("hydro_budget" => true)),
+    )
+    model = DecisionModel(template_uc, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = output_dir) == ModelBuildStatus.BUILT
+    @test solve!(model; output_dir = output_dir) ==
+          IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
+
+    df = read_variable(
+        OptimizationProblemOutputs(model),
+        "ActivePowerVariable__HydroDispatch",
+    )
+    # The budget binds: 1 MW per step over 24 steps.
+    @test sum(df[!, :value]) ≈ 24.0 atol = 1e-6
+end
+
 @testset "Make Hydro Dispatch Run Of River with Reserves" begin
     output_dir = mktempdir(; cleanup = true)
 

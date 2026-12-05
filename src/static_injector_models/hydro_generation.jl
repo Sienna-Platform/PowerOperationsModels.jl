@@ -86,9 +86,11 @@ end
 get_variable_binary(::Type{ReservationVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroFormulation}) = true
 
 ############## EnergyShortageVariable, HydroGen ####################
+# The run-of-river formulations that take the `"hydro_budget"` attribute.
+const RunOfRiverBudgetFormulation = Union{HydroDispatchRunOfRiver, HydroCommitmentRunOfRiver}
 get_variable_binary(::Type{HydroEnergyShortageVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroFormulation}) = false
-get_variable_lower_bound(::Type{HydroEnergyShortageVariable}, d::PSY.HydroDispatch, ::Type{HydroDispatchRunOfRiver}) = 0.0
-get_variable_upper_bound(::Type{HydroEnergyShortageVariable}, d::PSY.HydroDispatch, ::Type{HydroDispatchRunOfRiver}) = nothing
+get_variable_lower_bound(::Type{HydroEnergyShortageVariable}, d::PSY.HydroDispatch, ::Type{<:RunOfRiverBudgetFormulation}) = 0.0
+get_variable_upper_bound(::Type{HydroEnergyShortageVariable}, d::PSY.HydroDispatch, ::Type{<:RunOfRiverBudgetFormulation}) = nothing
 
 # HydroEnergySurplusVariable is modeled on HydroReservoir (below), never HydroGen:
 # same PSY6 reservoir-state move; get_storage_capacity on a HydroGen no longer exists.
@@ -379,12 +381,15 @@ function get_initial_conditions_device_model(
     return model
 end
 
-function get_initial_conditions_device_model(
-    ::IOM.AbstractOptimizationModel,
-    model::DeviceModel{T, HydroDispatchRunOfRiver},
-) where {T <: PSY.HydroGen}
-    get_attribute(model, "hydro_budget") === true || return model
-    return DeviceModel(T, HydroDispatchRunOfRiver)
+# The initialization model drops the budget, for dispatch and commitment alike.
+for D in (HydroDispatchRunOfRiver, HydroCommitmentRunOfRiver)
+    @eval function get_initial_conditions_device_model(
+        ::IOM.AbstractOptimizationModel,
+        model::DeviceModel{T, $D},
+    ) where {T <: PSY.HydroGen}
+        get_attribute(model, "hydro_budget") === true || return model
+        return DeviceModel(T, $D)
+    end
 end
 
 function get_initial_conditions_device_model(
@@ -425,7 +430,7 @@ end
 
 function get_default_time_series_names(
     ::Type{<:PSY.HydroGen},
-    ::Type{HydroDispatchRunOfRiver},
+    ::Type{<:RunOfRiverBudgetFormulation},
 )
     return Dict{Type{<:TimeSeriesParameter}, String}(
         ActivePowerTimeSeriesParameter => "max_active_power",
@@ -480,15 +485,17 @@ function get_default_attributes(
     return Dict{String, Any}("reservation" => false, RELAX_BINARIES_ATTRIBUTE => false)
 end
 
-function get_default_attributes(
-    ::Type{T},
-    ::Type{HydroDispatchRunOfRiver},
-) where {T <: PSY.HydroGen}
-    return Dict{String, Any}(
-        "reservation" => false,
-        "hydro_budget" => false,
-        RELAX_BINARIES_ATTRIBUTE => false,
-    )
+for D in (HydroDispatchRunOfRiver, HydroCommitmentRunOfRiver)
+    @eval function get_default_attributes(
+        ::Type{T},
+        ::Type{$D},
+    ) where {T <: PSY.HydroGen}
+        return Dict{String, Any}(
+            "reservation" => false,
+            "hydro_budget" => false,
+            RELAX_BINARIES_ATTRIBUTE => false,
+        )
+    end
 end
 
 function get_default_attributes(
@@ -1656,7 +1663,7 @@ _fixed_level_limits(::IS.TimeSeriesKey) =
 
 """
 This function define the budget constraint for the
-active power budget formulation.
+active power budget formulation of a run-of-river unit, dispatch or commitment.
 `` sum(P[t]) <= Budget ``
 """
 function add_constraints!(
@@ -1667,7 +1674,7 @@ function add_constraints!(
     ::NetworkModel{X},
 ) where {
     V <: PSY.HydroGen,
-    W <: HydroDispatchRunOfRiver,
+    W <: RunOfRiverBudgetFormulation,
     X <: AbstractNetworkModel,
 }
     time_steps = get_time_steps(container)
@@ -2729,11 +2736,14 @@ end
 function add_to_objective_function!(
     container::OptimizationContainer,
     devices::Vector{T},
-    ::DeviceModel{T, U},
+    model::DeviceModel{T, U},
     ::Type{<:AbstractNetworkModel},
 ) where {T <: PSY.HydroGen, U <: AbstractHydroUnitCommitment}
     add_variable_cost!(container, ActivePowerVariable, devices, U)
     add_proportional_cost!(container, OnVariable, devices, U)
+    if get_attribute(model, "hydro_budget") === true && get_use_slacks(model)
+        add_proportional_cost!(container, HydroEnergyShortageVariable, devices, model)
+    end
     return
 end
 
