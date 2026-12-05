@@ -282,12 +282,16 @@ An outage of a `ThreeWindingTransformer` trips all of its in-service windings to
     removed.
     Every `(outage, monitored branch, step)` entry exists, but no post-contingency limit applies
     at a step where every component of the contingency is already out, or where the monitored
-    branch is out or lies on an island without a reference bus.
+    branch is out or lies on an island without a reference bus in the step's network before the
+    contingency.
     There the `PostContingencyBranchFlow` entry is the zero expression and its
     `PostContingencyFlowRateConstraint` rows bind nothing.
     A zero in the outputs at such a step therefore means "no post-contingency limit", not "no
     post-contingency flow": the monitored branch carries its pre-contingency flow, reported by
     `PTDFBranchFlow` or `FlowActivePowerVariable`.
+    A monitored branch that the contingency itself cuts off from every reference bus also has a
+    zero entry, but there it means the branch is de-energized after the contingency; see the
+    next note.
 
 !!! note "Islands without a reference bus"
     
