@@ -162,7 +162,9 @@ end
 # A rebuild as in `IOM.rebuild_model!`: the reset keeps the parameter containers, so the
 # second build reads the parameter values that the test wrote after the first build.
 function mock_rebuild_devices!(problem::IOM.DecisionModel{MockOperationProblem}, models)
-    IOM.reset_optimization_model!(IOM.get_optimization_container(problem))
+    container = IOM.get_optimization_container(problem)
+    IOM.set_rebuild_model!(IOM.get_settings(container), true)
+    IOM.reset_optimization_model!(container)
     _mock_construct_stages!(problem, models)
     return
 end

@@ -600,7 +600,7 @@ A unit that carries both series must store the same windows in both: each `statu
 
 Start and stop variables follow from `OnVariable`, so an `OFFLINE` window forces a shutdown before it and a paid start after it.
 An `OFFLINE` step does not block `OfflineReserve`: an off unit supplies offline awards up to its `ActivePowerTimeSeriesParameter`, or its static maximum without one.
-A unit on outage that must not supply reserves also needs that series at 0 in those steps.
+A planned outage that also removes the unit's reserves uses the `"available"` series described below.
 
 The enum values are mapped to the bounds when the parameter is written, at build and at each simulation update, so new schedules need no rebuild.
 Devices without a series get no parameter and no constraint, so a model where no device carries one is unchanged.
@@ -609,6 +609,24 @@ A unit whose static `commitment_mode` is `MUST_RUN` has no `OnVariable`, so its 
 `FixedOutput` supports AC networks: for thermal devices its `ArgumentConstructStage` wires
 both `ActivePowerTimeSeriesParameter` and `ReactivePowerTimeSeriesParameter` into their
 respective balances under any `<:AbstractNetworkModel`.
+
+### Planned outages: `"available"` and `"status"`
+
+Two series can force a thermal unit off.
+Use `"available"` for a planned outage; `"status"` `OFFLINE` is a commitment restriction under unit commitment.
+
+|                    | `"available"` at 0                                                                                                                                                                  | `"status"` `OFFLINE`                                   |
+|:------------------ |:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |:------------------------------------------------------ |
+| Meaning            | Planned outage: the unit is out of service                                                                                                                                          | Commitment restriction: the unit may not be committed  |
+| Formulations       | Every formulation, dispatch and unit commitment                                                                                                                                     | Unit commitment formulations only                      |
+| Effect on the unit | Its output is zero at the out steps: its power, commitment and reserve variables are fixed to zero, and under `FixedOutput`, which has no variable, its injection is scaled to zero | ``u_t \le s_t``, with ``s_t = 0`` at `OFFLINE` steps   |
+| Reserves           | Removed: the unit offers no reserve, offline reserves included                                                                                                                      | Kept: offline reserves stay available                  |
+| Must-run units     | Applies: the unit is off at the out steps                                                                                                                                           | Ignored with a warning, since there is no `OnVariable` |
+| Simulation         | Changes the model's shape, so the model is rebuilt every step                                                                                                                       | Updated in place, without a rebuild                    |
+
+A unit under unit commitment that carries both series is off wherever either one says so, and only `"available"` removes its reserves.
+A must-run unit reads only `"available"`: it has no `OnVariable`, so it stays committed at `"status"` `OFFLINE` steps where it is available.
+The `"available"` series takes the values 0 and 1, and any other value fails the build.
 
 ## [RenewableGen Formulations](@id PowerSystems.RenewableGen-Formulations)
 

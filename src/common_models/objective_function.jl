@@ -64,45 +64,56 @@ get_variable_cost_bounds(
 # fuel path already prices `FuelConsumptionExpression`, which has this term.
 #################################################################################
 
-# The status values at each step, read behind a barrier so the loop sees the array type.
-function _status_column(status, name::String, time_steps)
-    return [status[name, t] for t in time_steps]
-end
-
-# The on status at each step: the `OnVariable`, or the constant 1 for a must-run unit.
+# The on status at each step: the injector status for a must-run unit, which is committed
+# whenever it is in service; otherwise the unit's own `OnVariable` under a commitment
+# formulation. The status source is resolved once per unit and its column filled behind a
+# function barrier.
 function _compact_on_status(
     container::OptimizationContainer,
     d::V,
     ::Type{<:AbstractCompactUnitCommitment},
 ) where {V <: PSY.ThermalGen}
+    name = PSY.get_name(d)
     time_steps = get_time_steps(container)
-    if is_must_run(d)
-        return fill(1.0, length(time_steps))
-    end
-    return _status_column(
-        get_variable(container, OnVariable, V),
-        PSY.get_name(d),
-        time_steps,
-    )
+    is_must_run(d) &&
+        return _status_row(get_component_statuses(container, V), name, time_steps)
+    return _status_column(get_variable(container, OnVariable, V), name, time_steps)
 end
 
-# The on status is the `OnStatusParameter` when present. Otherwise it is the constant 1.
-# The parameter array holds numbers, or variables in a model built for recurrent solves.
+# Without a commitment variable, the on status is the `OnStatusParameter` scaled by the
+# injector status when the container holds the parameter, and the injector status otherwise
+# or for a must-run unit. The parameter array holds numbers, or variables in a model built
+# for recurrent solves.
 function _compact_on_status(
     container::OptimizationContainer,
     d::V,
     ::Type{ThermalCompactDispatch},
 ) where {V <: PSY.ThermalGen}
-    time_steps = get_time_steps(container)
     name = PSY.get_name(d)
-    if name in _on_status_names(container, V)
-        return _status_column(
-            get_parameter_array(container, OnStatusParameter, V),
-            name,
-            time_steps,
-        )
+    time_steps = get_time_steps(container)
+    status_row = _status_row(get_component_statuses(container, V), name, time_steps)
+    if is_must_run(d) || !has_container_key(container, OnStatusParameter, V)
+        return status_row
     end
-    return fill(1.0, length(time_steps))
+    return _scaled_status_column(
+        get_parameter_array(container, OnStatusParameter, V),
+        status_row,
+        name,
+        time_steps,
+    )
+end
+
+function _status_column(values, name::String, time_steps)
+    return [values[name, t] for t in time_steps]
+end
+
+function _scaled_status_column(
+    values,
+    status_row::Vector{Float64},
+    name::String,
+    time_steps,
+)
+    return [status_row[t] * values[name, t] for t in time_steps]
 end
 
 function _add_min_power_proportional_cost!(
@@ -415,7 +426,11 @@ function _add_curtailment_cost!(
     dispatch_vars = get_variable(container, T, C)
 
     rate = proportional_term_per_unit * dt
-    for t in get_time_steps(container)
+    time_steps = get_time_steps(container)
+    status_row = _status_row(get_component_statuses(container, C), name, time_steps)
+    for t in time_steps
+        # An out unit offers nothing, so it has nothing to curtail.
+        iszero(status_row[t]) && continue
         offer_max = _renewable_offer_max(container, component, name, t)
         dispatch = dispatch_vars[name, t]
         IOM.add_cost_term_invariant!(

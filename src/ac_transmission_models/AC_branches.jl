@@ -473,7 +473,7 @@ end
 _static_arc_rating(
     ::Type{PostContingencyBranchRatingTimeSeriesParameter},
     branch::PSY.ACTransmission,
-) = PNM.get_equivalent_emergency_rating(branch)
+) = _emergency_rating(branch)
 
 function _series_member_names(entry::PSY.ACTransmission, ts_type, ts_name)
     member = get_branch_with_time_series(entry, ts_type, ts_name)
@@ -597,7 +597,7 @@ end
 
 function add_constraints!(
     container::OptimizationContainer,
-    cons_type::Type{FlowRateConstraint},
+    ::Type{FlowRateConstraint},
     devices::Vector{T},
     device_model::DeviceModel{T, U},
     network_model::NetworkModel{V},
@@ -606,39 +606,36 @@ function add_constraints!(
     U <: AbstractBranchFormulation,
     V <: AbstractPTDFNetworkModel,
 }
+    _add_flow_rate_constraints!(
+        container,
+        get_expression(container, PTDFBranchFlow, T),
+        device_model,
+        network_model,
+    )
+    return
+end
+
+# One lb/ub rating pair per reduced arc on `flow`. A branch carrying a rating time series
+# takes the parameterized rating.
+function _add_flow_rate_constraints!(
+    container::OptimizationContainer,
+    flow::DenseAxisArray,
+    device_model::DeviceModel{T},
+    network_model::NetworkModel,
+) where {T <: PSY.ACTransmission}
     time_steps = get_time_steps(container)
-    reps = _representative_branches(network_model, T, cons_type)
+    reps = _representative_branches(network_model, T, FlowRateConstraint)
     branch_names = _branch_names(reps)
+    con_lb = add_constraints_container!(
+        container, FlowRateConstraint, T, branch_names, time_steps; meta = "lb",
+    )
+    con_ub = add_constraints_container!(
+        container, FlowRateConstraint, T, branch_names, time_steps; meta = "ub",
+    )
 
-    con_lb =
-        add_constraints_container!(
-            container,
-            cons_type,
-            T,
-            branch_names,
-            time_steps;
-            meta = "lb",
-        )
-    con_ub =
-        add_constraints_container!(
-            container,
-            cons_type,
-            T,
-            branch_names,
-            time_steps;
-            meta = "ub",
-        )
-
-    array = get_expression(container, PTDFBranchFlow, T)
-
-    ts_branch_names = Set{String}()
-    if has_container_key(container, BranchRatingTimeSeriesParameter, T)
-        param_container = get_parameter(container, BranchRatingTimeSeriesParameter, T)
-        ts_branch_names = Set(axes(get_multiplier_array(param_container), 1))
-    end
-
+    ts_branch_names = _rating_ts_branch_names(container, T)
     use_slacks = get_use_slacks(device_model)
-    _foreach_branch(reps) do rep
+    for rep in reps
         if rep.name in ts_branch_names
             _add_flow_rate_constraint_with_parameters!(
                 container,
@@ -646,7 +643,7 @@ function add_constraints!(
                 use_slacks,
                 con_lb,
                 con_ub,
-                array,
+                flow,
                 rep.name,
             )
         else
@@ -656,12 +653,25 @@ function add_constraints!(
                 use_slacks,
                 con_lb,
                 con_ub,
-                array,
+                flow,
                 device_model,
             )
         end
     end
     return
+end
+
+# Gated on the parameter container: a configured rating time series that no branch of this
+# type carries creates no container, and every branch takes its static rating.
+function _rating_ts_branch_names(
+    container::OptimizationContainer,
+    ::Type{T},
+) where {T <: PSY.ACTransmission}
+    if !has_container_key(container, BranchRatingTimeSeriesParameter, T)
+        return Set{String}()
+    end
+    param_container = get_parameter(container, BranchRatingTimeSeriesParameter, T)
+    return Set{String}(axes(get_multiplier_array(param_container), 1))
 end
 
 function _add_flow_rate_constraint_with_parameters!(
@@ -687,71 +697,6 @@ function _add_flow_rate_constraint_with_parameters!(
         add_parameterized_rating_constraints!(
             container, con_ub, con_lb, var, name, param, mult,
         )
-    end
-    return
-end
-
-function add_flow_rate_constraint_with_parameters!(
-    container::OptimizationContainer,
-    cons_type::Type{FlowRateConstraint},
-    devices::Vector{T},
-    device_model::DeviceModel{T, U},
-    network_model::NetworkModel{V},
-) where {
-    T <: PSY.ACTransmission,
-    U <: StaticBranch,
-    V <: AbstractPTDFNetworkModel,
-}
-    time_steps = get_time_steps(container)
-    reps = _representative_branches(network_model, T, cons_type)
-    branch_names = _branch_names(reps)
-
-    con_lb =
-        add_constraints_container!(
-            container,
-            cons_type,
-            T,
-            branch_names,
-            time_steps;
-            meta = "lb",
-        )
-    con_ub =
-        add_constraints_container!(
-            container,
-            cons_type,
-            T,
-            branch_names,
-            time_steps;
-            meta = "ub",
-        )
-
-    var_array = get_expression(container, PTDFBranchFlow, T)
-
-    ts_name = get_time_series_names(device_model)[BranchRatingTimeSeriesParameter]
-    ts_type = get_default_time_series_type(container)
-    use_slacks = get_use_slacks(device_model)
-    _foreach_branch(reps) do rep
-        if PNM.has_time_series(rep.branch, ts_type, ts_name)
-            _add_flow_rate_constraint_with_parameters!(
-                container,
-                T,
-                use_slacks,
-                con_lb,
-                con_ub,
-                var_array,
-                rep.name,
-            )
-        else
-            _add_flow_rate_constraint!(
-                container,
-                rep,
-                use_slacks,
-                con_lb,
-                con_ub,
-                var_array,
-                device_model,
-            )
-        end
     end
     return
 end
@@ -1138,40 +1083,71 @@ function _add_directional_flow_rate_limits!(
     )
     jump_model = get_jump_model(container)
 
-    ts_branch_names = String[]
-    local param_container, mult
-    if has_container_key(container, BranchRatingTimeSeriesParameter, T)
-        param_container =
-            get_parameter(container, BranchRatingTimeSeriesParameter, T)
-        mult = get_multiplier_array(param_container)
-        ts_branch_names = Set(axes(mult, 1))
-    end
-
-    _foreach_branch(reps) do rep
+    ts_branch_names = _rating_ts_branch_names(container, T)
+    for rep in reps
         name = rep.name
         if name in ts_branch_names
-            param = get_parameter_column_refs(param_container, name)
-            for t in time_steps
-                lhs =
-                    pflow[name, t]^2 + qflow[name, t]^2 -
-                    _upper_slack_term(quad_slacks, name, t)
-                cons[name, t] = JuMP.@constraint(
-                    jump_model,
-                    lhs <= _rate_rhs_squared(param[t] * mult[name, t]),
-                )
-            end
+            param_container =
+                get_parameter(container, BranchRatingTimeSeriesParameter, T)
+            _add_directional_flow_rate_rows!(
+                cons, jump_model, pflow, qflow, quad_slacks, name, time_steps,
+                param_container, get_multiplier_array(param_container),
+            )
         else
-            rating = _directional_flow_rating(rep, device_model)
-            for t in time_steps
-                lhs =
-                    pflow[name, t]^2 + qflow[name, t]^2 -
-                    _upper_slack_term(quad_slacks, name, t)
-                cons[name, t] = JuMP.@constraint(
-                    jump_model,
-                    lhs <= _rate_rhs_squared(rating),
-                )
-            end
+            _add_directional_flow_rate_rows!(
+                cons, jump_model, pflow, qflow, quad_slacks, name, time_steps,
+                _directional_flow_rating(rep, device_model),
+            )
         end
+    end
+    return
+end
+
+# Rows for one branch whose rating follows the time series: the right-hand side at each
+# step is the squared product of the parameter value and its multiplier.
+function _add_directional_flow_rate_rows!(
+    cons,
+    jump_model::JuMP.Model,
+    pflow,
+    qflow,
+    quad_slacks,
+    name::String,
+    time_steps,
+    param_container,
+    mult,
+)
+    param = get_parameter_column_refs(param_container, name)
+    for t in time_steps
+        lhs =
+            pflow[name, t]^2 + qflow[name, t]^2 -
+            _upper_slack_term(quad_slacks, name, t)
+        cons[name, t] = JuMP.@constraint(
+            jump_model,
+            lhs <= _rate_rhs_squared(param[t] * mult[name, t]),
+        )
+    end
+    return
+end
+
+# Rows for one branch with a static rating.
+function _add_directional_flow_rate_rows!(
+    cons,
+    jump_model::JuMP.Model,
+    pflow,
+    qflow,
+    quad_slacks,
+    name::String,
+    time_steps,
+    rating::Float64,
+)
+    for t in time_steps
+        lhs =
+            pflow[name, t]^2 + qflow[name, t]^2 -
+            _upper_slack_term(quad_slacks, name, t)
+        cons[name, t] = JuMP.@constraint(
+            jump_model,
+            lhs <= _rate_rhs_squared(rating),
+        )
     end
     return
 end
@@ -2163,10 +2139,8 @@ end
 ################################## DCP branch constraints ###################################
 
 """
-Add branch flow rate (rating) constraints for ACBranch under DCPNetworkModel.
-
-This is a simple lb/ub pair on the FlowActivePowerVariable that does not depend on the
-PTDF / network-reduction infrastructure used by the AbstractActivePowerModel dispatch.
+Add branch flow rate (rating) constraints for ACBranch under DCPNetworkModel: one lb/ub pair
+per reduced arc on the `FlowActivePowerVariable`.
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -2175,68 +2149,12 @@ function add_constraints!(
     device_model::DeviceModel{T, U},
     network_model::NetworkModel{DCPNetworkModel},
 ) where {T <: PSY.ACTransmission, U <: AbstractBranchFormulation}
-    time_steps = get_time_steps(container)
-    flow_vars = get_variable(container, FlowActivePowerVariable, T)
-    use_slacks = get_use_slacks(device_model)
-    if use_slacks
-        slack_ub = get_variable(container, FlowActivePowerSlackUpperBound, T)
-        slack_lb = get_variable(container, FlowActivePowerSlackLowerBound, T)
-    end
-    jump_model = get_jump_model(container)
-
-    # Gate on the parameter container existing (not just the TS name being set):
-    # if the name is configured but no branch of this type carries the series, the
-    # container is never created, and an empty `ts_branch_names` then routes every
-    # branch through the static-rating path below.
-    ts_branch_names = Set{String}()
-    local param_container, mult
-    if has_container_key(container, BranchRatingTimeSeriesParameter, T)
-        param_container =
-            get_parameter(container, BranchRatingTimeSeriesParameter, T)
-        mult = get_multiplier_array(param_container)
-        ts_branch_names = Set(axes(mult, 1))
-    end
-
-    # One lb/ub pair per reduced arc — the flow variables are shared per arc — with the
-    # rating from the arc's equivalent parameters. The TS parameter axes are already
-    # reduction-entry names.
-    reps = _representative_branches(network_model, T, FlowRateConstraint)
-    branch_names = _branch_names(reps)
-    con_lb = add_constraints_container!(
-        container, FlowRateConstraint, T, branch_names, time_steps; meta = "lb",
+    _add_flow_rate_constraints!(
+        container,
+        get_variable(container, FlowActivePowerVariable, T),
+        device_model,
+        network_model,
     )
-    con_ub = add_constraints_container!(
-        container, FlowRateConstraint, T, branch_names, time_steps; meta = "ub",
-    )
-    _foreach_branch(reps) do rep
-        name = rep.name
-        if name in ts_branch_names
-            param = get_parameter_column_refs(param_container, name)
-            if use_slacks
-                add_parameterized_rating_constraints!(
-                    container, con_ub, con_lb, flow_vars, name, param, mult,
-                    slack_ub, slack_lb,
-                )
-            else
-                add_parameterized_rating_constraints!(
-                    container, con_ub, con_lb, flow_vars, name, param, mult,
-                )
-            end
-        else
-            limits = _flow_limits(rep, device_model)
-            for t in time_steps
-                if use_slacks
-                    ub_lhs = flow_vars[name, t] - slack_ub[name, t]
-                    lb_lhs = flow_vars[name, t] + slack_lb[name, t]
-                else
-                    ub_lhs = flow_vars[name, t]
-                    lb_lhs = flow_vars[name, t]
-                end
-                con_ub[name, t] = JuMP.@constraint(jump_model, ub_lhs <= limits.max)
-                con_lb[name, t] = JuMP.@constraint(jump_model, lb_lhs >= limits.min)
-            end
-        end
-    end
     return
 end
 
@@ -2364,9 +2282,8 @@ end
 """
 Add branch flow rate (rating) inequalities for ACBranch StaticBranch under
 DCPNetworkModel, directly on the `BThetaBranchFlow` expression (no defining
-equality/variable to bound instead). Walks one representative per reduced arc and reuses
-the shared static/parameterized-rating row builders, mirroring the variable-based
-`FlowRateConstraint` DCP builder above but targeting the expression container.
+equality/variable to bound instead), mirroring the variable-based `FlowRateConstraint` DCP
+builder above.
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -2375,60 +2292,12 @@ function add_constraints!(
     device_model::DeviceModel{T, StaticBranch},
     network_model::NetworkModel{DCPNetworkModel},
 ) where {T <: PSY.ACTransmission}
-    time_steps = get_time_steps(container)
-    bfe = get_expression(container, BThetaBranchFlow, T)
-    use_slacks = get_use_slacks(device_model)
-    if use_slacks
-        slack_ub = get_variable(container, FlowActivePowerSlackUpperBound, T)
-        slack_lb = get_variable(container, FlowActivePowerSlackLowerBound, T)
-    end
-    jump_model = get_jump_model(container)
-
-    ts_branch_names = Set{String}()
-    local param_container, mult
-    if has_container_key(container, BranchRatingTimeSeriesParameter, T)
-        param_container = get_parameter(container, BranchRatingTimeSeriesParameter, T)
-        mult = get_multiplier_array(param_container)
-        ts_branch_names = Set(axes(mult, 1))
-    end
-
-    reps = _representative_branches(network_model, T, FlowRateConstraint)
-    branch_names = _branch_names(reps)
-    con_lb = add_constraints_container!(
-        container, FlowRateConstraint, T, branch_names, time_steps; meta = "lb",
+    _add_flow_rate_constraints!(
+        container,
+        get_expression(container, BThetaBranchFlow, T),
+        device_model,
+        network_model,
     )
-    con_ub = add_constraints_container!(
-        container, FlowRateConstraint, T, branch_names, time_steps; meta = "ub",
-    )
-
-    _foreach_branch(reps) do rep
-        name = rep.name
-        if name in ts_branch_names
-            param = get_parameter_column_refs(param_container, name)
-            if use_slacks
-                add_parameterized_rating_constraints!(
-                    container, con_ub, con_lb, bfe, name, param, mult, slack_ub, slack_lb,
-                )
-            else
-                add_parameterized_rating_constraints!(
-                    container, con_ub, con_lb, bfe, name, param, mult,
-                )
-            end
-        else
-            limits = _flow_limits(rep, device_model)
-            for t in time_steps
-                if use_slacks
-                    ub_lhs = bfe[name, t] - slack_ub[name, t]
-                    lb_lhs = bfe[name, t] + slack_lb[name, t]
-                else
-                    ub_lhs = bfe[name, t]
-                    lb_lhs = bfe[name, t]
-                end
-                con_ub[name, t] = JuMP.@constraint(jump_model, ub_lhs <= limits.max)
-                con_lb[name, t] = JuMP.@constraint(jump_model, lb_lhs >= limits.min)
-            end
-        end
-    end
     return
 end
 

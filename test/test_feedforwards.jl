@@ -1807,7 +1807,12 @@ end
     end
 
     IOM.reset_optimization_model!(container)
-    POM.build_problem!(container, IOM.get_template(model), IOM.get_system(model))
+    POM.build_problem!(
+        container,
+        IOM.get_template(model),
+        IOM.get_system(model),
+        IOM.get_schedule_catalog!(model),
+    )
     @test IOM.get_parameters(container)[key] === param
     @test IOM.get_parameter_attributes(container, key).affected_keys ==
           Set([IOM.VariableKey(OnVariable, PSY.ThermalStandard)])
@@ -1883,6 +1888,11 @@ end
     end
 
     IOM.reset_optimization_model!(container)
-    POM.build_problem!(container, IOM.get_template(model), IOM.get_system(model))
+    POM.build_problem!(
+        container,
+        IOM.get_template(model),
+        IOM.get_system(model),
+        IOM.get_schedule_catalog!(model),
+    )
     check_separate(container)
 end
