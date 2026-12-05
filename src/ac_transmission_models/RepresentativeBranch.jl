@@ -170,54 +170,47 @@ _dc_shift(rep::RepresentativeBranch) = _dc_shift(rep.branch, rep.nr)
 # couple the arc the same way: a purely resistive branch has none, and a zero-impedance
 # branch takes the reduction's substitute reactance.
 _dc_susceptance(rep::RepresentativeBranch) = PNM.get_dc_arc_susceptance(rep.branch, rep.nr)
-# DC susceptance and phase shift of `entry`, the entry conducting on the arc. A substitute
-# entry (a lone member, a group of the members in service, or a Ward equivalent) is not
-# registered in `rep.nr` and may be framed opposite to the arc, so its shift is recovered from
-# the sequence's `b·α` injection, which is in the arc's frame.
-function _dc_parameters_at(
+# The arc's DC phase-shift injection `b·α`, the offset PTDF models subtract from its flow.
+# DC models subtract it too, not the DC susceptance times the group's equivalent shift: that
+# shift weights a purely resistive member by a substitute susceptance the DC one leaves out.
+_dc_shift_injection(rep::RepresentativeBranch) =
+    PNM.arc_dc_shift_injection(rep.nr, rep.arc)
+
+# DC susceptance and phase-shift injection of `entry`, the entry conducting on the arc. A
+# substitute entry (a lone member, a group of the members in service, or a Ward equivalent)
+# is not registered in `rep.nr` and may be framed opposite to the arc; the sequence gives its
+# injection in the arc's frame.
+_dc_parameters_at(
     rep::RepresentativeBranch,
     ts::PNM.TopologySequence,
     entry::PSY.ACTransmission,
+) = (
+    PNM.get_dc_arc_susceptance(entry, rep.nr),
+    PNM.get_arc_shift_injection(ts, rep.arc, entry),
 )
-    entry === rep.branch && return (_dc_susceptance(rep), _dc_shift(rep))
-    b = PNM.get_dc_arc_susceptance(entry, rep.nr)
-    return (b, _shift_angle(PNM.get_arc_shift_injection(ts, rep.arc, entry), b))
-end
 
-# The phase shift `α` that gives the injection `b·α`. An entry without DC coupling carries no
-# flow, so its shift is zero.
-function _shift_angle(injection::Float64, b::Float64)
-    if iszero(b)
-        return 0.0
-    end
-    return injection / b
-end
-
-const _DCStepParameters = @NamedTuple{b::Float64, shift::JuMP.AffExpr, own::Bool}
+const _DCStepParameters = @NamedTuple{b::Float64, shift_injection::Float64, own::Bool}
 
 # The DC parameters of every time step, in the form `_per_step` returns: susceptance, fixed
-# shift, and whether the arc's own entry conducts. Steps sharing a topology share one entry,
-# so its shift expression is built once per topology.
+# phase-shift injection, and whether the arc's own entry conducts. Steps sharing a topology
+# share one entry, so its parameters are read once per topology.
 _step_dc_parameters(rep::RepresentativeBranch, ts::StepTopology, time_steps) =
     _per_step(t -> _dc_step_parameters(rep, ts, t), _DCStepParameters, ts, time_steps)
 
 _dc_step_parameters(rep::RepresentativeBranch, ::NoTopologySchedule, ::Int) =
-    _DCStepParameters((_dc_susceptance(rep), JuMP.AffExpr(_dc_shift(rep)), true))
+    _DCStepParameters((_dc_susceptance(rep), _dc_shift_injection(rep), true))
 
 function _dc_step_parameters(rep::RepresentativeBranch, ts::PNM.TopologySequence, t::Int)
     # An arc that does not conduct, being out or on an island without a reference bus, has
     # no susceptance and no shift: it carries no flow, as on PTDF, so a fixed shift drives no
     # flow around a loop on such an island.
-    _arc_conducts(ts, rep.arc, t) ||
-        return _DCStepParameters((0.0, JuMP.AffExpr(0.0), false))
+    _arc_conducts(ts, rep.arc, t) || return _DCStepParameters((0.0, 0.0, false))
     entry = PNM.get_in_service_entry(ts, rep.arc, t)
-    b, shift = _dc_parameters_at(rep, ts, entry)
-    return _DCStepParameters((b, JuMP.AffExpr(shift), _own_entry_conducts(rep, entry)))
+    b, shift_injection = _dc_parameters_at(rep, ts, entry)
+    return _DCStepParameters((b, shift_injection, _own_entry_conducts(rep, entry)))
 end
 
 _dc_resistance(rep::RepresentativeBranch) = PNM.arc_dc_resistance(rep.nr, rep.arc)
-_dc_shift_injection(rep::RepresentativeBranch) =
-    PNM.arc_dc_shift_injection(rep.nr, rep.arc)
 
 ################################## Transformer control #####################################
 

@@ -2487,34 +2487,31 @@ function add_constraints!(
     return
 end
 
-# The DC phase-shift term for one (branch, time step): the `PhaseShifterAngle` variable when
-# the circuit is under active-power control and conducts, else the step's fixed shift, which
-# the caller builds once per topology.
-function _shift_term(
+# The DC flow `b·(θ_from − θ_to) − b·α` of one (branch, time step). A circuit under
+# active-power control takes its `PhaseShifterAngle` variable as `α`; any other branch
+# subtracts the fixed phase-shift injection `shift_injection`.
+function _dc_flow(
     container::OptimizationContainer,
     ::Type{T},
     phase_controlled::Bool,
     name::String,
     t::Int,
-    static::JuMP.AffExpr,
-) where {T <: PSY.ACTransmission}
-    phase_controlled || return static
-    return JuMP.AffExpr(0.0, get_variable(container, PhaseShifterAngle, T)[name, t] => 1.0)
-end
-
-# `b·(θ_from − θ_to − shift)`; an arc without susceptance at the step (`b = 0`), such as one
-# that does not conduct, carries the zero expression.
-function _btheta_flow(
-    jump_model::JuMP.Model,
     b::Float64,
     va_from::JuMP.VariableRef,
     va_to::JuMP.VariableRef,
-    shift::JuMP.AffExpr,
-)
-    iszero(b) && return JuMP.AffExpr(0.0)
-    return JuMP.@expression(jump_model, b * (va_from - va_to - shift))
+    shift_injection::Float64,
+) where {T <: PSY.ACTransmission}
+    jump_model = get_jump_model(container)
+    if phase_controlled
+        phase = get_variable(container, PhaseShifterAngle, T)[name, t]
+        return JuMP.@expression(jump_model, b * (va_from - va_to - phase))
+    end
+    return JuMP.@expression(jump_model, b * (va_from - va_to) - shift_injection)
 end
 
+# The B-θ flow of one (branch, time step) with the step's DC parameters. The angle variable
+# applies only while the controlled circuit conducts, and an arc without susceptance at the
+# step (`b = 0`), such as one that does not conduct, carries the zero expression.
 function _btheta_flow(
     container::OptimizationContainer,
     ::Type{T},
@@ -2526,15 +2523,17 @@ function _btheta_flow(
     to_name::String,
     t::Int,
 ) where {T <: PSY.ACTransmission}
-    shift = _shift_term(
-        container, T, phase_controlled && step.own, rep.name, t, step.shift,
-    )
-    return _btheta_flow(
-        get_jump_model(container),
+    iszero(step.b) && return JuMP.AffExpr(0.0)
+    return _dc_flow(
+        container,
+        T,
+        phase_controlled && step.own,
+        rep.name,
+        t,
         step.b,
         va[from_name, t],
         va[to_name, t],
-        shift,
+        step.shift_injection,
     )
 end
 
@@ -2596,10 +2595,12 @@ end
 """
 Add the B-θ branch-flow expression for ACBranch StaticBranch under DCPNetworkModel:
 
-    BThetaBranchFlow = b * (va_fr - va_to - shift)
+    BThetaBranchFlow = b * (va_fr - va_to) - b·α
 
-with the DC `b`/`shift` pair described on the `NetworkFlowConstraint` builder above, so the
-`b·shift` offset matches PNM's `arc_dc_shift_injection`.
+with the arc's DC susceptance `b` as `BA_Matrix` uses it and its DC phase-shift injection
+`b·α` from PNM (`arc_dc_shift_injection`, or the topology sequence's at a scheduled step),
+the offset the PTDF models subtract. A phase-controlled circuit takes its
+`PhaseShifterAngle` variable as `α`.
 """
 function add_btheta_branch_flow_expressions!(
     container::OptimizationContainer,
@@ -2966,16 +2967,23 @@ function add_constraints!(
     jump_model = get_jump_model(container)
     _foreach_branch(reps) do rep
         b = _dc_susceptance(rep)
-        static_shift = JuMP.AffExpr(_dc_shift(rep))
+        shift_injection = _dc_shift_injection(rep)
         from_name = _from_name(rep)
         to_name = _to_name(rep)
         phase_controlled = _phase_controlled(rep, device_model, network_model)
         for t in time_steps
-            shift = _shift_term(container, T, phase_controlled, rep.name, t, static_shift)
-            cons[rep.name, t] = JuMP.@constraint(
-                jump_model,
-                pft[rep.name, t] == b * (va[from_name, t] - va[to_name, t] - shift),
+            flow = _dc_flow(
+                container,
+                T,
+                phase_controlled,
+                rep.name,
+                t,
+                b,
+                va[from_name, t],
+                va[to_name, t],
+                shift_injection,
             )
+            cons[rep.name, t] = JuMP.@constraint(jump_model, pft[rep.name, t] == flow)
         end
     end
     return
