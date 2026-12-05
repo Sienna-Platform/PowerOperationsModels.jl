@@ -96,7 +96,7 @@ function build_problem!(
     container::OptimizationContainer,
     template::PowerOperationsProblemTemplate,
     sys::PSY.System,
-    scheduled::ScheduledTopology,
+    scheduled::ScheduledComponents,
 )
     transmission = get_network_formulation(template)
     transmission_model = get_network_model(template)

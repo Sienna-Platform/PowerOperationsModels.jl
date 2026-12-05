@@ -1,29 +1,32 @@
 """
-What scheduled topology changes act on, as [`topology_schedule_components`](@ref) and
-[`scheduled_components`](@ref) return it:
-- `components`: every available scheduled component, each once
-- `closed_switches`: available switches carrying a `BRANCH_STATUS_SCHEDULE` series, which
-  the network build includes in the base network as closed
-- `scheduled_branches`: every available scheduled `PSY.ACTransmission`, whose buses the
-  network build keeps out of reductions
+The available components that carry an [`AVAILABLE_SCHEDULE`](@ref) or a
+[`BRANCH_STATUS_SCHEDULE`](@ref) series, collected once per build:
+- `components`: each such component once; [`scheduled_components`](@ref) keeps only those
+  whose schedules the template reads, [`topology_schedule_components`](@ref) keeps all
+- `scheduled_switches`: the switches among them that carry a `BRANCH_STATUS_SCHEDULE` series
+- `scheduled_branches`: the `PSY.ACTransmission` branches among them
 
-`ScheduledTopology()` is the empty instance: nothing is scheduled.
+PNM never reads these series. Only the DCP and PTDF network formulations read the two
+network fields: `scheduled_switches` and the buses of `scheduled_branches` are the
+`closed_switches` and `irreducible_buses` inputs of `PNM.Ybus`. Every other formulation gets
+the empty `ScheduledComponents()`. PNM records what it built:
+`PNM.get_closed_switches(PNM.get_reductions(reduction))` lists the switches it closed.
 """
-struct ScheduledTopology
+struct ScheduledComponents
     components::Vector{PSY.Component}
-    closed_switches::Vector{PSY.DiscreteControlledACBranch}
+    scheduled_switches::Vector{PSY.DiscreteControlledACBranch}
     scheduled_branches::Vector{PSY.ACTransmission}
 end
 
-ScheduledTopology() = ScheduledTopology(
+ScheduledComponents() = ScheduledComponents(
     PSY.Component[],
     PSY.DiscreteControlledACBranch[],
     PSY.ACTransmission[],
 )
 
-get_scheduled_components(s::ScheduledTopology) = s.components
-get_closed_switches(s::ScheduledTopology) = s.closed_switches
-get_scheduled_branches(s::ScheduledTopology) = s.scheduled_branches
+get_scheduled_components(s::ScheduledComponents) = s.components
+get_scheduled_switches(s::ScheduledComponents) = s.scheduled_switches
+get_scheduled_branches(s::ScheduledComponents) = s.scheduled_branches
 
 """
 How a network model's topology varies over the time steps, fixed when the network model

@@ -46,16 +46,16 @@ end
     sys, switch, lines = _sys_with_schedules()
     r = POM.topology_schedule_components(sys)
     @test _same_components(POM.get_scheduled_components(r), [switch, lines[1], lines[2]])
-    @test POM.get_closed_switches(r) == [switch]
+    @test POM.get_scheduled_switches(r) == [switch]
     @test POM.get_scheduled_branches(r) isa Vector{PSY.ACTransmission}
     @test _same_components(POM.get_scheduled_branches(r), [switch, lines[1], lines[2]])
 end
 
-@testset "A switch with both schedule types is still closed" begin
+@testset "A switch with both schedule types is still a scheduled switch" begin
     sys, switch, lines = _sys_with_schedules()
     _add_schedule!(sys, switch, POM.AVAILABLE_SCHEDULE)
     r = POM.topology_schedule_components(sys)
-    @test POM.get_closed_switches(r) == [switch]
+    @test POM.get_scheduled_switches(r) == [switch]
     @test count(c -> c === switch, POM.get_scheduled_components(r)) == 1
     @test count(c -> c === switch, POM.get_scheduled_branches(r)) == 1
 end
@@ -66,7 +66,7 @@ end
     PSY.set_available!(lines[1], false)
     r = POM.topology_schedule_components(sys)
     @test PSY.get_name.(POM.get_scheduled_components(r)) == [PSY.get_name(lines[2])]
-    @test isempty(POM.get_closed_switches(r))
+    @test isempty(POM.get_scheduled_switches(r))
     @test POM.get_scheduled_branches(r) == [lines[2]]
 end
 
@@ -76,7 +76,7 @@ end
     _add_schedule!(sys, gen, POM.AVAILABLE_SCHEDULE)
     r = POM.topology_schedule_components(sys)
     @test POM.get_scheduled_components(r) == [gen]
-    @test isempty(POM.get_closed_switches(r))
+    @test isempty(POM.get_scheduled_switches(r))
     @test isempty(POM.get_scheduled_branches(r))
 end
 
@@ -85,7 +85,7 @@ end
     @test isempty(IOM.schedule_candidates(sys))
     r = POM.topology_schedule_components(sys)
     @test isempty(POM.get_scheduled_components(r))
-    @test isempty(POM.get_closed_switches(r))
+    @test isempty(POM.get_scheduled_switches(r))
     @test isempty(POM.get_scheduled_branches(r))
 end
 
@@ -95,7 +95,7 @@ end
     _add_schedule!(sys, transformer, POM.AVAILABLE_SCHEDULE)
     r = POM.topology_schedule_components(sys)
     @test POM.get_scheduled_components(r) == [transformer]
-    @test isempty(POM.get_closed_switches(r))
+    @test isempty(POM.get_scheduled_switches(r))
     @test POM.get_scheduled_branches(r) == [transformer]
 end
 
@@ -119,7 +119,7 @@ end
     _add_schedule!(sys, hvdc, POM.AVAILABLE_SCHEDULE)
     r = POM.topology_schedule_components(sys)
     @test POM.get_scheduled_components(r) == [hvdc]
-    @test isempty(POM.get_closed_switches(r))
+    @test isempty(POM.get_scheduled_switches(r))
     @test isempty(POM.get_scheduled_branches(r))
 end
 
@@ -134,7 +134,7 @@ end
 
 function _test_same_schedule(a, b)
     @test POM.get_scheduled_components(a) == POM.get_scheduled_components(b)
-    @test POM.get_closed_switches(a) == POM.get_closed_switches(b)
+    @test POM.get_scheduled_switches(a) == POM.get_scheduled_switches(b)
     @test POM.get_scheduled_branches(a) == POM.get_scheduled_branches(b)
     return
 end

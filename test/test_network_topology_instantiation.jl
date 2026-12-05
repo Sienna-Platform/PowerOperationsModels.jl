@@ -40,7 +40,7 @@ end
 function _c_sys5_factor_core()
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     ybus =
-        POM._build_ybus(POM.SystemNetworkSource(), sys, Int[], POM.ScheduledTopology())
+        POM._build_ybus(POM.SystemNetworkSource(), sys, Int[], POM.ScheduledComponents())
     return sys, ybus, PNM.VirtualFactorCore(ybus; system_uuid = PSY.get_system_uuid(sys))
 end
 
@@ -141,7 +141,7 @@ _exempt_buses(ybus) =
     reduction = PNM.NetworkReduction[PNM.RadialReduction()]
     source = POM.SystemNetworkSource(reduction)
     base_axis = PNM.get_bus_axis(
-        POM._build_ybus(source, sys, Int[], POM.ScheduledTopology()),
+        POM._build_ybus(source, sys, Int[], POM.ScheduledComponents()),
     )
     eliminated = setdiff(PSY.get_bus_numbers(sys), base_axis)
     @test !isempty(eliminated)
@@ -154,18 +154,18 @@ _exempt_buses(ybus) =
             by = PSY.get_name,
         ),
     )
-    schedules = POM.ScheduledTopology(
+    scheduled = POM.ScheduledComponents(
         PSY.Component[branch],
         PSY.DiscreteControlledACBranch[],
         PSY.ACTransmission[branch],
     )
     ends = PNM.get_arc_tuple(branch)
-    ybus = POM._build_ybus(source, sys, Int[], schedules)
+    ybus = POM._build_ybus(source, sys, Int[], scheduled)
     @test issubset(ends, PNM.get_bus_axis(ybus))
     @test issubset(ends, _exempt_buses(ybus))
 
     PSY.set_available!(branch, false)
-    @test isdisjoint(ends, _exempt_buses(POM._build_ybus(source, sys, Int[], schedules)))
+    @test isdisjoint(ends, _exempt_buses(POM._build_ybus(source, sys, Int[], scheduled)))
 end
 
 # case10 with its secondary 3WT winding out and the winding's terminal bus 103, and the
@@ -190,7 +190,7 @@ end
 
 @testset "A prebuilt source keeping a scheduled 3WT's available windings is accepted" begin
     sys, trf = _sys_with_isolated_winding_bus()
-    schedules = POM.ScheduledTopology(
+    scheduled = POM.ScheduledComponents(
         PSY.Component[trf],
         PSY.DiscreteControlledACBranch[],
         PSY.ACTransmission[trf],
@@ -198,22 +198,22 @@ end
     ybus = PNM.Ybus(
         sys;
         network_reductions = PNM.NetworkReduction[PNM.RadialReduction()],
-        irreducible_buses = POM._scheduled_branch_selector(schedules),
+        irreducible_buses = POM._scheduled_branch_selector(scheduled),
     )
     reduction = PNM.get_network_reduction_data(ybus)
     @test 103 ∉ keys(PNM.get_bus_reduction_map(reduction))
-    @test isnothing(POM._validate_prebuilt_topology(sys, reduction, schedules))
+    @test isnothing(POM._validate_prebuilt_topology(sys, reduction, scheduled))
 end
 
 # "tie" is open at `_OUT_STEPS` and closed at the other steps, which serve as the control.
 @testset "A prebuilt source built with the schedules is accepted and replayed" begin
     pattern = h -> Float64(!(h in _OUT_STEPS))
     sys, _ = _sys_with_scheduled_switch(pattern)
-    sched = POM.topology_schedule_components(sys)
+    scheduled = POM.topology_schedule_components(sys)
     ybus = PNM.Ybus(
         sys;
-        closed_switches = POM.get_closed_switches(sched),
-        irreducible_buses = POM._scheduled_branch_selector(sched),
+        closed_switches = POM.get_scheduled_switches(scheduled),
+        irreducible_buses = POM._scheduled_branch_selector(scheduled),
     )
     source = PrebuiltMatrixSource(PNM.VirtualPTDF(PNM.VirtualFactorCore(ybus)))
     template = get_thermal_dispatch_template_network(
@@ -236,7 +236,7 @@ end
     _check_flows_against_references(model, open_by_step, make_reference)
     reduction = PNM.get_network_reduction_data(ybus)
     scheduled_buses = Set{Int}()
-    for branch in POM.get_scheduled_branches(sched)
+    for branch in POM.get_scheduled_branches(scheduled)
         POM._push_component_buses!(scheduled_buses, branch)
     end
     @test !isempty(scheduled_buses)
@@ -245,11 +245,11 @@ end
 
 @testset "Distributed slack with branch schedules is rejected" begin
     sys, _ = _sys_with_scheduled_switch()
-    sched = POM.topology_schedule_components(sys)
+    scheduled = POM.topology_schedule_components(sys)
     ybus = PNM.Ybus(
         sys;
-        closed_switches = POM.get_closed_switches(sched),
-        irreducible_buses = POM._scheduled_branch_selector(sched),
+        closed_switches = POM.get_scheduled_switches(scheduled),
+        irreducible_buses = POM._scheduled_branch_selector(scheduled),
     )
     buses = PNM.get_bus_axis(ybus)
     slack = Dict(b => 1.0 / length(buses) for b in buses)
@@ -427,12 +427,12 @@ end
 @testset "A prebuilt source closing a switch with no schedule is rejected" begin
     sys, tie = _sys_with_scheduled_switch()
     spare = _add_open_switch!(sys, "spare", PSY.get_arc(tie))
-    sched = POM.topology_schedule_components(sys)
-    @test PSY.get_name.(POM.get_closed_switches(sched)) == ["tie"]
+    scheduled = POM.topology_schedule_components(sys)
+    @test PSY.get_name.(POM.get_scheduled_switches(scheduled)) == ["tie"]
     ybus = PNM.Ybus(
         sys;
         closed_switches = [tie, spare],
-        irreducible_buses = POM._scheduled_branch_selector(sched),
+        irreducible_buses = POM._scheduled_branch_selector(scheduled),
     )
     source = PrebuiltMatrixSource(PNM.VirtualPTDF(PNM.VirtualFactorCore(ybus)))
     template = get_thermal_dispatch_template_network(

@@ -220,13 +220,13 @@ function _reduced_ybus!(
     model::NetworkModel,
     sys::PSY.System,
     exceptions::Vector{Int},
-    schedules::ScheduledTopology,
+    scheduled::ScheduledComponents,
 )
     ybus = _source_ybus(
         get_network_source(model),
         sys,
         exceptions,
-        _scheduled_topology(get_network_formulation(model), schedules),
+        _network_scheduled_components(get_network_formulation(model), scheduled),
     )
     model.subnetworks = _make_subnetworks_from_subnetwork_axes(ybus)
     return ybus
@@ -255,10 +255,10 @@ function _source_ybus(
     source::IOM.AbstractNetworkSource,
     sys::PSY.System,
     exceptions::Vector{Int},
-    schedules::ScheduledTopology,
+    scheduled::ScheduledComponents,
 )
     _warn_ignored_radial_exceptions(source, exceptions)
-    return _build_ybus(source, sys, exceptions, schedules)
+    return _build_ybus(source, sys, exceptions, scheduled)
 end
 
 _prebuilt_reduction(source::PrebuiltMatrixSource) =
@@ -270,12 +270,12 @@ function _source_ybus(
     source::Union{PrebuiltMatrixSource, PrebuiltCoreSource},
     sys::PSY.System,
     exceptions::Vector{Int},
-    schedules::ScheduledTopology,
+    scheduled::ScheduledComponents,
 )
     reduction = _prebuilt_reduction(source)
     _validate_prebuilt_exceptions(reduction, exceptions)
-    _validate_prebuilt_topology(sys, reduction, schedules)
-    return _prebuilt_ybus(source, reduction, sys, schedules)
+    _validate_prebuilt_topology(sys, reduction, scheduled)
+    return _prebuilt_ybus(source, reduction, sys, scheduled)
 end
 
 function _warn_ignored_radial_exceptions(
@@ -320,14 +320,14 @@ end
 function _validate_prebuilt_topology(
     sys::PSY.System,
     reduction::PNM.NetworkReductionData,
-    schedules::ScheduledTopology,
+    scheduled::ScheduledComponents,
 )
     closed = PNM.get_closed_switches(PNM.get_reductions(reduction))
-    scheduled = Set(PSY.get_name.(get_closed_switches(schedules)))
-    missing_switches = sort!(collect(setdiff(scheduled, closed)))
-    extra_switches = sort!(collect(setdiff(closed, scheduled)))
+    scheduled_switches = Set(PSY.get_name.(get_scheduled_switches(scheduled)))
+    missing_switches = sort!(collect(setdiff(scheduled_switches, closed)))
+    extra_switches = sort!(collect(setdiff(closed, scheduled_switches)))
     retained = keys(PNM.get_bus_reduction_map(reduction))
-    scheduled_buses = _scheduled_branch_buses(sys, schedules)
+    scheduled_buses = _scheduled_branch_buses(sys, scheduled)
     missing_buses = sort!([b for b in scheduled_buses if !(b in retained)])
     isempty(missing_switches) && isempty(extra_switches) && isempty(missing_buses) &&
         return
@@ -338,8 +338,8 @@ function _validate_prebuilt_topology(
              without a branch status schedule this model follows: $(extra_switches); buses of \
              scheduled branches it reduced away: $(missing_buses)). Build its Ybus with \
              `PNM.Ybus(sys; closed_switches, irreducible_buses)` from \
-             `topology_schedule_components(sys)`: close its switches, select its scheduled \
-             branches as irreducible buses, and close no other switch.",
+             `topology_schedule_components(sys)`: close its scheduled switches, select its \
+             scheduled branches as irreducible buses, and close no other switch.",
         ),
     )
 end
@@ -352,13 +352,13 @@ function _prebuilt_ybus(
     source::IOM.AbstractNetworkSource,
     reduction::PNM.NetworkReductionData,
     sys::PSY.System,
-    schedules::ScheduledTopology,
+    scheduled::ScheduledComponents,
 )
     ybus = _build_ybus(
         SystemNetworkSource(_source_reductions(source)),
         sys,
         _source_irreducible_buses(reduction),
-        schedules,
+        scheduled,
     )
     reproduced = PNM.get_network_reduction_data(ybus)
     if PNM.get_bus_reduction_map(reproduced) != PNM.get_bus_reduction_map(reduction)
@@ -407,8 +407,8 @@ function _derive_contingency_matrix(
 end
 
 # HVDC line schedules act on the lines' own variables, so only AC branches change the topology.
-_has_branch_schedules(schedules::ScheduledTopology) =
-    !isempty(get_scheduled_branches(schedules))
+_has_scheduled_branches(scheduled::ScheduledComponents) =
+    !isempty(get_scheduled_branches(scheduled))
 
 # The low-rank matrix scheduled topologies are resolved on: the contingency matrix when the
 # model has one, so both share their factorization and row caches.
@@ -416,8 +416,8 @@ _topology_matrix(core, sys, contingency_matrix::PNM.VirtualMODF) = contingency_m
 _topology_matrix(core, sys, ::NoContingencyMatrix) =
     PNM.VirtualMODF(core, sys; automatically_register_outages = false)
 
-function _topology_schedule(core, sys, contingency_matrix, schedules::ScheduledTopology)
-    _has_branch_schedules(schedules) || return NoTopologySchedule()
+function _topology_schedule(core, sys, contingency_matrix, scheduled::ScheduledComponents)
+    _has_scheduled_branches(scheduled) || return NoTopologySchedule()
     return TopologySchedule(_topology_matrix(core, sys, contingency_matrix), sys)
 end
 
@@ -476,7 +476,7 @@ IOM.instantiate_network_model!(model::_PowerOperationModel) =
 # `scheduled` is the model's `scheduled_components` result for this build.
 function _instantiate_network_model!(
     model::_PowerOperationModel,
-    scheduled::ScheduledTopology,
+    scheduled::ScheduledComponents,
 )
     template = get_template(model)
     _instantiate_network_model!(
@@ -516,11 +516,11 @@ function _instantiate_network_model!(
     branch_models::BranchModelContainer,
     service_models::ServicesModelContainer,
     sys::PSY.System,
-    schedules::ScheduledTopology,
+    scheduled::ScheduledComponents,
 ) where {T <: AbstractNetworkModel}
     _validate_network_and_branches(model, branch_models, sys)
     exceptions = _collect_reduction_exceptions(sys, model, branch_models, service_models)
-    ybus = _reduced_ybus!(model, sys, exceptions, schedules)
+    ybus = _reduced_ybus!(model, sys, exceptions, scheduled)
     IOM.set_network_data!(
         model,
         YbusNetworkData(ybus, _build_catalog(ybus, branch_models, sys)),
@@ -541,14 +541,14 @@ function _instantiate_network_model!(
     branch_models::BranchModelContainer,
     service_models::ServicesModelContainer,
     sys::PSY.System,
-    schedules::ScheduledTopology,
+    scheduled::ScheduledComponents,
 )
     _validate_network_and_branches(model, branch_models, sys)
     exceptions = _collect_reduction_exceptions(sys, model, branch_models, service_models)
-    ybus = _reduced_ybus!(model, sys, exceptions, schedules)
+    ybus = _reduced_ybus!(model, sys, exceptions, scheduled)
     catalog = _build_catalog(ybus, branch_models, sys)
     outage_aware = IOM._template_has_outage_aware_branch(branch_models)
-    if outage_aware || _has_branch_schedules(schedules)
+    if outage_aware || _has_scheduled_branches(scheduled)
         core = _model_factor_core(ybus, model, sys)
         if outage_aware
             contingency_matrix = _derive_contingency_matrix(core, sys, branch_models)
@@ -561,7 +561,7 @@ function _instantiate_network_model!(
                 ybus,
                 contingency_matrix,
                 catalog,
-                _topology_schedule(core, sys, contingency_matrix, schedules),
+                _topology_schedule(core, sys, contingency_matrix, scheduled),
             ),
         )
     else
@@ -580,7 +580,7 @@ function _instantiate_network_model!(
     branch_models::BranchModelContainer,
     service_models::ServicesModelContainer,
     sys::PSY.System,
-    schedules::ScheduledTopology,
+    scheduled::ScheduledComponents,
 ) where {T <: AbstractPTDFNetworkModel}
     _validate_network_and_branches(model, branch_models, sys)
     exceptions = _collect_reduction_exceptions(sys, model, branch_models, service_models)
@@ -592,7 +592,7 @@ function _instantiate_network_model!(
             sys,
             branch_models,
             exceptions,
-            schedules,
+            scheduled,
         ),
     )
     if length(model.subnetworks) > 1
@@ -611,11 +611,11 @@ function _ptdf_network_data(
     sys::PSY.System,
     branch_models::BranchModelContainer,
     exceptions::Vector{Int},
-    schedules::ScheduledTopology,
+    scheduled::ScheduledComponents,
 )
-    ybus = _reduced_ybus!(model, sys, exceptions, schedules)
+    ybus = _reduced_ybus!(model, sys, exceptions, scheduled)
     core = _model_factor_core(ybus, model, sys)
-    return _assemble_ptdf_data(core, PNM.VirtualPTDF(core), sys, branch_models, schedules)
+    return _assemble_ptdf_data(core, PNM.VirtualPTDF(core), sys, branch_models, scheduled)
 end
 
 function _ptdf_network_data(
@@ -624,11 +624,11 @@ function _ptdf_network_data(
     sys::PSY.System,
     branch_models::BranchModelContainer,
     exceptions::Vector{Int},
-    schedules::ScheduledTopology,
+    scheduled::ScheduledComponents,
 )
     core = get_core(source)
-    _reduced_ybus!(model, sys, exceptions, schedules)
-    return _assemble_ptdf_data(core, PNM.VirtualPTDF(core), sys, branch_models, schedules)
+    _reduced_ybus!(model, sys, exceptions, scheduled)
+    return _assemble_ptdf_data(core, PNM.VirtualPTDF(core), sys, branch_models, scheduled)
 end
 
 # A prebuilt VirtualPTDF supplies both the core and its populated row cache, so it is
@@ -639,10 +639,10 @@ function _ptdf_network_data(
     sys::PSY.System,
     branch_models::BranchModelContainer,
     exceptions::Vector{Int},
-    schedules::ScheduledTopology,
+    scheduled::ScheduledComponents,
 )
     matrix = get_matrix(source)
-    if _has_branch_schedules(schedules) && !isempty(PNM.get_dist_slack(matrix))
+    if _has_scheduled_branches(scheduled) && !isempty(PNM.get_dist_slack(matrix))
         throw(
             IS.ConflictingInputsError(
                 "Branch schedules cannot be combined with a distributed slack: rows for \
@@ -658,12 +658,12 @@ function _ptdf_network_data(
         source,
         sys,
         exceptions,
-        _scheduled_topology(get_network_formulation(model), schedules),
+        _network_scheduled_components(get_network_formulation(model), scheduled),
     )
     # Subnetworks come from the matrix, not the Ybus, because the matrix's own axes are
     # what the PTDF rows are indexed on.
     model.subnetworks = _make_subnetworks_from_subnetwork_axes(matrix)
-    return _assemble_ptdf_data(core, matrix, sys, branch_models, schedules)
+    return _assemble_ptdf_data(core, matrix, sys, branch_models, scheduled)
 end
 
 function _assemble_ptdf_data(
@@ -671,7 +671,7 @@ function _assemble_ptdf_data(
     ptdf,
     sys::PSY.System,
     branch_models::BranchModelContainer,
-    schedules::ScheduledTopology,
+    scheduled::ScheduledComponents,
 )
     catalog = _build_catalog(core, branch_models, sys)
     if IOM._template_has_outage_aware_branch(branch_models)
@@ -680,12 +680,12 @@ function _assemble_ptdf_data(
             ptdf,
             contingency_matrix,
             catalog,
-            _topology_schedule(core, sys, contingency_matrix, schedules),
+            _topology_schedule(core, sys, contingency_matrix, scheduled),
         )
     end
     return PTDFNetworkData(
         ptdf,
         catalog,
-        _topology_schedule(core, sys, NoContingencyMatrix(), schedules),
+        _topology_schedule(core, sys, NoContingencyMatrix(), scheduled),
     )
 end

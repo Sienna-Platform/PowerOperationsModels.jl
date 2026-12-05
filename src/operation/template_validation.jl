@@ -441,7 +441,7 @@ end
 # are allocated, so `rebuild_model` is switched on here, before any allocation.
 function _resolve_lhs_rebuild!(
     model::IOM.AbstractOptimizationModel,
-    scheduled::ScheduledTopology,
+    scheduled::ScheduledComponents,
 )
     built_for_recurrent_solves(get_optimization_container(model)) || return
     settings = get_settings(model)
@@ -493,7 +493,7 @@ end
 
 function _warn_unmodeled_scheduled_injectors(
     template::PowerOperationsProblemTemplate,
-    available::ScheduledTopology,
+    available::ScheduledComponents,
 )
     types = sort!(
         unique(
@@ -602,8 +602,8 @@ end
 
 # `found` is the result of `_first_lhs_parameter_component`: a component and the
 # left-hand-side parameter whose series it carries, or `nothing`.
-_needs_rebuild(found, scheduled::ScheduledTopology) =
-    !isnothing(found) || _has_topology_schedules(scheduled)
+_needs_rebuild(found, scheduled::ScheduledComponents) =
+    !isnothing(found) || _has_status_components(scheduled)
 
 # Why the model needs a rebuild every step; called where `_needs_rebuild` is true.
 _rebuild_message(::Nothing) =
