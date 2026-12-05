@@ -1005,9 +1005,3 @@ Most metas fall into a small number of families:
 | Voltage coordinate          | `"va"`, `"vm"` (ACP); `"vi"`, `"vr"` (ACR/IVR)                                                                        | `ReferenceBusConstraint`                                                                                                                                                            |
 | Active vs reactive          | `"P"`, `"Q"`                                                                                                          | `SystemBalanceSlackUp` / `SystemBalanceSlackDown` on the AC models (positional)                                                                                                     |
 | Per-instance                | `meta = get_service_name(model)`, `"$(typeof(service))_$(name)"`                                                      | Services, and the storage/hybrid reserve families — these are **not** a fixed vocabulary                                                                                            |
-
-!!! note "`HVDCPowerBalance` is two different types"
-    
-    POM defines `HVDCPowerBalance <: ConstraintType`, while IOM defines an unrelated
-    `HVDCPowerBalance <: ExpressionType`. They share a name but are different types in different
-    modules.
