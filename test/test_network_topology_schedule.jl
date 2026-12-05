@@ -91,13 +91,12 @@ end
     _schedule_outage!(sys, first(_sorted(PSY.Line, sys)), _out_at(3:5))
     model = _ptdf_model(sys)
     nm = _network_model(model)
-    @test POM.has_topology_sequence(nm)
     first_sequence = POM.get_topology_sequence(nm)
-    POM.reset_topology_sequence!(nm)
-    @test !POM.has_topology_sequence(nm)
+    @test first_sequence isa PNM.TopologySequence
+    POM.reset_topology_sequence!(POM.get_topology(nm))
     @test_throws r"topology sequence has not been set" POM.get_topology_sequence(nm)
     _rebuild!(model, sys)
-    @test POM.has_topology_sequence(nm)
+    @test POM.get_topology_sequence(nm) isa PNM.TopologySequence
     @test POM.get_topology_sequence(nm) !== first_sequence
 end
 
@@ -353,8 +352,8 @@ end
         get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetworkModel)),
         sys,
     )
-    @test_throws r"CopperPlateNetworkModel holds no network topology" POM.set_topology_sequence!(
-        _network_model(copper_plate),
-        ts,
-    )
+    nm = _network_model(copper_plate)
+    @test POM.get_topology(nm) === POM.NoTopologySchedule()
+    @test_throws MethodError POM.set_topology_sequence!(POM.get_topology(nm), ts)
+    @test_throws r"no topology schedule.*only DCP and PTDF" POM.get_topology_sequence(nm)
 end

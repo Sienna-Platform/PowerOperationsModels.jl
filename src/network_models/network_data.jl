@@ -42,7 +42,7 @@ function _check_shared_factorization(contingency_matrix, topology::TopologySched
 end
 
 """DCP: a Ybus, plus a MODF derived from that same Ybus when the template is security constrained."""
-struct DCPNetworkData{M, T <: AbstractTopologySchedule} <: IOM.AbstractNetworkData
+struct DCPNetworkData{M, T} <: IOM.AbstractNetworkData
     ybus::PNM.Ybus
     contingency_matrix::M
     branch_catalog::PNM.BranchCatalog
@@ -52,14 +52,14 @@ struct DCPNetworkData{M, T <: AbstractTopologySchedule} <: IOM.AbstractNetworkDa
         contingency_matrix::M,
         catalog::PNM.BranchCatalog,
         topology::T,
-    ) where {M, T <: AbstractTopologySchedule}
+    ) where {M, T}
         _check_shared_factorization(contingency_matrix, topology)
         return new{M, T}(ybus, contingency_matrix, catalog, topology)
     end
 end
 
 """PTDF families: a PTDF, plus an optional MODF, both wrapping one factorization core."""
-struct PTDFNetworkData{P, M, T <: AbstractTopologySchedule} <: IOM.AbstractNetworkData
+struct PTDFNetworkData{P, M, T} <: IOM.AbstractNetworkData
     matrix::P
     contingency_matrix::M
     branch_catalog::PNM.BranchCatalog
@@ -69,7 +69,7 @@ struct PTDFNetworkData{P, M, T <: AbstractTopologySchedule} <: IOM.AbstractNetwo
         contingency_matrix::M,
         catalog::PNM.BranchCatalog,
         topology::T,
-    ) where {P, M, T <: AbstractTopologySchedule}
+    ) where {P, M, T}
         _check_shared_factorization(contingency_matrix, topology)
         return new{P, M, T}(matrix, contingency_matrix, catalog, topology)
     end
@@ -83,7 +83,7 @@ PTDFNetworkData(matrix, catalog::PNM.BranchCatalog) =
 PTDFNetworkData(
     matrix,
     catalog::PNM.BranchCatalog,
-    topology::AbstractTopologySchedule,
+    topology::Union{NoTopologySchedule, TopologySchedule},
 ) = PTDFNetworkData(matrix, NoContingencyMatrix(), catalog, topology)
 PTDFNetworkData(matrix, contingency_matrix, catalog::PNM.BranchCatalog) =
     PTDFNetworkData(matrix, contingency_matrix, catalog, NoTopologySchedule())
@@ -143,43 +143,29 @@ IOM.get_available_components(
 ) where {T <: PSY.Bus} =
     PSY.get_components(PSY.get_available, T, sys; subsystem_name = IOM.get_subsystem(model))
 
+# Formulations that resolve no `PNM.TopologySequence` hold `NoTopologySchedule()`.
 get_topology(nd::Union{PTDFNetworkData, DCPNetworkData}) = nd.topology
 get_topology(::IOM.AbstractNetworkData) = NoTopologySchedule()
 get_topology(m::NetworkModel) = get_topology(get_network_data(m))
 
-has_topology_schedule(::NoTopologySchedule) = false
-has_topology_schedule(::TopologySchedule) = true
-has_topology_schedule(x::Union{IOM.AbstractNetworkData, NetworkModel}) =
-    has_topology_schedule(get_topology(x))
-
 _no_topology_schedule(what::String) = error(
-    "The network model has no topology schedule, so it has no $what. Check \
-     `has_topology_schedule` before calling this getter.",
+    "The network model has no topology schedule, so it has no $what: only DCP and PTDF \
+     network models whose template schedules an AC branch hold one.",
 )
 
 get_topology_matrix(t::TopologySchedule) = t.matrix
 get_topology_matrix(::NoTopologySchedule) = _no_topology_schedule("topology matrix")
-get_topology_matrix(x::Union{IOM.AbstractNetworkData, NetworkModel}) =
-    get_topology_matrix(get_topology(x))
-
-"""
-Whether the model's build has set the topology sequence. Only a topology schedule holds one.
-"""
-has_topology_sequence(t::TopologySchedule) = t.sequence !== t.unset
-has_topology_sequence(::NoTopologySchedule) = false
-has_topology_sequence(x::Union{IOM.AbstractNetworkData, NetworkModel}) =
-    has_topology_sequence(get_topology(x))
+get_topology_matrix(m::NetworkModel) = get_topology_matrix(get_topology(m))
 
 function get_topology_sequence(t::TopologySchedule)
-    has_topology_sequence(t) || error(
+    t.sequence !== t.unset || error(
         "The topology sequence has not been set: the model's build sets it from the \
          branch statuses.",
     )
     return t.sequence
 end
 get_topology_sequence(::NoTopologySchedule) = _no_topology_schedule("topology sequence")
-get_topology_sequence(x::Union{IOM.AbstractNetworkData, NetworkModel}) =
-    get_topology_sequence(get_topology(x))
+get_topology_sequence(m::NetworkModel) = get_topology_sequence(get_topology(m))
 
 """
 The topology the per-step helpers dispatch on: the topology sequence under a schedule, and
@@ -194,27 +180,9 @@ function set_topology_sequence!(t::TopologySchedule, sequence::PNM.TopologySeque
     return
 end
 
-set_topology_sequence!(::NoTopologySchedule, ::PNM.TopologySequence) = error(
-    "The network model has no topology schedule, so it cannot store a topology sequence.",
-)
-
-set_topology_sequence!(nd::IOM.AbstractNetworkData, sequence::PNM.TopologySequence) =
-    set_topology_sequence!(get_topology(nd), sequence)
-
-function set_topology_sequence!(m::NetworkModel, sequence::PNM.TopologySequence)
-    has_topology_schedule(m) || error(
-        "$(nameof(get_network_formulation(m))) holds no network topology schedule, so it \
-         cannot store a topology sequence.",
-    )
-    set_topology_sequence!(get_topology(m), sequence)
-    return
-end
-
 function reset_topology_sequence!(t::TopologySchedule)
     t.sequence = t.unset
     return
 end
 
 reset_topology_sequence!(::NoTopologySchedule) = nothing
-reset_topology_sequence!(x::Union{IOM.AbstractNetworkData, NetworkModel}) =
-    reset_topology_sequence!(get_topology(x))

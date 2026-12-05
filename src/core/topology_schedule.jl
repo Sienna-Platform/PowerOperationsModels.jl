@@ -28,21 +28,19 @@ get_scheduled_components(s::ScheduledComponents) = s.components
 get_scheduled_switches(s::ScheduledComponents) = s.scheduled_switches
 get_scheduled_branches(s::ScheduledComponents) = s.scheduled_branches
 
-"""
-How a network model's topology varies over the time steps, fixed when the network model
-is instantiated: `NoTopologySchedule` or `TopologySchedule`.
-"""
-abstract type AbstractTopologySchedule end
+# How a network model's topology varies over the time steps, fixed when the network model
+# is instantiated: `NoTopologySchedule` or `TopologySchedule`. Code that differs between the
+# two dispatches on the network model's `get_topology`.
 
 """Every time step is the base network: the template schedules no AC branch."""
-struct NoTopologySchedule <: AbstractTopologySchedule end
+struct NoTopologySchedule end
 
 """
 Scheduled topology: the low-rank matrix built once per model on the base factorization,
 and the step sequence each build derives from the branch statuses. From the start of a
 build until the build sets it, `sequence` is `unset`, an empty sequence of no steps.
 """
-mutable struct TopologySchedule{M <: PNM.VirtualMODF} <: AbstractTopologySchedule
+mutable struct TopologySchedule{M <: PNM.VirtualMODF}
     const matrix::M
     const unset::PNM.TopologySequence{M}
     sequence::PNM.TopologySequence{M}
