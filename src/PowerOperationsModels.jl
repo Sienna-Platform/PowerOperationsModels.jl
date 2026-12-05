@@ -75,8 +75,7 @@ import InfrastructureOptimizationModels:
 
 import InfrastructureOptimizationModels:
     AbstractDeviceFormulation,
-    AbstractServiceFormulation,
-    AbstractHVDCNetworkModel
+    AbstractServiceFormulation
 
 "Supertype of the thermal generator formulations."
 abstract type AbstractThermalFormulation <: AbstractDeviceFormulation end
@@ -199,11 +198,9 @@ import InfrastructureOptimizationModels:
     get_service_models,
     get_network_model,
     get_network_formulation,
-    get_hvdc_network_model,
     get_component_types,
     get_model,
     set_network_model!,
-    set_hvdc_network_model!,
     set_device_model!,
     set_service_model!,
     finalize_template!,

@@ -59,10 +59,6 @@ function get_initial_conditions_template(model::IOM.AbstractOptimizationModel)
         irreducible_components = get_irreducible_components(main_network_model),
         attributes = get_attributes(main_network_model),
     )
-    set_hvdc_network_model!(
-        network_model,
-        deepcopy(get_hvdc_network_model(model.template)),
-    )
     # The IC sub-model never runs `instantiate_network_model!`: it reads the main model's
     # derived matrices and reduction by reference, so the IC and main networks cannot diverge.
     # Its branch models carry no outages, so it builds no N-1 rows.
@@ -76,6 +72,7 @@ function get_initial_conditions_template(model::IOM.AbstractOptimizationModel)
     network_model.modeled_branch_types =
         IOM.get_modeled_branch_types(get_network_model(model.template))
     ic_template = PowerOperationsProblemTemplate(network_model)
+    ic_template.hvdc_network_model = get_hvdc_network_model(model.template)
     # Do not copy events here for initialization
     for device_model in values(get_device_models(model.template))
         set_device_model!(ic_template, _initialization_device_model(model, device_model))

@@ -228,6 +228,9 @@ end
     @test build!(ps_model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     @test solve!(ps_model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    # The initial-conditions build rebuilds the template and must keep the HVDC choice.
+    @test get_hvdc_network_model(POM.get_initial_conditions_template(ps_model)) isa
+          TransportHVDCNetworkModel
 
     network_model = IOM.get_network_model(IOM.get_template(ps_model))
     looked_up = IOM.get_available_components(network_model, ACBus, sys)

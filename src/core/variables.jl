@@ -265,6 +265,14 @@ IOM.fixed_when_inactive(::Type{ShiftDownActivePowerVariable}) = true
 #########################################
 
 """
+Struct to dispatch the creation of DC bus voltage variables under `VoltageDispatchHVDCNetworkModel`
+Docs abbreviation: ``v^{dc}``
+"""
+struct DCVoltage <: VariableType end
+IOM.output_unit_system(::Type{DCVoltage}) = IS.CU
+IOM.quantity_kind(::Type{DCVoltage}) = "Voltage"
+
+"""
 Struct to dispatch the variable of DC Current Variables for DC Lines formulations
 Docs abbreviation: ``i_l^{dc}``
 """
