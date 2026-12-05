@@ -16,7 +16,7 @@ which solves the whole network regardless of what the optimization monitors) sho
 =#
 
 """Ybus-only families: no factorization, no sensitivity matrices."""
-struct YbusNetworkData <: IOM.AbstractNetworkData
+struct YbusNetworkData <: AbstractNetworkData
     ybus::PNM.Ybus
     branch_catalog::PNM.BranchCatalog
 end
@@ -57,7 +57,7 @@ function _record_islanding_log!(
 end
 
 """DCP: a Ybus, plus a MODF derived from that same Ybus when the template is security constrained."""
-struct DCPNetworkData{M, T} <: IOM.AbstractNetworkData
+struct DCPNetworkData{M, T} <: AbstractNetworkData
     ybus::PNM.Ybus
     contingency_matrix::M
     branch_catalog::PNM.BranchCatalog
@@ -66,7 +66,7 @@ struct DCPNetworkData{M, T} <: IOM.AbstractNetworkData
 end
 
 """PTDF families: a PTDF, plus an optional MODF, both wrapping one factorization core."""
-struct PTDFNetworkData{P, M, T} <: IOM.AbstractNetworkData
+struct PTDFNetworkData{P, M, T} <: AbstractNetworkData
     matrix::P
     contingency_matrix::M
     branch_catalog::PNM.BranchCatalog
@@ -103,7 +103,7 @@ get_branch_catalog(nd::PTDFNetworkData) = nd.branch_catalog
 get_islanding_log(nd::Union{DCPNetworkData, PTDFNetworkData}) = nd.islanding_log
 
 # By construction the reduction a consumer reads is the one its own catalog indexes.
-get_reduction(nd::IOM.AbstractNetworkData) =
+get_reduction(nd::AbstractNetworkData) =
     PNM.get_network_reduction_data(get_branch_catalog(nd))
 
 # Ybus-only and DCP families have no sensitivity matrix, so the Ybus is the meaningful
@@ -116,16 +116,14 @@ get_matrix(nd::PTDFNetworkData) = nd.matrix
 
 # A network model that derives no network data has no contingency matrix.
 has_contingency_matrix(::Nothing) = false
-has_contingency_matrix(::IOM.AbstractNetworkData) = false
+has_contingency_matrix(::AbstractNetworkData) = false
 has_contingency_matrix(::DCPNetworkData{NoContingencyMatrix}) = false
 has_contingency_matrix(::DCPNetworkData) = true
 has_contingency_matrix(::PTDFNetworkData{P, NoContingencyMatrix}) where {P} = false
 has_contingency_matrix(::PTDFNetworkData) = true
 
-# Named distinctly from IOM's `get_contingency_matrix(m::NetworkModel)` (exported and
-# brought into this module's scope via `using InfrastructureOptimizationModels`):
-# reusing that name here would silently define a POM-local method table that shadows
-# the NetworkModel method for every unqualified call in this package.
+# Named distinctly from `get_contingency_matrix(m::NetworkModel)`: that one reads the
+# network model, this one reads the network data and errors when it holds no matrix.
 get_network_data_contingency_matrix(::DCPNetworkData{NoContingencyMatrix}) = error(
     "DCPNetworkData has no contingency matrix. Check `has_contingency_matrix` before \
     calling this getter.",
@@ -139,12 +137,12 @@ get_network_data_contingency_matrix(
 )
 get_network_data_contingency_matrix(nd::PTDFNetworkData) = nd.contingency_matrix
 
-# The consumer-facing getters keep their IOM names and forward into the derived
-# container, so the PTDF and MODF read sites in the device models are unchanged.
-IOM.get_network_matrix(m::NetworkModel) = get_matrix(get_network_data(m))
-IOM.get_contingency_matrix(m::NetworkModel) =
+# The consumer-facing getters forward into the derived container, so the PTDF and MODF
+# read sites in the device models read the network model only.
+get_network_matrix(m::NetworkModel) = get_matrix(get_network_data(m))
+get_contingency_matrix(m::NetworkModel) =
     get_network_data_contingency_matrix(get_network_data(m))
-IOM.get_network_reduction(m::NetworkModel) = get_reduction(get_network_data(m))
+get_network_reduction(m::NetworkModel) = get_reduction(get_network_data(m))
 get_branch_catalog(m::NetworkModel) = get_branch_catalog(get_network_data(m))
 
 # Buses carry an availability flag, unlike areas, so the network model's lookup filters them.
@@ -157,7 +155,7 @@ IOM.get_available_components(
 
 # Formulations that resolve no `PNM.TopologySequence` hold `NoTopologySchedule()`.
 get_topology(nd::Union{PTDFNetworkData, DCPNetworkData}) = nd.topology
-get_topology(::IOM.AbstractNetworkData) = NoTopologySchedule()
+get_topology(::AbstractNetworkData) = NoTopologySchedule()
 get_topology(m::NetworkModel) = get_topology(get_network_data(m))
 
 _no_topology_schedule(what::String) = error(
@@ -247,7 +245,7 @@ _release_contingency_caches!(network_model::NetworkModel) =
 # A network model that derives no network data holds no caches.
 _release_contingency_caches!(::Nothing) = nothing
 
-function _release_contingency_caches!(data::IOM.AbstractNetworkData)
+function _release_contingency_caches!(data::AbstractNetworkData)
     has_contingency_matrix(data) &&
         _release_caches!(get_network_data_contingency_matrix(data))
     _release_caches!(get_topology(data))

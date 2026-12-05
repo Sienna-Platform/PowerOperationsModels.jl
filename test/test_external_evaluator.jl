@@ -145,7 +145,7 @@ function IOM.calculate_aux_variable_value!(
     ::PSY.System,
     context::POM.PowerSolveContext,
 )
-    PROBED_NETWORK_MATRIX[] = IOM.get_network_matrix(get_network_model(context))
+    PROBED_NETWORK_MATRIX[] = POM.get_network_matrix(get_network_model(context))
     return
 end
 
@@ -166,7 +166,7 @@ end
         @test solve!(model) == RunStatus.SUCCESSFULLY_FINALIZED
         @test _is_factorized(PROBED_NETWORK_MATRIX[])
         @test PROBED_NETWORK_MATRIX[] ===
-              IOM.get_network_matrix(get_network_model(get_template(model)))
+              POM.get_network_matrix(get_network_model(get_template(model)))
     finally
         PROBED_NETWORK_MATRIX[] = nothing
     end
@@ -226,8 +226,8 @@ function _test_template_copy_and_gc(model, get_matrix)
     copied_network_model = get_network_model(get_template(copied))
     @test copied_network_model !== network_model
     @test get_network_data(copied_network_model) === get_network_data(network_model)
-    @test IOM.get_network_matrix(copied_network_model) ===
-          IOM.get_network_matrix(network_model)
+    @test POM.get_network_matrix(copied_network_model) ===
+          POM.get_network_matrix(network_model)
     @test get_matrix(copied_network_model) === matrix
     copied = nothing
     copied_network_model = nothing
@@ -273,10 +273,10 @@ function _copy_case_system_and_template(sc, klu, outages, evaluations)
 end
 
 const TEMPLATE_COPY_CASES = [
-    ("VirtualPTDF", "c_sys5_uc", false, false, IOM.get_network_matrix),
-    ("KLU VirtualPTDF", "c_sys5_uc", true, false, IOM.get_network_matrix),
-    ("VirtualMODF", "c_sys5", false, true, IOM.get_contingency_matrix),
-    ("KLU VirtualMODF", "c_sys5", true, true, IOM.get_contingency_matrix),
+    ("VirtualPTDF", "c_sys5_uc", false, false, POM.get_network_matrix),
+    ("KLU VirtualPTDF", "c_sys5_uc", true, false, POM.get_network_matrix),
+    ("VirtualMODF", "c_sys5", false, true, POM.get_contingency_matrix),
+    ("KLU VirtualMODF", "c_sys5", true, true, POM.get_contingency_matrix),
 ]
 
 @testset "A solved $name model with AC power flow copies its template safely" for (

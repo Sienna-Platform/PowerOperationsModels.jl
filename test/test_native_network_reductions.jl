@@ -739,7 +739,7 @@ end
         @test PNM.has_radial_reduction(nr_ptdf_modf) == radial
         @test PNM.has_degree_two_reduction(nr_ptdf_modf) == degree_two
 
-        modf_matrix = IOM.get_contingency_matrix(network_model_modf)
+        modf_matrix = POM.get_contingency_matrix(network_model_modf)
         nr_modf = PNM.get_network_reduction_data(modf_matrix)
         @test PNM.has_radial_reduction(nr_modf) == radial
         @test PNM.has_degree_two_reduction(nr_modf) == degree_two
@@ -748,7 +748,7 @@ end
         # be reduced onto the very same bus set, which is what makes the nodal-balance
         # rows and the post-contingency MODF columns dimensionally compatible.
         nr_ptdf_matrix =
-            PNM.get_network_reduction_data(IOM.get_network_matrix(network_model_modf))
+            PNM.get_network_reduction_data(POM.get_network_matrix(network_model_modf))
         @test PNM.get_bus_reduction_map(nr_modf) ==
               PNM.get_bus_reduction_map(nr_ptdf_matrix)
         @test PNM.get_bus_reduction_map(nr_modf) ==
@@ -988,7 +988,7 @@ end
     # Control: the same formulation and template with a source that reduces nothing.
     # Without this the two assertions above could pass on an unreduced network.
     @test !PNM.has_radial_reduction(
-        _dcp_reduction_from(sys -> IOM.DefaultNetworkSource()),
+        _dcp_reduction_from(sys -> POM.DefaultNetworkSource()),
     )
 end
 

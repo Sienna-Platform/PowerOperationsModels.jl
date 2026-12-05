@@ -93,7 +93,7 @@ function _prune_fully_reduced_branch_models!(
     isempty(merged_buses) && return
     name_to_arc_maps = PNM.get_name_to_arc_maps(get_branch_catalog(network_model))
     pruned = DataType[]
-    for branch_type in IOM.get_modeled_branch_types(network_model)
+    for branch_type in get_modeled_branch_types(network_model)
         branch_type <: PSY.ACTransmission || continue
         haskey(branch_models, nameof(branch_type)) || continue
         survived = get(name_to_arc_maps, branch_type, nothing)
@@ -113,7 +113,7 @@ function _prune_fully_reduced_branch_models!(
                $(branch_type) DeviceModel is dropped from the template and will not be \
                modeled. $(_reduction_hint(branch_type, names))"
         delete!(branch_models, nameof(branch_type))
-        filter!(!=(branch_type), IOM.get_modeled_branch_types(network_model))
+        filter!(!=(branch_type), get_modeled_branch_types(network_model))
     end
     return
 end
@@ -176,15 +176,15 @@ function _get_unmodeled_branch_types(
     return unmodeled
 end
 
-_is_default_source(::IOM.DefaultNetworkSource) = true
-_is_default_source(::IOM.AbstractNetworkSource) = false
+_is_default_source(::DefaultNetworkSource) = true
+_is_default_source(::AbstractNetworkSource) = false
 
 # A formulation that never consults the reduction would compute the requested one and then
 # ignore it, so accepting a source silently discards the caller's input. Erroring restores
 # the guarantee the dedicated CopperPlate/AreaBalance methods used to give by construction.
 function _validate_network_source(
     ::Type{T},
-    source::IOM.AbstractNetworkSource,
+    source::AbstractNetworkSource,
 ) where {T <: AbstractNetworkModel}
     honors_network_reduction(T) && return
     _is_default_source(source) && return
@@ -205,7 +205,7 @@ function _validate_network_and_branches(
     sys::PSY.System,
 ) where {T <: AbstractNetworkModel}
     unmodeled = _get_unmodeled_branch_types(branch_models, sys)
-    IOM._check_branch_network_compatibility(model, unmodeled)
+    _check_branch_network_compatibility(model, unmodeled)
     _validate_network_source(T, get_network_source(model))
     return
 end
@@ -252,7 +252,7 @@ against it instead. Families that cannot consume a prebuilt sensitivity matrix s
 honour the reduction it carries.
 =#
 function _source_ybus(
-    source::IOM.AbstractNetworkSource,
+    source::AbstractNetworkSource,
     sys::PSY.System,
     exceptions::Vector{Int},
     scheduled::ScheduledComponents,
@@ -279,7 +279,7 @@ function _source_ybus(
 end
 
 function _warn_ignored_radial_exceptions(
-    source::IOM.AbstractNetworkSource,
+    source::AbstractNetworkSource,
     exceptions::Vector{Int},
 )
     isempty(exceptions) && return
@@ -349,7 +349,7 @@ end
 # that reduction: anything the spec cannot reproduce must fail loudly rather than hand
 # downstream code a Ybus describing a different network than the matrices do.
 function _prebuilt_ybus(
-    source::IOM.AbstractNetworkSource,
+    source::AbstractNetworkSource,
     reduction::PNM.NetworkReductionData,
     sys::PSY.System,
     scheduled::ScheduledComponents,
@@ -521,7 +521,7 @@ function _instantiate_network_model!(
     _validate_network_and_branches(model, branch_models, sys)
     exceptions = _collect_reduction_exceptions(sys, model, branch_models, service_models)
     ybus = _reduced_ybus!(model, sys, exceptions, scheduled)
-    IOM.set_network_data!(
+    set_network_data!(
         model,
         YbusNetworkData(ybus, _build_catalog(ybus, branch_models, sys)),
     )
@@ -547,7 +547,7 @@ function _instantiate_network_model!(
     exceptions = _collect_reduction_exceptions(sys, model, branch_models, service_models)
     ybus = _reduced_ybus!(model, sys, exceptions, scheduled)
     catalog = _build_catalog(ybus, branch_models, sys)
-    outage_aware = IOM._template_has_outage_aware_branch(branch_models)
+    outage_aware = _template_has_outage_aware_branch(branch_models)
     if outage_aware || _has_scheduled_branches(scheduled)
         core = _model_factor_core(ybus, model, sys)
         if outage_aware
@@ -555,7 +555,7 @@ function _instantiate_network_model!(
         else
             contingency_matrix = NoContingencyMatrix()
         end
-        IOM.set_network_data!(
+        set_network_data!(
             model,
             DCPNetworkData(
                 ybus,
@@ -565,7 +565,7 @@ function _instantiate_network_model!(
             ),
         )
     else
-        IOM.set_network_data!(model, DCPNetworkData(ybus, catalog))
+        set_network_data!(model, DCPNetworkData(ybus, catalog))
     end
     _finalize_network_reduction!(model, branch_models)
     return
@@ -584,7 +584,7 @@ function _instantiate_network_model!(
 ) where {T <: AbstractPTDFNetworkModel}
     _validate_network_and_branches(model, branch_models, sys)
     exceptions = _collect_reduction_exceptions(sys, model, branch_models, service_models)
-    IOM.set_network_data!(
+    set_network_data!(
         model,
         _ptdf_network_data(
             get_network_source(model),
@@ -606,7 +606,7 @@ end
 # Sources that derive the network from the system: PTDF and MODF wrap the same core, so
 # their reductions cannot diverge.
 function _ptdf_network_data(
-    ::IOM.AbstractNetworkSource,
+    ::AbstractNetworkSource,
     model::NetworkModel,
     sys::PSY.System,
     branch_models::BranchModelContainer,
@@ -674,7 +674,7 @@ function _assemble_ptdf_data(
     scheduled::ScheduledComponents,
 )
     catalog = _build_catalog(core, branch_models, sys)
-    if IOM._template_has_outage_aware_branch(branch_models)
+    if _template_has_outage_aware_branch(branch_models)
         contingency_matrix = _derive_contingency_matrix(core, sys, branch_models)
         return PTDFNetworkData(
             ptdf,

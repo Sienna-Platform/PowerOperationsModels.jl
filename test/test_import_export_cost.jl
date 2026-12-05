@@ -151,7 +151,7 @@ end
             POM.ImportExportBudgetConstraint,
             collect(PSY.get_components(PSY.Source, sys)),
             IOM.DeviceModel(PSY.Source, POM.ImportExportSourceModel),
-            IOM.NetworkModel(POM.CopperPlateNetworkModel),
+            POM.NetworkModel(POM.CopperPlateNetworkModel),
         )
 
         import_con = IOM.get_constraint(
@@ -184,7 +184,7 @@ end
         POM.ImportExportBudgetConstraint,
         collect(PSY.get_components(PSY.Source, sys)),
         IOM.DeviceModel(PSY.Source, POM.ImportExportSourceModel),
-        IOM.NetworkModel(POM.CopperPlateNetworkModel),
+        POM.NetworkModel(POM.CopperPlateNetworkModel),
     )
 
     # 12 × 5 min is one hour of horizon, so each weekly limit prorates by 1/168.

@@ -24,7 +24,7 @@ end
         )
         @test POM.get_topology_matrix(nm) isa PNM.VirtualMODF
         @test "tie" in PNM.get_closed_switches(
-            PNM.get_reductions(POM.get_reduction(IOM.get_network_data(nm))),
+            PNM.get_reductions(POM.get_reduction(POM.get_network_data(nm))),
         )
     end
 end
@@ -82,7 +82,7 @@ end
         set_device_model!(template, PSY.Line, SecurityConstrainedStaticBranch)
         set_device_model!(template, PSY.DiscreteControlledACBranch, StaticBranch)
         nm = _network_model(_built_model(template, sys))
-        @test POM.get_topology_matrix(nm) === IOM.get_contingency_matrix(nm)
+        @test POM.get_topology_matrix(nm) === POM.get_contingency_matrix(nm)
     end
 end
 
@@ -336,11 +336,11 @@ end
                 system(; with_switch = false),
             ),
         )
-        @test length(IOM.get_subnetworks(reference)) == 2
-        @test IOM.get_subnetworks(nm) == IOM.get_subnetworks(reference)
+        @test length(POM.get_subnetworks(reference)) == 2
+        @test POM.get_subnetworks(nm) == POM.get_subnetworks(reference)
         @test isempty(
             PNM.get_closed_switches(
-                PNM.get_reductions(POM.get_reduction(IOM.get_network_data(nm))),
+                PNM.get_reductions(POM.get_reduction(POM.get_network_data(nm))),
             ),
         )
     end

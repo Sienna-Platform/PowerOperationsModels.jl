@@ -180,7 +180,7 @@ end
     model = _dcp_model(sys)
     group = POM._representative_branch(_network_model(model), PSY.Line, "1")
     a, b = _arc_bus_names(sys, "1")
-    nr = IOM.get_network_reduction(_network_model(model))
+    nr = POM.get_network_reduction(_network_model(model))
     @test PNM.get_arc_tuple(PSY.get_component(PSY.Line, sys, "1_rev"), nr) ==
           reverse(group.arc)
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
@@ -240,7 +240,7 @@ end
     sys = builder(; out = true)
     model = _dcp_model(sys; template = template())
     group = POM._representative_branch(_network_model(model), PSY.Line, "1")
-    nr = IOM.get_network_reduction(_network_model(model))
+    nr = POM.get_network_reduction(_network_model(model))
     @test PNM.get_arc_tuple(PSY.get_component(PSY.Line, sys, "1_rev"), nr) ==
           reverse(group.arc)
     static = _dcp_model(builder(; out = false); template = template())
@@ -531,7 +531,7 @@ end
         end
         model = _dcp_model(sys)
         nm = _network_model(model)
-        nr = IOM.get_network_reduction(nm)
+        nr = POM.get_network_reduction(nm)
         rep = POM._representative_branch(nm, PSY.TwoWindingTransformer, "T")
         @test rep.branch isa PNM.AbstractBranchesParallel
         flows = _arc_flows(model, POM.BThetaBranchFlow)[rep.name]
@@ -577,7 +577,7 @@ end
           IOM.ModelBuildStatus.BUILT
     nm = _network_model(dcpll)
     rep = POM._representative_branch(nm, PSY.TwoWindingTransformer, "T")
-    injection = PNM.arc_dc_shift_injection(IOM.get_network_reduction(nm), rep.arc)
+    injection = PNM.arc_dc_shift_injection(POM.get_network_reduction(nm), rep.arc)
     rows = [
         IOM.get_constraint(_container(dcpll), POM.NetworkFlowConstraint, T)
         for T in (PSY.Line, PSY.TwoWindingTransformer) if
