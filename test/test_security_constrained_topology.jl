@@ -52,13 +52,17 @@ function _check_post_contingency_entries(model, ids)
     return
 end
 
-# Every post-contingency flow of outage `ctg` (a line) matches `reference`: the union rebuild
-# with the step's out lines and the contingency removed, which gives a zero flow on a monitored
-# line that is out. A contingency on line "3" limits nothing while "3" is out.
+# Outage `ctg` (a line) has a post-contingency flow on every monitored line at every step, and
+# each matches `reference`: the union rebuild with the step's out lines and the contingency
+# removed, which gives a zero flow on a monitored line that is out. A contingency on line "3"
+# limits nothing while "3" is out, so its flows there are not compared.
 function _check_post_contingency_flows(model, ids, reference)
     flows = _post_contingency_flows(model, PSY.Line)
-    for (ctg, outage_id) in ids, (key_outage, name, t) in keys(flows.data)
-        key_outage == outage_id || continue
+    names = PSY.get_name.(_monitored_lines(IOM.get_system(model)))
+    for (ctg, outage_id) in ids, name in names, t in 1:_n_steps(model)
+        present = haskey(flows.data, (outage_id, name, t))
+        @test present
+        present || continue
         ctg == "3" && t in _OUT_STEPS && continue
         expected = reference(_arc_of(model, PSY.Line, name), t, ctg)
         @test _affexpr_approx_equal(flows[outage_id, name, t], expected; atol = 1e-6)
@@ -285,13 +289,20 @@ end
             scheduled_cons = _post_contingency_constraints(scheduled, PSY.Line, meta)
             static_cons = _post_contingency_constraints(static, PSY.Line, meta)
             @test Set(rename.(keys(scheduled_cons.data))) == Set(keys(static_cons.data))
-            @test all(
-                isapprox(
-                    JuMP.normalized_rhs(scheduled_cons.data[k]),
-                    JuMP.normalized_rhs(static_cons.data[rename(k)]);
+            for k in keys(scheduled_cons.data)
+                scheduled_con = scheduled_cons.data[k]
+                static_con = static_cons.data[rename(k)]
+                @test isapprox(
+                    JuMP.normalized_rhs(scheduled_con),
+                    JuMP.normalized_rhs(static_con);
                     atol = 1e-8,
-                ) for k in keys(scheduled_cons.data)
-            )
+                )
+                @test _affexpr_approx_equal(
+                    JuMP.constraint_object(scheduled_con).func,
+                    to_scheduled(JuMP.constraint_object(static_con).func);
+                    atol = 1e-8,
+                )
+            end
         end
     end
 end
