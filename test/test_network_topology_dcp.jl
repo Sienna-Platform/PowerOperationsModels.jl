@@ -326,6 +326,20 @@ end
     end
 end
 
+@testset "The DCP rebuild check reads a flow the rebuild files on the reversed arc" begin
+    builder = () -> _c_sys5_uc_with_antiparallel_line((min = -π / 2, max = π / 2))
+    sys = builder()
+    _schedule_outage!(sys, PSY.get_component(PSY.Line, sys, "1"), _maintenance)
+    model = _dcp_model(sys)
+    group = POM._representative_branch(_network_model(model), PSY.Line, "1")
+    ref_sys = builder()
+    PSY.set_available!(PSY.get_component(PSY.Line, ref_sys, "1"), false)
+    ref_catalog = POM.get_branch_catalog(_network_model(_dcp_model(ref_sys)))
+    @test PNM.get_name_to_arc_map(ref_catalog, PSY.Line)["1_rev"] == reverse(group.arc)
+    out = _out_by_step(_n_steps(model), _OUT_STEPS, [(PSY.Line, "1")])
+    _check_dcp_against_rebuild(model, builder, out)
+end
+
 @testset "A lone anti-parallel member's operational limits apply in its own frame" begin
     set_limit!(line, ft_mw, tf_mw) = PSY.set_operational_flow_limit!(
         line,

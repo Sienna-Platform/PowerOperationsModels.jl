@@ -117,7 +117,7 @@ end
 
     @test POM.get_matrix(source) === ptdf
     @test POM.PNM.RadialReduction() in POM._source_reductions(source)
-    @test !hasmethod(POM._build_ybus, Tuple{typeof(source), PSY.System, Vector{Int}, Any})
+    @test !applicable(POM._build_ybus, source, sys, Int[], POM.ScheduledComponents())
 
     dense = POM.PNM.PTDF(ybus)
     @test_throws MethodError POM.PrebuiltMatrixSource(dense)
@@ -141,7 +141,7 @@ end
     @test POM._source_reductions(source) ==
           POM.PNM.get_applied_reductions(POM.PNM.get_network_reduction_data(core))
     @test POM.PNM.RadialReduction() in POM._source_reductions(source)
-    @test !hasmethod(POM._build_ybus, Tuple{typeof(source), PSY.System, Vector{Int}, Any})
+    @test !applicable(POM._build_ybus, source, sys, Int[], POM.ScheduledComponents())
 end
 
 @testset "PTDF and MODF share one reduction after a real build" begin

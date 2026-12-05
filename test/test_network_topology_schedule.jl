@@ -181,8 +181,20 @@ end
 
 @testset "A build log keeps the backslashes of a path" begin
     path = joinpath(mktempdir(; cleanup = true), IOM.PROBLEM_LOG_FILENAME)
-    write(path, "C:\\Program\\Pocket \\\"tie\\\"\\nnext")
-    @test _read_unescaped_log(path) == "C:\\Program\\Pocket \"tie\"\nnext"
+    message = "C:\\new\\case \"tie\" \$x\nnext"
+    open(path, "w") do io
+        Logging.with_logger(IS.FileLogger(io, Logging.Info)) do
+            @info "Output in C:\\new\\case"
+            try
+                error(message)
+            catch e
+                @error "Build failed" exception = e, catch_backtrace()
+            end
+        end
+    end
+    log = _read_unescaped_log(path)
+    @test occursin("Output in C:\\new\\case\n", log)
+    @test occursin(message, log)
 end
 
 # `c_sys5_uc_pocket` cut off at `_OUT_STEPS`, with the HVDC line "hvdc_pocket" from bus 1 into
