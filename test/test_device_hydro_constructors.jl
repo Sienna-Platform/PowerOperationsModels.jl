@@ -901,6 +901,134 @@ end
     end
 end
 
+function _energy_pair_b(res_a, turb_a)
+    res_b = HydroReservoir(;
+        name = "Reservoir_B",
+        available = true,
+        initial_level = 0.5,
+        storage_level_limits = (min = 0.0, max = 5000.0),
+        spillage_limits = nothing,
+        inflow = 0.0,
+        outflow = 0.0,
+        level_targets = 1.0,
+        intake_elevation = 0.0,
+        head_to_volume_factor = LinearFunctionData(0.0),
+        level_data_type = PSY.ReservoirDataType.ENERGY,
+    )
+    turb_b = HydroTurbine(;
+        name = "Turbine_B",
+        available = true,
+        bus = get_bus(turb_a),
+        active_power = 0.0,
+        reactive_power = 0.0,
+        rating = 1.0,
+        active_power_limits = (min = 0.0, max = 1.0),
+        reactive_power_limits = (min = -1.0, max = 1.0),
+        base_power = 100.0,
+        input_basis = u"CU",
+    )
+    return res_b, turb_b
+end
+
+# A second head reservoir and water turbine with the data of the first pair.
+function _water_pair_b(res_a, turb_a)
+    res_b = HydroReservoir(;
+        name = "Reservoir_B",
+        available = true,
+        initial_level = get_initial_level(res_a),
+        storage_level_limits = get_storage_level_limits(res_a),
+        spillage_limits = get_spillage_limits(res_a),
+        inflow = get_inflow(res_a),
+        outflow = get_outflow(res_a),
+        level_targets = get_level_targets(res_a),
+        intake_elevation = get_intake_elevation(res_a),
+        head_to_volume_factor = get_head_to_volume_factor(res_a),
+        level_data_type = get_level_data_type(res_a),
+    )
+    turb_b = HydroTurbine(;
+        name = "Turbine_B",
+        available = true,
+        bus = get_bus(turb_a),
+        active_power = 0.0,
+        reactive_power = 0.0,
+        rating = get_rating(turb_a, u"CU"),
+        active_power_limits = get_active_power_limits(turb_a, u"CU"),
+        reactive_power_limits = get_reactive_power_limits(turb_a, u"CU"),
+        base_power = get_base_power(turb_a),
+        powerhouse_elevation = get_powerhouse_elevation(turb_a),
+        outflow_limits = get_outflow_limits(turb_a),
+        efficiency = get_efficiency(turb_a),
+        conversion_factor = get_conversion_factor(turb_a),
+        input_basis = u"CU",
+    )
+    return res_b, turb_b
+end
+
+# `fixture` plus a second, independent reservoir and turbine, each pair in its own subsystem.
+function _two_subsystem_hydro_sys(fixture, make_pair_b)
+    sys = PSB.build_system(PSITestSystems, fixture)
+    res_a = only(get_components(HydroReservoir, sys))
+    turb_a = only(get_components(HydroTurbine, sys))
+    res_b, turb_b = make_pair_b(res_a, turb_a)
+    add_component!(sys, res_b)
+    add_component!(sys, turb_b)
+    copy_time_series!(res_b, res_a)
+    copy_time_series!(turb_b, turb_a)
+    set_downstream_turbines!(res_b, [turb_b])
+    add_subsystem!(sys, "A")
+    add_subsystem!(sys, "B")
+    # Every other component sits in both subsystems.
+    for c in PSY.iterate_components(sys)
+        (c === res_b || c === turb_b) || add_component_to_subsystem!(sys, "A", c)
+        (c === res_a || c === turb_a) || add_component_to_subsystem!(sys, "B", c)
+    end
+    return sys, (A = (res_a, turb_a), B = (res_b, turb_b))
+end
+
+function _scoped_hydro_container(sys, scope, turbine_formulation, reservoir_formulation)
+    turbine_model = DeviceModel(HydroTurbine, turbine_formulation)
+    reservoir_model = DeviceModel(HydroReservoir, reservoir_formulation)
+    IOM.set_subsystem!(turbine_model, scope)
+    IOM.set_subsystem!(reservoir_model, scope)
+    model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+    mock_construct_devices!(model, (turbine_model, reservoir_model))
+    return IOM.get_optimization_container(model), turbine_model
+end
+
+@testset "Hydro reservoir and turbine models honor the model subsystem" begin
+    for scope in ("A", "B")
+        sys, pairs = _two_subsystem_hydro_sys("c_sys5_hy_turbine_energy", _energy_pair_b)
+        res, turb = pairs[Symbol(scope)]
+        container, turbine_model = _scoped_hydro_container(
+            sys, scope, HydroTurbineEnergyDispatch, HydroEnergyModelReservoir,
+        )
+        energy = IOM.get_variable(container, EnergyVariable, HydroReservoir)
+        power = IOM.get_variable(container, ActivePowerVariable, HydroTurbine)
+        @test axes(energy, 1) == [get_name(res)]
+        @test axes(power, 1) == [get_name(turb)]
+        @test POM.get_available_reservoirs(turbine_model, sys) == [res]
+    end
+    sys, pairs = _two_subsystem_hydro_sys("c_sys5_hy_turbine_energy", _energy_pair_b)
+    unscoped = DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch)
+    @test Set(POM.get_available_reservoirs(unscoped, sys)) ==
+          Set([first(pairs.A), first(pairs.B)])
+end
+
+@testset "Hydro water models honor the model subsystem" begin
+    for scope in ("A", "B")
+        sys, pairs = _two_subsystem_hydro_sys("c_sys5_hy_turbine_head", _water_pair_b)
+        res, turb = pairs[Symbol(scope)]
+        container, _ = _scoped_hydro_container(
+            sys, scope, HydroTurbineWaterLinearDispatch, HydroWaterModelReservoir,
+        )
+        volume = IOM.get_variable(container, HydroReservoirVolumeVariable, HydroReservoir)
+        flow = IOM.get_variable(container, HydroTurbineFlowRateVariable, HydroTurbine)
+        @test axes(volume, 1) == [get_name(res)]
+        @test !isempty(flow.data)
+        @test all(k -> k[1:2] == (get_name(turb), get_name(res)), keys(flow.data))
+    end
+end
+
 @testset "HydroTurbineBilinearDispatch (MILP): variable-bound plumbing to IOM" begin
     output_dir = mktempdir(; cleanup = true)
 
