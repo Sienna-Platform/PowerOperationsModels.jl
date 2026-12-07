@@ -266,7 +266,7 @@ end
           IOM.ModelBuildStatus.BUILT
     container = IOM.get_optimization_container(model)
     dt = IOM.get_resolution_in_hours(container)
-    rate = 9.0 * IOM.get_model_base_power(container) * dt
+    rate = 9.0 * IOM.get_global_normalization_constant(container) * dt
     power = IOM.get_variable(container, ActivePowerVariable, PSY.ThermalStandard)
     heat_use = IOM.get_expression(container, HeatConsumptionExpression, PSY.ThermalStandard)
     heat_cost = IOM.get_expression(container, HeatCostExpression, PSY.ThermalStandard)
