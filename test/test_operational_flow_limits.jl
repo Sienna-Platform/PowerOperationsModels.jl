@@ -1,9 +1,3 @@
-_set_ofl!(d, ft_mw, tf_mw) = PSY.set_operational_flow_limit!(
-    d,
-    (from_to = (min = 0.0 * u"MW", max = ft_mw * u"MW"),
-        to_from = (min = 0.0 * u"MW", max = tf_mw * u"MW")),
-)
-
 function _reversed_copy!(sys, line, name)
     arc = PSY.get_arc(line)
     rev_arc = PSY.Arc(; from = PSY.get_to(arc), to = PSY.get_from(arc))
@@ -72,8 +66,8 @@ end
         sys = PSB.build_system(PSITestSystems, "c_sys5")
         line = PSY.get_component(PSY.Line, sys, "1")
         dup = _same_copy!(sys, line, "1_dup")
-        _set_ofl!(line, 2.0, 4.0)
-        _set_ofl!(dup, 1.0, 5.0)
+        _set_operational_limit!(line, 2.0, 4.0)
+        _set_operational_limit!(dup, 1.0, 5.0)
         template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
         set_device_model!(
             template,
@@ -102,8 +96,8 @@ end
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     line = PSY.get_component(PSY.Line, sys, "1")
     rev = _reversed_copy!(sys, line, "1_rev")
-    _set_ofl!(line, 2.0, 4.0)
-    _set_ofl!(rev, 1.0, 5.0)
+    _set_operational_limit!(line, 2.0, 4.0)
+    _set_operational_limit!(rev, 1.0, 5.0)
     _, dm = _rep_for(sys, "1", "sum_of_max")
     bp = PNM.BranchesParallel([line, rev])
     lims = POM._member_operational_limits(bp, dm, "sum_of_max", PNM.NetworkReductionData())
@@ -126,8 +120,8 @@ end
     merged_arc = PSY.Arc(; from = other, to = PSY.get_to(arc))
     PSY.add_component!(sys, merged_arc)
     merged = _copy_on_arc!(sys, line, "1_merged", merged_arc)
-    _set_ofl!(line, 2.0, 4.0)
-    _set_ofl!(merged, 1.0, 5.0)
+    _set_operational_limit!(line, 2.0, 4.0)
+    _set_operational_limit!(merged, 1.0, 5.0)
     _, dm = _rep_for(sys, "1", "sum_of_max")
     nr = PNM.NetworkReductionData(;
         reverse_bus_search_map = Dict(PSY.get_number(other) => from_number),
@@ -140,7 +134,7 @@ end
 
 @testset "Operational limits: apply_operational_flow_limits = false" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    _set_ofl!(PSY.get_component(PSY.Line, sys, "1"), 2.0, 4.0)
+    _set_operational_limit!(PSY.get_component(PSY.Line, sys, "1"), 2.0, 4.0)
     template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
     set_device_model!(
         template,
@@ -167,8 +161,8 @@ end
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     line = PSY.get_component(PSY.Line, sys, "1")
     dup = _same_copy!(sys, line, "1_dup"; x_scale = 2.0)
-    _set_ofl!(line, 2.0, 4.0)
-    _set_ofl!(dup, 5.0, 10.0)
+    _set_operational_limit!(line, 2.0, 4.0)
+    _set_operational_limit!(dup, 5.0, 10.0)
     nr = PNM.NetworkReductionData()
     @test PNM.get_effective_series_susceptance(dup, nr) ≈
           PNM.get_effective_series_susceptance(line, nr) / 2
@@ -187,9 +181,9 @@ end
     lines = collect(PSY.get_components(PSY.Line, sys))
     plain = first(lines)
     blk_line = _copy_on_arc!(sys, plain, "blk_line", PSY.get_arc(xfmr))
-    _set_ofl!(PSY.get_circuit(xfmr), 3.0, 6.0)
-    _set_ofl!(blk_line, 2.0, 8.0)
-    _set_ofl!(plain, 4.0, 5.0)
+    _set_operational_limit!(PSY.get_circuit(xfmr), 3.0, 6.0)
+    _set_operational_limit!(blk_line, 2.0, 8.0)
+    _set_operational_limit!(plain, 4.0, 5.0)
     ofl(d) = PSY.get_operational_flow_limit(d, u"SU")
     a, b = ofl(PSY.get_circuit(xfmr)).from_to.max, ofl(PSY.get_circuit(xfmr)).to_from.max
     c, d = ofl(blk_line).from_to.max, ofl(blk_line).to_from.max
@@ -230,7 +224,7 @@ function _build_ofl(
     attributes = Dict{String, Any}(),
 )
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    _set_ofl!(PSY.get_component(PSY.Line, sys, "1"), 2.0, 4.0)
+    _set_operational_limit!(PSY.get_component(PSY.Line, sys, "1"), 2.0, 4.0)
     template = get_thermal_dispatch_template_network(NetworkModel(network))
     set_device_model!(
         template,
@@ -325,7 +319,7 @@ end
     t2w = first(PSY.get_components(TwoWindingTransformer, sys))
     circuit = PSY.get_circuit(t2w)
     r_mw = PSY.get_rating(circuit, u"SU") * 100.0
-    _set_ofl!(circuit, 0.5 * r_mw, 0.25 * r_mw)
+    _set_operational_limit!(circuit, 0.5 * r_mw, 0.25 * r_mw)
     template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
     set_device_model!(template, DeviceModel(TwoWindingTransformer, StaticBranchBounds))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
@@ -344,7 +338,7 @@ end
     t3w = first(PSY.get_components(ThreeWindingTransformer, sys))
     primary = first(PSY.get_circuits(t3w))
     r_mw = PSY.get_rating(primary, u"SU") * 100.0
-    _set_ofl!(primary, 0.5 * r_mw, 0.5 * r_mw)
+    _set_operational_limit!(primary, 0.5 * r_mw, 0.5 * r_mw)
     template = get_template_dispatch_with_network(NetworkModel(PTDFNetworkModel))
     set_device_model!(template, DeviceModel(ThreeWindingTransformer, StaticBranch))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
@@ -361,7 +355,7 @@ end
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     line = PSY.get_component(PSY.Line, sys, "1")
     rating_mw = PSY.get_rating(line, u"SU") * 100.0
-    _set_ofl!(line, rating_mw + 10.0, 4.0)
+    _set_operational_limit!(line, rating_mw + 10.0, 4.0)
     PSY.set_operational_flow_limit!(
         PSY.get_component(PSY.Line, sys, "2"),
         (from_to = (min = 1.0 * u"MW", max = 5.0 * u"MW"),
@@ -408,7 +402,7 @@ end
     chain = ("1-6-i_1", "6-7-i_1", "7-2-i_1")
     middle = PSY.get_component(PSY.Line, sys, "6-7-i_1")
     r_mw = PSY.get_rating(middle, u"SU") * 100.0
-    _set_ofl!(middle, 0.5 * r_mw, 0.5 * r_mw)
+    _set_operational_limit!(middle, 0.5 * r_mw, 0.5 * r_mw)
     network = NetworkModel(
         DCPNetworkModel;
         network_source = SystemNetworkSource(
@@ -439,7 +433,7 @@ end
 @testset "Operational limit validation rejects a negative or NaN max" begin
     for bad in (-1.0, NaN)
         sys = PSB.build_system(PSITestSystems, "c_sys5")
-        _set_ofl!(PSY.get_component(PSY.Line, sys, "1"), bad, 4.0)
+        _set_operational_limit!(PSY.get_component(PSY.Line, sys, "1"), bad, 4.0)
         template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
         set_device_model!(template, DeviceModel(PSY.Line, StaticBranch))
         model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
@@ -474,7 +468,7 @@ end
 @testset "Operational limit time series scales the static limit" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     line = PSY.get_component(PSY.Line, sys, "1")
-    _set_ofl!(line, 2.0, 4.0)
+    _set_operational_limit!(line, 2.0, 4.0)
     steps = Int(PSY.get_forecast_horizon(sys) / Dates.Hour(1))
     _add_ofl_time_series!(sys, line, fill(0.5, steps), fill(1.0, steps))
     template = get_thermal_dispatch_template_network(NetworkModel(NFANetworkModel))
@@ -495,7 +489,7 @@ end
 @testset "Operational limit time series with StaticBranchBounds is rejected" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     line = PSY.get_component(PSY.Line, sys, "1")
-    _set_ofl!(line, 2.0, 4.0)
+    _set_operational_limit!(line, 2.0, 4.0)
     steps = Int(PSY.get_forecast_horizon(sys) / Dates.Hour(1))
     _add_ofl_time_series!(sys, line, fill(0.5, steps), fill(1.0, steps))
     template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
@@ -511,7 +505,7 @@ end
 @testset "Negative operational limit time series value is rejected" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     line = PSY.get_component(PSY.Line, sys, "1")
-    _set_ofl!(line, 2.0, 4.0)
+    _set_operational_limit!(line, 2.0, 4.0)
     steps = Int(PSY.get_forecast_horizon(sys) / Dates.Hour(1))
     factors = fill(1.0, steps)
     factors[3] = -1.0
@@ -539,7 +533,7 @@ end
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     line = PSY.get_component(PSY.Line, sys, "1")
     rating = PSY.get_rating(line, u"SU")
-    _set_ofl!(line, 2 * rating * 100.0, 2 * rating * 100.0)
+    _set_operational_limit!(line, 2 * rating * 100.0, 2 * rating * 100.0)
     steps = Int(PSY.get_forecast_horizon(sys) / Dates.Hour(1))
     _add_ofl_time_series!(sys, line, fill(0.4, steps), fill(0.4, steps))
     container = _ofl_nfa_container(sys)
@@ -553,8 +547,8 @@ end
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     l1 = PSY.get_component(PSY.Line, sys, "1")
     l2 = PSY.get_component(PSY.Line, sys, "2")
-    _set_ofl!(l1, 2.0, 4.0)
-    _set_ofl!(l2, 3.0, 5.0)
+    _set_operational_limit!(l1, 2.0, 4.0)
+    _set_operational_limit!(l2, 3.0, 5.0)
     steps = Int(PSY.get_forecast_horizon(sys) / Dates.Hour(1))
     _add_ofl_time_series!(sys, l1, fill(0.5, steps), fill(0.5, steps))
     container = _ofl_nfa_container(sys)

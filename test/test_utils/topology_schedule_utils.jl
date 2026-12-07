@@ -346,7 +346,14 @@ _dispatch_values(model) =
     JuMP.value.(
         IOM.get_variable(_container(model), POM.ActivePowerVariable, PSY.ThermalStandard)
     )
-_flows(model, T) = IOM.get_expression(_container(model), POM.PTDFBranchFlow, T)
+# The flow expression of a `StaticBranch` branch on `network`.
+_static_branch_flow(::Type{PTDFNetworkModel}) = POM.PTDFBranchFlow
+_static_branch_flow(::Type{DCPNetworkModel}) = POM.BThetaBranchFlow
+
+_branch_flows(model, network, T) =
+    IOM.get_expression(_container(model), _static_branch_flow(network), T)
+_flows(model, T) = _branch_flows(model, PTDFNetworkModel, T)
+_btheta(model, T) = _branch_flows(model, DCPNetworkModel, T)
 _flow_values(model, T) = JuMP.value.(_flows(model, T))
 _rate_constraint(model, T, meta) =
     IOM.get_constraint(
@@ -434,10 +441,10 @@ function _template_with_line_model(line_model; network = PTDFNetworkModel)
     return template
 end
 
-# Sets the operational flow limit of `line` to `ft_mw` from-to and `tf_mw` to-from, in MW.
-function _set_operational_limit!(line, ft_mw, tf_mw)
+# Sets the operational flow limit of `branch` to `ft_mw` from-to and `tf_mw` to-from, in MW.
+function _set_operational_limit!(branch, ft_mw, tf_mw)
     PSY.set_operational_flow_limit!(
-        line,
+        branch,
         (from_to = (min = 0.0 * u"MW", max = ft_mw * u"MW"),
             to_from = (min = 0.0 * u"MW", max = tf_mw * u"MW")),
     )

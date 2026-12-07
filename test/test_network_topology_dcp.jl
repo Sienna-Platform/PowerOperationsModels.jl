@@ -1,52 +1,3 @@
-_btheta(model, T) = IOM.get_expression(_container(model), POM.BThetaBranchFlow, T)
-
-# Ratings loose enough that every rating method leaves c_sys5_uc feasible, so the solved
-# rebuild comparison is meaningful.
-@testset "DCP partial parallel outage: flows and ratings from the in-service members" begin
-    ratings = (3.0, 2.4, 1.5)
-    builder = () -> _c_sys5_uc_with_parallel_line(ratings)
-    for method in ("single_element_contingency", "sum_of_max", "impedance_averaged")
-        sys = builder()
-        _schedule_outage!(
-            sys,
-            PSY.get_component(PSY.Line, sys, "1_copy2"),
-            _maintenance,
-        )
-        line_model = DeviceModel(
-            PSY.Line,
-            StaticBranch;
-            attributes = Dict{String, Any}(POM.PARALLEL_BRANCH_MAX_RATING_KEY => method),
-        )
-        template = () -> _template_with_line_model(line_model; network = DCPNetworkModel)
-        model = _dcp_model(sys; template = template())
-        out = _out_by_step(_n_steps(model), _OUT_STEPS, [(PSY.Line, "1_copy2")])
-        _check_dcp_against_rebuild(model, builder, out; template = template)
-
-        device_model = IOM.get_model(IOM.get_template(model), PSY.Line)
-        group = POM._representative_branch(_network_model(model), PSY.Line, "1")
-        remaining = PNM.BranchesParallel([
-            PSY.get_component(PSY.Line, sys, "1"),
-            PSY.get_component(PSY.Line, sys, "1_copy1"),
-        ])
-        in_service = POM._parallel_branches_rating(device_model, remaining)
-        full = POM._parallel_branches_rating(device_model, group.branch)
-        @test !isapprox(in_service, full)
-        flows = _btheta(model, PSY.Line)
-        ub = _rate_constraint(model, PSY.Line, "ub")
-        lb = _rate_constraint(model, PSY.Line, "lb")
-        for t in 1:_n_steps(model)
-            if t in _OUT_STEPS
-                expected = in_service
-            else
-                expected = full
-            end
-            flow = flows[group.name, t]
-            @test isapprox(_rating_of(ub[group.name, t], flow), expected; atol = 1e-9)
-            @test isapprox(_rating_of(lb[group.name, t], flow), -expected; atol = 1e-9)
-        end
-    end
-end
-
 @testset "DCP partial parallel outage: a binding in-service rating matches the rebuild" begin
     builder = () -> _c_sys5_uc_with_parallel_line(_BINDING_PARALLEL_RATINGS)
     sys = builder()
@@ -309,30 +260,6 @@ end
     end
 end
 
-@testset "DCP partial parallel outage: a lone remaining member uses its own rating" begin
-    builder = () -> _c_sys5_uc_with_parallel_line((3.0, 2.4))
-    sys = builder()
-    _schedule_outage!(
-        sys,
-        PSY.get_component(PSY.Line, sys, "1_copy1"),
-        _maintenance,
-    )
-    model = _dcp_model(sys)
-    out = _out_by_step(_n_steps(model), _OUT_STEPS, [(PSY.Line, "1_copy1")])
-    _check_dcp_against_rebuild(model, builder, out)
-    group = POM._representative_branch(_network_model(model), PSY.Line, "1")
-    own = PSY.get_rating(PSY.get_component(PSY.Line, sys, "1"), u"SU")
-    ub = _rate_constraint(model, PSY.Line, "ub")
-    flows = _btheta(model, PSY.Line)
-    for t in _OUT_STEPS
-        @test isapprox(
-            _rating_of(ub[group.name, t], flows[group.name, t]),
-            own;
-            atol = 1e-9,
-        )
-    end
-end
-
 # Line "1" of c_sys5_uc with a zero-impedance tie "1_copy1" in parallel. The schedule on "1"
 # pins its buses, so the reduction keeps the tie on the arc, and the tie conducts alone while
 # "1" is out. The tie draws nearly all of the arc's flow, so its rating covers it.
@@ -445,8 +372,7 @@ end
     @test solve!(dcp) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     @test solve!(ptdf) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     dcp_flows = JuMP.value.(_btheta(dcp, PSY.Line))
-    ptdf_flows =
-        JuMP.value.(IOM.get_expression(_container(ptdf), POM.PTDFBranchFlow, PSY.Line))
+    ptdf_flows = _flow_values(ptdf, PSY.Line)
     for t in 1:_n_steps(dcp)
         @test isapprox(dcp_flows["1", t], 0.0; atol = 1e-6)
         @test isapprox(ptdf_flows["1", t], 0.0; atol = 1e-6)
@@ -478,8 +404,7 @@ end
     @test solve!(ptdf) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     group = POM._representative_branch(_network_model(dcp), PSY.Line, "1").name
     dcp_flows = JuMP.value.(_btheta(dcp, PSY.Line))
-    ptdf_flows =
-        JuMP.value.(IOM.get_expression(_container(ptdf), POM.PTDFBranchFlow, PSY.Line))
+    ptdf_flows = _flow_values(ptdf, PSY.Line)
     for t in _OUT_STEPS
         @test isapprox(dcp_flows[group, t], 0.0; atol = 1e-6)
     end
@@ -545,8 +470,7 @@ end
     @test solve!(ptdf) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     for T in (PSY.Line, PSY.TwoWindingTransformer)
         dcp_flows = JuMP.value.(_btheta(dcp, T))
-        ptdf_flows =
-            JuMP.value.(IOM.get_expression(_container(ptdf), POM.PTDFBranchFlow, T))
+        ptdf_flows = _flow_values(ptdf, T)
         for name in axes(ptdf_flows, 1), t in 1:_n_steps(dcp)
             @test isapprox(dcp_flows[name, t], ptdf_flows[name, t]; atol = 1e-5)
         end

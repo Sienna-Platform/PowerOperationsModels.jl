@@ -44,19 +44,12 @@ end
     @test POM.get_topology_sequence(nm) isa PNM.TopologySequence
 end
 
-function _c_sys5_factor_core()
+@testset "The topology sequence errors until it is set and after it is reset" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     ybus =
         POM._build_ybus(POM.SystemNetworkSource(), sys, Int[], POM.ScheduledComponents())
-    return sys, ybus, PNM.VirtualFactorCore(ybus; system_uuid = PSY.get_system_uuid(sys))
-end
-
-_unregistered_modf(core, sys) =
-    PNM.VirtualMODF(core, sys; automatically_register_outages = false)
-
-@testset "The topology sequence errors until it is set and after it is reset" begin
-    sys, ybus, core = _c_sys5_factor_core()
-    matrix = _unregistered_modf(core, sys)
+    core = PNM.VirtualFactorCore(ybus; system_uuid = PSY.get_system_uuid(sys))
+    matrix = PNM.VirtualMODF(core, sys; automatically_register_outages = false)
     topology = POM.TopologySchedule(matrix, sys)
     nd = POM.PTDFNetworkData(PNM.VirtualPTDF(core), PNM.get_branch_catalog(core), topology)
     @test POM.get_topology(nd) === topology

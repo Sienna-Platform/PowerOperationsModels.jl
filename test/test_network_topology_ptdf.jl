@@ -1,10 +1,3 @@
-# The flow expression of a `StaticBranch` branch on `network`.
-_static_branch_flow(::Type{PTDFNetworkModel}) = POM.PTDFBranchFlow
-_static_branch_flow(::Type{DCPNetworkModel}) = POM.BThetaBranchFlow
-
-_branch_flows(model, network, T) =
-    IOM.get_expression(_container(model), _static_branch_flow(network), T)
-
 @testset "Flows follow the topology at each step" begin
     builder = _c_sys5_uc
     @testset "$(network)" for network in _TOPOLOGY_NETWORKS
@@ -91,73 +84,88 @@ end
     end
 end
 
-@testset "Partial parallel outage: flows and ratings from the in-service members" begin
-    ratings = (1.0, 0.8, 0.5)
-    builder = () -> _c_sys5_uc_with_parallel_line(ratings)
-    for method in ("single_element_contingency", "sum_of_max", "impedance_averaged")
-        sys = builder()
-        _schedule_outage!(
-            sys,
-            PSY.get_component(PSY.Line, sys, "1_copy2"),
-            _maintenance,
-        )
-        line_model = DeviceModel(
-            PSY.Line,
-            StaticBranch;
-            attributes = Dict{String, Any}(POM.PARALLEL_BRANCH_MAX_RATING_KEY => method),
-        )
-        model = _ptdf_model(sys; template = _template_with_line_model(line_model))
-        out = _out_by_step(_n_steps(model), _OUT_STEPS, [(PSY.Line, "1_copy2")])
-        _check_flows_against_rebuild(model, builder, out)
+# Ratings for the three circuits of `_c_sys5_uc_with_parallel_line` on `network`. DCP compares
+# solved values with solved rebuilds, so its ratings are loose enough that every rating method
+# leaves c_sys5_uc feasible; PTDF compares flow expressions, which hold at any rating.
+_parallel_ratings(::Type{PTDFNetworkModel}) = (1.0, 0.8, 0.5)
+_parallel_ratings(::Type{DCPNetworkModel}) = (3.0, 2.4, 1.5)
 
-        device_model = IOM.get_model(IOM.get_template(model), PSY.Line)
-        group = POM._representative_branch(_network_model(model), PSY.Line, "1")
-        remaining = PNM.BranchesParallel([
-            PSY.get_component(PSY.Line, sys, "1"),
-            PSY.get_component(PSY.Line, sys, "1_copy1"),
-        ])
-        in_service = POM._parallel_branches_rating(device_model, remaining)
-        full = POM._parallel_branches_rating(device_model, group.branch)
-        @test !isapprox(in_service, full)
-        ub = _rate_constraint(model, PSY.Line, "ub")
-        flows = _flows(model, PSY.Line)
-        lb = _rate_constraint(model, PSY.Line, "lb")
-        for t in 1:_n_steps(model)
-            expected = ifelse(t in _OUT_STEPS, in_service, full)
-            flow = flows[group.name, t]
-            @test isapprox(_rating_of(ub[group.name, t], flow), expected; atol = 1e-9)
-            @test isapprox(_rating_of(lb[group.name, t], flow), -expected; atol = 1e-9)
+_rating_method_line_model(method) = DeviceModel(
+    PSY.Line,
+    StaticBranch;
+    attributes = Dict{String, Any}(POM.PARALLEL_BRANCH_MAX_RATING_KEY => method),
+)
+
+const _RATING_METHODS = ("single_element_contingency", "sum_of_max", "impedance_averaged")
+
+@testset "Partial parallel outage: flows and ratings from the in-service members" begin
+    @testset "$(network)" for network in _TOPOLOGY_NETWORKS
+        builder = () -> _c_sys5_uc_with_parallel_line(_parallel_ratings(network))
+        for method in _RATING_METHODS
+            sys = builder()
+            _schedule_outage!(
+                sys,
+                PSY.get_component(PSY.Line, sys, "1_copy2"),
+                _maintenance,
+            )
+            line_model = _rating_method_line_model(method)
+            template = () -> _template_with_line_model(line_model; network = network)
+            model = _ptdf_model(sys; template = template())
+            out = _out_by_step(_n_steps(model), _OUT_STEPS, [(PSY.Line, "1_copy2")])
+            _check_against_rebuild(network, model, builder, out; template = template)
+
+            device_model = IOM.get_model(IOM.get_template(model), PSY.Line)
+            group = POM._representative_branch(_network_model(model), PSY.Line, "1")
+            remaining = PNM.BranchesParallel([
+                PSY.get_component(PSY.Line, sys, "1"),
+                PSY.get_component(PSY.Line, sys, "1_copy1"),
+            ])
+            in_service = POM._parallel_branches_rating(device_model, remaining)
+            full = POM._parallel_branches_rating(device_model, group.branch)
+            @test !isapprox(in_service, full)
+            ub = _rate_constraint(model, PSY.Line, "ub")
+            flows = _branch_flows(model, network, PSY.Line)
+            lb = _rate_constraint(model, PSY.Line, "lb")
+            for t in 1:_n_steps(model)
+                expected = ifelse(t in _OUT_STEPS, in_service, full)
+                flow = flows[group.name, t]
+                @test isapprox(_rating_of(ub[group.name, t], flow), expected; atol = 1e-9)
+                @test isapprox(
+                    _rating_of(lb[group.name, t], flow),
+                    -expected;
+                    atol = 1e-9,
+                )
+            end
         end
     end
 end
 
 @testset "Partial parallel outage: a lone remaining member uses its own rating" begin
-    builder = () -> _c_sys5_uc_with_parallel_line((1.0, 0.8))
-    for method in ("single_element_contingency", "sum_of_max", "impedance_averaged")
-        sys = builder()
-        _schedule_outage!(
-            sys,
-            PSY.get_component(PSY.Line, sys, "1_copy1"),
-            _maintenance,
-        )
-        line_model = DeviceModel(
-            PSY.Line,
-            StaticBranch;
-            attributes = Dict{String, Any}(POM.PARALLEL_BRANCH_MAX_RATING_KEY => method),
-        )
-        model = _ptdf_model(sys; template = _template_with_line_model(line_model))
-        out = _out_by_step(_n_steps(model), _OUT_STEPS, [(PSY.Line, "1_copy1")])
-        _check_flows_against_rebuild(model, builder, out)
-        group = POM._representative_branch(_network_model(model), PSY.Line, "1")
-        own = PSY.get_rating(PSY.get_component(PSY.Line, sys, "1"), u"SU")
-        ub = _rate_constraint(model, PSY.Line, "ub")
-        flows = _flows(model, PSY.Line)
-        for t in _OUT_STEPS
-            @test isapprox(
-                _rating_of(ub[group.name, t], flows[group.name, t]),
-                own;
-                atol = 1e-9,
+    @testset "$(network)" for network in _TOPOLOGY_NETWORKS
+        builder = () -> _c_sys5_uc_with_parallel_line(_parallel_ratings(network)[1:2])
+        for method in _RATING_METHODS
+            sys = builder()
+            _schedule_outage!(
+                sys,
+                PSY.get_component(PSY.Line, sys, "1_copy1"),
+                _maintenance,
             )
+            line_model = _rating_method_line_model(method)
+            template = () -> _template_with_line_model(line_model; network = network)
+            model = _ptdf_model(sys; template = template())
+            out = _out_by_step(_n_steps(model), _OUT_STEPS, [(PSY.Line, "1_copy1")])
+            _check_against_rebuild(network, model, builder, out; template = template)
+            group = POM._representative_branch(_network_model(model), PSY.Line, "1")
+            own = PSY.get_rating(PSY.get_component(PSY.Line, sys, "1"), u"SU")
+            ub = _rate_constraint(model, PSY.Line, "ub")
+            flows = _branch_flows(model, network, PSY.Line)
+            for t in _OUT_STEPS
+                @test isapprox(
+                    _rating_of(ub[group.name, t], flows[group.name, t]),
+                    own;
+                    atol = 1e-9,
+                )
+            end
         end
     end
 end
@@ -1069,8 +1077,8 @@ end
 
 # Line "1" has a zero-rated parallel copy "1_copy1": the arc is bounded by the line's rating
 # while both conduct, but the copy alone would pin the arc to zero flow while the line is out.
-# `template()` builds with both in service and fails, naming the copy, with "1" scheduled out.
-# `setup!(sys, line)` adds a case's own data on "1" before the outage is scheduled.
+# A model from `template()` builds with both in service, and fails naming the copy with "1"
+# scheduled out. `setup!(sys, line)` adds a case's own data on "1" before the outage.
 function _test_zero_rated_copy_left_alone(template; setup! = (sys, line) -> nothing)
     function system(; out)
         sys = _c_sys5_uc_with_parallel_line((2.0, 0.0))
