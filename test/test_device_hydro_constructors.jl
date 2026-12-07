@@ -1186,6 +1186,181 @@ end
     @test head[24] >= 490
 end
 
+function _recurrent_hydro_container(sys, device_models)
+    model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+    mock_construct_devices!(model, device_models; built_for_recurrent_solves = true)
+    return IOM.get_optimization_container(model)
+end
+
+# The row's constant once its fixed variables (the parameters) move to the right-hand side.
+function _fixed_rhs(row)
+    func = JuMP.constraint_object(row).func
+    fixed =
+        (c * JuMP.fix_value(v) for (c, v) in JuMP.linear_terms(func) if JuMP.is_fixed(v))
+    return JuMP.normalized_rhs(row) - sum(fixed; init = 0.0)
+end
+
+@testset "Hydro rows read the parameter references in a recurrent build" begin
+    energy_sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")
+    energy = _recurrent_hydro_container(
+        energy_sys,
+        (
+            DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch),
+            DeviceModel(HydroReservoir, HydroEnergyModelReservoir;
+                attributes = Dict{String, Any}(
+                    "energy_target" => true, "hydro_budget" => true)),
+        ),
+    )
+    energy_name = get_name(only(get_components(HydroReservoir, energy_sys)))
+
+    water_sys = PSB.build_system(
+        PSITestSystems, "c_sys5_hy_turbine_head";
+        force_build = true, add_single_time_series = true,
+    )
+    water_res = only(get_components(HydroReservoir, water_sys))
+    inflow_array = get_time_series_array(SingleTimeSeries, water_res, "inflow")
+    tstamp = timestamp(inflow_array)
+    add_time_series!(
+        water_sys,
+        water_res,
+        SingleTimeSeries(
+            "hydro_budget", TimeArray(tstamp, values(inflow_array) .* 0.5);
+            PSB.natural_units("volume_flow_rate", "m^3/s")...),
+    )
+    add_time_series!(
+        water_sys,
+        water_res,
+        SingleTimeSeries(
+            "hydro_target", TimeArray(tstamp, fill(490.0, length(tstamp)));
+            PSB.natural_units("head", "m")...),
+    )
+    transform_single_time_series!(water_sys, Hour(24), Hour(24))
+    water = _recurrent_hydro_container(
+        water_sys,
+        (
+            DeviceModel(HydroTurbine, HydroTurbineWaterLinearDispatch),
+            DeviceModel(HydroReservoir, HydroWaterModelReservoir;
+                attributes = Dict{String, Any}(
+                    "hydro_target" => true, "hydro_budget" => true)),
+        ),
+    )
+    water_name = get_name(water_res)
+
+    ror_sys = PSB.build_system(PSITestSystems, "c_sys5_hy"; add_single_time_series = true)
+    ror = only(get_components(HydroDispatch, ror_sys))
+    ror_tstamp = range(DateTime("2024-01-01T00:00:00"); step = Hour(1), length = 48)
+    add_time_series!(
+        ror_sys,
+        ror,
+        SingleTimeSeries(
+            "hydro_budget", TimeArray(ror_tstamp, ones(48));
+            PSB.natural_units("active_power", "MW")...),
+    )
+    transform_single_time_series!(ror_sys, Hour(24), Hour(24))
+    ror_horizon = _recurrent_hydro_container(
+        ror_sys,
+        (
+            DeviceModel(
+                HydroDispatch, HydroDispatchRunOfRiver;
+                attributes = Dict{String, Any}("hydro_budget" => true)),
+        ),
+    )
+    ror_windows = _recurrent_hydro_container(
+        ror_sys,
+        (
+            DeviceModel(
+                HydroDispatch, HydroDispatchRunOfRiver;
+                attributes = Dict{String, Any}(
+                    "hydro_budget" => true, "hydro_budget_interval" => Hour(12))),
+        ),
+    )
+    ror_name = get_name(ror)
+
+    steps = 1:24
+    cases = [
+        (label = "energy balance", container = energy, name = energy_name,
+            C = EnergyBalanceConstraint, P = InflowTimeSeriesParameter,
+            V = HydroReservoir,
+            rows = [(t, [t]) for t in steps],
+            scale = IOM.get_resolution_in_hours(energy)),
+        (label = "energy target", container = energy, name = energy_name,
+            C = EnergyTargetConstraint, P = EnergyTargetTimeSeriesParameter,
+            V = HydroReservoir, rows = [(24, [24])], scale = 1.0),
+        (label = "energy budget", container = energy, name = energy_name,
+            C = EnergyBudgetConstraint, P = EnergyBudgetTimeSeriesParameter,
+            V = HydroReservoir, rows = [("horizon", steps)], scale = 1.0),
+        (label = "water target", container = water, name = water_name,
+            C = WaterTargetConstraint, P = WaterTargetTimeSeriesParameter,
+            V = HydroReservoir, rows = [(24, [24])], scale = 1.0),
+        (label = "water budget", container = water, name = water_name,
+            C = WaterBudgetConstraint, P = WaterBudgetTimeSeriesParameter,
+            V = HydroReservoir, rows = [("horizon", steps)], scale = 1.0),
+        (label = "run-of-river budget, horizon", container = ror_horizon,
+            name = ror_name,
+            C = EnergyBudgetConstraint, P = EnergyBudgetTimeSeriesParameter,
+            V = HydroDispatch, rows = [("horizon", steps)], scale = 1.0),
+        (label = "run-of-river budget, windows", container = ror_windows,
+            name = ror_name,
+            C = EnergyBudgetConstraint, P = EnergyBudgetTimeSeriesParameter,
+            V = HydroDispatch, rows = [(1, 1:12), (2, 13:24)], scale = 1.0),
+    ]
+    @testset "$(case.label)" for case in cases
+        @test IOM.get_time_steps(case.container) == steps
+        pc = IOM.get_parameter(case.container, case.P, case.V)
+        refs = IOM.get_parameter_column_refs(pc, case.name)
+        mult = IOM.get_multiplier_array(pc)
+        constraint = IOM.get_constraint(case.container, case.C, case.V)
+        for (key, ts) in case.rows
+            row = constraint[case.name, key]
+            for t in ts
+                @test refs[t] isa JuMP.VariableRef
+                @test !iszero(mult[case.name, t])
+                @test JuMP.normalized_coefficient(row, refs[t]) ≈
+                      -mult[case.name, t] * case.scale
+            end
+            # A simulation step re-fixes the parameter; the row must move with it.
+            rhs_before = _fixed_rhs(row)
+            for t in ts
+                JuMP.fix(refs[t], JuMP.fix_value(refs[t]) + 1.0; force = true)
+            end
+            @test _fixed_rhs(row) - rhs_before ≈
+                  sum(mult[case.name, t] * case.scale for t in ts)
+        end
+    end
+end
+
+@testset "Energy reservoir budget parameter drives the solved model" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")
+    template = get_thermal_dispatch_template_network()
+    set_device_model!(template, HydroTurbine, HydroTurbineEnergyDispatch)
+    set_device_model!(
+        template,
+        DeviceModel(HydroReservoir, HydroEnergyModelReservoir;
+            attributes = Dict{String, Any}(
+                "energy_target" => false,
+                "hydro_budget" => true,
+            )),
+    )
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    IOM.get_optimization_container(model).built_for_recurrent_solves = true
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    jump_model = IOM.get_jump_model(container)
+    power = IOM.get_variable(container, ActivePowerVariable, HydroTurbine)
+
+    JuMP.optimize!(jump_model)
+    @test JuMP.is_solved_and_feasible(jump_model)
+    @test sum(JuMP.value.(power)) > 1e-3
+
+    name = get_name(only(get_components(HydroReservoir, sys)))
+    pc = IOM.get_parameter(container, EnergyBudgetTimeSeriesParameter, HydroReservoir)
+    JuMP.fix.(IOM.get_parameter_column_refs(pc, name), 0.0; force = true)
+    JuMP.optimize!(jump_model)
+    @test JuMP.is_solved_and_feasible(jump_model)
+    @test sum(JuMP.value.(power)) <= 1e-6
+end
+
 @testset "Solve HydroWaterModelReservoir with Budget and Commitment" begin
     sys = PSB.build_system(
         PSITestSystems,
