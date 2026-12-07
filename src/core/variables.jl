@@ -652,6 +652,9 @@ struct WaterSpillageVariable <: VariableType end
 """
 Struct to dispatch the creation of a slack variable for energy storage levels < target storage levels
 
+On a run-of-river hydro generator it relaxes the energy budget instead: one value per budget
+window, indexed by the last time step of the window and reported in MWh.
+
 Docs abbreviation: ``e^\\text{shortage}``
 """
 struct HydroEnergyShortageVariable <: VariableType end
@@ -936,6 +939,11 @@ convert_output_to_natural_units(::Type{PowerAboveMinimumVariable}) = true
 convert_output_to_natural_units(::Type{ActivePowerInVariable}) = true
 convert_output_to_natural_units(::Type{ActivePowerOutVariable}) = true
 convert_output_to_natural_units(::Type{EnergyVariable}) = true
+# A run-of-river budget slack is energy on the system base. A reservoir's is in the units
+# of its level, which may be head or volume.
+convert_output_to_natural_units(
+    ::IOM.VariableKey{HydroEnergyShortageVariable, <:PSY.HydroGen},
+) = true
 convert_output_to_natural_units(::Type{ReactivePowerVariable}) = true
 convert_output_to_natural_units(::Type{ActivePowerReserveVariable}) = true
 convert_output_to_natural_units(::Type{ServiceRequirementVariable}) = true

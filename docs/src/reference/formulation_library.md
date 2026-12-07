@@ -657,8 +657,11 @@ Hydro is the largest family. It splits by *which PSY device* the formulation att
 | `HydroCommitmentRunOfRiver`                             | as above **+ `OnVariable`**                                               | semicontinuous range limits + TS limits, **+ `EnergyBudgetConstraint`** with `"hydro_budget" => true`    |
 
 The run-of-river budget is energy: the `"hydro_budget"` series holds MWh per time step, and the
-constraint is ``\sum_t p_t \Delta t \le \sum_t \text{budget}_t`` over each window. The
-`HydroEnergyShortageVariable` slack is energy too.
+constraint is ``\sum_t p_t \Delta t \le \sum_t \text{budget}_t`` over each window.
+`"hydro_budget_interval"` must be a whole multiple of the model resolution. The
+`HydroEnergyShortageVariable` slack is energy too: one value per window, indexed by the last
+time step of the window and reported in MWh. Its `slack_penalty` is per MWh, whatever the model
+resolution.
 
 ### On `PSY.HydroReservoir`
 

@@ -359,7 +359,7 @@ end
 
     model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
     mock_construct_device!(model, device_model)
-    moi_tests(model, 48, 0, 49, 24, 0, false)
+    moi_tests(model, 25, 0, 49, 24, 0, false)
     psi_checkobjfun_test(model, GAEVF)
     # The budget slack reads the penalty of the DeviceModel, on the system base.
     container = IOM.get_optimization_container(model)
@@ -368,7 +368,8 @@ end
     end
     base_power = IOM.get_global_normalization_constant(container)
     name = get_name(hy)
-    coef = obj_coef(container, HydroEnergyShortageVariable, HydroDispatch, name, 1)
+    # One slack for the single 24-hour window, indexed by its last step.
+    coef = obj_coef(container, HydroEnergyShortageVariable, HydroDispatch, name, 24)
     @test coef == penalty * base_power
 end
 
@@ -479,9 +480,13 @@ end
         @test size(IOM.get_constraint(container, EnergyBudgetConstraint, HydroDispatch)) ==
               (1, 2)
         base_power = IOM.get_global_normalization_constant(container)
-        coef =
-            obj_coef(container, HydroEnergyShortageVariable, HydroDispatch, get_name(hy), 1)
-        @test coef == penalty * base_power
+        slack = IOM.get_variable(container, HydroEnergyShortageVariable, HydroDispatch)
+        @test axes(slack)[2] == [12, 24]
+        for t in (12, 24)
+            coef = obj_coef(
+                container, HydroEnergyShortageVariable, HydroDispatch, get_name(hy), t)
+            @test coef == penalty * base_power
+        end
     end
 end
 
@@ -544,13 +549,15 @@ end
 
     steps_per_window = 144
     @test size(budget) == (1, 2)
+    # One energy slack per window, indexed by the window's last step.
+    @test axes(slack)[2] == [144, 288]
     for (w, window) in enumerate((1:144, 145:288))
         con = budget[name, w]
         @test JuMP.normalized_rhs(con) ≈ steps_per_window * budget_per_step / base_power
         for t in window
             @test JuMP.normalized_coefficient(con, power[name, t]) ≈ 1 / 12
-            @test JuMP.normalized_coefficient(con, slack[name, t]) ≈ -1.0
         end
+        @test JuMP.normalized_coefficient(con, slack[name, last(window)]) ≈ -1.0
         other_window = setdiff(1:288, window)
         @test all(
             iszero(JuMP.normalized_coefficient(con, power[name, t]))
@@ -601,6 +608,66 @@ end
 
     @test energy_used("c_sys5_hy", Hour(1)) ≈ daily_budget atol = 1e-6
     @test energy_used("c_sys5_hy_ed", Minute(5)) ≈ daily_budget atol = 1e-6
+end
+
+@testset "Hydro Run Of River budget interval must be whole time steps" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hy"; add_single_time_series = true)
+    _add_hydro_budget_series!(sys, 1.0)
+    for formulation in (HydroDispatchRunOfRiver, HydroCommitmentRunOfRiver),
+        interval in (Minute(90), Minute(30))
+
+        device_model = DeviceModel(HydroDispatch, formulation;
+            attributes = Dict("hydro_budget" => true, "hydro_budget_interval" => interval))
+        model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+        err = try
+            mock_construct_device!(model, device_model)
+            nothing
+        catch e
+            e
+        end
+        @test err isa IS.ConflictingInputsError
+        msg = sprint(showerror, err)
+        @test occursin("hydro_budget_interval", msg)
+        @test occursin("HydroDispatch", msg)
+        @test occursin(string(nameof(formulation)), msg)
+    end
+end
+
+# A cheap slack lets the unit run past its budget. The slack is the energy over budget in
+# each window, in MWh.
+@testset "Hydro Dispatch Run Of River budget slack is MWh per window" begin
+    budget_per_step = 0.5 # MWh
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hy"; add_single_time_series = true)
+    _add_hydro_budget_series!(sys, budget_per_step)
+
+    template = PowerOperationsProblemTemplate()
+    set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
+    set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    set_device_model!(template, RenewableNonDispatch, FixedOutput)
+    set_device_model!(
+        template,
+        DeviceModel(HydroDispatch, HydroDispatchRunOfRiver;
+            use_slacks = true,
+            slack_penalty = 1e-3,
+            attributes = Dict("hydro_budget" => true, "hydro_budget_interval" => Hour(12)),
+        ),
+    )
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    output_dir = mktempdir(; cleanup = true)
+    @test build!(model; output_dir = output_dir) == ModelBuildStatus.BUILT
+    @test solve!(model; output_dir = output_dir) ==
+          IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
+
+    outputs = OptimizationProblemOutputs(model)
+    power = read_variable(outputs, "ActivePowerVariable__HydroDispatch")[!, :value]
+    slack = read_variable(outputs, "HydroEnergyShortageVariable__HydroDispatch")[!, :value]
+    @test length(slack) == 2
+    for (w, window) in enumerate((1:12, 13:24))
+        over_budget = sum(power[window]) - 12 * budget_per_step # 1-hour steps
+        @test over_budget > 1.0
+        @test slack[w] ≈ over_budget atol = 1e-6
+    end
 end
 
 @testset "Make Hydro Dispatch Run Of River with Reserves" begin
