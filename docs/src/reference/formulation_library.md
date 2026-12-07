@@ -693,6 +693,8 @@ constraint on their `<:AbstractNetworkModel` path, and the turbine water-flow fo
 (`HydroTurbineBilinearDispatch`, `HydroTurbineWaterLinearDispatch`, and `HydroWaterFactorModel` on
 a turbine) have their own `HydroTurbine`-specific methods for both stages, so they no longer fall
 through to the generic `HydroDispatchRunOfRiver` methods under an AC template.
+Except under `HydroWaterFactorModel`, the `ReactivePowerVariableLimitsConstraint` row is the only reactive power limit of a hydro unit.
+A hydro unit with `reactive_power_limits = nothing` gets no row, so its reactive power is free.
 
 ## Storage and Hybrid Formulations
 

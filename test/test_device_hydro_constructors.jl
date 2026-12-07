@@ -1926,6 +1926,97 @@ end
     end
 end
 
+@testset "A hydro unit without reactive power limits builds on AC networks" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_pump_only_energy")
+    pump = only(get_components(HydroPumpTurbine, sys))
+    @test isnothing(get_reactive_power_limits(pump, u"SU"))
+    template = PowerOperationsProblemTemplate(NetworkModel(ACPNetworkModel))
+    set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    set_device_model!(template, Line, StaticBranch)
+    set_device_model!(
+        template,
+        DeviceModel(
+            HydroReservoir,
+            HydroEnergyModelReservoir;
+            use_slacks = true,
+            attributes = Dict{String, Any}(
+                "energy_target" => false,
+                "hydro_budget" => true,
+            ),
+        ),
+    )
+    set_device_model!(template, HydroPumpTurbine, HydroPumpEnergyDispatch)
+    model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    q = IOM.get_variable(container, ReactivePowerVariable, HydroPumpTurbine)
+    t1 = first(IOM.get_time_steps(container))
+    @test !JuMP.has_lower_bound(q[get_name(pump), t1])
+    @test !JuMP.has_upper_bound(q[get_name(pump), t1])
+    @test !IOM.has_container_key(
+        container,
+        POM.ReactivePowerVariableLimitsConstraint,
+        HydroPumpTurbine,
+        "lb",
+    )
+end
+
+@testset "Run-of-river units without reactive power limits on AC networks" begin
+    for formulation in (HydroDispatchRunOfRiver, HydroCommitmentRunOfRiver)
+        sys = PSB.build_system(PSITestSystems, "c_sys5_hy")
+        hydro = only(get_components(HydroDispatch, sys))
+        set_reactive_power_limits!(hydro, nothing)
+        model = DecisionModel(MockOperationProblem, ACPNetworkModel, sys)
+        mock_construct_device!(model, DeviceModel(HydroDispatch, formulation))
+        container = IOM.get_optimization_container(model)
+        q = IOM.get_variable(container, ReactivePowerVariable, HydroDispatch)
+        t1 = first(IOM.get_time_steps(container))
+        @test !JuMP.has_lower_bound(q[get_name(hydro), t1])
+        @test !JuMP.has_upper_bound(q[get_name(hydro), t1])
+        for meta in ("lb", "ub")
+            @test !IOM.has_container_key(
+                container,
+                POM.ReactivePowerVariableLimitsConstraint,
+                HydroDispatch,
+                meta,
+            )
+        end
+
+        # Mixed: only the unit with limits is on the row.
+        limited = HydroDispatch(;
+            name = "HydroLimited",
+            available = true,
+            bus = get_bus(hydro),
+            active_power = 0.0,
+            reactive_power = 0.0,
+            rating = 1.0,
+            prime_mover_type = PrimeMovers.HY,
+            active_power_limits = (min = 0.0, max = 1.0),
+            reactive_power_limits = (min = -0.5, max = 0.5),
+            ramp_limits = nothing,
+            time_limits = nothing,
+            base_power = 100.0,
+            input_basis = u"CU",
+        )
+        add_component!(sys, limited)
+        copy_time_series!(limited, hydro)
+        model = DecisionModel(MockOperationProblem, ACPNetworkModel, sys)
+        mock_construct_device!(model, DeviceModel(HydroDispatch, formulation))
+        container = IOM.get_optimization_container(model)
+        for meta in ("lb", "ub")
+            row = IOM.get_constraint(
+                container,
+                POM.ReactivePowerVariableLimitsConstraint,
+                HydroDispatch,
+                meta,
+            )
+            @test axes(row, 1) == [get_name(limited)]
+        end
+    end
+end
+
 @testset "Concrete pump formulations receive the pump default attributes" begin
     for formulation in (HydroPumpEnergyDispatch, HydroPumpEnergyCommitment)
         attributes = POM.get_default_attributes(PSY.HydroPumpTurbine, formulation)
