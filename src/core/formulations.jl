@@ -489,7 +489,7 @@ abstract type AbstractHydroReservoirFormulation <: AbstractHydroDispatchFormulat
 abstract type AbstractHydroUnitCommitment <: AbstractHydroFormulation end
 
 """
-Formulation type to add injection variables constrained by a maximum injection time series for [`PowerSystems.HydroGen`](@extref). Set the `"hydro_budget"` device-model attribute to `true` to additionally enforce an energy budget over the horizon.
+Formulation type to add injection variables constrained by a maximum injection time series for [`PowerSystems.HydroGen`](@extref). Set the `"hydro_budget"` device-model attribute to `true` to additionally enforce an energy budget over the horizon, or over each window of length `"hydro_budget_interval"` (a multiple of the model resolution). In a one-step model the budget applies at every step.
 
 A unit with ramp limits gets `RampConstraint` rows. When the maximum injection time series falls faster than the ramp-down limit, a unit above the falling cap cannot ramp down to it, and the model is infeasible. Set `use_slacks = true` on the `DeviceModel` to relax the rows.
 """
@@ -507,11 +507,15 @@ struct HydroCommitmentRunOfRiver <: AbstractHydroUnitCommitment end
 
 """
 Formulation type to add reservoir methods with hydro turbines using water flow variables for [`PowerSystems.HydroReservoir`](@extref)
+
+The `"hydro_budget"` attribute limits the outflow over the horizon, or over each window of length `"hydro_budget_interval"`. In a one-step model `"hydro_target"` and `"hydro_budget"` apply at every step.
 """
 struct HydroWaterModelReservoir <: AbstractHydroReservoirFormulation end
 
 """
 Formulation type to add reservoir methods with hydro turbines using only energy inflow/outflow variables (no water flow variables) for [`PowerSystems.HydroReservoir`](@extref)
+
+The `"hydro_budget"` attribute limits the energy released over the horizon, or over each window of length `"hydro_budget_interval"`; with `use_slacks` the budget is relaxed by [`HydroBudgetSlackVariable`](@ref) at `slack_penalty`. In a one-step model `"energy_target"` and `"hydro_budget"` apply at every step.
 """
 struct HydroEnergyModelReservoir <: AbstractHydroReservoirFormulation end
 

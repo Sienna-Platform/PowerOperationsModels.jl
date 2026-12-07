@@ -868,6 +868,8 @@ The specified constraint is formulated as:
 ```math
 e_t + e^\\text{shortage} + e^\\text{surplus} = \\text{EnergyTargetTimeSeriesParameter}_t, \\quad \\forall t \\in \\{1,\\dots, T\\}
 ```
+
+In a one-step model (an `EmulationModel`, or `horizon == resolution`) the row applies at every step.
 """
 struct EnergyTargetConstraint <: ConstraintType end
 
@@ -881,6 +883,8 @@ The specified constraint is formulated as:
 ```math
 l_t + l^\\text{shortage} + l^\\text{surplus} = \\text{WaterTargetTimeSeriesParameter}_t, \\quad \\forall t \\in \\{1,\\dots, T\\}
 ```
+
+In a one-step model (an `EmulationModel`, or `horizon == resolution`) the row applies at every step.
 """
 struct WaterTargetConstraint <: ConstraintType end
 struct EnergyShortageVariableLimitsConstraint <: ConstraintType end
@@ -893,8 +897,14 @@ For more information check [HydroPowerSimulations Formulations](@ref HydroPowerS
 The specified constraint is formulated as:
 
 ```math
-\\sum_{t=1}^T p^\\text{hy}_t \\le \\sum_{t=1}^T \\text{EnergyBudgetTimeSeriesParameter}_t,
+\\sum_{t \\in w} p^\\text{hy}_t \\le \\sum_{t \\in w} \\text{EnergyBudgetTimeSeriesParameter}_t + \\sum_{t \\in w} e^\\text{budget}_t,
 ```
+
+The row is built once per window ``w``: the whole horizon, or each block of `"hydro_budget_interval"` steps, which must be a multiple of the model resolution.
+Windows start at the first step of each solve, not at calendar boundaries, and a last window shorter than the interval is kept.
+With `use_slacks`, the slack ``e^\\text{budget}`` is [`HydroEnergyShortageVariable`](@ref) on a run-of-river unit and [`HydroBudgetSlackVariable`](@ref) on a reservoir; it costs `slack_penalty`.
+
+In a one-step model (an `EmulationModel`, or `horizon == resolution`) the row applies at every step.
 """
 struct EnergyBudgetConstraint <: ConstraintType end
 """
@@ -905,8 +915,14 @@ For more information check [HydroPowerSimulations Formulations](@ref HydroPowerS
 The specified constraint is formulated as:
 
 ```math
-\\sum_{t=1}^T f^\\text{hy}_t \\le \\sum_{t=1}^T \\text{WaterBudgetTimeSeriesParameter}_t,
+\\sum_{t \\in w} f^\\text{hy}_t \\le \\sum_{t \\in w} \\text{WaterBudgetTimeSeriesParameter}_t,
 ```
+
+The row is built once per window ``w``: the whole horizon, or each block of `"hydro_budget_interval"` steps, which must be a multiple of the model resolution.
+Windows start at the first step of each solve, not at calendar boundaries, and a last window shorter than the interval is kept.
+The row has no slack.
+
+In a one-step model (an `EmulationModel`, or `horizon == resolution`) the row applies at every step.
 """
 struct WaterBudgetConstraint <: ConstraintType end
 struct EnergyCapacityConstraint <: ConstraintType end
