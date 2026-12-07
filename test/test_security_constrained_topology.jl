@@ -950,13 +950,16 @@ _base_network() = PNM.NetworkModification("", PNM.ArcModification[])
         _rebuild!(model, sys)
         ts = POM.get_topology_sequence(network_model)
         @test all(t -> PNM.is_arc_out(ts, _arc_of(model, PSY.Line, out), t), steps)
-        in_use = POM._networks_in_use(
-            ts,
-            POM.get_post_contingency_networks(POM.get_topology(network_model)),
-            1:n_steps,
+        topologies = Set(
+            PNM.get_network_modification(ts, t) for
+            t in 1:n_steps if PNM.has_network_modification(ts, t)
         )
-        topologies = Set(e for e in in_use if e isa PNM.NetworkModification)
-        networks = [e for e in in_use if e isa PNM.PostContingencyNetwork]
+        networks = unique(
+            POM._post_contingency_network(by_step, t) for
+            by_step in values(
+                POM.get_post_contingency_networks(POM.get_topology(network_model)),
+            ), t in 1:n_steps if POM._has_post_contingency_network(by_step, t)
+        )
         # A network on the base topology is cached as the registered contingency.
         on_base = Set(
             PNM.get_contingency_change(net) for

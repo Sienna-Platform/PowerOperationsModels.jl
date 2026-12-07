@@ -300,7 +300,7 @@ _step_branch_variable_bounds(
 ) where {V <: VariableType} =
     _branch_variable_bounds(V, rep, device_model, network_model)
 
-_step_branch_variable_bounds(
+function _step_branch_variable_bounds(
     ::Type{V},
     rep::RepresentativeBranch,
     device_model::DeviceModel{D, StaticBranchBounds},
@@ -309,13 +309,15 @@ _step_branch_variable_bounds(
 ) where {
     V <: Union{AbstractACActivePowerFlow, AbstractACReactivePowerFlow},
     D <: PSY.ACTransmission,
-} = _step_static_branch_bounds(
-    V,
-    rep,
-    get_step_topology(network_model),
-    device_model,
-    time_steps,
-)
+}
+    ts = get_step_topology(network_model)
+    return _per_step(_VariableBounds, ts, time_steps) do t
+        entry = _entry_at(rep, ts, t)
+        entry === rep.branch ||
+            _substitute_rating(rep, entry, _branch_rating(entry, device_model))
+        return _static_branch_bounds(V, rep, entry, device_model)
+    end
+end
 
 # DCPLL rates its directional pair with `FlowRateConstraint` rows against the loss-coupled
 # flows, so the rating must not also land on the variables.
@@ -327,21 +329,6 @@ _step_branch_variable_bounds(
     time_steps,
 ) where {V <: AbstractACActivePowerFlow, D <: PSY.ACTransmission} =
     _branch_variable_bounds(V, rep, device_model, network_model)
-
-function _step_static_branch_bounds(
-    ::Type{V},
-    rep::RepresentativeBranch,
-    ts::StepTopology,
-    device_model::DeviceModel,
-    time_steps,
-) where {V <: VariableType}
-    return _per_step(_VariableBounds, ts, time_steps) do t
-        entry = _entry_at(rep, ts, t)
-        entry === rep.branch ||
-            _substitute_rating(rep, entry, _branch_rating(entry, device_model))
-        return _static_branch_bounds(V, rep, entry, device_model)
-    end
-end
 
 _branch_variable_start(::Type{CosineApproximation}) = 1.0
 _branch_variable_start(::Type{TapRatioVariable}) = 1.0
@@ -939,13 +926,7 @@ function _ptdf_branch_flow(
     shift_injection = _dc_shift_injection(rep)
     for t in time_steps
         acc = IOM.get_hinted_aff_expr(_flow_term_hint(nodal_balance_expressions, nz_idx, t))
-        @inbounds for k in eachindex(nz_idx)
-            JuMP.add_to_expression!(
-                acc,
-                nz_val[k],
-                nodal_balance_expressions[nz_idx[k], t],
-            )
-        end
+        _add_column_terms!(acc, (nz_idx, nz_val), nodal_balance_expressions, t)
         JuMP.add_to_expression!(acc, -shift_injection)
         expressions[t] = acc
     end
@@ -980,13 +961,7 @@ function _ptdf_branch_flow(
         acc = IOM.get_hinted_aff_expr(
             _flow_term_hint(nodal_balance_expressions, nz_idx, t) + 1,
         )
-        @inbounds for k in eachindex(nz_idx)
-            JuMP.add_to_expression!(
-                acc,
-                nz_val[k],
-                nodal_balance_expressions[nz_idx[k], t],
-            )
-        end
+        _add_column_terms!(acc, (nz_idx, nz_val), nodal_balance_expressions, t)
         JuMP.add_to_expression!(acc, -b, phase_row[t])
         expressions[t] = acc
     end
@@ -994,83 +969,44 @@ function _ptdf_branch_flow(
 end
 
 """
-The PTDF data of one arc under a topology sequence, one entry per distinct topology in the
-window: the nonzero indices and values of its PTDF column, its own shift injection, and
-whether its own entry carries the flow. `topology_of_step[t]` picks the entry in effect at
-step `t`; `column_length` is the length of every column. An arc that does not conduct, being
-out or on an island without a reference bus, has a zero shift injection and its own entry
-carries no flow; its column only enters the flow sum.
+The PTDF data of one arc on one topology: the nonzero indices and values of its PTDF column,
+the length of that column, its own shift injection, and whether its own entry carries the
+flow. An arc that does not conduct, being out or on an island without a reference bus, has a
+zero shift injection and its own entry carries no flow; its column only enters the flow sum.
 """
-struct _TopologyColumns
-    entries::Vector{Tuple{Vector{Int}, Vector{Float64}}}
-    shifts::Vector{Float64}
-    carries_flow::BitVector
-    topology_of_step::Vector{Int}
+struct _TopologyColumn
+    entries::Tuple{Vector{Int}, Vector{Float64}}
     column_length::Int
+    shift::Float64
+    carries_flow::Bool
 end
 
-# `first_steps` is the first step of each step's topology, as `_topology_first_steps` returns
-# it; the steps that are their own first step introduce the distinct topologies, in order.
-function _topology_columns(
-    ts::PNM.TopologySequence,
-    rep::RepresentativeBranch,
-    first_steps::Vector{Int},
-)
-    first_step = Int[]
-    topology_of_step = Vector{Int}(undef, length(first_steps))
-    for (t, s) in enumerate(first_steps)
-        if s == t
-            push!(first_step, t)
-            topology_of_step[t] = length(first_step)
-        else
-            topology_of_step[t] = topology_of_step[s]
-        end
-    end
-    topologies = [PNM.get_topology_index(ts, t) for t in first_step]
-    columns = PNM.get_topology_ptdf_rows(ts, rep.arc, topologies)
-    entries = [_nz_entries(column) for column in columns]
-    shifts = [_energized_shift_injection(ts, rep.arc, t) for t in first_step]
-    carries_flow = BitVector([_own_entry_carries_flow(rep, ts, t) for t in first_step])
-    return _TopologyColumns(
-        entries,
-        shifts,
-        carries_flow,
-        topology_of_step,
-        _column_length(columns),
-    )
-end
-
-# Whether the arc's own entry carries flow at each step, in the form `_per_step` returns.
-# Under a topology sequence, an arc on an island without a reference bus carries none
-# although its own entry is in service: on PTDF its flow is the zero expression, and on DCP
-# so is its B-θ flow.
-_step_carries_flow(::RepresentativeBranch, ::NoTopologySchedule, time_steps) = true
-
-function _step_carries_flow(
-    rep::RepresentativeBranch,
-    ts::PNM.TopologySequence,
-    time_steps,
-)
-    return _per_step(t -> _own_entry_carries_flow(rep, ts, t), Bool, ts, time_steps)
-end
-
+# Whether the arc's own entry carries flow at step `t`. Under a topology sequence, an arc on
+# an island without a reference bus carries none although its own entry is in service: on
+# PTDF its flow is the zero expression, and on DCP so is its B-θ flow.
+_own_entry_carries_flow(::RepresentativeBranch, ::NoTopologySchedule, ::Int) = true
 _own_entry_carries_flow(rep::RepresentativeBranch, ts::PNM.TopologySequence, t::Int) =
     _arc_conducts(ts, rep.arc, t) &&
     _own_entry_conducts(rep, PNM.get_in_service_entry(ts, rep.arc, t))
 
-# Every column of one arc has the same length; a window with no topology has no columns.
-function _column_length(columns::AbstractVector)
-    isempty(columns) && return 0
-    return length(first(columns))
-end
-
 # The flow data of one arc, read on the dispatcher: the network matrix's column without a
-# topology sequence, and every column the arc takes over the window with one. `first_steps`
-# is `_topology_first_steps` of the window.
-_flow_columns(ptdf, ::NoTopologySchedule, rep::RepresentativeBranch, ::Vector{Int}) =
-    ptdf[rep.arc, :]
-_flow_columns(_, ts::PNM.TopologySequence, rep::RepresentativeBranch, first_steps) =
-    _topology_columns(ts, rep, first_steps)
+# topology sequence, and the arc's `_TopologyColumn` at every step, in the form `_per_step`
+# returns, with one.
+_flow_columns(ptdf, ::NoTopologySchedule, rep::RepresentativeBranch, _) = ptdf[rep.arc, :]
+function _flow_columns(_, ts::PNM.TopologySequence, rep::RepresentativeBranch, time_steps)
+    # One solve of the arc's base column gives its column on every topology of the sequence;
+    # `ts[rep.arc, t]` would solve it again for each topology.
+    columns = PNM.get_topology_ptdf_rows(ts, rep.arc)
+    return _per_step(_TopologyColumn, ts, time_steps) do t
+        column = columns[PNM.get_topology_index(ts, t) + 1]
+        return _TopologyColumn(
+            _nz_entries(column),
+            length(column),
+            _energized_shift_injection(ts, rep.arc, t),
+            _own_entry_carries_flow(rep, ts, t),
+        )
+    end
+end
 
 function _add_column_terms!(
     acc::JuMP.AffExpr,
@@ -1089,23 +1025,22 @@ end
 function _ptdf_branch_flow(
     rep::RepresentativeBranch,
     time_steps::UnitRange{Int},
-    data::_TopologyColumns,
+    data::Vector{_TopologyColumn},
     nodal_balance_expressions::Matrix{JuMP.AffExpr},
 )
     _assert_flow_expression_dimensions(
         rep.name,
-        data.column_length,
+        first(data).column_length,
         nodal_balance_expressions,
     )
-    entries = data.entries
     expressions = Vector{JuMP.AffExpr}(undef, length(time_steps))
     for t in time_steps
-        k = data.topology_of_step[t]
+        column = data[t]
         acc = IOM.get_hinted_aff_expr(
-            _flow_term_hint(nodal_balance_expressions, first(entries[k]), t),
+            _flow_term_hint(nodal_balance_expressions, first(column.entries), t),
         )
-        _add_column_terms!(acc, entries[k], nodal_balance_expressions, t)
-        JuMP.add_to_expression!(acc, -data.shifts[k])
+        _add_column_terms!(acc, column.entries, nodal_balance_expressions, t)
+        JuMP.add_to_expression!(acc, -column.shift)
         expressions[t] = acc
     end
     return rep.name, expressions
@@ -1115,25 +1050,24 @@ end
 function _ptdf_branch_flow(
     rep::RepresentativeBranch,
     time_steps::UnitRange{Int},
-    data::_TopologyColumns,
+    data::Vector{_TopologyColumn},
     nodal_balance_expressions::Matrix{JuMP.AffExpr},
     phase_row::Vector{JuMP.VariableRef},
 )
     _assert_flow_expression_dimensions(
         rep.name,
-        data.column_length,
+        first(data).column_length,
         nodal_balance_expressions,
     )
-    entries = data.entries
     expressions = Vector{JuMP.AffExpr}(undef, length(time_steps))
     b = _dc_susceptance(rep)
     for t in time_steps
-        k = data.topology_of_step[t]
+        column = data[t]
         acc = IOM.get_hinted_aff_expr(
-            _flow_term_hint(nodal_balance_expressions, first(entries[k]), t) + 1,
+            _flow_term_hint(nodal_balance_expressions, first(column.entries), t) + 1,
         )
-        _add_column_terms!(acc, entries[k], nodal_balance_expressions, t)
-        if data.carries_flow[k]
+        _add_column_terms!(acc, column.entries, nodal_balance_expressions, t)
+        if column.carries_flow
             JuMP.add_to_expression!(acc, -b, phase_row[t])
         end
         expressions[t] = acc
@@ -1170,13 +1104,12 @@ function add_ptdf_branch_flow_expressions!(
     # sequence, so all steps share one reference and slack convention.
     ts = get_step_topology(network_model)
     nodal_balance_expressions = get_expression(container, ActivePowerBalance, PSY.ACBus)
-    first_steps = _topology_first_steps(ts, time_steps)
     # PTDF rows are KLU solves; libklu is not concurrency-safe, so the solves run serially
     # on the dispatcher and only the JuMP `AffExpr` build is parallelized via
     # `Threads.@spawn`. The try/catch below surfaces the inner exception -- the default
     # handler shows only the wrapping `TaskFailedException`.
     tasks = map(branches) do rep
-        data = _flow_columns(ptdf, ts, rep, first_steps)
+        data = _flow_columns(ptdf, ts, rep, time_steps)
         # The variable row is materialized on the dispatcher: the container lookup and the
         # `DenseAxisArray` slice are both type-unstable, and keeping them out of the task
         # leaves the spawned body monomorphic.
@@ -2118,7 +2051,8 @@ function _add_flow_control_constraints!(
         # reference bus. The arc's flow need not be zero there, so the rows hold no flow
         # term and a band widened to hold zero: they bind nothing while every step keeps
         # its row for the outputs, like the inert post-contingency rating rows.
-        carries_flow = _step_carries_flow(rep, ts, time_steps)
+        carries_flow =
+            _per_step(t -> _own_entry_carries_flow(rep, ts, t), Bool, ts, time_steps)
         inert_min = min(cont_lims.min, 0.0)
         inert_max = max(cont_lims.max, 0.0)
         for t in time_steps

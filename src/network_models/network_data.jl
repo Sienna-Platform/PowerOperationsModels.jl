@@ -27,20 +27,6 @@ end
 # `nothing` already means "not instantiated yet" on IOM's `network_data` field.
 struct NoContingencyMatrix end
 
-# Scheduled topologies are resolved on the contingency matrix when the model has one, so
-# both share one factorization and its row caches.
-_check_shared_factorization(::Any, ::NoTopologySchedule) = nothing
-_check_shared_factorization(::NoContingencyMatrix, ::TopologySchedule) = nothing
-function _check_shared_factorization(contingency_matrix, topology::TopologySchedule)
-    contingency_matrix === get_topology_matrix(topology) && return
-    throw(
-        ArgumentError(
-            "The topology matrix must be the contingency matrix, so that both share one \
-             factorization.",
-        ),
-    )
-end
-
 """
 The islanding log a model last wrote: the initial time of the build or rebuild that wrote it
 and its per-contingency messages. A rebuild for the same window that finds the same messages
@@ -77,15 +63,6 @@ struct DCPNetworkData{M, T} <: IOM.AbstractNetworkData
     branch_catalog::PNM.BranchCatalog
     topology::T
     islanding_log::_IslandingLog
-    function DCPNetworkData(
-        ybus::PNM.Ybus,
-        contingency_matrix::M,
-        catalog::PNM.BranchCatalog,
-        topology::T,
-    ) where {M, T}
-        _check_shared_factorization(contingency_matrix, topology)
-        return new{M, T}(ybus, contingency_matrix, catalog, topology, _IslandingLog())
-    end
 end
 
 """PTDF families: a PTDF, plus an optional MODF, both wrapping one factorization core."""
@@ -95,22 +72,16 @@ struct PTDFNetworkData{P, M, T} <: IOM.AbstractNetworkData
     branch_catalog::PNM.BranchCatalog
     topology::T
     islanding_log::_IslandingLog
-    function PTDFNetworkData(
-        matrix::P,
-        contingency_matrix::M,
-        catalog::PNM.BranchCatalog,
-        topology::T,
-    ) where {P, M, T}
-        _check_shared_factorization(contingency_matrix, topology)
-        return new{P, M, T}(
-            matrix,
-            contingency_matrix,
-            catalog,
-            topology,
-            _IslandingLog(),
-        )
-    end
 end
+
+DCPNetworkData(
+    ybus::PNM.Ybus,
+    contingency_matrix,
+    catalog::PNM.BranchCatalog,
+    topology,
+) = DCPNetworkData(ybus, contingency_matrix, catalog, topology, _IslandingLog())
+PTDFNetworkData(matrix, contingency_matrix, catalog::PNM.BranchCatalog, topology) =
+    PTDFNetworkData(matrix, contingency_matrix, catalog, topology, _IslandingLog())
 
 DCPNetworkData(ybus::PNM.Ybus, catalog::PNM.BranchCatalog) =
     DCPNetworkData(ybus, NoContingencyMatrix(), catalog, NoTopologySchedule())

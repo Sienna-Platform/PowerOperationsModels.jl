@@ -1393,7 +1393,9 @@ function _add_modf_post_contingency_flow_expressions!(
     # while it is out, while another entry carries its arc, or while its arc sits on an
     # island without a reference bus.
     controlled_carries = Dict{Tuple{Int, Int}, _per_step_type(ts, Bool)}(
-        arc => _step_carries_flow(rep, ts, time_steps) for
+        arc =>
+            _per_step(t -> _own_entry_carries_flow(rep, ts, t), Bool, ts, time_steps)
+        for
         (arc, (rep, _)) in controlled_rows
     )
     energized_by_arc = _EnergizedByArc()

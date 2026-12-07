@@ -66,7 +66,7 @@ _unregistered_modf(core, sys) =
 end
 
 @testset "The topology matrix and the contingency matrix share one factorization" begin
-    sys, ybus, core = _c_sys5_factor_core()
+    sys, _, core = _c_sys5_factor_core()
     contingency_matrix = _unregistered_modf(core, sys)
     catalog = PNM.get_branch_catalog(core)
     ptdf = PNM.VirtualPTDF(core)
@@ -78,18 +78,6 @@ end
     )
     @test POM.get_topology_matrix(POM.get_topology(nd)) ===
           POM.get_network_data_contingency_matrix(nd)
-    @test_throws ArgumentError POM.PTDFNetworkData(
-        ptdf,
-        contingency_matrix,
-        catalog,
-        POM.TopologySchedule(_unregistered_modf(core, sys), sys),
-    )
-    @test_throws ArgumentError POM.DCPNetworkData(
-        ybus,
-        contingency_matrix,
-        catalog,
-        POM.TopologySchedule(_unregistered_modf(core, sys), sys),
-    )
 end
 
 @testset "DCP with schedules gets a topology matrix" begin

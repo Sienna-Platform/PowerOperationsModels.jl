@@ -100,16 +100,6 @@ end
     @test POM.get_topology_sequence(nm) !== first_sequence
 end
 
-@testset "_per_step rejects vector values, which _at would read as one per step" begin
-    @test_throws ArgumentError POM._per_step(
-        _ -> [1.0, 2.0],
-        Vector{Float64},
-        POM.NoTopologySchedule(),
-        1:2,
-    )
-    @test isone(POM._per_step(_ -> 1.0, Float64, POM.NoTopologySchedule(), 1:2))
-end
-
 @testset "A build clears the previous sequence before building its own" begin
     sys = _c_sys5_uc()
     line = first(_sorted(PSY.Line, sys))

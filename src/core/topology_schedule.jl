@@ -113,11 +113,9 @@ end
 _per_step(f::F, ::Type{R}, ::NoTopologySchedule, time_steps) where {F, R} =
     convert(R, f(first(time_steps)))::R
 
-_per_step(::F, ::Type{R}, ::NoTopologySchedule, _) where {F, R <: AbstractVector} = throw(
-    ArgumentError(
-        "_per_step values cannot be vectors: _at reads a vector as one value per step.",
-    ),
-)
+# A cache of `_per_step` results of element type `R`, keyed by component type and name.
+_per_step_cache(ts::StepTopology, ::Type{R}) where {R} =
+    Dict{Tuple{DataType, String}, _per_step_type(ts, R)}()
 
 # The first step of the topology in effect at each step of `time_steps`: the step at which
 # `_per_step` evaluates that topology's value.

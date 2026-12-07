@@ -201,7 +201,8 @@ function _add_controlled_shift_pair!(
     time_steps::UnitRange{Int},
 )
     b = _dc_susceptance(rep)
-    carries_flow = _step_carries_flow(rep, ts, time_steps)
+    carries_flow =
+        _per_step(t -> _own_entry_carries_flow(rep, ts, t), Bool, ts, time_steps)
     for t in time_steps
         _at(carries_flow, t) || continue
         JuMP.add_to_expression!(injections[from_row, t], b, phase_row[t])

@@ -64,7 +64,17 @@ function construct_topology_sequence!(
     )
     PNM.retain_modifications!(
         matrix,
-        _networks_in_use(ts, post_contingency, time_steps),
+        Iterators.flatten((
+            (
+                PNM.get_network_modification(ts, t) for
+                t in time_steps if PNM.has_network_modification(ts, t)
+            ),
+            (
+                _post_contingency_network(networks, t) for
+                networks in values(post_contingency), t in time_steps if
+                _has_post_contingency_network(networks, t)
+            ),
+        )),
     )
     set_topology_sequence!(topology, ts, post_contingency)
     _check_island_consistency(container, template, network_model, sys)
@@ -118,24 +128,6 @@ function _store_post_contingency_network!(
     return
 end
 
-# Every step topology and post-contingency network the sequence resolves rows on.
-function _networks_in_use(
-    ts::PNM.TopologySequence,
-    post_contingency::_PostContingencyNetworks,
-    time_steps::UnitRange{Int},
-)
-    in_use = Set{Union{PNM.NetworkModification, PNM.PostContingencyNetwork}}()
-    for t in time_steps
-        PNM.has_network_modification(ts, t) || continue
-        push!(in_use, PNM.get_network_modification(ts, t))
-    end
-    for networks in values(post_contingency), t in time_steps
-        _has_post_contingency_network(networks, t) || continue
-        push!(in_use, _post_contingency_network(networks, t))
-    end
-    return in_use
-end
-
 _collect_removed!(
     removed::Vector{Set{PSY.Component}},
     ::Type{D},
@@ -175,6 +167,7 @@ _injects(::PSY.Component) = false
 _injects(::PSY.StaticInjection) = true
 _injects(::PSY.FixedAdmittance) = false
 _injects(::PSY.SwitchedAdmittance) = false
+_injects(::PSY.TwoTerminalHVDC) = true
 
 function _check_island_consistency(
     container::OptimizationContainer,
@@ -245,33 +238,17 @@ end
 _can_carry_planned_outage(::PSY.Component) = true
 _can_carry_planned_outage(::PSY.HybridSystem) = false
 
-function _collect_island_violations!(
+_collect_island_violations!(
     violations::_IslandViolations,
     container::OptimizationContainer,
-    device_model::DeviceModel{D},
+    device_model::DeviceModel{<:PSY.Component},
     isolated::_StepIsolatedBuses,
     time_steps::UnitRange{Int},
     reduction::PNM.NetworkReductionData,
     sys::PSY.System,
-) where {D <: PSY.Component}
-    status = get_component_statuses(container, D)
-    for device in get_available_components(device_model, sys)
-        _injects(device) || continue
-        bus = PNM.get_mapped_bus_number(reduction, PSY.get_bus(device))
-        name = PSY.get_name(device)
-        status_row = _status_row(status, name, time_steps)
-        injector = _IsolatedInjector((
-            string(nameof(D)), name, _can_carry_planned_outage(device),
-        ))
-        for t in time_steps
-            isolated_at_t = _at(isolated, t)
-            haskey(isolated_at_t, bus) || continue
-            iszero(status_row[t]) && continue
-            _push_violation!(violations, isolated_at_t[bus], injector, t)
-        end
-    end
-    return
-end
+) = _collect_terminal_violations!(
+    violations, container, device_model, isolated, time_steps, reduction, sys,
+)
 
 # AC branches carry the network's flows; of the other branches only two-terminal HVDC lines
 # write to the nodal balance.
@@ -285,9 +262,21 @@ _collect_island_violations!(
     ::PSY.System,
 ) = nothing
 
-# A two-terminal HVDC line in service injects at both terminals, so a terminal on an isolated
-# island is a violation.
-function _collect_island_violations!(
+_collect_island_violations!(
+    violations::_IslandViolations,
+    container::OptimizationContainer,
+    device_model::DeviceModel{<:PSY.TwoTerminalHVDC},
+    isolated::_StepIsolatedBuses,
+    time_steps::UnitRange{Int},
+    reduction::PNM.NetworkReductionData,
+    sys::PSY.System,
+) = _collect_terminal_violations!(
+    violations, container, device_model, isolated, time_steps, reduction, sys,
+)
+
+# Every device in service with a terminal bus on an isolated island is a violation at that
+# step.
+function _collect_terminal_violations!(
     violations::_IslandViolations,
     container::OptimizationContainer,
     device_model::DeviceModel{D},
@@ -295,17 +284,16 @@ function _collect_island_violations!(
     time_steps::UnitRange{Int},
     reduction::PNM.NetworkReductionData,
     sys::PSY.System,
-) where {D <: PSY.TwoTerminalHVDC}
+) where {D <: PSY.Component}
     status = get_component_statuses(container, D)
-    for line in get_available_components(device_model, sys)
-        arc = PSY.get_arc(line)
-        terminals = (
-            PNM.get_mapped_bus_number(reduction, PSY.get_from(arc)),
-            PNM.get_mapped_bus_number(reduction, PSY.get_to(arc)),
-        )
-        name = PSY.get_name(line)
+    for device in get_available_components(device_model, sys)
+        _injects(device) || continue
+        terminals = _terminal_buses(device, reduction)
+        name = PSY.get_name(device)
         status_row = _status_row(status, name, time_steps)
-        injector = _IsolatedInjector((string(nameof(D)), name, true))
+        injector = _IsolatedInjector((
+            string(nameof(D)), name, _can_carry_planned_outage(device),
+        ))
         for t in time_steps, bus in terminals
             isolated_at_t = _at(isolated, t)
             haskey(isolated_at_t, bus) || continue
@@ -314,6 +302,19 @@ function _collect_island_violations!(
         end
     end
     return
+end
+
+# The buses a device writes to the nodal balance at: an injector's own bus, or both
+# terminals of a two-terminal HVDC line.
+_terminal_buses(device::PSY.StaticInjection, reduction::PNM.NetworkReductionData) =
+    (PNM.get_mapped_bus_number(reduction, PSY.get_bus(device)),)
+
+function _terminal_buses(line::PSY.TwoTerminalHVDC, reduction::PNM.NetworkReductionData)
+    arc = PSY.get_arc(line)
+    return (
+        PNM.get_mapped_bus_number(reduction, PSY.get_from(arc)),
+        PNM.get_mapped_bus_number(reduction, PSY.get_to(arc)),
+    )
 end
 
 # Steps arrive in increasing order per injector; both terminals of an HVDC line on one island
