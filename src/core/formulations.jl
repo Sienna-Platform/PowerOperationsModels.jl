@@ -501,7 +501,7 @@ Formulation type to constrain hydropower production with an energy block optimiz
 struct HydroWaterFactorModel <: AbstractHydroReservoirFormulation end
 
 """
-Formulation type to add commitment and injection variables constrained by a maximum injection time series for [`PowerSystems.HydroGen`](@extref)
+Formulation type to add commitment and injection variables constrained by a maximum injection time series for [`PowerSystems.HydroGen`](@extref). Set the `"hydro_budget"` device-model attribute to `true` to additionally enforce an energy budget, as in [`HydroDispatchRunOfRiver`](@ref).
 """
 struct HydroCommitmentRunOfRiver <: AbstractHydroUnitCommitment end
 
