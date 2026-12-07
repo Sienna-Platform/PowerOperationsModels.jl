@@ -511,6 +511,21 @@ end
     @test count("one-step model", log) == 1
 end
 
+@testset "One-step storage model with an energy target does not warn" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_bat")
+    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetworkModel))
+    set_device_model!(
+        template,
+        DeviceModel(
+            EnergyReservoirStorage,
+            StorageDispatchWithReserves;
+            attributes = Dict{String, Any}("energy_target" => true),
+        ),
+    )
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer, horizon = Hour(1))
+    @test isempty(_one_step_warnings(model))
+end
+
 @testset "Solving ED Hydro System using Commitment with Reservoir" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")
     net = DCPNetworkModel
@@ -771,6 +786,20 @@ end
         @test sum(JuMP.value(p[name, t]) for t in window) <=
               sum(mult[name, t] * vals[t] for t in window) + 1e-6
     end
+end
+
+@testset "One-step run-of-river model with a budget warns once" begin
+    sys, _ = _hydro_budget_system(1.0)
+    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    set_device_model!(
+        template,
+        DeviceModel(HydroDispatch, HydroDispatchRunOfRiver;
+            attributes = Dict("hydro_budget" => true)),
+    )
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer, horizon = Hour(1))
+    hits = _one_step_warnings(model)
+    @test length(hits) == 1
+    @test all(occursin("hydro_budget", string(h.message)) for h in hits)
 end
 
 @testset "Run-of-river budget interval must be a multiple of the resolution" begin
