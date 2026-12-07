@@ -686,11 +686,11 @@ Hydro is the largest family. It splits by *which PSY device* the formulation att
 
 ### On `PSY.HydroGen`
 
-| Formulation                     | Variables                                                                 | Constraints                                                                    |
-|:------------------------------- |:------------------------------------------------------------------------- |:------------------------------------------------------------------------------ |
-| `HydroDispatchRunOfRiver`       | `ActivePowerVariable`, `ReactivePowerVariable`, `HydroEnergyOutput` (aux) | range limits + `ActivePowerVariableTimeSeriesLimitsConstraint`                 |
-| `HydroDispatchRunOfRiverBudget` | as above, **+ `HydroEnergyShortageVariable`** when `use_slacks`           | as above **+ `EnergyBudgetConstraint`** (optional `"interval"` meta container) |
-| `HydroCommitmentRunOfRiver`     | as above **+ `OnVariable`**                                               | semicontinuous range limits + TS limits                                        |
+| Formulation                     | Variables                                                                 | Constraints                                                                                           |
+|:------------------------------- |:------------------------------------------------------------------------- |:----------------------------------------------------------------------------------------------------- |
+| `HydroDispatchRunOfRiver`       | `ActivePowerVariable`, `ReactivePowerVariable`, `HydroEnergyOutput` (aux) | range limits + `ActivePowerVariableTimeSeriesLimitsConstraint`                                        |
+| `HydroDispatchRunOfRiverBudget` | as above, **+ `HydroEnergyShortageVariable`** when `use_slacks`           | as above **+ `EnergyBudgetConstraint`** (optional `"interval"` meta container)                        |
+| `HydroCommitmentRunOfRiver`     | as above **+ `OnVariable`**                                               | semicontinuous range limits + TS limits, **+ `EnergyBudgetConstraint`** with `"hydro_budget" => true` |
 
 ### On `PSY.HydroReservoir`
 
