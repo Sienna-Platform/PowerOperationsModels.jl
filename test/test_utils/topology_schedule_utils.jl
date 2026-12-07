@@ -28,12 +28,6 @@ function _attach_rating_series!(sys, branch, name, fraction, rating)
     return
 end
 
-# Static rating of a branch-rating series' entry: a parallel group takes the sum of its
-# members' ratings.
-_static_series_rating(entry::PNM.AbstractBranchesParallel) =
-    PNM.get_sum_of_max_rating(entry)
-_static_series_rating(entry::PSY.ACTransmission) = PNM.get_equivalent_rating(entry)
-
 # Adds an open breaker `name` on `arc` to `sys`, with a reactance of 0.05 in system base.
 function _add_open_switch!(sys, name, arc)
     switch = PSY.DiscreteControlledACBranch(;

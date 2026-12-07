@@ -661,7 +661,7 @@ function _add_post_contingency_flow_change!(
     outage_buses::Set{Int},
     outage_id::Int,
     t::Int,
-    scale::Float64 = 1.0,
+    scale::Float64,
 )
     for bus in outage_buses
         haskey(factors, bus) || continue

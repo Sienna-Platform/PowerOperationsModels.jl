@@ -65,19 +65,26 @@ _unregistered_modf(core, sys) =
     @test_throws r"topology sequence has not been set" POM.get_topology_sequence(topology)
 end
 
-@testset "The topology matrix and the contingency matrix share one factorization" begin
-    sys, _, core = _c_sys5_factor_core()
-    contingency_matrix = _unregistered_modf(core, sys)
-    catalog = PNM.get_branch_catalog(core)
-    ptdf = PNM.VirtualPTDF(core)
-    nd = POM.PTDFNetworkData(
-        ptdf,
-        contingency_matrix,
-        catalog,
-        POM.TopologySchedule(contingency_matrix, sys),
+@testset "DCP security-constrained models share their contingency matrix" begin
+    sys, switch = _sys_with_scheduled_switch()
+    line = first(sort!(collect(PSY.get_components(PSY.Line, sys)); by = PSY.get_name))
+    # The switch rates its arc once the parallel line trips.
+    PSY.set_rating!(switch, PSY.get_rating(line, u"SU") * u"SU")
+    PSY.set_rating_b!(switch, nothing)
+    PSY.set_rating_c!(switch, nothing)
+    PSY.add_supplemental_attribute!(
+        sys,
+        line,
+        PSY.FixedForcedOutage(; outage_status = 1.0, monitored_components = [line]),
     )
-    @test POM.get_topology_matrix(POM.get_topology(nd)) ===
-          POM.get_network_data_contingency_matrix(nd)
+    template = get_thermal_dispatch_template_network(NetworkModel(DCPNetworkModel))
+    set_device_model!(template, PSY.Line, SecurityConstrainedStaticBranch)
+    set_device_model!(template, PSY.DiscreteControlledACBranch, StaticBranch)
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    nm = IOM.get_network_model(IOM.get_template(model))
+    @test POM.get_topology_matrix(nm) === IOM.get_contingency_matrix(nm)
 end
 
 @testset "DCP with schedules gets a topology matrix" begin

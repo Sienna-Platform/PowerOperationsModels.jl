@@ -454,8 +454,8 @@ end
         template = _template_with_line_model(line_model; network = DCPNetworkModel),
     )
     group = POM._representative_branch(_network_model(model), PSY.Line, "1")
-    partial = _static_series_rating(PNM.BranchesParallel(members[1:2]))
-    full = _static_series_rating(group.branch)
+    partial = PNM.get_equivalent_rating(PNM.BranchesParallel(members[1:2]))
+    full = PNM.get_equivalent_rating(group.branch)
     @test !isapprox(partial, full)
     ub = _rate_constraint(model, PSY.Line, "ub")
     flows = _btheta(model, PSY.Line)

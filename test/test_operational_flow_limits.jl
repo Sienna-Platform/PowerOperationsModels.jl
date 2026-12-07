@@ -60,7 +60,7 @@ end
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     rep, dm = _rep_for(sys, "1", "sum_of_max")
     @test !POM._has_operational_flow_limit(rep)
-    @test !POM._applies_operational_flow_limits(rep, dm)
+    @test !POM._applies_operational_flow_limits(rep.branch, dm)
 end
 
 @testset "Operational limits: parallel lines, per method" begin
@@ -92,7 +92,7 @@ end
         dm = IOM.get_branch_models(IOM.get_template(model))[:Line]
         rep = only(r for r in POM._all_branches(nm, PSY.Line) if r.arc == (1, 2))
         @test POM._has_operational_flow_limit(rep)
-        lims = POM._operational_flow_limits(rep, dm)
+        lims = POM._operational_flow_limits(rep, rep.branch, dm)
         @test lims.from_to ≈ expected.ft
         @test lims.to_from ≈ expected.tf
     end

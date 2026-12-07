@@ -184,8 +184,8 @@ end
         else
             PNM.BranchesParallel(in_service)
         end
-        partial = _static_series_rating(subset)
-        full = _static_series_rating(group.branch)
+        partial = PNM.get_equivalent_rating(subset)
+        full = PNM.get_equivalent_rating(group.branch)
         @test !isapprox(partial, full)
         ub = _rate_constraint(model, PSY.Line, "ub")
         flows = _flows(model, PSY.Line)
@@ -224,8 +224,8 @@ end
         else
             PNM.BranchesParallel(survivors)
         end
-        partial = _static_series_rating(in_service)
-        full = _static_series_rating(group.branch)
+        partial = PNM.get_equivalent_rating(in_service)
+        full = PNM.get_equivalent_rating(group.branch)
         ub = _rate_constraint(model, PSY.Line, "ub")
         lb = _rate_constraint(model, PSY.Line, "lb")
         flows = _flows(model, PSY.Line)
