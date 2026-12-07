@@ -245,6 +245,26 @@ function _series_device_names(
     return Set{String}(axes(get_multiplier_array(get_parameter(container, U, V)))[1])
 end
 
+# Throws when a device lacks the series `U` reads and has no static value to use instead.
+function _check_series_on_devices(
+    ::Type{U},
+    devices::Vector{V},
+    ::Type{W},
+    ts_name::String,
+    names_with_value,
+) where {U <: TimeSeriesParameter, V <: PSY.Component, W}
+    missing_names =
+        [PSY.get_name(d) for d in devices if PSY.get_name(d) ∉ names_with_value]
+    isempty(missing_names) && return
+    throw(
+        IS.ConflictingInputsError(
+            "$(nameof(V)) devices $(missing_names) lack the \
+            $ts_name time series that $(nameof(U)) reads. \
+            Under $(nameof(W)), every $(nameof(V)) needs it.",
+        ),
+    )
+end
+
 """
 Add a device time-series parameter to a balance expression. The contributed term is
 `multiplier[name, t] * parameter[name, t]`, scaled by the device's injector status, with
@@ -270,19 +290,7 @@ function _add_ts_parameter_to_balance!(
         _uses_static_value(container, U, d, W, ts_type, ts_name)
     ]
     static_names = Set(PSY.get_name.(static_devices))
-    missing_names = [
-        PSY.get_name(d) for d in devices if
-        PSY.get_name(d) ∉ names_with_series && PSY.get_name(d) ∉ static_names
-    ]
-    if !isempty(missing_names)
-        throw(
-            IS.ConflictingInputsError(
-                "$(nameof(V)) devices $(missing_names) lack the \
-                $ts_name time series that $(nameof(U)) reads. \
-                Under $(nameof(W)), every $(nameof(V)) needs it.",
-            ),
-        )
-    end
+    _check_series_on_devices(U, devices, W, ts_name, union(names_with_series, static_names))
     time_steps = get_time_steps(container)
     status = get_component_statuses(container, V)
     for d in static_devices

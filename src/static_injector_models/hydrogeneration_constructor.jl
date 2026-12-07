@@ -110,6 +110,17 @@ function _add_hydro_budget_arguments!(
     model::DeviceModel{H, D},
 ) where {H <: PSY.HydroGen, D <: AbstractHydroFormulation}
     get_attribute(model, "hydro_budget") === true || return
+    ts_name = get_time_series_names(model)[EnergyBudgetTimeSeriesParameter]
+    ts_type = get_default_time_series_type(container)
+    with_series =
+        [PSY.get_name(d) for d in devices if PSY.has_time_series(d, ts_type, ts_name)]
+    _check_series_on_devices(
+        EnergyBudgetTimeSeriesParameter,
+        devices,
+        D,
+        ts_name,
+        with_series,
+    )
     add_parameters!(container, EnergyBudgetTimeSeriesParameter, devices, model)
     get_use_slacks(model) || return
     add_variables!(
