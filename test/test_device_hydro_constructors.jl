@@ -648,7 +648,10 @@ end
     @test abs(hydro_power_sum - hydro_budget) <= eps
 end
 
-function _add_hydro_budget_series!(sys, per_step)
+function _hydro_budget_system(per_step)
+    sys = deepcopy(
+        PSB.build_system(PSITestSystems, "c_sys5_hy"; add_single_time_series = true),
+    )
     hy = only(get_components(HydroDispatch, sys))
     tstamp = range(DateTime("2024-01-01T00:00:00"); step = Dates.Hour(1), length = 48)
     ts = SingleTimeSeries(
@@ -658,13 +661,12 @@ function _add_hydro_budget_series!(sys, per_step)
     )
     add_time_series!(sys, hy, ts)
     transform_single_time_series!(sys, Hour(24), Hour(24))
-    return hy
+    return sys, hy
 end
 
 @testset "Hydro Commitment Run Of River with budget" begin
     penalty = 321.0
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy"; add_single_time_series = true)
-    hy = _add_hydro_budget_series!(sys, 1.0)
+    sys, hy = _hydro_budget_system(1.0)
     for (attributes, has_budget) in (
         (Dict("hydro_budget" => true, "hydro_budget_interval" => Hour(12)), true),
         (Dict{String, Any}(), false),
@@ -690,8 +692,7 @@ end
 
 @testset "Solve Hydro Commitment Run Of River with budget" begin
     output_dir = mktempdir(; cleanup = true)
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy"; add_single_time_series = true)
-    _add_hydro_budget_series!(sys, 1.0)
+    sys, _ = _hydro_budget_system(1.0)
 
     template_uc = PowerOperationsProblemTemplate()
     set_device_model!(template_uc, ThermalStandard, ThermalBasicUnitCommitment)
@@ -717,8 +718,7 @@ end
 end
 
 @testset "Run-of-river budget interval must be a multiple of the resolution" begin
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy"; add_single_time_series = true)
-    _add_hydro_budget_series!(sys, 1.0)
+    sys, _ = _hydro_budget_system(1.0)
     for F in (HydroDispatchRunOfRiver, HydroCommitmentRunOfRiver),
         interval in (Minute(90), Minute(30), Month(1))
 
@@ -782,8 +782,7 @@ end
     end
 
     # Only the unit without the series is named.
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy"; add_single_time_series = true)
-    hy = _add_hydro_budget_series!(sys, 1.0)
+    sys, hy = _hydro_budget_system(1.0)
     no_series = HydroDispatch(;
         name = "HydroDispatchNoBudget",
         available = true,
