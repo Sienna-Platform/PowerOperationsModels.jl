@@ -838,33 +838,6 @@ end
     @test any(t -> !iszero(param[_DISPATCH_UNIT, t] * mult[_DISPATCH_UNIT, t]), 4:6)
 end
 
-function _sys_with_hvdc_tie_out(steps)
-    sys = _c_sys5_uc()
-    arc = PSY.get_arc(first(_sorted(PSY.Line, sys)))
-    hvdc = PSY.TwoTerminalGenericHVDCLine(;
-        name = "hvdc_tie",
-        available = true,
-        active_power_flow = 0.0,
-        rating = 2.0,
-        rating_from = 2.0,
-        rating_to = 2.0,
-        reactive_power_limits_from = (min = -1.0, max = 1.0),
-        reactive_power_limits_to = (min = -1.0, max = 1.0),
-        arc = arc,
-        loss = PSY.LossCurve(PSY.LinearCurve(0.05, 0.01), PSY.CU),
-        input_basis = u"CU",
-    )
-    PSY.add_component!(sys, hvdc)
-    _schedule_outage!(sys, hvdc, _out_at(steps))
-    return sys
-end
-
-function _hvdc_template(net, formulation)
-    template = get_thermal_dispatch_template_network(NetworkModel(net))
-    set_device_model!(template, PSY.TwoTerminalGenericHVDCLine, formulation)
-    return template
-end
-
 function _check_fixed_only_when_out(variable, name, steps)
     for t in axes(variable, 2)
         @test _fixed_at_zero_only_when(variable[name, t], t in steps)
@@ -991,6 +964,26 @@ end
     )
 end
 
+@testset "An out AC line keeps a free flow variable and carries no flow" begin
+    sys = _c_sys5_uc()
+    line = first(_sorted(PSY.Line, sys))
+    _schedule_outage!(sys, line, _out_at(3:5))
+    template = PowerOperationsProblemTemplate(NetworkModel(PTDFNetworkModel))
+    set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    set_device_model!(template, Line, StaticBranchBounds)
+    set_device_model!(template, TwoWindingTransformer, StaticBranchUnbounded)
+    model = _built_model(template, sys)
+    flow = _var(model, FlowActivePowerVariable, PSY.Line)
+    for t in axes(flow, 2)
+        @test !JuMP.is_fixed(flow[PSY.get_name(line), t])
+    end
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    for t in 3:5
+        @test isapprox(JuMP.value(flow[PSY.get_name(line), t]), 0.0; atol = 1e-6)
+    end
+end
+
 struct _StatusProbeConstraint <: POM.PowerVariableLimitsConstraint end
 IOM.get_min_max_bounds(
     d::PSY.ThermalStandard,
@@ -1050,9 +1043,12 @@ end
     sys = _sys_with_hvdc_tie_out(3:5)
     unit = first(_sorted(PSY.ThermalStandard, sys))
     other = last(_sorted(PSY.ThermalStandard, sys))
+    line = first(_sorted(PSY.Line, sys))
     _schedule_outage!(sys, unit, _out_at(2:2))
+    _schedule_outage!(sys, line, _out_at(4:4))
     model = _built_model(_hvdc_template(PTDFNetworkModel, HVDCTwoTerminalLossless), sys)
     container = _container(model)
+    @test IOM.has_container_key(container, POM.BranchStatusParameter, PSY.Line)
     thermal = IOM.get_component_statuses(container, PSY.ThermalStandard)
     @test thermal isa IOM.ComponentStatusArray
     # Built once per container: every builder reuses the same name lookup.

@@ -439,7 +439,10 @@ end
 # under recurrent solves the model must be rebuilt every step to read the refreshed values.
 # Their parameter types declare `IOM.requires_rebuild`, which IOM enforces when the containers
 # are allocated, so `rebuild_model` is switched on here, before any allocation.
-function _resolve_lhs_rebuild!(model::IOM.AbstractOptimizationModel, scheduled::NamedTuple)
+function _resolve_lhs_rebuild!(
+    model::IOM.AbstractOptimizationModel,
+    scheduled::ScheduledComponents,
+)
     built_for_recurrent_solves(get_optimization_container(model)) || return
     settings = get_settings(model)
     get_rebuild_model(settings) && return
@@ -469,7 +472,7 @@ function _check_topology_schedules(model::IOM.AbstractOptimizationModel)
     _check_topology_schedule_formulation(
         template,
         get_network_model(template),
-        scheduled.components,
+        get_scheduled_components(scheduled),
     )
     return scheduled
 end
@@ -484,17 +487,18 @@ function _check_topology_schedule_formulation(
     isempty(branches) && return
     _check_power_flow_evaluations(template, branches)
     _check_topology_schedule_formulation(get_network_formulation(network_model), branches)
+    _check_security_constrained_branch_schedules(template, branches)
     return
 end
 
 function _warn_unmodeled_scheduled_injectors(
     template::PowerOperationsProblemTemplate,
-    available::NamedTuple,
+    available::ScheduledComponents,
 )
     types = sort!(
         unique(
             string(nameof(typeof(c))) for
-            c in available.components if !_reads_schedule(template, c)
+            c in get_scheduled_components(available) if !_reads_schedule(template, c)
         ),
     )
     isempty(types) && return
@@ -544,22 +548,10 @@ function _check_power_flow_evaluations(
     )
 end
 
-# Scheduled HVDC lines are modeled through their statuses; scheduled AC branches would change
-# the network these formulations compute flows on, which they do not follow.
-function _check_topology_schedule_formulation(
-    ::Type{T},
-    branches::Vector,
-) where {T <: Union{AbstractPTDFNetworkModel, DCPNetworkModel}}
-    ac_branches = filter(_is_ac_transmission, branches)
-    isempty(ac_branches) && return
-    throw(
-        IS.ConflictingInputsError(
-            "$(T) does not model scheduled AC branch outages and switching; only injector \
-             and HVDC line schedules are supported. Scheduled AC branches: \
-             $(join(PSY.get_name.(ac_branches), ", "))",
-        ),
-    )
-end
+_check_topology_schedule_formulation(
+    ::Type{<:Union{AbstractPTDFNetworkModel, DCPNetworkModel}},
+    ::Vector,
+) = nothing
 
 function _check_topology_schedule_formulation(
     ::Type{<:Union{CopperPlateNetworkModel, AreaBalanceNetworkModel}},
@@ -578,17 +570,40 @@ function _check_topology_schedule_formulation(::Type{T}, branches::Vector) where
     isempty(ac_branches) && return
     throw(
         IS.ConflictingInputsError(
-            "Scheduled AC branch outages and switching are not supported by $(T), which \
-             cannot model them; only injector and HVDC line schedules are supported. \
-             Scheduled AC branches: $(join(PSY.get_name.(ac_branches), ", "))",
+            "Scheduled AC branch outages and switching are supported by PTDFNetworkModel, \
+             AreaPTDFNetworkModel and DCPNetworkModel; $(T) cannot model them, only \
+             injector and HVDC line schedules. Scheduled AC branches: \
+             $(join(PSY.get_name.(ac_branches), ", "))",
+        ),
+    )
+end
+
+# Security-constrained branch formulations build their post-contingency rows on the base
+# network, while the pre-contingency flows follow the step topology of scheduled AC branches.
+function _check_security_constrained_branch_schedules(
+    template::PowerOperationsProblemTemplate,
+    branches::Vector,
+)
+    ac_branches = filter(_is_ac_transmission, branches)
+    isempty(ac_branches) && return
+    sc_types = [get_component_type(m) for m in _sc_branch_models(template)]
+    isempty(sc_types) && return
+    throw(
+        IS.ConflictingInputsError(
+            "Security-constrained branch formulations do not model scheduled AC branch \
+             outages and switching. Branch types with a security-constrained \
+             formulation: $(join(nameof.(sc_types), ", ")). Scheduled AC branches: \
+             $(join(PSY.get_name.(ac_branches), ", ")). Use a formulation without \
+             security constraints for these branch types, or remove the AC branch \
+             schedules.",
         ),
     )
 end
 
 # `found` is the result of `_first_lhs_parameter_component`: a component and the
 # left-hand-side parameter whose series it carries, or `nothing`.
-_needs_rebuild(found, scheduled::NamedTuple) =
-    !isnothing(found) || _has_topology_schedules(scheduled)
+_needs_rebuild(found, scheduled::ScheduledComponents) =
+    !isnothing(found) || _has_status_components(scheduled)
 
 # Why the model needs a rebuild every step; called where `_needs_rebuild` is true.
 _rebuild_message(::Nothing) =

@@ -299,12 +299,20 @@ with controls enabled.
 struct VoltageControlConstraint <: TransformerControlConstraint end
 """
 Imposed by transformer circuits with REACTIVE_POWER_FLOW control on a branch
-formulation with controls enabled.
+formulation with controls enabled. The lower and upper rows of the target band are stored
+under the meta `"lb"` and `"ub"`, one row per circuit and time step.
+At a step where the limit does not apply (the circuit is out, another entry carries the
+arc's flow, or the arc lies on an island without a reference bus), the row holds no flow
+term, binds nothing and reports a zero dual.
 """
 struct ReactivePowerFlowControlConstraint <: TransformerControlConstraint end
 """
 Imposed by transformer circuits with ACTIVE_POWER_FLOW control on a branch
-formulation with controls enabled.
+formulation with controls enabled. The lower and upper rows of the target band are stored
+under the meta `"lb"` and `"ub"`, one row per circuit and time step.
+At a step where the limit does not apply (the circuit is out, another entry carries the
+arc's flow, or the arc lies on an island without a reference bus), the row holds no flow
+term, binds nothing and reports a zero dual.
 """
 struct ActivePowerFlowControlConstraint <: TransformerControlConstraint end
 """
@@ -325,7 +333,11 @@ primitive, so neither this constraint nor [`RegulatedVoltageMagnitude`](@ref) is
 struct RegulatedVoltageMagnitudeConstraint <: ConstraintType end
 """IVR terminal-current apparent-power limit: cr² + ci² ≤ c_rating² where c_rating = rate_a / vmin."""
 struct CurrentLimitConstraint <: ConstraintType end
-"""Branch voltage-angle-difference limits: angmin ≤ va_fr - va_to ≤ angmax."""
+"""
+Branch voltage-angle-difference limits: angmin ≤ va_fr - va_to ≤ angmax. At a step where no
+limit applies (the arc is out, or the entry in service on it carries no angle limit), the
+row holds no angle term, binds nothing and reports a zero dual.
+"""
 struct AngleDifferenceConstraint <: ConstraintType end
 """LPAC convex cosine relaxation: cs ≤ 1 - (1-cos(vad_max))/vad_max² · (va_fr - va_to)²."""
 struct CosineRelaxationConstraint <: ConstraintType end

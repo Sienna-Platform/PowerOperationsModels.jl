@@ -40,15 +40,12 @@ end
     topology_schedule_components(sys::PSY.System)
     topology_schedule_components(sys::PSY.System, candidates)
 
-Collect what scheduled topology changes act on: the available members of `candidates`,
-which default to `IOM.schedule_candidates(sys)`. With `candidates` given, the time series
+Collect the scheduled components of `sys`: the available members of `candidates`, which
+default to `IOM.schedule_candidates(sys)`. With `candidates` given, the time series
 store is probed only to tell which candidate switches carry a branch status series;
 availabilities are read at the time of the call.
 
-Returns a named tuple:
-- `components`: every available candidate, each once
-- `closed_switches`: available switches carrying a [`BRANCH_STATUS_SCHEDULE`](@ref) series
-- `scheduled_branches`: every available candidate that is a `PSY.ACTransmission`
+Returns a [`ScheduledComponents`](@ref) holding every available candidate.
 
 A `BRANCH_STATUS_SCHEDULE` series on a device that is not a switch is an error.
 """
@@ -60,26 +57,22 @@ function topology_schedule_components(
     candidates::AbstractVector{<:IS.InfrastructureSystemsComponent},
 )
     components = PSY.Component[]
-    closed_switches = PSY.DiscreteControlledACBranch[]
+    scheduled_switches = PSY.DiscreteControlledACBranch[]
     scheduled_branches = PSY.ACTransmission[]
     for device in candidates
         PSY.get_available(device) || continue
         push!(components, device)
         _push_scheduled_branch!(scheduled_branches, device)
-        _push_closed_switch!(closed_switches, device)
+        _push_scheduled_switch!(scheduled_switches, device)
     end
-    return (
-        components = components,
-        closed_switches = closed_switches,
-        scheduled_branches = scheduled_branches,
-    )
+    return ScheduledComponents(components, scheduled_switches, scheduled_branches)
 end
 
 """
     scheduled_components(model)
 
 [`topology_schedule_components`](@ref) of the model's system from the model's
-`IOM.ScheduleCatalog`: the scheduled components available now, the switches to close and
+`IOM.ScheduleCatalog`: the scheduled components available now, the scheduled switches and
 the scheduled branches. `components` leaves out the static injectors whose type has no
 device model in the model's template, so their schedules are never read.
 """
@@ -104,21 +97,21 @@ scheduled_components(
 # `template` reads.
 function scheduled_components(
     template::PowerOperationsProblemTemplate,
-    available::NamedTuple,
+    available::ScheduledComponents,
 )
-    return (
-        components = filter(c -> _reads_schedule(template, c), available.components),
-        closed_switches = available.closed_switches,
-        scheduled_branches = available.scheduled_branches,
+    return ScheduledComponents(
+        filter(c -> _reads_schedule(template, c), get_scheduled_components(available)),
+        get_scheduled_switches(available),
+        get_scheduled_branches(available),
     )
 end
 
 _push_scheduled_branch!(_, ::IS.InfrastructureSystemsComponent) = nothing
 _push_scheduled_branch!(branches, branch::PSY.ACTransmission) = push!(branches, branch)
 
-_push_closed_switch!(_, ::IS.InfrastructureSystemsComponent) = nothing
+_push_scheduled_switch!(_, ::IS.InfrastructureSystemsComponent) = nothing
 
-function _push_closed_switch!(switches, switch::PSY.DiscreteControlledACBranch)
+function _push_scheduled_switch!(switches, switch::PSY.DiscreteControlledACBranch)
     _has_branch_status_schedule(switch) && push!(switches, switch)
     return
 end
@@ -636,7 +629,7 @@ function IOM.update_model_parameters!(
     _has_status_parameters(container) || return
     fill_component_status_parameters!(
         container,
-        scheduled_components(model).components,
+        get_scheduled_components(scheduled_components(model)),
         IOM.get_current_time(model),
     )
     return
@@ -655,22 +648,22 @@ window by `IOM.update_model_parameters!`, so they are left as they are.
 """
 function construct_component_status_parameters!(
     container::OptimizationContainer,
-    scheduled::NamedTuple,
+    scheduled::ScheduledComponents,
 )
-    _has_topology_schedules(scheduled) || return
+    _has_status_components(scheduled) || return
     # Statuses are stored in vectors indexed by the step itself.
     @assert_op first(get_time_steps(container)) == 1
     _has_status_parameters(container) && return
     fill_component_status_parameters!(
         container,
-        scheduled.components,
+        get_scheduled_components(scheduled),
         get_initial_time(get_settings(container)),
     )
     return
 end
 
-_has_topology_schedules(scheduled::NamedTuple) =
-    any(_is_status_component, scheduled.components)
+_has_status_components(scheduled::ScheduledComponents) =
+    any(_is_status_component, get_scheduled_components(scheduled))
 
 _is_status_component(::PSY.Branch) = true
 _is_status_component(::PSY.StaticInjection) = true
