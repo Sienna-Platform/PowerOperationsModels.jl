@@ -261,6 +261,55 @@ function _build_for_log(model)
     )
 end
 
+# Builds `template` on `sys`; returns the model, its build status and its build log with each
+# logged exception readable.
+function _build_ptdf(
+    sys;
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel)),
+)
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    status = _build_for_log(model)
+    log = _read_unescaped_log(joinpath(IOM.get_output_dir(model), IOM.PROBLEM_LOG_FILENAME))
+    return model, status, log
+end
+
+# The Ybus of `sys` with `closed_switches` closed and the buses of the scheduled branches kept,
+# as a prebuilt source built with the schedules has them.
+function _scheduled_ybus(
+    sys,
+    scheduled = POM.topology_schedule_components(sys);
+    closed_switches = POM.get_scheduled_switches(scheduled),
+)
+    return PNM.Ybus(
+        sys;
+        closed_switches = closed_switches,
+        irreducible_buses = POM._scheduled_branch_selector(scheduled),
+    )
+end
+
+# A distributed slack shared evenly by the buses of `ybus`.
+function _uniform_slack(ybus)
+    buses = PNM.get_bus_axis(ybus)
+    return Dict(b => 1.0 / length(buses) for b in buses)
+end
+
+# A thermal dispatch template on PTDF whose network is a `PrebuiltMatrixSource` factored from
+# `ybus` with the distributed slack `dist_slack`, with `device_model` added.
+function _prebuilt_source_template(
+    ybus;
+    dist_slack = Dict{Int, Float64}(),
+    device_model = DeviceModel(PSY.DiscreteControlledACBranch, StaticBranch),
+)
+    source = PrebuiltMatrixSource(
+        PNM.VirtualPTDF(PNM.VirtualFactorCore(ybus); dist_slack = dist_slack),
+    )
+    template = get_thermal_dispatch_template_network(
+        NetworkModel(PTDFNetworkModel; network_source = source),
+    )
+    set_device_model!(template, device_model)
+    return template
+end
+
 _fixed_at_zero(v::JuMP.VariableRef) = JuMP.is_fixed(v) && iszero(JuMP.fix_value(v))
 
 # Whether `v` is fixed at zero where `out`, and not fixed elsewhere.
@@ -297,6 +346,8 @@ _dispatch_values(model) =
     JuMP.value.(
         IOM.get_variable(_container(model), POM.ActivePowerVariable, PSY.ThermalStandard)
     )
+_flows(model, T) = IOM.get_expression(_container(model), POM.PTDFBranchFlow, T)
+_flow_values(model, T) = JuMP.value.(_flows(model, T))
 _rate_constraint(model, T, meta) =
     IOM.get_constraint(
         _container(model),
@@ -367,10 +418,30 @@ function _c_sys5_uc_with_parallel_line(ratings)
     return sys
 end
 
+# Ratings for the three circuits of `_c_sys5_uc_with_parallel_line`. Summed, they never bind;
+# "1_copy2" out leaves 2.2, below the ~2.4-2.6 the arc carries at the out steps without a
+# limit, so only the in-service rating yields the rebuild.
+const _BINDING_PARALLEL_RATINGS = (1.1, 1.1, 3.0)
+_sum_of_max_line_model(formulation) = DeviceModel(
+    PSY.Line,
+    formulation;
+    attributes = Dict{String, Any}(POM.PARALLEL_BRANCH_MAX_RATING_KEY => "sum_of_max"),
+)
+
 function _template_with_line_model(line_model; network = PTDFNetworkModel)
     template = get_thermal_dispatch_template_network(NetworkModel(network))
     set_device_model!(template, line_model)
     return template
+end
+
+# Sets the operational flow limit of `line` to `ft_mw` from-to and `tf_mw` to-from, in MW.
+function _set_operational_limit!(line, ft_mw, tf_mw)
+    PSY.set_operational_flow_limit!(
+        line,
+        (from_to = (min = 0.0 * u"MW", max = ft_mw * u"MW"),
+            to_from = (min = 0.0 * u"MW", max = tf_mw * u"MW")),
+    )
+    return
 end
 
 # The solved values of a DCP model: dispatch by generator, voltage angle by bus number, and
@@ -458,6 +529,41 @@ end
 
 _dcp_template() = get_thermal_dispatch_template_network(NetworkModel(DCPNetworkModel))
 _dcp_model(sys; template = _dcp_template()) = _built_model(template, sys)
+
+function _check_dcp_against_rebuild(model, builder, out_by_step; template = _dcp_template)
+    _check_dcp_solution_against_rebuild(
+        model,
+        sys -> _dcp_model(sys; template = template()),
+        builder,
+        out_by_step,
+    )
+    return
+end
+
+# The rebuild oracle of `network` for `model`, whose components in `out_by_step[t]` are out at
+# step `t`: on PTDF every flow expression matches the reference PTDF, and on DCP the solved
+# values match solved rebuilds of `builder()` built from `template()`.
+function _check_against_rebuild(
+    ::Type{PTDFNetworkModel},
+    model,
+    builder,
+    out_by_step;
+    template,
+)
+    _check_flows_against_rebuild(model, builder, out_by_step)
+    return
+end
+
+function _check_against_rebuild(
+    ::Type{DCPNetworkModel},
+    model,
+    builder,
+    out_by_step;
+    template,
+)
+    _check_dcp_against_rebuild(model, builder, out_by_step; template = template)
+    return
+end
 
 # The PTDF of `builder()` with every `(type, name)` in `items` unavailable, built once per
 # builder and item set: the reference systems are rebuilt for many arcs and steps.
