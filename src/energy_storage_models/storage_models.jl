@@ -1018,12 +1018,8 @@ end
 Energy a deployment of `service` adds to (down) or draws from (up) storage per hour of
 deployment, priced at the larger of the two ways the device can deliver it. An up award costs
 `1/η_out` per MWh whether it stops charging or adds discharge. A down award costs `η_in` when it
-adds charging and `1/η_out` when it stops discharging.
-
-The two directions differ: an up award prices both sides at the larger rate, but a down award
-prices each side at its own rate. If a down award can also be delivered on either side, the
-larger rate, `1/η_out`, applies to both sides. The per-product and complete coverage rows share
-these rates.
+adds charging and `1/η_out` when it stops discharging. The per-product and complete coverage
+rows share these rates.
 """
 function _deployment_energy_rate(
     ::UP_RESERVE,
@@ -1072,9 +1068,10 @@ is up reserve and stopping its discharging is down reserve. A deployment of the 
 that lasts `N` steps changes stored energy at a constant rate on top of the planned schedule.
 Row `(name, t, j)` keeps the planned energy, less (up) or plus (down) the energy deployed so far,
 within the state-of-charge limits at the `j`-th step boundary the deployment reaches, or at its
-end when that falls inside a step. Planned charging and discharging enter only through the
-energy variable, so each step's base output is counted once, for the steps the deployment
-spans. Energy and deployment both change linearly within a step, so these points bound the
+end when that falls inside a step. Charging and discharging enter only through the energy
+variable, so each step's base output is counted once, for the steps the deployment spans. The
+energy variable includes the expected deployment of all awards, scaled by their deployed
+fraction. Energy and deployment both change linearly within a step, so these points bound the
 whole deployment.
 """
 function _add_deployment_coverage!(
