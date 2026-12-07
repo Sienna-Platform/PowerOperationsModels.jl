@@ -136,14 +136,10 @@ end
     psi_checkobjfun_test(model, GAEVF)
 end
 
-#########################################
-########### RUN OF RIVER TESTS ##########
-#########################################
-
 # A turbine at efficiency η draws P / η from its head reservoir to deliver P.
 @testset "HydroEnergyModelReservoir drains a HydroTurbine's output over its efficiency" begin
     efficiency = 0.8
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy"))
     turbine = first(get_components(HydroTurbine, sys))
     set_efficiency!(turbine, efficiency)
     reservoir = only(get_connected_head_reservoirs(sys, turbine))
@@ -180,6 +176,10 @@ end
               fraction_of_hour / efficiency
     end
 end
+
+#########################################
+########### RUN OF RIVER TESTS ##########
+#########################################
 
 @testset "Solving ED Hydro System using Dispatch Run of River" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_hy")

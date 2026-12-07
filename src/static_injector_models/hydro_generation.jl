@@ -1734,8 +1734,11 @@ end
 
 """
 This function define the budget constraint for the
-reservoir energy budget formulation. The budget series is energy per time step.
-`` sum(P[t] * Δt) <= sum(Budget[t]) ``
+reservoir energy budget formulation. The budget series is energy per time step, and it
+caps the water energy drawn from the reservoir (`TotalHydroPowerReservoirOutgoing`): each
+downstream turbine and pump-turbine draws `P / η`, and each pump-turbine pumping out of the
+reservoir draws its pump power.
+`` sum(Δt * (sum(P[u, t] / η[u]) + sum(P_pump[k, t]))) <= sum(Budget[t]) ``
 """
 function add_constraints!(
     container::OptimizationContainer,
