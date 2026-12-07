@@ -11,7 +11,6 @@ struct MyCustomDeviceFormulation <: IOM.AbstractDeviceFormulation end
 """
 
 ########################### Thermal Generation Formulations ################################
-# AbstractThermalFormulation: in IS
 
 "Supertype of the thermal formulations that have no commitment variables."
 abstract type AbstractThermalDispatchFormulation <: AbstractThermalFormulation end
@@ -59,7 +58,6 @@ Formulation type to enable thermal compact dispatch
 struct ThermalCompactDispatch <: AbstractThermalDispatchFormulation end
 
 ############################# Electric Load Formulations ###################################
-# AbstractLoadFormulation is imported from IS.Optimization via IOM
 abstract type AbstractControllablePowerLoadFormulation <: AbstractLoadFormulation end
 
 """
@@ -88,7 +86,6 @@ struct ReserveLimitedRegulation <: AbstractRegulationFormulation end
 struct DeviceLimitedRegulation <: AbstractRegulationFormulation end
 
 ########################### Renewable Generation Formulations ##############################
-# AbstractRenewableFormulation is imported from IS.Optimization via IOM
 abstract type AbstractRenewableDispatchFormulation <: AbstractRenewableFormulation end
 
 """
@@ -415,7 +412,6 @@ DC Voltage HVDC network model, where currents are solved based on DC voltage dif
 struct VoltageDispatchHVDCNetworkModel <: AbstractHVDCNetworkModel end
 
 ########################### Service Formulations ###########################################
-# AbstractServiceFormulation and AbstractReservesFormulation are imported from IS.Optimization via IOM
 
 abstract type AbstractAGCFormulation <: AbstractServiceFormulation end
 
