@@ -112,6 +112,21 @@ end
     end
 end
 
+@testset "Per-device reserve offers: a non-convex offer fails the build" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true))
+    reserve = get_component(OnlineReserve{ReserveUp}, sys, "Reserve1")
+    add_device_reserve_offers!(sys, reserve; second_block_ratio = 0.5)
+    template = get_thermal_standard_uc_template()
+    set_service_model!(template, ServiceModel(OnlineReserve{ReserveUp}, RangeReserve))
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    dir = mktempdir(; cleanup = true)
+    @test build!(model; output_dir = dir) == IOM.ModelBuildStatus.FAILED
+    @test occursin(
+        r"Reserve offer curve of ThermalStandard .* for Reserve1 is non-convex at time step 1",
+        read(joinpath(dir, "operation_problem.log"), String),
+    )
+end
+
 @testset "StepwiseCostReserve prices per-device reserve offers (demand curve + offer supply)" begin
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true))
     ordc = first(get_components(PSY.has_demand_curve, PSY.OnlineReserve, sys))

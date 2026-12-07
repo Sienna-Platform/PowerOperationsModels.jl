@@ -473,12 +473,15 @@ function add_device_reserve_offers!(
     init_times = [DateTime("2024-01-01T00:00:00"), DateTime("2024-01-02T00:00:00")],
     horizon = 24,
     resolution = Hour(1),
+    second_block_ratio = 1.5,
 )
     contributors =
         [d for d in get_components(ThermalStandard, sys) if reserve in PSY.get_services(d)]
     @assert !isempty(contributors) "reserve has no thermal contributors"
-    offer_curve(price) = IS.PiecewiseStepData([0.0, 50.0, 100.0], [price, price * 1.5])
-    # device name -> first-segment offer slope ($/MWh, natural units); segment 2 is 1.5x it.
+    offer_curve(price) =
+        IS.PiecewiseStepData([0.0, 50.0, 100.0], [price, price * second_block_ratio])
+    # device name -> first-segment offer slope ($/MWh, natural units); segment 2 is
+    # second_block_ratio times it.
     base_slope = Dict{String, Float64}()
     for (i, g) in enumerate(contributors)
         pmax = PSY.get_max_active_power(g, u"NU")

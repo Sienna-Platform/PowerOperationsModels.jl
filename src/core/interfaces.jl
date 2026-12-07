@@ -70,7 +70,7 @@ function add_constraints!(
     model::IOM.DeviceModel{U, F},
     network_model::IOM.NetworkModel{S},
 ) where {
-    T <: IS.Optimization.ConstraintType,
+    T <: IOM.ConstraintType,
     U <: IS.InfrastructureSystemsComponent,
     F <: IOM.AbstractDeviceFormulation,
     S,
@@ -86,7 +86,7 @@ Get the multiplier for a variable type when adding to an expression.
 Default implementation returns 1.0.
 """
 get_variable_multiplier(
-    ::Type{<:IS.Optimization.VariableType},
+    ::Type{<:IOM.VariableType},
     ::Type{<:IS.InfrastructureSystemsComponent},
     ::Type{<:IOM.AbstractDeviceFormulation},
 ) = 1.0
@@ -100,8 +100,8 @@ function get_expression_multiplier(
     ::D,
     ::Type{F},
 ) where {
-    P <: IS.Optimization.ParameterType,
-    T <: IS.Optimization.ExpressionType,
+    P <: IOM.ParameterType,
+    T <: IOM.ExpressionType,
     D <: IS.InfrastructureSystemsComponent,
     F <: IOM.AbstractDeviceFormulation,
 }
@@ -119,7 +119,7 @@ function get_multiplier_value(
     ::D,
     ::Type{F},
 ) where {
-    P <: IS.Optimization.ParameterType,
+    P <: IOM.ParameterType,
     D <: IS.InfrastructureSystemsComponent,
     F <: IOM.AbstractDeviceFormulation,
 }

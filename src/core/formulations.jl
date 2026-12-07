@@ -11,7 +11,6 @@ struct MyCustomDeviceFormulation <: IOM.AbstractDeviceFormulation end
 """
 
 ########################### Thermal Generation Formulations ################################
-# AbstractThermalFormulation: in IS
 
 "Supertype of the thermal formulations that have no commitment variables."
 abstract type AbstractThermalDispatchFormulation <: AbstractThermalFormulation end
@@ -59,7 +58,6 @@ Formulation type to enable thermal compact dispatch
 struct ThermalCompactDispatch <: AbstractThermalDispatchFormulation end
 
 ############################# Electric Load Formulations ###################################
-# AbstractLoadFormulation is imported from IS.Optimization via IOM
 abstract type AbstractControllablePowerLoadFormulation <: AbstractLoadFormulation end
 
 """
@@ -88,7 +86,6 @@ struct ReserveLimitedRegulation <: AbstractRegulationFormulation end
 struct DeviceLimitedRegulation <: AbstractRegulationFormulation end
 
 ########################### Renewable Generation Formulations ##############################
-# AbstractRenewableFormulation is imported from IS.Optimization via IOM
 abstract type AbstractRenewableDispatchFormulation <: AbstractRenewableFormulation end
 
 """
@@ -415,7 +412,6 @@ DC Voltage HVDC network model, where currents are solved based on DC voltage dif
 struct VoltageDispatchHVDCNetworkModel <: AbstractHVDCNetworkModel end
 
 ########################### Service Formulations ###########################################
-# AbstractServiceFormulation and AbstractReservesFormulation are imported from IS.Optimization via IOM
 
 abstract type AbstractAGCFormulation <: AbstractServiceFormulation end
 
@@ -494,6 +490,8 @@ abstract type AbstractHydroUnitCommitment <: AbstractHydroFormulation end
 
 """
 Formulation type to add injection variables constrained by a maximum injection time series for [`PowerSystems.HydroGen`](@extref). Set the `"hydro_budget"` device-model attribute to `true` to additionally enforce an energy budget over the horizon.
+
+A unit with ramp limits gets `RampConstraint` rows. When the maximum injection time series falls faster than the ramp-down limit, a unit above the falling cap cannot ramp down to it, and the model is infeasible. Set `use_slacks = true` on the `DeviceModel` to relax the rows.
 """
 struct HydroDispatchRunOfRiver <: AbstractHydroDispatchFormulation end
 

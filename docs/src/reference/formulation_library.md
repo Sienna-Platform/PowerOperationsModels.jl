@@ -714,6 +714,14 @@ Hydro is the largest family. It splits by *which PSY device* the formulation att
 withdrawal. The three water-flow turbine formulations are collected by the union alias
 `HydroTurbineWaterFormulation`.
 
+`HydroDispatchRunOfRiver`, `HydroTurbineEnergyDispatch` and `HydroPumpEnergyDispatch` add
+`RampConstraint` rows for a unit with ramp limits. With `"reservation" => true`,
+`ReservationVariable` gates the pump rows, with the status before the first step from the
+`DeviceReservationStatus` initial condition. A run-of-river unit stays under its maximum
+active power series. When the series falls faster than the ramp-down limit, a unit above the
+falling cap cannot ramp down to it, and the model is infeasible. A unit that starts low can
+stay under the cap. Set `use_slacks = true` on that `DeviceModel` to relax the rows.
+
 All hydro constructors are bound `<:AbstractNetworkModel` as well as `<:AbstractActivePowerModel`,
 so every formulation in this section supports AC networks: `HydroCommitmentRunOfRiver`,
 `HydroPumpEnergyDispatch`, and `HydroPumpEnergyCommitment` add the reactive-power variable and
