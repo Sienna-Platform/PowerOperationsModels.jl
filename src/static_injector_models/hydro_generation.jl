@@ -1737,8 +1737,8 @@ This function define the budget constraint for the
 reservoir energy budget formulation. The budget series is energy per time step, and it
 caps the water energy drawn from the reservoir (`TotalHydroPowerReservoirOutgoing`): each
 downstream turbine and pump-turbine draws `P / η`, and each pump-turbine pumping out of the
-reservoir draws its pump power.
-`` sum(Δt * (sum(P[u, t] / η[u]) + sum(P_pump[k, t]))) <= sum(Budget[t]) ``
+reservoir draws `η_pump * P_pump`.
+`` sum(Δt * (sum(P[u, t] / η[u]) + sum(η_pump[k] * P_pump[k, t]))) <= sum(Budget[t]) ``
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -2443,11 +2443,14 @@ function add_expressions!(
         )
         isempty(turbines) && continue
         variable = get_variable(container, ActivePowerVariable, PSY.HydroTurbine)
-        turbine_names = PSY.get_name.(turbines)
         reservoir_name = PSY.get_name(d)
         for t in time_steps
+            # The tail receives the water the turbine drew from its head reservoir
             JuMP.add_to_expression!(expression[reservoir_name, t],
-                sum(variable[name, t] for name in turbine_names))
+                sum(
+                    variable[PSY.get_name(turbine), t] / PSY.get_efficiency(turbine)
+                    for turbine in turbines
+                ))
         end
     end
     ## Add power incoming from upstream PumpTurbines
@@ -2459,11 +2462,14 @@ function add_expressions!(
         isempty(pumps) && continue
         turbine_power =
             get_variable(container, ActivePowerVariable, PSY.HydroPumpTurbine)
-        pump_names = PSY.get_name.(pumps)
         reservoir_name = PSY.get_name(d)
         for t in time_steps
+            # The tail receives the water the PumpTurbine drew from its head reservoir
             JuMP.add_to_expression!(expression[reservoir_name, t],
-                sum(turbine_power[name, t] for name in pump_names))
+                sum(
+                    turbine_power[PSY.get_name(pump), t] / PSY.get_efficiency(pump).turbine
+                    for pump in pumps
+                ))
         end
     end
     ## Add pumped power incoming from downstream PumpTurbines
@@ -2552,8 +2558,12 @@ function add_expressions!(
             get_variable(container, ActivePowerPumpVariable, PSY.HydroPumpTurbine)
         reservoir_name = PSY.get_name(d)
         for t in time_steps
+            # The tail gives up the water the PumpTurbine lifts into its head reservoir
             JuMP.add_to_expression!(expression[reservoir_name, t],
-                sum(pump_power[PSY.get_name(pump), t] for pump in pumps))
+                sum(
+                    pump_power[PSY.get_name(pump), t] * PSY.get_efficiency(pump).pump for
+                    pump in pumps
+                ))
         end
     end
     return

@@ -177,6 +177,72 @@ end
     end
 end
 
+# The tail reservoir gains the water energy the head gives up, so a round trip conserves it.
+@testset "HydroEnergyModelReservoir tail mirrors the head" begin
+    function net_coefficient(container, reservoir, variable)
+        incoming =
+            IOM.get_expression(container, TotalHydroPowerReservoirIncoming, HydroReservoir)
+        outgoing =
+            IOM.get_expression(container, TotalHydroPowerReservoirOutgoing, HydroReservoir)
+        return JuMP.coefficient(incoming[reservoir, 1], variable) -
+               JuMP.coefficient(outgoing[reservoir, 1], variable)
+    end
+    reservoir_model = DeviceModel(HydroReservoir, HydroEnergyModelReservoir;
+        attributes = Dict{String, Any}("energy_target" => false))
+
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hydro_pump_energy";
+        add_single_time_series = true)
+    pump = first(get_components(HydroPumpTurbine, sys))
+    tstamp = timestamp(get_time_series_array(SingleTimeSeries, pump, "max_active_power"))
+    for reservoir in get_components(HydroReservoir, sys)
+        set_level_data_type!(reservoir, ReservoirDataType.ENERGY)
+        inflow = SingleTimeSeries("inflow", TimeArray(tstamp, zeros(length(tstamp)));
+            PSB.natural_units("active_power", "MW")...)
+        add_time_series!(sys, reservoir, inflow)
+    end
+    transform_single_time_series!(sys, Hour(24), Hour(24))
+    efficiency = get_efficiency(pump)
+    @test efficiency.turbine < 1.0 && efficiency.pump < 1.0
+    head = get_name(only(get_connected_head_reservoirs(sys, pump)))
+    tail = get_name(only(get_connected_tail_reservoirs(sys, pump)))
+    model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+    mock_construct_device!(model, DeviceModel(HydroPumpTurbine, HydroPumpEnergyDispatch))
+    mock_construct_device!(model, reservoir_model)
+    container = IOM.get_optimization_container(model)
+    generation = IOM.get_variable(container, ActivePowerVariable, HydroPumpTurbine)
+    pumping = IOM.get_variable(container, ActivePowerPumpVariable, HydroPumpTurbine)
+    for (variable, head_net) in (
+        (generation[get_name(pump), 1], -1 / efficiency.turbine),
+        (pumping[get_name(pump), 1], efficiency.pump),
+    )
+        @test net_coefficient(container, head, variable) ≈ head_net
+        @test net_coefficient(container, tail, variable) ≈ -head_net
+    end
+
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy"))
+    turbine = first(get_components(HydroTurbine, sys))
+    set_efficiency!(turbine, 0.8)
+    tail_reservoir = HydroReservoir(nothing)
+    set_name!(tail_reservoir, "tail")
+    set_available!(tail_reservoir, true)
+    set_storage_level_limits!(tail_reservoir, (min = 0.0, max = 1.0e9))
+    set_level_data_type!(tail_reservoir, ReservoirDataType.ENERGY)
+    add_component!(sys, tail_reservoir)
+    set_upstream_turbines!(tail_reservoir, [turbine])
+    head_reservoir = only(get_connected_head_reservoirs(sys, turbine))
+    inflow = get_time_series(Deterministic, head_reservoir, "inflow")
+    add_time_series!(sys, tail_reservoir, inflow)
+    head = get_name(head_reservoir)
+    model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+    mock_construct_device!(model, DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch))
+    mock_construct_device!(model, reservoir_model)
+    container = IOM.get_optimization_container(model)
+    power =
+        IOM.get_variable(container, ActivePowerVariable, HydroTurbine)[get_name(turbine), 1]
+    @test net_coefficient(container, head, power) ≈ -1 / 0.8
+    @test net_coefficient(container, "tail", power) ≈ 1 / 0.8
+end
+
 #########################################
 ########### RUN OF RIVER TESTS ##########
 #########################################
