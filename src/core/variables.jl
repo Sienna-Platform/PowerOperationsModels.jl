@@ -9,7 +9,6 @@
 abstract type MultiStartVariable <: VariableType end
 abstract type AbstractACActivePowerFlow <: VariableType end
 abstract type AbstractACReactivePowerFlow <: VariableType end
-# AbstractPiecewiseLinearBlockOffer: moved into IOM
 
 """
 Struct to dispatch the creation of Hot Start Variable for Thermal units with temperature considerations
@@ -47,6 +46,7 @@ Struct to dispatch the creation of Reactive Power Variables
 Docs abbreviation: ``q``
 """
 struct ReactivePowerVariable <: VariableType end
+IOM.fixed_when_inactive(::Type{ReactivePowerVariable}) = true
 
 """
 Continuous shunt susceptance ``b`` (pu on system MVA base) dispatched by
@@ -81,6 +81,7 @@ Struct to dispatch the creation of Active Power Reserve Variables
 Docs abbreviation: ``r``
 """
 struct ActivePowerReserveVariable <: VariableType end
+IOM.fixed_when_inactive(::Type{ActivePowerReserveVariable}) = true
 
 struct SteadyStateFrequencyDeviation <: VariableType end
 
@@ -250,12 +251,14 @@ Struct to dispatch the creation of Shifted Up Active Power Variables
 Docs abbreviation: ``p^\\text{shift,up}``
 """
 struct ShiftUpActivePowerVariable <: VariableType end
+IOM.fixed_when_inactive(::Type{ShiftUpActivePowerVariable}) = true
 
 """
 Struct to dispatch the creation of Shifted Down Active Power Variables
 Docs abbreviation: ``p^\\text{shift,dn}``
 """
 struct ShiftDownActivePowerVariable <: VariableType end
+IOM.fixed_when_inactive(::Type{ShiftDownActivePowerVariable}) = true
 
 #########################################
 ####### DC Converter Variables ##########
@@ -266,6 +269,7 @@ Struct to dispatch the variable of DC Current Variables for DC Lines formulation
 Docs abbreviation: ``i_l^{dc}``
 """
 struct DCLineCurrent <: VariableType end
+IOM.fixed_when_inactive(::Type{DCLineCurrent}) = true
 
 """
 Struct to dispatch the creation of DC Converter Current Variables for DC formulations
@@ -314,6 +318,7 @@ Struct to dispatch the creation of bidirectional Active Power Flow Variables
 Docs abbreviation: ``f``
 """
 struct FlowActivePowerVariable <: AbstractACActivePowerFlow end
+IOM.fixed_when_inactive(::Type{FlowActivePowerVariable}) = true
 
 # This Variable Type doesn't make sense since there are no lossless NetworkModels with ReactivePower.
 # struct FlowReactivePowerVariable <: VariableType end
@@ -324,6 +329,7 @@ Struct to dispatch the creation of unidirectional Active Power Flow Variables
 Docs abbreviation: ``f^\\text{from-to}``
 """
 struct FlowActivePowerFromToVariable <: AbstractACActivePowerFlow end
+IOM.fixed_when_inactive(::Type{FlowActivePowerFromToVariable}) = true
 
 """
 Struct to dispatch the creation of unidirectional Active Power Flow Variables
@@ -331,6 +337,7 @@ Struct to dispatch the creation of unidirectional Active Power Flow Variables
 Docs abbreviation: ``f^\\text{to-from}``
 """
 struct FlowActivePowerToFromVariable <: AbstractACActivePowerFlow end
+IOM.fixed_when_inactive(::Type{FlowActivePowerToFromVariable}) = true
 
 """
 Struct to dispatch the creation of unidirectional Reactive Power Flow Variables
@@ -338,6 +345,7 @@ Struct to dispatch the creation of unidirectional Reactive Power Flow Variables
 Docs abbreviation: ``f^\\text{q,from-to}``
 """
 struct FlowReactivePowerFromToVariable <: AbstractACReactivePowerFlow end
+IOM.fixed_when_inactive(::Type{FlowReactivePowerFromToVariable}) = true
 
 """
 Struct to dispatch the creation of unidirectional Reactive Power Flow Variables
@@ -345,6 +353,7 @@ Struct to dispatch the creation of unidirectional Reactive Power Flow Variables
 Docs abbreviation: ``f^\\text{q,to-from}``
 """
 struct FlowReactivePowerToFromVariable <: AbstractACReactivePowerFlow end
+IOM.fixed_when_inactive(::Type{FlowReactivePowerToFromVariable}) = true
 
 """
 Struct to dispatch the creation of active power flow upper bound slack variables. Used when there is not enough flow through the branch in the forward direction.
@@ -388,6 +397,7 @@ Struct to dispatch the creation of HVDC Losses Auxiliary Variables
 Docs abbreviation: ``\\ell``
 """
 struct HVDCLosses <: VariableType end
+IOM.fixed_when_inactive(::Type{HVDCLosses}) = true
 
 """
 Struct to dispatch the creation of HVDC Flow Direction Auxiliary Variables
@@ -404,6 +414,7 @@ from-bus `ActivePowerBalance` with +1.0 (an injection at its own terminal).
 Docs abbreviation: ``x``
 """
 struct HVDCActivePowerReceivedFromVariable <: VariableType end
+IOM.fixed_when_inactive(::Type{HVDCActivePowerReceivedFromVariable}) = true
 
 """
 Struct to dispatch the creation of HVDC Received Flow at To Bus Variables for
@@ -413,6 +424,7 @@ to-bus `ActivePowerBalance` with +1.0 (an injection at its own terminal).
 Docs abbreviation: ``y``
 """
 struct HVDCActivePowerReceivedToVariable <: VariableType end
+IOM.fixed_when_inactive(::Type{HVDCActivePowerReceivedToVariable}) = true
 
 """
 Rectifier AC-side active power draw of a `TwoTerminalLCCLine` under
@@ -421,6 +433,7 @@ transfers power from -> to; enters the from-bus `ActivePowerBalance` with -1.0
 (a withdrawal).
 """
 struct HVDCRectifierActivePowerVariable <: VariableType end
+IOM.fixed_when_inactive(::Type{HVDCRectifierActivePowerVariable}) = true
 
 """
 Inverter AC-side active power delivery of a `TwoTerminalLCCLine` under
@@ -429,6 +442,7 @@ transfers power from -> to; enters the to-bus `ActivePowerBalance` with +1.0
 (an injection).
 """
 struct HVDCInverterActivePowerVariable <: VariableType end
+IOM.fixed_when_inactive(::Type{HVDCInverterActivePowerVariable}) = true
 
 """
 Rectifier AC-side reactive power consumption of a `TwoTerminalLCCLine` under
@@ -436,6 +450,7 @@ Rectifier AC-side reactive power consumption of a `TwoTerminalLCCLine` under
 (-1.0 in `ReactivePowerBalance`).
 """
 struct HVDCRectifierReactivePowerVariable <: VariableType end
+IOM.fixed_when_inactive(::Type{HVDCRectifierReactivePowerVariable}) = true
 
 """
 Inverter AC-side reactive power consumption of a `TwoTerminalLCCLine` under
@@ -443,6 +458,7 @@ Inverter AC-side reactive power consumption of a `TwoTerminalLCCLine` under
 (-1.0 in `ReactivePowerBalance`).
 """
 struct HVDCInverterReactivePowerVariable <: VariableType end
+IOM.fixed_when_inactive(::Type{HVDCInverterReactivePowerVariable}) = true
 
 """
 Struct to define the creation of HVDC Rectifier Delay Angle Variable
@@ -520,6 +536,7 @@ Struct to define the creation of HVDC DC Line Current Flow
 Docs abbreviation: ``\\i_{d}``
 """
 struct DCLineCurrentFlowVariable <: VariableType end
+IOM.fixed_when_inactive(::Type{DCLineCurrentFlowVariable}) = true
 
 """
 Struct to define the creation of HVDC Tap Setting at Rectifier Transformer
@@ -581,6 +598,7 @@ Added only when the formulation runs on an AC network model.
 Docs abbreviation: ``q_f``
 """
 struct HVDCReactivePowerFromVariable <: VariableType end
+IOM.fixed_when_inactive(::Type{HVDCReactivePowerFromVariable}) = true
 
 """
 Reactive power injected at the to-terminal AC bus by a two-terminal HVDC link.
@@ -588,6 +606,7 @@ Added only when the formulation runs on an AC network model.
 Docs abbreviation: ``q_t``
 """
 struct HVDCReactivePowerToVariable <: VariableType end
+IOM.fixed_when_inactive(::Type{HVDCReactivePowerToVariable}) = true
 
 """
 Struct to dispatch the creation of Interface Flow Slack Up variables
@@ -676,6 +695,7 @@ struct HydroWaterSurplusVariable <: VariableType end
 Struct to dispatch the creation of a variable for turbined flow rate (in m3/s).
 """
 struct HydroTurbineFlowRateVariable <: VariableType end
+IOM.fixed_when_inactive(::Type{HydroTurbineFlowRateVariable}) = true
 
 """
 Struct to dispatch the creation of a variable for volume stored in a hydro reservoir (in m3).
@@ -691,6 +711,7 @@ struct HydroReservoirHeadVariable <: VariableType end
 Struct to dispatch the creation of a variable for pumped power in a hydro pump turbine (in MWh).
 """
 struct ActivePowerPumpVariable <: VariableType end
+IOM.fixed_when_inactive(::Type{ActivePowerPumpVariable}) = true
 
 """
 Auxiliary Variable for Hydro Models that solve for total energy output
@@ -709,6 +730,7 @@ Ancillary service fraction assigned to Storage Discharging to product p
 Docs abbreviation: ``sb^{std}_{p,t}``
 """
 struct AncillaryServiceVariableDischarge <: VariableType end
+IOM.fixed_when_inactive(::Type{AncillaryServiceVariableDischarge}) = true
 
 """
 Ancillary service fraction assigned to Storage Charging to product p
@@ -716,6 +738,7 @@ Ancillary service fraction assigned to Storage Charging to product p
 Docs abbreviation: ``sb^{stc}_{p,t}``
 """
 struct AncillaryServiceVariableCharge <: VariableType end
+IOM.fixed_when_inactive(::Type{AncillaryServiceVariableCharge}) = true
 
 """
 Slack variable for energy storage levels < target storage levels
@@ -865,6 +888,7 @@ Keyed on `ComponentPairKey{D, S}`, indexed `(service, device, outage, time)`. Se
 [`SecurityConstrainedContingencyReserve`](@ref).
 """
 struct PostContingencyDeploymentVariable <: VariableType end
+IOM.fixed_when_inactive(::Type{PostContingencyDeploymentVariable}) = true
 
 """
 Post-contingency change in flow ``\\Delta f_{i,o,t}`` over modeled area interchange ``i``
@@ -897,9 +921,9 @@ struct PostGeneratorContingencyFlowSlackLowerBound <: VariableType end
 
 const MULTI_START_VARIABLES = (HotStartVariable, WarmStartVariable, ColdStartVariable)
 
-should_write_resulting_value(::Type{PiecewiseLinearCostVariable}) = false
 should_write_resulting_value(::Type{PiecewiseLinearBlockIncrementalOffer}) = false
 should_write_resulting_value(::Type{PiecewiseLinearBlockDecrementalOffer}) = false
+should_write_resulting_value(::Type{PiecewiseLinearBlockCostCurve}) = false
 should_write_resulting_value(::Type{PiecewiseLinearBlockReserveOffer}) = false
 should_write_resulting_value(::Type{HVDCPiecewiseLossVariable}) = false
 should_write_resulting_value(::Type{HVDCPiecewiseBinaryLossVariable}) = false

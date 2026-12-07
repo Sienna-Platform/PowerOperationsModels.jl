@@ -21,31 +21,72 @@ struct YbusNetworkData <: IOM.AbstractNetworkData
     branch_catalog::PNM.BranchCatalog
 end
 
-"""DCP: a Ybus, plus a MODF derived from that same Ybus when the template is security constrained."""
-struct DCPNetworkData{M} <: IOM.AbstractNetworkData
-    ybus::PNM.Ybus
-    contingency_matrix::M
-    branch_catalog::PNM.BranchCatalog
-end
-
-"""PTDF families: a PTDF, plus an optional MODF, both wrapping one factorization core."""
-struct PTDFNetworkData{P, M} <: IOM.AbstractNetworkData
-    matrix::P
-    contingency_matrix::M
-    branch_catalog::PNM.BranchCatalog
-end
-
 # The no-contingency constructors omit the argument, storing this singleton in
 # `contingency_matrix`. It is the type parameter, not the field's presence, that
 # `has_contingency_matrix` dispatches on. A named sentinel rather than `nothing` because
 # `nothing` already means "not instantiated yet" on IOM's `network_data` field.
 struct NoContingencyMatrix end
 
+# Scheduled topologies are resolved on the contingency matrix when the model has one, so
+# both share one factorization and its row caches.
+_check_shared_factorization(::Any, ::NoTopologySchedule) = nothing
+_check_shared_factorization(::NoContingencyMatrix, ::TopologySchedule) = nothing
+function _check_shared_factorization(contingency_matrix, topology::TopologySchedule)
+    contingency_matrix === get_topology_matrix(topology) && return
+    throw(
+        ArgumentError(
+            "The topology matrix must be the contingency matrix, so that both share one \
+             factorization.",
+        ),
+    )
+end
+
+"""DCP: a Ybus, plus a MODF derived from that same Ybus when the template is security constrained."""
+struct DCPNetworkData{M, T} <: IOM.AbstractNetworkData
+    ybus::PNM.Ybus
+    contingency_matrix::M
+    branch_catalog::PNM.BranchCatalog
+    topology::T
+    function DCPNetworkData(
+        ybus::PNM.Ybus,
+        contingency_matrix::M,
+        catalog::PNM.BranchCatalog,
+        topology::T,
+    ) where {M, T}
+        _check_shared_factorization(contingency_matrix, topology)
+        return new{M, T}(ybus, contingency_matrix, catalog, topology)
+    end
+end
+
+"""PTDF families: a PTDF, plus an optional MODF, both wrapping one factorization core."""
+struct PTDFNetworkData{P, M, T} <: IOM.AbstractNetworkData
+    matrix::P
+    contingency_matrix::M
+    branch_catalog::PNM.BranchCatalog
+    topology::T
+    function PTDFNetworkData(
+        matrix::P,
+        contingency_matrix::M,
+        catalog::PNM.BranchCatalog,
+        topology::T,
+    ) where {P, M, T}
+        _check_shared_factorization(contingency_matrix, topology)
+        return new{P, M, T}(matrix, contingency_matrix, catalog, topology)
+    end
+end
+
 DCPNetworkData(ybus::PNM.Ybus, catalog::PNM.BranchCatalog) =
-    DCPNetworkData(ybus, NoContingencyMatrix(), catalog)
+    DCPNetworkData(ybus, NoContingencyMatrix(), catalog, NoTopologySchedule())
 
 PTDFNetworkData(matrix, catalog::PNM.BranchCatalog) =
-    PTDFNetworkData(matrix, NoContingencyMatrix(), catalog)
+    PTDFNetworkData(matrix, NoContingencyMatrix(), catalog, NoTopologySchedule())
+PTDFNetworkData(
+    matrix,
+    catalog::PNM.BranchCatalog,
+    topology::Union{NoTopologySchedule, TopologySchedule},
+) = PTDFNetworkData(matrix, NoContingencyMatrix(), catalog, topology)
+PTDFNetworkData(matrix, contingency_matrix, catalog::PNM.BranchCatalog) =
+    PTDFNetworkData(matrix, contingency_matrix, catalog, NoTopologySchedule())
 
 get_branch_catalog(nd::YbusNetworkData) = nd.branch_catalog
 get_branch_catalog(nd::DCPNetworkData) = nd.branch_catalog
@@ -93,3 +134,55 @@ IOM.get_contingency_matrix(m::NetworkModel) =
     get_network_data_contingency_matrix(get_network_data(m))
 IOM.get_network_reduction(m::NetworkModel) = get_reduction(get_network_data(m))
 get_branch_catalog(m::NetworkModel) = get_branch_catalog(get_network_data(m))
+
+# Buses carry an availability flag, unlike areas, so the network model's lookup filters them.
+IOM.get_available_components(
+    model::NetworkModel,
+    ::Type{T},
+    sys::PSY.System,
+) where {T <: PSY.Bus} =
+    PSY.get_components(PSY.get_available, T, sys; subsystem_name = IOM.get_subsystem(model))
+
+# Formulations that resolve no `PNM.TopologySequence` hold `NoTopologySchedule()`.
+get_topology(nd::Union{PTDFNetworkData, DCPNetworkData}) = nd.topology
+get_topology(::IOM.AbstractNetworkData) = NoTopologySchedule()
+get_topology(m::NetworkModel) = get_topology(get_network_data(m))
+
+_no_topology_schedule(what::String) = error(
+    "The network model has no topology schedule, so it has no $what: only DCP and PTDF \
+     network models whose template schedules an AC branch hold one.",
+)
+
+get_topology_matrix(t::TopologySchedule) = t.matrix
+get_topology_matrix(::NoTopologySchedule) = _no_topology_schedule("topology matrix")
+get_topology_matrix(m::NetworkModel) = get_topology_matrix(get_topology(m))
+
+function get_topology_sequence(t::TopologySchedule)
+    t.sequence !== t.unset || error(
+        "The topology sequence has not been set: the model's build sets it from the \
+         branch statuses.",
+    )
+    return t.sequence
+end
+get_topology_sequence(::NoTopologySchedule) = _no_topology_schedule("topology sequence")
+get_topology_sequence(m::NetworkModel) = get_topology_sequence(get_topology(m))
+
+"""
+The topology the per-step helpers dispatch on: the topology sequence under a schedule, and
+`NoTopologySchedule()` without one.
+"""
+get_step_topology(m::NetworkModel) = _step_topology(get_topology(m))
+_step_topology(t::NoTopologySchedule) = t
+_step_topology(t::TopologySchedule) = get_topology_sequence(t)
+
+function set_topology_sequence!(t::TopologySchedule, sequence::PNM.TopologySequence)
+    t.sequence = sequence
+    return
+end
+
+function reset_topology_sequence!(t::TopologySchedule)
+    t.sequence = t.unset
+    return
+end
+
+reset_topology_sequence!(::NoTopologySchedule) = nothing

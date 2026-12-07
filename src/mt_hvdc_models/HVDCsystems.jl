@@ -451,7 +451,7 @@ function _add_linear_converter_loss_to_dc_balance!(
     expression_dc = get_expression(container, ActivePowerBalance, PSY.DCBus)
     abs_var =
         get_variable(container, CurrentAbsoluteValueVariable, PSY.InterconnectingConverter)
-    system_base = get_model_base_power(container)
+    system_base = get_global_normalization_constant(container)
     for d in devices
         name = PSY.get_name(d)
         loss_function = _loss_curve_value(PSY.get_loss_function(d), d)
@@ -495,31 +495,38 @@ function add_constraints!(
     variable = get_variable(container, DCLineCurrent, T)
     dc_voltage = get_variable(container, DCVoltage, PSY.DCBus)
     time_steps = get_time_steps(container)
+    statuses = get_component_statuses(container, T)
     constraints = add_constraints_container!(container, DCLineCurrentConstraint,
         T,
         PSY.get_name.(devices),
         time_steps,
     )
 
+    # Ohm's law with the voltage difference scaled by the line status: an out line has zero
+    # current, and its terminal voltages stay free within their limits.
     for d in devices
         arc = PSY.get_arc(d)
         from_bus_name = PSY.get_name(arc.from)
         to_bus_name = PSY.get_name(arc.to)
         name = PSY.get_name(d)
         r = _tmodel_r_su(d)
+        status = _status_row(statuses, name, time_steps)
         if iszero(r)
             for t in time_steps
                 constraints[name, t] = JuMP.@constraint(
                     get_jump_model(container),
-                    dc_voltage[from_bus_name, t] == dc_voltage[to_bus_name, t]
+                    status[t] *
+                    (dc_voltage[from_bus_name, t] - dc_voltage[to_bus_name, t]) == 0.0
                 )
             end
         else
-            for t in get_time_steps(container)
+            for t in time_steps
                 constraints[name, t] = JuMP.@constraint(
                     get_jump_model(container),
                     variable[name, t] ==
-                    (dc_voltage[from_bus_name, t] - dc_voltage[to_bus_name, t]) / r
+                    status[t] *
+                    (dc_voltage[from_bus_name, t] - dc_voltage[to_bus_name, t]) /
+                    r
                 )
             end
         end
@@ -545,7 +552,7 @@ function add_constraints!(
     vi_expr = get_expression(container, IOM.BilinearProductExpression, U, "vi")
     i_sq_expr = get_expression(container, IOM.QuadraticExpression, U, "i_sq")
     abs_i_var = get_variable(container, CurrentAbsoluteValueVariable, U)
-    system_base = get_model_base_power(container)
+    system_base = get_global_normalization_constant(container)
 
     ipc_names = [PSY.get_name(d) for d in devices]
     loss_const = add_constraints_container!(
@@ -591,7 +598,7 @@ function add_constraints!(
     vi_expr = get_expression(container, IOM.BilinearProductExpression, U, "vi")
     i_ac_var = get_variable(container, ConverterACCurrentVariable, U)
     v_arrays = _fetch_voltage_arrays(container, network_model)
-    system_base = get_model_base_power(container)
+    system_base = get_global_normalization_constant(container)
 
     ipc_names = [PSY.get_name(d) for d in devices]
     loss_const = add_constraints_container!(

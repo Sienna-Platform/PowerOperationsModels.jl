@@ -24,9 +24,7 @@ function add_parameters!(
     U <: Vector{D},
     W <: AbstractDeviceFormulation,
 } where {D <: PSY.Component}
-    if get_rebuild_model(get_settings(container)) && has_container_key(container, T, D)
-        return
-    end
+    should_add_parameter(container, ParameterKey(T, D), devices, model) || return
     _add_parameters!(container, T, devices, model)
     return
 end
@@ -50,9 +48,7 @@ function add_parameters!(
     V <: PSY.Service,
     W <: AbstractServiceFormulation,
 }
-    if get_rebuild_model(get_settings(container)) && has_container_key(container, T, V)
-        return
-    end
+    should_add_parameter(container, ParameterKey(T, V), services, model) || return
     _add_parameters!(container, T, services, model)
     return
 end
@@ -74,9 +70,7 @@ function add_parameters!(
     V <: PSY.AbstractReserve,
     W <: AbstractServiceFormulation,
 }
-    if get_rebuild_model(get_settings(container)) && has_container_key(container, T, U)
-        return
-    end
+    should_add_parameter(container, ParameterKey(T, U), services, model) || return
     _add_parameters!(container, T, services, model)
     return
 end
@@ -100,9 +94,7 @@ function add_parameters!(
     V <: Vector{D},
     W <: AbstractDeviceFormulation,
 } where {D <: PSY.Component}
-    if get_rebuild_model(get_settings(container)) && has_container_key(container, T, D)
-        return
-    end
+    should_add_parameter(container, ParameterKey(T, D), devices, model) || return
     source_key = get_optimization_container_key(ff)
     _add_parameters!(container, T, source_key, model, devices)
     return
@@ -121,10 +113,7 @@ function add_parameters!(
 } where {D <: PSY.Component}
     source_key = get_optimization_container_key(ff)
     meta = _fix_value_container_meta(source_key)
-    if get_rebuild_model(get_settings(container)) &&
-       has_container_key(container, T, D, meta)
-        return
-    end
+    should_add_parameter(container, ParameterKey(T, D, meta), devices, model) || return
     _add_parameters!(container, T, source_key, model, devices)
     _set_affected_variables!(container, T, D, ff)
     return
@@ -160,9 +149,7 @@ function add_branch_parameters!(
     U <: Vector{D},
     W <: AbstractDeviceFormulation,
 } where {D <: PSY.ACTransmission}
-    if get_rebuild_model(get_settings(container)) && has_container_key(container, T, D)
-        return
-    end
+    should_add_parameter(container, ParameterKey(T, D), devices, model) || return
     _add_time_series_parameters!(container, T, network_model, devices, model)
     return
 end
@@ -575,10 +562,8 @@ function _get_time_series_name(
     ::DeviceModel,
 ) where {
     T <: Union{
-        IncrementalPiecewiseLinearSlopeParameter,
-        IncrementalPiecewiseLinearBreakpointParameter,
-        DecrementalPiecewiseLinearSlopeParameter,
-        DecrementalPiecewiseLinearBreakpointParameter,
+        AbstractPiecewiseLinearSlopeParameter,
+        AbstractPiecewiseLinearBreakpointParameter,
     },
 }
     return _ts_name_from_key(device, _device_offer_curve_ts_key(T, device))
@@ -606,29 +591,14 @@ _param_to_vars(::Type{ShutdownCostParameter}, ::Type{<:AbstractThermalFormulatio
 _param_to_vars(::Type{<:AbstractCostAtMinParameter}, ::Type{<:AbstractDeviceFormulation}) =
     (OnVariable,)
 _param_to_vars(
-    ::Union{
-        Type{IncrementalPiecewiseLinearSlopeParameter},
-        Type{IncrementalPiecewiseLinearBreakpointParameter},
+    ::Type{P},
+    ::Type{<:Union{AbstractDeviceFormulation, AbstractServiceFormulation}},
+) where {
+    P <: Union{
+        AbstractPiecewiseLinearSlopeParameter,
+        AbstractPiecewiseLinearBreakpointParameter,
     },
-    ::Type{<:AbstractDeviceFormulation},
-) =
-    (PiecewiseLinearBlockIncrementalOffer,)
-_param_to_vars(
-    ::Union{
-        Type{DecrementalPiecewiseLinearSlopeParameter},
-        Type{DecrementalPiecewiseLinearBreakpointParameter},
-    },
-    ::Type{<:AbstractDeviceFormulation},
-) =
-    (PiecewiseLinearBlockDecrementalOffer,)
-_param_to_vars(
-    ::Union{
-        Type{DecrementalPiecewiseLinearSlopeParameter},
-        Type{DecrementalPiecewiseLinearBreakpointParameter},
-    },
-    ::Type{<:AbstractServiceFormulation},
-) =
-    (PiecewiseLinearBlockDecrementalOffer,)
+} = (IOM.get_block_variable(get_pwl_cost_sense(P)),)
 
 #################################################################################
 # calc_additional_axes — default implementations (no additional axes)
@@ -711,31 +681,16 @@ function calc_additional_axes(
 end
 
 function _device_offer_curve_ts_key(
-    ::Type{
-        <:Union{
-            IncrementalPiecewiseLinearSlopeParameter,
-            IncrementalPiecewiseLinearBreakpointParameter,
-        },
-    },
+    ::Type{T},
     device::PSY.Component,
-)
-    op_cost = PSY.get_operation_cost(device)
-    IS.@assert_op op_cost isa TS_OFFER_CURVE_COST_TYPES
-    return IS.get_time_series_key(PSY.get_value_curve(get_output_offer_curves(op_cost)))
-end
-
-function _device_offer_curve_ts_key(
-    ::Type{
-        <:Union{
-            DecrementalPiecewiseLinearSlopeParameter,
-            DecrementalPiecewiseLinearBreakpointParameter,
-        },
+) where {
+    T <: Union{
+        AbstractPiecewiseLinearSlopeParameter,
+        AbstractPiecewiseLinearBreakpointParameter,
     },
-    device::PSY.Component,
-)
-    op_cost = PSY.get_operation_cost(device)
-    IS.@assert_op op_cost isa TS_OFFER_CURVE_COST_TYPES
-    return IS.get_time_series_key(PSY.get_value_curve(get_input_offer_curves(op_cost)))
+}
+    curve = get_parameter_field(T, PSY.get_operation_cost(device))
+    return IS.get_time_series_key(PSY.get_value_curve(curve))
 end
 
 # Axes are sized to the batch-wide maximum tranche count; shorter per-hour curves
@@ -843,15 +798,8 @@ function _add_objective_function_parameters!(
     parent_mult = IOM.get_multiplier_array_data(param_container)
     for (i, (ts_name, device_name, device)) in
         enumerate(zip(ts_names, device_names, active_devices))
-        raw_ts_vals =
-            IOM.get_time_series_initial_values!(
-                container,
-                ts_type,
-                device,
-                ts_name;
-                interval = ts_interval,
-            )
-        _validate_offer_curve_values(T, device, raw_ts_vals)
+        raw_ts_vals = _initial_cost_parameter_values(
+            T, container, ts_type, device, ts_name, ts_interval)
         ts_vals = IOM.unwrap_for_param.((param_instance,), raw_ts_vals, (additional_axes,))
         @assert all(_size_wrapper.(ts_vals) .== (length.(additional_axes),))
         # PWL/cost-function path: parameter values from `unwrap_for_param` are
@@ -866,36 +814,29 @@ function _add_objective_function_parameters!(
     return
 end
 
+_initial_cost_parameter_values(
+    ::Type{<:ObjectiveFunctionParameter},
+    container::OptimizationContainer,
+    ts_type::Type{<:PSY.TimeSeriesData},
+    device::PSY.Component,
+    ts_name::String,
+    interval::Dates.Period,
+) = IOM.get_time_series_initial_values!(
+    container, ts_type, device, ts_name; interval = interval)
+
 # Slopes and breakpoints share one series. Check it once, on the breakpoint parameter.
-_validate_offer_curve_values(::Type{<:ParameterType}, ::PSY.Component, _) = nothing
-
-_validate_offer_curve_values(
-    ::Type{IncrementalPiecewiseLinearBreakpointParameter},
-    device::PSY.StaticInjection,
-    raw_ts_vals,
-) = _validate_offer_curve_values(IOM.IncrementalOffer(), device, raw_ts_vals)
-
-_validate_offer_curve_values(
-    ::Type{DecrementalPiecewiseLinearBreakpointParameter},
-    device::PSY.StaticInjection,
-    raw_ts_vals,
-) = _validate_offer_curve_values(IOM.DecrementalOffer(), device, raw_ts_vals)
-
-function _validate_offer_curve_values(
-    dir::IOM.OfferDirection,
-    device::PSY.StaticInjection,
-    raw_ts_vals,
-)
-    cost_curve_name = nameof(typeof(PSY.get_operation_cost(device)))
-    for (t, curve) in enumerate(raw_ts_vals)
-        IOM.curvity_check(dir, curve) ||
-            throw(
-                ArgumentError(
-                    "$(uppercasefirst(string(dir))) $cost_curve_name for component $(IS.get_name(device)) is non-$(IOM.expected_curvity(dir)) at time step $t",
-                ),
-            )
-    end
-    return
+function _initial_cost_parameter_values(
+    ::Type{T},
+    container::OptimizationContainer,
+    ts_type::Type{<:PSY.TimeSeriesData},
+    device::PSY.Component,
+    ts_name::String,
+    interval::Dates.Period,
+) where {T <: AbstractPiecewiseLinearBreakpointParameter}
+    values = IOM.get_time_series_initial_values!(
+        container, ts_type, device, ts_name; interval = interval)
+    _validate_pwl_cost_series(get_pwl_cost_sense(T), device, values)
+    return values
 end
 
 # Device entry: batch all components of a type into one names-axis container
@@ -1102,16 +1043,19 @@ function _add_parameters!(
     W <: AbstractThermalFormulation,
 } where {D <: PSY.ThermalGen}
     @debug "adding" T D U _group = IOM.LOG_GROUP_OPTIMIZATION_CONTAINER
-    names = [PSY.get_name(device) for device in devices if !_is_must_run(device)]
+    names = [PSY.get_name(d) for d in devices if !is_must_run(d)]
     time_steps = get_time_steps(container)
     parameter_container =
         add_variable_value_parameter_container!(container, T, D, key, names, time_steps)
     jump_model = get_jump_model(container)
     parent_mult = IOM.get_multiplier_array_data(parameter_container)
     parent_param = IOM.get_parameter_array_data(parameter_container)
-    # Iterate the same filtered view used to construct `names` so enumeration index
-    # `i` lines up with the parameter container's first axis.
-    for (i, d) in enumerate(Iterators.filter(d -> !_is_must_run(d), devices))
+    i = 0
+    for d in devices
+        if is_must_run(d)
+            continue
+        end
+        i += 1
         IOM._set_multiplier_at!(
             parent_mult,
             get_parameter_multiplier(T, d, W),

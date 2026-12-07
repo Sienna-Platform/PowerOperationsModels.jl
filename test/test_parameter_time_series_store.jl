@@ -393,7 +393,10 @@ end
     @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.BUILT
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 
-    sys_dir = joinpath(output_dir, IOM.make_system_dirname(IOM.get_system(model)))
+    sys_dir = joinpath(
+        output_dir,
+        IOM.make_system_dirname(PSY.get_system_uuid(IOM.get_system(model))),
+    )
     @test isfile(joinpath(sys_dir, PSY.SYSTEM_DOCUMENT_FILE))
 
     restored = PSY.from_file(sys_dir; time_series_read_only = true)

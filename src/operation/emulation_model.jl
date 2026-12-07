@@ -2,16 +2,28 @@
 # (mirrors the DecisionModel defaulting constructor; see decision_model.jl).
 function EmulationModel(
     template::IOM.AbstractProblemTemplate,
-    sys::IS.InfrastructureSystemsContainer,
+    sys::PSY.System,
     jump_model::Union{Nothing, JuMP.Model} = nothing;
     kwargs...,
 )
-    return EmulationModel{DefaultPowerEmulationProblem}(
+    return EmulationModel(
+        DefaultPowerEmulationProblem,
         template,
         sys,
         jump_model;
         kwargs...,
     )
+end
+
+# Type-first variant: reads the base power and UUID of the system for IOM.
+function EmulationModel(
+    ::Type{M},
+    template::IOM.AbstractProblemTemplate,
+    sys::PSY.System,
+    jump_model::Union{Nothing, JuMP.Model} = nothing;
+    kwargs...,
+) where {M <: AbstractPowerEmulationProblem}
+    return EmulationModel{M}(template, sys, jump_model; _system_kwargs(sys)..., kwargs...)
 end
 
 # POM-side implementation of IOM's `validate_time_series!` extension point for
@@ -39,6 +51,7 @@ end
 # but not run in the tests and not yet refactored for IOM-POM split.
 function build_pre_step!(model::EmulationModel)
     TimerOutputs.@timeit BUILD_PROBLEMS_TIMER "Build pre-step" begin
+        IOM.reset_schedule_catalog!(model)
         if !isempty(model)
             @info "AbstractPowerEmulationProblem status not ModelBuildStatus.EMPTY. Resetting"
             reset!(model)
@@ -54,6 +67,7 @@ function build_pre_step!(model::EmulationModel)
             get_optimization_container(model),
             get_network_model(get_template(model)),
             get_system(model),
+            _device_count(get_template(model), get_system(model)),
         )
 
         @info "Initializing ModelStoreParams"
@@ -66,13 +80,15 @@ end
 # Called `build_impl!(model)` in PSI (lived in emulation_model.jl).
 function build_model!(model::EmulationModel{<:AbstractPowerEmulationProblem})
     build_pre_step!(model)
+    scheduled = scheduled_components(model)
     @info "Instantiating Network Model"
-    IOM.instantiate_network_model!(model)
+    _instantiate_network_model!(model, scheduled)
     handle_initial_conditions!(model)
     build_problem!(
         get_optimization_container(model),
         get_template(model),
         get_system(model),
+        scheduled,
     )
     IOM.serialize_metadata!(get_optimization_container(model), IOM.get_output_dir(model))
     log_values(get_settings(model))
@@ -136,13 +152,14 @@ function reset!(model::EmulationModel{<:AbstractPowerEmulationProblem})
     if built_for_recurrent_solves(model)
         IOM.set_execution_count!(model, 0)
     end
+    sys = get_system(model)
     IOM.set_container!(
         get_internal(model),
         OptimizationContainer(
-            get_system(model),
             get_settings(model),
             nothing,
-            PSY.SingleTimeSeries,
+            PSY.SingleTimeSeries;
+            _system_kwargs(sys)...,
         ),
     )
     IOM.set_initial_conditions_model_container!(get_internal(model), nothing)
@@ -285,7 +302,7 @@ function run!(
                         sys = IOM.get_system(model)
                         sys_dir = joinpath(
                             IOM.get_output_dir(model),
-                            IOM.make_system_dirname(sys),
+                            IOM.make_system_dirname(PSY.get_system_uuid(sys)),
                         )
                         _write_outputs_bundle!(model, sys, sys_dir)
                     end

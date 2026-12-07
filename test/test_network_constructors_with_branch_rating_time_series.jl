@@ -698,6 +698,33 @@ end
             atol = 1e-6,
         )
     end
+
+    # The per-branch step loop is a function barrier: with the parameter container and
+    # multiplier passed in, it infers a concrete return type and writes the same rows.
+    device_model = IOM.get_model(template, PSY.Line)
+    pflow = IOM.get_variable(container, FlowActivePowerFromToVariable, PSY.Line)
+    qflow = IOM.get_variable(container, FlowReactivePowerFromToVariable, PSY.Line)
+    quad_slacks = POM._quadratic_rate_slacks(container, device_model, PSY.Line)
+    param_container = IOM.get_parameter(
+        container, POM.BranchRatingTimeSeriesParameter, PSY.Line,
+    )
+    mult = IOM.get_multiplier_array(param_container)
+    scratch = similar(ac_ft)
+    name = first(branches_with_rating_ts)
+    @inferred POM._add_directional_flow_rate_rows!(
+        scratch,
+        IOM.get_jump_model(container),
+        pflow,
+        qflow,
+        quad_slacks,
+        name,
+        IOM.get_time_steps(container),
+        param_container,
+        mult,
+    )
+    for t in IOM.get_time_steps(container)
+        @test JuMP.normalized_rhs(scratch[name, t]) ≈ JuMP.normalized_rhs(ac_ft[name, t])
+    end
 end
 
 @testset "CopperPlate network: branch rating time series is a no-op" begin

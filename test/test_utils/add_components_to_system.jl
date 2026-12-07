@@ -464,3 +464,209 @@ function _add_zip_load!(sys)
     PSY.copy_time_series!(zip_load, PSY.get_component(PowerLoad, sys, "Bus2"))
     return zip_load
 end
+
+# Give every contributing thermal device of `reserve` a MarketBidCost with an energy offer and a
+# per-device reserve OFFER curve (PiecewiseStepData, NaturalUnit) named after the service.
+function add_device_reserve_offers!(
+    sys,
+    reserve;
+    init_times = [DateTime("2024-01-01T00:00:00"), DateTime("2024-01-02T00:00:00")],
+    horizon = 24,
+    resolution = Hour(1),
+    second_block_ratio = 1.5,
+)
+    contributors =
+        [d for d in get_components(ThermalStandard, sys) if reserve in PSY.get_services(d)]
+    @assert !isempty(contributors) "reserve has no thermal contributors"
+    offer_curve(price) =
+        IS.PiecewiseStepData([0.0, 50.0, 100.0], [price, price * second_block_ratio])
+    # device name -> first-segment offer slope ($/MWh, natural units); segment 2 is
+    # second_block_ratio times it.
+    base_slope = Dict{String, Float64}()
+    for (i, g) in enumerate(contributors)
+        pmax = PSY.get_max_active_power(g, u"NU")
+        # Keep the unit's own marginal energy cost: read the proportional (linear) term of its
+        # existing variable cost before overwriting, and use it as the single-block energy offer.
+        energy_slope = PSY.get_proportional_term(
+            PSY.get_value_curve(PSY.get_variable_operation_cost(get_operation_cost(g))),
+        )
+        set_operation_cost!(
+            g,
+            MarketBidCost(;
+                minimum_energy_offer = LinearCurve(0.0),
+                start_up = (hot = 0.0, warm = 0.0, cold = 0.0),
+                shut_down = LinearCurve(0.0),
+                incremental_offer_curves = make_market_bid_curve(
+                    [0.0, pmax], [energy_slope], 0.0; power_units = IS.NaturalUnit(),
+                ),
+            ),
+        )
+        price = 8.0 + 2.0 * i
+        base_slope[PSY.get_name(g)] = price
+        data = Dict(it => [offer_curve(price) for _ in 1:horizon] for it in init_times)
+        ts = Deterministic(PSY.get_name(reserve), data, resolution)
+        PSY.set_service_bid!(sys, g, reserve, ts, IS.NaturalUnit())
+    end
+    return contributors, base_slope
+end
+
+# c_sys5_il with a ShiftablePowerLoad in place of its interruptible load, on one area, with
+# forecasts. `prepare!(sys, shiftable_load)` runs on the single time series before they are
+# transformed into forecasts.
+function _build_shiftable_load_system(; prepare! = (_, _) -> nothing)
+    c_sys5_il = deepcopy(
+        PSB.build_system(PSITestSystems, "c_sys5_il"; add_single_time_series = true),
+    )
+
+    # AreaBalanceNetworkModel/AreaPTDFNetworkModel require at least one Area; c_sys5_il
+    # ships with none.
+    area = PSY.Area(; name = "area1", input_basis = u"CU")
+    PSY.add_component!(c_sys5_il, area)
+    for bus in PSY.get_components(PSY.ACBus, c_sys5_il)
+        PSY.set_area!(bus, area)
+    end
+
+    il_load = first(PSY.get_components(InterruptiblePowerLoad, c_sys5_il))
+
+    shiftable_load = ShiftablePowerLoad(;
+        name = "shiftable_load",
+        available = true,
+        bus = PSY.get_bus(il_load),
+        active_power = PSY.get_active_power(il_load, u"SU"),
+        active_power_limits = (min = 0.0, max = PSY.get_active_power(il_load, u"SU")),
+        reactive_power = PSY.get_reactive_power(il_load, u"SU"),
+        max_active_power = PSY.get_max_active_power(il_load, u"SU"),
+        max_reactive_power = PSY.get_max_reactive_power(il_load, u"SU"),
+        base_power = PSY.get_base_power(il_load, u"NU"),
+        load_balance_time_horizon = 1,
+        operation_cost = LoadCost(;
+            variable_operation_cost = CostCurve(
+                LinearCurve(0.0),
+                PSY.NU,
+                LinearCurve(1.0),
+            ),
+            fixed = 0.0,
+        ),
+        input_basis = u"CU",
+    )
+    PSY.add_component!(c_sys5_il, shiftable_load)
+    PSY.set_available!(il_load, false)
+    PSY.copy_time_series!(shiftable_load, il_load)
+
+    tstamps = TimeSeries.timestamp(
+        PSY.get_time_series_array(SingleTimeSeries, shiftable_load, "max_active_power"),
+    )
+    n = length(tstamps)
+    PSY.add_time_series!(
+        c_sys5_il,
+        shiftable_load,
+        SingleTimeSeries(
+            "shift_up_max_active_power",
+            TimeArray(tstamps, ones(n));
+            PSB.component_base("active_power")...,
+        ),
+    )
+    PSY.add_time_series!(
+        c_sys5_il,
+        shiftable_load,
+        SingleTimeSeries(
+            "shift_down_max_active_power",
+            TimeArray(tstamps, ones(n));
+            PSB.component_base("active_power")...,
+        ),
+    )
+    prepare!(c_sys5_il, shiftable_load)
+    PSY.transform_single_time_series!(c_sys5_il, Hour(24), Hour(24))
+    return c_sys5_il, shiftable_load
+end
+
+# Build a small AC test system and replace an AC line with a TwoTerminalVSCLine
+# so we have a concrete VSC device to exercise the formulation against.
+function _generate_test_vsc_sys(;
+    g = 50.0,
+    rating_from = 2.0,
+    rating_to = 2.0,
+    loss_a = 0.01,
+    loss_b = 0.0,
+    loss_c = 0.0,
+    voltage_limits_from = (min = 0.95, max = 1.05),
+    voltage_limits_to = (min = 0.95, max = 1.05),
+)
+    sys = deepcopy(build_system(PSITestSystems, "c_sys5_uc"))
+    line = get_component(Line, sys, "1")
+    remove_component!(sys, line)
+    # PSY holds the VSC DC quantities in kV, S, and A. These are the old per-unit values
+    # on (rated_dc_voltage, system base); `g` stays a per-unit argument.
+    v_dc = 230.0
+    s_base = get_base_power(sys)
+
+    set_voltage_setpoint!(get_from(get_arc(line)), 1.0)
+    vsc = TwoTerminalVSCLine(;
+        name = get_name(line),
+        available = true,
+        arc = get_arc(line),
+        active_power_flow = 0.0,
+        rating = max(rating_from, rating_to),
+        g = g * s_base / v_dc^2,
+        dc_current = 0.0,
+        reactive_power_from = 0.0,
+        dc_control_from = VSCDCControlModes.DC_VOLTAGE,
+        ac_control_from = VSCACControlModes.AC_VOLTAGE,
+        dc_voltage_setpoint_from = 1.0,
+        rated_ac_voltage_from = get_base_voltage(get_from(get_arc(line))),
+        rated_dc_voltage = v_dc,
+        converter_loss_from = PSY.LossCurve(QuadraticCurve(loss_a, loss_b, loss_c), PSY.CU),
+        max_dc_current_from = 5.0 * s_base / v_dc,
+        rating_from = rating_from,
+        reactive_power_limits_from = (min = -rating_from, max = rating_from),
+        power_factor_weighting_fraction_from = 1.0,
+        voltage_limits_from = (
+            min = voltage_limits_from.min * v_dc,
+            max = voltage_limits_from.max * v_dc,
+        ),
+        dc_voltage_droop_from = 0.0,
+        reactive_power_to = 0.0,
+        dc_control_to = VSCDCControlModes.DC_POWER,
+        ac_control_to = VSCACControlModes.AC_REACTIVE_POWER,
+        dc_power_setpoint_to = 0.0,
+        power_factor_setpoint_to = 1.0,
+        converter_loss_to = PSY.LossCurve(QuadraticCurve(loss_a, loss_b, loss_c), PSY.CU),
+        max_dc_current_to = 5.0 * s_base / v_dc,
+        rating_to = rating_to,
+        reactive_power_limits_to = (min = -rating_to, max = rating_to),
+        power_factor_weighting_fraction_to = 1.0,
+        voltage_limits_to = (
+            min = voltage_limits_to.min * v_dc,
+            max = voltage_limits_to.max * v_dc,
+        ),
+        dc_voltage_droop_to = 0.0,
+        input_basis = u"CU",
+    )
+    add_component!(sys, vsc)
+    return sys
+end
+
+function _build_vsc_model(
+    converter_model::DeviceModel,
+    network,
+    optimizer;
+    sys = _generate_test_vsc_sys(),
+)
+    template = PowerOperationsProblemTemplate(NetworkModel(network))
+    set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
+    set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    set_device_model!(template, DeviceModel(Line, StaticBranch))
+    set_device_model!(template, converter_model)
+    return DecisionModel(
+        template, sys;
+        store_variable_names = true, optimizer = optimizer, horizon = _SHORT_HORIZON,
+    )
+end
+
+# A single HVDCTwoTerminalVSC formulation, switched between MILP and exact (NLP)
+# via the "bilinear_approximation" attribute ("bin2" vs the default "none").
+_vsc_milp(attrs...) = DeviceModel(
+    TwoTerminalVSCLine, HVDCTwoTerminalVSC;
+    attributes = Dict{String, Any}("bilinear_approximation" => "bin2", attrs...),
+)

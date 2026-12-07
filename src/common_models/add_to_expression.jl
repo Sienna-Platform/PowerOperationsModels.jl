@@ -117,18 +117,20 @@ function _apply_term_to_targets!(
 end
 
 """
-Apply the time-series terms `multiplier[name, t] * refs[t]` of one device to its targets.
+Apply the time-series terms `multiplier[name, t] * refs[t]` of one device, scaled by its
+injector status, to its targets.
 Function barrier. Julia specializes the time loop on the runtime container types.
 """
 function _apply_ts_terms_to_targets!(
     targets::Tuple,
     refs,
     multiplier,
+    status_row::Vector{Float64},
     name::String,
     time_steps,
 )
     for t in time_steps
-        _apply_term_to_targets!(targets, refs[t], multiplier[name, t], t)
+        _apply_term_to_targets!(targets, refs[t], multiplier[name, t] * status_row[t], t)
     end
     return
 end
@@ -170,8 +172,8 @@ end
 
 """
 Add a compact unit-commitment `OnVariable` scaled by per-device `p_min`. Must-run units
-have `On ≡ 1` and are left out of the `OnVariable` container entirely, so their `p_min`
-contribution enters as a constant; all others scale the variable. Used by the CopperPlate
+are on whenever in service and are left out of the `OnVariable` container entirely, so
+their `p_min` contribution enters as a constant scaled by their injector status; all others scale the variable. Used by the CopperPlate
 and PTDF compact-UC methods.
 """
 function _add_pmin_scaled_on_to_balance!(
@@ -188,7 +190,8 @@ end
 
 """
 Add a compact unit-commitment `OnVariable` to a balance expression. Must-run units
-have `On ≡ 1`, so their `p_min` contribution enters as a constant; all others
+are on whenever in service, so their `p_min` contribution enters as a constant scaled by
+their injector status; all others
 contribute `p_min * get_variable_multiplier(U, V, W) * On[name, t]`. Targets come from
 [`_balance_expression_targets`](@ref), so this is correct for every network model
 (nodal, area, system, PTDF).
@@ -204,14 +207,22 @@ function _add_compact_on_to_balance!(
     variable = get_variable(container, U, V)
     base_multiplier = get_variable_multiplier(U, V, W)
     time_steps = get_time_steps(container)
+    status = get_component_statuses(container, V)
     for d in devices
         targets = _balance_expression_targets(container, T, network_model, d)
         name = PSY.get_name(d)
+        status_row = _status_row(status, name, time_steps)
         pmin = min_active_power_values(container, d)
-        if _is_must_run(d)
-            # On ≡ 1 for must-run units, so the term is the constant p_min * mult.
+        if is_must_run(d)
+            # A must-run unit is on whenever it is in service, so the term is the
+            # constant p_min * mult scaled by its status.
             for t in time_steps
-                _apply_term_to_targets!(targets, 1.0, pmin[t] * base_multiplier, t)
+                _apply_term_to_targets!(
+                    targets,
+                    status_row[t],
+                    pmin[t] * base_multiplier,
+                    t,
+                )
             end
         else
             for t in time_steps
@@ -236,11 +247,11 @@ end
 
 """
 Add a device time-series parameter to a balance expression. The contributed term is
-`multiplier[name, t] * parameter[name, t]`, with targets from
-[`_balance_expression_targets`](@ref). A device that uses its static value instead of the
-series (see `_uses_static_value`) contributes `_static_parameter_value(U, d, W)`. Every other
-device must carry the series: `add_parameters!` skips devices without it, and there is no
-value to fall back on.
+`multiplier[name, t] * parameter[name, t]`, scaled by the device's injector status, with
+targets from [`_balance_expression_targets`](@ref). A device that uses its static value
+instead of the series (see `_uses_static_value`) contributes `_static_parameter_value(U, d, W)`,
+scaled by the same status. Every other device must carry the series: `add_parameters!` skips
+devices without it, and there is no value to fall back on.
 """
 function _add_ts_parameter_to_balance!(
     container::OptimizationContainer,
@@ -273,11 +284,14 @@ function _add_ts_parameter_to_balance!(
         )
     end
     time_steps = get_time_steps(container)
+    status = get_component_statuses(container, V)
     for d in static_devices
         targets = _balance_expression_targets(container, T, network_model, d)
+        name = PSY.get_name(d)
+        status_row = _status_row(status, name, time_steps)
         value = _static_parameter_value(U, d, W)
         for t in time_steps
-            _apply_term_to_targets!(targets, 1.0, value, t)
+            _apply_term_to_targets!(targets, status_row[t], value, t)
         end
     end
     isempty(names_with_series) && return
@@ -288,7 +302,8 @@ function _add_ts_parameter_to_balance!(
         name in names_with_series || continue
         targets = _balance_expression_targets(container, T, network_model, d)
         refs = get_parameter_column_refs(param_container, name)
-        _apply_ts_terms_to_targets!(targets, refs, multiplier, name, time_steps)
+        status_row = _status_row(status, name, time_steps)
+        _apply_ts_terms_to_targets!(targets, refs, multiplier, status_row, name, time_steps)
     end
     return
 end
@@ -312,19 +327,31 @@ function _add_load_ts_parameter_to_balance!(
     ts_name = get_time_series_names(model)[U]
     ts_type = get_default_time_series_type(container)
     time_steps = get_time_steps(container)
+    status = get_component_statuses(container, V)
     for d in devices
         targets = _balance_expression_targets(container, T, network_model, d)
         name = PSY.get_name(d)
+        status_row = _status_row(status, name, time_steps)
         if name in names_with_series
             param_container = get_parameter(container, U, V)
             multiplier = get_multiplier_array(param_container)
             refs = get_parameter_column_refs(param_container, name)
-            _apply_ts_terms_to_targets!(targets, refs, multiplier, name, time_steps)
+            _apply_ts_terms_to_targets!(
+                targets,
+                refs,
+                multiplier,
+                status_row,
+                name,
+                time_steps,
+            )
             record_zip_load_term!(
                 network_model,
                 U,
                 d,
-                [multiplier[name, t] * refs[t] for t in time_steps],
+                [
+                    status_row[t] * multiplier[name, t] * refs[t]
+                    for t in time_steps
+                ],
             )
         else
             if !PSY.has_time_series(d, ts_type, ts_name)
@@ -332,13 +359,16 @@ function _add_load_ts_parameter_to_balance!(
             end
             fallback_multiplier = _unscheduled_load_multiplier(U, d, W)
             for t in time_steps
-                _apply_term_to_targets!(targets, 1.0, fallback_multiplier, t)
+                _apply_term_to_targets!(targets, status_row[t], fallback_multiplier, t)
             end
             record_zip_load_term!(
                 network_model,
                 U,
                 d,
-                fill(fallback_multiplier, length(time_steps)),
+                [
+                    status_row[t] * fallback_multiplier
+                    for t in time_steps
+                ],
             )
         end
     end
@@ -346,8 +376,8 @@ function _add_load_ts_parameter_to_balance!(
 end
 
 """
-Add a constant device power (e.g. a `StaticPowerLoad` motor load) to a balance
-expression with multiplier `-1.0`. Active vs reactive power is selected by the expression
+Add a constant device power (e.g. a `StaticPowerLoad` motor load), scaled by the device's
+injector status, to a balance expression with multiplier `-1.0`. Active vs reactive power is selected by the expression
 type `T` via [`_constant_power`](@ref); targets come from
 [`_balance_expression_targets`](@ref).
 """
@@ -358,11 +388,14 @@ function _add_constant_power_to_balance!(
     network_model::NetworkModel,
 ) where {T <: ExpressionType, V <: PSY.Component}
     time_steps = get_time_steps(container)
+    status = get_component_statuses(container, V)
     for d in devices
         targets = _balance_expression_targets(container, T, network_model, d)
+        name = PSY.get_name(d)
+        status_row = _status_row(status, name, time_steps)
         value = _constant_power(T, d)
         for t in time_steps
-            _apply_term_to_targets!(targets, value, -1.0, t)
+            _apply_term_to_targets!(targets, value * status_row[t], -1.0, t)
         end
     end
     return
@@ -383,22 +416,29 @@ function _add_onstatus_parameter_to_balance!(
 ) where {T <: ExpressionType, U <: OnStatusParameter, V <: PSY.ThermalGen, W}
     parameter = get_parameter_array(container, U, V)
     time_steps = get_time_steps(container)
+    status = get_component_statuses(container, V)
     for d in devices
         targets = _balance_expression_targets(container, T, network_model, d)
         multiplier = _on_status_multipliers(container, T, d, W)
+        name = PSY.get_name(d)
+        status_row = _status_row(status, name, time_steps)
         # A must-run unit is absent from the feedforward-built parameter container -- it
-        # keeps its native bounds and its commitment is fixed at 1. The minimum-power term
-        # still belongs in the balance, so it enters as that constant instead of as a
-        # parameter lookup that would throw a KeyError.
-        if _is_must_run(d)
+        # keeps its native bounds and is committed whenever it is in service. The
+        # minimum-power term still belongs in the balance, so it enters as that constant
+        # scaled by its status instead of as a parameter lookup that would throw a KeyError.
+        if is_must_run(d)
             for t in time_steps
-                _apply_term_to_targets!(targets, 1.0, multiplier[t], t)
+                _apply_term_to_targets!(targets, status_row[t], multiplier[t], t)
             end
             continue
         end
-        name = PSY.get_name(d)
         for t in time_steps
-            _apply_term_to_targets!(targets, parameter[name, t], multiplier[t], t)
+            _apply_term_to_targets!(
+                targets,
+                parameter[name, t],
+                multiplier[t] * status_row[t],
+                t,
+            )
         end
     end
     return
@@ -2506,6 +2546,10 @@ function add_to_expression!(
     end
     return
 end
+
+# The commitment read from an upstream model enters the range rows scaled by the injector
+# status, so a unit that is out of service here is bounded by zero even when the upstream
+# model committed it.
 function add_to_expression!(
     container::OptimizationContainer,
     ::Type{T},
@@ -2524,14 +2568,16 @@ function add_to_expression!(
     end
     expression = get_expression(container, T, V)
     time_steps = get_time_steps(container)
+    status = get_component_statuses(container, V)
     for d in devices
         name = PSY.get_name(d)
+        status_row = _status_row(status, name, time_steps)
         mult = _on_status_multipliers(container, T, d, W)
         for t in time_steps
             add_proportional_to_jump_expression!(
                 expression[name, t],
                 parameter_array[name, t],
-                -mult[t],
+                -mult[t] * status_row[t],
             )
         end
     end
@@ -2556,17 +2602,19 @@ function add_to_expression!(
     end
     expression = get_expression(container, T, V)
     time_steps = get_time_steps(container)
+    status = get_component_statuses(container, V)
     for d in devices
-        if _is_must_run(d)
+        if is_must_run(d)
             continue
         end
         name = PSY.get_name(d)
+        status_row = _status_row(status, name, time_steps)
         mult = _on_status_multipliers(container, T, d, W)
         for t in time_steps
             add_proportional_to_jump_expression!(
                 expression[name, t],
                 parameter_array[name, t],
-                -mult[t],
+                -mult[t] * status_row[t],
             )
         end
     end
@@ -2751,27 +2799,6 @@ function add_to_expression!(
     return
 end
 
-function add_cost_to_expression!(
-    container::OptimizationContainer,
-    ::Type{S},
-    cost_expression::JuMP.AbstractJuMPScalar,
-    component::T,
-    time_period::Int,
-) where {
-    S <: CostExpressions,
-    T <: PSY.AbstractReserve,
-}
-    if has_container_key(container, S, T, PSY.get_name(component))
-        device_cost_expression = get_expression(container, S, T, PSY.get_name(component))
-        component_name = PSY.get_name(component)
-        JuMP.add_to_expression!(
-            device_cost_expression[component_name, time_period],
-            cost_expression,
-        )
-    end
-    return
-end
-
 # Per-device fuel consumption term builders, dispatched on the value-curve type so the
 # decision of how to translate the curve into JuMP terms is a method-resolution problem
 # rather than a runtime branch.
@@ -2785,17 +2812,14 @@ function _add_fuel_consumption_term!(
     ::Type{C},
     variable,
     name::String,
-    var_cost::PSY.EnergyInputCurve,
     value_curve::PSY.LinearCurve,
-    base_power::Float64,
-    device_base_power::Float64,
+    units_scaling_multiplier::Float64,
     dt::Float64,
     time_steps,
 ) where {E <: EnergyInputConsumptionExpression, C <: PSY.ThermalGen}
-    power_units = PSY.get_power_units(var_cost)
     proportional_term = PSY.get_proportional_term(value_curve)
-    prop_term_per_unit = get_proportional_cost_per_system_unit(
-        proportional_term, power_units, base_power, device_base_power)
+    prop_term_per_unit =
+        get_proportional_cost_per_system_unit(proportional_term, units_scaling_multiplier)
     rate = prop_term_per_unit * dt
     for t in time_steps
         IOM.add_cost_term_to_expression!(
@@ -2814,21 +2838,18 @@ function _add_fuel_consumption_term!(
     ::Type{C},
     variable,
     name::String,
-    var_cost::PSY.EnergyInputCurve,
     value_curve::PSY.QuadraticCurve,
-    base_power::Float64,
-    device_base_power::Float64,
+    units_scaling_multiplier::Float64,
     dt::Float64,
     time_steps,
 ) where {E <: EnergyInputConsumptionExpression, C <: PSY.ThermalGen}
     expression = get_expression(container, E, C)
-    power_units = PSY.get_power_units(var_cost)
     proportional_term = PSY.get_proportional_term(value_curve)
     quadratic_term = PSY.get_quadratic_term(value_curve)
-    prop_term_per_unit = get_proportional_cost_per_system_unit(
-        proportional_term, power_units, base_power, device_base_power)
-    quad_term_per_unit = get_quadratic_cost_per_system_unit(
-        quadratic_term, power_units, base_power, device_base_power)
+    prop_term_per_unit =
+        get_proportional_cost_per_system_unit(proportional_term, units_scaling_multiplier)
+    quad_term_per_unit =
+        get_quadratic_cost_per_system_unit(quadratic_term, units_scaling_multiplier)
     for t in time_steps
         fuel_expr =
             (
@@ -2845,18 +2866,18 @@ end
 _add_fuel_consumption_term!(
     ::OptimizationContainer, ::Type{<:EnergyInputConsumptionExpression},
     ::Type{<:PSY.ThermalGen}, _, ::String,
-    ::PSY.EnergyInputCurve, ::PSY.PiecewisePointCurve,
-    ::Float64, ::Float64, ::Float64, _) = nothing
+    ::PSY.PiecewisePointCurve,
+    ::Float64, ::Float64, _) = nothing
 _add_fuel_consumption_term!(
     ::OptimizationContainer, ::Type{<:EnergyInputConsumptionExpression},
     ::Type{<:PSY.ThermalGen}, _, ::String,
-    ::PSY.EnergyInputCurve, ::PSY.IncrementalCurve,
-    ::Float64, ::Float64, ::Float64, _) = nothing
+    ::PSY.IncrementalCurve,
+    ::Float64, ::Float64, _) = nothing
 _add_fuel_consumption_term!(
     ::OptimizationContainer, ::Type{<:EnergyInputConsumptionExpression},
     ::Type{<:PSY.ThermalGen}, _, ::String,
-    ::PSY.EnergyInputCurve, ::PSY.AverageRateCurve,
-    ::Float64, ::Float64, ::Float64, _) = nothing
+    ::PSY.AverageRateCurve,
+    ::Float64, ::Float64, _) = nothing
 
 function add_to_expression!(
     container::OptimizationContainer,
@@ -2872,24 +2893,24 @@ function add_to_expression!(
 }
     variable = get_variable(container, U, V)
     time_steps = get_time_steps(container)
-    base_power = get_model_base_power(container)
     resolution = get_resolution(container)
     dt = Dates.value(resolution) / MILLISECONDS_IN_HOUR
     for d in devices
         var_cost = _get_cost_if_exists(PSY.get_operation_cost(d))
         _fills_consumption_expression(var_cost, T) || continue
         name = PSY.get_name(d)
-        device_base_power = PSY.get_base_power(d, u"NU")
         value_curve = PSY.get_value_curve(var_cost)
+        multiplier =
+            units_scaling_multiplier(container, d, var_cost)
         _add_fuel_consumption_term!(
-            container, T, V, variable, name, var_cost, value_curve,
-            base_power, device_base_power, dt, time_steps,
+            container, T, V, variable, name, value_curve,
+            multiplier, dt, time_steps,
         )
     end
 end
 
 # Compact formulation: dispatch variable is "above-minimum"; constant P_min term is
-# added per-time-step, gated by the SOS status (no_variable / parameter / variable).
+# added per-time-step, gated by the on status of IOM's piecewise linear cost rows.
 
 function _add_compact_fuel_consumption_term!(
     container::OptimizationContainer,
@@ -2897,25 +2918,20 @@ function _add_compact_fuel_consumption_term!(
     expression,
     variable,
     d::V,
-    var_cost::PSY.EnergyInputCurve,
     value_curve::PSY.LinearCurve,
-    base_power::Float64,
-    device_base_power::Float64,
+    units_scaling_multiplier::Float64,
     dt::Float64,
     time_steps,
 ) where {V <: PSY.ThermalGen, W <: AbstractDeviceFormulation}
     name = PSY.get_name(d)
     pmin = min_active_power_values(container, d)
-    power_units = PSY.get_power_units(var_cost)
     proportional_term = PSY.get_proportional_term(value_curve)
-    prop_term_per_unit = get_proportional_cost_per_system_unit(
-        proportional_term, power_units, base_power, device_base_power)
+    prop_term_per_unit =
+        get_proportional_cost_per_system_unit(proportional_term, units_scaling_multiplier)
     on_var_type = typeof(get_default_on_variable(d))
     for t in time_steps
-        sos_status = _get_sos_value(container, W, d)
-        bin = IOM._determine_bin_lhs(
-            container, sos_status, V, name, t; on_var_type = on_var_type,
-        )
+        bin = IOM.get_on_status(
+            container, W, d, t; on_var_type = on_var_type, commitment_first = true)
         JuMP.add_to_expression!(
             expression[name, t], pmin[t] * prop_term_per_unit * dt, bin)
         JuMP.add_to_expression!(
@@ -2927,23 +2943,23 @@ end
 # Compact formulation does not accept QuadraticCurve fuel — the SOS gating breaks down
 # for quadratic terms.
 _add_compact_fuel_consumption_term!(
-    ::OptimizationContainer, ::Type{W}, _, _, ::PSY.ThermalGen, ::PSY.EnergyInputCurve,
-    ::PSY.QuadraticCurve, ::Float64, ::Float64, ::Float64, _,
+    ::OptimizationContainer, ::Type{W}, _, _, ::PSY.ThermalGen,
+    ::PSY.QuadraticCurve, ::Float64, ::Float64, _,
 ) where {W <: AbstractDeviceFormulation} =
     error("Quadratic Curves are not accepted with Compact Formulation: $W")
 
 _add_compact_fuel_consumption_term!(
     ::OptimizationContainer, ::Type{<:AbstractDeviceFormulation},
-    _, _, ::PSY.ThermalGen, ::PSY.EnergyInputCurve, ::PSY.PiecewisePointCurve,
-    ::Float64, ::Float64, ::Float64, _) = nothing
+    _, _, ::PSY.ThermalGen, ::PSY.PiecewisePointCurve,
+    ::Float64, ::Float64, _) = nothing
 _add_compact_fuel_consumption_term!(
     ::OptimizationContainer, ::Type{<:AbstractDeviceFormulation},
-    _, _, ::PSY.ThermalGen, ::PSY.EnergyInputCurve, ::PSY.IncrementalCurve,
-    ::Float64, ::Float64, ::Float64, _) = nothing
+    _, _, ::PSY.ThermalGen, ::PSY.IncrementalCurve,
+    ::Float64, ::Float64, _) = nothing
 _add_compact_fuel_consumption_term!(
     ::OptimizationContainer, ::Type{<:AbstractDeviceFormulation},
-    _, _, ::PSY.ThermalGen, ::PSY.EnergyInputCurve, ::PSY.AverageRateCurve,
-    ::Float64, ::Float64, ::Float64, _) = nothing
+    _, _, ::PSY.ThermalGen, ::PSY.AverageRateCurve,
+    ::Float64, ::Float64, _) = nothing
 
 function add_to_expression!(
     container::OptimizationContainer,
@@ -2959,18 +2975,18 @@ function add_to_expression!(
 }
     variable = get_variable(container, U, V)
     time_steps = get_time_steps(container)
-    base_power = get_model_base_power(container)
     resolution = get_resolution(container)
     dt = Dates.value(resolution) / MILLISECONDS_IN_HOUR
     for d in devices
         var_cost = _get_cost_if_exists(PSY.get_operation_cost(d))
         _fills_consumption_expression(var_cost, T) || continue
         expression = get_expression(container, T, V)
-        device_base_power = PSY.get_base_power(d, u"NU")
         value_curve = PSY.get_value_curve(var_cost)
+        multiplier =
+            units_scaling_multiplier(container, d, var_cost)
         _add_compact_fuel_consumption_term!(
-            container, W, expression, variable, d, var_cost, value_curve,
-            base_power, device_base_power, dt, time_steps,
+            container, W, expression, variable, d, value_curve,
+            multiplier, dt, time_steps,
         )
     end
 end
@@ -3071,30 +3087,6 @@ function add_to_expression!(
     component::T,
     time_period::Int,
 ) where {S <: Union{CostExpressions, EnergyInputConsumptionExpression}, T <: PSY.Component}
-    if has_container_key(container, S, T)
-        device_cost_expression = get_expression(container, S, T)
-        component_name = PSY.get_name(component)
-        JuMP.add_to_expression!(
-            device_cost_expression[component_name, time_period],
-            cost_expression,
-        )
-    end
-    return
-end
-
-# Add a reserve service's demand-curve cost term into the dense `(service_name, time)`
-# cost-expression container at this service/time slot (a no-op if the container was not built).
-# Same shape as the device `ProductionCostExpression` path above.
-function add_to_expression!(
-    container::OptimizationContainer,
-    ::Type{S},
-    cost_expression::JuMP.AbstractJuMPScalar,
-    component::T,
-    time_period::Int,
-) where {
-    S <: CostExpressions,
-    T <: PSY.AbstractReserve,
-}
     if has_container_key(container, S, T)
         device_cost_expression = get_expression(container, S, T)
         component_name = PSY.get_name(component)

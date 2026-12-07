@@ -26,6 +26,7 @@ function IOM.DecisionModel(
         settings,
         nothing;
         name = name,
+        POM._system_kwargs(sys)...,
     )
 end
 
@@ -82,6 +83,7 @@ function IOM.DecisionModel(::Type{MockOperationProblem}; name = nothing, kwargs.
         settings,
         nothing;
         name = name,
+        POM._system_kwargs(sys)...,
     )
 end
 
@@ -109,6 +111,7 @@ function IOM.EmulationModel(::Type{MockEmulationProblem}; name = nothing, kwargs
         settings,
         nothing;
         name = name,
+        POM._system_kwargs(sys)...,
     )
 end
 
@@ -151,6 +154,26 @@ function mock_construct_devices!(
     models;
     built_for_recurrent_solves = false,
 )
+    _mock_prepare!(problem, models, built_for_recurrent_solves)
+    _mock_construct_stages!(problem, models)
+    return
+end
+
+# A rebuild as in `IOM.rebuild_model!`: the reset keeps the parameter containers, so the
+# second build reads the parameter values that the test wrote after the first build.
+function mock_rebuild_devices!(problem::IOM.DecisionModel{MockOperationProblem}, models)
+    container = IOM.get_optimization_container(problem)
+    IOM.set_rebuild_model!(IOM.get_settings(container), true)
+    IOM.reset_optimization_model!(container)
+    _mock_construct_stages!(problem, models)
+    return
+end
+
+function _mock_prepare!(
+    problem::IOM.DecisionModel{MockOperationProblem},
+    models,
+    built_for_recurrent_solves::Bool,
+)
     for model in models
         set_device_model!(problem.template, model)
         # The mock skips `validate_template!`, which is what fills the device cache the
@@ -164,6 +187,7 @@ function mock_construct_devices!(
         IOM.get_optimization_container(problem),
         IOM.get_network_model(template),
         IOM.get_system(problem),
+        POM._device_count(template, IOM.get_system(problem)),
     )
     IOM.get_network_model(template).subnetworks =
         PNM.find_subnetworks(IOM.get_system(problem))
@@ -180,6 +204,11 @@ function mock_construct_devices!(
     )
     IOM.get_optimization_container(problem).built_for_recurrent_solves =
         built_for_recurrent_solves
+    return
+end
+
+function _mock_construct_stages!(problem::IOM.DecisionModel{MockOperationProblem}, models)
+    template = IOM.get_template(problem)
     POM.initialize_system_expressions!(
         IOM.get_optimization_container(problem),
         IOM.get_network_model(template),
@@ -248,6 +277,7 @@ function setup_ic_model_container!(model::DecisionModel)
         IOM.get_optimization_container(model),
         IOM.get_network_model(IOM.get_template(model)),
         IOM.get_system(model),
+        POM._device_count(IOM.get_template(model), IOM.get_system(model)),
     )
 
     IOM.init_model_store_params!(model)

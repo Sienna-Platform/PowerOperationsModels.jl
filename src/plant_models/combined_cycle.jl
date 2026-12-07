@@ -526,11 +526,7 @@ system_slope(
     curve::PSY.EnergyInputCurve,
     slope::Float64,
 ) = get_proportional_cost_per_system_unit(
-    slope,
-    PSY.get_power_units(curve),
-    get_model_base_power(container),
-    PSY.get_base_power(device, u"NU"),
-)
+    slope, units_scaling_multiplier(container, device, curve))
 
 """
 The fuel a CT's exhaust follows at `t`. A linear curve is its own line under every
@@ -686,9 +682,7 @@ function lowest_breakpoint_output(
 ) where {D <: PSY.ThermalGen}
     data = IOM.get_piecewise_pointcurve_per_system_unit(
         device_breakpoints(devices_template, ct, value_curve),
-        PSY.get_power_units(curve),
-        get_model_base_power(container),
-        PSY.get_base_power(ct, u"NU"),
+        units_scaling_multiplier(container, ct, curve),
     )
     formulation = get_formulation(devices_template[nameof(D)])
     pmin = minimum(formulation_min_power(container, ct, formulation))
@@ -991,7 +985,7 @@ function add_duct_firing!(
     )
     fuel_cost = add_expression_container!(
         container, FuelCostExpression, PSY.CombinedCycleBlock, names, time_steps)
-    base_power = get_model_base_power(container)
+    base_power = get_global_normalization_constant(container)
     dt = IOM.get_resolution_in_hours(container)
     for (block, ca, feeding) in units
         name = PSY.get_name(ca)

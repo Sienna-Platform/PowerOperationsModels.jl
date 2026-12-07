@@ -600,7 +600,7 @@ A unit that carries both series must store the same windows in both: each `statu
 
 Start and stop variables follow from `OnVariable`, so an `OFFLINE` window forces a shutdown before it and a paid start after it.
 An `OFFLINE` step does not block `OfflineReserve`: an off unit supplies offline awards up to its `ActivePowerTimeSeriesParameter`, or its static maximum without one.
-A unit on outage that must not supply reserves also needs that series at 0 in those steps.
+A planned outage that also removes the unit's reserves uses the `"available"` series described below.
 
 The enum values are mapped to the bounds when the parameter is written, at build and at each simulation update, so new schedules need no rebuild.
 Devices without a series get no parameter and no constraint, so a model where no device carries one is unchanged.
@@ -609,6 +609,24 @@ A unit whose static `commitment_mode` is `MUST_RUN` has no `OnVariable`, so its 
 `FixedOutput` supports AC networks: for thermal devices its `ArgumentConstructStage` wires
 both `ActivePowerTimeSeriesParameter` and `ReactivePowerTimeSeriesParameter` into their
 respective balances under any `<:AbstractNetworkModel`.
+
+### Planned outages: `"available"` and `"status"`
+
+Two series can force a thermal unit off.
+Use `"available"` for a planned outage; `"status"` `OFFLINE` is a commitment restriction under unit commitment.
+
+|                    | `"available"` at 0                                                                                                                                                                  | `"status"` `OFFLINE`                                   |
+|:------------------ |:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |:------------------------------------------------------ |
+| Meaning            | Planned outage: the unit is out of service                                                                                                                                          | Commitment restriction: the unit may not be committed  |
+| Formulations       | Every formulation, dispatch and unit commitment                                                                                                                                     | Unit commitment formulations only                      |
+| Effect on the unit | Its output is zero at the out steps: its power, commitment and reserve variables are fixed to zero, and under `FixedOutput`, which has no variable, its injection is scaled to zero | ``u_t \le s_t``, with ``s_t = 0`` at `OFFLINE` steps   |
+| Reserves           | Removed: the unit offers no reserve, offline reserves included                                                                                                                      | Kept: offline reserves stay available                  |
+| Must-run units     | Applies: the unit is off at the out steps                                                                                                                                           | Ignored with a warning, since there is no `OnVariable` |
+| Simulation         | Changes the model's shape, so the model is rebuilt every step                                                                                                                       | Updated in place, without a rebuild                    |
+
+A unit under unit commitment that carries both series is off wherever either one says so, and only `"available"` removes its reserves.
+A must-run unit reads only `"available"`: it has no `OnVariable`, so it stays committed at `"status"` `OFFLINE` steps where it is available.
+The `"available"` series takes the values 0 and 1, and any other value fails the build.
 
 ## [RenewableGen Formulations](@id PowerSystems.RenewableGen-Formulations)
 
@@ -632,11 +650,11 @@ Hydro is the largest family. It splits by *which PSY device* the formulation att
 
 ### On `PSY.HydroGen`
 
-| Formulation                     | Variables                                                                 | Constraints                                                                    |
-|:------------------------------- |:------------------------------------------------------------------------- |:------------------------------------------------------------------------------ |
-| `HydroDispatchRunOfRiver`       | `ActivePowerVariable`, `ReactivePowerVariable`, `HydroEnergyOutput` (aux) | range limits + `ActivePowerVariableTimeSeriesLimitsConstraint`                 |
-| `HydroDispatchRunOfRiverBudget` | as above, **+ `HydroEnergyShortageVariable`** when `use_slacks`           | as above **+ `EnergyBudgetConstraint`** (optional `"interval"` meta container) |
-| `HydroCommitmentRunOfRiver`     | as above **+ `OnVariable`**                                               | semicontinuous range limits + TS limits                                        |
+| Formulation                     | Variables                                                                 | Constraints                                                                                           |
+|:------------------------------- |:------------------------------------------------------------------------- |:----------------------------------------------------------------------------------------------------- |
+| `HydroDispatchRunOfRiver`       | `ActivePowerVariable`, `ReactivePowerVariable`, `HydroEnergyOutput` (aux) | range limits + `ActivePowerVariableTimeSeriesLimitsConstraint`                                        |
+| `HydroDispatchRunOfRiverBudget` | as above, **+ `HydroEnergyShortageVariable`** when `use_slacks`           | as above **+ `EnergyBudgetConstraint`** (optional `"interval"` meta container)                        |
+| `HydroCommitmentRunOfRiver`     | as above **+ `OnVariable`**                                               | semicontinuous range limits + TS limits, **+ `EnergyBudgetConstraint`** with `"hydro_budget" => true` |
 
 ### On `PSY.HydroReservoir`
 
@@ -659,6 +677,14 @@ Hydro is the largest family. It splits by *which PSY device* the formulation att
 `ActivePowerPumpVariable` enters `ActivePowerBalance` with multiplier `-1.0` — pumping is a
 withdrawal. The three water-flow turbine formulations are collected by the union alias
 `HydroTurbineWaterFormulation`.
+
+`HydroDispatchRunOfRiver`, `HydroTurbineEnergyDispatch` and `HydroPumpEnergyDispatch` add
+`RampConstraint` rows for a unit with ramp limits. With `"reservation" => true`,
+`ReservationVariable` gates the pump rows, with the status before the first step from the
+`DeviceReservationStatus` initial condition. A run-of-river unit stays under its maximum
+active power series. When the series falls faster than the ramp-down limit, a unit above the
+falling cap cannot ramp down to it, and the model is infeasible. A unit that starts low can
+stay under the cap. Set `use_slacks = true` on that `DeviceModel` to relax the rows.
 
 All hydro constructors are bound `<:AbstractNetworkModel` as well as `<:AbstractActivePowerModel`,
 so every formulation in this section supports AC networks: `HydroCommitmentRunOfRiver`,
@@ -954,23 +980,26 @@ model, the sum nets in served regulation reserves (`HydroServedReserveUpExpressi
 There are **two** piecewise-linear cost formulations, and which one you get is decided by the
 *shape of the cost data*, not by a flag:
 
-|                    | Lambda (convex combination)                                             | Delta (incremental block offer)                                                               |
-|:------------------ |:----------------------------------------------------------------------- |:--------------------------------------------------------------------------------------------- |
-| Triggered by       | `PiecewisePointCurve` — absolute (power, cost) breakpoints              | `PiecewiseIncrementalCurve` / `PiecewiseAverageCurve` — per-segment slopes                    |
-| Variable           | `PiecewiseLinearCostVariable` (``\lambda \in [0,1]``)                   | `PiecewiseLinearBlockIncrementalOffer` / `…DecrementalOffer` (``\delta \ge 0``)               |
-| Linking constraint | `PiecewiseLinearCostConstraint`: ``p = \sum_i \lambda_i P_i``           | block-offer constraint: ``p = \sum_k \delta_k + P_{min}``                                     |
-| Normalization      | `PiecewiseLinearCostNormalizationConstraint`: ``\sum_i \lambda_i = u``  | none                                                                                          |
-| Segment bounds     | none                                                                    | ``\delta_k \le P_{k+1} - P_k``                                                                |
-| SOS2               | **only when the curve is non-convex** — then the problem becomes a MILP | **never** — the segment-width bounds enforce ordering, so even a non-convex curve stays an LP |
+|                    | Lambda (convex combination)                                             | Delta (incremental block offer)                                                                                   |
+|:------------------ |:----------------------------------------------------------------------- |:----------------------------------------------------------------------------------------------------------------- |
+| Triggered by       | `PiecewisePointCurve` — absolute (power, cost) breakpoints              | `PiecewiseIncrementalCurve` / `PiecewiseAverageCurve` — per-segment slopes                                        |
+| Variable           | `PiecewiseLinearCostVariable` (``\lambda \in [0,1]``)                   | `PiecewiseLinearBlockIncrementalOffer` / `…DecrementalOffer` / `PiecewiseLinearBlockCostCurve` (``\delta \ge 0``) |
+| Linking constraint | `PiecewiseLinearCostConstraint`: ``p = \sum_i \lambda_i P_i``           | block-offer constraint: ``p = \sum_k \delta_k + P_{min}``                                                         |
+| Normalization      | `PiecewiseLinearCostNormalizationConstraint`: ``\sum_i \lambda_i = u``  | none                                                                                                              |
+| Segment bounds     | none                                                                    | ``\delta_k \le P_{k+1} - P_k``                                                                                    |
+| SOS2               | **only when the curve is non-convex** — then the problem becomes a MILP | **never** — the segment-width bounds enforce ordering, so even a non-convex curve stays an LP                     |
 
 The lambda normalization couples to the commitment status: its right-hand side is `1.0` with no
 commitment, the `OnStatusParameter` for a compact dispatch, or the `OnVariable` for a unit
 commitment.
 
-Offer *direction* selects the delta family: generation is an `IncrementalOffer`; the charging side
-of storage, the import side of a `Source`, and controllable loads are `DecrementalOffer` (negative
-objective sign). Operating reserve demand curves are also decremental, because a
-willingness-to-pay curve is concave.
+The cost *sense* selects the delta family. Generation offers use `IncrementalOffer`. The charging
+side of storage, the import side of a `Source`, and controllable loads use `DecrementalOffer`
+(negative objective sign). Operating reserve demand curves are also decremental, because a
+willingness-to-pay curve is concave. A plain time series `CostCurve` that is not an offer uses
+`CostCurveSense` and the `PiecewiseLinearBlockCostCurve` variables. Only the dispatch
+formulations of thermal, renewable and hydro units support it; unit commitment, controllable
+loads, `StorageCost` and `HybridSystem` throw an `ArgumentError`.
 
 ## [When to use `meta` versus a new key type](@id meta_vs_key_type)
 

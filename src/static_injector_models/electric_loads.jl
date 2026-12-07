@@ -114,9 +114,6 @@ get_variable_binary(::Type{ShiftDownActivePowerVariable}, ::Type{<:PSY.ElectricL
 get_variable_lower_bound(::Type{ShiftDownActivePowerVariable}, d::PSY.ElectricLoad, ::Type{PowerLoadShift}) = 0.0
 get_variable_upper_bound(::Type{ShiftDownActivePowerVariable}, d::PSY.ElectricLoad, ::Type{PowerLoadShift}) = nothing # Unbounded above by default, but can be limited by time series parameters
 
-variable_cost(cost::PSY.OperationalCost, ::Type{ShiftUpActivePowerVariable}, ::Type{<:PSY.ElectricLoad}, ::Type{<:AbstractControllablePowerLoadFormulation})=PSY.get_variable_operation_cost(cost)
-variable_cost(cost::PSY.OperationalCost, ::Type{ShiftDownActivePowerVariable}, ::Type{<:PSY.ElectricLoad}, ::Type{<:AbstractControllablePowerLoadFormulation})=PSY.get_variable_operation_cost(cost)
-
 ########################### Reserve provision, ElectricLoad ################################
 # The inverse of a generator: up reserve is shed (P - r_up >= 0), down reserve is extra
 # consumption (P + r_down <= forecast). OfflineReserve (non-spin) is upward-only, so a
@@ -221,11 +218,16 @@ function add_expressions!(
     shift_down = get_variable(container, ShiftDownActivePowerVariable, D)
     param_container = get_parameter(container, ActivePowerTimeSeriesParameter, D)
     multiplier = get_multiplier_array(param_container)
-    for t in time_steps, d in devices
+    status = get_component_statuses(container, D)
+    for d in devices
         name = PSY.get_name(d)
-        expression[name, t] =
-            get_parameter_column_refs(param_container, name)[t] * multiplier[name, t] +
-            shift_up[name, t] - shift_down[name, t]
+        status_row = _status_row(status, name, time_steps)
+        refs = get_parameter_column_refs(param_container, name)
+        for t in time_steps
+            expression[name, t] =
+                refs[t] * (multiplier[name, t] * status_row[t]) +
+                shift_up[name, t] - shift_down[name, t]
+        end
     end
     return
 end
@@ -384,7 +386,7 @@ function add_constraints!(
 end
 
 # Only `min` is used: it is the shed floor. The forecast parameter sets the upper bound.
-get_min_max_limits(
+get_min_max_bounds(
     d::PSY.ControllableLoad,
     ::Type{ActivePowerVariableLimitsConstraint},
     ::Type{PowerLoadDispatch},
@@ -393,13 +395,13 @@ get_min_max_limits(
 # An unoffered load ignores `min` everywhere. Its power variable is fixed at 0 and its
 # up-reserve sheds from the full `max_active_power`. An event-covered load has a
 # status-gated floor instead (see `_add_outage_load_floor!`).
-function IOM.get_min_max_limit_values(
+function IOM.get_min_max_bound_values(
     container::OptimizationContainer,
     ::Type{ActivePowerVariableLimitsConstraint},
     d::V,
     model::DeviceModel{V, PowerLoadDispatch},
 ) where {V <: PSY.ControllableLoad}
-    limits = get_min_max_limits(d, ActivePowerVariableLimitsConstraint, PowerLoadDispatch)
+    limits = get_min_max_bounds(d, ActivePowerVariableLimitsConstraint, PowerLoadDispatch)
     if _is_costless_offer(d, PSY.get_operation_cost(d)) || _is_event_covered(model, d)
         limits = (min = 0.0, max = limits.max)
     end
@@ -443,7 +445,7 @@ function add_constraints!(
 end
 
 # Only `min` is consumed (shed floor); the upper bound rides the forecast parameter.
-get_min_max_limits(
+get_min_max_bounds(
     d::PSY.ControllableLoad,
     ::Type{ActivePowerVariableLimitsConstraint},
     ::Type{PowerLoadInterruption},
@@ -727,15 +729,15 @@ function _is_costless_offer(d::PSY.Component, cost::MBC_TYPES)
 end
 _is_costless_offer(::PSY.Component, ::PSY.OperationalCost) = false
 
-_has_offer_in_any_window(::PSY.Component, curve) = IOM.is_nontrivial_offer(curve)
+_has_offer_in_any_window(::PSY.Component, curve) = IOM.is_nontrivial_curve(curve)
 
 # The pin holds for the full simulation, so a real bid in any later window makes the side an
-# offer. `!iszero` keeps a NaN-first curve as an offer, the same as the IOM check.
+# offer. `!iszero` keeps a NaN-first curve as an offer, so the IOM build check rejects it.
 function _has_offer_in_any_window(
     d::PSY.Component,
     curve::PSY.CostCurve{<:IS.TimeSeriesPiecewiseIncrementalCurve},
 )
-    IOM.is_nontrivial_offer(curve) || return false
+    IOM.is_nontrivial_curve(curve) || return false
     forecast = IS.get_time_series(d, IS.get_time_series_key(curve))
     for it in IS.get_initial_times(forecast),
         fd in IS.get_time_series_values(d, forecast; start_time = it)

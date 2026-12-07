@@ -28,7 +28,7 @@ end
     # read_expression returns BThetaBranchFlow in natural units (MW);
     # VoltageAngle is unitless (radians, no conversion). Divide flow by base_power.
     res = IOM.OptimizationProblemOutputs(model)
-    base_power = IOM.get_model_base_power(res)
+    base_power = IOM.get_global_normalization_constant(res)
     pflow =
         read_expression(res, "BThetaBranchFlow__Line"; table_format = TableFormat.WIDE)
     va = read_variable(res, "VoltageAngle__ACBus"; table_format = TableFormat.WIDE)

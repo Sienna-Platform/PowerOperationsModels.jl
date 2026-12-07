@@ -59,13 +59,11 @@ abstract type AbstractDCPLLNetworkModel <: AbstractDCPNetworkModel end
 # Type Aliases
 #################################################################################
 const IS = InfrastructureSystems
-const ISOPT = InfrastructureSystems.Optimization
 
 const PSY = PowerSystems
 const PNM = PowerNetworkMatrices
 
-# Import abstract types from InfrastructureSystems.Optimization
-import InfrastructureSystems.Optimization:
+import InfrastructureOptimizationModels:
     VariableType,
     ConstraintType,
     AuxVariableType,
@@ -75,17 +73,19 @@ import InfrastructureSystems.Optimization:
     TimeSeriesParameter,
     ObjectiveFunctionParameter
 
-# Import formulation abstract types from InfrastructureSystems.Optimization
-# Note: AbstractPTDFNetworkModel is defined in this package (network_formulations.jl)
-# as a subtype of AbstractDCPNetworkModel.
-import InfrastructureSystems.Optimization:
+import InfrastructureOptimizationModels:
     AbstractDeviceFormulation,
-    AbstractThermalFormulation,
-    AbstractLoadFormulation,
-    AbstractRenewableFormulation,
     AbstractServiceFormulation,
-    AbstractReservesFormulation,
     AbstractHVDCNetworkModel
+
+"Supertype of the thermal generator formulations."
+abstract type AbstractThermalFormulation <: AbstractDeviceFormulation end
+"Supertype of the renewable generator formulations."
+abstract type AbstractRenewableFormulation <: AbstractDeviceFormulation end
+"Supertype of the load formulations."
+abstract type AbstractLoadFormulation <: AbstractDeviceFormulation end
+"Supertype of the reserve service formulations."
+abstract type AbstractReservesFormulation <: AbstractServiceFormulation end
 
 #################################################################################
 # Import InfrastructureOptimizationModels early for base functions
@@ -105,7 +105,9 @@ import InfrastructureOptimizationModels:
     requires_all_branch_models,
     supports_branch_filtering,
     ignores_branch_filtering,
-    branches_modeled
+    branches_modeled,
+    # Model rebuilds (`IOM.rebuild_model!`) build through this extension point
+    build_problem!
 
 # Import functions that POM extends with device-specific implementations
 import InfrastructureOptimizationModels:
@@ -132,8 +134,12 @@ import InfrastructureOptimizationModels:
     instantiate_network_model!,
     # Parameter addition (POM provides concrete implementations)
     add_parameters!,
-    # Cost/status functions (IOM has default stubs, POM adds device-specific methods)
-    get_operation_cost,
+    # Per-device cost hooks (IOM has error defaults, POM reads the PSY operation cost)
+    add_variable_cost_per_device!,
+    add_start_up_cost_per_device!,
+    add_shut_down_cost_per_device!,
+    add_proportional_cost_per_device!,
+    add_proportional_cost_maybe_time_variant_per_device!,
     # Build-pipeline extension points (IOM declares stubs, POM extends)
     calculate_aux_variable_value!,
     is_from_evaluator,
@@ -156,7 +162,8 @@ import InfrastructureOptimizationModels:
     add_service_variables!,
     add_proportional_cost_invariant!,
     requires_initialization,
-    get_min_max_limits,
+    get_min_max_bounds,
+    get_variable_cost_bounds,
     start_up_cost,
     _get_initial_condition_type,
     set_ic_quantity!,
@@ -170,23 +177,17 @@ import InfrastructureOptimizationModels:
 # Market bid cost: import IOM functions that POM extends with device-specific methods
 import InfrastructureOptimizationModels:
     _consider_parameter,
-    validate_occ_component,
-    _include_min_gen_power_in_constraint,
-    _include_constant_min_gen_power_in_constraint,
     add_variable_cost_to_objective!,
-    _vom_offer_direction,
-    add_pwl_constraint_delta!,
-    add_pwl_term_delta!,
     # Internal utilities used by market bid overrides and proportional_cost
     is_time_variant,
     apply_maybe_across_time_series,
     _validate_eltype,
     objective_function_multiplier,
-    get_piecewise_curve_per_system_unit,
-    add_pwl_block_offer_constraints!,
     has_service_model,
-    IncrementalOffer,
-    DecrementalOffer,
+    add_pwl_cost_term!,
+    get_pwl_anchor_points,
+    get_pwl_offset_multipliers,
+    has_pwl_offset,
     add_constraint_dual!,
     assign_dual_variable!,
     _calculate_dual_variable_value!,
@@ -242,6 +243,7 @@ import InfrastructureOptimizationModels:
 # and extend should_write_resulting_value/convert_output_to_natural_units
 #################################################################################
 include("core/definitions.jl")
+include("core/offer_curve_types.jl")
 include("core/problem_types.jl")
 include("core/interfaces.jl")
 include("core/default_interface_methods.jl")
@@ -256,6 +258,7 @@ include("core/formulations.jl")
 include("core/plant_model.jl")
 include("core/bilinear_configs.jl")
 include("core/network_formulations.jl")
+include("core/topology_schedule.jl")
 include("core/branch_slack_specs.jl")
 include("core/problem_template.jl")
 include("core/feedforward_interface.jl")
@@ -278,6 +281,9 @@ include("common_models/objective_function.jl")
 include("common_models/add_parameters.jl")
 include("common_models/lhs_parameters.jl")
 include("common_models/min_active_power.jl")
+include("common_models/component_statuses.jl")
+include("common_models/topology.jl")
+include("common_models/out_of_service.jl")
 include("feedforward/feedforward_arguments.jl")
 include("feedforward/feedforward_constraints.jl")
 include("common_models/make_system_expressions.jl")
@@ -290,6 +296,7 @@ include("common_models/converter_control.jl")
 
 # Market bid cost plumbing (PSY orchestration moved out of IOM). Must be included
 # before device-specific files that reference MBC_TYPES / IEC_TYPES.
+include("core/iom_psy_bridges.jl")
 include("common_models/market_bid_plumbing.jl")
 
 include("event_models/event_arguments.jl")
@@ -394,7 +401,6 @@ include("utils/generate_valid_formulations.jl")
 include("utils/print.jl")
 
 # Import private/internal helpers (use import to avoid undeclared warning)
-import InfrastructureOptimizationModels: _get_ramp_constraint_devices
 import InfrastructureOptimizationModels:
     get_param_eltype,
     CONTAINER_KEY_EMPTY_META
@@ -410,6 +416,8 @@ import InfrastructureOptimizationModels:
 
 # Functions defined in POM (core/interfaces.jl)
 export construct_device!
+export is_must_run
+export units_scaling_multiplier
 export construct_service!
 export add_to_objective_function!
 export add_constraints!
@@ -480,6 +488,9 @@ export AvailableStatusParameter
 export ActivePowerOffsetParameter
 export ReactivePowerOffsetParameter
 export AvailableStatusChangeCountdownParameter
+export ComponentStatusParameter
+export BranchStatusParameter
+export InjectorStatusParameter
 export ActivePowerOutageConstraint
 export ReactivePowerOutageConstraint
 export ActivePowerPumpOutageConstraint
@@ -487,6 +498,7 @@ export ActivePowerPumpOutageConstraint
 # Initial Conditions Quantities
 export DevicePower
 export DeviceStatus
+export DeviceReservationStatus
 export InitialTimeDurationOn
 export InitialTimeDurationOff
 export InitialEnergyLevel
@@ -517,9 +529,6 @@ export TimeDurationOff
 export ZipLoadActivePower
 export ZipLoadReactivePower
 
-# Alias for InfrastructureSystems.Optimization needed by tests
-export ISOPT
-
 # Re-export TableFormat from InfrastructureSystems (via IOM)
 export TableFormat
 
@@ -541,7 +550,7 @@ export read_duals
 export read_parameters
 export read_aux_variables
 export read_expressions
-export get_problem_base_power
+export get_global_normalization_constant
 export get_objective_value
 export read_optimizer_stats
 
@@ -810,6 +819,8 @@ export ReserveCoverageConstraint
 export ReserveCoverageConstraintEndOfPeriod
 export ReserveCompleteCoverageConstraint
 export ReserveCompleteCoverageConstraintEndOfPeriod
+export ReserveDeploymentPowerConstraint
+export ReserveCompleteDeploymentPowerConstraint
 export StorageTotalReserveConstraint
 export ReserveDischargeConstraint
 export ReserveChargeConstraint
@@ -875,6 +886,27 @@ export ActivePowerOutVariableTimeSeriesLimitsConstraint
 export ActivePowerInVariableTimeSeriesLimitsConstraint
 export PiecewiseLinearBlockIncrementalOfferConstraint
 export PiecewiseLinearBlockDecrementalOfferConstraint
+export PiecewiseLinearBlockIncrementalWidthConstraint
+export PiecewiseLinearBlockDecrementalWidthConstraint
+export PiecewiseLinearBlockCostCurveConstraint
+export PiecewiseLinearBlockCostCurveWidthConstraint
+export ReserveOfferBlockWidthConstraint
+export OfferDirection
+export IncrementalOffer
+export DecrementalOffer
+export CostCurveSense
+export get_pwl_cost_sense
+export IncrementalCostAtMinParameter
+export DecrementalCostAtMinParameter
+export IncrementalPiecewiseLinearSlopeParameter
+export DecrementalPiecewiseLinearSlopeParameter
+export IncrementalPiecewiseLinearBreakpointParameter
+export DecrementalPiecewiseLinearBreakpointParameter
+export CostCurvePiecewiseLinearSlopeParameter
+export CostCurvePiecewiseLinearBreakpointParameter
+export PiecewiseLinearBlockIncrementalOffer
+export PiecewiseLinearBlockDecrementalOffer
+export PiecewiseLinearBlockCostCurve
 export RampConstraint
 export RampLimitConstraint
 export CopperPlateBalanceConstraint
@@ -981,6 +1013,8 @@ export OnStatusParameter
 # Device Formulation Abstract Types
 export AbstractDeviceFormulation
 export AbstractThermalFormulation
+export AbstractThermalDispatchFormulation
+export AbstractThermalUnitCommitment
 export AbstractLoadFormulation
 export AbstractRenewableFormulation
 export AbstractBranchFormulation
@@ -1076,7 +1110,6 @@ export SecurityConstrainedRampReserve
 #################################################################################
 # Exports - Network Formulation Types (defined in core/network_formulations.jl)
 #################################################################################
-# Power Model Abstract Type (from IS.Optimization)
 export AbstractNetworkModel
 
 # Concrete Network Formulations
@@ -1090,7 +1123,7 @@ export AreaPTDFNetworkModel
 export optimizer_with_attributes
 
 # Network formulation types (DCPNetworkModel/ACPNetworkModel/ACRNetworkModel/NFANetworkModel
-# defined in core/network_formulations.jl; abstract roots come from IS.Optimization or POM)
+# defined in core/network_formulations.jl; abstract roots come from IOM or POM)
 export DCPNetworkModel
 export ACPNetworkModel
 export ACRNetworkModel
@@ -1122,7 +1155,6 @@ export ZeroImpedanceBranchReduction
 
 # Other utilities
 export get_name
-export get_model_base_power
 export get_optimizer_stats
 export get_resolution
 

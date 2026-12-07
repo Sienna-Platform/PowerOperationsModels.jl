@@ -211,7 +211,10 @@ end
     @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.BUILT
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 
-    sys_dir = joinpath(output_dir, IOM.make_system_dirname(IOM.get_system(model)))
+    sys_dir = joinpath(
+        output_dir,
+        IOM.make_system_dirname(PSY.get_system_uuid(IOM.get_system(model))),
+    )
     # Assert on the document, not the directory: a directory's mtime does not reliably
     # change when a file inside it is rewritten.
     sys_document = joinpath(sys_dir, PSY.SYSTEM_DOCUMENT_FILE)
@@ -287,7 +290,7 @@ end
     @test solve!(model_no_write) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     sys_dir_no_write = joinpath(
         output_dir_no_write,
-        IOM.make_system_dirname(IOM.get_system(model_no_write)),
+        IOM.make_system_dirname(PSY.get_system_uuid(IOM.get_system(model_no_write))),
     )
     @test !ispath(sys_dir_no_write)
 end
@@ -433,7 +436,7 @@ end
     res = OptimizationProblemOutputs(model)
     @test length(list_variable_names(res)) == 1
     @test length(list_dual_names(res)) == 1
-    @test get_model_base_power(res) == 100.0
+    @test get_global_normalization_constant(res) == 100.0
     @test isa(get_objective_value(res), Float64)
     @test isa(res.variable_values, Dict{IOM.VariableKey, DataFrames.DataFrame})
     @test isa(
@@ -1095,7 +1098,7 @@ end
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.BUILT
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-    sys_dir = joinpath(output_dir, IOM.make_system_dirname(sys))
+    sys_dir = joinpath(output_dir, IOM.make_system_dirname(PSY.get_system_uuid(sys)))
     restored = PSY.from_file(sys_dir; time_series_read_only = true)
     line2 = get_component(PSY.Line, restored, rating_line)
     @test "branch_rating" in [IS.get_name(md) for md in IS.list_time_series_metadata(line2)]
@@ -1131,7 +1134,7 @@ end
     # on; this checks the plain solve succeeds instead.
     @test solve!(model_nr) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     restored_nr = PSY.from_file(
-        joinpath(output_dir_nr, IOM.make_system_dirname(sys));
+        joinpath(output_dir_nr, IOM.make_system_dirname(PSY.get_system_uuid(sys)));
         time_series_read_only = true,
     )
     @test length(collect(get_components(PSY.Line, restored_nr))) ==
@@ -1173,13 +1176,25 @@ end
     load = first(PSY.get_components(PSY.PowerLoad, sys_sts))
     sts = PSY.get_time_series(PSY.SingleTimeSeries, load, "max_active_power")
     settings = IOM.Settings(sys_sts; horizon = Dates.Hour(24), resolution = Dates.Hour(1))
-    container =
-        IOM.OptimizationContainer(sys_sts, settings, JuMP.Model(), PSY.SingleTimeSeries)
+    container = IOM.OptimizationContainer(
+        settings,
+        JuMP.Model(),
+        PSY.SingleTimeSeries;
+        global_normalization_constant = PSY.get_base_power(sys_sts, u"NU"),
+        system_uuid = PSY.get_system_uuid(sys_sts),
+    )
     @test IOM.get_initial_time(container) == IOM.UNSET_INI_TIME
     IOM.init_optimization_container!(
         container,
         NetworkModel(CopperPlateNetworkModel),
         sys_sts,
+        length(
+            IOM.get_available_components(
+                NetworkModel(CopperPlateNetworkModel),
+                IS.InfrastructureSystemsComponent,
+                sys_sts,
+            ),
+        ),
     )
     @test IOM.get_initial_time(container) == IS.get_initial_timestamp(sts)
 end
