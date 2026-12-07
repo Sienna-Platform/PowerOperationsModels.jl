@@ -512,6 +512,137 @@ end
     @test holds == [false, true, true, true]
 end
 
+@testset "Storage reserve power rows span the deployment without reservation" begin
+    sys = _storage_reserve_coverage_system()
+    bat = first(get_components(EnergyReservoirStorage, sys))
+    out_limits = get_output_active_power_limits(bat, u"SU")
+    in_limits = get_input_active_power_limits(bat, u"SU")
+    container = _storage_reserve_coverage_model(sys, false)
+    V = EnergyReservoirStorage
+    name = get_name(bat)
+    p_in = IOM.get_variable(container, ActivePowerInVariable, V)
+    p_out = IOM.get_variable(container, ActivePowerOutVariable, V)
+    horizon = last(axes(p_out)[2])
+    # Reserve3 (up, 4 steps) reaches 3 later steps; Reserve4 (down, 1.5 steps) reaches 1.
+    for (service, side, n_rows) in (
+        (get_component(OnlineReserve{ReserveUp}, sys, "Reserve3"), "discharge", 4),
+        (get_component(OnlineReserve{ReserveDown}, sys, "Reserve4"), "charge", 2),
+    )
+        meta = POM._service_container_meta(service)
+        r_dis = IOM.get_variable(container, AncillaryServiceVariableDischarge, V, meta)
+        r_ch = IOM.get_variable(container, AncillaryServiceVariableCharge, V, meta)
+        rows = IOM.get_constraint(
+            container, ReserveDeploymentPowerConstraint(), V, "$(meta)_$(side)")
+        @test axes(rows)[3] == 2:n_rows
+        up = _is_up_reserve(service)
+        for t in (1, 2, horizon), k in 2:n_rows
+            c = JuMP.constraint_object(rows[name, t, k])
+            s = min(t - 1 + k, horizon)
+            @test JuMP.coefficient(c.func, r_dis[name, t]) ≈ 1.0
+            @test JuMP.coefficient(c.func, r_ch[name, t]) ≈ 1.0
+            if up
+                @test JuMP.coefficient(c.func, p_out[name, s]) ≈ 1.0
+                @test JuMP.coefficient(c.func, p_in[name, s]) ≈ -1.0
+                @test c.set == MOI.LessThan(out_limits.max - in_limits.min)
+            else
+                @test JuMP.coefficient(c.func, p_out[name, s]) ≈ -1.0
+                @test JuMP.coefficient(c.func, p_in[name, s]) ≈ 1.0
+                @test c.set == MOI.LessThan(in_limits.max - out_limits.min)
+            end
+        end
+    end
+    # The 60 s ORDC1 ends inside its own step and gets no power rows.
+    meta1 =
+        POM._service_container_meta(get_component(OnlineReserve{ReserveUp}, sys, "ORDC1"))
+    @test !IOM.has_container_key(
+        container, ReserveDeploymentPowerConstraint, V, "$(meta1)_discharge")
+end
+
+@testset "Storage reserve power rows reject an award the next step cannot deliver" begin
+    # An up award at step 1 made by stopping charging, while step 2 discharges at its limit
+    # with no charging left to stop. The award holds in step 1 but not in step 2.
+    sys = _storage_reserve_coverage_system()
+    bat = first(get_components(EnergyReservoirStorage, sys))
+    out_limits = get_output_active_power_limits(bat, u"SU")
+    in_limits = get_input_active_power_limits(bat, u"SU")
+    container = _storage_reserve_coverage_model(sys, false)
+    V = EnergyReservoirStorage
+    name = get_name(bat)
+    service = get_component(OnlineReserve{ReserveUp}, sys, "Reserve3")
+    meta = POM._service_container_meta(service)
+    p_in = IOM.get_variable(container, ActivePowerInVariable, V)
+    p_out = IOM.get_variable(container, ActivePowerOutVariable, V)
+    r_ch = IOM.get_variable(container, AncillaryServiceVariableCharge, V, meta)
+    rows = IOM.get_constraint(
+        container, ReserveDeploymentPowerConstraint(), V, "$(meta)_discharge")
+    award = 0.5 * (in_limits.max - in_limits.min)
+    holds(plan) =
+        map(2:4) do k
+            c = JuMP.constraint_object(rows[name, 1, k])
+            JuMP.value(v -> get(plan, v, 0.0), c.func) <= c.set.upper + 1e-9
+        end
+    plan = Dict(
+        p_in[name, 1] => in_limits.min + award,
+        r_ch[name, 1] => award,
+        p_out[name, 2] => out_limits.max,
+        p_in[name, 2] => in_limits.min,
+    )
+    @test holds(plan) == [false, true, true]
+    plan[p_in[name, 2]] = in_limits.min + award
+    @test holds(plan) == [true, true, true]
+end
+
+@testset "Storage complete power rows count the products still deploying" begin
+    sys = _storage_reserve_coverage_system()
+    bat = first(get_components(EnergyReservoirStorage, sys))
+    out_limits = get_output_active_power_limits(bat, u"SU")
+    in_limits = get_input_active_power_limits(bat, u"SU")
+    container = _storage_reserve_coverage_model(sys, false; complete_coverage = true)
+    V = EnergyReservoirStorage
+    name = get_name(bat)
+    p_in = IOM.get_variable(container, ActivePowerInVariable, V)
+    p_out = IOM.get_variable(container, ActivePowerOutVariable, V)
+    horizon = last(axes(p_out)[2])
+    meta3 = POM._service_container_meta(
+        get_component(OnlineReserve{ReserveUp}, sys, "Reserve3"))
+    meta1 = POM._service_container_meta(
+        get_component(OnlineReserve{ReserveUp}, sys, "ORDC1"))
+    r3_dis = IOM.get_variable(container, AncillaryServiceVariableDischarge, V, meta3)
+    r3_ch = IOM.get_variable(container, AncillaryServiceVariableCharge, V, meta3)
+    r1_dis = IOM.get_variable(container, AncillaryServiceVariableDischarge, V, meta1)
+    r1_ch = IOM.get_variable(container, AncillaryServiceVariableCharge, V, meta1)
+    # Up: ORDC1 (60 s) ends in step t, so the later steps hold only Reserve3 (4 steps).
+    rows = IOM.get_constraint(
+        container, ReserveCompleteDeploymentPowerConstraint(), V, "discharge")
+    @test axes(rows)[3] == 2:4
+    for t in (1, 2, horizon), k in 2:4
+        c = JuMP.constraint_object(rows[name, t, k])
+        s = min(t - 1 + k, horizon)
+        @test JuMP.coefficient(c.func, r3_dis[name, t]) ≈ 1.0
+        @test JuMP.coefficient(c.func, r3_ch[name, t]) ≈ 1.0
+        @test iszero(JuMP.coefficient(c.func, r1_dis[name, t]))
+        @test iszero(JuMP.coefficient(c.func, r1_ch[name, t]))
+        @test JuMP.coefficient(c.func, p_out[name, s]) ≈ 1.0
+        @test JuMP.coefficient(c.func, p_in[name, s]) ≈ -1.0
+        @test c.set == MOI.LessThan(out_limits.max - in_limits.min)
+    end
+    # Down has one product, Reserve4 (1.5 steps), so each complete row equals its
+    # per-product row.
+    meta4 = POM._service_container_meta(
+        get_component(OnlineReserve{ReserveDown}, sys, "Reserve4"))
+    rows = IOM.get_constraint(
+        container, ReserveCompleteDeploymentPowerConstraint(), V, "charge")
+    single = IOM.get_constraint(
+        container, ReserveDeploymentPowerConstraint(), V, "$(meta4)_charge")
+    @test axes(rows)[3] == 2:2
+    for t in (1, 2, horizon)
+        f = JuMP.constraint_object(rows[name, t, 2])
+        g = JuMP.constraint_object(single[name, t, 2])
+        @test JuMP.isequal_canonical(f.func, g.func)
+        @test f.set == g.set
+    end
+end
+
 @testset "Storage complete coverage spans the deployment without reservation" begin
     sys = _storage_reserve_coverage_system()
     bat = first(get_components(EnergyReservoirStorage, sys))

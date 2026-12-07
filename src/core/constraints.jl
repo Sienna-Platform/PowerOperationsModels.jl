@@ -1218,6 +1218,41 @@ The specified constraints are formulated as:
 struct ReserveCompleteCoverageConstraintEndOfPeriod <: ConstraintType end
 
 """
+Struct to specify that each reserve award of `StorageDispatchWithReserves` fits the power
+headroom in every later step its deployment reaches. Added with `reservation = false` and
+`reserve_coverage = true`, for products longer than one step.
+
+A deployment of the step-``t`` award lasting ``N_p`` steps reaches step ``t-1+k`` for
+``k = 2, \\dots, \\lceil N_p \\rceil``. Steps past the horizon hold step ``T``. Both awards of a
+product deliver it on either side:
+
+```math
+\\begin{align*}
+& sb_{std,p,t} + sb_{stc,p,t} \\le P^{max}_{ds} - p^{ds}_{s} + p^{ch}_{s} - P^{min}_{ch}, \\quad \\forall p \\in \\mathcal{P}^{as_{up}} \\\\
+& sb_{std,p,t} + sb_{stc,p,t} \\le p^{ds}_{s} - P^{min}_{ds} + P^{max}_{ch} - p^{ch}_{s}, \\quad \\forall p \\in \\mathcal{P}^{as_{dn}}
+\\end{align*}
+```
+
+with ``s = \\min(t-1+k, T)``. The step-``t`` award is checked in step ``t`` by
+[`ReserveDischargeConstraint`](@ref) and [`ReserveChargeConstraint`](@ref).
+"""
+struct ReserveDeploymentPowerConstraint <: ConstraintType end
+
+"""
+Struct to specify that all reserve awards of one direction of `StorageDispatchWithReserves`,
+deployed together, fit the power headroom in every later step the deployment reaches. Added
+with `reservation = false`, `reserve_coverage = true` and `complete_coverage = true`, when the
+longest product is longer than one step.
+
+Row ``(t, k)`` sums the step-``t`` awards of the products still deploying in step
+``s = \\min(t-1+k, T)``, ``\\lceil N_p \\rceil \\ge k``, against the same headroom as
+[`ReserveDeploymentPowerConstraint`](@ref). The containers are keyed by direction
+(`"discharge"` for up, `"charge"` for down). A device whose products end before step ``k``
+repeats the row at its own longest deployment.
+"""
+struct ReserveCompleteDeploymentPowerConstraint <: ConstraintType end
+
+"""
 Struct to specify an auxiliary constraint for adding charge and discharge into a single active power reserve variable.
 
 The specified constraint is formulated as:

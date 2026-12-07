@@ -1059,6 +1059,32 @@ function _deployment_coverage_row(
     return JuMP.@constraint(jump_model, energy + deployed <= soc_limits.max)
 end
 
+# Power the device can shift in the direction of the reserve in one step, on either side.
+function _deployment_power_headroom(
+    ::UP_RESERVE,
+    power_out::JuMP.VariableRef,
+    power_in::JuMP.VariableRef,
+    power_limits,
+)
+    return power_limits.out.max - power_out + power_in - power_limits.in.min
+end
+
+function _deployment_power_headroom(
+    ::PSY.Reserve{PSY.ReserveDown},
+    power_out::JuMP.VariableRef,
+    power_in::JuMP.VariableRef,
+    power_limits,
+)
+    return power_out - power_limits.out.min + power_limits.in.max - power_in
+end
+
+function _storage_power_limits(storage::PSY.Storage)
+    return (
+        out = PSY.get_output_active_power_limits(storage, u"SU"),
+        in = PSY.get_input_active_power_limits(storage, u"SU"),
+    )
+end
+
 """
 Coverage rows for each reserve award over its whole deployment, used when the reservation
 binary is off.
@@ -1092,11 +1118,16 @@ function _add_deployment_coverage!(
     end
     for service in services_set
         n_steps = PSY.get_sustained_time(service) / step_seconds
+        meta = "$(_service_container_meta(service))_$(_deployment_side(service))"
         add_constraints_container!(container, ReserveCoverageConstraint, V, names,
-            time_steps, 1:ceil(Int, n_steps);
-            meta = "$(_service_container_meta(service))_$(_deployment_side(service))",
-        )
+            time_steps, 1:ceil(Int, n_steps); meta = meta)
+        if ceil(Int, n_steps) > 1
+            add_constraints_container!(container, ReserveDeploymentPowerConstraint, V,
+                names, time_steps, 2:ceil(Int, n_steps); meta = meta)
+        end
     end
+    power_out = get_variable(container, ActivePowerOutVariable, V)
+    power_in = get_variable(container, ActivePowerInVariable, V)
 
     for ic in initial_conditions
         storage = IOM.get_component(ic)
@@ -1120,6 +1151,17 @@ function _add_deployment_coverage!(
             _add_deployment_rows!(rows, service, jump_model, energy_var,
                 reserve_discharge, reserve_charge, initial_energy, efficiency, soc_limits,
                 name, time_steps, n_steps, step_hours)
+            if ceil(Int, n_steps) > 1
+                power_rows = get_constraint(container, ReserveDeploymentPowerConstraint(),
+                    V, "$(meta)_$(_deployment_side(service))")
+                awards = [
+                    JuMP.AffExpr(0.0, reserve_discharge[name, t] => 1.0,
+                        reserve_charge[name, t] => 1.0) for _ in 1:1, t in time_steps
+                ]
+                _add_deployment_power_rows!(power_rows, service, jump_model, power_out,
+                    power_in, awards, [n_steps],
+                    _storage_power_limits(storage), name, time_steps)
+            end
         end
     end
     return
@@ -1154,6 +1196,42 @@ function _add_deployment_rows!(
             rows[name, t, j] = _deployment_coverage_row(
                 service, jump_model, energy, deployed, soc_limits)
         end
+    end
+    return
+end
+
+"""
+Power rows for the awards of one direction that deploy together from step `t`: row `(name, t, k)`
+keeps the step-`t` awards of the products still deploying in step `t-1+k` within the power
+headroom of that step. A device whose products all end before step `k` repeats the row at its
+own longest deployment. Steps past the horizon hold the last step.
+"""
+function _add_deployment_power_rows!(
+    rows,
+    service::PSY.Service,
+    jump_model::JuMP.Model,
+    power_out,
+    power_in,
+    awards::Matrix{JuMP.AffExpr},
+    durations::Vector{Float64},
+    power_limits,
+    name::String,
+    time_steps::UnitRange{Int},
+)
+    last_step = last(time_steps)
+    own_steps = ceil(Int, maximum(durations))
+    for t in time_steps, k in axes(rows)[3]
+        reached = min(k, own_steps)
+        s = min(t - 1 + reached, last_step)
+        deployed = JuMP.AffExpr(0.0)
+        for p in eachindex(durations)
+            if ceil(Int, durations[p]) >= reached
+                JuMP.add_to_expression!(deployed, awards[p, t])
+            end
+        end
+        headroom = _deployment_power_headroom(
+            service, power_out[name, s], power_in[name, s], power_limits)
+        rows[name, t, k] = JuMP.@constraint(jump_model, deployed <= headroom)
     end
     return
 end
@@ -1198,7 +1276,14 @@ function _add_complete_deployment_coverage!(
         points_by_side[side] = points
         add_constraints_container!(container, ReserveCompleteCoverageConstraint, V, names,
             time_steps, 1:length(points); meta = side)
+        longest_steps = ceil(Int, maximum(durations))
+        if longest_steps > 1
+            add_constraints_container!(container, ReserveCompleteDeploymentPowerConstraint,
+                V, names, time_steps, 2:longest_steps; meta = side)
+        end
     end
+    power_out = get_variable(container, ActivePowerOutVariable, V)
+    power_in = get_variable(container, ActivePowerInVariable, V)
 
     for ic in initial_conditions
         storage = IOM.get_component(ic)
@@ -1216,6 +1301,7 @@ function _add_complete_deployment_coverage!(
         end
         for (side, services) in services_by_side
             rates = Matrix{JuMP.AffExpr}(undef, length(services), length(time_steps))
+            awards = Matrix{JuMP.AffExpr}(undef, length(services), length(time_steps))
             durations = Vector{Float64}(undef, length(services))
             for (p, service) in enumerate(services)
                 meta = _service_container_meta(service)
@@ -1228,12 +1314,21 @@ function _add_complete_deployment_coverage!(
                     rates[p, t] = _deployment_energy_rate(service,
                         reserve_discharge[name, t], reserve_charge[name, t], efficiency,
                     )
+                    awards[p, t] = JuMP.AffExpr(0.0, reserve_discharge[name, t] => 1.0,
+                        reserve_charge[name, t] => 1.0)
                 end
             end
             rows = get_constraint(container, ReserveCompleteCoverageConstraint(), V, side)
             _add_complete_deployment_rows!(rows, first(services), jump_model, energy_var,
                 rates, durations, points_by_side[side], get_value(ic), soc_limits, name,
                 time_steps, step_hours)
+            if ceil(Int, maximum(durations_by_side[side])) > 1
+                power_rows = get_constraint(container,
+                    ReserveCompleteDeploymentPowerConstraint(), V, side)
+                _add_deployment_power_rows!(power_rows, first(services), jump_model,
+                    power_out, power_in, awards, durations, _storage_power_limits(storage),
+                    name, time_steps)
+            end
         end
     end
     return
