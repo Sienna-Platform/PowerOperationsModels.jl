@@ -678,6 +678,13 @@ Docs abbreviation: ``e^\\text{b,surplus}``
 struct HydroBalanceSurplusVariable <: VariableType end
 
 """
+Struct to dispatch the creation of a slack variable for energy used above the hydro budget of a reservoir
+
+Docs abbreviation: ``e^\\text{budget}``
+"""
+struct HydroBudgetSlackVariable <: VariableType end
+
+"""
 Struct to dispatch the creation of a slack variable for water storage levels < target storage levels
 
 Docs abbreviation: ``l^\\text{shortage}``

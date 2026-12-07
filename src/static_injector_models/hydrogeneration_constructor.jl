@@ -668,6 +668,15 @@ function construct_device!(
     end
     if get_attribute(model, "hydro_budget")
         add_parameters!(container, EnergyBudgetTimeSeriesParameter, devices, model)
+        if get_use_slacks(model)
+            add_variables!(
+                container,
+                HydroBudgetSlackVariable,
+                devices,
+                T,
+                get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
+            )
+        end
     end
 
     if get_use_slacks(model)

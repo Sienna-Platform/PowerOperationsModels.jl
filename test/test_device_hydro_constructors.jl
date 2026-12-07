@@ -40,7 +40,7 @@ end
     model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_hyd)
     mock_construct_device!(model, turbine_model)
     mock_construct_device!(model, reservoir_model)
-    moi_tests(model, 192, 0, 49, 48, 24, false)
+    moi_tests(model, 216, 0, 49, 48, 24, false)
     psi_checkobjfun_test(model, GAEVF)
 end
 
@@ -359,38 +359,67 @@ end
     end
 end
 
-@testset "Reservoir budget binds with slacks on" begin
+function _solve_reservoir_budget(; attributes = Dict{String, Any}(), kwargs...)
     sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")
     template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetworkModel))
     set_device_model!(template, HydroTurbine, HydroTurbineEnergyDispatch)
+    reservoir_attributes = merge(
+        Dict{String, Any}("energy_target" => false, "hydro_budget" => true),
+        attributes,
+    )
     set_device_model!(
         template,
         DeviceModel(
             HydroReservoir,
             HydroEnergyModelReservoir;
-            use_slacks = true,
-            attributes = Dict{String, Any}(
-                "energy_target" => false,
-                "hydro_budget" => true,
-            ),
+            attributes = reservoir_attributes,
+            kwargs...,
         ),
     )
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           ModelBuildStatus.BUILT
     @test solve!(model) == IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
+    return model
+end
+
+# Energy the reservoir releases over `window` and its budget there, on the system base.
+function _reservoir_budget_use(model, window)
     container = IOM.get_optimization_container(model)
-    name = get_name(only(get_components(HydroReservoir, sys)))
+    name = get_name(only(get_components(HydroReservoir, IOM.get_system(model))))
     out = IOM.get_expression(container, TotalHydroPowerReservoirOutgoing, HydroReservoir)
     param = IOM.get_parameter(container, EnergyBudgetTimeSeriesParameter, HydroReservoir)
     mult = IOM.get_multiplier_array(param)
     vals = IOM.get_parameter_column_values(param, name)
-    steps = IOM.get_time_steps(container)
-    budget = sum(mult[name, t] * vals[t] for t in steps)
+    budget = sum(mult[name, t] * vals[t] for t in window)
     used =
-        sum(JuMP.value(out[name, t]) for t in steps) *
+        sum(JuMP.value(out[name, t]) for t in window) *
         IOM.get_resolution_in_hours(container)
+    return used, budget
+end
+
+@testset "Reservoir budget binds with slacks on" begin
+    model = _solve_reservoir_budget(; use_slacks = true)
+    used, budget = _reservoir_budget_use(model, 1:24)
     @test used <= budget + 1e-6
+end
+
+@testset "Reservoir budget slack relaxes only the budget" begin
+    model = _solve_reservoir_budget(; use_slacks = true, slack_penalty = 1e-3)
+    used, budget = _reservoir_budget_use(model, 1:24)
+    @test used > budget
+    container = IOM.get_optimization_container(model)
+    slack = IOM.get_variable(container, HydroBudgetSlackVariable, HydroReservoir)
+    @test sum(JuMP.value.(slack)) ≈ used - budget atol = 1e-6
+end
+
+@testset "Reservoir budget binds in each hydro_budget_interval window" begin
+    model = _solve_reservoir_budget(;
+        attributes = Dict{String, Any}("hydro_budget_interval" => Hour(12)),
+    )
+    uses = [_reservoir_budget_use(model, w) for w in (1:12, 13:24)]
+    @test all(used <= budget + 1e-6 for (used, budget) in uses)
+    @test any(abs(used - budget) <= 1e-4 for (used, budget) in uses)
 end
 
 function _one_step_warnings(model)
@@ -715,6 +744,33 @@ end
     )
     # The budget binds: 1 MW per step over 24 steps.
     @test sum(df[!, :value]) ≈ 24.0 atol = 1e-6
+end
+
+@testset "Solve Hydro Dispatch Run Of River with 12-hour budget windows" begin
+    sys, hy = _hydro_budget_system(1.0)
+    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    set_device_model!(
+        template,
+        DeviceModel(HydroDispatch, HydroDispatchRunOfRiver;
+            attributes = Dict("hydro_budget" => true, "hydro_budget_interval" => Hour(12)),
+        ),
+    )
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          ModelBuildStatus.BUILT
+    @test solve!(model) == IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
+    container = IOM.get_optimization_container(model)
+    @test size(IOM.get_constraint(container, EnergyBudgetConstraint, HydroDispatch)) ==
+          (1, 2)
+    name = get_name(hy)
+    p = IOM.get_variable(container, ActivePowerVariable, HydroDispatch)
+    param = IOM.get_parameter(container, EnergyBudgetTimeSeriesParameter, HydroDispatch)
+    mult = IOM.get_multiplier_array(param)
+    vals = IOM.get_parameter_column_values(param, name)
+    for window in (1:12, 13:24)
+        @test sum(JuMP.value(p[name, t]) for t in window) <=
+              sum(mult[name, t] * vals[t] for t in window) + 1e-6
+    end
 end
 
 @testset "Run-of-river budget interval must be a multiple of the resolution" begin
@@ -1496,6 +1552,40 @@ end
         "value",
     ]
     @test sum(flow) <= sum(vals) / 4.0
+
+    # The budget binds on each half day.
+    reservoir_model = DeviceModel(
+        HydroReservoir,
+        HydroWaterModelReservoir;
+        attributes = Dict(
+            "hydro_target" => false,
+            "hydro_budget" => true,
+            "hydro_budget_interval" => Hour(12),
+        ),
+    )
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    set_device_model!(template, HydroTurbine, HydroTurbineWaterLinearDispatch)
+    set_device_model!(template, reservoir_model)
+    model = DecisionModel(
+        template,
+        sys;
+        optimizer = HiGHS_optimizer,
+        optimizer_solve_log_print = false,
+    )
+    @test build!(model; output_dir = mktempdir()) == ModelBuildStatus.BUILT
+    @test solve!(model) == IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
+    container = IOM.get_optimization_container(model)
+    name = get_name(res)
+    out = IOM.get_expression(container, TotalHydroFlowRateReservoirOutgoing, HydroReservoir)
+    param = IOM.get_parameter(container, WaterBudgetTimeSeriesParameter, HydroReservoir)
+    mult = IOM.get_multiplier_array(param)
+    budget = IOM.get_parameter_column_values(param, name)
+    for window in (1:12, 13:24)
+        @test sum(JuMP.value(out[name, t]) for t in window) <=
+              sum(mult[name, t] * budget[t] for t in window) + 1e-6
+    end
 end
 
 @testset "Solve HydroWaterModelReservoir with Target" begin
