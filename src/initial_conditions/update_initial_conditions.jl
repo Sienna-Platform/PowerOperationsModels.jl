@@ -4,6 +4,7 @@
 
 _ic_variable_type(::Type{DevicePower}) = ActivePowerVariable()
 _ic_variable_type(::Type{DeviceStatus}) = OnVariable()
+_ic_variable_type(::Type{DeviceReservationStatus}) = ReservationVariable()
 _ic_variable_type(::Type{DeviceAboveMinPower}) = PowerAboveMinimumVariable()
 _ic_variable_type(::Type{InitialTimeDurationOn}) = TimeDurationOn()
 _ic_variable_type(::Type{InitialTimeDurationOff}) = TimeDurationOff()

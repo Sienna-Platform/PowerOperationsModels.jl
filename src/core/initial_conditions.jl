@@ -17,6 +17,11 @@ Initial condition for the on/off status of a device. Reads `OnVariable`.
 """
 struct DeviceStatus <: InitialConditionType end
 """
+Initial condition for the reservation status of a device: 1 when it generates. Reads
+`ReservationVariable`.
+"""
+struct DeviceReservationStatus <: InitialConditionType end
+"""
 Initial condition for the time a device has been on. The model build reads `OnVariable`.
 The simulation update reads `TimeDurationOn`.
 """
