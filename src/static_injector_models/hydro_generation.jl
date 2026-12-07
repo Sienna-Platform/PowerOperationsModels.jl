@@ -3150,7 +3150,7 @@ function _add_hydro_served_reserve!(
     ::Type{U},
     d::V,
     model::DeviceModel{V},
-    ::ServiceModel{S},
+    service_model::ServiceModel{S},
     ::Type{R},
 ) where {
     U <: ActivePowerReserveVariable,
@@ -3158,7 +3158,10 @@ function _add_hydro_served_reserve!(
     S <: PSY.Service,
     R <: PSY.ReserveDirection,
 }
+    modeled = get_contributing_devices_map(service_model)
     for service in PSY.get_services(d)
+        # The service model builds awards only for the services in its map.
+        haskey(modeled, PSY.get_name(service)) || continue
         _add_served_award!(container, expression, U, d, model, S, R, service)
     end
     return

@@ -2091,6 +2091,45 @@ end
     )
 end
 
+@testset "Hydro served-reserve expressions skip a service without awards" begin
+    sys = PSB.build_system(
+        PSITestSystems,
+        "c_sys5_hy";
+        add_single_time_series = true,
+        add_reserves = true,
+    )
+    hydro = only(get_components(HydroDispatch, sys))
+    reserve_up = only(get_components(OnlineReserve{ReserveUp}, sys))
+    set_deployed_fraction!(reserve_up, 0.5)
+    off = OnlineReserve{ReserveUp}("ReserveOff", false, 30.0, 100.0)
+    # Same concrete type as the modeled service, or dispatch skips it and proves nothing.
+    @test typeof(off) == typeof(reserve_up)
+    add_service!(sys, off, [hydro])
+    transform_single_time_series!(sys, Hour(4), Hour(4))
+
+    template = PowerOperationsProblemTemplate()
+    set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    set_device_model!(template, HydroDispatch, HydroDispatchRunOfRiver)
+    set_service_model!(template, OnlineReserve{ReserveUp}, RangeReserve)
+    set_service_model!(template, OnlineReserve{ReserveDown}, RangeReserve)
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          ModelBuildStatus.BUILT
+
+    container = IOM.get_optimization_container(model)
+    expr = IOM.get_expression(container, HydroServedReserveUpExpression, HydroDispatch)
+    var = IOM.get_variable(
+        container,
+        ActivePowerReserveVariable,
+        IOM.ComponentPairKey{HydroDispatch, typeof(reserve_up)},
+    )
+    hy, up = get_name(hydro), get_name(reserve_up)
+    @test !haskey(var.data, ("ReserveOff", hy, 1))
+    @test JuMP.coefficient(expr[hy, 1], var[(up, hy, 1)]) ≈ 0.5
+    @test length(expr[hy, 1].terms) == 1
+end
+
 function _hydro_pwl_normalization_row(sys::PSY.System, ::Type{F}) where {F}
     model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
     mock_construct_device!(model, DeviceModel(HydroDispatch, F))
