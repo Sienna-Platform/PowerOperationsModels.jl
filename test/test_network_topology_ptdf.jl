@@ -1077,8 +1077,9 @@ end
 
 # Line "1" has a zero-rated parallel copy "1_copy1": the arc is bounded by the line's rating
 # while both conduct, but the copy alone would pin the arc to zero flow while the line is out.
-# A model from `template()` builds with both in service, and fails naming the copy with "1"
-# scheduled out. `setup!(sys, line)` adds a case's own data on "1" before the outage.
+# With both in service, a model from `template()` builds; with "1" scheduled out, a second
+# model from `template()` fails with an error naming the copy. `setup!(sys, line)` adds a
+# case's own data on "1" before the outage is scheduled.
 function _test_zero_rated_copy_left_alone(template; setup! = (sys, line) -> nothing)
     function system(; out)
         sys = _c_sys5_uc_with_parallel_line((2.0, 0.0))
