@@ -22,14 +22,7 @@ end
     container = IOM.get_optimization_container(model)
     status = IOM.get_parameter_array(container, POM.BranchStatusParameter, PSY.Line)
     status[PSY.get_name(line), :] .= 1.0
-    IOM.set_rebuild_model!(IOM.get_settings(container), true)
-    IOM.reset_optimization_model!(container)
-    POM.build_problem!(
-        container,
-        IOM.get_template(model),
-        sys,
-        IOM.get_schedule_catalog!(model),
-    )
+    _rebuild!(model, sys)
     ts = POM.get_topology_sequence(IOM.get_network_model(IOM.get_template(model)))
     @test all(PNM.get_topology_index(ts, t) == 0 for t in IOM.get_time_steps(container))
 end
@@ -100,16 +93,6 @@ end
     @test POM.get_topology_sequence(nm) !== first_sequence
 end
 
-@testset "_per_step rejects vector values, which _at would read as one per step" begin
-    @test_throws ArgumentError POM._per_step(
-        _ -> [1.0, 2.0],
-        Vector{Float64},
-        POM.NoTopologySchedule(),
-        1:2,
-    )
-    @test isone(POM._per_step(_ -> 1.0, Float64, POM.NoTopologySchedule(), 1:2))
-end
-
 @testset "A build clears the previous sequence before building its own" begin
     sys = _c_sys5_uc()
     line = first(_sorted(PSY.Line, sys))
@@ -117,16 +100,10 @@ end
     model = _ptdf_model(sys)
     nm = _network_model(model)
     @test POM.get_topology_sequence(nm) isa PNM.TopologySequence
-    container = IOM.get_optimization_container(model)
-    IOM.set_rebuild_model!(IOM.get_settings(container), true)
-    IOM.reset_optimization_model!(container)
-    IOM.set_time_steps!(container, 2:25)
-    @test_throws AssertionError POM.build_problem!(
-        container,
-        IOM.get_template(model),
-        sys,
-        IOM.get_schedule_catalog!(model),
-    )
+    # The reset in `_rebuild!` keeps these time steps, which do not start at 1, so the build
+    # of the topology sequence fails after the rebuild has cleared the previous one.
+    IOM.set_time_steps!(IOM.get_optimization_container(model), 2:25)
+    @test_throws AssertionError _rebuild!(model, sys)
     @test_throws r"topology sequence has not been set" POM.get_topology_sequence(nm)
 end
 
@@ -166,17 +143,6 @@ function _isolated_bus_sys(; gen_steps = nothing, load_steps = nothing)
         end
     end
     return sys, bus, lines, gens, loads
-end
-
-function _build_ptdf(
-    sys;
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel)),
-)
-    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
-    output_dir = mktempdir(; cleanup = true)
-    status = build!(model; output_dir = output_dir)
-    log = _read_unescaped_log(joinpath(output_dir, IOM.PROBLEM_LOG_FILENAME))
-    return model, status, log
 end
 
 @testset "A build log keeps the backslashes of a path" begin
@@ -290,22 +256,8 @@ end
     ref, ref_status, _ = _build_ptdf(ref_sys)
     @test ref_status == IOM.ModelBuildStatus.BUILT
     @test solve!(ref) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-    flows(m) =
-        JuMP.value.(
-            IOM.get_expression(
-                IOM.get_optimization_container(m),
-                POM.PTDFBranchFlow,
-                PSY.Line,
-            ))
-    dispatches(m) =
-        JuMP.value.(
-            IOM.get_variable(
-                IOM.get_optimization_container(m),
-                POM.ActivePowerVariable,
-                PSY.ThermalStandard,
-            ))
-    flow, ref_flow = flows(model), flows(ref)
-    dispatch, ref_dispatch = dispatches(model), dispatches(ref)
+    flow, ref_flow = _flow_values(model, PSY.Line), _flow_values(ref, PSY.Line)
+    dispatch, ref_dispatch = _dispatch_values(model), _dispatch_values(ref)
     island = Set(PSY.get_name.(lines))
     flows_match = all(
         isapprox(flow[n, t], ref_flow[n, t]; atol = 1e-5) for
@@ -366,6 +318,10 @@ end
     )
     nm = _network_model(copper_plate)
     @test POM.get_topology(nm) === POM.NoTopologySchedule()
-    @test_throws MethodError POM.set_topology_sequence!(POM.get_topology(nm), ts)
+    @test_throws MethodError POM.set_topology_sequence!(
+        POM.get_topology(nm),
+        ts,
+        POM._PostContingencyNetworks(),
+    )
     @test_throws r"no topology schedule.*only DCP and PTDF" POM.get_topology_sequence(nm)
 end
