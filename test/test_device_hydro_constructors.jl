@@ -940,6 +940,90 @@ end
     )
 end
 
+# Builds the 5-bus head fixture under the bilinear turbine and the water reservoir.
+function _bilinear_water_model(initial_level::Float64)
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
+    set_initial_level!(only(PSY.get_components(HydroReservoir, sys)), initial_level)
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    set_device_model!(template, HydroTurbine, HydroTurbineBilinearDispatch)
+    set_device_model!(template, HydroReservoir, HydroWaterModelReservoir)
+    model = DecisionModel(
+        template,
+        sys;
+        optimizer = ipopt_optimizer,
+        store_variable_names = true,
+        horizon = Hour(24),
+    )
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          ModelBuildStatus.BUILT
+    return model, sys
+end
+
+@testset "Bilinear water turbine and reservoir: solved power, head and volume" begin
+    model, sys = _bilinear_water_model(0.9)
+    @test solve!(model) == IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
+    container = IOM.get_optimization_container(model)
+    res = only(PSY.get_components(HydroReservoir, sys))
+    turbine = only(PSY.get_components(HydroTurbine, sys))
+    rn, tn = PSY.get_name(res), PSY.get_name(turbine)
+    h2v = PSY.get_proportional_term(PSY.get_head_to_volume_factor(res))
+    z_ph = PSY.get_powerhouse_elevation(turbine)
+    base_power = PSY.get_base_power(sys)
+    p = IOM.get_variable(container, ActivePowerVariable, HydroTurbine)
+    q = IOM.get_variable(container, HydroTurbineFlowRateVariable, HydroTurbine)
+    h = IOM.get_variable(container, HydroReservoirHeadVariable, HydroReservoir)
+    v = IOM.get_variable(container, HydroReservoirVolumeVariable, HydroReservoir)
+    s = IOM.get_variable(container, WaterSpillageVariable, HydroReservoir)
+    steps = IOM.get_time_steps(container)
+    @test length(steps) == 24
+    flows = [JuMP.value(q[tn, rn, t]) for t in steps]
+    for t in steps
+        head = JuMP.value(h[rn, t])
+        # Water power in MW: density * gravity * flow * net head / 1e6.
+        @test isapprox(
+            JuMP.value(p[tn, t]) * base_power,
+            1000.0 * 9.81 * flows[t] * (head - z_ph) / 1e6;
+            atol = 1e-3,
+        )
+        @test isapprox(JuMP.value(v[rn, t]), h2v * head * 1e-9; atol = 1e-5)
+    end
+    # Free hydro energy displaces thermal, so the turbine runs.
+    @test maximum(flows) > 1.0
+    inflow = values(get_time_series_array(Deterministic, res, "inflow"))[1:24]
+    spill = sum(JuMP.value(s[rn, t]) for t in steps)
+    v0 = 0.9 * 555.5 * h2v * 1e-9
+    @test isapprox(
+        JuMP.value(v[rn, 24]),
+        v0 + 3600e-9 * (sum(inflow) - sum(flows) - spill);
+        atol = 3e-5,
+    )
+end
+
+@testset "Water reservoir inventory row starts from the initial level" begin
+    constants = map((0.9, 0.85)) do level
+        model, _ = _bilinear_water_model(level)
+        container = IOM.get_optimization_container(model)
+        ic = only(
+            IOM.get_initial_condition(
+                container,
+                POM.InitialReservoirVolume(),
+                HydroReservoir,
+            ),
+        )
+        @test IOM.get_value(ic) ≈ level * 555.5 * 302376.2 * POM.M3_TO_KM3
+        row =
+            IOM.get_constraint(container, ReservoirInventoryConstraint, HydroReservoir)
+        return JuMP.constraint_object(row["Water_Reservoir", 1]).set.value
+    end
+    @test isapprox(
+        abs(constants[1] - constants[2]),
+        0.05 * 555.5 * 302376.2 * POM.M3_TO_KM3;
+        rtol = 1e-9,
+    )
+end
+
 @testset "Hydro reservoir and turbine models reject device_filter" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
     for (filtered, formulation) in (
