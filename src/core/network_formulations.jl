@@ -54,6 +54,18 @@ honors_network_reduction(::Type{AreaBalanceNetworkModel}) = false
 network_has_reactive_power(::Type{<:AbstractNetworkModel}) = true
 network_has_reactive_power(::Type{<:AbstractActivePowerModel}) = false
 
+# Resolution of the network quantities an output carries: per bus ("nodal") or per area
+# ("aggregate"). A new direct subtype of AbstractActivePowerModel must declare its value.
+function network_resolution(::Type{T}) where {T <: IOM.AbstractNetworkModel}
+    error(
+        "network_resolution is not defined for $T. Expected \"nodal\" or \"aggregate\".",
+    )
+end
+network_resolution(::Type{<:AbstractDCPNetworkModel}) = "nodal"
+network_resolution(::Type{<:AbstractReactivePowerNetworkModel}) = "nodal"
+network_resolution(::Type{CopperPlateNetworkModel}) = "aggregate"
+network_resolution(::Type{AreaBalanceNetworkModel}) = "aggregate"
+
 # POM DCP — concrete construct_network! in network_constructor.jl.
 # IS doesn't know about power-system network formulations; POM owns all dispatch.
 struct DCPNetworkModel <: AbstractDCPNetworkModel end
