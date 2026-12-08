@@ -222,19 +222,19 @@ end
 _operational_flows(
     container,
     ::Type{T},
-    ::NetworkModel{<:AbstractPTDFNetworkModel},
+    ::NetworkModel{<:AbstractPTDFNetworkFormulation},
 ) where {T} =
     _single_flow(get_expression(container, PTDFBranchFlow, T))
-_operational_flows(container, ::Type{T}, ::NetworkModel{DCPNetworkModel}) where {T} =
+_operational_flows(container, ::Type{T}, ::NetworkModel{DCPNetwork}) where {T} =
     _single_flow(get_expression(container, BThetaBranchFlow, T))
-_operational_flows(container, ::Type{T}, ::NetworkModel{NFANetworkModel}) where {T} =
+_operational_flows(container, ::Type{T}, ::NetworkModel{NFANetwork}) where {T} =
     _single_flow(get_variable(container, FlowActivePowerVariable, T))
-_operational_flows(container, ::Type{T}, ::NetworkModel{DCPLLNetworkModel}) where {T} =
+_operational_flows(container, ::Type{T}, ::NetworkModel{DCPLLNetwork}) where {T} =
     _pair_flows(container, T)
 _operational_flows(
     container,
     ::Type{T},
-    ::NetworkModel{<:AbstractReactivePowerNetworkModel},
+    ::NetworkModel{<:AbstractReactivePowerNetworkFormulation},
 ) where {T} = _pair_flows(container, T)
 
 function _operational_flows(_, ::Type{T}, ::NetworkModel{N}) where {T, N}

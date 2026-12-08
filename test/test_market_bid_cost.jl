@@ -441,7 +441,7 @@ function _dispatch_offer_system(x1, price; case = "c_sys5_uc")
 end
 
 function _dispatch_offer_model(sys, ::Type{F}) where {F}
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_device_model!(template, PSY.ThermalStandard, F)
     return DecisionModel(template, sys; optimizer = HiGHS_optimizer)
 end
@@ -519,7 +519,7 @@ end
 function _park_city_power(container, ::Type{F}) where {F}
     base = IOM.get_global_normalization_constant(container)
     steps = IOM.get_time_steps(container)
-    if F <: Union{POM.AbstractCompactUnitCommitment, ThermalCompactDispatch}
+    if F <: Union{POM.AbstractCompactUnitCommitmentFormulation, ThermalCompactDispatch}
         p̂ = IOM.get_variable(container, PowerAboveMinimumVariable, PSY.ThermalStandard)
         on = _park_city_status(container, F)
         return [65.0 * on[t] + JuMP.value(p̂["Park City", t]) * base for t in steps]
@@ -570,7 +570,7 @@ end
 @testset "Market offers with SemiContinuousFeedforward under thermal dispatch" begin
     # #436: the offset follows OnStatusParameter, so an off unit (status 0) gets p = 0.
     template = get_thermal_dispatch_template_network(
-        NetworkModel(CopperPlateNetworkModel; use_slacks = true))
+        NetworkModel(CopperPlateNetwork; use_slacks = true))
     device_model = DeviceModel(PSY.ThermalStandard, ThermalBasicDispatch)
     attach_feedforward!(
         device_model,
@@ -612,13 +612,13 @@ end
         ),
     )
     template = get_thermal_dispatch_template_network(
-        NetworkModel(CopperPlateNetworkModel; use_slacks = true))
+        NetworkModel(CopperPlateNetwork; use_slacks = true))
     set_device_model!(template, PSY.HydroTurbine, HydroTurbineEnergyDispatch)
     set_device_model!(
         template,
         DeviceModel(
             PSY.HydroReservoir,
-            HydroEnergyModelReservoir;
+            HydroReservoirEnergy;
             attributes = Dict{String, Any}(
                 "energy_target" => false, "hydro_budget" => false),
         ),
@@ -673,8 +673,8 @@ end
             POM.ActivePowerOutVariable),
         (dec, PSY.EnergyReservoirStorage, POM.StorageDispatchWithReserves,
             POM.ActivePowerInVariable),
-        (inc, PSY.Source, POM.ImportExportSourceModel, POM.ActivePowerOutVariable),
-        (dec, PSY.Source, POM.ImportExportSourceModel, POM.ActivePowerInVariable),
+        (inc, PSY.Source, POM.ImportExportSourceDispatch, POM.ActivePowerOutVariable),
+        (dec, PSY.Source, POM.ImportExportSourceDispatch, POM.ActivePowerInVariable),
     ]
     for (sense, T, F, expected) in cases
         @test POM.get_pwl_priced_variable(sense, T, F) === expected
@@ -766,7 +766,7 @@ end
         _check_priced_variable(container, sense, PSY.EnergyReservoirStorage, F, "storage1")
     end
 
-    F = POM.ImportExportSourceModel
+    F = POM.ImportExportSourceDispatch
     cost = PSY.ImportExportCost(;
         import_offer_curves = PSY.CostCurve(
             PSY.PiecewiseIncrementalCurve(0.0, [0.0, 0.25, 1.0], [2.0, 5.0]), PSY.SU),

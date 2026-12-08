@@ -13,13 +13,13 @@
 #################################################################################
 
 # Fetch the voltage variable array(s) needed for V² once, before the device loop.
-function _fetch_voltage_arrays(container, ::NetworkModel{ACPNetworkModel})
+function _fetch_voltage_arrays(container, ::NetworkModel{ACPNetwork})
     return (get_variable(container, VoltageMagnitude, PSY.ACBus),)
 end
 
 function _fetch_voltage_arrays(
     container,
-    ::NetworkModel{<:Union{ACRNetworkModel, IVRNetworkModel}},
+    ::NetworkModel{<:Union{ACRNetwork, IVRNetwork}},
 )
     return (
         get_variable(container, VoltageReal, PSY.ACBus),
@@ -27,13 +27,13 @@ function _fetch_voltage_arrays(
     )
 end
 
-function _fetch_voltage_arrays(container, ::NetworkModel{LPACCNetworkModel})
+function _fetch_voltage_arrays(container, ::NetworkModel{LPACCNetwork})
     return (get_variable(container, VoltageDeviation, PSY.ACBus),)
 end
 
 # Compute V² from pre-fetched variable array(s) — no container lookup in hot loop.
 function _bus_voltage_squared(
-    ::NetworkModel{ACPNetworkModel},
+    ::NetworkModel{ACPNetwork},
     vars,
     bus_name::String,
     t::Int,
@@ -42,7 +42,7 @@ function _bus_voltage_squared(
 end
 
 function _bus_voltage_squared(
-    ::NetworkModel{<:Union{ACRNetworkModel, IVRNetworkModel}},
+    ::NetworkModel{<:Union{ACRNetwork, IVRNetwork}},
     vars,
     bus_name::String,
     t::Int,
@@ -53,7 +53,7 @@ end
 # LPACC linearization of V² = (1 + φ)² around φ ≈ 0, consistent with the 1 + 2φ
 # self terms of the LPAC Ohm's law.
 function _bus_voltage_squared(
-    ::NetworkModel{LPACCNetworkModel},
+    ::NetworkModel{LPACCNetwork},
     vars,
     bus_name::String,
     t::Int,
@@ -70,7 +70,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     model::DeviceModel{R, ShuntSusceptanceDispatch},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {R <: Union{PSY.SwitchedAdmittance, PSY.FACTSControlDevice}}
     devices = get_device_cache(model)
     add_variables!(
@@ -108,7 +108,7 @@ function construct_device!(
     ::PSY.System,
     ::ArgumentConstructStage,
     ::DeviceModel{R, ShuntSusceptanceDispatch},
-    ::NetworkModel{<:AbstractActivePowerModel},
+    ::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 ) where {R <: Union{PSY.SwitchedAdmittance, PSY.FACTSControlDevice}}
     return
 end
@@ -122,7 +122,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     model::DeviceModel{R, ShuntSusceptanceDispatch},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {R <: Union{PSY.SwitchedAdmittance, PSY.FACTSControlDevice}}
     devices = get_device_cache(model)
     add_constraints!(
@@ -144,7 +144,7 @@ function construct_device!(
     ::PSY.System,
     ::ModelConstructStage,
     ::DeviceModel{R, ShuntSusceptanceDispatch},
-    ::NetworkModel{<:AbstractActivePowerModel},
+    ::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 ) where {R <: Union{PSY.SwitchedAdmittance, PSY.FACTSControlDevice}}
     return
 end
@@ -159,7 +159,7 @@ function add_constraints!(
     ::PSY.System,
     devices::Vector{R},
     model::DeviceModel{R, ShuntSusceptanceDispatch},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {R <: Union{PSY.SwitchedAdmittance, PSY.FACTSControlDevice}}
     time_steps = get_time_steps(container)
     b = get_variable(container, ShuntSusceptanceVariable, R)
@@ -200,7 +200,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     model::DeviceModel{R, FixedShuntAdmittance},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {R <: Union{PSY.SwitchedAdmittance, PSY.FACTSControlDevice}}
     devices = get_device_cache(model)
     add_variables!(
@@ -227,7 +227,7 @@ function construct_device!(
     ::PSY.System,
     ::ArgumentConstructStage,
     ::DeviceModel{R, FixedShuntAdmittance},
-    ::NetworkModel{<:AbstractActivePowerModel},
+    ::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 ) where {R <: Union{PSY.SwitchedAdmittance, PSY.FACTSControlDevice}}
     return
 end
@@ -237,7 +237,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     model::DeviceModel{R, FixedShuntAdmittance},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {R <: Union{PSY.SwitchedAdmittance, PSY.FACTSControlDevice}}
     devices = get_device_cache(model)
     add_constraints!(
@@ -257,7 +257,7 @@ function construct_device!(
     ::PSY.System,
     ::ModelConstructStage,
     ::DeviceModel{R, FixedShuntAdmittance},
-    ::NetworkModel{<:AbstractActivePowerModel},
+    ::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 ) where {R <: Union{PSY.SwitchedAdmittance, PSY.FACTSControlDevice}}
     return
 end
@@ -269,7 +269,7 @@ function add_constraints!(
     ::PSY.System,
     devices::Vector{R},
     model::DeviceModel{R, FixedShuntAdmittance},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {R <: Union{PSY.SwitchedAdmittance, PSY.FACTSControlDevice}}
     time_steps = get_time_steps(container)
     q = get_variable(container, ReactivePowerVariable, R)
@@ -317,7 +317,7 @@ function _add_shunt_regulated_voltage!(
     container::OptimizationContainer,
     devices::Vector{PSY.FACTSControlDevice},
     sys::PSY.System,
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 )
     add_regulated_voltage_magnitude!(
         container, devices, sys, network_model,
@@ -329,7 +329,7 @@ function _add_shunt_regulated_voltage_constraints!(
     container::OptimizationContainer,
     devices::Vector{PSY.FACTSControlDevice},
     sys::PSY.System,
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 )
     add_regulated_voltage_magnitude_constraints!(
         container, devices, sys, network_model,
@@ -343,7 +343,7 @@ function _add_shunt_regulated_voltage!(
     ::OptimizationContainer,
     ::Vector,
     ::PSY.System,
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 )
     return
 end
@@ -352,7 +352,7 @@ function _add_shunt_regulated_voltage_constraints!(
     ::OptimizationContainer,
     ::Vector,
     ::PSY.System,
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 )
     return
 end
@@ -366,7 +366,7 @@ end
 function _apply_shunt_control_objective!(
     ::OptimizationContainer,
     ::Vector{PSY.SwitchedAdmittance},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 )
     return
 end
@@ -381,7 +381,7 @@ function _apply_shunt_control_objective!(
     container::OptimizationContainer,
     devices::Vector{PSY.FACTSControlDevice},
     network_model::NetworkModel{
-        <:Union{ACPNetworkModel, ACRNetworkModel, IVRNetworkModel},
+        <:Union{ACPNetwork, ACRNetwork, IVRNetwork},
     },
 )
     for d in devices
@@ -402,7 +402,7 @@ end
 function _apply_shunt_control_objective!(
     ::OptimizationContainer,
     ::Vector{PSY.FACTSControlDevice},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 )
     return
 end

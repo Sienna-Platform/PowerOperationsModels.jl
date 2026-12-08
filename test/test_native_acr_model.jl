@@ -1,8 +1,8 @@
 import PowerNetworkMatrices as PNM
 
-@testset "native ACRNetworkModel builds and solves (c_sys5)" begin
+@testset "native ACRNetwork builds and solves (c_sys5)" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    template = get_thermal_dispatch_template_network(NetworkModel(ACRNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(ACRNetwork))
     model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
@@ -22,19 +22,19 @@ import PowerNetworkMatrices as PNM
     end
 end
 
-@testset "ACRNetworkModel objective ≈ ACPNetworkModel objective (c_sys5)" begin
+@testset "ACRNetwork objective ≈ ACPNetwork objective (c_sys5)" begin
     # ACR and ACP are the same nonlinear AC power-flow program in different voltage
     # coordinate systems; on the same system they must converge to the same optimal value.
     sys = PSB.build_system(PSITestSystems, "c_sys5")
 
-    template_acp = get_thermal_dispatch_template_network(NetworkModel(ACPNetworkModel))
+    template_acp = get_thermal_dispatch_template_network(NetworkModel(ACPNetwork))
     model_acp = DecisionModel(template_acp, sys; optimizer = ipopt_optimizer)
     @test build!(model_acp; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     @test solve!(model_acp) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     acp_obj = IOM.get_objective_value(IOM.OptimizationProblemOutputs(model_acp))
 
-    template_acr = get_thermal_dispatch_template_network(NetworkModel(ACRNetworkModel))
+    template_acr = get_thermal_dispatch_template_network(NetworkModel(ACRNetwork))
     model_acr = DecisionModel(template_acr, sys; optimizer = ipopt_optimizer)
     @test build!(model_acr; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
@@ -44,7 +44,7 @@ end
     @test isapprox(acr_obj, acp_obj; rtol = 1e-3)
 end
 
-@testset "ACRNetworkModel AngleDifferenceConstraint: tight limits ACR≈ACP and cost ≥ unconstrained" begin
+@testset "ACRNetwork AngleDifferenceConstraint: tight limits ACR≈ACP and cost ≥ unconstrained" begin
     # With the default c_sys5 limits (±0.7 rad) the angle constraint is inactive, so we
     # tighten to ±0.2 rad to force it active. The ACR rectangular cross-product form
     #   tan(angmin)·vvr ≤ vvi ≤ tan(angmax)·vvr
@@ -56,14 +56,14 @@ end
         PSY.set_angle_limits!(line, (min = -0.2, max = 0.2))
     end
 
-    template_acp = get_thermal_dispatch_template_network(NetworkModel(ACPNetworkModel))
+    template_acp = get_thermal_dispatch_template_network(NetworkModel(ACPNetwork))
     model_acp = DecisionModel(template_acp, sys; optimizer = ipopt_optimizer)
     @test build!(model_acp; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     @test solve!(model_acp) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     acp_obj_tight = IOM.get_objective_value(IOM.OptimizationProblemOutputs(model_acp))
 
-    template_acr = get_thermal_dispatch_template_network(NetworkModel(ACRNetworkModel))
+    template_acr = get_thermal_dispatch_template_network(NetworkModel(ACRNetwork))
     model_acr = DecisionModel(template_acr, sys; optimizer = ipopt_optimizer)
     @test build!(model_acr; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
@@ -77,7 +77,7 @@ end
     # solve with the original loose limits to confirm the tight-limit objective is higher.
     sys_loose = PSB.build_system(PSITestSystems, "c_sys5")
     template_acr_loose =
-        get_thermal_dispatch_template_network(NetworkModel(ACRNetworkModel))
+        get_thermal_dispatch_template_network(NetworkModel(ACRNetwork))
     model_acr_loose =
         DecisionModel(template_acr_loose, sys_loose; optimizer = ipopt_optimizer)
     @test build!(model_acr_loose; output_dir = mktempdir(; cleanup = true)) ==

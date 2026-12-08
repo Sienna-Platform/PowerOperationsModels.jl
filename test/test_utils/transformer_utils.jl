@@ -3,11 +3,11 @@ const Q_FLOW_CONTROL = PSY.TransformerControlObjective.REACTIVE_POWER_FLOW
 const P_FLOW_CONTROL = PSY.TransformerControlObjective.ACTIVE_POWER_FLOW
 const TAP_CONTROLS = (VOLTAGE_CONTROL, Q_FLOW_CONTROL)
 
-const VOLTAGE_NETWORKS = (ACPNetworkModel, ACRNetworkModel, LPACCNetworkModel)
-const AC_NETWORKS = (VOLTAGE_NETWORKS..., IVRNetworkModel)
-const DC_NETWORKS = (DCPNetworkModel, DCPLLNetworkModel)
+const VOLTAGE_NETWORKS = (ACPNetwork, ACRNetwork, LPACCNetwork)
+const AC_NETWORKS = (VOLTAGE_NETWORKS..., IVRNetwork)
+const DC_NETWORKS = (DCPNetwork, DCPLLNetwork)
 # The networks that build a PhaseShifterAngle. NFA is absent: it has no angles.
-const PHASE_NETWORKS = (DCPNetworkModel, DCPLLNetworkModel, PTDFNetworkModel)
+const PHASE_NETWORKS = (DCPNetwork, DCPLLNetwork, PTDFNetwork)
 
 const CONTROL_FORMULATIONS = (StaticBranch, StaticBranchBounds)
 

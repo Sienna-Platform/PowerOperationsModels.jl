@@ -13,12 +13,12 @@ _validate_reserve_formulation(
 
 _valid_monitored_component(
     ::PSY.ACTransmission,
-    ::NetworkModel{<:AbstractPTDFNetworkModel},
+    ::NetworkModel{<:AbstractPTDFNetworkFormulation},
 ) =
     true
 _valid_monitored_component(
     ::PSY.AreaInterchange,
-    ::NetworkModel{<:Union{AreaBalanceNetworkModel, AreaPTDFNetworkModel}},
+    ::NetworkModel{<:Union{AreaBalanceNetwork, AreaPTDFNetwork}},
 ) =
     true
 _valid_monitored_component(::PSY.Component, ::NetworkModel) = false
@@ -168,7 +168,7 @@ function _outaged_generators(
 end
 
 function _flow_entry_name(
-    network_model::NetworkModel{<:AbstractPTDFNetworkModel},
+    network_model::NetworkModel{<:AbstractPTDFNetworkFormulation},
     T::Type{<:PSY.ACTransmission},
     name::String,
 )
@@ -182,7 +182,7 @@ function _flow_entry_name(
     return entry_names[name]
 end
 _flow_entry_name(
-    ::NetworkModel{<:Union{AreaBalanceNetworkModel, AreaPTDFNetworkModel}},
+    ::NetworkModel{<:Union{AreaBalanceNetwork, AreaPTDFNetwork}},
     ::Type{PSY.AreaInterchange},
     name::String,
 ) = name
@@ -191,7 +191,7 @@ _monitored_is_modeled(
     container::OptimizationContainer,
     T::Type{<:PSY.ACTransmission},
     entry_name::String,
-    ::NetworkModel{<:AbstractPTDFNetworkModel},
+    ::NetworkModel{<:AbstractPTDFNetworkFormulation},
 ) =
     has_container_key(container, PTDFBranchFlow, T) &&
     entry_name in axes(get_expression(container, PTDFBranchFlow, T), 1)
@@ -199,7 +199,7 @@ _monitored_is_modeled(
     container::OptimizationContainer,
     T::Type{PSY.AreaInterchange},
     name::String,
-    ::NetworkModel{<:Union{AreaBalanceNetworkModel, AreaPTDFNetworkModel}},
+    ::NetworkModel{<:Union{AreaBalanceNetwork, AreaPTDFNetwork}},
 ) =
     has_container_key(container, FlowActivePowerVariable, T) &&
     name in axes(get_variable(container, FlowActivePowerVariable, T), 1)
@@ -218,7 +218,7 @@ function _monitored_components(
             T = typeof(component)
             name = PSY.get_name(component)
             if !_valid_monitored_component(component, network_model)
-                @warn "Monitored component $name ($T) on outage $outage_id is not supported by network model $(get_network_formulation(network_model)); its post-contingency flow will not be limited." _group =
+                @warn "Monitored component $name ($T) on outage $outage_id is not supported by network formulation $(get_network_formulation(network_model)); its post-contingency flow will not be limited." _group =
                     LOG_GROUP_SERVICE_CONSTUCTORS
                 continue
             end
@@ -242,7 +242,7 @@ end
 # its own entry, since its flow is zero.
 function _post_contingency_flow_limits(
     ::PSY.System,
-    network_model::NetworkModel{<:AbstractPTDFNetworkModel},
+    network_model::NetworkModel{<:AbstractPTDFNetworkFormulation},
     ::Type{T},
     entry_name::String,
     time_steps::UnitRange{Int},
@@ -273,7 +273,7 @@ end
 # as a branch's so that one cache holds both.
 function _post_contingency_flow_limits(
     sys::PSY.System,
-    network_model::NetworkModel{<:Union{AreaBalanceNetworkModel, AreaPTDFNetworkModel}},
+    network_model::NetworkModel{<:Union{AreaBalanceNetwork, AreaPTDFNetwork}},
     ::Type{PSY.AreaInterchange},
     name::String,
     time_steps::UnitRange{Int},
@@ -342,7 +342,9 @@ function _construct_post_contingency_flows!(
     outaged_generators::_OutagedOutput,
     monitored_components::Dict{Int, Dict{DataType, Set{String}}},
     use_slacks::Dict{Int, Bool},
-    network_model::NetworkModel{<:Union{AbstractPTDFNetworkModel, AreaBalanceNetworkModel}},
+    network_model::NetworkModel{
+        <:Union{AbstractPTDFNetworkFormulation, AreaBalanceNetwork},
+    },
 )
     _add_post_contingency_deviation_variables!(container, outage_ids, network_model)
     _add_post_contingency_flow_slacks!(
@@ -476,10 +478,10 @@ _total_deployments(container::OptimizationContainer) = [
 function _add_post_contingency_deviation_variables!(
     container::OptimizationContainer,
     outage_ids::Vector{Int},
-    ::NetworkModel{AreaBalanceNetworkModel},
+    ::NetworkModel{AreaBalanceNetwork},
 )
     if !has_container_key(container, FlowActivePowerVariable, PSY.AreaInterchange)
-        @warn "An AreaBalanceNetworkModel with security-constrained reserves needs modeled PSY.AreaInterchanges for reserve deployment to cross area boundaries. Otherwise, each area must cover its own outages." _group =
+        @warn "An AreaBalanceNetwork with security-constrained reserves needs modeled PSY.AreaInterchanges for reserve deployment to cross area boundaries. Otherwise, each area must cover its own outages." _group =
             LOG_GROUP_SERVICE_CONSTUCTORS
         return
     end
@@ -514,7 +516,9 @@ function _add_post_contingency_flow_slacks!(
     container::OptimizationContainer,
     monitored_components::Dict{Int, Dict{DataType, Set{String}}},
     use_slacks::Dict{Int, Bool},
-    network_model::NetworkModel{<:Union{AbstractPTDFNetworkModel, AreaBalanceNetworkModel}},
+    network_model::NetworkModel{
+        <:Union{AbstractPTDFNetworkFormulation, AreaBalanceNetwork},
+    },
 )
     jump_model = get_jump_model(container)
     time_steps = get_time_steps(container)
@@ -568,15 +572,15 @@ end
 
 ################################## Expressions ############################################
 
-_location_type(::NetworkModel{<:AbstractPTDFNetworkModel}) = PSY.ACBus
-_location_type(::NetworkModel{AreaBalanceNetworkModel}) = PSY.Area
+_location_type(::NetworkModel{<:AbstractPTDFNetworkFormulation}) = PSY.ACBus
+_location_type(::NetworkModel{AreaBalanceNetwork}) = PSY.Area
 
-_location_axis(::NetworkModel{<:AbstractPTDFNetworkModel}) = Int[]
-_location_axis(::NetworkModel{AreaBalanceNetworkModel}) = String[]
+_location_axis(::NetworkModel{<:AbstractPTDFNetworkFormulation}) = Int[]
+_location_axis(::NetworkModel{AreaBalanceNetwork}) = String[]
 
-_location_key(component, network_model::NetworkModel{<:AbstractPTDFNetworkModel}) =
+_location_key(component, network_model::NetworkModel{<:AbstractPTDFNetworkFormulation}) =
     PNM.get_mapped_bus_number(get_network_reduction(network_model), PSY.get_bus(component))
-_location_key(component, ::NetworkModel{AreaBalanceNetworkModel}) =
+_location_key(component, ::NetworkModel{AreaBalanceNetwork}) =
     PSY.get_name(PSY.get_area(PSY.get_bus(component)))
 
 # [contributing device deployment] minus [outaged generator power] per bus or area
@@ -584,7 +588,9 @@ function _add_post_contingency_locational_deployment!(
     container::OptimizationContainer,
     sys::PSY.System,
     outaged_generators::_OutagedOutput,
-    network_model::NetworkModel{<:Union{AbstractPTDFNetworkModel, AreaBalanceNetworkModel}},
+    network_model::NetworkModel{
+        <:Union{AbstractPTDFNetworkFormulation, AreaBalanceNetwork},
+    },
 )
     # Keyed `(bus number or area name, outage, time)`, sparse since an outage only touches the
     # locations of its deployments and outaged generators.
@@ -684,7 +690,7 @@ function _add_post_contingency_flow!(
     container::OptimizationContainer,
     ::PSY.System,
     monitored_components::Dict{Int, Dict{DataType, Set{String}}},
-    network_model::NetworkModel{<:AbstractPTDFNetworkModel},
+    network_model::NetworkModel{<:AbstractPTDFNetworkFormulation},
 )
     _add_post_contingency_branch_flow!(
         container,
@@ -699,7 +705,7 @@ function _add_post_contingency_flow!(
     container::OptimizationContainer,
     sys::PSY.System,
     monitored_components::Dict{Int, Dict{DataType, Set{String}}},
-    network_model::NetworkModel{AreaPTDFNetworkModel},
+    network_model::NetworkModel{AreaPTDFNetwork},
 )
     ts = get_step_topology(network_model)
     _add_post_contingency_branch_flow!(container, monitored_components, network_model, ts)
@@ -716,7 +722,7 @@ end
 function _add_post_contingency_branch_flow!(
     container::OptimizationContainer,
     monitored_components::Dict{Int, Dict{DataType, Set{String}}},
-    network_model::NetworkModel{<:AbstractPTDFNetworkModel},
+    network_model::NetworkModel{<:AbstractPTDFNetworkFormulation},
     ts::StepTopology,
 )
     time_steps = get_time_steps(container)
@@ -796,7 +802,7 @@ function _add_post_contingency_interchange_flow!(
     container::OptimizationContainer,
     sys::PSY.System,
     monitored_components::Dict{Int, Dict{DataType, Set{String}}},
-    network_model::NetworkModel{AreaPTDFNetworkModel},
+    network_model::NetworkModel{AreaPTDFNetwork},
     ts::StepTopology,
 )
     time_steps = get_time_steps(container)
@@ -939,7 +945,7 @@ function _add_post_contingency_flow!(
     container::OptimizationContainer,
     ::PSY.System,
     monitored_components::Dict{Int, Dict{DataType, Set{String}}},
-    ::NetworkModel{AreaBalanceNetworkModel},
+    ::NetworkModel{AreaBalanceNetwork},
 )
     has_container_key(
         container,
@@ -1017,7 +1023,7 @@ function _add_post_contingency_balance_constraints!(
     sys::PSY.System,
     ::_OutagedOutput,
     outage_ids::Vector{Int},
-    ::NetworkModel{AreaBalanceNetworkModel},
+    ::NetworkModel{AreaBalanceNetwork},
 )
     time_steps = get_time_steps(container)
     jump_model = get_jump_model(container)

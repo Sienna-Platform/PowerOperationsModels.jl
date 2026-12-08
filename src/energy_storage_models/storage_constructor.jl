@@ -4,7 +4,11 @@ function _add_ancillary_services!(
     ::ArgumentConstructStage,
     model::DeviceModel{T, U},
     network_model::NetworkModel{V},
-) where {T <: PSY.Storage, U <: StorageDispatchWithReserves, V <: AbstractNetworkModel}
+) where {
+    T <: PSY.Storage,
+    U <: StorageDispatchWithReserves,
+    V <: AbstractNetworkFormulation,
+}
     add_variables!(
         container,
         AncillaryServiceVariableDischarge,
@@ -86,7 +90,11 @@ function _add_ancillary_services!(
     ::ModelConstructStage,
     model::DeviceModel{T, U},
     network_model::NetworkModel{V},
-) where {T <: PSY.Storage, U <: StorageDispatchWithReserves, V <: AbstractNetworkModel}
+) where {
+    T <: PSY.Storage,
+    U <: StorageDispatchWithReserves,
+    V <: AbstractNetworkFormulation,
+}
     # SOC coverage is physical feasibility, not market clearing - skipped when decoupled.
     if get_attribute(model, "reserve_coverage")
         if get_attribute(model, "reservation")
@@ -331,7 +339,11 @@ function construct_device!(
     stage::ArgumentConstructStage,
     model::DeviceModel{St, D},
     network_model::NetworkModel{S},
-) where {St <: PSY.Storage, D <: StorageDispatchWithReserves, S <: AbstractNetworkModel}
+) where {
+    St <: PSY.Storage,
+    D <: StorageDispatchWithReserves,
+    S <: AbstractNetworkFormulation,
+}
     devices = get_device_cache(model)
     _active_power_variables_and_expressions(container, devices, model, network_model)
     add_variables!(
@@ -385,7 +397,11 @@ function _energy_constraints_and_objective!(
     stage::ModelConstructStage,
     model::DeviceModel{T, U},
     network_model::NetworkModel{S},
-) where {T <: PSY.Storage, U <: StorageDispatchWithReserves, S <: AbstractNetworkModel}
+) where {
+    T <: PSY.Storage,
+    U <: StorageDispatchWithReserves,
+    S <: AbstractNetworkFormulation,
+}
     add_constraints!(
         container,
         EnergyBalanceConstraint,
@@ -478,7 +494,11 @@ function construct_device!(
     stage::ModelConstructStage,
     model::DeviceModel{St, D},
     network_model::NetworkModel{S},
-) where {St <: PSY.Storage, D <: StorageDispatchWithReserves, S <: AbstractNetworkModel}
+) where {
+    St <: PSY.Storage,
+    D <: StorageDispatchWithReserves,
+    S <: AbstractNetworkFormulation,
+}
     devices = get_device_cache(model)
     _active_power_and_energy_bounds(container, devices, model, network_model)
 
@@ -511,7 +531,7 @@ function construct_device!(
 ) where {
     St <: PSY.Storage,
     D <: StorageDispatchWithReserves,
-    S <: AbstractActivePowerModel,
+    S <: AbstractActivePowerNetworkFormulation,
 }
     devices = get_device_cache(model)
     _active_power_variables_and_expressions(container, devices, model, network_model)
@@ -553,7 +573,7 @@ function construct_device!(
 ) where {
     St <: PSY.Storage,
     D <: StorageDispatchWithReserves,
-    S <: AbstractActivePowerModel,
+    S <: AbstractActivePowerNetworkFormulation,
 }
     devices = get_device_cache(model)
     _active_power_and_energy_bounds(container, devices, model, network_model)

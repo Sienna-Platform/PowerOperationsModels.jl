@@ -102,7 +102,7 @@ function construct_services!(
     stage::ArgumentConstructStage,
     services_template::ServicesModelContainer,
     devices_template::DevicesModelContainer,
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 )
     isempty(services_template) && return
     incompatible_device_types = get_incompatible_devices(devices_template)
@@ -145,7 +145,7 @@ function construct_services!(
     stage::ModelConstructStage,
     services_template::ServicesModelContainer,
     devices_template::DevicesModelContainer,
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 )
     isempty(services_template) && return
     incompatible_device_types = get_incompatible_devices(devices_template)
@@ -199,7 +199,7 @@ function construct_service!(
     model::ServiceModel{SR, RangeReserve},
     devices_template::Dict{Symbol, DeviceModel},
     incompatible_device_types::Set{<:DataType},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) where {SR <: PSY.AbstractReserve}
     services = _services_with_contributors(model, sys)
     isempty(services) && return
@@ -239,7 +239,7 @@ function construct_service!(
     model::ServiceModel{SR, RangeReserve},
     devices_template::Dict{Symbol, DeviceModel},
     incompatible_device_types::Set{<:DataType},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) where {SR <: PSY.AbstractReserve}
     services = _services_with_contributors(model, sys)
     isempty(services) && return
@@ -297,7 +297,7 @@ function construct_service!(
     model::ServiceModel{SR, StepwiseCostReserve},
     devices_template::Dict{Symbol, DeviceModel},
     incompatible_device_types::Set{<:DataType},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) where {SR <: PSY.AbstractReserve}
     services = _services_with_contributors(model, sys)
     isempty(services) && return
@@ -344,7 +344,7 @@ function construct_service!(
     model::ServiceModel{SR, StepwiseCostReserve},
     devices_template::Dict{Symbol, DeviceModel},
     incompatible_device_types::Set{<:DataType},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) where {SR <: PSY.AbstractReserve}
     services = _services_with_contributors(model, sys)
     isempty(services) && return
@@ -390,7 +390,7 @@ function construct_service!(
     model::ServiceModel{S, T},
     devices_template::Dict{Symbol, DeviceModel},
     ::Set{<:DataType},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) where {S <: PSY.AGC, T <: AbstractAGCFormulation}
     services = collect(get_available_components(model, sys))
     agc_areas = PSY.get_area.(services)
@@ -444,7 +444,7 @@ function construct_service!(
     model::ServiceModel{S, T},
     devices_template::Dict{Symbol, DeviceModel},
     ::Set{<:DataType},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) where {S <: PSY.AGC, T <: AbstractAGCFormulation}
     areas = collect(PSY.get_components(PSY.Area, sys))
     services = collect(get_available_components(model, sys))
@@ -487,7 +487,7 @@ function construct_service!(
     model::ServiceModel{SR, GroupRangeReserve},
     ::Dict{Symbol, DeviceModel},
     ::Set{<:DataType},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) where {SR <: PSY.GroupReserve}
     for service in get_available_components(model, sys)
         contributing_services = PSY.get_contributing_services(service)
@@ -504,7 +504,7 @@ function construct_service!(
     model::ServiceModel{SR, GroupRangeReserve},
     ::Dict{Symbol, DeviceModel},
     ::Set{<:DataType},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) where {SR <: PSY.GroupReserve}
     groups = collect(get_available_components(model, sys))
     # Dense group-indexed requirement container, built once over all groups of the type.
@@ -540,7 +540,7 @@ function construct_service!(
     model::ServiceModel{SR, GroupStepwiseCostReserve},
     ::Dict{Symbol, DeviceModel},
     ::Set{<:DataType},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) where {SR <: PSY.GroupReserve}
     groups = _groups_with_demand(model, sys)
     isempty(groups) && return
@@ -567,7 +567,7 @@ function construct_service!(
     model::ServiceModel{SR, GroupStepwiseCostReserve},
     ::Dict{Symbol, DeviceModel},
     ::Set{<:DataType},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) where {SR <: PSY.GroupReserve}
     groups = _groups_with_demand(model, sys)
     isempty(groups) && return
@@ -599,7 +599,7 @@ function construct_service!(
     model::ServiceModel{SR, RampReserve},
     devices_template::Dict{Symbol, DeviceModel},
     incompatible_device_types::Set{<:DataType},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) where {SR <: PSY.Reserve}
     services = _services_with_contributors(model, sys)
     isempty(services) && return
@@ -635,7 +635,7 @@ function construct_service!(
     model::ServiceModel{SR, RampReserve},
     devices_template::Dict{Symbol, DeviceModel},
     incompatible_device_types::Set{<:DataType},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) where {SR <: PSY.Reserve}
     services = _services_with_contributors(model, sys)
     isempty(services) && return
@@ -682,7 +682,7 @@ function construct_service!(
     model::ServiceModel{SR, NonSpinningReserve},
     devices_template::Dict{Symbol, DeviceModel},
     incompatible_device_types::Set{<:DataType},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) where {SR <: PSY.OfflineReserve}
     services = _services_with_contributors(model, sys)
     isempty(services) && return
@@ -711,7 +711,7 @@ function construct_service!(
     model::ServiceModel{SR, NonSpinningReserve},
     devices_template::Dict{Symbol, DeviceModel},
     incompatible_device_types::Set{<:DataType},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) where {SR <: PSY.OfflineReserve}
     services = _services_with_contributors(model, sys)
     isempty(services) && return
@@ -758,7 +758,7 @@ function construct_service!(
     model::ServiceModel{T, MaxInterfaceFlow},
     devices_template::Dict{Symbol, DeviceModel},
     incompatible_device_types::Set{<:DataType},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {T <: PSY.TransmissionInterface}
     interfaces = collect(get_available_components(model, sys))
     # Lazy container addition for the expressions.
@@ -795,7 +795,7 @@ function construct_service!(
     model::ServiceModel{PSY.TransmissionInterface, MaxInterfaceFlow},
     devices_template::Dict{Symbol, DeviceModel},
     incompatible_device_types::Set{<:DataType},
-    network_model::NetworkModel{AreaBalanceNetworkModel},
+    network_model::NetworkModel{AreaBalanceNetwork},
 )
     interfaces = collect(get_available_components(model, sys))
     # Lazy container addition for the expressions.
@@ -804,7 +804,7 @@ function construct_service!(
         PSY.get_name.(interfaces),
         get_time_steps(container),
     )
-    @warn "AreaBalanceNetworkModel doesn't model individual line flows and it ignores the flows on AC Transmission Devices"
+    @warn "AreaBalanceNetwork doesn't model individual line flows and it ignores the flows on AC Transmission Devices"
     if get_use_slacks(model)
         transmission_interface_slacks!(container, interfaces)
     end
@@ -833,7 +833,7 @@ function construct_service!(
     model::ServiceModel{PSY.TransmissionInterface, MaxInterfaceFlow},
     devices_template::Dict{Symbol, DeviceModel},
     incompatible_device_types::Set{<:DataType},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 )
     for service in get_available_components(model, sys)
         add_to_expression!(
@@ -877,7 +877,7 @@ function construct_service!(
     model::ServiceModel{PSY.TransmissionInterface, MaxInterfaceFlow},
     devices_template::Dict{Symbol, DeviceModel},
     incompatible_device_types::Set{<:DataType},
-    network_model::NetworkModel{<:AbstractPTDFNetworkModel},
+    network_model::NetworkModel{<:AbstractPTDFNetworkFormulation},
 )
     for service in get_available_components(model, sys)
         add_to_expression!(
@@ -921,7 +921,7 @@ function construct_service!(
     model::ServiceModel{PSY.TransmissionInterface, MaxInterfaceFlow},
     devices_template::Dict{Symbol, DeviceModel},
     incompatible_device_types::Set{<:DataType},
-    network_model::NetworkModel{AreaPTDFNetworkModel},
+    network_model::NetworkModel{AreaPTDFNetwork},
 )
     for service in get_available_components(model, sys)
         # This function makes interfaces for the AC Branches
@@ -977,7 +977,7 @@ function construct_service!(
     devices_template::Dict{Symbol, DeviceModel},
     incompatible_device_types::Set{<:DataType},
     network_model::NetworkModel{T},
-) where {T <: AbstractNetworkModel}
+) where {T <: AbstractNetworkFormulation}
     error("TransmissionInterface models not implemented for PowerModel of type $T")
     return
 end
@@ -1000,7 +1000,7 @@ function construct_service!(
     model::ServiceModel{R, <:AbstractSecurityConstrainedReservesFormulation},
     devices_template::Dict{Symbol, DeviceModel},
     ::Set{<:DataType},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) where {R <: PSY.OnlineReserve{PSY.ReserveUp}}
     services = _services_with_contributors(model, sys)
     isempty(services) && return
@@ -1040,7 +1040,7 @@ function construct_service!(
     model::ServiceModel{R, F},
     ::Dict{Symbol, DeviceModel},
     ::Set{<:DataType},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) where {
     R <: PSY.OnlineReserve{PSY.ReserveUp},
     F <: AbstractSecurityConstrainedReservesFormulation,
@@ -1104,7 +1104,7 @@ construct_service!(
     ::ServiceModel{<:PSY.AbstractReserve, <:AbstractSecurityConstrainedReservesFormulation},
     ::Dict{Symbol, DeviceModel},
     ::Set{<:DataType},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) = throw(
     IS.ConflictingInputsError(
         "Security-constrained formulations currently only support `OnlineReserve{ReserveUp}` services.",

@@ -127,7 +127,7 @@ function _add_active_power_outage_constraint!(
     ::Type{W},
 ) where {
     U <: PSY.ThermalGen,
-    F <: Union{AbstractCompactUnitCommitment, ThermalCompactDispatch},
+    F <: Union{AbstractCompactUnitCommitmentFormulation, ThermalCompactDispatch},
     W,
 }
     _add_total_power_upper_bound!(
@@ -148,7 +148,7 @@ function add_event_constraints!(
 ) where {
     T <: Vector{U},
     V <: AbstractDeviceFormulation,
-    W <: AbstractActivePowerModel,
+    W <: AbstractActivePowerNetworkFormulation,
 } where {U <: Union{PSY.ThermalGen, PSY.HydroGen}}
     _for_each_event_devices(devices, device_model) do devices_with_attributes, _
         _add_active_power_outage_constraint!(
@@ -169,7 +169,7 @@ function add_event_constraints!(
 ) where {
     T <: Vector{U},
     V <: AbstractDeviceFormulation,
-    W <: AbstractReactivePowerNetworkModel,
+    W <: AbstractReactivePowerNetworkFormulation,
 } where {U <: Union{PSY.ThermalGen, PSY.HydroGen}}
     _for_each_event_devices(devices, device_model) do devices_with_attributes, _
         _add_active_power_outage_constraint!(
@@ -199,7 +199,7 @@ function add_event_constraints!(
 ) where {
     T <: Vector{U},
     V <: AbstractDeviceFormulation,
-    W <: AbstractActivePowerModel,
+    W <: AbstractActivePowerNetworkFormulation,
 } where {U <: PSY.RenewableGen}
     _for_each_event_devices(devices, device_model) do devices_with_attributes, _
         _add_active_power_outage_constraint!(
@@ -220,7 +220,7 @@ function add_event_constraints!(
 ) where {
     T <: Vector{U},
     V <: AbstractDeviceFormulation,
-    W <: AbstractReactivePowerNetworkModel,
+    W <: AbstractReactivePowerNetworkFormulation,
 } where {U <: PSY.RenewableGen}
     _for_each_event_devices(devices, device_model) do devices_with_attributes, _
         _add_active_power_outage_constraint!(
@@ -250,7 +250,7 @@ function add_event_constraints!(
 ) where {
     T <: Vector{U},
     V <: AbstractDeviceFormulation,
-    W <: AbstractActivePowerModel,
+    W <: AbstractActivePowerNetworkFormulation,
 } where {U <: PSY.ElectricLoad}
     _for_each_event_devices(devices, device_model) do devices_with_attributes, _
         _add_active_power_outage_constraint!(
@@ -271,7 +271,7 @@ function add_event_constraints!(
 ) where {
     T <: Vector{U},
     V <: AbstractDeviceFormulation,
-    W <: AbstractReactivePowerNetworkModel,
+    W <: AbstractReactivePowerNetworkFormulation,
 } where {U <: PSY.ElectricLoad}
     _for_each_event_devices(devices, device_model) do devices_with_attributes, _
         _add_active_power_outage_constraint!(
@@ -308,7 +308,7 @@ function add_reactive_power_contingency_constraint(
 ) where {
     V <: PSY.Component,
     W <: AbstractDeviceFormulation,
-    X <: AbstractReactivePowerNetworkModel,
+    X <: AbstractReactivePowerNetworkFormulation,
 }
     array_reactive = get_variable(container, ReactivePowerVariable, V)
     _add_reactive_power_contingency_constraint_impl!(
@@ -378,7 +378,7 @@ function add_event_constraints!(
 ) where {
     T <: Vector{U},
     V <: AbstractDeviceFormulation,
-    W <: AbstractActivePowerModel,
+    W <: AbstractActivePowerNetworkFormulation,
 } where {U <: PSY.HydroPumpTurbine}
     _for_each_event_devices(devices, device_model) do devices_with_attributes, _
         add_pump_turbine_active_power_contingency_constraints!(
@@ -398,7 +398,7 @@ function add_event_constraints!(
 ) where {
     T <: Vector{U},
     V <: AbstractDeviceFormulation,
-    W <: AbstractReactivePowerNetworkModel,
+    W <: AbstractReactivePowerNetworkFormulation,
 } where {U <: PSY.HydroPumpTurbine}
     _for_each_event_devices(devices, device_model) do devices_with_attributes, _
         add_pump_turbine_active_power_contingency_constraints!(
@@ -478,7 +478,7 @@ function add_event_constraints!(
 ) where {
     T <: Vector{U},
     V <: AbstractDeviceFormulation,
-    W <: AbstractActivePowerModel,
+    W <: AbstractActivePowerNetworkFormulation,
 } where {U <: PSY.EnergyReservoirStorage}
     _for_each_event_devices(devices, device_model) do devices_with_attributes, _
         add_input_output_active_power_contingency_constraints!(
@@ -498,7 +498,7 @@ function add_event_constraints!(
 ) where {
     T <: Vector{U},
     V <: AbstractDeviceFormulation,
-    W <: AbstractReactivePowerNetworkModel,
+    W <: AbstractReactivePowerNetworkFormulation,
 } where {U <: PSY.EnergyReservoirStorage}
     _for_each_event_devices(devices, device_model) do devices_with_attributes, _
         add_input_output_active_power_contingency_constraints!(

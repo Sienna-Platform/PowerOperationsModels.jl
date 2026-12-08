@@ -13,7 +13,7 @@ const _HYBRID_COST_HORIZON = Hour(3)
                 PSY.LinearCurve(20.0), IS.ComponentBaseUnit()),
         ),
     )
-    template = PowerOperationsProblemTemplate(POM.CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(POM.CopperPlateNetwork)
     POM.set_device_model!(template, PSY.ThermalStandard, POM.ThermalStandardUnitCommitment)
     POM.set_device_model!(template, PSY.RenewableDispatch, POM.RenewableFullDispatch)
     POM.set_device_model!(template, PSY.PowerLoad, POM.StaticPowerLoad)

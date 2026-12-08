@@ -518,7 +518,7 @@ function _build_shiftable_load_system(; prepare! = (_, _) -> nothing)
         PSB.build_system(PSITestSystems, "c_sys5_il"; add_single_time_series = true),
     )
 
-    # AreaBalanceNetworkModel/AreaPTDFNetworkModel require at least one Area; c_sys5_il
+    # AreaBalanceNetwork/AreaPTDFNetwork require at least one Area; c_sys5_il
     # ships with none.
     area = PSY.Area(; name = "area1", input_basis = u"CU")
     PSY.add_component!(c_sys5_il, area)

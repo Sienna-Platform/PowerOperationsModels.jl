@@ -143,7 +143,7 @@ function add_branch_parameters!(
     ::Type{T},
     devices::U,
     model::DeviceModel{D, W},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {
     T <: ParameterType,
     U <: Vector{D},
@@ -325,7 +325,7 @@ end
 function _add_time_series_parameters!(
     container::OptimizationContainer,
     ::Type{T},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
     devices::U,
     model::DeviceModel{D, W},
 ) where {
@@ -1384,7 +1384,7 @@ function _add_fixed_output_reactive_power!(
     container::OptimizationContainer,
     devices,
     model::DeviceModel{D, FixedOutput},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {D <: PSY.Generator}
     if haskey(get_time_series_names(model), ReactivePowerTimeSeriesParameter)
         add_parameters!(container, ReactivePowerTimeSeriesParameter, devices, model)

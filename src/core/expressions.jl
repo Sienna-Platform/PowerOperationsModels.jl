@@ -11,7 +11,7 @@ mapping, plus the interface flow slack variables when the model uses slacks. Und
 struct InterfaceTotalFlow <: ExpressionType end
 
 """
-Current balance expression of a DC bus under `VoltageDispatchHVDCNetworkModel`.
+Current balance expression of a DC bus under `VoltageDispatchHVDCNetwork`.
 """
 struct DCCurrentBalance <: ExpressionType end
 IOM.output_unit_system(::Type{DCCurrentBalance}) = IS.SU
@@ -30,7 +30,7 @@ Branch active-power flow expression for the B-θ (DC) network model: `b·(θ_fro
 with the DC susceptance `b` that `BA_Matrix` uses for the arc (`PNM.get_dc_arc_susceptance`)
 and the arc's DC phase-shift injection `b·α` (`PNM.arc_dc_shift_injection`), which
 `PTDFBranchFlow` also subtracts.
-Under `DCPNetworkModel` with `StaticBranch` the flow is this expression (not a decision
+Under `DCPNetwork` with `StaticBranch` the flow is this expression (not a decision
 variable); `FlowRateConstraint` rows are written directly on it. Reportable as an output,
 mirroring `PTDFBranchFlow`.
 """

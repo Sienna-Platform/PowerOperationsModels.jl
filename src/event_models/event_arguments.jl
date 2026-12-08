@@ -79,7 +79,7 @@ function add_to_expression!(
     U <: EventParameter,
     V <: PSY.StaticInjection,
     W <: AbstractDeviceFormulation,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     param_array = get_parameter_array(container, U(), V)
     multiplier = get_parameter_multiplier_array(container, U(), V)
@@ -229,7 +229,7 @@ function add_event_arguments!(
     container::OptimizationContainer,
     devices::T,
     device_model::DeviceModel{U, V},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 ) where {
     T <: Vector{U},
     V <: AbstractLoadFormulation,
@@ -252,7 +252,7 @@ function add_event_arguments!(
     container::OptimizationContainer,
     devices::T,
     device_model::DeviceModel{U, V},
-    network_model::NetworkModel{<:AbstractReactivePowerNetworkModel},
+    network_model::NetworkModel{<:AbstractReactivePowerNetworkFormulation},
 ) where {
     T <: Vector{U},
     V <: AbstractLoadFormulation,
@@ -275,7 +275,7 @@ function add_event_arguments!(
     container::OptimizationContainer,
     devices::T,
     device_model::DeviceModel{U, FixedOutput},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 ) where {
     T <: Vector{U},
 } where {U <: PSY.StaticInjection}
@@ -297,7 +297,7 @@ function add_event_arguments!(
     container::OptimizationContainer,
     devices::T,
     device_model::DeviceModel{U, FixedOutput},
-    network_model::NetworkModel{<:AbstractReactivePowerNetworkModel},
+    network_model::NetworkModel{<:AbstractReactivePowerNetworkFormulation},
 ) where {
     T <: Vector{U},
 } where {U <: PSY.StaticInjection}

@@ -12,7 +12,7 @@ POM is the **collection of operational optimization models for power systems**: 
 Abstraction hierarchy (low → high level of generality):
 
 - **InfrastructureSystems (IS)** — domain-agnostic base: time series, generic component abstractions. IS has no optimization types.
-- **InfrastructureOptimizationModels (IOM)** — domain-neutral optimization infrastructure: `OptimizationContainer`, `DeviceModel{D,F}` / `ServiceModel{S,F}` / `AbstractNetworkContainer{N}`, `ProblemTemplate`, `DecisionModel{M}` / `EmulationModel{M}` (parameterized over the single abstract tag `IOM.AbstractOptimizationProblem`), both stores, settings, the generic `add_*!` builders, objective/initial-condition infra. Reusable beyond power systems.
+- **InfrastructureOptimizationModels (IOM)** — domain-neutral optimization infrastructure: `OptimizationContainer`, `DeviceModel{D,F}` / `ServiceModel{S,F}` / `AbstractNetworkModel{N}`, `ProblemTemplate`, `DecisionModel{M}` / `EmulationModel{M}` (parameterized over the single abstract tag `IOM.AbstractOptimizationProblem`), both stores, settings, the generic `add_*!` builders, objective/initial-condition infra. Reusable beyond power systems.
 - **POM (this repo)** — the "what": device formulations (`ThermalBasicUnitCommitment`, `RenewableFullDispatch`, `StaticBranch`, storage, HVDC, …), variable/constraint/expression/parameter types, network formulations, service models, and the concrete problem taxonomy.
 
 The operations layer of psy5 PSI ≈ POM + IOM. PowerSimulations (PSI) is the simulation layer above POM. Many ports into POM originate from PSI PRs.
@@ -56,15 +56,15 @@ drivers. What you can't see from `ls`:
 - `core/interfaces.jl` — includes `PowerFlowEvaluator`, which wraps PF models.
 - `services_models/agc.jl` is **not included** in the module (TODO: needs `_get_ace_error`).
 - `ext/PowerFlowsExt/` — the PowerFlows.jl weakdep extension. Code must work when PF is not loaded.
-- Native network formulations are `*NetworkModel` structs in `core/network_formulations.jl`
-  (`DCPNetworkModel`, `ACPNetworkModel`, `ACRNetworkModel`, `IVRNetworkModel`, `LPACCNetworkModel`,
-  `NFANetworkModel`, `DCPLLNetworkModel`, plus `CopperPlateNetworkModel` /
-  `AreaBalanceNetworkModel` / `PTDFNetworkModel`) — built directly against JuMP with **no
+- Native network formulations are `*Network` structs in `core/network_formulations.jl`
+  (`DCPNetwork`, `ACPNetwork`, `ACRNetwork`, `IVRNetwork`, `LPACCNetwork`,
+  `NFANetwork`, `DCPLLNetwork`, plus `CopperPlateNetwork` /
+  `AreaBalanceNetwork` / `PTDFNetwork`) — built directly against JuMP with **no
   PowerModels.jl dependency**, despite the familiar names.
 
 ## Imports / aliases
 
-POM uses `import X as Y` and `const Y = X` aliases declared **in the main module** — do not introduce per-file aliases. Canonical: `IS = InfrastructureSystems`, `PSY = PowerSystems`, `PNM = PowerNetworkMatrices`, `IOM = InfrastructureOptimizationModels`. In the extension: `IOM`, `PFS = PowerFlows`. POM re-exports `PTDF`/`VirtualPTDF` from PNM. Native `DCPNetworkModel`/`ACPNetworkModel` are **POM structs** in `core/network_formulations.jl`, not PowerModels re-exports.
+POM uses `import X as Y` and `const Y = X` aliases declared **in the main module** — do not introduce per-file aliases. Canonical: `IS = InfrastructureSystems`, `PSY = PowerSystems`, `PNM = PowerNetworkMatrices`, `IOM = InfrastructureOptimizationModels`. In the extension: `IOM`, `PFS = PowerFlows`. POM re-exports `PTDF`/`VirtualPTDF` from PNM. Native `DCPNetwork`/`ACPNetwork` are **POM structs** in `core/network_formulations.jl`, not PowerModels re-exports.
 
 ## Commands (verified)
 
@@ -105,10 +105,11 @@ Solvers: `HiGHS` (LP/MILP), `Ipopt` (NLP), `SCS` (SDP) — helpers `HiGHS_optimi
 
 ## POM-specific conventions, invariants, gotchas
 
+- **Formulation names.** `Model` names the wrapper a template stores (`DeviceModel`, `ServiceModel`, `NetworkModel`), never a formulation. Abstract formulation types end in `Formulation` (`AbstractPTDFNetworkFormulation`); concrete formulation types end in neither `Model` nor `Formulation` (`PTDFNetwork`, `ThermalBasicDispatch`).
 - **Layer boundaries:** device/network formulations + `PowerOperationModel` chain live in POM; `OptimizationContainer`/`DecisionModel`/settings/generic builders in IOM; base key/TS types in IS. Don't push power-specific logic down into IOM. POM adds methods to IOM optimization-level hooks and calls PSY in the method body. POM computes the `Float64` inputs (`units_scaling_multiplier`, `base_power`) and passes them to IOM. Follow the IOM/POM boundary rules in the IOM guide.
-- **`network_reduction` must always be populated** by POM's `instantiate_network_model!` for every network model (CopperPlate/AreaBalance set an identity reduction). `NetworkModel` and its anchors (`AbstractNetworkSource`, `AbstractNetworkData`, `AbstractBranchReductionTracker`) live in POM `core/network_model.jl`; IOM keeps only `AbstractNetworkContainer` and its four-function contract. Concrete `BranchReductionOptimizationTracker` + `get_constraint_map_by_type` live in POM `network_models/network_reductions.jl`. IOM evaluators must be `<:IOM.AbstractEvaluator`; POM wraps PF models in `PowerFlowEvaluator` (`core/interfaces.jl`).
+- **`network_reduction` must always be populated** by POM's `instantiate_network_model!` for every network model (CopperPlate/AreaBalance set an identity reduction). `NetworkModel` and its anchors (`AbstractNetworkSource`, `AbstractNetworkData`, `AbstractBranchReductionTracker`) live in POM `core/network_model.jl`; IOM keeps only `AbstractNetworkModel` and its four-function contract. Concrete `BranchReductionOptimizationTracker` + `get_constraint_map_by_type` live in POM `network_models/network_reductions.jl`. IOM evaluators must be `<:IOM.AbstractEvaluator`; POM wraps PF models in `PowerFlowEvaluator` (`core/interfaces.jl`).
 - **Parallel branches** between the same `(from_bus, to_bus)` pair are reduced to one equivalent branch by PowerNetworkMatrices **before** reaching POM. Index branch-pair-keyed variables (LPAC cosine vars, voltage approximations) by branch name directly — do not add dedupe bookkeeping; it's a non-problem at this layer.
-- **Security-constrained N-1 uses MODF** (Modified Outage Distribution Factors: PNM `VirtualMODF`/`ContingencySpec`), in `ac_transmission_models/security_constrained_branch.jl`. The old LODF-based `network_models/security_constrained_models.jl` and all generator-side (G-1) SC have been **removed** — do not reintroduce LODF or gen-side MODF. `DeviceModel.outages` and `supports_outages` (default false; POM specializes `true` for `AbstractSecurityConstrainedStaticBranch`) live in IOM.
+- **Security-constrained N-1 uses MODF** (Modified Outage Distribution Factors: PNM `VirtualMODF`/`ContingencySpec`), in `ac_transmission_models/security_constrained_branch.jl`. The old LODF-based `network_models/security_constrained_models.jl` and all generator-side (G-1) SC have been **removed** — do not reintroduce LODF or gen-side MODF. `DeviceModel.outages` and `supports_outages` (default false; POM specializes `true` for `AbstractSecurityConstrainedStaticBranchFormulation`) live in IOM.
 - **Offer types and PWL cost interface:** POM owns `OfferDirection` and the concrete offer types (`IncrementalOffer`, `DecrementalOffer`, `ReserveOffer`, and the parameter, variable, and constraint types). POM implements the IOM piecewise-linear cost interface in `src/core/offer_curve_types.jl`. `src/core/iom_psy_bridges.jl` holds only the time-series system bridges, marked `# TODO TS refactor:`, until the TS refactor. Never add a getter-named bridge.
 - **`[sources]` pins:** IS→`IS4`, PSY/PNM→`psy6`, IOM→`main`. Do not copy PSI `Project.toml` version bumps when you port PRs.
 - **Method ambiguity:** the codebase relies on extensive multiple dispatch — check with `Test.detect_ambiguities` when adding overlapping signatures. Use parametric `where` signatures with abstract bounds for extensibility.
@@ -118,7 +119,7 @@ Solvers: `HiGHS` (LP/MILP), `Ipopt` (NLP), `SCS` (SDP) — helpers `HiGHS_optimi
 - Status: `IOM.ModelBuildStatus.BUILT`, `IOM.RunStatus.SUCCESSFULLY_FINALIZED` (not `_FINISHED`).
 - Results: `res = IOM.OptimizationProblemOutputs(model)` (not `OptimizationProblemResults`); `read_variable(res, "VarType__DeviceType"; table_format = TableFormat.WIDE)`. Keys use `"__"` delimiter (e.g. `"FlowActivePowerVariable__Line"`, `"VoltageAngle__ACBus"`). Base power: `IOM.get_model_base_power(res)`.
 - Units gotcha: `FlowActivePowerVariable` output is MW (natural units, `convert_output_to_natural_units=true`); `VoltageAngle` is unitless. Native DC ohm law (pu): `p_pu == b * (va_from - va_to - shift)` with the DC susceptance `b = PNM.get_series_susceptance(branch, PSY.SU)` (= `1/(tap*x)`, tap-divided for transformers) — not the r-inclusive π-model susceptance.
-- Template helper `get_thermal_dispatch_template_network(NetworkModel(<Formulation>))` and reduction kwargs `NetworkModel(DCPNetworkModel; reduce_radial_branches=true, reduce_degree_two_branches=true)` come from `test/test_utils/`.
+- Template helper `get_thermal_dispatch_template_network(NetworkModel(<Formulation>))` and reduction kwargs `NetworkModel(DCPNetwork; reduce_radial_branches=true, reduce_degree_two_branches=true)` come from `test/test_utils/`.
 - Reduction test systems: `c_sys5`/`c_sys14` reduce nothing (assert build+solve only). Use `case11_network_reductions` (purpose-built ~4 series arcs) or matpower cases for real reductions — but those lack forecast data, so a full `DecisionModel` `build!` errors; for white-box reduction tests build `NetworkReductionData` directly via `PNM.Ybus(sys; network_reductions=[...])` + `deepcopy(PNM.get_network_reduction_data(ybus))`.
 
 ## Known open debt & active work (2026-07 snapshot)
@@ -133,7 +134,7 @@ Solvers: `HiGHS` (LP/MILP), `Ipopt` (NLP), `SCS` (SDP) — helpers `HiGHS_optimi
 - **PowerSystems (PSY):** data structures (devices/services/networks) consumed by every formulation. psy6/IS4 units rework is in flight — see the units section of `Sienna.md`.
 - **InfrastructureOptimizationModels (IOM):** `OptimizationContainer`, `DecisionModel`/`EmulationModel`, settings, generic `add_*!`/store/objective infra. POM dispatches its problem-type chain on IOM abstracts. Watch for symbols moved POM-side by PR #104 / PNM-decoupling. **POM currently calls 17 distinct non-exported `IOM._*` helpers (57 call sites)** — that surface is load-bearing but informal; do not add new `_*` reaches (formalizing the contract is the top audit action), and expect breakage there when IOM refactors.
 - **PowerNetworkMatrices (PNM):** PTDF/LODF/MODF, branch reductions, rating aggregators (system base). Reduction happens before POM sees branches.
-- **InfrastructureSystems (IS):** time series, units engine. IOM owns the optimization key types, construct stages, and the device, service, and HVDC formulation roots; POM owns the thermal, renewable, load, and reserves roots. IS4 made units domain-agnostic (`relative_units`, `IS.convert_cost_coefficient`, `_unitful` getters).
+- **InfrastructureSystems (IS):** time series, units engine. IOM owns the optimization key types, construct stages, and the device, service, and network formulation roots; POM owns the thermal, renewable, load, reserves, and HVDC roots. IS4 made units domain-agnostic (`relative_units`, `IS.convert_cost_coefficient`, `_unitful` getters).
 - **PowerFlows (PFS):** optional weakdep, wired through `ext/PowerFlowsExt/` (power-flow-in-the-loop, headroom, signed-injection PF data update). Code must work when PF is not loaded.
 
 ## Debugging

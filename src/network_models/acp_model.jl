@@ -4,20 +4,20 @@
 # by the branch device construction path (Phase F).
 #
 # Convention: variables/constraints indexed by ACBus use bus NAME (String) — see dcp_model.jl.
-# add_variables!(VoltageAngle, ...) for ACPNetworkModel is defined in dcp_model.jl
-# via a Union dispatch shared with DCPNetworkModel (identical implementation).
+# add_variables!(VoltageAngle, ...) for ACPNetwork is defined in dcp_model.jl
+# via a Union dispatch shared with DCPNetwork (identical implementation).
 
 function add_variables!(
     container::OptimizationContainer,
     ::Type{VoltageMagnitude},
     sys::PSY.System,
-    network_model::NetworkModel{ACPNetworkModel},
+    network_model::NetworkModel{ACPNetwork},
 )
     add_variables!(
         container,
         VoltageMagnitude,
         _network_buses(sys, network_model),
-        ACPNetworkModel,
+        ACPNetwork,
         false,
     )
     return
@@ -25,17 +25,17 @@ end
 
 #! format: off
 # bus voltage limits are already per-unit
-get_variable_binary(::Type{VoltageMagnitude}, ::Type{PSY.ACBus}, ::Type{ACPNetworkModel}) = false
-get_variable_lower_bound(::Type{VoltageMagnitude}, bus::PSY.ACBus, ::Type{ACPNetworkModel}) = PSY.get_voltage_limits(bus, u"CU").min
-get_variable_upper_bound(::Type{VoltageMagnitude}, bus::PSY.ACBus, ::Type{ACPNetworkModel}) = PSY.get_voltage_limits(bus, u"CU").max
-get_variable_warm_start_value(::Type{VoltageMagnitude}, bus::PSY.ACBus, ::Type{ACPNetworkModel}) = PSY.get_magnitude(bus, u"CU")
+get_variable_binary(::Type{VoltageMagnitude}, ::Type{PSY.ACBus}, ::Type{ACPNetwork}) = false
+get_variable_lower_bound(::Type{VoltageMagnitude}, bus::PSY.ACBus, ::Type{ACPNetwork}) = PSY.get_voltage_limits(bus, u"CU").min
+get_variable_upper_bound(::Type{VoltageMagnitude}, bus::PSY.ACBus, ::Type{ACPNetwork}) = PSY.get_voltage_limits(bus, u"CU").max
+get_variable_warm_start_value(::Type{VoltageMagnitude}, bus::PSY.ACBus, ::Type{ACPNetwork}) = PSY.get_magnitude(bus, u"CU")
 #! format: on
 
 function add_constraints!(
     container::OptimizationContainer,
     ::Type{ReferenceBusConstraint},
     sys::PSY.System,
-    network_model::NetworkModel{ACPNetworkModel},
+    network_model::NetworkModel{ACPNetwork},
 )
     time_steps = get_time_steps(container)
     va = get_variable(container, VoltageAngle, PSY.ACBus)
@@ -82,20 +82,20 @@ end
 
 function _zip_voltage_variables(
     container::OptimizationContainer,
-    ::NetworkModel{ACPNetworkModel},
+    ::NetworkModel{ACPNetwork},
 )
     return (get_variable(container, VoltageMagnitude, PSY.ACBus),)
 end
 
 _zip_voltage_magnitude(
-    ::NetworkModel{ACPNetworkModel},
+    ::NetworkModel{ACPNetwork},
     variables::Tuple,
     name::String,
     t::Int,
 ) = variables[1][name, t]
 
 _zip_voltage_squared(
-    network_model::NetworkModel{ACPNetworkModel},
+    network_model::NetworkModel{ACPNetwork},
     variables::Tuple,
     name::String,
     t::Int,
@@ -104,7 +104,7 @@ _zip_voltage_squared(
 # Solved |V| per bus name and time step.
 function _solved_voltage_magnitude(
     container::OptimizationContainer,
-    ::NetworkModel{ACPNetworkModel},
+    ::NetworkModel{ACPNetwork},
 )
     return lookup_value(container, VoltageMagnitude, PSY.ACBus)
 end

@@ -222,12 +222,16 @@ const _UNDEFINED_CONTROL = PSY.TransformerControlObjective.UNDEFINED
 const _TAP_CONTROLS = (_VOLTAGE_CONTROL, _REACTIVE_CONTROL)
 const _PHASE_CONTROLS = (_ACTIVE_CONTROL,)
 
-_supports_tap_control(::NetworkModel{<:NativeACNetworkModel}) = true
+_supports_tap_control(::NetworkModel{<:NativeACNetworkFormulation}) = true
 _supports_tap_control(::NetworkModel) = false
 
 _supports_phase_control(
     ::NetworkModel{
-        <:Union{DCPNetworkModel, AbstractDCPLLNetworkModel, AbstractPTDFNetworkModel},
+        <:Union{
+            DCPNetwork,
+            AbstractDCPLLNetworkFormulation,
+            AbstractPTDFNetworkFormulation,
+        },
     },
 ) = true
 _supports_phase_control(::NetworkModel) = false

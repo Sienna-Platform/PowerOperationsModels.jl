@@ -258,7 +258,7 @@ function _off_grid_forecast_system()
 end
 
 @testset "A forecast schedule whose interval is not a multiple of its resolution is rejected" begin
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     model = DecisionModel(
@@ -326,7 +326,7 @@ end
 function _scheduled_dispatch_model(;
     schedules = true,
     injector_schedule = false,
-    network = NetworkModel(PTDFNetworkModel),
+    network = NetworkModel(PTDFNetwork),
     evaluations = nothing,
     kwargs...,
 )
@@ -610,7 +610,7 @@ end
     sys = _c_sys5_uc()
     gen = first(_sorted(PSY.ThermalStandard, sys))
     initial_times = _schedule_outage_in_window!(sys, gen, 2, 4:6)
-    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetwork))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     IOM.set_rebuild_model!(IOM.get_settings(model), true)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -636,7 +636,7 @@ end
     line = first(_sorted(PSY.Line, sys))
     initial_times = _schedule_outage_in_window!(sys, line, 2, 3:5)
     PSY.set_available!(line, false)
-    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetwork))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     IOM.set_rebuild_model!(IOM.get_settings(model), true)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -658,7 +658,7 @@ end
     line2 = last(_sorted(PSY.Line, sys2))
     initial_times = _schedule_outage_in_window!(sys1, line1, 2, 3:5)
     _schedule_outage_in_window!(sys2, line2, 2, 6:8)
-    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetwork))
     model1 = DecisionModel(template, sys1; optimizer = HiGHS_optimizer)
     model2 = DecisionModel(deepcopy(template), sys2; optimizer = HiGHS_optimizer)
     model3 = DecisionModel(template, sys2; optimizer = HiGHS_optimizer)
@@ -728,7 +728,7 @@ function _scheduled_emulation_model(; kwargs...)
             data = TimeSeries.TimeArray(stamps, [0.0; ones(length(stamps) - 1)]),
         ),
     )
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     model = EmulationModel(template, sys; optimizer = HiGHS_optimizer, kwargs...)
     return model, sys, line
 end
@@ -795,7 +795,7 @@ end
     PSY.transform_single_time_series!(sys, Dates.Hour(12), Dates.Hour(4))
     for initial_time in (_T0, _T0 + Dates.Hour(4))
         model = DecisionModel(
-            get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel)),
+            get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork)),
             sys;
             optimizer = HiGHS_optimizer,
             initial_time = initial_time,
@@ -820,21 +820,21 @@ end
 end
 
 @testset "Schedules under a formulation that cannot model them fail the build" begin
-    model, _ = _scheduled_dispatch_model(; network = NetworkModel(ACPNetworkModel))
+    model, _ = _scheduled_dispatch_model(; network = NetworkModel(ACPNetwork))
     @test _build_for_log(model) == IOM.ModelBuildStatus.FAILED
     log_text = _read_build_log(model)
     @test occursin("cannot model them", log_text)
-    @test occursin("ACPNetworkModel", log_text)
+    @test occursin("ACPNetwork", log_text)
 end
 
 @testset "Branch schedules under CopperPlate are ignored with a warning" begin
-    model, _ = _scheduled_dispatch_model(; network = NetworkModel(CopperPlateNetworkModel))
+    model, _ = _scheduled_dispatch_model(; network = NetworkModel(CopperPlateNetwork))
     @test _build_for_log(model) == IOM.ModelBuildStatus.BUILT
     @test occursin("Branch schedules are ignored", _read_build_log(model))
 end
 
 @testset "Branch schedules under DCP build without the formulation messages" begin
-    model, _ = _scheduled_dispatch_model(; network = NetworkModel(DCPNetworkModel))
+    model, _ = _scheduled_dispatch_model(; network = NetworkModel(DCPNetwork))
     @test _build_for_log(model) == IOM.ModelBuildStatus.BUILT
     log_text = _read_build_log(model)
     @test !occursin("Branch schedules are ignored", log_text)
@@ -870,7 +870,7 @@ end
             TimeSeries.TimeArray(stamps, ones(length(stamps))),
         ),
     )
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(template, PSY.HybridSystem, HybridDispatchWithReserves)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer, horizon = Hour(3))
     @test_throws r"HybridSystem .* not covered by injector statuses" POM.validate_template(
@@ -879,7 +879,7 @@ end
 end
 
 function _thermal_load_template(injector_models...)
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     for (D, F) in injector_models

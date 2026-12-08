@@ -142,10 +142,10 @@ switches and keeps the buses of scheduled branches out of reductions. Only formu
 resolve a `PNM.TopologySequence` read them; every other formulation ignores branch
 schedules, so its base network holds each switch in its data state.
 =#
-_network_scheduled_components(::Type{<:AbstractNetworkModel}, ::ScheduledComponents) =
+_network_scheduled_components(::Type{<:AbstractNetworkFormulation}, ::ScheduledComponents) =
     ScheduledComponents()
 _network_scheduled_components(
-    ::Type{<:Union{DCPNetworkModel, AbstractPTDFNetworkModel}},
+    ::Type{<:Union{DCPNetwork, AbstractPTDFNetworkFormulation}},
     scheduled::ScheduledComponents,
 ) = scheduled
 

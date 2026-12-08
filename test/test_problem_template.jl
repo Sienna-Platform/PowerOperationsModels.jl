@@ -7,20 +7,20 @@
     PSY.set_base_voltage!(PSY.get_to(arc), 10 * PSY.get_base_voltage(PSY.get_from(arc)))
 
     cp_model =
-        DecisionModel(get_thermal_dispatch_template_network(CopperPlateNetworkModel), sys)
+        DecisionModel(get_thermal_dispatch_template_network(CopperPlateNetwork), sys)
     @test POM.validate_template(cp_model) === nothing
 
-    ptdf_model = DecisionModel(get_thermal_dispatch_template_network(PTDFNetworkModel), sys)
+    ptdf_model = DecisionModel(get_thermal_dispatch_template_network(PTDFNetwork), sys)
     Logging.with_logger(Logging.NullLogger()) do
         @test_throws IS.InvalidValue POM.validate_template(ptdf_model)
     end
 
-    dcp_model = DecisionModel(get_thermal_dispatch_template_network(DCPNetworkModel), sys)
+    dcp_model = DecisionModel(get_thermal_dispatch_template_network(DCPNetwork), sys)
     Logging.with_logger(Logging.NullLogger()) do
         @test_throws IS.InvalidValue POM.validate_template(dcp_model)
     end
 
-    ab_template = PowerOperationsProblemTemplate(AreaBalanceNetworkModel)
+    ab_template = PowerOperationsProblemTemplate(AreaBalanceNetwork)
     set_device_model!(ab_template, PSY.PowerLoad, StaticPowerLoad)
     set_device_model!(ab_template, PSY.ThermalStandard, ThermalBasicDispatch)
     ab_model = DecisionModel(ab_template, sys)
@@ -54,7 +54,7 @@ end
 end
 
 @testset "Manual Operations Template" begin
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, ThermalStandard, ThermalStandardUnitCommitment)
     set_device_model!(template, Line, StaticBranchUnbounded)
@@ -77,7 +77,7 @@ end
 end
 
 @testset "set_service_model! rejects feedforwards on ServiceModel" begin
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     ff = UpperBoundFeedforward(;
         component_type = PSY.ThermalStandard,
         source = ActivePowerVariable,
@@ -92,7 +92,7 @@ end
 end
 
 @testset "Operations Template Overwrite" begin
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, ThermalStandard, ThermalStandardUnitCommitment)
     @test_logs (:warn, "Overwriting ThermalStandard existing model") set_device_model!(
@@ -103,21 +103,17 @@ end
           ThermalBasicUnitCommitment
 end
 
-@testset "HVDC network model lives on the template" begin
-    template = PowerOperationsProblemTemplate(NetworkModel(PTDFNetworkModel))
-    @test isnothing(get_hvdc_network_model(template))
-    set_hvdc_network_model!(template, TransportHVDCNetworkModel)
-    set_network_model!(template, NetworkModel(CopperPlateNetworkModel))
-    @test get_hvdc_network_model(template) isa TransportHVDCNetworkModel
-    set_hvdc_network_model!(template, nothing)
-    @test isnothing(get_hvdc_network_model(template))
-    @test_throws MethodError NetworkModel(
-        PTDFNetworkModel;
-        hvdc_network_model = TransportHVDCNetworkModel(),
-    )
-    set_hvdc_network_model!(template, TransportHVDCNetworkModel)
+@testset "HVDC network formulation lives on the template" begin
+    template = PowerOperationsProblemTemplate(NetworkModel(PTDFNetwork))
+    @test isnothing(get_hvdc_network_formulation(template))
+    set_hvdc_network_formulation!(template, TransportHVDCNetwork)
+    set_network_model!(template, NetworkModel(CopperPlateNetwork))
+    @test get_hvdc_network_formulation(template) isa TransportHVDCNetwork
+    set_hvdc_network_formulation!(template, nothing)
+    @test isnothing(get_hvdc_network_formulation(template))
+    set_hvdc_network_formulation!(template, TransportHVDCNetwork)
     @test occursin(
-        "TransportHVDCNetworkModel",
+        "TransportHVDCNetwork",
         sprint(show, MIME"text/plain"(), template),
     )
 end

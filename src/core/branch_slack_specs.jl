@@ -75,7 +75,7 @@ function slack_variable_entries(spec::QuadraticUpperSlacks)
 end
 
 """
-    slack_spec(::Type{<:AbstractDeviceFormulation}, ::Type{<:AbstractNetworkModel}) -> BranchSlackSpec
+    slack_spec(::Type{<:AbstractDeviceFormulation}, ::Type{<:AbstractNetworkFormulation}) -> BranchSlackSpec
 
 The flow-slack machinery a branch formulation builds under a network formulation. Defaults
 to [`NoBranchSlacks`](@ref): a pair with no declared machinery rejects `use_slacks = true`
@@ -83,52 +83,55 @@ at template validation. One method per (formulation, network family) pair that g
 builds slacks — extend the table the same way `network_support` is extended, never with a
 `Union` alias enumerating formulations.
 """
-slack_spec(::Type{<:AbstractDeviceFormulation}, ::Type{<:AbstractNetworkModel}) =
+slack_spec(::Type{<:AbstractDeviceFormulation}, ::Type{<:AbstractNetworkFormulation}) =
     NoBranchSlacks()
 
 # StaticBranch relaxes the rating rows on the linear-active networks and the quadratic
 # apparent-power (plus IVR terminal-current) limits on the AC natives.
-slack_spec(::Type{StaticBranch}, ::Type{DCPNetworkModel}) = RowPairSlacks()
-slack_spec(::Type{StaticBranch}, ::Type{NFANetworkModel}) = RowPairSlacks()
-slack_spec(::Type{StaticBranch}, ::Type{DCPLLNetworkModel}) = RowPairSlacks()
-slack_spec(::Type{StaticBranch}, ::Type{<:AbstractPTDFNetworkModel}) = RowPairSlacks()
+slack_spec(::Type{StaticBranch}, ::Type{DCPNetwork}) = RowPairSlacks()
+slack_spec(::Type{StaticBranch}, ::Type{NFANetwork}) = RowPairSlacks()
+slack_spec(::Type{StaticBranch}, ::Type{DCPLLNetwork}) = RowPairSlacks()
+slack_spec(::Type{StaticBranch}, ::Type{<:AbstractPTDFNetworkFormulation}) = RowPairSlacks()
 slack_spec(
     ::Type{StaticBranch},
-    ::Type{<:Union{ACPNetworkModel, ACRNetworkModel, LPACCNetworkModel}},
+    ::Type{<:Union{ACPNetwork, ACRNetwork, LPACCNetwork}},
 ) = QuadraticUpperSlacks((IOM.CONTAINER_KEY_EMPTY_META,))
-slack_spec(::Type{StaticBranch}, ::Type{IVRNetworkModel}) =
+slack_spec(::Type{StaticBranch}, ::Type{IVRNetwork}) =
     QuadraticUpperSlacks((IOM.CONTAINER_KEY_EMPTY_META, "c_from", "c_to"))
 
 # StaticBranchBounds keeps its rating as hard variable bounds and relaxes the
 # flow-definition equalities instead (per-direction pairs on the AC natives, plus the
 # terminal current definitions on IVR, the PTDF tie / rating rows on the linear networks).
 # NFA has neither an equality nor a rating row, so the default `NoBranchSlacks` applies.
-slack_spec(::Type{StaticBranchBounds}, ::Type{DCPNetworkModel}) = RowPairSlacks()
-slack_spec(::Type{StaticBranchBounds}, ::Type{DCPLLNetworkModel}) = RowPairSlacks()
-slack_spec(::Type{StaticBranchBounds}, ::Type{<:AbstractPTDFNetworkModel}) =
+slack_spec(::Type{StaticBranchBounds}, ::Type{DCPNetwork}) = RowPairSlacks()
+slack_spec(::Type{StaticBranchBounds}, ::Type{DCPLLNetwork}) = RowPairSlacks()
+slack_spec(::Type{StaticBranchBounds}, ::Type{<:AbstractPTDFNetworkFormulation}) =
     RowPairSlacks()
 slack_spec(
     ::Type{StaticBranchBounds},
-    ::Type{<:Union{ACPNetworkModel, ACRNetworkModel, LPACCNetworkModel}},
+    ::Type{<:Union{ACPNetwork, ACRNetwork, LPACCNetwork}},
 ) = EqualityPairSlacks(FLOW_DEFINITION_SLACK_METAS)
-slack_spec(::Type{StaticBranchBounds}, ::Type{IVRNetworkModel}) =
+slack_spec(::Type{StaticBranchBounds}, ::Type{IVRNetwork}) =
     EqualityPairSlacks((FLOW_DEFINITION_SLACK_METAS..., CURRENT_DEFINITION_SLACK_METAS...))
 
 # Security-constrained branches build the pre-contingency meta-less pair on their
 # supported networks; the post-contingency slacks are separate machinery gated by the
 # same `use_slacks` inside the MODF constructors.
 slack_spec(
-    ::Type{<:AbstractSecurityConstrainedStaticBranch},
-    ::Type{<:AbstractPTDFNetworkModel},
+    ::Type{<:AbstractSecurityConstrainedStaticBranchFormulation},
+    ::Type{<:AbstractPTDFNetworkFormulation},
 ) = RowPairSlacks()
-slack_spec(::Type{<:AbstractSecurityConstrainedStaticBranch}, ::Type{DCPNetworkModel}) =
+slack_spec(
+    ::Type{<:AbstractSecurityConstrainedStaticBranchFormulation},
+    ::Type{DCPNetwork},
+) =
     RowPairSlacks()
 
 _slack_machinery_exists(::NoBranchSlacks) = false
 _slack_machinery_exists(::BranchSlackSpec) = true
 
 """
-    supports_flow_slacks(::Type{<:AbstractDeviceFormulation}, ::Type{<:AbstractNetworkModel}) -> Bool
+    supports_flow_slacks(::Type{<:AbstractDeviceFormulation}, ::Type{<:AbstractNetworkFormulation}) -> Bool
 
 Whether a branch formulation's flow slacks have something to attach to under this network
 model: a flow-defining equality (Ohm's law / DC angle relation), a rating constraint row,
@@ -140,6 +143,6 @@ this function.
 function supports_flow_slacks(
     ::Type{F},
     ::Type{N},
-) where {F <: AbstractDeviceFormulation, N <: AbstractNetworkModel}
+) where {F <: AbstractDeviceFormulation, N <: AbstractNetworkFormulation}
     return _slack_machinery_exists(slack_spec(F, N))
 end

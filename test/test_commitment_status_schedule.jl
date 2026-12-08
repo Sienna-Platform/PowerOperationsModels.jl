@@ -47,7 +47,7 @@ function _status_uc_model(
     initialize_model = true,
     model_kwargs...,
 )
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     for other in other_models
         set_device_model!(template, other)
@@ -327,7 +327,7 @@ end
     PSY.add_time_series!(sys, alta, SingleTimeSeries("status", t0, Hour(1), states))
     PSY.add_time_series!(
         sys, alta, SingleTimeSeries("commitment_status", t0 + shift, Hour(1), commitment))
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, ThermalStandard, ThermalStandardUnitCommitment)
     # An explicit initial time skips the system-wide check of the static series grid.

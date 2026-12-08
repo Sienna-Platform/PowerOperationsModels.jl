@@ -15,18 +15,20 @@ struct MyCustomDeviceFormulation <: IOM.AbstractDeviceFormulation end
 "Supertype of the thermal formulations that have no commitment variables."
 abstract type AbstractThermalDispatchFormulation <: AbstractThermalFormulation end
 "Supertype of the thermal formulations that have commitment variables."
-abstract type AbstractThermalUnitCommitment <: AbstractThermalFormulation end
-abstract type AbstractStandardUnitCommitment <: AbstractThermalUnitCommitment end
-abstract type AbstractCompactUnitCommitment <: AbstractThermalUnitCommitment end
+abstract type AbstractThermalUnitCommitmentFormulation <: AbstractThermalFormulation end
+abstract type AbstractStandardUnitCommitmentFormulation <:
+              AbstractThermalUnitCommitmentFormulation end
+abstract type AbstractCompactUnitCommitmentFormulation <:
+              AbstractThermalUnitCommitmentFormulation end
 
 """
 Formulation type to enable basic unit commitment representation without any intertemporal (ramp, min on/off time) constraints
 """
-struct ThermalBasicUnitCommitment <: AbstractStandardUnitCommitment end
+struct ThermalBasicUnitCommitment <: AbstractStandardUnitCommitmentFormulation end
 """
 Formulation type to enable standard unit commitment with intertemporal constraints and simplified startup profiles
 """
-struct ThermalStandardUnitCommitment <: AbstractStandardUnitCommitment end
+struct ThermalStandardUnitCommitment <: AbstractStandardUnitCommitmentFormulation end
 
 """
 Formulation type to enable basic dispatch without any intertemporal (ramp) constraints
@@ -43,15 +45,15 @@ struct ThermalDispatchNoMin <: AbstractThermalDispatchFormulation end
 """
 Formulation type to enable pg-lib commitment formulation with startup/shutdown profiles
 """
-struct ThermalMultiStartUnitCommitment <: AbstractCompactUnitCommitment end
+struct ThermalMultiStartUnitCommitment <: AbstractCompactUnitCommitmentFormulation end
 """
 Formulation type to enable thermal compact commitment
 """
-struct ThermalCompactUnitCommitment <: AbstractCompactUnitCommitment end
+struct ThermalCompactUnitCommitment <: AbstractCompactUnitCommitmentFormulation end
 """
 Formulation type to enable thermal compact commitment without intertemporal (ramp, min on/off time) constraints
 """
-struct ThermalBasicCompactUnitCommitment <: AbstractCompactUnitCommitment end
+struct ThermalBasicCompactUnitCommitment <: AbstractCompactUnitCommitmentFormulation end
 """
 Formulation type to enable thermal compact dispatch
 """
@@ -104,7 +106,7 @@ abstract type AbstractSourceFormulation <: AbstractDeviceFormulation end
 """
 Formulation type to add import and export model for `Source`
 """
-struct ImportExportSourceModel <: AbstractSourceFormulation end
+struct ImportExportSourceDispatch <: AbstractSourceFormulation end
 
 # Does this device formulation contribute to ReactivePowerBalance? Reactive-only
 # formulations are dropped from a template under an active-power-only network (no Q balance).
@@ -150,7 +152,7 @@ non-dispatched `b_nominal` (`SwitchedAdmittance`: the engaged susceptance, `solv
 when set and the engaged blocks otherwise; `FACTSControlDevice`: the
 reactive-power setpoint on system base). The susceptance is not a decision variable and
 there is no voltage-control objective. This is the only shunt formulation valid under
-`LPACCNetworkModel`, where `V²` linearizes to `1 + 2φ`; it also builds on ACP/ACR/IVR.
+`LPACCNetwork`, where `V²` linearizes to `1 + 2φ`; it also builds on ACP/ACR/IVR.
 Dropped from DC templates automatically via `models_reactive_power`.
 """
 struct FixedShuntAdmittance <: AbstractShuntFormulation end
@@ -185,13 +187,14 @@ Branch type to avoid flow constraints
 """
 struct StaticBranchUnbounded <: AbstractBranchFormulation end
 
-abstract type AbstractSecurityConstrainedStaticBranch <: AbstractBranchFormulation end
+abstract type AbstractSecurityConstrainedStaticBranchFormulation <:
+              AbstractBranchFormulation end
 
 """
 Security-constrained branch formulation that enforces post-contingency
 emergency flow limits as inequality constraints on ACTransmission branches
 under N-k contingency scenarios. The set of contingencies modeled is the
-union of `outages` configured on each `DeviceModel{<:ACTransmission, <:AbstractSecurityConstrainedStaticBranch}`
+union of `outages` configured on each `DeviceModel{<:ACTransmission, <:AbstractSecurityConstrainedStaticBranchFormulation}`
 in the template.
 
 Concretely, for every monitored ACTransmission branch and every claimed
@@ -237,9 +240,9 @@ Outage modeling notes:
   reduced topology, which would otherwise leave PNM's MODF column without a
   matching arc to apply.
 """
-struct SecurityConstrainedStaticBranch <: AbstractSecurityConstrainedStaticBranch end
+struct SecurityConstrainedStaticBranch <: AbstractSecurityConstrainedStaticBranchFormulation end
 
-IOM.supports_outages(::Type{<:AbstractSecurityConstrainedStaticBranch}) = true
+IOM.supports_outages(::Type{<:AbstractSecurityConstrainedStaticBranchFormulation}) = true
 
 ############################### DC Branch Formulations #####################################
 abstract type AbstractTwoTerminalDCLineFormulation <: AbstractBranchFormulation end
@@ -264,8 +267,8 @@ struct HVDCTwoTerminalPiecewiseLoss <: AbstractTwoTerminalDCLineFormulation end
 Branch type to represent a non-linear LCC (line commutated converter) model on two-terminal DC lines.
 The model applies to `PSY.TwoTerminalLCCLine`.
 
-The formulation builds on `ACPNetworkModel`, `ACRNetworkModel`, `IVRNetworkModel`, and
-`LPACCNetworkModel`. Template validation rejects all other network models.
+The formulation builds on `ACPNetwork`, `ACRNetwork`, `IVRNetwork`, and
+`LPACCNetwork`. Template validation rejects all other network formulations.
 
 The rectifier is at the `from` bus. The inverter is at the `to` bus. The formulation adds
 the rectifier and inverter power, angle, DC voltage, AC current, and tap variables. It
@@ -330,7 +333,7 @@ struct LosslessConverter <: AbstractConverterFormulation end
 Linear-loss `InterconnectingConverter` formulation. Same transport-style AC/DC
 transfer as [`LosslessConverter`](@ref) (the `ActivePowerVariable` enters the AC-bus
 `ActivePowerBalance` with `+1` and the DC-bus `ActivePowerBalance` with `-1`, so it
-requires a `TransportHVDCNetworkModel`), plus a linear loss `b·|I| + c` withdrawn at
+requires a `TransportHVDCNetwork`), plus a linear loss `b·|I| + c` withdrawn at
 the DC bus, where `b`/`c` are the proportional/constant terms of the converter's
 `loss_function` and `|I|` is approximated by `|P|` at nominal DC voltage (1 pu) via a
 non-negative `CurrentAbsoluteValueVariable` surrogate bounded below by `±P` and pinned
@@ -345,7 +348,7 @@ struct LinearLossConverter <: AbstractConverterFormulation end
 """
 Abstract supertype for InterconnectingConverter formulations with quadratic losses.
 """
-abstract type AbstractQuadraticLossConverter <: AbstractConverterFormulation end
+abstract type AbstractQuadraticLossConverterFormulation <: AbstractConverterFormulation end
 
 """
 Quadratic Loss InterconnectingConverter: the `v·I` / `I²` loss terms are bridged
@@ -355,7 +358,7 @@ tolerance-driven linear surrogates under a linearizing scheme. See
 `"bilinear_quadratic_method"` also sizes the standalone `I²` loss term for *every*
 scheme.
 """
-struct QuadraticLossConverter <: AbstractQuadraticLossConverter end
+struct QuadraticLossConverter <: AbstractQuadraticLossConverterFormulation end
 
 """
 AC/DC `InterconnectingConverter` formulation for AC network models (ACP/ACR/IVR/LPACC).
@@ -380,10 +383,10 @@ always-present `HVDCDCControlConstraint` per converter per time step: `DC_VOLTAG
 `HVDCDCControlConstraint` are created regardless of mode, so variable/constraint containers are
 identical across DC control modes; only converters in `AC_REACTIVE_POWER` add a row. Only valid
 under AC network models; dropped from DC templates automatically via `models_reactive_power`.
-Requires a `VoltageDispatchHVDCNetworkModel` HVDC network model (for the `DCVoltage` /
+Requires a `VoltageDispatchHVDCNetwork` HVDC network formulation (for the `DCVoltage` /
 `DCCurrentBalance` DC-side) and finite `reactive_power_limits` on each converter.
 """
-struct VoltageControlConverter <: AbstractQuadraticLossConverter end
+struct VoltageControlConverter <: AbstractQuadraticLossConverterFormulation end
 
 models_reactive_power(::Type{VoltageControlConverter}) = true
 
@@ -400,22 +403,22 @@ Lossless Line struct formulation
 """
 struct LosslessLine <: AbstractDCLineFormulation end
 
-############################## HVDC Network Model Formulations ##################################
+############################## HVDC Network Formulations ##################################
 
 """
-Abstract type for HVDC network model formulations.
+Abstract type for HVDC network formulations.
 Subtypes define how the DC network is modeled (for example transport or voltage dispatch).
 """
-abstract type AbstractHVDCNetworkModel end
+abstract type AbstractHVDCNetworkFormulation end
 
 """
-Transport Lossless HVDC network model. No DC voltage variables are added and DC lines are modeled as lossless power transport elements
+Transport Lossless HVDC network formulation. No DC voltage variables are added and DC lines are modeled as lossless power transport elements
 """
-struct TransportHVDCNetworkModel <: AbstractHVDCNetworkModel end
+struct TransportHVDCNetwork <: AbstractHVDCNetworkFormulation end
 """
-DC Voltage HVDC network model, where currents are solved based on DC voltage difference between DC buses
+DC Voltage HVDC network formulation, where currents are solved based on DC voltage difference between DC buses
 """
-struct VoltageDispatchHVDCNetworkModel <: AbstractHVDCNetworkModel end
+struct VoltageDispatchHVDCNetwork <: AbstractHVDCNetworkFormulation end
 
 ########################### Service Formulations ###########################################
 
@@ -487,12 +490,12 @@ pass `time_series_names = Dict{Type{<:TimeSeriesParameter}, String}()` to the `S
 # Defined in PSI copied here for reference
 # abstract type AbstractHydroFormulation <: AbstractDeviceFormulation end
 # abstract type AbstractHydroDispatchFormulation <: AbstractHydroFormulation end
-# abstract type AbstractHydroUnitCommitment <: AbstractHydroFormulation end
+# abstract type AbstractHydroUnitCommitmentFormulation <: AbstractHydroFormulation end
 
 abstract type AbstractHydroFormulation <: AbstractDeviceFormulation end
 abstract type AbstractHydroDispatchFormulation <: AbstractHydroFormulation end
 abstract type AbstractHydroReservoirFormulation <: AbstractHydroDispatchFormulation end
-abstract type AbstractHydroUnitCommitment <: AbstractHydroFormulation end
+abstract type AbstractHydroUnitCommitmentFormulation <: AbstractHydroFormulation end
 
 """
 Formulation type to add injection variables constrained by a maximum injection time series for [`PowerSystems.HydroGen`](@extref). In a G-1 security-constrained contingency reserve ([`SecurityConstrainedContingencyReserve`](@ref)), the headroom of the unit at each step is its maximum injection time series, not its nameplate maximum. Set the `"hydro_budget"` device-model attribute to `true` to additionally enforce an energy budget over the horizon. The `"hydro_budget"` series is energy per time step (MWh).
@@ -508,7 +511,7 @@ Formulation type to add commitment and injection variables constrained by a maxi
 
 In a G-1 security-constrained contingency reserve ([`SecurityConstrainedContingencyReserve`](@ref)), the headroom of the unit at each step is its maximum injection time series, as in [`HydroDispatchRunOfRiver`](@ref). The commitment variable multiplies this limit. In a model built for recurrent solves the limit is a parameter, and a parameter times a binary variable is not linear. There the row multiplies the maximum active power by the commitment variable, and a second row bounds the output plus the deployment by the limit. For a limit between zero and the maximum active power, the two rows together equal the limit times the commitment variable. Above the maximum active power, the recurrent build bounds the headroom by the maximum active power.
 """
-struct HydroCommitmentRunOfRiver <: AbstractHydroUnitCommitment end
+struct HydroCommitmentRunOfRiver <: AbstractHydroUnitCommitmentFormulation end
 
 """
 Formulation type to add reservoir methods with hydro turbines using water flow variables for [`PowerSystems.HydroReservoir`](@extref)
@@ -520,20 +523,20 @@ Every reservoir needs an `"inflow"` and an `"outflow"` time series, or the build
 
 The `"hydro_budget"` attribute limits the outflow over the horizon, or over each window of length `"hydro_budget_interval"`. In a one-step model `"hydro_target"` and `"hydro_budget"` apply at every step.
 """
-struct HydroWaterModelReservoir <: AbstractHydroReservoirFormulation end
+struct HydroReservoirWater <: AbstractHydroReservoirFormulation end
 
 """
 Formulation type to add reservoir methods with hydro turbines using only energy inflow/outflow variables (no water flow variables) for [`PowerSystems.HydroReservoir`](@extref)
 
-The reservoir's energy is the energy of its water, as the volume is in [`HydroWaterModelReservoir`](@ref). A turbine or pump-turbine delivering `P` at turbine efficiency `η` takes `P / η` from its head reservoir, and pumping `P_pump` at pump efficiency `η_pump` adds `η_pump * P_pump` to it. With an efficiency below 1, give the reservoir's `storage_level_limits` and `"hydro_budget"` series in water energy (MWh) and its inflow in water-energy power (MW), not in delivered energy.
+The reservoir's energy is the energy of its water, as the volume is in [`HydroReservoirWater`](@ref). A turbine or pump-turbine delivering `P` at turbine efficiency `η` takes `P / η` from its head reservoir, and pumping `P_pump` at pump efficiency `η_pump` adds `η_pump * P_pump` to it. With an efficiency below 1, give the reservoir's `storage_level_limits` and `"hydro_budget"` series in water energy (MWh) and its inflow in water-energy power (MW), not in delivered energy.
 
-Reservoirs that turbines, pump-turbines, or spillage connect make a cascade. The formulation models a cascade as one composite reservoir. Give the energy data of each cascade member as accumulated energy: the energy of its water at every turbine from that member to the end of the cascade. With this convention a link in the cascade needs no conversion: the head reservoir keeps the link's term and the tail reservoir drops it. One [`HydroCascadeEnergyBalanceConstraint`](@ref) row for each cascade and time step replaces the `EnergyBalanceConstraint` rows of the members. The initial conditions, targets, and budgets stay per reservoir. A cascade member's `TotalHydroPowerReservoirOutgoing` holds `P / η` of each turbine and pump-turbine that has the member as its head. It does not hold the pumping draw `η_pump * P_pump` of a pump-turbine whose head is in the cascade: that pumping is a transfer in the cascade and does not count against the member's `"hydro_budget"`. A standalone reservoir's outgoing expression also holds `η_pump * P_pump` of each pump-turbine that pumps out of it. Limits of the composite: each turbine in a cascade is bounded only by the cascade total, so a turbine can use the water of any reservoir in its cascade. An outage of an upstream turbine does not reduce what the downstream turbines can produce. The split of `EnergyVariable` between the members is not physical, so a per-member target or budget constrains only that split. A turbine link to a reservoir that is not in the model is not a cascade link: the tail reservoir gets `P / η` and gives `η_pump * P_pump`. A spillage link is different: the upstream reservoir must be in the same `HydroEnergyModelReservoir` device model, because its spillage variable exists only there. Otherwise the build raises an error.
+Reservoirs that turbines, pump-turbines, or spillage connect make a cascade. The formulation models a cascade as one composite reservoir. Give the energy data of each cascade member as accumulated energy: the energy of its water at every turbine from that member to the end of the cascade. With this convention a link in the cascade needs no conversion: the head reservoir keeps the link's term and the tail reservoir drops it. One [`HydroCascadeEnergyBalanceConstraint`](@ref) row for each cascade and time step replaces the `EnergyBalanceConstraint` rows of the members. The initial conditions, targets, and budgets stay per reservoir. A cascade member's `TotalHydroPowerReservoirOutgoing` holds `P / η` of each turbine and pump-turbine that has the member as its head. It does not hold the pumping draw `η_pump * P_pump` of a pump-turbine whose head is in the cascade: that pumping is a transfer in the cascade and does not count against the member's `"hydro_budget"`. A standalone reservoir's outgoing expression also holds `η_pump * P_pump` of each pump-turbine that pumps out of it. Limits of the composite: each turbine in a cascade is bounded only by the cascade total, so a turbine can use the water of any reservoir in its cascade. An outage of an upstream turbine does not reduce what the downstream turbines can produce. The split of `EnergyVariable` between the members is not physical, so a per-member target or budget constrains only that split. A turbine link to a reservoir that is not in the model is not a cascade link: the tail reservoir gets `P / η` and gives `η_pump * P_pump`. A spillage link is different: the upstream reservoir must be in the same `HydroReservoirEnergy` device model, because its spillage variable exists only there. Otherwise the build raises an error.
 
 Spillage does not count against the `"hydro_budget"`: the budget row holds only the turbine and pump draws.
 
 The `"hydro_budget"` attribute limits the water energy drawn over the horizon, or over each window of length `"hydro_budget_interval"`. With `use_slacks = true` each window gets an energy slack, [`HydroBudgetSlackVariable`](@ref), whose cost is the `slack_penalty` of the `DeviceModel` per MWh. In a one-step model `"energy_target"` and `"hydro_budget"` apply at every step.
 """
-struct HydroEnergyModelReservoir <: AbstractHydroReservoirFormulation end
+struct HydroReservoirEnergy <: AbstractHydroReservoirFormulation end
 
 """
 Formulation type to add injection variables for a [`PowerSystems.HydroGen`](@extref)
@@ -567,7 +570,7 @@ For a `USABLE_VOLUME` or `TOTAL_VOLUME` reservoir, `max_level` is the head at th
 
 Service models are not supported yet; the build raises an error.
 """
-struct HydroTurbineWaterLinearCommitment <: AbstractHydroUnitCommitment end
+struct HydroTurbineWaterLinearCommitment <: AbstractHydroUnitCommitmentFormulation end
 
 """
 Formulation type to add injection variables for a [`PowerSystems.HydroTurbine`](@extref) only using energy variables (no water flow variables).
@@ -581,7 +584,7 @@ Formulation type to add injection variables for a [`PowerSystems.HydroTurbine`](
 
 A reserve award of the unit is a capacity product: it counts against the power limits of the unit, and the reservoir does not supply its deployment.
 """
-struct HydroTurbineEnergyCommitment <: AbstractHydroUnitCommitment end
+struct HydroTurbineEnergyCommitment <: AbstractHydroUnitCommitmentFormulation end
 
 abstract type AbstractHydroPumpFormulation <: AbstractHydroFormulation end
 """
@@ -657,7 +660,7 @@ struct StorageDispatchWithReserves <: AbstractStorageFormulation end
 
 ############################ Hybrid System Formulations ###################################
 abstract type AbstractHybridFormulation <: IOM.AbstractDeviceFormulation end
-abstract type AbstractHybridFormulationWithReserves <: AbstractHybridFormulation end
+abstract type AbstractHybridWithReservesFormulation <: AbstractHybridFormulation end
 
 """
     HybridDispatchWithReserves
@@ -896,7 +899,7 @@ unit and a standalone copy produce identical objective coefficients). When
 `"regularization" => true`, also adds a small per-time-step penalty on the
 regularization slacks.
 """
-struct HybridDispatchWithReserves <: AbstractHybridFormulationWithReserves end
+struct HybridDispatchWithReserves <: AbstractHybridWithReservesFormulation end
 
 ############################### G-1 Formulations #####################################
 
@@ -929,13 +932,13 @@ the unit on.
 **Balance.** Deployment replaces the outaged generation
 ([`PostContingencyBalanceConstraint`](@ref)):
 
-  - `CopperPlateNetworkModel` and PTDF networks balance the system:
+  - `CopperPlateNetwork` and PTDF networks balance the system:
     ``\\sum_d \\Delta_{d,o,t} = \\sum_{g \\in G_o} p_{g,t}``.
-  - `AreaBalanceNetworkModel` balances each area. Every modeled area interchange carries a
+  - `AreaBalanceNetwork` balances each area. Every modeled area interchange carries a
     deviation ``\\Delta f_{i,o,t}`` ([`PostContingencyDeviationVariable`](@ref)) that moves
     deployment between areas. Without an `AreaInterchange` device model each area covers its
     own outages.
-  - `AreaPTDFNetworkModel` balances the system, as the PTDF networks do. The PTDF rows
+  - `AreaPTDFNetwork` balances the system, as the PTDF networks do. The PTDF rows
     carry the per-area effect.
 
 **Flow limits.** Monitored components get post-contingency flow limits at their emergency
@@ -947,11 +950,11 @@ rating (`PostContingencyFlowRateConstraint`, metas `"G1_lb"`/`"G1_ub"`):
     in injection ([`PostContingencyLocationalDeployment`](@ref)). Parallel circuits are
     limited once, on their reduced entry. The endpoints of monitored branches are kept
     through network reductions; injections on reduced buses act at the bus they map to.
-  - `AreaBalanceNetworkModel`: monitored interchanges carry
+  - `AreaBalanceNetwork`: monitored interchanges carry
     ``f^o_{i,t} = f_{i,t} + \\Delta f_{i,o,t}``
     (`PostContingencyBranchFlow`, meta `"G1"`). Deviations exist on every modeled
     interchange and enter every area balance; only monitored interchanges are limited.
-  - `AreaPTDFNetworkModel`: monitored branches follow the PTDF rule. Monitored interchanges
+  - `AreaPTDFNetwork`: monitored branches follow the PTDF rule. Monitored interchanges
     carry their flow ``f_{i,t}`` plus the PTDF change over their AC tie lines. HVDC tie
     lines do not change.
 

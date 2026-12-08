@@ -9,7 +9,7 @@
 # _bus_name_number_pairs / _retained_number_to_name / _bus_by_number are defined in
 # dcp_model.jl (same module scope) and available here.
 
-const _RectangularVoltageNetworks = Union{ACRNetworkModel, IVRNetworkModel}
+const _RectangularVoltageNetworks = Union{ACRNetwork, IVRNetwork}
 
 function add_variables!(
     container::OptimizationContainer,
@@ -34,7 +34,7 @@ function add_constraints!(
     container::OptimizationContainer,
     ::Type{ReferenceBusConstraint},
     sys::PSY.System,
-    network_model::NetworkModel{<:Union{ACRNetworkModel, IVRNetworkModel}},
+    network_model::NetworkModel{<:Union{ACRNetwork, IVRNetwork}},
 )
     time_steps = get_time_steps(container)
     vi = get_variable(container, VoltageImaginary, PSY.ACBus)
@@ -83,7 +83,7 @@ function add_constraints!(
     container::OptimizationContainer,
     ::Type{VoltageMagnitudeConstraint},
     sys::PSY.System,
-    network_model::NetworkModel{<:Union{ACRNetworkModel, IVRNetworkModel}},
+    network_model::NetworkModel{<:Union{ACRNetwork, IVRNetwork}},
 )
     time_steps = get_time_steps(container)
     vr = get_variable(container, VoltageReal, PSY.ACBus)
@@ -192,7 +192,7 @@ _zip_voltage_magnitude(
 # Solved |V| per bus name and time step.
 function _solved_voltage_magnitude(
     container::OptimizationContainer,
-    ::NetworkModel{<:Union{ACRNetworkModel, IVRNetworkModel}},
+    ::NetworkModel{<:Union{ACRNetwork, IVRNetwork}},
 )
     return hypot.(
         lookup_value(container, VoltageReal, PSY.ACBus),

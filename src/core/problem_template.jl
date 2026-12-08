@@ -1,12 +1,12 @@
 """
-    PowerOperationsProblemTemplate(::Type{T}; evaluations) where {T<:AbstractNetworkModel}
+    PowerOperationsProblemTemplate(::Type{T}; evaluations) where {T<:AbstractNetworkFormulation}
     PowerOperationsProblemTemplate(network::NetworkModel; evaluations)
 
 Creates a model reference of the InfrastructureOptimizationModels Optimization Problem.
 
 # Arguments
 
-  - `model::Type{T<:AbstractNetworkModel}`:
+  - `model::Type{T<:AbstractNetworkFormulation}`:
   - `evaluations::IOM.EvaluationContainer = IOM.EvaluationContainer()`: the evaluators
     that run after each solve, such as power flows. Power flows run first, in the order
     they were added, followed by the other evaluators in the order they were added.
@@ -15,15 +15,15 @@ Creates a model reference of the InfrastructureOptimizationModels Optimization P
 
 # Example
 
-template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+template = PowerOperationsProblemTemplate(CopperPlateNetwork)
 template = PowerOperationsProblemTemplate(
-    NetworkModel(PTDFNetworkModel);
+    NetworkModel(PTDFNetwork);
     evaluations = power_flow_evaluations(ACPowerFlow()),
 )
 """
 mutable struct PowerOperationsProblemTemplate <: IOM.AbstractProblemTemplate
-    network_model::NetworkModel{<:AbstractNetworkModel}
-    hvdc_network_model::Union{Nothing, AbstractHVDCNetworkModel}
+    network_model::NetworkModel{<:AbstractNetworkFormulation}
+    hvdc_network_formulation::Union{Nothing, AbstractHVDCNetworkFormulation}
     devices::DevicesModelContainer
     branches::BranchModelContainer
     services::ServicesModelContainer
@@ -32,7 +32,7 @@ mutable struct PowerOperationsProblemTemplate <: IOM.AbstractProblemTemplate
     function PowerOperationsProblemTemplate(
         network::NetworkModel{T};
         evaluations::IOM.EvaluationContainer = IOM.EvaluationContainer(),
-    ) where {T <: AbstractNetworkModel}
+    ) where {T <: AbstractNetworkFormulation}
         new(
             network,
             nothing,
@@ -57,10 +57,13 @@ function Base.isempty(template::PowerOperationsProblemTemplate)
     end
 end
 
-PowerOperationsProblemTemplate(::Type{T}; kwargs...) where {T <: AbstractNetworkModel} =
+PowerOperationsProblemTemplate(
+    ::Type{T};
+    kwargs...,
+) where {T <: AbstractNetworkFormulation} =
     PowerOperationsProblemTemplate(NetworkModel(T); kwargs...)
 
-PowerOperationsProblemTemplate() = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+PowerOperationsProblemTemplate() = PowerOperationsProblemTemplate(CopperPlateNetwork)
 
 get_device_models(template::PowerOperationsProblemTemplate) = template.devices
 get_branch_models(template::PowerOperationsProblemTemplate) = template.branches
@@ -89,10 +92,10 @@ get_network_formulation(template::PowerOperationsProblemTemplate) =
     get_network_formulation(get_network_model(template))
 
 """
-Return the HVDC network model of a template, or `nothing` when none is set.
+Return the HVDC network formulation of a template, or `nothing` when none is set.
 """
-get_hvdc_network_model(template::PowerOperationsProblemTemplate) =
-    template.hvdc_network_model
+get_hvdc_network_formulation(template::PowerOperationsProblemTemplate) =
+    template.hvdc_network_formulation
 
 """
 The `IOM.AbstractSolveContext` of one solve of a `PowerOperationsProblemTemplate`.
@@ -157,29 +160,29 @@ Sets the network model in a template.
 """
 function set_network_model!(
     template::PowerOperationsProblemTemplate,
-    model::NetworkModel{<:AbstractNetworkModel},
+    model::NetworkModel{<:AbstractNetworkFormulation},
 )
     template.network_model = model
     return
 end
 
 """
-Sets the HVDC network model in a template from its formulation type.
+Sets the HVDC network formulation in a template from its formulation type.
 The template keeps it across later calls to `set_network_model!`.
 """
-function set_hvdc_network_model!(
+function set_hvdc_network_formulation!(
     template::PowerOperationsProblemTemplate,
     ::Type{U},
-) where {U <: AbstractHVDCNetworkModel}
-    template.hvdc_network_model = U()
+) where {U <: AbstractHVDCNetworkFormulation}
+    template.hvdc_network_formulation = U()
     return
 end
 
 """
-Removes the HVDC network model from a template.
+Removes the HVDC network formulation from a template.
 """
-function set_hvdc_network_model!(template::PowerOperationsProblemTemplate, ::Nothing)
-    template.hvdc_network_model = nothing
+function set_hvdc_network_formulation!(template::PowerOperationsProblemTemplate, ::Nothing)
+    template.hvdc_network_formulation = nothing
     return
 end
 

@@ -11,7 +11,7 @@ function make_system_expressions!(
     container::OptimizationContainer,
     subnetworks::Dict{Int, Set{Int}},
     ::Vector{Int},
-    ::Type{<:AbstractNetworkModel},
+    ::Type{<:AbstractNetworkFormulation},
     bus_reduction_map::Dict{Int64, Set{Int64}},
 )
     time_steps = get_time_steps(container)
@@ -37,7 +37,7 @@ function make_system_expressions!(
     container::OptimizationContainer,
     subnetworks::Dict{Int, Set{Int}},
     ::Vector{Int},
-    ::Type{<:AbstractActivePowerModel},
+    ::Type{<:AbstractActivePowerNetworkFormulation},
     bus_reduction_map::Dict{Int64, Set{Int64}},
 )
     time_steps = get_time_steps(container)
@@ -57,7 +57,7 @@ function make_system_expressions!(
     container::OptimizationContainer,
     subnetworks::Dict{Int, Set{Int}},
     ::Vector{Int},
-    ::Type{CopperPlateNetworkModel},
+    ::Type{CopperPlateNetwork},
     bus_reduction_map::Dict{Int64, Set{Int64}},
 )
     time_steps = get_time_steps(container)
@@ -75,7 +75,7 @@ function make_system_expressions!(
     ::Vector{Int},
     ::Type{T},
     bus_reduction_map::Dict{Int64, Set{Int64}},
-) where {T <: PTDFNetworkModel}
+) where {T <: PTDFNetwork}
     time_steps = get_time_steps(container)
     if isempty(bus_reduction_map)
         ac_bus_numbers = collect(Iterators.flatten(values(subnetworks)))
@@ -97,7 +97,7 @@ end
 function make_system_expressions!(
     container::OptimizationContainer,
     ::Dict{Int, Set{Int}},
-    ::Type{AreaBalanceNetworkModel},
+    ::Type{AreaBalanceNetwork},
     areas::Vector{PSY.Area},
 )
     time_steps = get_time_steps(container)
@@ -112,7 +112,7 @@ function make_system_expressions!(
     container::OptimizationContainer,
     subnetworks::Dict{Int, Set{Int}},
     ::Vector{Int},
-    ::Type{AreaPTDFNetworkModel},
+    ::Type{AreaPTDFNetwork},
     areas::Vector{PSY.Area},
     bus_reduction_map::Dict{Int64, Set{Int64}},
 )
@@ -133,7 +133,7 @@ function make_system_expressions!(
 
     if length(subnetworks) > 1
         @warn "The system contains $(length(subnetworks)) synchronous regions. \
-               When combined with AreaPTDFNetworkModel, the model can be infeasible if the data doesn't \
+               When combined with AreaPTDFNetwork, the model can be infeasible if the data doesn't \
                have a well defined topology"
         subnetworks_ref_buses = collect(keys(subnetworks))
         container.expressions[ExpressionKey(ActivePowerBalance, PSY.System)] =
@@ -153,7 +153,7 @@ function _verify_area_subnetwork_topology(sys::PSY.System, subnetworks::Dict{Int
         return
     end
 
-    @warn "More than one subnetwork detected in AreaBalanceNetworkModel. Topology consistency checks must be conducted."
+    @warn "More than one subnetwork detected in AreaBalanceNetwork. Topology consistency checks must be conducted."
 
     area_map = PSY.get_aggregation_topology_mapping(PSY.Area, sys)
     # Keyed by area name, not by the Area component.
@@ -173,7 +173,7 @@ function _verify_area_subnetwork_topology(sys::PSY.System, subnetworks::Dict{Int
             @error "Area $(area_name) is connected to multiple subnetworks $(subnets)."
             throw(
                 IS.ConflictingInputsError(
-                    "AreaBalanceNetworkModel doesn't support systems with Areas distributed across multiple asynchronous areas",
+                    "AreaBalanceNetwork doesn't support systems with Areas distributed across multiple asynchronous areas",
                 ))
         end
     end
@@ -182,7 +182,7 @@ end
 
 function initialize_system_expressions!(
     container::OptimizationContainer,
-    network_model::NetworkModel{AreaBalanceNetworkModel},
+    network_model::NetworkModel{AreaBalanceNetwork},
     subnetworks::Dict{Int, Set{Int}},
     system::PSY.System,
     ::Dict{Int64, Set{Int64}},
@@ -191,7 +191,7 @@ function initialize_system_expressions!(
     if isempty(areas)
         throw(
             IS.ConflictingInputsError(
-                "AreaBalanceNetworkModel doesn't support systems with no defined Areas",
+                "AreaBalanceNetwork doesn't support systems with no defined Areas",
             ),
         )
     end
@@ -205,7 +205,7 @@ function initialize_system_expressions!(
         @warn "AreaInterchanges are not included in the model template. The model won't have any power flowing between the areas."
     end
     _verify_area_subnetwork_topology(system, subnetworks)
-    make_system_expressions!(container, subnetworks, AreaBalanceNetworkModel, areas)
+    make_system_expressions!(container, subnetworks, AreaBalanceNetwork, areas)
     return
 end
 
@@ -215,12 +215,12 @@ function initialize_system_expressions!(
     subnetworks::Dict{Int, Set{Int}},
     system::PSY.System,
     bus_reduction_map::Dict{Int64, Set{Int64}},
-) where {T <: AreaPTDFNetworkModel}
+) where {T <: AreaPTDFNetwork}
     areas = collect(get_available_components(network_model, PSY.Area, system))
     if isempty(areas)
         throw(
             IS.ConflictingInputsError(
-                "AreaPTDFNetworkModel doesn't support systems with no Areas",
+                "AreaPTDFNetwork doesn't support systems with no Areas",
             ),
         )
     end
@@ -244,9 +244,9 @@ function initialize_hvdc_system!(
     network_model::NetworkModel{T},
     dc_model::U,
     system::PSY.System,
-) where {T <: AbstractNetworkModel, U <: TransportHVDCNetworkModel}
+) where {T <: AbstractNetworkFormulation, U <: TransportHVDCNetwork}
     dc_buses = get_available_components(network_model, PSY.DCBus, system)
-    @assert !isempty(dc_buses) "No DC buses found in the system. Consider adding DC Buses or removing HVDC network model."
+    @assert !isempty(dc_buses) "No DC buses found in the system. Consider adding DC Buses or removing HVDC network formulation."
     dc_bus_numbers = sort(PSY.get_number.(dc_buses))
     container.expressions[ExpressionKey(ActivePowerBalance, PSY.DCBus)] =
         make_container_array(dc_bus_numbers, get_time_steps(container))
@@ -258,9 +258,9 @@ function initialize_hvdc_system!(
     network_model::NetworkModel{T},
     dc_model::U,
     system::PSY.System,
-) where {T <: AbstractNetworkModel, U <: VoltageDispatchHVDCNetworkModel}
+) where {T <: AbstractNetworkFormulation, U <: VoltageDispatchHVDCNetwork}
     dc_buses = get_available_components(network_model, PSY.DCBus, system)
-    @assert !isempty(dc_buses) "No DC buses found in the system. Consider adding DC Buses or removing HVDC network model."
+    @assert !isempty(dc_buses) "No DC buses found in the system. Consider adding DC Buses or removing HVDC network formulation."
     dc_bus_numbers = sort(PSY.get_number.(dc_buses))
     container.expressions[ExpressionKey(DCCurrentBalance, PSY.DCBus)] =
         make_container_array(dc_bus_numbers, get_time_steps(container))

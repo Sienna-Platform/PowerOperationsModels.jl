@@ -1,14 +1,14 @@
 # Family C: VSC converter reactive / voltage-control NLP formulation
 # (`VoltageControlVSC` on `PSY.TwoTerminalVSCLine`).
 
-@testset "VoltageControlVSC builds and solves under ACPNetworkModel" begin
+@testset "VoltageControlVSC builds and solves under ACPNetwork" begin
     # Both AC terminals in AC_VOLTAGE mode so the reactive injections float
     # (bounded) while the bus voltages are pinned.
     sys = _build_vsc_reactive_sys(;
         ac_control_to = VSCACControlModes.AC_VOLTAGE,
         ac_setpoint_to = 1.0,
     )
-    template = _vsc_reactive_template(ACPNetworkModel)
+    template = _vsc_reactive_template(ACPNetwork)
     model = DecisionModel(
         template, sys; store_variable_names = true, optimizer = ipopt_optimizer,
     )
@@ -30,7 +30,7 @@ end
     regulated_bus = get_name(get_from(get_arc(vsc)))
     setpoint = get_voltage_setpoint(get_from(get_arc(vsc)))
 
-    template = _vsc_reactive_template(ACPNetworkModel)
+    template = _vsc_reactive_template(ACPNetwork)
     model = DecisionModel(
         template, sys; store_variable_names = true, optimizer = ipopt_optimizer,
     )
@@ -57,7 +57,7 @@ end
     # 30 MVAr on the 100 MVA system base is 0.3 pu.
     @test get_base_power(sys) == 100.0
     set_reactive_power_from!(vsc, 30.0 * u"MVAr")
-    template = _vsc_reactive_template(ACPNetworkModel)
+    template = _vsc_reactive_template(ACPNetwork)
     model = DecisionModel(
         template, sys; store_variable_names = true, optimizer = ipopt_optimizer,
     )
@@ -86,7 +86,7 @@ end
             ac_control_from = mode,
             ac_setpoint_from = 1.0,
         )
-        template = _vsc_reactive_template(ACPNetworkModel)
+        template = _vsc_reactive_template(ACPNetwork)
         model = DecisionModel(
             template, sys; store_variable_names = true, optimizer = ipopt_optimizer,
         )
@@ -122,7 +122,7 @@ end
     regulated_bus = get_name(get_from(get_arc(vsc)))
     setpoint = get_voltage_setpoint(get_from(get_arc(vsc)))
 
-    template = _vsc_reactive_template(ACRNetworkModel)
+    template = _vsc_reactive_template(ACRNetwork)
     model = DecisionModel(
         template, sys; store_variable_names = true, optimizer = ipopt_optimizer,
     )
@@ -146,7 +146,7 @@ end
             ac_control_from = mode,
             ac_setpoint_from = 1.0,
         )
-        template = _vsc_reactive_template(ACRNetworkModel)
+        template = _vsc_reactive_template(ACRNetwork)
         model = DecisionModel(
             template, sys; store_variable_names = true, optimizer = ipopt_optimizer,
         )
@@ -175,9 +175,9 @@ end
     end
 end
 
-@testset "VoltageControlVSC @info-drop under DCPNetworkModel" begin
+@testset "VoltageControlVSC @info-drop under DCPNetwork" begin
     sys = _build_vsc_reactive_sys()
-    template = _vsc_reactive_template(DCPNetworkModel)
+    template = _vsc_reactive_template(DCPNetwork)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     # VoltageControlVSC models reactive power, so under an active-power-only DC
     # network it is dropped (with an @info) from the template during validation.
@@ -198,7 +198,7 @@ end
             ac_control_to = VSCACControlModes.AC_VOLTAGE,
             ac_setpoint_to = 1.0,
         )
-        template = _vsc_reactive_template(ACPNetworkModel)
+        template = _vsc_reactive_template(ACPNetwork)
         model = DecisionModel(
             template, sys; store_variable_names = true, optimizer = ipopt_optimizer,
         )
@@ -241,7 +241,7 @@ end
         ac_control_to = VSCACControlModes.AC_REACTIVE_POWER,
         ac_setpoint_to = 0.6,
     )
-    template = _vsc_reactive_template(ACPNetworkModel)
+    template = _vsc_reactive_template(ACPNetwork)
     model = DecisionModel(
         template, sys; store_variable_names = true, optimizer = ipopt_optimizer,
     )
@@ -296,7 +296,7 @@ end
     from_bus = get_name(get_from(arc))
     to_bus = get_name(get_to(arc))
 
-    template = _vsc_reactive_template(ACRNetworkModel)
+    template = _vsc_reactive_template(ACRNetwork)
     model = DecisionModel(
         template, sys; store_variable_names = true, optimizer = ipopt_optimizer,
     )
@@ -325,7 +325,7 @@ end
             ac_control_to = ac_to_mode,
             ac_setpoint_to = 0.0,
         )
-        template = _vsc_reactive_template(ACRNetworkModel)
+        template = _vsc_reactive_template(ACRNetwork)
         model = DecisionModel(
             template, sys; store_variable_names = true, optimizer = ipopt_optimizer,
         )
@@ -367,7 +367,7 @@ end
 # attached — bin2 adds SOS2 constraints and ACP is nonlinear, so the model is a MINLP no
 # configured solver supports, but build! still succeeds and the coefficients are inspectable.
 function _vsc_octagon_model(sys; use_octagon)
-    template = PowerOperationsProblemTemplate(NetworkModel(ACPNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(ACPNetwork))
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
@@ -526,7 +526,7 @@ end
     p_sp = PSY.get_dc_power_setpoint_to(vsc, u"SU")
     @test p_sp > 0.0
     model = DecisionModel(
-        _vsc_reactive_template(ACPNetworkModel), sys;
+        _vsc_reactive_template(ACPNetwork), sys;
         store_variable_names = true, optimizer = ipopt_optimizer,
     )
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==

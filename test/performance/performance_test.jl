@@ -83,7 +83,7 @@ try
     for i in 1:2
         template_uc = PowerOperationsProblemTemplate(
             NetworkModel(
-                PTDFNetworkModel;
+                PTDFNetwork;
                 use_slacks = true,
                 duals = [CopperPlateBalanceConstraint],
             ),
@@ -92,7 +92,7 @@ try
 
         template_ed = PowerOperationsProblemTemplate(
             NetworkModel(
-                PTDFNetworkModel;
+                PTDFNetwork;
                 use_slacks = true,
                 duals = [CopperPlateBalanceConstraint],
             ),

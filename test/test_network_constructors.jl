@@ -28,7 +28,7 @@ function _reduced_ptdf_duals_template()
     nr = NetworkReduction[RadialReduction(), DegreeTwoReduction()]
 
     template = PowerOperationsProblemTemplate(
-        NetworkModel(PTDFNetworkModel;
+        NetworkModel(PTDFNetwork;
             network_source = SystemNetworkSource(nr),
             duals = [CopperPlateBalanceConstraint],
             use_slacks = false),
@@ -116,7 +116,7 @@ end
 # 5-bus halves of sys10_pjm_ac_dc (bridged only by the DC ties) are split into
 # two areas. Every converter must enter its Area, AC-bus, and DC-bus
 # ActivePowerBalance expressions with the correct signed coefficients.
-@testset "AreaPTDFNetworkModel with InterconnectingConverter" begin
+@testset "AreaPTDFNetwork with InterconnectingConverter" begin
     sys = build_system(PSISystems, "sys10_pjm_ac_dc")
     # Double the marginal cost of every Area_2-side thermal unit so the optimum
     # must move power across the DC ties (non-vacuity of the converter wiring).
@@ -152,11 +152,11 @@ end
         end
     end
 
-    template = get_thermal_dispatch_template_network(AreaPTDFNetworkModel)
+    template = get_thermal_dispatch_template_network(AreaPTDFNetwork)
     set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
     set_device_model!(template, DeviceModel(InterconnectingConverter, LosslessConverter))
     set_device_model!(template, DeviceModel(TModelHVDCLine, LosslessLine))
-    set_hvdc_network_model!(template, TransportHVDCNetworkModel)
+    set_hvdc_network_formulation!(template, TransportHVDCNetwork)
 
     ps_model = DecisionModel(
         template, sys; store_variable_names = true, optimizer = HiGHS_optimizer,
@@ -194,7 +194,7 @@ end
 
 # The subnetworks come from the Ybus, which holds only available buses. With two
 # islands, an unavailable bus in the bus lookup has no reference bus to map to.
-@testset "PTDFNetworkModel with two islands skips an unavailable bus" begin
+@testset "PTDFNetwork with two islands skips an unavailable bus" begin
     sys = deepcopy(build_system(PSISystems, "sys10_pjm_ac_dc"))
     reference_bus = first(get_components(ACBus, sys))
     unavailable_number = 99
@@ -218,19 +218,19 @@ end
         Set(get_number(b) for b in get_components(get_available, ACBus, sys))
     @test unavailable_number ∉ available_numbers
 
-    template = get_thermal_dispatch_template_network(PTDFNetworkModel)
+    template = get_thermal_dispatch_template_network(PTDFNetwork)
     set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
     set_device_model!(template, DeviceModel(InterconnectingConverter, LosslessConverter))
     set_device_model!(template, DeviceModel(TModelHVDCLine, LosslessLine))
-    set_hvdc_network_model!(template, TransportHVDCNetworkModel)
+    set_hvdc_network_formulation!(template, TransportHVDCNetwork)
 
     ps_model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(ps_model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     @test solve!(ps_model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     # The initial-conditions build rebuilds the template and must keep the HVDC choice.
-    @test get_hvdc_network_model(POM.get_initial_conditions_template(ps_model)) isa
-          TransportHVDCNetworkModel
+    @test get_hvdc_network_formulation(POM.get_initial_conditions_template(ps_model)) isa
+          TransportHVDCNetwork
 
     network_model = IOM.get_network_model(IOM.get_template(ps_model))
     looked_up = IOM.get_available_components(network_model, ACBus, sys)
@@ -242,8 +242,8 @@ end
 
 @testset "2 Areas area-aggregated duals" begin
     for network_formulation in (
-        AreaBalanceNetworkModel,
-        AreaPTDFNetworkModel,
+        AreaBalanceNetwork,
+        AreaPTDFNetwork,
     )
         c_sys = PSB.build_system(PSISystems, "two_area_pjm_DA")
         transform_single_time_series!(c_sys, Hour(24), Hour(1))
@@ -304,7 +304,7 @@ function _area_interchange_limit_rows(; with_time_series)
         end
     end
     transform_single_time_series!(sys, Hour(24), Hour(1))
-    template = get_thermal_dispatch_template_network(NetworkModel(AreaBalanceNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(AreaBalanceNetwork))
     set_device_model!(template, AreaInterchange, StaticBranch)
     model = DecisionModel(template, sys; resolution = Hour(1), optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -363,7 +363,7 @@ function _hvdc_area_model(sys, network_type, formulation)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, Line, StaticBranchUnbounded)
     set_device_model!(template, TwoTerminalGenericHVDCLine, formulation)
-    if network_type == AreaPTDFNetworkModel
+    if network_type == AreaPTDFNetwork
         set_device_model!(template, AreaInterchange, StaticBranch)
     else
         remove_component!(sys, get_component(AreaInterchange, sys, "1_2"))
@@ -420,7 +420,7 @@ function _solve_fixed_hvdc_transfer(network_type, formulation, same_area)
     end
     from_sign, _ = _hvdc_signs(formulation)
     sys, _ = _make_hvdc_area_system(; same_area, loss_factor)
-    if network_type == AreaPTDFNetworkModel
+    if network_type == AreaPTDFNetwork
         set_flow_limits!(
             get_component(AreaInterchange, sys, "1_2"),
             (from_to = 20.0u"SU", to_from = 20.0u"SU"),
@@ -438,9 +438,9 @@ function _solve_fixed_hvdc_transfer(network_type, formulation, same_area)
     return container
 end
 
-@testset "PTDFNetworkModel PWL HVDC losses enter the system row" begin
+@testset "PTDFNetwork PWL HVDC losses enter the system row" begin
     sys, _ = _make_hvdc_area_system(; same_area = true, loss_factor = 0.02)
-    model = _hvdc_area_model(sys, PTDFNetworkModel, HVDCTwoTerminalPiecewiseLoss)
+    model = _hvdc_area_model(sys, PTDFNetwork, HVDCTwoTerminalPiecewiseLoss)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     container = IOM.get_optimization_container(model)
@@ -453,7 +453,7 @@ end
     end
 end
 
-@testset "PTDFNetworkModel HVDC fixed transfers and losses" begin
+@testset "PTDFNetwork HVDC fixed transfers and losses" begin
     for formulation in (
             HVDCTwoTerminalLossless,
             HVDCTwoTerminalDispatch,
@@ -465,7 +465,7 @@ end
         end
         from_sign, to_sign = _hvdc_signs(formulation)
         sys, _ = _make_hvdc_area_system(; same_area, loss_factor)
-        model = _hvdc_area_model(sys, PTDFNetworkModel, formulation)
+        model = _hvdc_area_model(sys, PTDFNetwork, formulation)
         @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
               IOM.ModelBuildStatus.BUILT
         container = IOM.get_optimization_container(model)
@@ -492,15 +492,15 @@ end
     end
 end
 
-@testset "AreaPTDFNetworkModel HVDC with AreaInterchange matches PTDFNetworkModel" begin
+@testset "AreaPTDFNetwork HVDC with AreaInterchange matches PTDFNetwork" begin
     for formulation in (
             HVDCTwoTerminalLossless,
             HVDCTwoTerminalDispatch,
             HVDCTwoTerminalPiecewiseLoss,
         ), same_area in (false, true)
         from_sign, to_sign = _hvdc_signs(formulation)
-        ptdf = _solve_fixed_hvdc_transfer(PTDFNetworkModel, formulation, same_area)
-        area = _solve_fixed_hvdc_transfer(AreaPTDFNetworkModel, formulation, same_area)
+        ptdf = _solve_fixed_hvdc_transfer(PTDFNetwork, formulation, same_area)
+        area = _solve_fixed_hvdc_transfer(AreaPTDFNetwork, formulation, same_area)
         @test isapprox(
             JuMP.objective_value(IOM.get_jump_model(area)),
             JuMP.objective_value(IOM.get_jump_model(ptdf));

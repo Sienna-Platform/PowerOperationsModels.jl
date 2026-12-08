@@ -22,11 +22,11 @@ end
         ),
     )
     c_sys5_bat = PSB.build_system(PSITestSystems, "c_sys5_bat")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_bat)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_bat)
     mock_construct_device!(model, device_model)
     moi_tests(model, 72, 0, 72, 72, 24, false)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_bat)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_bat)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 72, 0, 120, 72, 24, false)
 end
@@ -44,11 +44,11 @@ end
         ),
     )
     c_sys5_bat = PSB.build_system(PSITestSystems, "c_sys5_bat")
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_bat)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_bat)
     mock_construct_device!(model, device_model)
     moi_tests(model, 96, 0, 96, 96, 24, false)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_bat)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_bat)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 96, 0, 144, 96, 24, false)
     # Outage constraint for reactive power is quadratic:
@@ -59,11 +59,11 @@ end
 @testset "Storage with Reservation  & DC - PF" begin
     device_model = DeviceModel(EnergyReservoirStorage, StorageDispatchWithReserves)
     c_sys5_bat = PSB.build_system(PSITestSystems, "c_sys5_bat")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_bat)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_bat)
     mock_construct_device!(model, device_model)
     moi_tests(model, 96, 0, 72, 72, 24, true)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_bat)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_bat)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 96, 0, 120, 72, 24, true)
 end
@@ -71,11 +71,11 @@ end
 @testset "Storage with Reservation  & AC - PF" begin
     device_model = DeviceModel(EnergyReservoirStorage, StorageDispatchWithReserves)
     c_sys5_bat = PSB.build_system(PSITestSystems, "c_sys5_bat")
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_bat)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_bat)
     mock_construct_device!(model, device_model)
     moi_tests(model, 120, 0, 96, 96, 24, true)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_bat)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_bat)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 120, 0, 144, 96, 24, true)
     # Outage constraint for reactive power is quadratic:
@@ -96,11 +96,11 @@ end
         ),
     )
     c_sys5_bat = PSB.build_system(PSITestSystems, "c_sys5_bat_ems")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_bat)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_bat)
     mock_construct_device!(model, device_model)
     moi_tests(model, 98, 0, 72, 72, 25, true)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_bat)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_bat)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 98, 0, 120, 72, 25, true)
 
@@ -115,11 +115,11 @@ end
             "regularization" => false,
         ),
     )
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_bat)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_bat)
     mock_construct_device!(model, device_model)
     moi_tests(model, 74, 0, 72, 72, 25, false)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_bat)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_bat)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 74, 0, 120, 72, 25, false)
 end
@@ -137,11 +137,11 @@ end
         ),
     )
     c_sys5_bat = PSB.build_system(PSITestSystems, "c_sys5_bat_ems")
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_bat)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_bat)
     mock_construct_device!(model, device_model)
     moi_tests(model, 122, 0, 96, 96, 25, true)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_bat)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_bat)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 122, 0, 144, 96, 25, true)
 
@@ -157,11 +157,11 @@ end
         ),
     )
     c_sys5_bat = PSB.build_system(PSITestSystems, "c_sys5_bat_ems")
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_bat)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_bat)
     mock_construct_device!(model, device_model)
     moi_tests(model, 98, 0, 96, 96, 25, false)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_bat)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_bat)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 98, 0, 144, 96, 25, false)
     # Outage constraint for reactive power is quadratic:
@@ -193,10 +193,10 @@ end
 
     attach_feedforward!(device_model, ff_et)
     sys = PSB.build_system(PSITestSystems, "c_sys5_bat")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
     mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
     moi_tests(model, 122, 0, 72, 73, 24, true)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
     mock_construct_device!(
         model,
         device_model;
@@ -229,10 +229,10 @@ end
 
     attach_feedforward!(device_model, ff_et)
     sys = PSB.build_system(PSITestSystems, "c_sys5_bat_ems")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
     mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
     moi_tests(model, 122, 0, 72, 73, 24, true)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
     mock_construct_device!(
         model,
         device_model;
@@ -243,7 +243,7 @@ end
 end
 
 @testset "Test Reserves from Storage" begin
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     device_model = DeviceModel(
         EnergyReservoirStorage,
         StorageDispatchWithReserves;
@@ -332,7 +332,7 @@ function _storage_reserve_coverage_model(
     reservation::Bool;
     complete_coverage::Bool = false,
 )
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_device_model!(
         template,
         DeviceModel(
@@ -780,7 +780,7 @@ end
     thermals = collect(get_components(ThermalStandard, sys))
     add_service!(sys, nspin, vcat(PSY.Device[thermals...], bat))
 
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_device_model!(
         template,
         DeviceModel(
@@ -834,7 +834,7 @@ end
 end
 
 @testset "Energy/AS decoupling: reserve_coverage = false" begin
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     device_model = DeviceModel(
         EnergyReservoirStorage,
         StorageDispatchWithReserves;
@@ -895,7 +895,7 @@ end
 end
 
 function _build_storage_target_model(sys; kwargs...)
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     device_model = DeviceModel(
         EnergyReservoirStorage,
         StorageDispatchWithReserves;
@@ -1025,7 +1025,7 @@ end
     # Only the SingleTimeSeries remains; the model reads Deterministic.
     PSY.remove_time_series!(sys, Deterministic, d, "storage_target")
     output_dir = mktempdir(; cleanup = true)
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_device_model!(
         template,
         DeviceModel(
@@ -1042,7 +1042,7 @@ end
 end
 
 @testset "Test Storage Cycling Limits without Reserves" begin
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     device_model = DeviceModel(
         EnergyReservoirStorage,
         StorageDispatchWithReserves;
@@ -1072,7 +1072,7 @@ end
 end
 
 @testset "Test Storage Cycling Limits with Reserves" begin
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     device_model = DeviceModel(
         EnergyReservoirStorage,
         StorageDispatchWithReserves;
@@ -1110,8 +1110,8 @@ end
     @test axes(discharge_con) == (["Bat"], [time_steps[end]])
 end
 
-@testset "Storage with regularization and ACPNetworkModel" begin
-    template = get_thermal_dispatch_template_network(ACPNetworkModel)
+@testset "Storage with regularization and ACPNetwork" begin
+    template = get_thermal_dispatch_template_network(ACPNetwork)
     device_model = DeviceModel(
         EnergyReservoirStorage,
         StorageDispatchWithReserves;
@@ -1135,8 +1135,8 @@ end
     @test StorageRegularizationConstraintDischarge in constraint_types
 end
 
-@testset "Storage with service model and ACPNetworkModel" begin
-    template = get_thermal_dispatch_template_network(ACPNetworkModel)
+@testset "Storage with service model and ACPNetwork" begin
+    template = get_thermal_dispatch_template_network(ACPNetwork)
     device_model = DeviceModel(
         EnergyReservoirStorage,
         StorageDispatchWithReserves;
@@ -1166,8 +1166,8 @@ end
           ModelBuildStatus.BUILT
 end
 
-@testset "Storage with complete coverage, service model and ACPNetworkModel" begin
-    template = get_thermal_dispatch_template_network(ACPNetworkModel)
+@testset "Storage with complete coverage, service model and ACPNetwork" begin
+    template = get_thermal_dispatch_template_network(ACPNetwork)
     device_model = DeviceModel(
         EnergyReservoirStorage,
         StorageDispatchWithReserves;
@@ -1225,7 +1225,7 @@ end
     )
     add_component!(sys, bat)
 
-    template = get_thermal_dispatch_template_network(AreaPTDFNetworkModel)
+    template = get_thermal_dispatch_template_network(AreaPTDFNetwork)
     device_model = DeviceModel(
         EnergyReservoirStorage,
         StorageDispatchWithReserves;
@@ -1262,7 +1262,7 @@ end
 
     attach_feedforward!(device_model, ff_il)
     sys = PSB.build_system(PSITestSystems, sys_name)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
     mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
     moi_tests(model, 121, 0, 74, 72, 24, true)
 end
@@ -1344,7 +1344,7 @@ end
 end
 
 @testset "reservation = true, reserve_coverage = false keeps charge/discharge exclusivity" begin
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_device_model!(
         template,
         DeviceModel(
@@ -1415,7 +1415,7 @@ end
             kwargs...,
         )
         c_sys5_bat = PSB.build_system(PSITestSystems, "c_sys5_bat")
-        model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_bat)
+        model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_bat)
         mock_construct_device!(model, device_model)
         container = IOM.get_optimization_container(model)
         obj = JuMP.objective_function(IOM.get_jump_model(container))
@@ -1467,7 +1467,7 @@ end
                 PSY.set_operation_cost!(d, market_bid)
             end
         end
-        model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_bat)
+        model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_bat)
         mock_construct_device!(model, device_model)
         container = IOM.get_optimization_container(model)
         obj = JuMP.objective_function(IOM.get_jump_model(container))

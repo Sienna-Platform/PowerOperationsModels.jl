@@ -22,7 +22,7 @@
     @test isapprox(POM._fixed_shunt_susceptance(sa), 0.12; atol = 1e-10)
 end
 
-@testset "ShuntSusceptanceDispatch build — ACPNetworkModel (SwitchedAdmittance)" begin
+@testset "ShuntSusceptanceDispatch build — ACPNetwork (SwitchedAdmittance)" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
 
     # Add a SwitchedAdmittance to the system
@@ -40,7 +40,7 @@ end
     )
     PSY.add_component!(sys, sa)
 
-    template = get_thermal_dispatch_template_network(NetworkModel(ACPNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(ACPNetwork))
     set_device_model!(template, PSY.SwitchedAdmittance, ShuntSusceptanceDispatch)
 
     model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
@@ -52,7 +52,7 @@ end
     @test check_variable_bounded(model, ReactivePowerVariable, PSY.SwitchedAdmittance)
 end
 
-@testset "ShuntSusceptanceDispatch build+solve — ACPNetworkModel (FACTSControlDevice)" begin
+@testset "ShuntSusceptanceDispatch build+solve — ACPNetwork (FACTSControlDevice)" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     bus = PSY.get_component(PSY.ACBus, sys, "nodeA")
     PSY.set_voltage_setpoint!(bus, 1.0)
@@ -67,7 +67,7 @@ end
     )
     PSY.add_component!(sys, facts)
 
-    template = get_thermal_dispatch_template_network(NetworkModel(ACPNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(ACPNetwork))
     set_device_model!(template, PSY.FACTSControlDevice, ShuntSusceptanceDispatch)
 
     model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
@@ -93,7 +93,7 @@ end
             input_basis = u"CU",
         )
         PSY.add_component!(sys, facts)
-        template = get_thermal_dispatch_template_network(NetworkModel(ACPNetworkModel))
+        template = get_thermal_dispatch_template_network(NetworkModel(ACPNetwork))
         set_device_model!(template, PSY.FACTSControlDevice, ShuntSusceptanceDispatch)
         model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
         @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -135,7 +135,7 @@ end
     regulated_bus = PSY.get_name(bus)
     setpoint = PSY.get_voltage_setpoint(bus)
 
-    template = get_thermal_dispatch_template_network(NetworkModel(ACRNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(ACRNetwork))
     set_device_model!(template, PSY.FACTSControlDevice, ShuntSusceptanceDispatch)
 
     model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
@@ -169,7 +169,7 @@ end
     regulated_bus = PSY.get_name(bus)
     setpoint = PSY.get_voltage_setpoint(bus)
 
-    template = get_thermal_dispatch_template_network(NetworkModel(IVRNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(IVRNetwork))
     set_device_model!(template, PSY.FACTSControlDevice, ShuntSusceptanceDispatch)
 
     model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
@@ -201,7 +201,7 @@ end
             input_basis = u"CU",
         )
         PSY.add_component!(sys, facts)
-        template = get_thermal_dispatch_template_network(NetworkModel(ACRNetworkModel))
+        template = get_thermal_dispatch_template_network(NetworkModel(ACRNetwork))
         set_device_model!(template, PSY.FACTSControlDevice, ShuntSusceptanceDispatch)
         model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
         @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -255,7 +255,7 @@ end
 
     # Build + solve to confirm the optimizer sees a non-degenerate b variable.
     PSY.add_component!(sys, sa_mixed)
-    template = get_thermal_dispatch_template_network(NetworkModel(ACPNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(ACPNetwork))
     set_device_model!(template, PSY.SwitchedAdmittance, ShuntSusceptanceDispatch)
     model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -281,7 +281,7 @@ end
                     PSY.System,
                     stage,
                     IOM.DeviceModel{D, ShuntSusceptanceDispatch},
-                    POM.NetworkModel{ACPNetworkModel},
+                    POM.NetworkModel{ACPNetwork},
                 },
             )
             @test basename(string(m.file)) == "shunt_constructor.jl"
@@ -296,7 +296,7 @@ end
                     PSY.System,
                     stage,
                     IOM.DeviceModel{D, ShuntSusceptanceDispatch},
-                    POM.NetworkModel{ACPNetworkModel},
+                    POM.NetworkModel{ACPNetwork},
                 },
             )
             @test basename(string(m.file)) == "interfaces.jl"
@@ -304,7 +304,7 @@ end
     end
 end
 
-@testset "ShuntSusceptanceDispatch @info-drop under DCPNetworkModel" begin
+@testset "ShuntSusceptanceDispatch @info-drop under DCPNetwork" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
 
     bus = first(PSY.get_components(PSY.ACBus, sys))
@@ -318,7 +318,7 @@ end
     )
     PSY.add_component!(sys, sa)
 
-    template = get_thermal_dispatch_template_network(NetworkModel(DCPNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(DCPNetwork))
     set_device_model!(template, PSY.SwitchedAdmittance, ShuntSusceptanceDispatch)
 
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
@@ -326,7 +326,7 @@ end
     @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.BUILT
 
     # The shunt device model should have been dropped from the template since
-    # DCPNetworkModel has no reactive power balance.
+    # DCPNetwork has no reactive power balance.
     @test !haskey(get_device_models(get_template(model)), :SwitchedAdmittance)
 end
 
@@ -340,7 +340,7 @@ end
     PSY.add_component!(sys, sa)
     b_nominal = sum(PSY.get_number_engaged(sa) .* imag.(PSY.get_Y_increase(sa)))
 
-    template = get_thermal_dispatch_template_network(NetworkModel(LPACCNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(LPACCNetwork))
     set_device_model!(template, PSY.SwitchedAdmittance, FixedShuntAdmittance)
     model = DecisionModel(
         template, sys; optimizer = ipopt_optimizer, store_variable_names = true,
@@ -390,7 +390,7 @@ end
     PSY.add_component!(sys, facts)
     b_nominal = PSY.get_reactive_power_required(facts) / PSY.get_base_power(facts)
 
-    template = get_thermal_dispatch_template_network(NetworkModel(LPACCNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(LPACCNetwork))
     set_device_model!(template, PSY.FACTSControlDevice, FixedShuntAdmittance)
     model = DecisionModel(
         template, sys; optimizer = ipopt_optimizer, store_variable_names = true,
@@ -424,7 +424,7 @@ end
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 end
 
-@testset "FixedShuntAdmittance builds+solves on ACPNetworkModel (SwitchedAdmittance)" begin
+@testset "FixedShuntAdmittance builds+solves on ACPNetwork (SwitchedAdmittance)" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     bus = PSY.get_component(PSY.ACBus, sys, "nodeA")
     sa = PSY.SwitchedAdmittance(;
@@ -434,7 +434,7 @@ end
     PSY.add_component!(sys, sa)
     b_nominal = sum(PSY.get_number_engaged(sa) .* imag.(PSY.get_Y_increase(sa)))
 
-    template = get_thermal_dispatch_template_network(NetworkModel(ACPNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(ACPNetwork))
     set_device_model!(template, PSY.SwitchedAdmittance, FixedShuntAdmittance)
     model = DecisionModel(
         template, sys; optimizer = ipopt_optimizer, store_variable_names = true,

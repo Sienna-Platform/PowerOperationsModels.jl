@@ -71,7 +71,7 @@ get_variable_cost_bounds(
 function _compact_on_status(
     container::OptimizationContainer,
     d::V,
-    ::Type{<:AbstractCompactUnitCommitment},
+    ::Type{<:AbstractCompactUnitCommitmentFormulation},
 ) where {V <: PSY.ThermalGen}
     name = PSY.get_name(d)
     time_steps = get_time_steps(container)
@@ -251,7 +251,7 @@ function add_vom_cost_to_objective!(
 ) where {
     T <: PowerAboveMinimumVariable,
     V <: PSY.ThermalGen,
-    U <: Union{AbstractCompactUnitCommitment, ThermalCompactDispatch},
+    U <: Union{AbstractCompactUnitCommitmentFormulation, ThermalCompactDispatch},
 }
     variable_cost_data = IOM.variable_cost(op_cost, T, V, U)
     _add_vom_cost!(container, T, component, variable_cost_data)
@@ -277,7 +277,7 @@ function add_variable_cost_to_objective!(
 ) where {
     T <: PowerAboveMinimumVariable,
     V <: PSY.ThermalGen,
-    U <: Union{AbstractCompactUnitCommitment, ThermalCompactDispatch},
+    U <: Union{AbstractCompactUnitCommitmentFormulation, ThermalCompactDispatch},
 }
     _add_compact_cost_curve!(
         container,
@@ -300,7 +300,7 @@ function add_variable_cost_to_objective!(
 ) where {
     T <: PowerAboveMinimumVariable,
     V <: PSY.ThermalGen,
-    U <: Union{AbstractCompactUnitCommitment, ThermalCompactDispatch},
+    U <: Union{AbstractCompactUnitCommitmentFormulation, ThermalCompactDispatch},
 }
     _add_compact_cost_curve!(
         container,
@@ -323,7 +323,7 @@ function add_variable_cost_to_objective!(
 ) where {
     T <: PowerAboveMinimumVariable,
     V <: PSY.ThermalGen,
-    U <: Union{AbstractCompactUnitCommitment, ThermalCompactDispatch},
+    U <: Union{AbstractCompactUnitCommitmentFormulation, ThermalCompactDispatch},
 }
     _add_compact_fuel_curve!(
         container,
@@ -346,7 +346,7 @@ function add_variable_cost_to_objective!(
 ) where {
     T <: PowerAboveMinimumVariable,
     V <: PSY.ThermalGen,
-    U <: Union{AbstractCompactUnitCommitment, ThermalCompactDispatch},
+    U <: Union{AbstractCompactUnitCommitmentFormulation, ThermalCompactDispatch},
 }
     _add_compact_fuel_curve!(
         container,

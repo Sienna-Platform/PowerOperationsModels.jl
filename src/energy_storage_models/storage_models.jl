@@ -205,7 +205,7 @@ function add_constraints!(
     U <: Union{ActivePowerOutVariable, ActivePowerInVariable},
     V <: PSY.Storage,
     W <: AbstractStorageFormulation,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     if get_attribute(model, "reservation")
         add_reserve_range_constraints!(container, T, U, devices, model, X)
@@ -338,7 +338,7 @@ function add_constraints!(
     devices::Vector{V},
     model::DeviceModel{V, W},
     ::NetworkModel{X},
-) where {V <: PSY.Storage, W <: AbstractStorageFormulation, X <: AbstractNetworkModel}
+) where {V <: PSY.Storage, W <: AbstractStorageFormulation, X <: AbstractNetworkFormulation}
     add_range_constraints!(container, T, U, devices, model, X)
     return
 end
@@ -370,7 +370,7 @@ function add_constraints!(
     devices::Vector{V},
     model::DeviceModel{V, W},
     ::NetworkModel{X},
-) where {V <: PSY.Storage, W <: AbstractStorageFormulation, X <: AbstractNetworkModel}
+) where {V <: PSY.Storage, W <: AbstractStorageFormulation, X <: AbstractNetworkFormulation}
     add_range_constraints!(
         container,
         StateofChargeLimitsConstraint,
@@ -625,7 +625,7 @@ function add_to_expression!(
     ::Type{U},
     devices::Vector{V},
     device_model::DeviceModel{V, W},
-    network_model::NetworkModel{AreaPTDFNetworkModel},
+    network_model::NetworkModel{AreaPTDFNetwork},
 ) where {
     T <: ActivePowerBalance,
     U <: Union{ActivePowerOutVariable, ActivePowerInVariable},
@@ -770,7 +770,7 @@ function add_constraints!(
     devices::Vector{V},
     model::DeviceModel{V, StorageDispatchWithReserves},
     network_model::NetworkModel{X},
-) where {V <: PSY.Storage, X <: AbstractNetworkModel}
+) where {V <: PSY.Storage, X <: AbstractNetworkFormulation}
     # Decoupled AS: the SOC evolution carries no expected reserve-deployment energy.
     if has_service_model(model) && get_attribute(model, "reserve_coverage")
         add_energybalance_with_reserves!(container, devices, model, network_model)
@@ -784,7 +784,7 @@ function add_energybalance_with_reserves!(
     devices::Vector{V},
     model::DeviceModel{V, StorageDispatchWithReserves},
     network_model::NetworkModel{X},
-) where {V <: PSY.Storage, X <: AbstractNetworkModel}
+) where {V <: PSY.Storage, X <: AbstractNetworkFormulation}
     time_steps = get_time_steps(container)
     resolution = get_resolution(container)
     fraction_of_hour = Dates.value(Dates.Minute(resolution)) / MINUTES_IN_HOUR
@@ -866,7 +866,7 @@ function add_energybalance_without_reserves!(
     devices::Vector{V},
     model::DeviceModel{V, StorageDispatchWithReserves},
     network_model::NetworkModel{X},
-) where {V <: PSY.Storage, X <: AbstractNetworkModel}
+) where {V <: PSY.Storage, X <: AbstractNetworkFormulation}
     time_steps = get_time_steps(container)
     resolution = get_resolution(container)
     fraction_of_hour = Dates.value(Dates.Minute(resolution)) / MINUTES_IN_HOUR
@@ -944,7 +944,7 @@ function add_constraints!(
 ) where {
     T <: Union{ReserveDischargeConstraint, ReserveChargeConstraint},
     V <: PSY.Storage,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     names = String[PSY.get_name(x) for x in devices]
     time_steps = get_time_steps(container)
@@ -1372,7 +1372,7 @@ function add_constraints!(
 ) where {
     T <: Union{ReserveCoverageConstraint, ReserveCoverageConstraintEndOfPeriod},
     V <: PSY.Storage,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     time_steps = get_time_steps(container)
     resolution = get_resolution(container)
@@ -1513,7 +1513,7 @@ function add_constraints!(
     T <:
     Union{ReserveCompleteCoverageConstraint, ReserveCompleteCoverageConstraintEndOfPeriod},
     V <: PSY.Storage,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     time_steps = get_time_steps(container)
     resolution = get_resolution(container)
@@ -1669,7 +1669,7 @@ function add_constraints!(
     devices::Vector{V},
     model::DeviceModel{V, StorageDispatchWithReserves},
     network_model::NetworkModel{X},
-) where {V <: PSY.Storage, X <: AbstractNetworkModel}
+) where {V <: PSY.Storage, X <: AbstractNetworkFormulation}
     services = Set{PSY.Service}()
     for d in devices
         union!(services, PSY.get_services(d))
@@ -1703,7 +1703,7 @@ function add_constraints!(
     devices::Vector{V},
     model::DeviceModel{V, StorageDispatchWithReserves},
     network_model::NetworkModel{X},
-) where {V <: PSY.EnergyReservoirStorage, X <: AbstractNetworkModel}
+) where {V <: PSY.EnergyReservoirStorage, X <: AbstractNetworkFormulation}
     energy_var = get_variable(container, EnergyVariable, V)
     surplus_var = get_variable(container, StorageEnergySurplusVariable, V)
     shortfall_var = get_variable(container, StorageEnergyShortageVariable, V)
@@ -1752,7 +1752,7 @@ function add_cycling_charge_without_reserves!(
     devices::Vector{V},
     ::DeviceModel{V, StorageDispatchWithReserves},
     ::NetworkModel{X},
-) where {V <: PSY.EnergyReservoirStorage, X <: AbstractNetworkModel}
+) where {V <: PSY.EnergyReservoirStorage, X <: AbstractNetworkFormulation}
     time_steps = get_time_steps(container)
     resolution = get_resolution(container)
     fraction_of_hour = Dates.value(Dates.Minute(resolution)) / MINUTES_IN_HOUR
@@ -1787,7 +1787,7 @@ function add_cycling_charge_with_reserves!(
     devices::Vector{V},
     ::DeviceModel{V, StorageDispatchWithReserves},
     ::NetworkModel{X},
-) where {V <: PSY.EnergyReservoirStorage, X <: AbstractNetworkModel}
+) where {V <: PSY.EnergyReservoirStorage, X <: AbstractNetworkFormulation}
     time_steps = get_time_steps(container)
     resolution = get_resolution(container)
     fraction_of_hour = Dates.value(Dates.Minute(resolution)) / MINUTES_IN_HOUR
@@ -1830,7 +1830,7 @@ function add_constraints!(
     devices::Vector{V},
     model::DeviceModel{V, StorageDispatchWithReserves},
     network_model::NetworkModel{X},
-) where {V <: PSY.EnergyReservoirStorage, X <: AbstractNetworkModel}
+) where {V <: PSY.EnergyReservoirStorage, X <: AbstractNetworkFormulation}
     if has_service_model(model)
         add_cycling_charge_with_reserves!(container, devices, model, network_model)
     else
@@ -1844,7 +1844,7 @@ function add_cycling_discharge_without_reserves!(
     devices::Vector{V},
     ::DeviceModel{V, StorageDispatchWithReserves},
     ::NetworkModel{X},
-) where {V <: PSY.EnergyReservoirStorage, X <: AbstractNetworkModel}
+) where {V <: PSY.EnergyReservoirStorage, X <: AbstractNetworkFormulation}
     time_steps = get_time_steps(container)
     resolution = get_resolution(container)
     fraction_of_hour = Dates.value(Dates.Minute(resolution)) / MINUTES_IN_HOUR
@@ -1880,7 +1880,7 @@ function add_cycling_discharge_with_reserves!(
     devices::Vector{V},
     ::DeviceModel{V, StorageDispatchWithReserves},
     ::NetworkModel{X},
-) where {V <: PSY.EnergyReservoirStorage, X <: AbstractNetworkModel}
+) where {V <: PSY.EnergyReservoirStorage, X <: AbstractNetworkFormulation}
     time_steps = get_time_steps(container)
     resolution = get_resolution(container)
     fraction_of_hour = Dates.value(Dates.Minute(resolution)) / MINUTES_IN_HOUR
@@ -1922,7 +1922,7 @@ function add_constraints!(
     devices::Vector{V},
     model::DeviceModel{V, StorageDispatchWithReserves},
     network_model::NetworkModel{X},
-) where {V <: PSY.EnergyReservoirStorage, X <: AbstractNetworkModel}
+) where {V <: PSY.EnergyReservoirStorage, X <: AbstractNetworkFormulation}
     if has_service_model(model)
         add_cycling_discharge_with_reserves!(container, devices, model, network_model)
     else
@@ -1968,7 +1968,7 @@ function add_constraints!(
         StorageRegularizationConstraintDischarge,
     },
     V <: PSY.Storage,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     names = [PSY.get_name(x) for x in devices]
     time_steps = get_time_steps(container)
@@ -2014,7 +2014,7 @@ function add_to_objective_function!(
     devices::Vector{T},
     model::DeviceModel{T, U},
     ::Type{V},
-) where {T <: PSY.Storage, U <: AbstractStorageFormulation, V <: AbstractNetworkModel}
+) where {T <: PSY.Storage, U <: AbstractStorageFormulation, V <: AbstractNetworkFormulation}
     add_variable_cost!(container, ActivePowerOutVariable, devices, U)
     add_variable_cost!(container, ActivePowerInVariable, devices, U)
     if get_attribute(model, "regularization")
@@ -2040,7 +2040,7 @@ function add_to_objective_function!(
     devices::Vector{PSY.EnergyReservoirStorage},
     model::DeviceModel{PSY.EnergyReservoirStorage, T},
     ::Type{V},
-) where {T <: AbstractStorageFormulation, V <: AbstractNetworkModel}
+) where {T <: AbstractStorageFormulation, V <: AbstractNetworkFormulation}
     # TODO problem with time varying MBC.
     add_variable_cost!(container, ActivePowerOutVariable, devices, T)
     add_variable_cost!(container, ActivePowerInVariable, devices, T)

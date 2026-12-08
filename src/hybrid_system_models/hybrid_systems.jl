@@ -416,19 +416,19 @@ get_variable_multiplier(
         },
     },
     ::PSY.HybridSystem,
-    ::Type{<:AbstractHybridFormulationWithReserves},
+    ::Type{<:AbstractHybridWithReservesFormulation},
     ::PSY.Reserve,
 ) = 1.0
 get_variable_multiplier(
     ::Type{HybridPCCReserveVariable{DischargeSide}},
     ::PSY.HybridSystem,
-    ::Type{<:AbstractHybridFormulationWithReserves},
+    ::Type{<:AbstractHybridWithReservesFormulation},
     ::PSY.Reserve,
 ) = 1.0
 get_variable_multiplier(
     ::Type{HybridPCCReserveVariable{ChargeSide}},
     ::PSY.HybridSystem,
-    ::Type{<:AbstractHybridFormulationWithReserves},
+    ::Type{<:AbstractHybridWithReservesFormulation},
     ::PSY.Reserve,
 ) = 1.0
 
@@ -611,7 +611,7 @@ _add_reserve_terms!(
     ::Type{<:AbstractHybridReserveVariableType},
     ::DeviceModel,
     ::PSY.HybridSystem,
-    ::Type{<:AbstractHybridFormulationWithReserves},
+    ::Type{<:AbstractHybridWithReservesFormulation},
     ::PSY.Reserve{PSY.ReserveDown},
 ) = nothing
 
@@ -623,7 +623,7 @@ _add_reserve_terms!(
     ::Type{<:AbstractHybridReserveVariableType},
     ::DeviceModel,
     ::PSY.HybridSystem,
-    ::Type{<:AbstractHybridFormulationWithReserves},
+    ::Type{<:AbstractHybridWithReservesFormulation},
     ::PSY.Reserve{PSY.ReserveUp},
 ) = nothing
 
@@ -643,7 +643,7 @@ function _add_reserve_terms!(
     T <: ReserveAggregationExpression{<:PSY.ReserveDirection, S},
     U <: AbstractHybridReserveVariableType,
     V <: PSY.HybridSystem,
-    W <: AbstractHybridFormulationWithReserves,
+    W <: AbstractHybridWithReservesFormulation,
 }
     name = PSY.get_name(d)
     variable =
@@ -671,7 +671,7 @@ function add_to_expression!(
     T <: ReserveAggregationExpression,
     U <: AbstractHybridReserveVariableType,
     V <: PSY.HybridSystem,
-    W <: AbstractHybridFormulationWithReserves,
+    W <: AbstractHybridWithReservesFormulation,
 }
     expression = get_expression(container, T, V)
     for d in devices, service in PSY.get_services(d)
@@ -692,8 +692,8 @@ function add_to_expression!(
     T <: ReserveAggregationExpression,
     U <: AbstractHybridReserveVariableType,
     V <: PSY.HybridSystem,
-    W <: AbstractHybridFormulationWithReserves,
-    X <: AbstractNetworkModel,
+    W <: AbstractHybridWithReservesFormulation,
+    X <: AbstractNetworkFormulation,
 }
     add_to_expression!(container, T, U, devices, model)
     return
@@ -709,7 +709,7 @@ function add_to_expression!(
 ) where {
     U <: HybridStorageSubcomponentReserveVariable,
     V <: PSY.HybridSystem,
-    W <: AbstractHybridFormulationWithReserves,
+    W <: AbstractHybridWithReservesFormulation,
 }
     time_steps = get_time_steps(container)
     for d in devices
@@ -861,8 +861,8 @@ function add_constraints!(
     ::NetworkModel{X},
 ) where {
     U <: Vector{V},
-    W <: AbstractHybridFormulationWithReserves,
-    X <: AbstractNetworkModel,
+    W <: AbstractHybridWithReservesFormulation,
+    X <: AbstractNetworkFormulation,
 } where {V <: PSY.HybridSystem}
     time_steps = get_time_steps(container)
     names = [PSY.get_name(d) for d in devices]
@@ -943,7 +943,7 @@ function add_constraints!(
     T <: HybridThermalOnVariableConstraint,
     U <: Vector{V},
     W <: AbstractHybridFormulation,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 } where {V <: PSY.HybridSystem}
     time_steps = get_time_steps(container)
     names = [PSY.get_name(d) for d in devices]
@@ -986,7 +986,7 @@ function add_constraints!(
 ) where {
     U <: Vector{V},
     W <: AbstractHybridFormulation,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 } where {V <: PSY.HybridSystem}
     time_steps = get_time_steps(container)
     names = [PSY.get_name(d) for d in devices]
@@ -1043,8 +1043,8 @@ function add_constraints!(
     ::NetworkModel{X},
 ) where {
     U <: Vector{V},
-    W <: AbstractHybridFormulationWithReserves,
-    X <: AbstractNetworkModel,
+    W <: AbstractHybridWithReservesFormulation,
+    X <: AbstractNetworkFormulation,
 } where {V <: PSY.HybridSystem}
     time_steps = get_time_steps(container)
     names = [PSY.get_name(d) for d in devices]
@@ -1143,8 +1143,8 @@ function add_constraints!(
     network_model::NetworkModel{X},
 ) where {
     U <: Vector{V},
-    W <: AbstractHybridFormulationWithReserves,
-    X <: AbstractNetworkModel,
+    W <: AbstractHybridWithReservesFormulation,
+    X <: AbstractNetworkFormulation,
 } where {V <: PSY.HybridSystem}
     if has_service_model(model)
         _hybrid_storage_balance_with_reserves!(container, devices, model, network_model)
@@ -1164,7 +1164,7 @@ function add_constraints!(
 ) where {
     U <: Vector{V},
     W <: AbstractHybridFormulation,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 } where {V <: PSY.HybridSystem}
     _hybrid_storage_balance_no_reserves!(container, devices, model, network_model)
     return
@@ -1175,7 +1175,11 @@ function _hybrid_storage_balance_no_reserves!(
     devices,
     model::DeviceModel{V, W},
     ::NetworkModel{X},
-) where {V <: PSY.HybridSystem, W <: AbstractHybridFormulation, X <: AbstractNetworkModel}
+) where {
+    V <: PSY.HybridSystem,
+    W <: AbstractHybridFormulation,
+    X <: AbstractNetworkFormulation,
+}
     time_steps = get_time_steps(container)
     resolution = get_resolution(container)
     fraction_of_hour = Dates.value(Dates.Minute(resolution)) / MINUTES_IN_HOUR
@@ -1223,8 +1227,8 @@ function _hybrid_storage_balance_with_reserves!(
     ::NetworkModel{X},
 ) where {
     V <: PSY.HybridSystem,
-    W <: AbstractHybridFormulationWithReserves,
-    X <: AbstractNetworkModel,
+    W <: AbstractHybridWithReservesFormulation,
+    X <: AbstractNetworkFormulation,
 }
     time_steps = get_time_steps(container)
     resolution = get_resolution(container)
@@ -1327,7 +1331,7 @@ function add_constraints!(
     T <: HybridStorageStatusOnConstraint,
     U <: Vector{V},
     W <: AbstractHybridFormulation,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 } where {V <: PSY.HybridSystem}
     time_steps = get_time_steps(container)
     names = [PSY.get_name(d) for d in devices]
@@ -1386,8 +1390,8 @@ function add_constraints!(
 ) where {
     T <: HybridStorageReservePowerLimitConstraint,
     U <: Vector{V},
-    W <: AbstractHybridFormulationWithReserves,
-    X <: AbstractNetworkModel,
+    W <: AbstractHybridWithReservesFormulation,
+    X <: AbstractNetworkFormulation,
 } where {V <: PSY.HybridSystem}
     time_steps = get_time_steps(container)
     names = [PSY.get_name(d) for d in devices]
@@ -1454,7 +1458,7 @@ end
 # Per-formulation: does the regularization body include served-reserve terms?
 # With-reserves formulation: include them only if the device model has a service model.
 # Plain hybrid formulation: never include them (no axes to integrate against).
-_regularization_has_services(::Type{<:AbstractHybridFormulationWithReserves}, model) =
+_regularization_has_services(::Type{<:AbstractHybridWithReservesFormulation}, model) =
     has_service_model(model)
 _regularization_has_services(::Type{<:AbstractHybridFormulation}, _model) = false
 
@@ -1468,7 +1472,7 @@ function add_constraints!(
     T <: RegularizationConstraint,
     U <: Vector{V},
     W <: AbstractHybridFormulation,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 } where {V <: PSY.HybridSystem}
     time_steps = get_time_steps(container)
     names = [PSY.get_name(d) for d in devices]
@@ -1696,7 +1700,7 @@ function add_constraints!(
 ) where {
     T <: _ReserveCoverageT,
     V <: PSY.HybridSystem,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     time_steps = get_time_steps(container)
     resolution = get_resolution(container)
@@ -1748,7 +1752,7 @@ function add_constraints!(
     devices::Vector{V},
     model::DeviceModel{V, HybridDispatchWithReserves},
     ::NetworkModel{X},
-) where {V <: PSY.HybridSystem, X <: AbstractNetworkModel}
+) where {V <: PSY.HybridSystem, X <: AbstractNetworkFormulation}
     time_steps = get_time_steps(container)
     names = [PSY.get_name(d) for d in devices]
     energy_var = get_variable(container, EnergyVariable, V)
@@ -1812,7 +1816,7 @@ function add_constraints!(
     U <: Union{ActivePowerOutVariable, ActivePowerInVariable},
     V <: PSY.HybridSystem,
     W <: AbstractHybridFormulation,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     add_range_constraints!(container, T, U, devices, model, X)
     return
@@ -1855,7 +1859,7 @@ _pcc_rhs_factor(::Type{T}, binary, name, t) where {T} =
 _pcc_rhs_factor(::Type{T}, ::_PCCNoReservation, name, t) where {T} = 1.0
 
 # Helper: do PCC status constraints carry reserve terms? Type-dispatched, no body-level <:.
-_pcc_has_reserves(::Type{<:AbstractHybridFormulationWithReserves}, model) =
+_pcc_has_reserves(::Type{<:AbstractHybridWithReservesFormulation}, model) =
     has_service_model(model)
 _pcc_has_reserves(::Type{<:AbstractHybridFormulation}, _model) = false
 
@@ -1869,7 +1873,7 @@ function add_constraints!(
     T <: HybridStatusOnConstraint,
     V <: PSY.HybridSystem,
     W <: AbstractHybridFormulation,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     if get_attribute(model, "reservation")
         reservation = get_variable(container, ReservationVariable, V)
@@ -1944,7 +1948,11 @@ function add_constraints!(
     devices::Vector{V},
     model::DeviceModel{V, W},
     ::NetworkModel{X},
-) where {V <: PSY.HybridSystem, W <: AbstractHybridFormulation, X <: AbstractNetworkModel}
+) where {
+    V <: PSY.HybridSystem,
+    W <: AbstractHybridFormulation,
+    X <: AbstractNetworkFormulation,
+}
     time_steps = get_time_steps(container)
     names = [PSY.get_name(d) for d in devices]
     p_out = get_variable(container, ActivePowerOutVariable, V)
@@ -2003,7 +2011,7 @@ function add_constraints!(
         get_multiplier_array(load_param_container)
     end
 
-    has_reserves = W <: AbstractHybridFormulationWithReserves && has_service_model(model)
+    has_reserves = W <: AbstractHybridWithReservesFormulation && has_service_model(model)
     serv_out_up, serv_out_dn, serv_in_up, serv_in_dn = if has_reserves
         (
             get_expression(
@@ -2077,8 +2085,8 @@ function add_constraints!(
     ::NetworkModel{X},
 ) where {
     V <: PSY.HybridSystem,
-    W <: AbstractHybridFormulationWithReserves,
-    X <: AbstractNetworkModel,
+    W <: AbstractHybridWithReservesFormulation,
+    X <: AbstractNetworkFormulation,
 }
     time_steps = get_time_steps(container)
     names = [PSY.get_name(d) for d in devices]
@@ -2134,8 +2142,8 @@ function add_constraints!(
     ::NetworkModel{X},
 ) where {
     V <: PSY.HybridSystem,
-    W <: AbstractHybridFormulationWithReserves,
-    X <: AbstractNetworkModel,
+    W <: AbstractHybridWithReservesFormulation,
+    X <: AbstractNetworkFormulation,
 }
     time_steps = get_time_steps(container)
     names = [PSY.get_name(d) for d in devices]
@@ -2267,7 +2275,7 @@ function objective_function!(
     container::OptimizationContainer,
     devices::U,
     model::DeviceModel{D, W},
-    ::Type{<:AbstractNetworkModel},
+    ::Type{<:AbstractNetworkFormulation},
 ) where {
     U <: Vector{D},
     W <: AbstractHybridFormulation,
