@@ -260,6 +260,7 @@ include("core/problem_template.jl")
 include("core/feedforward_interface.jl")
 include("feedforward/feedforwards.jl")
 include("core/initial_conditions.jl")
+include("core/output_traits.jl")
 
 include("event_models/event_model.jl")
 include("event_models/event_traits.jl")
