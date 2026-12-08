@@ -330,48 +330,39 @@ end
 
 # The labels of the `branches` that have no arc of their own in the reduction, sorted.
 function _branches_without_arcs(branches, reduction::PNM.NetworkReductionData)
-    arcs = Set(PNM.get_arc_axis(reduction))
     return sort!([
         "$(nameof(typeof(branch))) \"$(PSY.get_name(branch))\"" for
-        branch in branches if !_keeps_arcs(branch, reduction, arcs)
+        branch in branches if !_keeps_arcs(branch, reduction)
     ])
 end
 
-# Whether the reduction keeps the arc of `branch`, in either orientation, between the buses
-# its ends were mapped to. A zero-impedance merge or a reduction can renumber either end, and
-# the arc may hold a parallel group filed in the opposite orientation.
-function _keeps_arcs(
-    branch::PSY.ACTransmission,
-    reduction::PNM.NetworkReductionData,
-    arcs::Set{Tuple{Int, Int}},
-)
-    return _keeps_arc(PSY.get_arc(branch), reduction, arcs)
-end
+# Whether the reduction files `branch` on an arc of its own: directly, or as a member of a
+# parallel group, in either orientation and after any renumbering of its ends. A branch that
+# a degree-two reduction folded into a series chain has no arc of its own, nor has one that a
+# radial, Ward or zero-impedance reduction removed. The branch maps decide, not the arc
+# axis: a Ward reduction maps external buses onto boundary buses, so the ends of a branch it
+# removed can land on an arc that holds an equivalent.
+_keeps_arcs(branch::PSY.ACTransmission, reduction::PNM.NetworkReductionData) =
+    _holds_own_arc(reduction, branch)
 
 function _keeps_arcs(
     transformer::PSY.ThreeWindingTransformer,
     reduction::PNM.NetworkReductionData,
-    arcs::Set{Tuple{Int, Int}},
 )
     return all(
-        _keeps_arc(PSY.get_arc(winding), reduction, arcs) for
-        winding in PSY.get_circuits(transformer) if PSY.get_available(winding)
+        _holds_own_arc(reduction, PNM.ThreeWindingTransformerCircuit(transformer, w)) for
+        (w, winding) in enumerate(PSY.get_circuits(transformer)) if
+        PSY.get_available(winding)
     )
 end
 
-function _keeps_arc(
-    arc::PSY.Arc,
-    reduction::PNM.NetworkReductionData,
-    arcs::Set{Tuple{Int, Int}},
-)
-    from = PNM.get_mapped_bus_number(reduction, PSY.get_from(arc))
-    to = PNM.get_mapped_bus_number(reduction, PSY.get_to(arc))
-    return (from, to) in arcs || (to, from) in arcs
-end
+_holds_own_arc(reduction::PNM.NetworkReductionData, branch::PSY.ACTransmission) =
+    haskey(PNM.get_reverse_direct_branch_map(reduction), branch) ||
+    haskey(PNM.get_reverse_parallel_branch_map(reduction), branch)
 
 # Scheduled topology changes are resolved against the base network, so a prebuilt source
 # must close exactly the switches the build closes, the scheduled ones, and keep an arc of its
-# own for every available scheduled branch, as the build does; otherwise the scheduled rows
+# own for every scheduled branch, as the build does; otherwise the scheduled rows
 # would be computed on a different network. A switch closed in the source but not scheduled
 # would conduct at every step although its data leaves it open. The buses of a scheduled
 # branch may be merged into neighbouring buses, as in the build.
@@ -383,17 +374,15 @@ function _validate_prebuilt_topology(
     scheduled_switches = Set(PSY.get_name.(get_scheduled_switches(scheduled)))
     missing_switches = sort!(collect(setdiff(scheduled_switches, closed)))
     extra_switches = sort!(collect(setdiff(closed, scheduled_switches)))
-    missing_arcs = _branches_without_arcs(
-        Iterators.filter(PSY.get_available, get_scheduled_branches(scheduled)),
-        reduction,
-    )
+    missing_arcs = _branches_without_arcs(get_scheduled_branches(scheduled), reduction)
     isempty(missing_switches) && isempty(extra_switches) && isempty(missing_arcs) &&
         return
     throw(
         IS.ConflictingInputsError(
             "The prebuilt network source was not built on the network this model follows \
-             (scheduled switches it leaves open: $(missing_switches); switches it closes \
-             without a branch status schedule this model follows: $(extra_switches); \
+             (scheduled switches it leaves open: [$(join(missing_switches, ", "))]; \
+             switches it closes without a branch status schedule this model follows: \
+             [$(join(extra_switches, ", "))]; \
              scheduled branches with no arc of their own in the matrix: \
              [$(join(missing_arcs, ", "))]). Build its Ybus with \
              `PNM.Ybus(sys; closed_switches, irreducible_buses)` from \

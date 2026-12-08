@@ -273,8 +273,16 @@ function _build_ptdf(
     return model, status, log
 end
 
-# The Ybus of `sys` with `closed_switches` closed and the buses of the scheduled branches kept,
-# as a prebuilt source built with the schedules has them.
+# Selects each scheduled branch by type and name.
+_scheduled_branch_selector(scheduled) = PSY.make_selector(
+    (
+        PSY.make_selector(typeof(branch), PSY.get_name(branch)) for
+        branch in POM.get_scheduled_branches(scheduled)
+    )...,
+)
+
+# The Ybus of `sys` with `closed_switches` closed and each scheduled branch selected, so it
+# keeps its arc, as a prebuilt source built with the schedules has them.
 function _scheduled_ybus(
     sys,
     scheduled = POM.topology_schedule_components(sys);
@@ -283,7 +291,7 @@ function _scheduled_ybus(
     return PNM.Ybus(
         sys;
         closed_switches = closed_switches,
-        irreducible_buses = POM._scheduled_branch_selector(scheduled),
+        irreducible_buses = _scheduled_branch_selector(scheduled),
     )
 end
 

@@ -175,7 +175,7 @@ end
     ybus = PNM.Ybus(
         sys;
         network_reductions = PNM.NetworkReduction[PNM.RadialReduction()],
-        irreducible_buses = POM._scheduled_branch_selector(scheduled),
+        irreducible_buses = _scheduled_branch_selector(scheduled),
     )
     reduction = PNM.get_network_reduction_data(ybus)
     @test 103 ∉ keys(PNM.get_bus_reduction_map(reduction))
@@ -268,6 +268,33 @@ end
             scheduled,
         ),
     )
+end
+
+# c_sys14 reduced to the study area 1-5: the ends of Line16 (7-9) map onto boundary buses 4
+# and 5, which an arc joins, although the reduction removed the line.
+@testset "A prebuilt Ward source that removes a scheduled branch is rejected, naming it" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys14"))
+    _schedule_outage!(sys, PSY.get_component(PSY.Line, sys, "Line16"), _maintenance)
+    scheduled = POM.topology_schedule_components(sys)
+    matrix = PNM.VirtualPTDF(
+        sys;
+        network_reductions = PNM.NetworkReduction[PNM.WardReduction([1, 2, 3, 4, 5])],
+    )
+    err = try
+        POM._validate_prebuilt_topology(PNM.get_network_reduction_data(matrix), scheduled)
+        nothing
+    catch e
+        e
+    end
+    @test err isa IS.ConflictingInputsError
+    @test occursin("Line \"Line16\"", err.msg)
+    template = get_thermal_dispatch_template_network(
+        NetworkModel(PTDFNetworkModel; network_source = PrebuiltMatrixSource(matrix)),
+    )
+    _, status, log = _build_ptdf(sys; template = template)
+    @test status == IOM.ModelBuildStatus.FAILED
+    @test occursin("scheduled branches with no arc of their own in the matrix", log)
+    @test occursin("Line \"Line16\"", log)
 end
 
 @testset "Distributed slack with branch schedules is rejected" begin

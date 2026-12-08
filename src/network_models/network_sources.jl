@@ -116,14 +116,6 @@ end
 
 (f::_BranchFilter)(branch::PSY.ACTransmission) = branch in f.branches
 
-# Selects each scheduled branch by type and name.
-_scheduled_branch_selector(scheduled::ScheduledComponents) = PSY.make_selector(
-    (
-        PSY.make_selector(typeof(branch), PSY.get_name(branch)) for
-        branch in get_scheduled_branches(scheduled)
-    )...,
-)
-
 # The build's reduction exceptions plus the scheduled branches, pinned like any other branch:
 # each available one keeps its arc through every reduction. PNM keeps the buses its ends merge
 # into from the radial and degree-two reductions; the zero-impedance merge can still join each
