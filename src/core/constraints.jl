@@ -1000,11 +1000,14 @@ The specified constraint is formulated as:
 struct ReservoirInventoryConstraint <: ConstraintType end
 
 """
-Struct to limit the turbine flow
+Struct to limit the total flow of a turbine over its head reservoirs ``J(i)``
 
 ```math
-QW^{min} \\le \\sum_{j \\in J(i)}^T wq_{jt} \\le  QW^{max},
+QW^{min} \\le \\sum_{j \\in J(i)} wq_{jt} \\le QW^{max}, \\quad \\forall t \\in \\{1,\\dots, T\\}
 ```
+
+Built for the three water turbine formulations when `outflow_limits` is set, with metas
+`"lb"` and `"ub"`. `HydroTurbineWaterLinearCommitment` multiplies both limits by the `OnVariable`.
 """
 struct TurbineFlowLimitConstraint <: ConstraintType end
 
@@ -1014,6 +1017,9 @@ Struct to model turbine power output as a function of head
 ```math
 p_{t} = \\eta \\rho g h_{t} f^{Tu}_{t},
 ```
+
+with ``\\eta`` = `HydroTurbine.efficiency`, ``h_t`` the head minus `powerhouse_elevation`,
+and ``p_t`` per unit on the system base.
 """
 struct TurbinePowerOutputConstraint <: ConstraintType end
 

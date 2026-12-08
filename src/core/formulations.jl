@@ -522,7 +522,8 @@ struct HydroEnergyModelReservoir <: AbstractHydroReservoirFormulation end
 Formulation type to add injection variables for a [`PowerSystems.HydroGen`](@extref)
 HydroTurbine connected to reservoirs using water flow variables, with the flow×head
 product bridged to IOM's approximation API — exact by default (`"none"`, an NLP) or
-a tolerance-driven MILP approximation under a linearizing scheme. See
+a tolerance-driven MILP approximation under a linearizing scheme. Linearizing schemes
+need finite `outflow_limits` and `HEAD` reservoirs; the exact default does not. See
 [`BILINEAR_APPROX_DEFAULT_ATTRIBUTES`](@ref) for the approximation attributes.
 """
 struct HydroTurbineBilinearDispatch <: AbstractHydroDispatchFormulation end
