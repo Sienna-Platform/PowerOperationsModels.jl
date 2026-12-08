@@ -190,8 +190,10 @@ end
     reservoir_model = DeviceModel(HydroReservoir, HydroEnergyModelReservoir;
         attributes = Dict{String, Any}("energy_target" => false))
 
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hydro_pump_energy";
-        add_single_time_series = true)
+    sys = deepcopy(
+        PSB.build_system(PSITestSystems, "c_sys5_hydro_pump_energy";
+            add_single_time_series = true),
+    )
     pump = first(get_components(HydroPumpTurbine, sys))
     tstamp = timestamp(get_time_series_array(SingleTimeSeries, pump, "max_active_power"))
     for reservoir in get_components(HydroReservoir, sys)
