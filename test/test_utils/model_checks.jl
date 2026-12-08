@@ -649,3 +649,11 @@ function slack_residual_coefficient(con, var)
     base = JuMP.value(v -> 0.0, f)
     return JuMP.value(v -> _slack_indicator_value(v, var), f) - base
 end
+
+function _bus_names(sys::PSY.System, numbers)
+    names = String[]
+    for n in numbers
+        push!(names, PSY.get_name(PSY.get_bus(sys, n)))
+    end
+    return names
+end

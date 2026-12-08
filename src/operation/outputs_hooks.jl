@@ -221,3 +221,15 @@ function IOM.write_output_attachment!(
     )
     return
 end
+
+"Write the outputs-system bundle and the model outputs of a solved `model`."
+function _write_outputs_artifacts!(model::_PowerOperationModel)
+    sys = IOM.get_system(model)
+    sys_dir = joinpath(
+        IOM.get_output_dir(model),
+        IOM.make_system_dirname(PSY.get_system_uuid(sys)),
+    )
+    _write_outputs_bundle!(model, sys, sys_dir)
+    IOM.write_model_outputs!(model, producer_info())
+    return
+end
