@@ -953,3 +953,34 @@ devices' ramp rates over the reserve time frame (`RampConstraint`), as in
 [`RampReserve`](@ref).
 """
 struct SecurityConstrainedRampReserve <: AbstractSecurityConstrainedReservesFormulation end
+
+"""
+Abstract type for the formulations a [`PlantModel`](@ref) attaches to a `PSY.PowerPlant`
+supplemental attribute. A plant formulation couples the devices a plant groups; it owns no
+device of its own.
+"""
+abstract type AbstractPlantFormulation end
+
+"""
+Formulation type for a `PSY.HydroPowerPlant`. The units of each group in the plant's
+`unit_group_map` are identical, so the formulation holds the committed units of a group at
+the same loading and commits them in the order the group lists them: the first unit starts
+first and stops last. It adds rows between adjacent members only
+([`EqualUnitLoadingConstraint`](@ref), [`UnitCommitmentOrderConstraint`](@ref)) and no
+variables; the device models are left as built. Members are `PSY.HydroTurbine` units.
+
+# Attributes
+
+  - `"loading_variable"` (default `"auto"`): the variable held equal. `"power"` is
+    `ActivePowerVariable`, `"flow"` is [`HydroTurbineFlowRateVariable`](@ref), and `"auto"`
+    is flow when the device formulation builds it and power otherwise.
+  - `"commitment_order"` (default `true`): build the commitment order rows. `false` keeps
+    the equal loading and lets the solver pick which members run.
+
+# Example
+
+```julia
+set_plant_model!(template, HydroPowerPlant, EqualUnitLoading)
+```
+"""
+struct EqualUnitLoading <: AbstractPlantFormulation end

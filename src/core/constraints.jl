@@ -1542,3 +1542,34 @@ A procured reserve deploys at most its award: ``\\delta_{s,d,o,t} \\le r_{s,d,t}
 See [`SecurityConstrainedContingencyReserve`](@ref).
 """
 struct PostContingencyDeploymentConstraint <: ConstraintType end
+
+"""
+Commitment order of a unit group of a `PSY.HydroPowerPlant`: a unit can only be on when the
+unit before it in the group's priority order is on, so the committed units are a prefix of
+that order. One row per adjacent pair, named `"<plant>__g<N>__<unit i>"`, keyed on
+`PSY.HydroGen`.
+
+```math
+u_{i,t} \\ge u_{i+1,t}
+```
+
+See [`EqualUnitLoading`](@ref).
+"""
+struct UnitCommitmentOrderConstraint <: ConstraintType end
+
+"""
+Equal loading of a unit group of a `PSY.HydroPowerPlant`: adjacent units of the group's
+priority order carry the same loading ``x`` (output or flow) while both are on. Rows `"ub"`
+and `"lb"`, one of each per adjacent pair, named `"<plant>__g<N>__<unit i>"`, keyed on
+`PSY.HydroGen`. ``X^\\text{max}_i`` is the upper limit of the loading of unit ``i``.
+
+```math
+x_{i,t} - x_{i+1,t} \\le X^\\text{max}_i (1 - u_{i+1,t}), \\qquad x_{i+1,t} \\le x_{i,t}
+```
+
+Under a dispatch formulation ``u`` is the component status, and for two units in service
+the rows reduce to ``x_{i,t} = x_{i+1,t}``.
+
+See [`EqualUnitLoading`](@ref).
+"""
+struct EqualUnitLoadingConstraint <: ConstraintType end
