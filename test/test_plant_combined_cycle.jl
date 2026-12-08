@@ -794,6 +794,54 @@ end
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 end
 
+# A feedforward that holds Park City off zeroes its weights; its free OnVariable must not keep
+# the duct share open or let Alta commit with no CT running.
+@testset "Combined cycle duct share and link follow a piecewise CT's feedforward" begin
+    template = _cc_dispatch_template(ThermalBasicUnitCommitment; exhaust = "piecewise")
+    set_device_model!(
+        template,
+        DeviceModel(
+            PSY.ThermalStandard,
+            ThermalBasicUnitCommitment;
+            feedforwards = [
+                SemiContinuousFeedforward(;
+                    component_type = PSY.ThermalStandard,
+                    source = OnVariable,
+                    affected_values = [ActivePowerVariable],
+                ),
+            ],
+        ),
+    )
+    sys = _cc_system(; ct_curve = _CC_PWL)
+    PSY.set_available!(get_component(PSY.ThermalStandard, sys, "Sundance"), false)
+    model = DecisionModel(template, sys; optimizer = _CC_ZERO_GAP_HIGHS)
+    # Parameters become fixed variables, so the test can set Park City's feedforward to 0.
+    IOM.get_optimization_container(model).built_for_recurrent_solves = true
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    T = PSY.ThermalStandard
+    B = PSY.CombinedCycleBlock
+    on = IOM.get_parameter_array(container, OnStatusParameter, T)
+    u = IOM.get_variable(container, OnVariable, T)
+    d = IOM.get_variable(container, DuctFiringVariable, B)
+    limit = IOM.get_constraint(container, DuctFiringLimitConstraint, B)
+    link = IOM.get_constraint(container, CombinedCycleCommitmentConstraint, B)
+    for t in IOM.get_time_steps(container)
+        # Each of the two mapped CTs opens 0.05 per unit of Alta's 10 MW duct.
+        @test _cc_coef(limit["Alta", t], on["Park City", t]) ≈ -0.05
+        @test iszero(_cc_coef(limit["Alta", t], u["Park City", t]))
+        @test _cc_coef(link["Alta", t], on["Park City", t]) ≈ -1.0
+        @test iszero(_cc_coef(link["Alta", t], u["Park City", t]))
+        JuMP.fix(on["Park City", t], 0.0; force = true)
+    end
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    for t in IOM.get_time_steps(container)
+        @test JuMP.value(d["Alta", t]) ≈ 0.0 atol = 1e-8
+        @test JuMP.value(u["Alta", t]) ≈ 0.0 atol = 1e-8
+    end
+end
+
 @testset "Combined cycle always-on steam turbine with every CT out of service" begin
     sys = _cc_outage_system("Park City"; duct = nothing)
     _schedule_outage!(

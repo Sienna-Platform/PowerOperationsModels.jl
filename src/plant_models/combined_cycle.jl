@@ -487,8 +487,9 @@ function commitment_term(
 end
 
 """
-The on status a CT's exhaust rows scale with at `t`. A piecewise CT's breakpoint weights sum
-to the on status of IOM's piecewise cost rows, so its no-load terms use that one too.
+The on status a CT's exhaust, duct share and steam turbine link scale with at `t`. A
+piecewise CT's breakpoint weights sum to the on status of IOM's piecewise cost rows, so its
+rows use that one too.
 """
 function exhaust_on_status(
     container::OptimizationContainer,
@@ -1061,7 +1062,7 @@ function add_constraints!(
         )
         for ct in cts
             JuMP.add_to_expression!(
-                lhs, -1.0, commitment_term(container, devices_template, ct, t))
+                lhs, -1.0, exhaust_on_status(container, devices_template, ct, t))
         end
         constraint[PSY.get_name(ca), t] = JuMP.@constraint(jump_model, lhs <= 0.0)
     end
@@ -1158,7 +1159,7 @@ function add_duct_firing!(
             for ct in cts
                 JuMP.add_to_expression!(
                     burners, duct_max / n_cts,
-                    commitment_term(container, devices_template, ct, t))
+                    exhaust_on_status(container, devices_template, ct, t))
             end
             limit[name, t] = JuMP.@constraint(jump_model, d - burners <= 0.0)
             lower[name, t] = JuMP.@constraint(jump_model, heat_only - pmin[t] * on >= 0.0)
