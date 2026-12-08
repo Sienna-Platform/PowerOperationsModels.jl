@@ -446,7 +446,7 @@ function _on_status_multipliers(
     ::Type{ActivePowerRangeExpressionUB},
     d::PSY.ThermalGen,
     ::Type{W},
-) where {W <: Union{AbstractCompactUnitCommitment, ThermalCompactDispatch}}
+) where {W <: Union{AbstractCompactUnitCommitmentFormulation, ThermalCompactDispatch}}
     return PSY.get_active_power_limits(d, u"SU").max .-
            min_active_power_values(container, d)
 end
@@ -699,7 +699,11 @@ function check_first_step_shutdown!(
     ::Type{T},
     devices::Vector{V},
     model::DeviceModel{V, W},
-) where {T <: RampConstraint, V <: PSY.ThermalGen, W <: AbstractThermalUnitCommitment}
+) where {
+    T <: RampConstraint,
+    V <: PSY.ThermalGen,
+    W <: AbstractThermalUnitCommitmentFormulation,
+}
     get_use_slacks(model) && return
     has_container_key(container, InjectorStatusParameter, V) || return
     has_container_key(container, T, V, "dn") || return
@@ -817,7 +821,7 @@ function _add_level_change_to_ramps!(
     up,
     dn,
     devices::Vector{V},
-    model::DeviceModel{V, <:AbstractCompactUnitCommitment},
+    model::DeviceModel{V, <:AbstractCompactUnitCommitmentFormulation},
     initial_values::Dict,
     scheduled::Set{String},
 ) where {V <: PSY.ThermalGen}

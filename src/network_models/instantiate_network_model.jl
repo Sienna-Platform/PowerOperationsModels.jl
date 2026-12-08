@@ -32,7 +32,7 @@ end
 function _assign_subnetworks_to_buses(
     model::NetworkModel{T},
     sys::PSY.System,
-) where {T <: Union{AbstractPTDFNetworkModel, CopperPlateNetworkModel}}
+) where {T <: Union{AbstractPTDFNetworkFormulation, CopperPlateNetwork}}
     subnetworks = model.subnetworks
     temp_bus_map = Dict{Int, Int}()
     network_reduction = get_network_reduction(model)
@@ -66,7 +66,7 @@ end
 _assign_subnetworks_to_buses(
     ::NetworkModel{T},
     ::PSY.System,
-) where {T <: AbstractNetworkModel} = nothing
+) where {T <: AbstractNetworkFormulation} = nothing
 
 function _reduction_hint(branch_type::Type{<:PSY.Component}, names::Vector{String})
     return "To keep them, select them with the `irreducible_buses` keyword of the \
@@ -185,7 +185,7 @@ _is_default_source(::AbstractNetworkSource) = false
 function _validate_network_source(
     ::Type{T},
     source::AbstractNetworkSource,
-) where {T <: AbstractNetworkModel}
+) where {T <: AbstractNetworkFormulation}
     honors_network_reduction(T) && return
     _is_default_source(source) && return
     throw(
@@ -203,7 +203,7 @@ function _validate_network_and_branches(
     model::NetworkModel{T},
     branch_models::BranchModelContainer,
     sys::PSY.System,
-) where {T <: AbstractNetworkModel}
+) where {T <: AbstractNetworkFormulation}
     unmodeled = _get_unmodeled_branch_types(branch_models, sys)
     _check_branch_network_compatibility(model, unmodeled)
     _validate_network_source(T, get_network_source(model))
@@ -517,7 +517,7 @@ function _instantiate_network_model!(
     service_models::ServicesModelContainer,
     sys::PSY.System,
     scheduled::ScheduledComponents,
-) where {T <: AbstractNetworkModel}
+) where {T <: AbstractNetworkFormulation}
     _validate_network_and_branches(model, branch_models, sys)
     exceptions = _collect_reduction_exceptions(sys, model, branch_models, service_models)
     ybus = _reduced_ybus!(model, sys, exceptions, scheduled)
@@ -533,11 +533,11 @@ function _instantiate_network_model!(
 end
 
 #################################################################################
-# DCPNetworkModel — Ybus plus an optional MODF over the Ybus's own factorization
+# DCPNetwork — Ybus plus an optional MODF over the Ybus's own factorization
 #################################################################################
 
 function _instantiate_network_model!(
-    model::NetworkModel{DCPNetworkModel},
+    model::NetworkModel{DCPNetwork},
     branch_models::BranchModelContainer,
     service_models::ServicesModelContainer,
     sys::PSY.System,
@@ -572,7 +572,7 @@ function _instantiate_network_model!(
 end
 
 #################################################################################
-# AbstractPTDFNetworkModel (PTDFNetworkModel, AreaPTDFNetworkModel)
+# AbstractPTDFNetworkFormulation (PTDFNetwork, AreaPTDFNetwork)
 #################################################################################
 
 function _instantiate_network_model!(
@@ -581,7 +581,7 @@ function _instantiate_network_model!(
     service_models::ServicesModelContainer,
     sys::PSY.System,
     scheduled::ScheduledComponents,
-) where {T <: AbstractPTDFNetworkModel}
+) where {T <: AbstractPTDFNetworkFormulation}
     _validate_network_and_branches(model, branch_models, sys)
     exceptions = _collect_reduction_exceptions(sys, model, branch_models, service_models)
     set_network_data!(

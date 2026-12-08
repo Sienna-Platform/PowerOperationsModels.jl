@@ -38,7 +38,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, FixedOutput},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 ) where {T <: PSY.ThermalGen}
     devices = get_device_cache(device_model)
     add_parameters!(container, ActivePowerTimeSeriesParameter, devices, device_model)
@@ -59,7 +59,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, FixedOutput},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {T <: PSY.ThermalGen}
     devices = get_device_cache(device_model)
     add_parameters!(container, ActivePowerTimeSeriesParameter, devices, device_model)
@@ -81,10 +81,10 @@ function construct_device!(
     ::PSY.System,
     ::ModelConstructStage,
     ::DeviceModel{<:PSY.ThermalGen, FixedOutput},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 )
     # FixedOutput doesn't add any constraints to the model. This function covers
-    # AbstractNetworkModel and AbtractActivePowerModel
+    # AbstractNetworkFormulation and AbstractActivePowerNetworkFormulation
     return
 end
 
@@ -96,10 +96,10 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, D},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {
     T <: PSY.ThermalGen,
-    D <: AbstractStandardUnitCommitment,
+    D <: AbstractStandardUnitCommitmentFormulation,
 }
     devices = get_device_cache(device_model)
 
@@ -214,7 +214,8 @@ function construct_device!(
 end
 
 # The basic UC formulations drop the ramp and minimum up/down time constraints.
-_has_ramp_and_duration_constraints(::Type{<:AbstractThermalUnitCommitment}) = true
+_has_ramp_and_duration_constraints(::Type{<:AbstractThermalUnitCommitmentFormulation}) =
+    true
 _has_ramp_and_duration_constraints(::Type{ThermalBasicUnitCommitment}) = false
 _has_ramp_and_duration_constraints(::Type{ThermalBasicCompactUnitCommitment}) = false
 
@@ -226,11 +227,11 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, U},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {
     T <: PSY.ThermalGen,
     U <: Union{
-        AbstractStandardUnitCommitment,
+        AbstractStandardUnitCommitmentFormulation,
         ThermalCompactUnitCommitment,
         ThermalBasicCompactUnitCommitment,
     },
@@ -341,8 +342,8 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, D},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
-) where {T <: PSY.ThermalGen, D <: AbstractStandardUnitCommitment}
+    network_model::NetworkModel{<:AbstractActivePowerNetworkFormulation},
+) where {T <: PSY.ThermalGen, D <: AbstractStandardUnitCommitmentFormulation}
     devices = get_device_cache(device_model)
 
     add_variables!(
@@ -449,11 +450,11 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, U},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 ) where {
     T <: PSY.ThermalGen,
     U <: Union{
-        AbstractStandardUnitCommitment,
+        AbstractStandardUnitCommitmentFormulation,
         ThermalCompactUnitCommitment,
         ThermalBasicCompactUnitCommitment,
     },
@@ -543,7 +544,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, ThermalStandardDispatch},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {T <: PSY.ThermalGen}
     devices = get_device_cache(device_model)
 
@@ -638,7 +639,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, <:Union{ThermalStandardDispatch, ThermalCompactDispatch}},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {T <: PSY.ThermalGen}
     devices = get_device_cache(device_model)
 
@@ -690,7 +691,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, ThermalStandardDispatch},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 ) where {T <: PSY.ThermalGen}
     devices = get_device_cache(device_model)
 
@@ -770,7 +771,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, <:Union{ThermalStandardDispatch, ThermalCompactDispatch}},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 ) where {T <: PSY.ThermalGen}
     devices = get_device_cache(device_model)
 
@@ -811,7 +812,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, D},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {
     T <: PSY.ThermalGen,
     D <: AbstractThermalDispatchFormulation,
@@ -904,7 +905,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, <:AbstractThermalDispatchFormulation},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {T <: PSY.ThermalGen}
     devices = get_device_cache(device_model)
 
@@ -952,7 +953,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, D},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 ) where {
     T <: PSY.ThermalGen,
     D <: AbstractThermalDispatchFormulation,
@@ -1030,7 +1031,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, <:AbstractThermalDispatchFormulation},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 ) where {T <: PSY.ThermalGen}
     devices = get_device_cache(device_model)
 
@@ -1068,7 +1069,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{PSY.ThermalMultiStart, ThermalMultiStartUnitCommitment},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 )
     devices = get_device_cache(device_model)
 
@@ -1219,7 +1220,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{PSY.ThermalMultiStart, ThermalMultiStartUnitCommitment},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 )
     devices = get_device_cache(device_model)
     # Must-run units never start or stop, so the start and initial-condition rows leave them out.
@@ -1335,7 +1336,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{PSY.ThermalMultiStart, ThermalMultiStartUnitCommitment},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 )
     devices = get_device_cache(device_model)
 
@@ -1469,7 +1470,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{PSY.ThermalMultiStart, ThermalMultiStartUnitCommitment},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 )
     devices = get_device_cache(device_model)
     # Must-run units never start or stop, so the start and initial-condition rows leave them out.
@@ -1579,7 +1580,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, D},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {
     T <: PSY.ThermalGen,
     D <: Union{ThermalCompactUnitCommitment, ThermalBasicCompactUnitCommitment},
@@ -1711,7 +1712,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, D},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 ) where {
     T <: PSY.ThermalGen,
     D <: Union{ThermalCompactUnitCommitment, ThermalBasicCompactUnitCommitment},
@@ -1828,7 +1829,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, ThermalCompactDispatch},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {T <: PSY.ThermalGen}
     devices = get_device_cache(device_model)
 
@@ -1932,7 +1933,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, ThermalCompactDispatch},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 ) where {T <: PSY.ThermalGen}
     devices = get_device_cache(device_model)
 

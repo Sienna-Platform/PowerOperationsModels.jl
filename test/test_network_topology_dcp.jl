@@ -9,7 +9,7 @@
     template =
         () -> _template_with_line_model(
             _sum_of_max_line_model(StaticBranch);
-            network = DCPNetworkModel,
+            network = DCPNetwork,
         )
     model = _dcp_model(sys; template = template())
     out = _out_by_step(_n_steps(model), _OUT_STEPS, [(PSY.Line, "1_copy2")])
@@ -229,7 +229,7 @@ end
     template =
         () -> _template_with_line_model(
             DeviceModel(PSY.Line, StaticBranch; attributes = attributes);
-            network = DCPNetworkModel,
+            network = DCPNetwork,
         )
     rows(model) = (
         ft = IOM.get_constraint(
@@ -335,7 +335,7 @@ end
     template =
         () -> _template_with_line_model(
             DeviceModel(PSY.Line, StaticBranchBounds);
-            network = DCPNetworkModel,
+            network = DCPNetwork,
         )
     model = _dcp_model(sys; template = template())
     container = _container(model)
@@ -569,7 +569,7 @@ end
     )
     # DCPLL subtracts the same offset: `p_ft == b·(θ_from − θ_to) − b·α`.
     dcpll = DecisionModel(
-        get_thermal_dispatch_template_network(NetworkModel(DCPLLNetworkModel)),
+        get_thermal_dispatch_template_network(NetworkModel(DCPLLNetwork)),
         builder();
         optimizer = ipopt_optimizer,
     )

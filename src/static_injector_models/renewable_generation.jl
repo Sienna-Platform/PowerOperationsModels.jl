@@ -90,7 +90,11 @@ function add_constraints!(
     devices::Vector{V},
     model::DeviceModel{V, W},
     ::NetworkModel{X},
-) where {V <: PSY.RenewableGen, W <: AbstractDeviceFormulation, X <: AbstractNetworkModel}
+) where {
+    V <: PSY.RenewableGen,
+    W <: AbstractDeviceFormulation,
+    X <: AbstractNetworkFormulation,
+}
     add_range_constraints!(container, T, U, devices, model, X)
     return
 end
@@ -108,7 +112,7 @@ function add_constraints!(
 ) where {
     V <: PSY.RenewableGen,
     W <: RenewableConstantPowerFactor,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     names = PSY.get_name.(devices)
     time_steps = get_time_steps(container)
@@ -137,7 +141,7 @@ function add_constraints!(
 ) where {
     V <: PSY.RenewableGen,
     W <: AbstractRenewableDispatchFormulation,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     add_parameterized_upper_bound_range_constraints(
         container,
@@ -161,7 +165,7 @@ function add_constraints!(
 ) where {
     V <: PSY.RenewableGen,
     W <: AbstractRenewableDispatchFormulation,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     add_range_constraints!(
         container,
@@ -179,7 +183,7 @@ function add_to_objective_function!(
     container::OptimizationContainer,
     devices::Vector{T},
     ::DeviceModel{T, U},
-    ::Type{<:AbstractNetworkModel},
+    ::Type{<:AbstractNetworkFormulation},
 ) where {T <: PSY.RenewableGen, U <: AbstractRenewableDispatchFormulation}
     add_variable_cost!(container, ActivePowerVariable, devices, U)
     add_curtailment_cost!(container, ActivePowerVariable, devices, U)

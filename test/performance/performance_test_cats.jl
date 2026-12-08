@@ -26,7 +26,7 @@ try
 
     for i in 1:2
         template = PowerOperationsProblemTemplate(
-            NetworkModel(PTDFNetworkModel;
+            NetworkModel(PTDFNetwork;
                 use_slacks = true,
                 duals = [CopperPlateBalanceConstraint],
             ),

@@ -36,7 +36,7 @@
     function _build_model(sys; attributes = Dict{String, Any}(), selected_outages = nothing)
         template = get_thermal_dispatch_template_network(
             NetworkModel(
-                PTDFNetworkModel;
+                PTDFNetwork;
                 use_slacks = false,
             ),
         )
@@ -112,7 +112,7 @@
         @test !(string(IS.get_id(unplanned)) in expr_ax)
 
         template = get_thermal_dispatch_template_network(
-            NetworkModel(PTDFNetworkModel; use_slacks = false),
+            NetworkModel(PTDFNetwork; use_slacks = false),
         )
         set_device_model!(
             template,
@@ -214,7 +214,7 @@ end
     )
     PSY.add_supplemental_attribute!(sys, lines[2], planned)
     template = get_thermal_dispatch_template_network(
-        NetworkModel(PTDFNetworkModel; use_slacks = false),
+        NetworkModel(PTDFNetwork; use_slacks = false),
     )
     set_device_model!(template, DeviceModel(PSY.Line, POM.SecurityConstrainedStaticBranch))
     POM._build_device_model_outages!(template, sys)

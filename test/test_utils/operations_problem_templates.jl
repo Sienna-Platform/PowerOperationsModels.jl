@@ -1,16 +1,16 @@
 const NETWORKS_FOR_TESTING = [
-    (CopperPlateNetworkModel, HiGHS_optimizer),
-    (PTDFNetworkModel, HiGHS_optimizer),
+    (CopperPlateNetwork, HiGHS_optimizer),
+    (PTDFNetwork, HiGHS_optimizer),
 ]
 
 function get_thermal_standard_uc_template()
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, ThermalStandard, ThermalStandardUnitCommitment)
     return template
 end
 
-function get_thermal_dispatch_template_network(network = CopperPlateNetworkModel; kwargs...)
+function get_thermal_dispatch_template_network(network = CopperPlateNetwork; kwargs...)
     template = PowerOperationsProblemTemplate(network; kwargs...)
     set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
@@ -21,14 +21,14 @@ function get_thermal_dispatch_template_network(network = CopperPlateNetworkModel
 end
 
 function get_template_basic_uc_simulation()
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
     set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, InterruptiblePowerLoad, StaticPowerLoad)
     # TODO: Re-enable once HydroPowerSimulations uses IOM
     # set_device_model!(template, HydroTurbine, HydroTurbineEnergyDispatch)
-    # set_device_model!(template, HydroReservoir, HydroEnergyModelReservoir)
+    # set_device_model!(template, HydroReservoir, HydroReservoirEnergy)
     return template
 end
 
@@ -38,7 +38,7 @@ function get_template_standard_uc_simulation()
     return template
 end
 
-function get_template_nomin_ed_simulation(network = CopperPlateNetworkModel)
+function get_template_nomin_ed_simulation(network = CopperPlateNetwork)
     template = PowerOperationsProblemTemplate(network)
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
@@ -46,34 +46,34 @@ function get_template_nomin_ed_simulation(network = CopperPlateNetworkModel)
     set_device_model!(template, InterruptiblePowerLoad, PowerLoadDispatch)
     # TODO: Re-enable once HydroPowerSimulations uses IOM
     # set_device_model!(template, HydroTurbine, HydroTurbineEnergyDispatch)
-    # set_device_model!(template, HydroReservoir, HydroEnergyModelReservoir)
+    # set_device_model!(template, HydroReservoir, HydroReservoirEnergy)
     return template
 end
 
 # TODO: Re-enable once HydroPowerSimulations uses IOM
-# function get_template_hydro_st_uc(network = CopperPlateNetworkModel)
+# function get_template_hydro_st_uc(network = CopperPlateNetwork)
 #     template = PowerOperationsProblemTemplate(network)
 #     set_device_model!(template, ThermalStandard, ThermalStandardUnitCommitment),
 #     set_device_model!(template, RenewableDispatch, RenewableFullDispatch),
 #     set_device_model!(template, PowerLoad, StaticPowerLoad),
 #     set_device_model!(template, InterruptiblePowerLoad, PowerLoadDispatch),
 #     set_device_model!(template, HydroTurbine, HydroTurbineEnergyDispatch)
-#     set_device_model!(template, HydroReservoir, HydroEnergyModelReservoir)
+#     set_device_model!(template, HydroReservoir, HydroReservoirEnergy)
 #     return template
 # end
 
-# function get_template_hydro_st_ed(network = CopperPlateNetworkModel, duals = [])
+# function get_template_hydro_st_ed(network = CopperPlateNetwork, duals = [])
 #     template = PowerOperationsProblemTemplate(network)
 #     set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
 #     set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
 #     set_device_model!(template, PowerLoad, StaticPowerLoad)
 #     set_device_model!(template, InterruptiblePowerLoad, PowerLoadDispatch)
 #     set_device_model!(template, HydroTurbine, HydroTurbineEnergyDispatch)
-#     set_device_model!(template, HydroReservoir, HydroEnergyModelReservoir)
+#     set_device_model!(template, HydroReservoir, HydroReservoirEnergy)
 #     return template
 # end
 
-function get_template_dispatch_with_network(network = PTDFNetworkModel; kwargs...)
+function get_template_dispatch_with_network(network = PTDFNetwork; kwargs...)
     template = PowerOperationsProblemTemplate(network; kwargs...)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, ThermalStandard, ThermalBasicDispatch)

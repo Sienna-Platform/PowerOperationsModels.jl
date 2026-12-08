@@ -53,7 +53,7 @@ end
 end
 
 @testset "Template-level event attachment" begin
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     @test isempty(get_event_models(template))
     em = EventModel(PSY.FixedForcedOutage, ContinuousCondition())
     set_event_model!(template, em)
@@ -68,7 +68,7 @@ end
     thermal = first(PSY.get_components(PSY.ThermalStandard, sys))
     outage = attach_fixed_forced_outage!(sys, thermal)
 
-    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetwork))
     em = fixed_outage_event()
     set_event_model!(template, em)
     fill_event_model!(em, sys)
@@ -136,7 +136,7 @@ function filled_alta_brighton_event()
 end
 
 function build_with_event(em, sys; kwargs...)
-    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetwork))
     set_event_model!(template, em)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer, kwargs...)
     status = build!(model; output_dir = mktempdir(; cleanup = true))
@@ -170,7 +170,7 @@ end
 @testset "An event model with an empty map cannot be built" begin
     sys = thermal_system_without()
     attach_fixed_forced_outage!(sys, PSY.get_component(PSY.ThermalStandard, sys, "Alta"))
-    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetwork))
     em = fixed_outage_event()
     set_event_model!(template, em)
     # The model's own system carries the outage, but it is not searched for outages.
@@ -270,7 +270,7 @@ end
     # Two distinct event models of the same contingency type both targeting the same
     # device type is a conflict: a DeviceModel has one events slot per (contingency
     # type, device type) key, so the second registration can't be silently dropped.
-    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetwork))
     for em in (fixed_outage_event(), fixed_outage_event())
         set_event_model!(template, em)
         fill_event_model!(em, sys)
@@ -323,7 +323,7 @@ end
     sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
     container, _ = mock_event_container(
         device_model,
-        DCPNetworkModel;
+        DCPNetwork;
         sys = sys,
     )
     @test !isnothing(
@@ -347,7 +347,7 @@ end
     sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
     container, _ = mock_event_container(
         device_model,
-        CopperPlateNetworkModel;
+        CopperPlateNetwork;
         sys = sys,
     )
     @test !isnothing(
@@ -390,7 +390,7 @@ end
     end
     container, _ = mock_event_container(
         device_model,
-        CopperPlateNetworkModel;
+        CopperPlateNetwork;
         sys = sys,
     )
     @test !isnothing(
@@ -419,7 +419,7 @@ end
     sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
     container, _ = mock_event_container(
         device_model,
-        DCPNetworkModel;
+        DCPNetwork;
         sys = sys,
     )
     # add_parameterized_upper_bound_range_constraints stores its constraint under
@@ -454,7 +454,7 @@ end
     sys = PSB.build_system(PSITestSystems, "c_sys5_bat")
     container, _ = mock_event_container(
         device_model,
-        DCPNetworkModel;
+        DCPNetwork;
         sys = sys,
     )
     cons_in = IOM.get_constraint(
@@ -485,7 +485,7 @@ end
     sys = hydro_pump_energy_system()
     container, _ = mock_event_container(
         device_model,
-        CopperPlateNetworkModel;
+        CopperPlateNetwork;
         sys = sys,
     )
     @test !isnothing(
@@ -501,9 +501,9 @@ end
 end
 
 @testset "E2E: thermal outage builds and solves - $(net)" for net in (
-    CopperPlateNetworkModel,
-    PTDFNetworkModel,
-    DCPNetworkModel,
+    CopperPlateNetwork,
+    PTDFNetwork,
+    DCPNetwork,
 )
     sys = PSB.build_system(PSB.PSITestSystems, "c_sys5_uc")
     thermal = first(PSY.get_components(PSY.ThermalStandard, sys))
@@ -521,12 +521,12 @@ end
     model, status, _ = build_outage_model(
         sys,
         thermal;
-        network = ACPNetworkModel,
+        network = ACPNetwork,
         optimizer = ipopt_optimizer,
     )
     @test status == IOM.ModelBuildStatus.BUILT
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-    # `q^2 <= ub * status` is only added under AbstractReactivePowerNetworkModel.
+    # `q^2 <= ub * status` is only added under AbstractReactivePowerNetworkFormulation.
     container = IOM.get_optimization_container(model)
     @test !isnothing(
         IOM.get_constraint(
@@ -545,7 +545,7 @@ end
     # `ActivePowerOffsetParameter` injected directly into the balance expression.
     sys = PSB.build_system(PSB.PSITestSystems, "c_sys5_uc")
     load = first(PSY.get_components(PSY.PowerLoad, sys))
-    model, status, _ = build_outage_model(sys, load; network = PTDFNetworkModel)
+    model, status, _ = build_outage_model(sys, load; network = PTDFNetwork)
     @test status == IOM.ModelBuildStatus.BUILT
     container = IOM.get_optimization_container(model)
     @test !isnothing(
@@ -555,7 +555,7 @@ end
 end
 
 @testset "E2E: ACP network with a load event adds the reactive offset parameter" begin
-    # ACPNetworkModel <: AbstractReactivePowerNetworkModel, so the load
+    # ACPNetwork <: AbstractReactivePowerNetworkFormulation, so the load
     # `add_event_arguments!` method with `with_reactive = true` runs.
     # Existence of the parameter is all a full build can show here: in a
     # non-recurrent build event parameters are baked Float64 constants (see
@@ -567,7 +567,7 @@ end
     model, status, _ = build_outage_model(
         sys,
         load;
-        network = ACPNetworkModel,
+        network = ACPNetwork,
         optimizer = ipopt_optimizer,
     )
     @test status == IOM.ModelBuildStatus.BUILT
@@ -603,7 +603,7 @@ end
     )
     PSY.add_supplemental_attribute!(sys, thermal, geo_outage)
 
-    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetwork))
     em_fixed = fixed_outage_event()
     em_geo = EventModel(PSY.GeometricDistributionForcedOutage, ContinuousCondition())
     for em in (em_fixed, em_geo)
@@ -623,9 +623,9 @@ end
 
 @testset "Event constraints stub errors when events are attached, no-ops when empty" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
-    model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, CopperPlateNetwork, sys)
     container = IOM.get_optimization_container(model)
-    network_model = NetworkModel(CopperPlateNetworkModel)
+    network_model = NetworkModel(CopperPlateNetwork)
 
     # Empty events dict: the fallback stays a silent no-op (constructors call it
     # unconditionally for every device model).
@@ -681,7 +681,7 @@ end
     # carries the same coefficient, so one assertion covers both shapes. No service
     # model is attached here, so renewable's lhs_type falls back to ActivePowerVariable.
     container, _ =
-        mock_event_container(DeviceModel(dtype, formulation), DCPNetworkModel, sysname)
+        mock_event_container(DeviceModel(dtype, formulation), DCPNetwork, sysname)
     cons = IOM.get_constraint(container, ActivePowerOutageConstraint(), dtype, "ub")
     # only devices carrying the outage attribute get a constraint
     @test size(cons)[1] == 1
@@ -696,7 +696,7 @@ end
 @testset "Storage outage constraints are not swapped between charge and discharge" begin
     container, sys = mock_event_container(
         DeviceModel(EnergyReservoirStorage, StorageDispatchWithReserves),
-        DCPNetworkModel,
+        DCPNetwork,
         "c_sys5_bat",
     )
     p_in = IOM.get_variable(container, ActivePowerInVariable, EnergyReservoirStorage)
@@ -743,7 +743,7 @@ end
     # violated outside.
     container, sys = mock_event_container(
         DeviceModel(PSY.ThermalStandard, ThermalBasicUnitCommitment),
-        ACPNetworkModel,
+        ACPNetwork,
         "c_sys5_uc",
     )
     q = IOM.get_variable(container, ReactivePowerVariable, PSY.ThermalStandard)
@@ -782,7 +782,7 @@ end
     # runtime property POM never exercises, so PSI owns that test.
     container, sys, model = mock_event_container(
         DeviceModel(PSY.PowerLoad, StaticPowerLoad),
-        ACPNetworkModel,
+        ACPNetwork,
         "c_sys5_uc";
         recurrent = true,
     )
@@ -881,7 +881,7 @@ end
     end
     container, _ = mock_event_container(
         DeviceModel(ThermalStandard, ThermalCompactUnitCommitment),
-        DCPNetworkModel;
+        DCPNetwork;
         sys = sys,
         recurrent = true,
     )
@@ -897,7 +897,7 @@ end
 @testset "Compact UC outage row bounds total output" begin
     container, sys = mock_event_container(
         DeviceModel(ThermalMultiStart, ThermalCompactUnitCommitment),
-        DCPNetworkModel,
+        DCPNetwork,
         "c_sys5_pglib",
     )
     cons =
@@ -916,7 +916,7 @@ end
     # Non-recurrent build: OnStatusParameter is 1.0, so P_min moves to the right-hand side.
     container, sys = mock_event_container(
         DeviceModel(ThermalMultiStart, ThermalCompactDispatch),
-        DCPNetworkModel,
+        DCPNetwork,
         "c_sys5_pglib",
     )
     cons =
@@ -930,7 +930,7 @@ end
     # Recurrent build: OnStatusParameter is a JuMP parameter with coefficient P_min.
     container, sys = mock_event_container(
         DeviceModel(ThermalMultiStart, ThermalCompactDispatch),
-        DCPNetworkModel,
+        DCPNetwork,
         "c_sys5_pglib";
         recurrent = true,
     )

@@ -209,7 +209,7 @@ branch_emergency_rating_su(d::PSY.ACTransmission) =
 _emergency_rating_su(::PSY.ACTransmission, rating_b::Float64) = rating_b
 _emergency_rating_su(d::PSY.ACTransmission, ::Nothing) = branch_rating_su(d)
 
-# StaticBranch under DCPNetworkModel carries its flow as the BThetaBranchFlow expression
+# StaticBranch under DCPNetwork carries its flow as the BThetaBranchFlow expression
 # for every ACTransmission component.
 # psy6: the ThreeWindingTransformer specialization is disabled pending transformer refactor
 _dcp_static_branch_uses_expression(::Type{<:PSY.ACTransmission}) = true
@@ -227,9 +227,9 @@ function check_flow_variable_values(
     dev_formulation = IOM.get_formulation(device_model)
     net_formulation = IOM.get_network_formulation(template)
     if dev_formulation <: Union{StaticBranch, StaticBranchUnbounded} &&
-       net_formulation <: PTDFNetworkModel
+       net_formulation <: PTDFNetwork
         variable = IOM.get_expression(psi_cont, PTDFBranchFlow, U)
-    elseif dev_formulation <: StaticBranch && net_formulation <: DCPNetworkModel &&
+    elseif dev_formulation <: StaticBranch && net_formulation <: DCPNetwork &&
            _dcp_static_branch_uses_expression(U)
         variable = IOM.get_expression(psi_cont, BThetaBranchFlow, U)
     else
@@ -277,9 +277,9 @@ function check_flow_variable_values(
     dev_formulation = IOM.get_formulation(device_model)
     net_formulation = IOM.get_network_formulation(template)
     if dev_formulation <: Union{StaticBranch, StaticBranchUnbounded} &&
-       net_formulation <: PTDFNetworkModel
+       net_formulation <: PTDFNetwork
         variable = IOM.get_expression(psi_cont, PTDFBranchFlow, U)
-    elseif dev_formulation <: StaticBranch && net_formulation <: DCPNetworkModel &&
+    elseif dev_formulation <: StaticBranch && net_formulation <: DCPNetwork &&
            _dcp_static_branch_uses_expression(U)
         variable = IOM.get_expression(psi_cont, BThetaBranchFlow, U)
     else

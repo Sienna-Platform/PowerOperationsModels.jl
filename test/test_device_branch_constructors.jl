@@ -1,4 +1,4 @@
-const DC_NETWORK_MODELS_FOR_TESTING = [PTDFNetworkModel, DCPNetworkModel]
+const DC_NETWORK_MODELS_FOR_TESTING = [PTDFNetwork, DCPNetwork]
 
 _rating(d::PSY.TwoWindingTransformer) = PSY.get_rating(PSY.get_circuit(d), u"SU")
 _rating(d) = PSY.get_rating(d, u"SU")
@@ -14,7 +14,7 @@ _rating(d) = PSY.get_rating(d, u"SU")
             to_from = (min = 0.0 * u"SU", max = limit * u"SU"),
         ),
     )
-    template = get_thermal_dispatch_template_network(NetworkModel(DCPNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(DCPNetwork))
     model = DecisionModel(template, system; optimizer = HiGHS_optimizer)
     output_dir = mktempdir(; cleanup = true)
     @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.BUILT
@@ -52,7 +52,7 @@ end
 @testset "AC Power Flow Monitored Line Flow Constraints" begin
     system = PSB.build_system(PSITestSystems, "c_sys5_ml")
     limits = PSY.get_operational_flow_limit(PSY.get_component(Line, system, "1"), u"SU")
-    template = get_thermal_dispatch_template_network(ACPNetworkModel)
+    template = get_thermal_dispatch_template_network(ACPNetwork)
     set_device_model!(template, DeviceModel(Line, StaticBranchBounds))
     model_m = DecisionModel(template, system; optimizer = ipopt_optimizer)
     @test build!(model_m; output_dir = mktempdir(; cleanup = true)) ==
@@ -107,7 +107,7 @@ end
     end
 
     # Test the addition of slacks
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(template, DeviceModel(Line, StaticBranchBounds; use_slacks = true))
     model_m = DecisionModel(template, system; optimizer = HiGHS_optimizer)
     @test build!(model_m; output_dir = mktempdir(; cleanup = true)) ==
@@ -282,7 +282,7 @@ end
     expected_flow = -PSY.get_rating_from(hvdc, u"NU")
 
     template_uc = PowerOperationsProblemTemplate(
-        NetworkModel(PTDFNetworkModel),
+        NetworkModel(PTDFNetwork),
     )
 
     set_device_model!(template_uc, ThermalStandard, ThermalStandardUnitCommitment)
@@ -309,7 +309,7 @@ end
     ptdf_values = ptdf_vars["FlowActivePowerVariable__TwoTerminalGenericHVDCLine"]
     ptdf_objective = IOM.get_optimization_container(model).optimizer_stats.objective_value
 
-    set_network_model!(template_uc, NetworkModel(DCPNetworkModel))
+    set_network_model!(template_uc, NetworkModel(DCPNetwork))
     model = DecisionModel(
         template_uc,
         sys_5;
@@ -518,7 +518,7 @@ end
     rate_limit2w = _rating(transformer)
 
     template = get_template_dispatch_with_network(
-        NetworkModel(PTDFNetworkModel),
+        NetworkModel(PTDFNetwork),
     )
     set_device_model!(template, DeviceModel(TwoWindingTransformer, StaticBranch))
     set_device_model!(
@@ -580,7 +580,7 @@ end
     #     remove_component!(system, line)
     #
     #     template = get_template_dispatch_with_network(
-    #         NetworkModel(PTDFNetworkModel),
+    #         NetworkModel(PTDFNetwork),
     #     )
     #     set_device_model!(template, DeviceModel(TwoWindingTransformer, PhaseAngleControl))
     #     model_m = DecisionModel(template, system; optimizer = HiGHS_optimizer)
@@ -634,7 +634,7 @@ end
     transformer = PSY.get_component(TwoWindingTransformer, system, "Trans4")
     rate_limit2w = _rating(transformer)
 
-    template = get_template_dispatch_with_network(ACPNetworkModel)
+    template = get_template_dispatch_with_network(ACPNetwork)
     set_device_model!(template, TwoWindingTransformer, StaticBranchBounds)
     set_device_model!(
         template,
@@ -700,7 +700,7 @@ end
     set_rating!(PSY.get_component(Line, system, "2"), 0.247479 * u"SU")
     for (model, optimizer) in NETWORKS_FOR_TESTING
         # CopperPlate no-ops branch construction, so slack variables won't exist
-        model == CopperPlateNetworkModel && continue
+        model == CopperPlateNetwork && continue
         template = get_thermal_dispatch_template_network(
             NetworkModel(model; use_slacks = true),
         )
@@ -720,7 +720,7 @@ end
     end
 
     template = get_thermal_dispatch_template_network(
-        NetworkModel(PTDFNetworkModel; use_slacks = true),
+        NetworkModel(PTDFNetwork; use_slacks = true),
     )
     set_device_model!(template, DeviceModel(Line, StaticBranchBounds; use_slacks = true))
     model_m = DecisionModel(template, system; optimizer = fast_ipopt_optimizer)
@@ -741,7 +741,7 @@ end
     @test sum(vars[!, "2"]) >= -1e-6
 
     template = get_thermal_dispatch_template_network(
-        NetworkModel(PTDFNetworkModel; use_slacks = true),
+        NetworkModel(PTDFNetwork; use_slacks = true),
     )
     set_device_model!(template, DeviceModel(Line, StaticBranch; use_slacks = true))
     model_m = DecisionModel(template, system; optimizer = fast_ipopt_optimizer)
@@ -775,7 +775,7 @@ end
     set_rating!(PSY.get_component(Line, system, "2"), rating * u"SU")
     rating_mw = rating * PSY.get_base_power(system)
     template = get_thermal_dispatch_template_network(
-        NetworkModel(PTDFNetworkModel; use_slacks = true),
+        NetworkModel(PTDFNetwork; use_slacks = true),
     )
     set_device_model!(template, DeviceModel(Line, StaticBranch; use_slacks = true))
     model_m = DecisionModel(template, system; optimizer = HiGHS_optimizer)
@@ -953,7 +953,7 @@ end
         )
     end
 
-    template_ac = get_thermal_dispatch_template_network(ACPNetworkModel)
+    template_ac = get_thermal_dispatch_template_network(ACPNetwork)
     set_device_model!(template_ac, DeviceModel(ThreeWindingTransformer, StaticBranch))
     model_ac = DecisionModel(template_ac, system; optimizer = ipopt_optimizer)
     @test build!(model_ac; output_dir = mktempdir(; cleanup = true)) ==
@@ -1000,7 +1000,7 @@ end
     to_bus = PSY.get_number(PSY.get_to(arc))
     model, status, _ = _build_zib_line(
         sys,
-        NetworkModel(PTDFNetworkModel; irreducible_buses = make_selector(Line, "1")),
+        NetworkModel(PTDFNetwork; irreducible_buses = make_selector(Line, "1")),
     )
     @test status == IOM.ModelBuildStatus.BUILT
     nm = IOM.get_network_model(IOM.get_template(model))
@@ -1012,7 +1012,7 @@ end
     @test "1" in rows
 
     sys_d, line_d = _sys5_zib_line()
-    model_d, status_d, _ = _build_zib_line(sys_d, NetworkModel(PTDFNetworkModel))
+    model_d, status_d, _ = _build_zib_line(sys_d, NetworkModel(PTDFNetwork))
     @test status_d == IOM.ModelBuildStatus.BUILT
     nm_d = IOM.get_network_model(IOM.get_template(model_d))
     nrd_d = PNM.get_network_reduction_data(POM.get_network_matrix(nm_d))
@@ -1021,7 +1021,7 @@ end
 
 @testset "Partial reduction warns and names the reduced Line" begin
     sys, _ = _sys5_zib_line()
-    model, status, output_dir = _build_zib_line(sys, NetworkModel(PTDFNetworkModel))
+    model, status, output_dir = _build_zib_line(sys, NetworkModel(PTDFNetwork))
     @test status == IOM.ModelBuildStatus.BUILT
     container = IOM.get_optimization_container(model)
     rows = axes(IOM.get_constraint(container, FlowRateConstraint, Line, "ub"))[1]
@@ -1064,7 +1064,7 @@ end
     t3w = first(PSY.get_components(ThreeWindingTransformer, sys))
     template = get_template_dispatch_with_network(
         NetworkModel(
-            PTDFNetworkModel;
+            PTDFNetwork;
             irreducible_buses = make_selector(ThreeWindingTransformer, PSY.get_name(t3w)),
         ),
     )
@@ -1115,7 +1115,7 @@ end
 
     # --- Built model, STATIC path: sampled FromTo/ToFrom RHS == builder output ---
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    template = get_thermal_dispatch_template_network(NetworkModel(ACPNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(ACPNetwork))
     model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
@@ -1142,7 +1142,7 @@ end
         rating_factors;
         initial_date = "2024-01-01",
     )
-    template_ts = get_thermal_dispatch_template_network(NetworkModel(ACPNetworkModel))
+    template_ts = get_thermal_dispatch_template_network(NetworkModel(ACPNetwork))
     set_device_model!(
         template_ts,
         DeviceModel(

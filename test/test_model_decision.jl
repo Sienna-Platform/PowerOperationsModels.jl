@@ -12,7 +12,7 @@
     model = DecisionModel(
         MockOperationProblem,
         get_thermal_dispatch_template_network(
-            NetworkModel(CopperPlateNetworkModel; use_slacks = true),
+            NetworkModel(CopperPlateNetwork; use_slacks = true),
         ),
         c_sys5_re;
         optimizer = HiGHS_optimizer,
@@ -323,7 +323,7 @@ end
 
 @testset "Decision Model Solve with Slacks" begin
     c_sys5_re = PSB.build_system(PSITestSystems, "c_sys5_re")
-    networks = [PTDFNetworkModel, DCPNetworkModel, ACPNetworkModel]
+    networks = [PTDFNetwork, DCPNetwork, ACPNetwork]
     for network in networks
         template = get_thermal_dispatch_template_network(
             NetworkModel(network; use_slacks = true),
@@ -335,8 +335,8 @@ end
     end
 end
 
-@testset "Test Locational Marginal Prices between DC lossless with PowerModels vs PTDFNetworkModel" begin
-    networks = [DCPNetworkModel, PTDFNetworkModel]
+@testset "Test Locational Marginal Prices between DC lossless with PowerModels vs PTDFNetwork" begin
+    networks = [DCPNetwork, PTDFNetwork]
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     ptdf = VirtualPTDF(sys)
     # These are the duals of interest for the test
@@ -350,7 +350,7 @@ end
                 duals = dual_constraint[ix],
             ),
         )
-        if network == PTDFNetworkModel
+        if network == PTDFNetwork
             set_device_model!(
                 template,
                 DeviceModel(PSY.Line, StaticBranch; duals = [FlowRateConstraint]),
@@ -363,7 +363,7 @@ end
         res = OptimizationProblemOutputs(model)
 
         # These tests require results to be working
-        if network == PTDFNetworkModel
+        if network == PTDFNetwork
             push!(LMPs, abs.(psi_ptdf_lmps(res, ptdf)))
         else
             duals = read_dual(
@@ -382,7 +382,7 @@ end
 @testset "Test OptimizationProblemOutputs interfaces" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_re")
     template = get_template_dispatch_with_network(
-        NetworkModel(CopperPlateNetworkModel; duals = [CopperPlateBalanceConstraint]),
+        NetworkModel(CopperPlateNetwork; duals = [CopperPlateBalanceConstraint]),
     )
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -525,7 +525,7 @@ end
     path = mktempdir(; cleanup = true)
     sys = PSB.build_system(PSITestSystems, "c_sys5_re")
     template = get_template_dispatch_with_network(
-        NetworkModel(CopperPlateNetworkModel; duals = [CopperPlateBalanceConstraint]),
+        NetworkModel(CopperPlateNetwork; duals = [CopperPlateBalanceConstraint]),
     )
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = path) == IOM.ModelBuildStatus.BUILT
@@ -667,7 +667,7 @@ end
     c_sys5_hyd = PSB.build_system(PSITestSystems, "c_sys5_hyd"; force_build = true)
     set_device_model!(template, HydroDispatch, HydroDispatchRunOfRiver)
     set_device_model!(template, HydroTurbine, HydroTurbineEnergyDispatch)
-    set_device_model!(template, HydroReservoir, HydroEnergyModelReservoir)
+    set_device_model!(template, HydroReservoir, HydroReservoirEnergy)
     model = DecisionModel(template, c_sys5_hyd; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
@@ -685,7 +685,7 @@ end
     c_sys5_hyd = PSB.build_system(PSITestSystems, "c_sys5_hyd"; force_build = true)
     set_device_model!(template, HydroDispatch, HydroCommitmentRunOfRiver)
     set_device_model!(template, HydroTurbine, HydroTurbineEnergyCommitment)
-    set_device_model!(template, HydroReservoir, HydroEnergyModelReservoir)
+    set_device_model!(template, HydroReservoir, HydroReservoirEnergy)
     model = DecisionModel(template, c_sys5_hyd; optimizer = HiGHS_optimizer)
 
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -792,7 +792,7 @@ end
 
 @testset "Branch device_filter selects the modeled branches" begin
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
-    template = get_thermal_dispatch_template_network(PTDFNetworkModel)
+    template = get_thermal_dispatch_template_network(PTDFNetwork)
     set_device_model!(
         template,
         DeviceModel(
@@ -818,7 +818,7 @@ end
 
 @testset "device_filter selects the modeled thermal and load devices" begin
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_device_model!(
         template,
         DeviceModel(
@@ -888,7 +888,7 @@ end
 
 @testset "A device_filter of another component type warns and drops the model" begin
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_device_model!(
         template,
         DeviceModel(
@@ -908,7 +908,7 @@ end
 
 @testset "Device models reject filter_function" begin
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_device_model!(
         template,
         DeviceModel(
@@ -927,7 +927,7 @@ end
         ("filter_function", x -> PSY.get_name(x) != "1"),
         ("device_filter", x -> PSY.get_name(x) != "1"),
     )
-        template = get_thermal_dispatch_template_network(PTDFNetworkModel)
+        template = get_thermal_dispatch_template_network(PTDFNetwork)
         set_device_model!(
             template,
             DeviceModel(Line, StaticBranch; attributes = Dict{String, Any}(key => value)),
@@ -1016,7 +1016,7 @@ end
 
 @testset "Optimization-model export serialization (copy/write split + lifecycle)" begin
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     model = DecisionModel(template, c_sys5; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
@@ -1038,7 +1038,7 @@ end
 
 @testset "export_optimization_problem kwarg accepted by solve!" begin
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     model = DecisionModel(template, c_sys5; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
@@ -1086,7 +1086,7 @@ end
             rating_factors;
             initial_date = "2024-01-01",
         )
-        template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+        template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
         set_device_model!(template, line_device_model)
         (sys, template, "1")
     end
@@ -1106,7 +1106,7 @@ end
         nr = NetworkReduction[DegreeTwoReduction()]
         template_nr = get_thermal_dispatch_template_network(
             NetworkModel(
-                PTDFNetworkModel;
+                PTDFNetwork;
                 network_source = SystemNetworkSource(nr),
             ),
         )
@@ -1182,11 +1182,11 @@ end
     @test IOM.get_initial_time(container) == IOM.UNSET_INI_TIME
     IOM.init_optimization_container!(
         container,
-        NetworkModel(CopperPlateNetworkModel),
+        NetworkModel(CopperPlateNetwork),
         sys_sts,
         length(
             IOM.get_available_components(
-                NetworkModel(CopperPlateNetworkModel),
+                NetworkModel(CopperPlateNetwork),
                 IS.InfrastructureSystemsComponent,
                 sys_sts,
             ),

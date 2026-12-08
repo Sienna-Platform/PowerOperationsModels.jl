@@ -1,7 +1,7 @@
 # Helpers for variables/constraints that should only appear when the network
 # model actually represents the relevant physical quantity (e.g. reactive
 # power on AC networks). Each helper has a no-op method that dispatches on
-# `NetworkModel{<:AbstractActivePowerModel}`; Julia's method resolution picks
+# `NetworkModel{<:AbstractActivePowerNetworkFormulation}`; Julia's method resolution picks
 # the more specific no-op over the AC body for DC formulations.
 
 """
@@ -16,7 +16,7 @@ function _maybe_add_reactive_power_variables!(
     container::OptimizationContainer,
     devices,
     model::DeviceModel{D, F},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
     var_types,
 ) where {D <: PSY.Device, F}
     for V in var_types
@@ -38,7 +38,7 @@ _maybe_add_reactive_power_variables!(
     ::OptimizationContainer,
     _devices,
     ::DeviceModel{D, F},
-    ::NetworkModel{<:AbstractActivePowerModel},
+    ::NetworkModel{<:AbstractActivePowerNetworkFormulation},
     _var_types,
 ) where {D <: PSY.Device, F} = nothing
 
@@ -49,7 +49,7 @@ function _maybe_add_reactive_power_constraints!(
     container::OptimizationContainer,
     devices,
     model::DeviceModel{D, F},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
     constraint_type::Type{<:ConstraintType},
 ) where {D <: PSY.Device, F}
     add_constraints!(container, constraint_type, devices, model, network_model)
@@ -60,7 +60,7 @@ _maybe_add_reactive_power_constraints!(
     ::OptimizationContainer,
     _devices,
     ::DeviceModel{D, F},
-    ::NetworkModel{<:AbstractActivePowerModel},
+    ::NetworkModel{<:AbstractActivePowerNetworkFormulation},
     ::Type{<:ConstraintType},
 ) where {D <: PSY.Device, F} = nothing
 
@@ -73,7 +73,7 @@ function _maybe_add_reactive_power_constraints!(
     container::OptimizationContainer,
     devices,
     model::DeviceModel{D, F},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
     constraint_type::Type{<:ConstraintType},
     variable_type::Type{<:VariableType},
 ) where {D <: PSY.Device, F}
@@ -87,7 +87,7 @@ _maybe_add_reactive_power_constraints!(
     ::OptimizationContainer,
     _devices,
     ::DeviceModel{D, F},
-    ::NetworkModel{<:AbstractActivePowerModel},
+    ::NetworkModel{<:AbstractActivePowerNetworkFormulation},
     ::Type{<:ConstraintType},
     ::Type{<:VariableType},
 ) where {D <: PSY.Device, F} = nothing

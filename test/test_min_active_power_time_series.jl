@@ -39,7 +39,7 @@ function _min_power_uc_model(
     names = MIN_POWER_UC_NAMES,
     use_slacks = false,
 )
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(
         template,
@@ -495,7 +495,7 @@ end
     sys = PSB.build_system(PSITestSystems, "c_sys5_pglib")
     unit = get_component(ThermalMultiStart, sys, "115_STEAM_1")
     add_min_power_series!(sys, unit, MIN_POWER_VALUES)
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, ThermalStandard, ThermalStandardDispatch)
     set_device_model!(
@@ -532,7 +532,7 @@ end
     unit = get_component(ThermalStandard, sys, "Test Unit")
     values = MIN_POWER_VALUES[1:5]
     add_min_power_series!(sys, unit, values)
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(
         template,
@@ -568,7 +568,7 @@ end
     )
     values = MIN_POWER_VALUES[1:5]
     add_min_power_series!(sys, unit, values)
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(
         template,
@@ -622,7 +622,7 @@ function _compact_dispatch_ff_model(values)
         time_series_names = MIN_POWER_UC_NAMES,
     )
     attach_feedforward!(device_model, ff)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
     mock_construct_device!(model, device_model)
     return unit, model, device_model
 end
@@ -690,7 +690,7 @@ end
 
 @testset "Ramp reserve filter: a profiled device with a wider range is kept" begin
     function ramp_devices(sys, names)
-        template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+        template = get_thermal_dispatch_template_network(CopperPlateNetwork)
         if !isnothing(names)
             set_device_model!(
                 template,
@@ -1053,7 +1053,7 @@ function _compact_dispatch_feedforward_build(s::Float64)
         time_series_names = MIN_POWER_UC_NAMES,
     )
     attach_feedforward!(device_model, ff)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
     mock_construct_device!(model, device_model)
     return unit, model, device_model
 end
@@ -1125,7 +1125,7 @@ end
     sys = PSB.build_system(PSITestSystems, "c_sys5_pglib")
     unit = get_component(ThermalMultiStart, sys, "115_STEAM_1")
     add_min_power_series!(sys, unit, MIN_POWER_VALUES)
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, ThermalStandard, ThermalStandardDispatch)
     set_device_model!(
@@ -1342,7 +1342,7 @@ function _slow_must_run_model(
         )
         time_series_names[MinActivePowerTimeSeriesParameter] = "min_active_power"
     end
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(
         template,
         DeviceModel(ThermalStandard, formulation; use_slacks, time_series_names),
@@ -1608,7 +1608,7 @@ function _compact_dispatch_ff_template(; use_slacks = false)
             affected_values = [PowerAboveMinimumVariable],
         ),
     )
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, device_model)
     return template
@@ -1925,7 +1925,7 @@ function _hydro_turbine_container(turbine_formulation; profiled = true)
             time_series_names = HYDRO_MIN_POWER_NAMES,
         ),
     )
-    set_device_model!(template, HydroReservoir, HydroEnergyModelReservoir)
+    set_device_model!(template, HydroReservoir, HydroReservoirEnergy)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) == ModelBuildStatus.BUILT
     return model, IOM.get_optimization_container(model), unit
@@ -2228,7 +2228,7 @@ function _pump_feedforward_container(; profiled)
         attributes = Dict{String, Any}("reservation" => false),
     )
     attach_feedforward!(device_model, ff)
-    model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, CopperPlateNetwork, sys)
     # A profiled pump carries a minimum power series, so it rebuilds instead of holding its
     # statuses as JuMP parameters.
     mock_construct_device!(model, device_model; built_for_recurrent_solves = !profiled)
@@ -2273,7 +2273,7 @@ function _multi_start_must_run_model(; profiled, values = MIN_POWER_VALUES, out 
         PSY.set_ramp_limits!(unit, (up = ramp * u"SU/minute", down = ramp * u"SU/minute"))
         _schedule_outage!(sys, unit, _maintenance)
     end
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, ThermalStandard, ThermalStandardDispatch)
     set_device_model!(
@@ -2348,7 +2348,7 @@ end
         name = "NSPIN", available = true, time_frame = 30.0, requirement = 0.1,
     )
     add_service!(sys, service, PSY.Device[hydro, thermal])
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
     set_device_model!(
@@ -2557,7 +2557,7 @@ end
     values = MIN_POWER_VALUES[1:5]
     add_min_power_series!(sys, unit, values)
     _schedule_outage!(sys, unit, _maintenance)
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(
         template,

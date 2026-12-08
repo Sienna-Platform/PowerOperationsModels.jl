@@ -48,13 +48,13 @@ function _ic_reactive_template(network)
     set_device_model!(
         template, DeviceModel(InterconnectingConverter, VoltageControlConverter),
     )
-    set_hvdc_network_model!(template, VoltageDispatchHVDCNetworkModel)
+    set_hvdc_network_formulation!(template, VoltageDispatchHVDCNetwork)
     return template
 end
 
-@testset "VoltageControlConverter builds and solves under ACPNetworkModel" begin
+@testset "VoltageControlConverter builds and solves under ACPNetwork" begin
     sys = _build_ic_reactive_sys()
-    template = _ic_reactive_template(ACPNetworkModel)
+    template = _ic_reactive_template(ACPNetwork)
     model = DecisionModel(
         template, sys; store_variable_names = true, optimizer = ipopt_optimizer,
     )
@@ -74,7 +74,7 @@ end
     regulated_buses = [get_name(get_bus(ic)) for
      ic in get_components(InterconnectingConverter, sys)]
 
-    template = _ic_reactive_template(ACPNetworkModel)
+    template = _ic_reactive_template(ACPNetwork)
     model = DecisionModel(
         template, sys; store_variable_names = true, optimizer = ipopt_optimizer,
     )
@@ -95,7 +95,7 @@ end
 @testset "VoltageControlConverter rejects an invalid power factor" begin
     for pf in (0.0, NaN, 1.1)
         sys = _build_ic_reactive_sys(; ac_control = VSCACControlModes.AC_REACTIVE_POWER)
-        _assert_ic_power_factor_rejected(_ic_reactive_template(ACPNetworkModel), sys, pf)
+        _assert_ic_power_factor_rejected(_ic_reactive_template(ACPNetwork), sys, pf)
     end
 end
 @testset "VoltageControlConverter DC_VOLTAGE_DROOP satisfies vdc + k*P == setpoint" begin
@@ -106,7 +106,7 @@ end
         dc_setpoint = dc_sp,
         dc_voltage_droop = droop,
     )
-    template = _ic_reactive_template(ACPNetworkModel)
+    template = _ic_reactive_template(ACPNetwork)
     model = DecisionModel(
         template, sys; store_variable_names = true, optimizer = ipopt_optimizer,
     )
@@ -130,13 +130,13 @@ end
 @testset "VoltageControlConverter supports both AC control modes (ACP)" begin
     sys = _build_ic_reactive_sys(; ac_control = VSCACControlModes.AC_VOLTAGE)
     model = DecisionModel(
-        _ic_reactive_template(ACPNetworkModel), sys; optimizer = ipopt_optimizer,
+        _ic_reactive_template(ACPNetwork), sys; optimizer = ipopt_optimizer,
     )
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     for pf in (0.9, -0.9)
         sys = _build_ic_reactive_sys(; ac_control = VSCACControlModes.AC_REACTIVE_POWER)
-        _assert_ic_power_factor_held(_ic_reactive_template(ACPNetworkModel), sys, pf)
+        _assert_ic_power_factor_held(_ic_reactive_template(ACPNetwork), sys, pf)
     end
 end
 @testset "VoltageControlConverter is count-invariant across DC control modes (ACP)" begin
@@ -144,7 +144,7 @@ end
         sys = _build_ic_reactive_sys(;
             dc_control = mode, dc_setpoint = 1.0, dc_voltage_droop = droop,
         )
-        template = _ic_reactive_template(ACPNetworkModel)
+        template = _ic_reactive_template(ACPNetwork)
         model = DecisionModel(
             template, sys; store_variable_names = true, optimizer = ipopt_optimizer,
         )
@@ -179,7 +179,7 @@ end
     regulated_buses = [get_name(get_bus(ic)) for
      ic in get_components(InterconnectingConverter, sys)]
 
-    template = _ic_reactive_template(ACRNetworkModel)
+    template = _ic_reactive_template(ACRNetwork)
     model = DecisionModel(
         template, sys; store_variable_names = true, optimizer = ipopt_optimizer,
     )
@@ -202,20 +202,20 @@ end
 @testset "VoltageControlConverter supports both AC control modes (ACR, IVR)" begin
     sys = _build_ic_reactive_sys(; ac_control = VSCACControlModes.AC_VOLTAGE)
     model = DecisionModel(
-        _ic_reactive_template(ACRNetworkModel), sys; optimizer = ipopt_optimizer,
+        _ic_reactive_template(ACRNetwork), sys; optimizer = ipopt_optimizer,
     )
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     vars = IOM.get_variables(IOM.get_optimization_container(model))
     @test any(k -> occursin("RegulatedVoltageMagnitude", string(k)), keys(vars))
-    for network in (ACRNetworkModel, IVRNetworkModel), pf in (0.9, -0.9)
+    for network in (ACRNetwork, IVRNetwork), pf in (0.9, -0.9)
         sys = _build_ic_reactive_sys(; ac_control = VSCACControlModes.AC_REACTIVE_POWER)
         _assert_ic_power_factor_held(_ic_reactive_template(network), sys, pf)
     end
 end
-@testset "VoltageControlConverter drops under DCPNetworkModel" begin
+@testset "VoltageControlConverter drops under DCPNetwork" begin
     sys = _build_ic_reactive_sys()
-    template = _ic_reactive_template(DCPNetworkModel)
+    template = _ic_reactive_template(DCPNetwork)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     # VoltageControlConverter models reactive power, so under an active-power-only DC
     # network it is dropped from the template during validation.
@@ -229,7 +229,7 @@ end
     sys = _build_ic_reactive_sys()
     ic = first(get_components(InterconnectingConverter, sys))
     set_reactive_power_limits!(ic, nothing)
-    template = _ic_reactive_template(ACPNetworkModel)
+    template = _ic_reactive_template(ACPNetwork)
     model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
     # The missing-limit guard surfaces as a failed build (non-finite bound refused).
     @test build!(
@@ -261,7 +261,7 @@ end
     for ic in get_components(InterconnectingConverter, sys)
         set_magnitude!(get_bus(ic), setpoint * u"SU")
     end
-    template = _ic_reactive_template(ACPNetworkModel)
+    template = _ic_reactive_template(ACPNetwork)
     model = DecisionModel(
         template, sys; store_variable_names = true, optimizer = ipopt_optimizer,
     )
@@ -315,7 +315,7 @@ end
     p_sp = PSY.get_dc_power_setpoint(ic, u"SU")
     @test p_sp > 0.0
     model = DecisionModel(
-        _ic_reactive_template(ACPNetworkModel), sys;
+        _ic_reactive_template(ACPNetwork), sys;
         store_variable_names = true, optimizer = ipopt_optimizer,
     )
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==

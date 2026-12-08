@@ -38,7 +38,7 @@ end
     make_template =
         duals -> begin
             template = PowerOperationsProblemTemplate(
-                NetworkModel(CopperPlateNetworkModel; duals = duals),
+                NetworkModel(CopperPlateNetwork; duals = duals),
             )
             set_device_model!(template, ThermalStandard, ThermalStandardUnitCommitment)
             set_device_model!(template, RenewableDispatch, RenewableFullDispatch)

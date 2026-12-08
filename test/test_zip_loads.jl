@@ -49,14 +49,14 @@ function _solve_zip_model(sys, network_formulation; warm_start = true)
     return model
 end
 
-function _bus_voltages(res, ::Type{ACPNetworkModel})
+function _bus_voltages(res, ::Type{ACPNetwork})
     vm = read_variable(res, "VoltageMagnitude__ACBus"; table_format = TableFormat.WIDE)
     va = read_variable(res, "VoltageAngle__ACBus"; table_format = TableFormat.WIDE)
     bus_names = [n for n in names(vm) if n != "DateTime"]
     return Dict(n => vm[1, n] for n in bus_names), Dict(n => va[1, n] for n in bus_names)
 end
 
-function _bus_voltages(res, ::Type{<:Union{ACRNetworkModel, IVRNetworkModel}})
+function _bus_voltages(res, ::Type{<:Union{ACRNetwork, IVRNetwork}})
     vr = read_variable(res, "VoltageReal__ACBus"; table_format = TableFormat.WIDE)
     vi = read_variable(res, "VoltageImaginary__ACBus"; table_format = TableFormat.WIDE)
     bus_names = [n for n in names(vr) if n != "DateTime"]
@@ -144,7 +144,7 @@ function _build_log(model)
 end
 
 @testset "ZIP load parts depend on voltage in AC network models (c_sys5)" begin
-    for network_formulation in (ACPNetworkModel, ACRNetworkModel, IVRNetworkModel)
+    for network_formulation in (ACPNetwork, ACRNetwork, IVRNetwork)
         sys = _zip_load_system()
         model = _solve_zip_model(sys, network_formulation)
         res = IOM.OptimizationProblemOutputs(model)
@@ -191,7 +191,7 @@ end
 @testset "Constant-current ZIP loads solve under ACR and IVR without a warm start" begin
     # #468: Ipopt starts at vr = vi = 0 without a warm start, where sqrt(vr^2 + vi^2) has
     # no derivative. |V| is a variable at buses with a current share instead.
-    for network_formulation in (ACRNetworkModel, IVRNetworkModel)
+    for network_formulation in (ACRNetwork, IVRNetwork)
         warm = IOM.OptimizationProblemOutputs(
             _solve_zip_model(_zip_load_system(), network_formulation),
         )
@@ -209,7 +209,7 @@ end
     # Without a current share no bus needs |V|.
     split = (constant = 0.7, impedance = 0.3, current = 0.0)
     model = DecisionModel(
-        _zip_template(ACRNetworkModel),
+        _zip_template(ACRNetwork),
         _zip_load_system(split);
         optimizer = ipopt_optimizer,
         horizon = Dates.Hour(1),
@@ -223,7 +223,7 @@ end
 @testset "ZIP loads in a recurrent build under ACP (c_sys5)" begin
     sys = _zip_load_system()
     model = DecisionModel(
-        _zip_template(ACPNetworkModel),
+        _zip_template(ACPNetwork),
         sys;
         optimizer = ipopt_optimizer,
         horizon = Dates.Hour(1),
@@ -255,7 +255,7 @@ end
 @testset "Loads that stay constant power log one warning" begin
     sys = _zip_load_system()
     model = DecisionModel(
-        _zip_template(LPACCNetworkModel),
+        _zip_template(LPACCNetwork),
         sys;
         optimizer = ipopt_optimizer,
         horizon = Dates.Hour(1),
@@ -267,7 +267,7 @@ end
     @test count("stay constant power", log) == 1
 
     model = DecisionModel(
-        _zip_template(DCPNetworkModel),
+        _zip_template(DCPNetwork),
         _zip_load_system();
         optimizer = HiGHS_optimizer,
         horizon = Dates.Hour(1),

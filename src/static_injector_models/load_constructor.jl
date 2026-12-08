@@ -1,10 +1,10 @@
-# AbstractNetworkModel + ControllableLoad device model
+# AbstractNetworkFormulation + ControllableLoad device model
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
     ::ArgumentConstructStage,
     model::DeviceModel{L, D},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {
     L <: PSY.ControllableLoad,
     D <: AbstractControllablePowerLoadFormulation,
@@ -69,7 +69,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     model::DeviceModel{L, <:AbstractControllablePowerLoadFormulation},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {L <: PSY.ControllableLoad}
     devices =
         get_device_cache(model)
@@ -123,13 +123,13 @@ function construct_device!(
     return
 end
 
-# AbstractActivePowerModel + ControllableLoad device model
+# AbstractActivePowerNetworkFormulation + ControllableLoad device model
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
     ::ArgumentConstructStage,
     model::DeviceModel{L, D},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 ) where {
     L <: PSY.ControllableLoad,
     D <: AbstractControllablePowerLoadFormulation,
@@ -177,7 +177,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     model::DeviceModel{L, <:AbstractControllablePowerLoadFormulation},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 ) where {L <: PSY.ControllableLoad}
     devices =
         get_device_cache(model)
@@ -223,13 +223,13 @@ function construct_device!(
     return
 end
 
-# AbstractNetworkModel + PowerLoadInterruption device model
+# AbstractNetworkFormulation + PowerLoadInterruption device model
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
     ::ArgumentConstructStage,
     model::DeviceModel{L, PowerLoadInterruption},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {L <: PSY.ControllableLoad}
     devices =
         get_device_cache(model)
@@ -297,7 +297,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     model::DeviceModel{L, PowerLoadInterruption},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {L <: PSY.ControllableLoad}
     devices =
         get_device_cache(model)
@@ -359,13 +359,13 @@ function construct_device!(
     return
 end
 
-# AbstractActivePowerModel + PowerLoadInterruption device model
+# AbstractActivePowerNetworkFormulation + PowerLoadInterruption device model
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
     ::ArgumentConstructStage,
     model::DeviceModel{L, PowerLoadInterruption},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 ) where {L <: PSY.ControllableLoad}
     devices =
         get_device_cache(model)
@@ -415,7 +415,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     model::DeviceModel{L, PowerLoadInterruption},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 ) where {L <: PSY.ControllableLoad}
     devices =
         get_device_cache(model)
@@ -469,13 +469,13 @@ function construct_device!(
     return
 end
 
-# AbstractNetworkModel + StaticPowerLoad device model
+# AbstractNetworkFormulation + StaticPowerLoad device model
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
     ::ArgumentConstructStage,
     model::DeviceModel{L, StaticPowerLoad},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {L <: PSY.ElectricLoad}
     devices =
         get_device_cache(model)
@@ -509,13 +509,13 @@ function construct_device!(
     return
 end
 
-# AbstractActivePowerModel + StaticPowerLoad device model
+# AbstractActivePowerNetworkFormulation + StaticPowerLoad device model
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
     ::ArgumentConstructStage,
     model::DeviceModel{L, StaticPowerLoad},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 ) where {L <: PSY.ElectricLoad}
     devices =
         get_device_cache(model)
@@ -542,20 +542,20 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     model::DeviceModel{<:PSY.ElectricLoad, StaticPowerLoad},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 )
     # Static PowerLoad doesn't add any constraints to the model. This function covers
-    # AbstractNetworkModel and AbtractActivePowerModel
+    # AbstractNetworkFormulation and AbstractActivePowerNetworkFormulation
     return
 end
 
-# AbstractNetworkModel + StaticLoad, but with non-StaticPowerLoad device models
+# AbstractNetworkFormulation + StaticLoad, but with non-StaticPowerLoad device models
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
     ::ArgumentConstructStage,
     model::DeviceModel{L, <:AbstractControllablePowerLoadFormulation},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {L <: PSY.StaticLoad}
     devices =
         get_device_cache(model)
@@ -589,13 +589,13 @@ function construct_device!(
     return
 end
 
-# AbstractActivePowerModel + StaticLoad, but with non-StaticPowerLoad device models
+# AbstractActivePowerNetworkFormulation + StaticLoad, but with non-StaticPowerLoad device models
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
     ::ArgumentConstructStage,
     model::DeviceModel{L, <:AbstractControllablePowerLoadFormulation},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 ) where {L <: PSY.StaticLoad}
     devices =
         get_device_cache(model)
@@ -622,7 +622,7 @@ function construct_device!(
     sys::PSY.System,
     ccs::ModelConstructStage,
     model::DeviceModel{L, D},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {
     L <: PSY.StaticLoad,
     D <: AbstractControllablePowerLoadFormulation,
@@ -653,7 +653,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     model::DeviceModel{PSY.ShiftablePowerLoad, PowerLoadShift},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 )
     devices = get_device_cache(model)
 
@@ -722,7 +722,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     model::DeviceModel{PSY.ShiftablePowerLoad, PowerLoadShift},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 )
     devices =
         get_device_cache(model)
@@ -782,13 +782,13 @@ function construct_device!(
     return
 end
 
-# AbstractActivePowerModel + PowerLoadShift device model
+# AbstractActivePowerNetworkFormulation + PowerLoadShift device model
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
     ::ArgumentConstructStage,
     model::DeviceModel{PSY.ShiftablePowerLoad, PowerLoadShift},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 )
     devices = get_device_cache(model)
 
@@ -842,7 +842,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     model::DeviceModel{PSY.ShiftablePowerLoad, PowerLoadShift},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 )
     devices =
         get_device_cache(model)

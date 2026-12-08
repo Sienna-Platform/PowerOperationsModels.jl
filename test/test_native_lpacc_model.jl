@@ -1,8 +1,8 @@
 import PowerNetworkMatrices as PNM
 
-@testset "native LPACCNetworkModel builds and solves (c_sys5)" begin
+@testset "native LPACCNetwork builds and solves (c_sys5)" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    template = get_thermal_dispatch_template_network(NetworkModel(LPACCNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(LPACCNetwork))
     model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
@@ -21,19 +21,19 @@ import PowerNetworkMatrices as PNM
     end
 end
 
-@testset "LPACCNetworkModel objective ≈ ACPNetworkModel objective (c_sys5)" begin
+@testset "LPACCNetwork objective ≈ ACPNetwork objective (c_sys5)" begin
     # LPAC cold-start is a convex linear-AC approximation of the full AC program. On the
     # same system its optimum should land close to (but need not equal) the ACP optimum.
     sys = PSB.build_system(PSITestSystems, "c_sys5")
 
-    template_acp = get_thermal_dispatch_template_network(NetworkModel(ACPNetworkModel))
+    template_acp = get_thermal_dispatch_template_network(NetworkModel(ACPNetwork))
     model_acp = DecisionModel(template_acp, sys; optimizer = ipopt_optimizer)
     @test build!(model_acp; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     @test solve!(model_acp) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     acp_obj = IOM.get_objective_value(IOM.OptimizationProblemOutputs(model_acp))
 
-    template_lpacc = get_thermal_dispatch_template_network(NetworkModel(LPACCNetworkModel))
+    template_lpacc = get_thermal_dispatch_template_network(NetworkModel(LPACCNetwork))
     model_lpacc = DecisionModel(template_lpacc, sys; optimizer = ipopt_optimizer)
     @test build!(model_lpacc; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
@@ -43,7 +43,7 @@ end
     @test isapprox(lpacc_obj, acp_obj; rtol = 0.05)
 end
 
-@testset "LPACCNetworkModel rejects reactive control devices at validation" begin
+@testset "LPACCNetwork rejects reactive control devices at validation" begin
     # LPACC is reactive-capable at the network level (network_has_reactive_power is true),
     # but ShuntSusceptanceDispatch has no LPACC construct path. The validation gate must
     # reject the pairing with a ConflictingInputsError. (build! swallows build/validation
@@ -63,7 +63,7 @@ end
         ),
     )
     template_shunt =
-        get_thermal_dispatch_template_network(NetworkModel(LPACCNetworkModel))
+        get_thermal_dispatch_template_network(NetworkModel(LPACCNetwork))
     set_device_model!(template_shunt, PSY.SwitchedAdmittance, ShuntSusceptanceDispatch)
     model_shunt = DecisionModel(template_shunt, sys_shunt; optimizer = ipopt_optimizer)
     @test_throws IS.ConflictingInputsError POM.validate_template(model_shunt)

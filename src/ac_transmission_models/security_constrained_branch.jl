@@ -745,8 +745,8 @@ function add_constraints!(
 ) where {
     T <: PostContingencyFlowRateConstraint,
     V <: PSY.ACTransmission,
-    U <: AbstractSecurityConstrainedStaticBranch,
-    X <: AbstractNetworkModel,
+    U <: AbstractSecurityConstrainedStaticBranchFormulation,
+    X <: AbstractNetworkFormulation,
 }
     time_steps = get_time_steps(container)
 
@@ -1368,7 +1368,7 @@ function _add_modf_post_contingency_flow_expressions!(
 ) where {
     T <: PostContingencyBranchFlow,
     V <: PSY.ACTransmission,
-    F <: AbstractSecurityConstrainedStaticBranch,
+    F <: AbstractSecurityConstrainedStaticBranchFormulation,
 }
     time_steps = get_time_steps(container)
     modf_matrix = get_contingency_matrix(network_model)
@@ -1496,8 +1496,8 @@ function add_post_contingency_flow_expressions!(
 ) where {
     T <: PostContingencyBranchFlow,
     V <: PSY.ACTransmission,
-    F <: AbstractSecurityConstrainedStaticBranch,
-    N <: AbstractPTDFNetworkModel,
+    F <: AbstractSecurityConstrainedStaticBranchFormulation,
+    N <: AbstractPTDFNetworkFormulation,
 }
     nodal_injection_expressions =
         get_expression(container, ActivePowerBalance, PSY.ACBus).data
@@ -1519,11 +1519,11 @@ function add_post_contingency_flow_expressions!(
     sys::PSY.System,
     ::Type{T},
     model::DeviceModel{V, F},
-    network_model::NetworkModel{DCPNetworkModel},
+    network_model::NetworkModel{DCPNetwork},
 ) where {
     T <: PostContingencyBranchFlow,
     V <: PSY.ACTransmission,
-    F <: AbstractSecurityConstrainedStaticBranch,
+    F <: AbstractSecurityConstrainedStaticBranchFormulation,
 }
     modf_matrix = get_contingency_matrix(network_model)
     nodal_injection_expressions =
@@ -1588,7 +1588,7 @@ _add_btheta_flow_injections!(
     ::Matrix{JuMP.AffExpr},
     ::OptimizationContainerKey,
     ::Any,
-    ::NetworkModel{DCPNetworkModel},
+    ::NetworkModel{DCPNetwork},
     ::Dict{Int, Int},
     ::UnitRange{Int},
 ) = nothing
@@ -1599,7 +1599,7 @@ function _add_btheta_flow_injections!(
     injections::Matrix{JuMP.AffExpr},
     ::ExpressionKey{BThetaBranchFlow, T},
     flow_expressions,
-    network_model::NetworkModel{DCPNetworkModel},
+    network_model::NetworkModel{DCPNetwork},
     row_of_bus::Dict{Int, Int},
     time_steps::UnitRange{Int},
 ) where {T <: PSY.ACTransmission}
@@ -1622,7 +1622,7 @@ end
 function _add_dcp_shift_injections!(
     injections::Matrix{JuMP.AffExpr},
     container::OptimizationContainer,
-    network_model::NetworkModel{DCPNetworkModel},
+    network_model::NetworkModel{DCPNetwork},
     row_of_bus::Dict{Int, Int},
     time_steps::UnitRange{Int},
 )
@@ -1666,7 +1666,7 @@ The function then adds each arc's DC shift-injection pair (`+b·α` at `from`, `
 """
 function _dcp_nodal_injection_expressions(
     container::OptimizationContainer,
-    network_model::NetworkModel{DCPNetworkModel},
+    network_model::NetworkModel{DCPNetwork},
     bus_axis::Vector{Int},
 )
     balance = get_expression(container, ActivePowerBalance, PSY.ACBus)
@@ -1742,8 +1742,8 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, F},
-    network_model::NetworkModel{<:AbstractPTDFNetworkModel},
-) where {T <: PSY.ACTransmission, F <: AbstractSecurityConstrainedStaticBranch}
+    network_model::NetworkModel{<:AbstractPTDFNetworkFormulation},
+) where {T <: PSY.ACTransmission, F <: AbstractSecurityConstrainedStaticBranchFormulation}
     devices = get_device_cache(device_model)
     if get_use_slacks(device_model)
         _add_flow_slacks!(container, devices, device_model, network_model)
@@ -1784,8 +1784,8 @@ function construct_device!(
     network_model::NetworkModel{X},
 ) where {
     V <: PSY.ACTransmission,
-    F <: AbstractSecurityConstrainedStaticBranch,
-    X <: AbstractPTDFNetworkModel,
+    F <: AbstractSecurityConstrainedStaticBranchFormulation,
+    X <: AbstractPTDFNetworkFormulation,
 }
     devices = get_device_cache(device_model)
 
@@ -1836,8 +1836,8 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, F},
-    network_model::NetworkModel{DCPNetworkModel},
-) where {T <: PSY.ACTransmission, F <: AbstractSecurityConstrainedStaticBranch}
+    network_model::NetworkModel{DCPNetwork},
+) where {T <: PSY.ACTransmission, F <: AbstractSecurityConstrainedStaticBranchFormulation}
     devices = get_device_cache(device_model)
     add_variables!(
         container, FlowActivePowerVariable, devices, device_model, network_model,
@@ -1889,8 +1889,8 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{V, F},
-    network_model::NetworkModel{DCPNetworkModel},
-) where {V <: PSY.ACTransmission, F <: AbstractSecurityConstrainedStaticBranch}
+    network_model::NetworkModel{DCPNetwork},
+) where {V <: PSY.ACTransmission, F <: AbstractSecurityConstrainedStaticBranchFormulation}
     devices = get_device_cache(device_model)
 
     add_constraints!(container, FlowRateConstraint, devices, device_model, network_model)
@@ -1904,7 +1904,7 @@ function construct_device!(
         container, sys, devices, device_model, network_model,
     )
     add_feedforward_constraints!(container, sys, device_model, devices)
-    add_to_objective_function!(container, devices, device_model, DCPNetworkModel)
+    add_to_objective_function!(container, devices, device_model, DCPNetwork)
 
     add_post_contingency_flow_expressions!(
         container,
@@ -1941,11 +1941,11 @@ function construct_device!(
     ::ArgumentConstructStage,
     ::DeviceModel{T, F},
     ::Union{
-        NetworkModel{NFANetworkModel},
-        NetworkModel{CopperPlateNetworkModel},
-        NetworkModel{AreaBalanceNetworkModel},
+        NetworkModel{NFANetwork},
+        NetworkModel{CopperPlateNetwork},
+        NetworkModel{AreaBalanceNetwork},
     },
-) where {T <: PSY.ACTransmission, F <: AbstractSecurityConstrainedStaticBranch}
+) where {T <: PSY.ACTransmission, F <: AbstractSecurityConstrainedStaticBranchFormulation}
     @warn "No argument construction for $F under NFA/CopperPlate/AreaBalance; \
            security-constrained branch limits are inert for these network \
            models and NO post-contingency constraints will be created. Use a \
@@ -1960,11 +1960,11 @@ function construct_device!(
     ::ModelConstructStage,
     ::DeviceModel{T, F},
     ::Union{
-        NetworkModel{NFANetworkModel},
-        NetworkModel{CopperPlateNetworkModel},
-        NetworkModel{AreaBalanceNetworkModel},
+        NetworkModel{NFANetwork},
+        NetworkModel{CopperPlateNetwork},
+        NetworkModel{AreaBalanceNetwork},
     },
-) where {T <: PSY.ACTransmission, F <: AbstractSecurityConstrainedStaticBranch}
+) where {T <: PSY.ACTransmission, F <: AbstractSecurityConstrainedStaticBranchFormulation}
     @warn "No model construction for $F under NFA/CopperPlate/AreaBalance; \
            security-constrained branch limits are inert for these network \
            models and NO post-contingency constraints will be created. Use a \

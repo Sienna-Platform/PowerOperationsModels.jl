@@ -29,21 +29,21 @@ end
 #! format: off
 
 requires_initialization(::AbstractThermalFormulation) = false
-requires_initialization(::AbstractThermalUnitCommitment) = true
+requires_initialization(::AbstractThermalUnitCommitmentFormulation) = true
 requires_initialization(::ThermalStandardDispatch) = true
 requires_initialization(::ThermalBasicCompactUnitCommitment) = false
 requires_initialization(::ThermalBasicUnitCommitment) = false
 
 get_variable_multiplier(::Type{<:VariableType}, ::Type{<:PSY.ThermalGen}, ::Type{<:AbstractThermalFormulation}) = 1.0
 # Per-device P_min multiplier computed inline at add_to_expression! call sites.
-get_variable_multiplier(::Type{OnVariable}, ::Type{<:PSY.ThermalGen}, ::Type{<:Union{AbstractCompactUnitCommitment, ThermalCompactDispatch}}) = 1.0
+get_variable_multiplier(::Type{OnVariable}, ::Type{<:PSY.ThermalGen}, ::Type{<:Union{AbstractCompactUnitCommitmentFormulation, ThermalCompactDispatch}}) = 1.0
 get_expression_type_for_reserve(::Type{ActivePowerReserveVariable}, ::Type{<:PSY.ThermalGen}, ::Type{<:PSY.Reserve{PSY.ReserveUp}}) = ActivePowerRangeExpressionUB
 get_expression_type_for_reserve(::Type{ActivePowerReserveVariable}, ::Type{<:PSY.ThermalGen}, ::Type{<:PSY.Reserve{PSY.ReserveDown}}) = ActivePowerRangeExpressionLB
 # OfflineReserve (non-spin) is upward-only, so it reduces upward headroom like a ReserveUp product.
 get_expression_type_for_reserve(::Type{ActivePowerReserveVariable}, ::Type{<:PSY.ThermalGen}, ::Type{<:PSY.OfflineReserve}) = ActivePowerRangeExpressionUB
 # Thermal UC formulations keep their UB expression gated on commitment only: offline awards
 # enter through the static OfflineReserveBandConstraint instead of consuming that headroom.
-offline_reserve_in_range_ub(::Type{<:AbstractThermalUnitCommitment}) = false
+offline_reserve_in_range_ub(::Type{<:AbstractThermalUnitCommitmentFormulation}) = false
 
 ############## ActivePowerVariable, ThermalGen ####################
 get_variable_binary(::Type{ActivePowerVariable}, ::Type{<:PSY.ThermalGen}, ::Type{<:AbstractThermalFormulation}) = false
@@ -54,7 +54,7 @@ get_variable_lower_bound(::Type{ActivePowerVariable}, d::PSY.ThermalGen, ::Type{
 
 ############## PowerAboveMinimumVariable, ThermalGen ####################
 get_variable_binary(::Type{PowerAboveMinimumVariable}, ::Type{<:PSY.ThermalGen}, ::Type{<:AbstractThermalFormulation}) = false
-get_variable_warm_start_value(::Type{PowerAboveMinimumVariable}, d::PSY.ThermalGen, ::Type{<:AbstractCompactUnitCommitment}) = max(0.0, PSY.get_active_power(d, u"SU") - PSY.get_active_power_limits(d, u"SU").min)
+get_variable_warm_start_value(::Type{PowerAboveMinimumVariable}, d::PSY.ThermalGen, ::Type{<:AbstractCompactUnitCommitmentFormulation}) = max(0.0, PSY.get_active_power(d, u"SU") - PSY.get_active_power_limits(d, u"SU").min)
 get_variable_lower_bound(::Type{PowerAboveMinimumVariable}, d::PSY.ThermalGen, ::Type{<:AbstractThermalFormulation}) = 0.0
 get_variable_upper_bound(::Type{PowerAboveMinimumVariable}, d::PSY.ThermalGen, ::Type{<:AbstractThermalFormulation}) = PSY.get_active_power_limits(d, u"SU").max - PSY.get_active_power_limits(d, u"SU").min
 
@@ -67,7 +67,7 @@ get_variable_upper_bound(::Type{ReactivePowerVariable}, d::PSY.ThermalGen, ::Typ
 ############## OnVariable, ThermalGen ####################
 get_variable_binary(::Type{OnVariable}, ::Type{<:PSY.ThermalGen}, ::Type{<:AbstractThermalFormulation}) = true
 get_variable_warm_start_value(::Type{OnVariable}, d::PSY.ThermalGen, ::Type{<:AbstractThermalFormulation}) = is_online(d) ? 1.0 : 0.0
-get_variable_lower_bound(::Type{OnVariable}, d::PSY.ThermalGen, ::Type{<:AbstractThermalUnitCommitment}) = is_must_run(d) ? 1.0 : 0.0
+get_variable_lower_bound(::Type{OnVariable}, d::PSY.ThermalGen, ::Type{<:AbstractThermalUnitCommitmentFormulation}) = is_must_run(d) ? 1.0 : 0.0
 
 ############## StopVariable, ThermalGen ####################
 get_variable_binary(::Type{StopVariable}, ::Type{<:PSY.ThermalGen}, ::Type{<:AbstractThermalFormulation}) = true
@@ -99,7 +99,7 @@ get_variable_lower_bound(::Type{RateofChangeConstraintSlackUp}, d::PSY.ThermalGe
 time_series_quantity(::Type{<:Union{ActivePowerTimeSeriesParameter, MinActivePowerTimeSeriesParameter}}, ::PSY.ThermalGen, ::Type{<:AbstractThermalFormulation}) = :ActivePower
 time_series_quantity(::Type{<:TimeSeriesParameter}, ::PSY.ThermalGen, ::Type{FixedOutput}) = :ActivePower
 # Status schedules hold enum codes.
-time_series_quantity(::Type{<:StatusScheduleTimeSeriesParameter}, ::PSY.ThermalGen, ::Type{<:AbstractThermalUnitCommitment}) = nothing
+time_series_quantity(::Type{<:StatusScheduleTimeSeriesParameter}, ::PSY.ThermalGen, ::Type{<:AbstractThermalUnitCommitmentFormulation}) = nothing
 # FixedOutput has no default reactive series; a user-mapped one is a reactive-power series or an active-power profile scaled to max reactive power.
 time_series_quantity(::Type{ReactivePowerTimeSeriesParameter}, ::PSY.ThermalGen, ::Type{FixedOutput}) = :ReactivePower
 reactive_to_active_ratio(d::PSY.ThermalGen, ::Type{FixedOutput}) = _fixed_output_reactive_to_active_ratio(d)
@@ -108,8 +108,8 @@ get_parameter_multiplier(::Type{<:VariableValueParameter}, d::PSY.ThermalGen, ::
 get_initial_parameter_value(::Type{<:VariableValueParameter}, d::PSY.ThermalGen, ::Type{<:AbstractThermalFormulation}) = 1.0
 get_expression_multiplier(::Type{OnStatusParameter}, ::Type{ActivePowerRangeExpressionUB}, d::PSY.ThermalGen, ::Type{<:AbstractThermalFormulation}) = PSY.get_active_power_limits(d, u"SU").max
 get_expression_multiplier(::Type{OnStatusParameter}, ::Type{ActivePowerRangeExpressionLB}, d::PSY.ThermalGen, ::Type{<:AbstractThermalFormulation}) = PSY.get_active_power_limits(d, u"SU").min
-get_expression_multiplier(::Type{OnStatusParameter}, ::Type{ActivePowerRangeExpressionUB}, d::PSY.ThermalGen, ::Type{<:AbstractCompactUnitCommitment}) = PSY.get_active_power_limits(d, u"SU").max - PSY.get_active_power_limits(d, u"SU").min
-get_expression_multiplier(::Type{OnStatusParameter}, ::Type{ActivePowerRangeExpressionLB}, d::PSY.ThermalGen, ::Type{<:AbstractCompactUnitCommitment}) = 0.0
+get_expression_multiplier(::Type{OnStatusParameter}, ::Type{ActivePowerRangeExpressionUB}, d::PSY.ThermalGen, ::Type{<:AbstractCompactUnitCommitmentFormulation}) = PSY.get_active_power_limits(d, u"SU").max - PSY.get_active_power_limits(d, u"SU").min
+get_expression_multiplier(::Type{OnStatusParameter}, ::Type{ActivePowerRangeExpressionLB}, d::PSY.ThermalGen, ::Type{<:AbstractCompactUnitCommitmentFormulation}) = 0.0
 get_expression_multiplier(::Type{OnStatusParameter}, ::Type{ActivePowerRangeExpressionUB}, d::PSY.ThermalGen, ::Type{ThermalCompactDispatch}) = PSY.get_active_power_limits(d, u"SU").max - PSY.get_active_power_limits(d, u"SU").min
 get_expression_multiplier(::Type{OnStatusParameter}, ::Type{ActivePowerRangeExpressionLB}, d::PSY.ThermalGen, ::Type{ThermalCompactDispatch}) = 0.0
 get_expression_multiplier(::Type{OnStatusParameter}, ::Type{ActivePowerBalance}, d::PSY.ThermalGen, ::Type{<:AbstractThermalFormulation}) = PSY.get_active_power_limits(d, u"SU").min
@@ -122,7 +122,7 @@ initial_condition_variable(::DevicePower, d::PSY.ThermalGen, ::AbstractThermalFo
 # The initial power above the minimum uses the first minimum of the ramp rows: the minimum of
 # the first step, or the first in-service minimum when the unit is out at the first step.
 initial_condition_default(::DeviceAboveMinPower, d::PSY.ThermalGen, ::AbstractThermalFormulation, container::OptimizationContainer) = max(0.0, PSY.get_active_power(d, u"SU") - first(ramp_minimum_values(container, d)))
-initial_condition_variable(::DeviceAboveMinPower, d::PSY.ThermalGen, ::AbstractCompactUnitCommitment) = PowerAboveMinimumVariable()
+initial_condition_variable(::DeviceAboveMinPower, d::PSY.ThermalGen, ::AbstractCompactUnitCommitmentFormulation) = PowerAboveMinimumVariable()
 initial_condition_variable(::DeviceAboveMinPower, d::PSY.ThermalGen, ::ThermalCompactDispatch) = PowerAboveMinimumVariable()
 initial_condition_variable(::InitialTimeDurationOn, d::PSY.ThermalGen, ::AbstractThermalFormulation) = OnVariable()
 initial_condition_variable(::InitialTimeDurationOff, d::PSY.ThermalGen, ::AbstractThermalFormulation) = OnVariable()
@@ -246,14 +246,14 @@ end
 function get_initial_conditions_device_model(
     ::IOM.AbstractOptimizationModel,
     ::DeviceModel{T, D},
-) where {T <: PSY.ThermalGen, D <: AbstractThermalUnitCommitment}
+) where {T <: PSY.ThermalGen, D <: AbstractThermalUnitCommitmentFormulation}
     return DeviceModel(T, ThermalBasicUnitCommitment)
 end
 
 function get_initial_conditions_device_model(
     ::IOM.AbstractOptimizationModel,
     ::DeviceModel{T, D},
-) where {T <: PSY.ThermalGen, D <: AbstractCompactUnitCommitment}
+) where {T <: PSY.ThermalGen, D <: AbstractCompactUnitCommitmentFormulation}
     return DeviceModel(T, ThermalBasicCompactUnitCommitment)
 end
 
@@ -269,7 +269,7 @@ end
 function get_default_time_series_names(
     ::Type{U},
     ::Type{V},
-) where {U <: PSY.ThermalGen, V <: AbstractThermalUnitCommitment}
+) where {U <: PSY.ThermalGen, V <: AbstractThermalUnitCommitmentFormulation}
     return Dict{Type{<:ParameterType}, String}(
         FuelCostParameter => "fuel_cost",
         CommitmentStatusTimeSeriesParameter => "commitment_status",
@@ -316,7 +316,7 @@ Min and max active power limits of generators for thermal unit commitment formul
 function get_min_max_bounds(
     device::PSY.ThermalGen,
     ::Type{ActivePowerVariableLimitsConstraint},
-    ::Type{<:AbstractThermalUnitCommitment},
+    ::Type{<:AbstractThermalUnitCommitmentFormulation},
 )
     return PSY.get_active_power_limits(device, u"SU")
 end
@@ -383,7 +383,7 @@ function set_min_power_variable_bounds!(
 end
 
 # Compact formulations change the minimum power rows in their own methods.
-power_base_kind(::Type{<:AbstractCompactUnitCommitment}) = AboveMinimumBase()
+power_base_kind(::Type{<:AbstractCompactUnitCommitmentFormulation}) = AboveMinimumBase()
 power_base_kind(::Type{ThermalCompactDispatch}) = AboveMinimumBase()
 
 """
@@ -392,7 +392,7 @@ Compact formulations schedule `PowerAboveMinimumVariable` rather than
 against that variable instead of the default.
 """
 _scheduled_power_variable(::Type{<:ThermalCompactDispatch}) = PowerAboveMinimumVariable
-_scheduled_power_variable(::Type{<:AbstractCompactUnitCommitment}) =
+_scheduled_power_variable(::Type{<:AbstractCompactUnitCommitmentFormulation}) =
     PowerAboveMinimumVariable
 
 """
@@ -408,7 +408,7 @@ function add_constraints!(
 ) where {
     V <: PSY.ThermalGen,
     W <: AbstractThermalDispatchFormulation,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     if !has_semicontinuous_feedforward(model, U)
         add_range_constraints!(container, T, U, devices, model, X)
@@ -443,8 +443,8 @@ function add_constraints!(
     ::NetworkModel{X},
 ) where {
     V <: PSY.ThermalGen,
-    W <: AbstractThermalUnitCommitment,
-    X <: AbstractNetworkModel,
+    W <: AbstractThermalUnitCommitmentFormulation,
+    X <: AbstractNetworkFormulation,
 }
     if !has_semicontinuous_feedforward(model, U)
         add_semicontinuous_range_constraints!(container, T, U, devices, model, X)
@@ -479,7 +479,7 @@ Min and Max active power limits for Compact Unit Commitment
 function get_min_max_bounds(
     device::PSY.ThermalGen,
     ::Type{ActivePowerVariableLimitsConstraint},
-    ::Type{<:AbstractCompactUnitCommitment},
+    ::Type{<:AbstractCompactUnitCommitmentFormulation},
 ) #  -> Union{Nothing, NamedTuple{(:min, :max), Tuple{Float64, Float64}}}
     return (
         min = 0,
@@ -494,7 +494,7 @@ Startup shutdown limits for Compact Unit Commitment
 function get_startup_shutdown_limits(
     device,
     ::Type{ActivePowerVariableLimitsConstraint},
-    ::Type{<:AbstractCompactUnitCommitment},
+    ::Type{<:AbstractCompactUnitCommitmentFormulation},
 )
     return (
         startup = PSY.get_active_power_limits(device, u"SU").max,
@@ -537,7 +537,7 @@ function _min_power_series(
     container::OptimizationContainer,
     ::Type{F},
     d::PSY.ThermalGen,
-) where {F <: Union{AbstractCompactUnitCommitment, ThermalCompactDispatch}}
+) where {F <: Union{AbstractCompactUnitCommitmentFormulation, ThermalCompactDispatch}}
     pmin = min_active_power_values(container, d)
     status = _compact_on_status(container, d, F)
     terms = Vector{JuMP.AffExpr}(undef, length(pmin))
@@ -591,8 +591,8 @@ function add_constraints!(
     ::NetworkModel{X},
 ) where {
     V <: PSY.ThermalGen,
-    W <: AbstractThermalUnitCommitment,
-    X <: AbstractNetworkModel,
+    W <: AbstractThermalUnitCommitmentFormulation,
+    X <: AbstractNetworkFormulation,
 }
     add_parameterized_upper_bound_range_constraints(
         container,
@@ -617,8 +617,8 @@ function add_constraints!(
     ::NetworkModel{X},
 ) where {
     V <: PSY.ThermalGen,
-    W <: AbstractCompactUnitCommitment,
-    X <: AbstractNetworkModel,
+    W <: AbstractCompactUnitCommitmentFormulation,
+    X <: AbstractNetworkFormulation,
 }
     ts_name = get_time_series_names(model)[ActivePowerTimeSeriesParameter]
     ts_type = get_default_time_series_type(container)
@@ -645,7 +645,7 @@ function add_constraints!(
 ) where {
     V <: PSY.ThermalMultiStart,
     W <: ThermalMultiStartUnitCommitment,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     time_steps = get_time_steps(container)
     component_type = V
@@ -716,7 +716,7 @@ function add_constraints!(
 ) where {
     V <: PSY.ThermalMultiStart,
     W <: ThermalMultiStartUnitCommitment,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     time_steps = get_time_steps(container)
     component_type = V
@@ -810,8 +810,8 @@ function add_constraints!(
     network_model::NetworkModel{X},
 ) where {
     T <: PSY.ThermalGen,
-    S <: AbstractCompactUnitCommitment,
-    X <: AbstractNetworkModel,
+    S <: AbstractCompactUnitCommitmentFormulation,
+    X <: AbstractNetworkFormulation,
 }
     initial_conditions_power = _initial_conditions_of(
         get_initial_condition(container, DeviceAboveMinPower(), T),
@@ -873,7 +873,7 @@ Reactive power limits of generators when there CommitmentVariables
 function get_min_max_bounds(
     device::PSY.ThermalGen,
     ::Type{ReactivePowerVariableLimitsConstraint},
-    ::Type{<:AbstractThermalUnitCommitment},
+    ::Type{<:AbstractThermalUnitCommitmentFormulation},
 )
     return PSY.get_reactive_power_limits(device, u"SU")
 end
@@ -887,8 +887,8 @@ function add_constraints!(
     network_model::NetworkModel{X},
 ) where {
     U <: PSY.ThermalGen,
-    V <: AbstractThermalUnitCommitment,
-    X <: AbstractNetworkModel,
+    V <: AbstractThermalUnitCommitmentFormulation,
+    X <: AbstractNetworkFormulation,
 }
     time_steps = get_time_steps(container)
     varstart = get_variable(container, StartVariable, U)
@@ -1063,7 +1063,7 @@ function _read_status_series(
     container::OptimizationContainer,
     ::Type{T},
     devices::Vector{V},
-    model::DeviceModel{V, <:AbstractThermalUnitCommitment},
+    model::DeviceModel{V, <:AbstractThermalUnitCommitmentFormulation},
 ) where {T <: StatusScheduleTimeSeriesParameter, V <: PSY.ThermalGen}
     windows = Dict{String, Vector{Tuple{Dates.DateTime, Vector{Float64}}}}()
     ts_names = get_time_series_names(model)
@@ -1146,7 +1146,7 @@ validating every stored window. Do nothing for a series no device carries.
 function add_status_schedule_parameters!(
     container::OptimizationContainer,
     devices::Vector{V},
-    model::DeviceModel{V, <:AbstractThermalUnitCommitment},
+    model::DeviceModel{V, <:AbstractThermalUnitCommitmentFormulation},
 ) where {V <: PSY.ThermalGen}
     commitment_windows =
         _read_status_series(container, CommitmentStatusTimeSeriesParameter, devices, model)
@@ -1174,8 +1174,8 @@ function add_constraints!(
     ::NetworkModel{X},
 ) where {
     V <: PSY.ThermalGen,
-    W <: AbstractThermalUnitCommitment,
-    X <: AbstractNetworkModel,
+    W <: AbstractThermalUnitCommitmentFormulation,
+    X <: AbstractNetworkFormulation,
 }
     has_container_key(container, CommitmentStatusTimeSeriesParameter, V) || return
     add_parameterized_lower_bound_range_constraints(
@@ -1198,8 +1198,8 @@ function add_constraints!(
     ::NetworkModel{X},
 ) where {
     V <: PSY.ThermalGen,
-    W <: AbstractThermalUnitCommitment,
-    X <: AbstractNetworkModel,
+    W <: AbstractThermalUnitCommitmentFormulation,
+    X <: AbstractNetworkFormulation,
 }
     has_container_key(container, OperationalStatusTimeSeriesParameter, V) || return
     add_parameterized_upper_bound_range_constraints(
@@ -1218,7 +1218,7 @@ end
 function initial_conditions!(
     container::OptimizationContainer,
     devices::Vector{T},
-    formulation::AbstractThermalUnitCommitment,
+    formulation::AbstractThermalUnitCommitmentFormulation,
 ) where {T <: PSY.ThermalGen}
     add_initial_condition!(container, devices, formulation, DeviceStatus())
     add_initial_condition!(container, devices, formulation, DevicePower())
@@ -1231,7 +1231,7 @@ end
 function initial_conditions!(
     container::OptimizationContainer,
     devices::Vector{T},
-    formulation::AbstractCompactUnitCommitment,
+    formulation::AbstractCompactUnitCommitmentFormulation,
 ) where {T <: PSY.ThermalGen}
     add_initial_condition!(container, devices, formulation, DeviceStatus())
     add_initial_condition!(container, devices, formulation, DeviceAboveMinPower())
@@ -1467,7 +1467,7 @@ _get_initial_condition_type(
 _get_initial_condition_type(
     ::Type{RampConstraint},
     ::Type{<:PSY.ThermalGen},
-    ::Type{<:AbstractCompactUnitCommitment},
+    ::Type{<:AbstractCompactUnitCommitmentFormulation},
 ) = DeviceAboveMinPower
 _get_initial_condition_type(
     ::Type{RampConstraint},
@@ -1475,7 +1475,7 @@ _get_initial_condition_type(
     ::Type{ThermalCompactDispatch},
 ) = DeviceAboveMinPower
 
-IOM.uses_commitment_formulation(::Type{<:AbstractThermalUnitCommitment}) = true
+IOM.uses_commitment_formulation(::Type{<:AbstractThermalUnitCommitmentFormulation}) = true
 
 # An outage takes a unit whose commitment is a constant from at least its minimum to zero. Its
 # ramp rows can bind at that drop even when its ramp limits cover the range from its minimum
@@ -1529,8 +1529,8 @@ function add_constraints!(
     ::NetworkModel{W},
 ) where {
     U <: PSY.ThermalGen,
-    V <: AbstractThermalUnitCommitment,
-    W <: AbstractNetworkModel,
+    V <: AbstractThermalUnitCommitmentFormulation,
+    W <: AbstractNetworkFormulation,
 }
     add_semicontinuous_ramp_constraints!(
         container,
@@ -1554,8 +1554,8 @@ function add_constraints!(
     ::NetworkModel{W},
 ) where {
     U <: PSY.ThermalGen,
-    V <: AbstractCompactUnitCommitment,
-    W <: AbstractNetworkModel,
+    V <: AbstractCompactUnitCommitmentFormulation,
+    W <: AbstractNetworkFormulation,
 }
     add_semicontinuous_ramp_constraints!(
         container,
@@ -1577,7 +1577,7 @@ function add_constraints!(
     devices::Vector{U},
     model::DeviceModel{U, ThermalCompactDispatch},
     ::NetworkModel{V},
-) where {U <: PSY.ThermalGen, V <: AbstractNetworkModel}
+) where {U <: PSY.ThermalGen, V <: AbstractNetworkFormulation}
     add_linear_ramp_constraints!(container, T, PowerAboveMinimumVariable, devices, model, V)
     add_min_power_level_change_to_ramps!(container, T, devices, model)
     return
@@ -1593,7 +1593,7 @@ function add_constraints!(
 ) where {
     U <: PSY.ThermalGen,
     V <: AbstractThermalDispatchFormulation,
-    W <: AbstractNetworkModel,
+    W <: AbstractNetworkFormulation,
 }
     _add_status_gated_ramp_constraints!(container, T, devices, model, W)
     return
@@ -1606,7 +1606,11 @@ function _add_status_gated_ramp_constraints!(
     devices::Vector{U},
     model::DeviceModel{U, V},
     ::Type{W},
-) where {U <: PSY.Component, V <: AbstractDeviceFormulation, W <: AbstractNetworkModel}
+) where {
+    U <: PSY.Component,
+    V <: AbstractDeviceFormulation,
+    W <: AbstractNetworkFormulation,
+}
     if !has_container_key(container, OnStatusParameter, U)
         add_linear_ramp_constraints!(container, T, ActivePowerVariable, devices, model, W)
         check_outage_ramps!(container, T, devices, model)
@@ -1646,7 +1650,7 @@ function add_constraints!(
     devices::Vector{PSY.ThermalMultiStart},
     model::DeviceModel{PSY.ThermalMultiStart, ThermalMultiStartUnitCommitment},
     ::NetworkModel{U},
-) where {U <: AbstractNetworkModel}
+) where {U <: AbstractNetworkFormulation}
     add_linear_ramp_constraints!(container, T, PowerAboveMinimumVariable, devices, model, U)
     add_min_power_level_change_to_ramps!(container, T, devices, model)
     check_first_step_shutdown!(container, T, devices, model)
@@ -1731,7 +1735,7 @@ function add_constraints!(
     ::Type{StartupTimeLimitTemperatureConstraint},
     devices::Vector{T},
     model::DeviceModel{T, ThermalMultiStartUnitCommitment},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) where {T <: PSY.ThermalMultiStart}
     _add_startup_temperature_rows!(container, HotStartVariable, devices)
     _add_startup_temperature_rows!(container, WarmStartVariable, devices)
@@ -1814,7 +1818,7 @@ function add_constraints!(
     ::Type{StartTypeConstraint},
     devices::Vector{T},
     model::DeviceModel{T, ThermalMultiStartUnitCommitment},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) where {T <: PSY.ThermalMultiStart}
     time_steps = get_time_steps(container)
     varstart = get_variable(container, StartVariable, T)
@@ -1878,7 +1882,7 @@ function add_constraints!(
     ::Type{StartupInitialConditionConstraint},
     devices::Vector{T},
     model::DeviceModel{T, ThermalMultiStartUnitCommitment},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) where {T <: PSY.ThermalMultiStart}
     initial_conditions_offtime = _initial_conditions_of(
         get_initial_condition(container, InitialTimeDurationOff(), T),
@@ -2034,8 +2038,8 @@ function add_constraints!(
     ::Type{DurationConstraint},
     ::Vector{U},
     ::DeviceModel{U, V},
-    ::NetworkModel{<:AbstractNetworkModel},
-) where {U <: PSY.ThermalGen, V <: AbstractThermalUnitCommitment}
+    ::NetworkModel{<:AbstractNetworkFormulation},
+) where {U <: PSY.ThermalGen, V <: AbstractThermalUnitCommitmentFormulation}
     parameters = built_for_recurrent_solves(container)
     resolution = get_resolution(container)
     # Use getter functions that don't require creating the keys here
@@ -2073,7 +2077,7 @@ function add_constraints!(
     ::Type{DurationConstraint},
     devices::Vector{U},
     model::DeviceModel{U, ThermalMultiStartUnitCommitment},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) where {U <: PSY.ThermalGen}
     parameters = built_for_recurrent_solves(container)
     resolution = get_resolution(container)
@@ -2118,8 +2122,8 @@ function add_to_objective_function!(
     container::OptimizationContainer,
     devices::Vector{T},
     device_model::DeviceModel{T, U},
-    ::Type{<:AbstractNetworkModel},
-) where {T <: PSY.ThermalGen, U <: AbstractThermalUnitCommitment}
+    ::Type{<:AbstractNetworkFormulation},
+) where {T <: PSY.ThermalGen, U <: AbstractThermalUnitCommitmentFormulation}
     add_variable_cost!(container, ActivePowerVariable, devices, U)
     add_start_up_cost!(container, StartVariable, devices, U)
     add_shut_down_cost!(container, StopVariable, devices, U)
@@ -2146,8 +2150,8 @@ function add_to_objective_function!(
     container::OptimizationContainer,
     devices::Vector{T},
     device_model::DeviceModel{T, U},
-    ::Type{<:AbstractNetworkModel},
-) where {T <: PSY.ThermalGen, U <: AbstractCompactUnitCommitment}
+    ::Type{<:AbstractNetworkFormulation},
+) where {T <: PSY.ThermalGen, U <: AbstractCompactUnitCommitmentFormulation}
     add_variable_cost!(container, PowerAboveMinimumVariable, devices, U)
     add_start_up_cost!(container, StartVariable, devices, U)
     add_shut_down_cost!(container, StopVariable, devices, U)
@@ -2174,7 +2178,7 @@ function add_to_objective_function!(
     container::OptimizationContainer,
     devices::Vector{PSY.ThermalMultiStart},
     device_model::DeviceModel{PSY.ThermalMultiStart, U},
-    ::Type{<:AbstractNetworkModel},
+    ::Type{<:AbstractNetworkFormulation},
 ) where {U <: ThermalMultiStartUnitCommitment}
     add_variable_cost!(container, PowerAboveMinimumVariable, devices, U)
     for var_type in MULTI_START_VARIABLES
@@ -2204,7 +2208,7 @@ function add_to_objective_function!(
     container::OptimizationContainer,
     devices::Vector{T},
     device_model::DeviceModel{T, U},
-    ::Type{<:AbstractNetworkModel},
+    ::Type{<:AbstractNetworkFormulation},
 ) where {T <: PSY.ThermalGen, U <: AbstractThermalDispatchFormulation}
     add_variable_cost!(container, ActivePowerVariable, devices, U)
     if get_use_slacks(device_model)
@@ -2229,7 +2233,7 @@ function add_to_objective_function!(
     container::OptimizationContainer,
     devices::Vector{T},
     device_model::DeviceModel{T, U},
-    ::Type{<:AbstractNetworkModel},
+    ::Type{<:AbstractNetworkFormulation},
 ) where {T <: PSY.ThermalGen, U <: ThermalCompactDispatch}
     add_variable_cost!(container, PowerAboveMinimumVariable, devices, U)
     if get_use_slacks(device_model)
@@ -2254,7 +2258,7 @@ function add_to_objective_function!(
     ::OptimizationContainer,
     ::Vector{PSY.ThermalMultiStart},
     ::DeviceModel{PSY.ThermalMultiStart, ThermalDispatchNoMin},
-    ::Type{<:AbstractNetworkModel},
+    ::Type{<:AbstractNetworkFormulation},
 )
     throw(
         IS.ConflictingInputsError(
@@ -2385,8 +2389,8 @@ function add_constraints!(
     ::NetworkModel{X},
 ) where {
     V <: PSY.ThermalGen,
-    W <: AbstractThermalUnitCommitment,
-    X <: AbstractNetworkModel,
+    W <: AbstractThermalUnitCommitmentFormulation,
+    X <: AbstractNetworkFormulation,
 }
     offline = _offline_reserve_awards(container, model, V)
     isempty(offline) && return

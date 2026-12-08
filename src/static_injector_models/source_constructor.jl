@@ -6,10 +6,10 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     model::DeviceModel{T, D},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {
     T <: PSY.Source,
-    D <: ImportExportSourceModel,
+    D <: ImportExportSourceDispatch,
 }
     devices = get_device_cache(model)
 
@@ -126,10 +126,10 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     model::DeviceModel{T, D},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {
     T <: PSY.Source,
-    D <: ImportExportSourceModel,
+    D <: ImportExportSourceDispatch,
 }
     devices = get_device_cache(model)
 
@@ -208,10 +208,10 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     model::DeviceModel{T, D},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 ) where {
     T <: PSY.Source,
-    D <: ImportExportSourceModel,
+    D <: ImportExportSourceDispatch,
 }
     devices = get_device_cache(model)
 
@@ -313,10 +313,10 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     model::DeviceModel{T, D},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 ) where {
     T <: PSY.Source,
-    D <: ImportExportSourceModel,
+    D <: ImportExportSourceDispatch,
 }
     devices = get_device_cache(model)
 
@@ -388,7 +388,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     model::DeviceModel{T, D},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 ) where {
     T <: PSY.Source,
     D <: FixedOutput,
@@ -425,7 +425,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     model::DeviceModel{T, D},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 ) where {
     T <: PSY.Source,
     D <: FixedOutput,

@@ -61,7 +61,7 @@ function build_generic_mbc_model(
 )
     template = PowerOperationsProblemTemplate(
         NetworkModel(
-            CopperPlateNetworkModel;
+            CopperPlateNetwork;
             duals = [CopperPlateBalanceConstraint],
         ),
     )

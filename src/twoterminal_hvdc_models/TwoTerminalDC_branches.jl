@@ -324,7 +324,7 @@ end
 function add_variables!(
     container::OptimizationContainer,
     ::Type{FlowActivePowerVariable},
-    network_model::NetworkModel{CopperPlateNetworkModel},
+    network_model::NetworkModel{CopperPlateNetwork},
     devices::Vector{T},
     ::Type{U},
 ) where {T <: PSY.TwoTerminalHVDC, U <: AbstractBranchFormulation}
@@ -351,7 +351,7 @@ function add_constraints!(
     ::Type{T},
     devices::Vector{U},
     ::DeviceModel{U, HVDCTwoTerminalPiecewiseLoss},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) where {T <: HVDCFlowCalculationConstraint, U <: PSY.TwoTerminalHVDC}
     var_pwl = get_variable(container, HVDCPiecewiseLossVariable, U)
     var_pwl_bin = get_variable(container, HVDCPiecewiseBinaryLossVariable, U)
@@ -439,7 +439,7 @@ add_constraints!(
     ::Type{<:Union{FlowRateConstraintFromTo, FlowRateConstraintToFrom}},
     ::Vector{T},
     ::DeviceModel{T, HVDCTwoTerminalUnbounded},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) where {T <: PSY.TwoTerminalHVDC} = nothing
 
 add_constraints!(
@@ -447,7 +447,7 @@ add_constraints!(
     ::Type{FlowRateConstraint},
     ::Vector{T},
     ::DeviceModel{T, HVDCTwoTerminalUnbounded},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) where {T <: PSY.TwoTerminalHVDC} = nothing
 
 function add_constraints!(
@@ -455,7 +455,7 @@ function add_constraints!(
     ::Type{T},
     devices::Vector{U},
     ::DeviceModel{U, HVDCTwoTerminalLossless},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) where {T <: FlowRateConstraint, U <: PSY.TwoTerminalHVDC}
     time_steps = get_time_steps(container)
     names = PSY.get_name.(devices)
@@ -486,7 +486,7 @@ function add_constraints!(
     ::Type{T},
     devices::Vector{U},
     ::DeviceModel{U, HVDCTwoTerminalLossless},
-    network_model::NetworkModel{CopperPlateNetworkModel},
+    network_model::NetworkModel{CopperPlateNetwork},
 ) where {T <: FlowRateConstraint, U <: PSY.TwoTerminalHVDC}
     time_steps = get_time_steps(container)
     names = String[]
@@ -609,7 +609,11 @@ function add_constraints!(
     devices::Vector{U},
     ::DeviceModel{U, HVDCTwoTerminalDispatch},
     ::NetworkModel{
-        <:Union{AbstractDCPNetworkModel, NativeACNetworkModel, CopperPlateNetworkModel},
+        <:Union{
+            AbstractDCPNetworkFormulation,
+            NativeACNetworkFormulation,
+            CopperPlateNetwork,
+        },
     },
 ) where {
     T <: Union{FlowRateConstraintToFrom, FlowRateConstraintFromTo},
@@ -624,7 +628,7 @@ function add_constraints!(
     ::Type{T},
     devices::Vector{U},
     ::DeviceModel{U, HVDCTwoTerminalDispatch},
-    ::NetworkModel{<:AbstractPTDFNetworkModel},
+    ::NetworkModel{<:AbstractPTDFNetworkFormulation},
 ) where {
     T <: Union{FlowRateConstraintToFrom, FlowRateConstraintFromTo},
     U <: PSY.TwoTerminalHVDC,
@@ -638,7 +642,7 @@ function add_constraints!(
     ::Type{T},
     devices::Vector{U},
     model::DeviceModel{U, V},
-    network_model::NetworkModel{CopperPlateNetworkModel},
+    network_model::NetworkModel{CopperPlateNetwork},
 ) where {
     T <: Union{FlowRateConstraintFromTo, FlowRateConstraintToFrom},
     U <: PSY.TwoTerminalHVDC,
@@ -679,9 +683,9 @@ function add_constraints!(
     ::DeviceModel{U, V},
     ::NetworkModel{
         <:Union{
-            AbstractPTDFNetworkModel,
-            NativeNodalNetworkModel,
-            AreaBalanceNetworkModel,
+            AbstractPTDFNetworkFormulation,
+            NativeNodalNetworkFormulation,
+            AreaBalanceNetwork,
         },
     },
 ) where {
@@ -713,7 +717,11 @@ function add_constraints!(
     devices::Vector{T},
     ::DeviceModel{T, <:AbstractTwoTerminalDCLineFormulation},
     ::NetworkModel{
-        <:Union{AbstractDCPNetworkModel, NativeACNetworkModel, CopperPlateNetworkModel},
+        <:Union{
+            AbstractDCPNetworkFormulation,
+            NativeACNetworkFormulation,
+            CopperPlateNetwork,
+        },
     },
 ) where {T <: PSY.TwoTerminalHVDC}
     time_steps = get_time_steps(container)
@@ -847,7 +855,7 @@ function _lcc_terminal_voltage(
     container::OptimizationContainer,
     d::T,
     tag::String,
-    ::NetworkModel{ACPNetworkModel},
+    ::NetworkModel{ACPNetwork},
 ) where {T <: PSY.TwoTerminalLCCLine}
     vm = get_variable(container, VoltageMagnitude, PSY.ACBus)
     arc = PSY.get_arc(d)
@@ -861,7 +869,7 @@ function _lcc_terminal_voltage(
     container::OptimizationContainer,
     d::T,
     tag::String,
-    ::NetworkModel{<:Union{ACRNetworkModel, IVRNetworkModel}},
+    ::NetworkModel{<:Union{ACRNetwork, IVRNetwork}},
 ) where {T <: PSY.TwoTerminalLCCLine}
     vm_reg = get_variable(container, RegulatedVoltageMagnitude, T, tag)
     return vm_reg[PSY.get_name(d), :]
@@ -872,7 +880,7 @@ function add_constraints!(
     ::Type{HVDCRectifierDCLineVoltageConstraint},
     devices::Vector{T},
     ::DeviceModel{T, <:HVDCTwoTerminalLCC},
-    network_model::NetworkModel{<:AbstractReactivePowerNetworkModel},
+    network_model::NetworkModel{<:AbstractReactivePowerNetworkFormulation},
 ) where {T <: PSY.TwoTerminalLCCLine}
     time_steps = get_time_steps(container)
     names = PSY.get_name.(devices)
@@ -918,7 +926,7 @@ function add_constraints!(
     ::Type{HVDCInverterDCLineVoltageConstraint},
     devices::Vector{T},
     ::DeviceModel{T, <:HVDCTwoTerminalLCC},
-    network_model::NetworkModel{<:AbstractReactivePowerNetworkModel},
+    network_model::NetworkModel{<:AbstractReactivePowerNetworkFormulation},
 ) where {T <: PSY.TwoTerminalLCCLine}
     time_steps = get_time_steps(container)
     names = PSY.get_name.(devices)
@@ -965,7 +973,7 @@ function add_constraints!(
     ::Type{HVDCRectifierOverlapAngleConstraint},
     devices::Vector{T},
     ::DeviceModel{T, <:HVDCTwoTerminalLCC},
-    network_model::NetworkModel{<:AbstractReactivePowerNetworkModel},
+    network_model::NetworkModel{<:AbstractReactivePowerNetworkFormulation},
 ) where {T <: PSY.TwoTerminalLCCLine}
     time_steps = get_time_steps(container)
     names = PSY.get_name.(devices)
@@ -1021,7 +1029,7 @@ function add_constraints!(
     ::Type{HVDCInverterOverlapAngleConstraint},
     devices::Vector{T},
     ::DeviceModel{T, <:HVDCTwoTerminalLCC},
-    network_model::NetworkModel{<:AbstractReactivePowerNetworkModel},
+    network_model::NetworkModel{<:AbstractReactivePowerNetworkFormulation},
 ) where {T <: PSY.TwoTerminalLCCLine}
     time_steps = get_time_steps(container)
     names = PSY.get_name.(devices)
@@ -1078,7 +1086,7 @@ function add_constraints!(
     ::Type{HVDCRectifierPowerFactorAngleConstraint},
     devices::Vector{T},
     ::DeviceModel{T, <:HVDCTwoTerminalLCC},
-    ::NetworkModel{<:AbstractReactivePowerNetworkModel},
+    ::NetworkModel{<:AbstractReactivePowerNetworkFormulation},
 ) where {T <: PSY.TwoTerminalLCCLine}
     time_steps = get_time_steps(container)
     names = PSY.get_name.(devices)
@@ -1139,7 +1147,7 @@ function add_constraints!(
     ::Type{HVDCInverterPowerFactorAngleConstraint},
     devices::Vector{T},
     ::DeviceModel{T, <:HVDCTwoTerminalLCC},
-    ::NetworkModel{<:AbstractReactivePowerNetworkModel},
+    ::NetworkModel{<:AbstractReactivePowerNetworkFormulation},
 ) where {T <: PSY.TwoTerminalLCCLine}
     time_steps = get_time_steps(container)
     names = PSY.get_name.(devices)
@@ -1201,7 +1209,7 @@ function add_constraints!(
     ::Type{HVDCRectifierACCurrentFlowConstraint},
     devices::Vector{T},
     ::DeviceModel{T, <:HVDCTwoTerminalLCC},
-    ::NetworkModel{<:AbstractReactivePowerNetworkModel},
+    ::NetworkModel{<:AbstractReactivePowerNetworkFormulation},
 ) where {T <: PSY.TwoTerminalLCCLine}
     time_steps = get_time_steps(container)
     names = PSY.get_name.(devices)
@@ -1235,7 +1243,7 @@ function add_constraints!(
     ::Type{HVDCInverterACCurrentFlowConstraint},
     devices::Vector{T},
     ::DeviceModel{T, <:HVDCTwoTerminalLCC},
-    ::NetworkModel{<:AbstractReactivePowerNetworkModel},
+    ::NetworkModel{<:AbstractReactivePowerNetworkFormulation},
 ) where {T <: PSY.TwoTerminalLCCLine}
     time_steps = get_time_steps(container)
     names = PSY.get_name.(devices)
@@ -1269,7 +1277,7 @@ function add_constraints!(
     ::Type{HVDCRectifierPowerCalculationConstraint},
     devices::Vector{T},
     ::DeviceModel{T, <:HVDCTwoTerminalLCC},
-    network_model::NetworkModel{<:AbstractReactivePowerNetworkModel},
+    network_model::NetworkModel{<:AbstractReactivePowerNetworkFormulation},
 ) where {T <: PSY.TwoTerminalLCCLine}
     time_steps = get_time_steps(container)
     names = PSY.get_name.(devices)
@@ -1329,7 +1337,7 @@ function add_constraints!(
     ::Type{HVDCInverterPowerCalculationConstraint},
     devices::Vector{T},
     ::DeviceModel{T, <:HVDCTwoTerminalLCC},
-    network_model::NetworkModel{<:AbstractReactivePowerNetworkModel},
+    network_model::NetworkModel{<:AbstractReactivePowerNetworkFormulation},
 ) where {T <: PSY.TwoTerminalLCCLine}
     time_steps = get_time_steps(container)
     names = PSY.get_name.(devices)
@@ -1389,7 +1397,7 @@ function add_constraints!(
     ::Type{HVDCTransmissionDCLineConstraint},
     devices::Vector{T},
     ::DeviceModel{T, <:HVDCTwoTerminalLCC},
-    ::NetworkModel{<:AbstractReactivePowerNetworkModel},
+    ::NetworkModel{<:AbstractReactivePowerNetworkFormulation},
 ) where {T <: PSY.TwoTerminalLCCLine}
     time_steps = get_time_steps(container)
     names = PSY.get_name.(devices)
@@ -1514,7 +1522,7 @@ function _register_vsc_apparent_power_squares!(
     line_names,
     time_steps,
     ::DeviceModel{PSY.TwoTerminalVSCLine, <:AbstractTwoTerminalVSCFormulation},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 )
     quad_cfg = IOM.NoQuadApproxConfig()
     p_ft = get_variable(container, FlowActivePowerFromToVariable, PSY.TwoTerminalVSCLine)
@@ -1549,7 +1557,7 @@ _register_vsc_apparent_power_squares!(
     ::IOM.BilinearApproxConfig,
     ::OptimizationContainer, _devices, _names, _times,
     ::DeviceModel{PSY.TwoTerminalVSCLine, <:AbstractTwoTerminalVSCFormulation},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) = nothing
 
 # Resolves the exact/octagon ambiguity on active-power-only nets (no reactive vars).
@@ -1557,7 +1565,7 @@ _register_vsc_apparent_power_squares!(
     ::IOM.NoBilinearApproxConfig,
     ::OptimizationContainer, _devices, _names, _times,
     ::DeviceModel{PSY.TwoTerminalVSCLine, <:AbstractTwoTerminalVSCFormulation},
-    ::NetworkModel{<:AbstractActivePowerModel},
+    ::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 ) = nothing
 
 ####################### VSC loss-current dispatch ###########################
@@ -1592,7 +1600,7 @@ function _add_vsc_loss_current_variables!(
     container::OptimizationContainer,
     devices,
     device_model::DeviceModel{PSY.TwoTerminalVSCLine, F},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) where {F <: AbstractTwoTerminalVSCFormulation}
     add_variables!(
         container,
@@ -1618,7 +1626,7 @@ function _add_vsc_loss_current_constraints!(
     container::OptimizationContainer,
     devices,
     model::DeviceModel{PSY.TwoTerminalVSCLine, <:AbstractTwoTerminalVSCFormulation},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 )
     _add_abs_value_constraints!(
         container, devices, model, network_model, DCLineCurrentFlowVariable,
@@ -1635,7 +1643,7 @@ function add_constraints!(
     ::Type{HVDCCableOhmsLawConstraint},
     devices::Vector{U},
     ::DeviceModel{U, F},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) where {U <: PSY.TwoTerminalVSCLine, F <: AbstractTwoTerminalVSCFormulation}
     time_steps = get_time_steps(container)
     names = [PSY.get_name(d) for d in devices]
@@ -1682,7 +1690,7 @@ function add_constraints!(
     ::Type{HVDCVSCConverterPowerConstraint},
     devices::Vector{U},
     model::DeviceModel{U, F},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) where {U <: PSY.TwoTerminalVSCLine, F <: AbstractTwoTerminalVSCFormulation}
     time_steps = get_time_steps(container)
     names = [PSY.get_name(d) for d in devices]
@@ -1829,7 +1837,7 @@ function _add_vsc_apparent_power_limit!(
     container::OptimizationContainer,
     devices::Vector{U},
     ::DeviceModel{U, <:AbstractTwoTerminalVSCFormulation},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) where {U <: PSY.TwoTerminalVSCLine}
     time_steps = get_time_steps(container)
     names = [PSY.get_name(d) for d in devices]
@@ -1883,7 +1891,7 @@ function _add_vsc_apparent_power_limit!(
     container::OptimizationContainer,
     devices::Vector{U},
     model::DeviceModel{U, <:AbstractTwoTerminalVSCFormulation},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) where {U <: PSY.TwoTerminalVSCLine}
     time_steps = get_time_steps(container)
     names = [PSY.get_name(d) for d in devices]
@@ -1966,7 +1974,7 @@ _add_vsc_apparent_power_limit!(
     ::OptimizationContainer,
     ::Vector{U},
     ::DeviceModel{U, <:AbstractTwoTerminalVSCFormulation},
-    ::NetworkModel{<:AbstractActivePowerModel},
+    ::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 ) where {U <: PSY.TwoTerminalVSCLine} = nothing
 
 # Resolves the exact/octagon ambiguity on active-power-only nets.
@@ -1975,7 +1983,7 @@ _add_vsc_apparent_power_limit!(
     ::OptimizationContainer,
     ::Vector{U},
     ::DeviceModel{U, <:AbstractTwoTerminalVSCFormulation},
-    ::NetworkModel{<:AbstractActivePowerModel},
+    ::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 ) where {U <: PSY.TwoTerminalVSCLine} = nothing
 
 ####################### VSC defaults #########################################

@@ -1,7 +1,7 @@
 @testset "HVDC System Tests" begin
     sys_5 = build_system(PSISystems, "sys10_pjm_ac_dc")
     template_uc = PowerOperationsProblemTemplate(NetworkModel(
-        DCPNetworkModel,
+        DCPNetwork,
         #use_slacks=true,
         #network_source = PrebuiltMatrixSource(VirtualPTDF(sys_5)),
         #duals=[CopperPlateBalanceConstraint],
@@ -13,7 +13,7 @@
     set_device_model!(template_uc, DeviceModel(Line, StaticBranch))
     set_device_model!(template_uc, DeviceModel(InterconnectingConverter, LosslessConverter))
     set_device_model!(template_uc, DeviceModel(TModelHVDCLine, LosslessLine))
-    set_hvdc_network_model!(template_uc, TransportHVDCNetworkModel)
+    set_hvdc_network_formulation!(template_uc, TransportHVDCNetwork)
     model = DecisionModel(
         template_uc, sys_5;
         name = "UC", optimizer = HiGHS_optimizer, horizon = _SHORT_HORIZON,
@@ -26,7 +26,7 @@
 
     template_uc = PowerOperationsProblemTemplate(
         NetworkModel(
-            PTDFNetworkModel;
+            PTDFNetwork;
             #use_slacks=true,
             #duals=[CopperPlateBalanceConstraint],
         ),
@@ -38,7 +38,7 @@
     set_device_model!(template_uc, DeviceModel(Line, StaticBranch))
     set_device_model!(template_uc, DeviceModel(InterconnectingConverter, LosslessConverter))
     set_device_model!(template_uc, DeviceModel(TModelHVDCLine, LosslessLine))
-    set_hvdc_network_model!(template_uc, TransportHVDCNetworkModel)
+    set_hvdc_network_formulation!(template_uc, TransportHVDCNetwork)
     model = DecisionModel(
         template_uc, sys_5;
         name = "UC", optimizer = HiGHS_optimizer, horizon = _SHORT_HORIZON,
@@ -91,13 +91,13 @@ end
 
 @testset "HVDC System with Transport Network" begin
     sys = _generate_test_hvdc_sys()
-    template = PowerOperationsProblemTemplate(NetworkModel(DCPNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(DCPNetwork))
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, DeviceModel(Line, StaticBranch))
     set_device_model!(template, TModelHVDCLine, LosslessLine)
     set_device_model!(template, InterconnectingConverter, LosslessConverter)
-    set_hvdc_network_model!(template, TransportHVDCNetworkModel)
+    set_hvdc_network_formulation!(template, TransportHVDCNetwork)
     model =
         DecisionModel(
             template,
@@ -144,7 +144,7 @@ end
         )
     end
     template = PowerOperationsProblemTemplate(
-        NetworkModel(PTDFNetworkModel),
+        NetworkModel(PTDFNetwork),
     )
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
@@ -160,7 +160,7 @@ end
             ),
         ),
     )
-    set_hvdc_network_model!(template, VoltageDispatchHVDCNetworkModel)
+    set_hvdc_network_formulation!(template, VoltageDispatchHVDCNetwork)
     model = DecisionModel(
         template, sys;
         store_variable_names = true, optimizer = HiGHS_optimizer,
@@ -192,7 +192,7 @@ end
     sys = _generate_test_hvdc_sys()
     for scheme in ("bin2", "nmdt")
         template = PowerOperationsProblemTemplate(
-            NetworkModel(PTDFNetworkModel),
+            NetworkModel(PTDFNetwork),
         )
         set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
         set_device_model!(template, PowerLoad, StaticPowerLoad)
@@ -205,7 +205,7 @@ end
                 attributes = Dict{String, Any}("bilinear_approximation" => scheme),
             ),
         )
-        set_hvdc_network_model!(template, VoltageDispatchHVDCNetworkModel)
+        set_hvdc_network_formulation!(template, VoltageDispatchHVDCNetwork)
         model = DecisionModel(
             template,
             sys;
@@ -245,7 +245,7 @@ end
 @testset "HVDC VSC LP vs NLP objective agreement" begin
     function _solve(converter_model, optimizer)
         sys = _generate_test_vsc_sys()
-        model = _build_vsc_model(converter_model, DCPNetworkModel, optimizer; sys = sys)
+        model = _build_vsc_model(converter_model, DCPNetwork, optimizer; sys = sys)
         @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
               IOM.ModelBuildStatus.BUILT
         @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
@@ -272,7 +272,7 @@ end
     # One squares-based ("bin2") and one discretization-based ("nmdt") scheme
     # cover both `_add_converter_bilinear!` branches.
     for scheme in ("bin2", "nmdt")
-        template = PowerOperationsProblemTemplate(NetworkModel(DCPNetworkModel))
+        template = PowerOperationsProblemTemplate(NetworkModel(DCPNetwork))
         set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
         set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
         set_device_model!(template, PowerLoad, StaticPowerLoad)
@@ -315,7 +315,7 @@ end
     rel_tol = 0.1
     model = _build_vsc_model(
         _vsc_milp("bilinear_relative_tolerance" => rel_tol),
-        DCPNetworkModel, HiGHS_optimizer; sys = sys,
+        DCPNetwork, HiGHS_optimizer; sys = sys,
     )
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
@@ -339,7 +339,7 @@ end
 @testset "HVDC VSC cable row is inactive at the out steps" begin
     sys = _generate_test_vsc_sys()
     _schedule_outage!(sys, get_component(TwoTerminalVSCLine, sys, "1"), _out_at(2:2))
-    model = _build_vsc_model(_vsc_milp(), DCPNetworkModel, HiGHS_optimizer; sys = sys)
+    model = _build_vsc_model(_vsc_milp(), DCPNetwork, HiGHS_optimizer; sys = sys)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     c = IOM.get_optimization_container(model)
@@ -360,7 +360,7 @@ end
         get_component(TwoTerminalVSCLine, disjoint, "1"),
         _out_at(1:24),
     )
-    model = _build_vsc_model(_vsc_milp(), DCPNetworkModel, HiGHS_optimizer; sys = disjoint)
+    model = _build_vsc_model(_vsc_milp(), DCPNetwork, HiGHS_optimizer; sys = disjoint)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
@@ -371,7 +371,7 @@ end
     sys = _generate_test_vsc_sys(; loss_c = 0.02)
     model = _build_vsc_model(
         _vsc_milp("bilinear_relative_tolerance" => 0.1),
-        PTDFNetworkModel, HiGHS_optimizer; sys = sys,
+        PTDFNetwork, HiGHS_optimizer; sys = sys,
     )
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
@@ -420,7 +420,7 @@ end
         sys = _generate_test_vsc_sys(; g = g_value)
         model = _build_vsc_model(
             _vsc_milp("bilinear_relative_tolerance" => 0.2),
-            DCPNetworkModel, HiGHS_optimizer; sys = sys,
+            DCPNetwork, HiGHS_optimizer; sys = sys,
         )
         @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
               IOM.ModelBuildStatus.BUILT
@@ -436,7 +436,7 @@ end
     function _solve_with_rating(s)
         sys = _generate_test_vsc_sys(; rating_from = s, rating_to = s)
         model = _build_vsc_model(
-            _vsc_nlp(), ACPNetworkModel, ipopt_optimizer; sys = sys,
+            _vsc_nlp(), ACPNetwork, ipopt_optimizer; sys = sys,
         )
         @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
               IOM.ModelBuildStatus.BUILT
@@ -451,7 +451,7 @@ end
 # Converters inject at their AC bus, so the aggregated balances reject them at validation.
 @testset "Multi-terminal converters gated on CopperPlate and AreaBalance" begin
     sys = build_system(PSISystems, "sys10_pjm_ac_dc")
-    for network in (CopperPlateNetworkModel, AreaBalanceNetworkModel, PTDFNetworkModel),
+    for network in (CopperPlateNetwork, AreaBalanceNetwork, PTDFNetwork),
         converter in (LosslessConverter, LinearLossConverter, QuadraticLossConverter)
 
         template = PowerOperationsProblemTemplate(NetworkModel(network))
@@ -459,7 +459,7 @@ end
         set_device_model!(template, PowerLoad, StaticPowerLoad)
         set_device_model!(template, DeviceModel(InterconnectingConverter, converter))
         model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
-        if network == PTDFNetworkModel
+        if network == PTDFNetwork
             @test POM.validate_template(model) === nothing
         else
             err = @test_throws IS.ConflictingInputsError POM.validate_template(model)
@@ -473,8 +473,8 @@ end
     converter_model,
     optimizer,
 ) in (
-    (DCPNetworkModel, _vsc_milp("bilinear_relative_tolerance" => 0.1), HiGHS_optimizer),
-    (PTDFNetworkModel, _vsc_milp("bilinear_relative_tolerance" => 0.1), HiGHS_optimizer),
+    (DCPNetwork, _vsc_milp("bilinear_relative_tolerance" => 0.1), HiGHS_optimizer),
+    (PTDFNetwork, _vsc_milp("bilinear_relative_tolerance" => 0.1), HiGHS_optimizer),
 )
     sys = _generate_test_vsc_sys(; loss_b = 0.005, loss_c = 0.01)
     vsc = get_component(TwoTerminalVSCLine, sys, "1")
@@ -508,7 +508,7 @@ end
         PSY.set_r!(line, 0.0)
     end
     _schedule_outage!(sys, line, _out_at(2:2))
-    template = PowerOperationsProblemTemplate(NetworkModel(PTDFNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(PTDFNetwork))
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, DeviceModel(Line, StaticBranch))
@@ -523,7 +523,7 @@ end
             ),
         ),
     )
-    set_hvdc_network_model!(template, VoltageDispatchHVDCNetworkModel)
+    set_hvdc_network_formulation!(template, VoltageDispatchHVDCNetwork)
     model = DecisionModel(
         template, sys;
         store_variable_names = true, optimizer = HiGHS_optimizer,

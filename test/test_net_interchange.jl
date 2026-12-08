@@ -1,4 +1,4 @@
-const NET_INTERCHANGE_MODELS = (AreaBalanceNetworkModel, AreaPTDFNetworkModel)
+const NET_INTERCHANGE_MODELS = (AreaBalanceNetwork, AreaPTDFNetwork)
 
 # `schedules` maps an area name to a fixed MW value, a vector of MW values (time series),
 # or `nothing`. Areas that are not in `schedules` get `nothing`.

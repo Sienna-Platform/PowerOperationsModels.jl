@@ -78,7 +78,7 @@ end
 # formulations, so their optima must agree.
 @testset "LCC HVDC System Tests" begin
     objectives = Dict{Any, Float64}()
-    for network_formulation in (ACPNetworkModel, ACRNetworkModel, IVRNetworkModel)
+    for network_formulation in (ACPNetwork, ACRNetwork, IVRNetwork)
         model, build_status = _solve_lcc_model(network_formulation)
         @test build_status == IOM.ModelBuildStatus.BUILT
         @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
@@ -87,10 +87,10 @@ end
             JuMP.objective_value(IOM.get_jump_model(container))
     end
     @test isapprox(
-        objectives[ACRNetworkModel], objectives[ACPNetworkModel]; rtol = 1e-6,
+        objectives[ACRNetwork], objectives[ACPNetwork]; rtol = 1e-6,
     )
     @test isapprox(
-        objectives[IVRNetworkModel], objectives[ACPNetworkModel]; rtol = 1e-6,
+        objectives[IVRNetwork], objectives[ACPNetwork]; rtol = 1e-6,
     )
 end
 
@@ -99,7 +99,7 @@ end
 # assert at the coefficient level that both terminal reactive variables enter
 # ReactivePowerBalance as loads and both active variables enter ActivePowerBalance.
 @testset "LCC HVDC on LPACC" begin
-    model, build_status = _solve_lcc_model(LPACCNetworkModel)
+    model, build_status = _solve_lcc_model(LPACCNetwork)
     @test build_status == IOM.ModelBuildStatus.BUILT
     container = IOM.get_optimization_container(model)
     sys = IOM.get_system(model)
@@ -153,7 +153,7 @@ end
 @testset "LCC HVDC gated on reactive-less networks" begin
     sys5 = _sys5_with_lcc()
     for network_formulation in
-        (CopperPlateNetworkModel, PTDFNetworkModel, DCPNetworkModel, NFANetworkModel)
+        (CopperPlateNetwork, PTDFNetwork, DCPNetwork, NFANetwork)
         template = get_thermal_dispatch_template_network(
             NetworkModel(network_formulation),
         )
@@ -202,7 +202,7 @@ end
 # (export = +rectifier draw).
 @testset "AreaInterchange meters an LCC tie at the rectifier terminal (ACP)" begin
     sys = _two_area_sys_with_lcc_tie()
-    template = get_thermal_dispatch_template_network(NetworkModel(ACPNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(ACPNetwork))
     set_device_model!(template, TwoTerminalLCCLine, HVDCTwoTerminalLCC)
     set_device_model!(template, AreaInterchange, StaticBranch)
 
@@ -248,7 +248,7 @@ end
 
 @testset "AreaInterchange meters an LCC tie at the inverter terminal (reversed orientation, ACP)" begin
     sys = _two_area_sys_with_reversed_lcc_tie()
-    template = get_thermal_dispatch_template_network(NetworkModel(ACPNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(ACPNetwork))
     set_device_model!(template, TwoTerminalLCCLine, HVDCTwoTerminalLCC)
     set_device_model!(template, AreaInterchange, StaticBranch)
 

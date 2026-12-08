@@ -7,7 +7,7 @@
 #                 dual recording.
 #
 # Mirrors energy_storage_models/storage_constructor.jl in structure. We provide
-# both AbstractNetworkModel (with reactive power) and AbstractActivePowerModel
+# both AbstractNetworkFormulation (with reactive power) and AbstractActivePowerNetworkFormulation
 # (without) variants.
 #################################################################################
 
@@ -31,7 +31,11 @@ function _add_hybrid_reserve_arguments!(
     hybrids_with_renewable,
     model::DeviceModel{T, D},
     network_model::NetworkModel{S},
-) where {T <: PSY.HybridSystem, D <: HybridDispatchWithReserves, S <: AbstractNetworkModel}
+) where {
+    T <: PSY.HybridSystem,
+    D <: HybridDispatchWithReserves,
+    S <: AbstractNetworkFormulation,
+}
     time_steps = get_time_steps(container)
 
     # Hybrid PCC reserve variables
@@ -234,7 +238,7 @@ _maybe_add_reactive_power_variable!(
     container::OptimizationContainer,
     devices::U,
     ::Type{D},
-    ::Type{<:AbstractNetworkModel},
+    ::Type{<:AbstractNetworkFormulation},
 ) where {
     D <: AbstractHybridFormulation,
     U <: Vector{V},
@@ -245,7 +249,7 @@ _maybe_add_reactive_power_balance!(
     container::OptimizationContainer,
     devices::U,
     model::DeviceModel{V, D},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {
     D <: AbstractHybridFormulation,
     U <: Vector{V},
@@ -263,7 +267,7 @@ _maybe_add_reactive_power_limits!(
     container::OptimizationContainer,
     devices::U,
     model::DeviceModel{V, D},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {
     D <: AbstractHybridFormulation,
     U <: Vector{V},
@@ -281,7 +285,7 @@ _maybe_add_reactive_power_variable!(
     ::OptimizationContainer,
     ::U,
     ::Type{D},
-    ::Type{<:AbstractActivePowerModel},
+    ::Type{<:AbstractActivePowerNetworkFormulation},
 ) where {
     D <: AbstractHybridFormulation,
     U <: Vector{V},
@@ -291,7 +295,7 @@ _maybe_add_reactive_power_balance!(
     ::OptimizationContainer,
     ::U,
     ::DeviceModel{V, D},
-    ::NetworkModel{<:AbstractActivePowerModel},
+    ::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 ) where {
     D <: AbstractHybridFormulation,
     U <: Vector{V},
@@ -301,7 +305,7 @@ _maybe_add_reactive_power_limits!(
     ::OptimizationContainer,
     ::U,
     ::DeviceModel{V, D},
-    ::NetworkModel{<:AbstractActivePowerModel},
+    ::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 ) where {
     D <: AbstractHybridFormulation,
     U <: Vector{V},
@@ -313,7 +317,11 @@ function construct_device!(
     ::ArgumentConstructStage,
     model::DeviceModel{T, D},
     network_model::NetworkModel{S},
-) where {T <: PSY.HybridSystem, D <: HybridDispatchWithReserves, S <: AbstractNetworkModel}
+) where {
+    T <: PSY.HybridSystem,
+    D <: HybridDispatchWithReserves,
+    S <: AbstractNetworkFormulation,
+}
     devices = get_device_cache(model)
     grouped = _filter_hybrids(devices)
 
@@ -484,7 +492,11 @@ function construct_device!(
     ::ModelConstructStage,
     model::DeviceModel{T, D},
     network_model::NetworkModel{S},
-) where {T <: PSY.HybridSystem, D <: HybridDispatchWithReserves, S <: AbstractNetworkModel}
+) where {
+    T <: PSY.HybridSystem,
+    D <: HybridDispatchWithReserves,
+    S <: AbstractNetworkFormulation,
+}
     devices = get_device_cache(model)
     grouped = _filter_hybrids(devices)
 

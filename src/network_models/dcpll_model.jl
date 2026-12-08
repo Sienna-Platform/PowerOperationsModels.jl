@@ -7,7 +7,7 @@
 function construct_network!(
     container::OptimizationContainer,
     sys::PSY.System,
-    model::NetworkModel{DCPLLNetworkModel},
+    model::NetworkModel{DCPLLNetwork},
     template::PowerOperationsProblemTemplate,
     ::ModelConstructStage,
 )

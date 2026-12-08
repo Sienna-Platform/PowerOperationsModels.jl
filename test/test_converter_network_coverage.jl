@@ -72,7 +72,7 @@ end
 function _converter_template(
     network,
     converter_model::DeviceModel;
-    hvdc_model = TransportHVDCNetworkModel,
+    hvdc_model = TransportHVDCNetwork,
     line_formulation = LosslessLine,
 )
     template = PowerOperationsProblemTemplate(NetworkModel(network))
@@ -82,7 +82,7 @@ function _converter_template(
     set_device_model!(template, DeviceModel(Line, StaticBranch))
     set_device_model!(template, DeviceModel(TModelHVDCLine, line_formulation))
     set_device_model!(template, converter_model)
-    set_hvdc_network_model!(template, hvdc_model)
+    set_hvdc_network_formulation!(template, hvdc_model)
     return template
 end
 
@@ -99,13 +99,19 @@ _all_assigned(arr) = all(isassigned(arr.data, i) for i in eachindex(arr.data))
 # AC-side (non-DC-bus) balance coefficient checks of a converter's
 # ActivePowerVariable, by network model type. The converter must contribute +1.0
 # to each of its AC-side balance rows.
-function _assert_converter_ac_side(container, ic, v, t, ::Type{<:AbstractNetworkModel})
+function _assert_converter_ac_side(
+    container,
+    ic,
+    v,
+    t,
+    ::Type{<:AbstractNetworkFormulation},
+)
     expr = IOM.get_expression(container, ActivePowerBalance, ACBus)
     @test JuMP.coefficient(expr[get_number(get_bus(ic)), t], v) == 1.0
     return
 end
 
-function _assert_converter_ac_side(container, ic, v, t, ::Type{PTDFNetworkModel})
+function _assert_converter_ac_side(container, ic, v, t, ::Type{PTDFNetwork})
     sys_expr = IOM.get_expression(container, ActivePowerBalance, PSY.System)
     coefficients = [JuMP.coefficient(sys_expr[r, t], v) for r in axes(sys_expr)[1]]
     @test count(==(1.0), coefficients) == 1
@@ -114,7 +120,7 @@ function _assert_converter_ac_side(container, ic, v, t, ::Type{PTDFNetworkModel}
     return
 end
 
-function _assert_converter_ac_side(container, ic, v, t, ::Type{AreaPTDFNetworkModel})
+function _assert_converter_ac_side(container, ic, v, t, ::Type{AreaPTDFNetwork})
     area_expr = IOM.get_expression(container, ActivePowerBalance, Area)
     @test JuMP.coefficient(area_expr[get_name(get_area(get_bus(ic))), t], v) == 1.0
     ac_expr = IOM.get_expression(container, ActivePowerBalance, ACBus)
@@ -154,11 +160,11 @@ end
     b_term = 0.05
     c_term = 0.01
     for (net, optimizer) in (
-        (PTDFNetworkModel, HiGHS_optimizer),
-        (AreaPTDFNetworkModel, HiGHS_optimizer),
-        (NFANetworkModel, HiGHS_optimizer),
-        (DCPNetworkModel, HiGHS_optimizer),
-        (DCPLLNetworkModel, ipopt_optimizer),
+        (PTDFNetwork, HiGHS_optimizer),
+        (AreaPTDFNetwork, HiGHS_optimizer),
+        (NFANetwork, HiGHS_optimizer),
+        (DCPNetwork, HiGHS_optimizer),
+        (DCPLLNetwork, ipopt_optimizer),
     )
         sys = _build_converter_sys(;
             loss = PSY.LossCurve(QuadraticCurve(0.0, b_term, c_term), PSY.CU, u"kA"),
@@ -181,7 +187,7 @@ end
         loss = PSY.LossCurve(QuadraticCurve(0.0, b_term, c_term), PSY.CU, u"kA"),
     )
     template = _converter_template(
-        DCPNetworkModel, DeviceModel(InterconnectingConverter, LinearLossConverter),
+        DCPNetwork, DeviceModel(InterconnectingConverter, LinearLossConverter),
     )
     model, status = _build_converter_model(template, sys, HiGHS_optimizer)
     @test status == IOM.ModelBuildStatus.BUILT
@@ -208,7 +214,7 @@ end
         loss = PSY.LossCurve(QuadraticCurve(0.01, 0.05, 0.01), PSY.CU, u"kA"),
     )
     template = _converter_template(
-        DCPNetworkModel, DeviceModel(InterconnectingConverter, LinearLossConverter),
+        DCPNetwork, DeviceModel(InterconnectingConverter, LinearLossConverter),
     )
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     output_dir = mktempdir(; cleanup = true)
@@ -237,7 +243,7 @@ end
 @testset "LosslessConverter and LinearLossConverter on AC networks" begin
     b_term = 0.05
     c_term = 0.01
-    for net in (ACPNetworkModel, ACRNetworkModel, IVRNetworkModel, LPACCNetworkModel)
+    for net in (ACPNetwork, ACRNetwork, IVRNetwork, LPACCNetwork)
         for formulation in (LosslessConverter, LinearLossConverter)
             sys = _build_converter_sys(;
                 loss = PSY.LossCurve(QuadraticCurve(0.0, b_term, c_term), PSY.CU, u"kA"),
@@ -279,7 +285,7 @@ end
 end
 
 @testset "LosslessConverter solves on ACP and LPACC with reactive support" begin
-    for net in (ACPNetworkModel, LPACCNetworkModel)
+    for net in (ACPNetwork, LPACCNetwork)
         sys = _build_converter_sys()
         template = _converter_template(
             net, DeviceModel(InterconnectingConverter, LosslessConverter),
@@ -298,18 +304,18 @@ end
     end
 end
 
-_uses_ac_apparent_current(::Type{<:AbstractNetworkModel}) = true
-_uses_ac_apparent_current(::Type{LPACCNetworkModel}) = false
+_uses_ac_apparent_current(::Type{<:AbstractNetworkFormulation}) = true
+_uses_ac_apparent_current(::Type{LPACCNetwork}) = false
 
 @testset "QuadraticLossConverter on AC networks" begin
-    for net in (ACPNetworkModel, ACRNetworkModel, IVRNetworkModel, LPACCNetworkModel)
+    for net in (ACPNetwork, ACRNetwork, IVRNetwork, LPACCNetwork)
         sys = _build_converter_sys(;
             loss = PSY.LossCurve(QuadraticCurve(0.01, 0.01, 0.0), PSY.CU, u"kA"),
         )
         template = _converter_template(
             net,
             DeviceModel(InterconnectingConverter, QuadraticLossConverter);
-            hvdc_model = VoltageDispatchHVDCNetworkModel,
+            hvdc_model = VoltageDispatchHVDCNetwork,
             line_formulation = DCLossyLine,
         )
         model, status = _build_converter_model(template, sys, ipopt_optimizer)
@@ -360,9 +366,9 @@ end
         loss = PSY.LossCurve(QuadraticCurve(0.01, 0.01, 0.0), PSY.CU, u"kA"),
     )
     template = _converter_template(
-        LPACCNetworkModel,
+        LPACCNetwork,
         DeviceModel(InterconnectingConverter, QuadraticLossConverter);
-        hvdc_model = VoltageDispatchHVDCNetworkModel,
+        hvdc_model = VoltageDispatchHVDCNetwork,
         line_formulation = DCLossyLine,
     )
     model, status = _build_converter_model(template, sys, ipopt_optimizer)
@@ -393,9 +399,9 @@ end
         dc_setpoint = dc_sp,
     )
     template = _converter_template(
-        LPACCNetworkModel,
+        LPACCNetwork,
         DeviceModel(InterconnectingConverter, VoltageControlConverter);
-        hvdc_model = VoltageDispatchHVDCNetworkModel,
+        hvdc_model = VoltageDispatchHVDCNetwork,
         line_formulation = DCLossyLine,
     )
     model, status = _build_converter_model(template, sys, ipopt_optimizer)
@@ -431,9 +437,9 @@ end
 
 @testset "VoltageControlConverter supports both AC control modes (LPACC)" begin
     template = _converter_template(
-        LPACCNetworkModel,
+        LPACCNetwork,
         DeviceModel(InterconnectingConverter, VoltageControlConverter);
-        hvdc_model = VoltageDispatchHVDCNetworkModel,
+        hvdc_model = VoltageDispatchHVDCNetwork,
         line_formulation = DCLossyLine,
     )
     loss = PSY.LossCurve(QuadraticCurve(0.01, 0.01, 0.0), PSY.CU, u"kA")
@@ -526,7 +532,7 @@ end
         ac_setpoint_to = q_sp,
         dc_setpoint_to = p_sp,
     )
-    template = PowerOperationsProblemTemplate(NetworkModel(LPACCNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(LPACCNetwork))
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
@@ -593,7 +599,7 @@ end
     factor = converter_base / system_base
 
     template = _converter_template(
-        DCPNetworkModel, DeviceModel(InterconnectingConverter, LinearLossConverter),
+        DCPNetwork, DeviceModel(InterconnectingConverter, LinearLossConverter),
     )
     model, status = _build_converter_model(template, sys, HiGHS_optimizer)
     @test status == IOM.ModelBuildStatus.BUILT

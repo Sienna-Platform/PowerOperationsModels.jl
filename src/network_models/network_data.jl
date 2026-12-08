@@ -109,7 +109,7 @@ get_reduction(nd::AbstractNetworkData) =
 # Ybus-only and DCP families have no sensitivity matrix, so the Ybus is the meaningful
 # answer for get_network_matrix. Kept so the public IOM getter doesn't throw for these
 # families; no caller reaches it today — the only get_network_matrix read sites
-# (AC_branches.jl, transformer_models.jl) are NetworkModel{<:AbstractPTDFNetworkModel}.
+# (AC_branches.jl, transformer_models.jl) are NetworkModel{<:AbstractPTDFNetworkFormulation}.
 get_matrix(nd::YbusNetworkData) = nd.ybus
 get_matrix(nd::DCPNetworkData) = nd.ybus
 get_matrix(nd::PTDFNetworkData) = nd.matrix

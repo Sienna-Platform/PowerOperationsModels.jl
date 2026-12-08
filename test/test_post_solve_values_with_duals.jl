@@ -40,7 +40,7 @@ end
     make_template =
         duals -> begin
             template = PowerOperationsProblemTemplate(
-                NetworkModel(CopperPlateNetworkModel; duals = duals),
+                NetworkModel(CopperPlateNetwork; duals = duals),
             )
             set_device_model!(template, ThermalMultiStart, ThermalMultiStartUnitCommitment)
             set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
@@ -64,7 +64,7 @@ end
     make_template =
         duals -> begin
             template = PowerOperationsProblemTemplate(
-                NetworkModel(CopperPlateNetworkModel; duals = duals),
+                NetworkModel(CopperPlateNetwork; duals = duals),
             )
             set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
             set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
@@ -100,7 +100,7 @@ end
     make_template =
         duals -> begin
             template = PowerOperationsProblemTemplate(
-                NetworkModel(CopperPlateNetworkModel; duals = duals),
+                NetworkModel(CopperPlateNetwork; duals = duals),
             )
             set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
             set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
@@ -122,7 +122,7 @@ end
     make_template =
         duals -> begin
             template = PowerOperationsProblemTemplate(
-                NetworkModel(PTDFNetworkModel; duals = duals);
+                NetworkModel(PTDFNetwork; duals = duals);
                 evaluations = power_flow_evaluations(
                     ACPowerFlow(;
                         distribute_slack_proportional_to_headroom = true,

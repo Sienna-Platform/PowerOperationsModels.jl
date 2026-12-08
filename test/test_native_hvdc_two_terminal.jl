@@ -130,13 +130,13 @@ end
 
 @testset "HVDCTwoTerminalUnbounded wired into native nodal balances" begin
     for (network_formulation, optimizer) in (
-        (DCPNetworkModel, HiGHS_optimizer),
-        (NFANetworkModel, HiGHS_optimizer),
-        (DCPLLNetworkModel, ipopt_optimizer),
-        (ACPNetworkModel, ipopt_optimizer),
-        (ACRNetworkModel, ipopt_optimizer),
-        (IVRNetworkModel, ipopt_optimizer),
-        (LPACCNetworkModel, ipopt_optimizer),
+        (DCPNetwork, HiGHS_optimizer),
+        (NFANetwork, HiGHS_optimizer),
+        (DCPLLNetwork, ipopt_optimizer),
+        (ACPNetwork, ipopt_optimizer),
+        (ACRNetwork, ipopt_optimizer),
+        (IVRNetwork, ipopt_optimizer),
+        (LPACCNetwork, ipopt_optimizer),
     )
         model, build_status, from_no, to_no =
             _build_hvdc_model(network_formulation, HVDCTwoTerminalUnbounded, optimizer)
@@ -159,7 +159,7 @@ end
 
 @testset "HVDCTwoTerminalUnbounded reactive wiring under native AC formulations" begin
     for network_formulation in
-        (ACPNetworkModel, ACRNetworkModel, IVRNetworkModel, LPACCNetworkModel)
+        (ACPNetwork, ACRNetwork, IVRNetwork, LPACCNetwork)
         model, build_status, from_no, to_no = _build_hvdc_model(
             network_formulation, HVDCTwoTerminalUnbounded, ipopt_optimizer,
         )
@@ -189,7 +189,7 @@ end
 
 @testset "HVDCTwoTerminalLossless reactive bounds respect from/to and min/max wiring" begin
     model, build_status, _, _ = _build_hvdc_model(
-        ACPNetworkModel,
+        ACPNetwork,
         HVDCTwoTerminalLossless,
         ipopt_optimizer;
         sys_builder = _c_sys5_with_asymmetric_hvdc_tie,
@@ -213,7 +213,7 @@ end
 
 @testset "HVDCTwoTerminalLossless reactive power is bounded under native AC formulations" begin
     for network_formulation in
-        (ACPNetworkModel, ACRNetworkModel, IVRNetworkModel, LPACCNetworkModel)
+        (ACPNetwork, ACRNetwork, IVRNetwork, LPACCNetwork)
         model, build_status, _, _ = _build_hvdc_model(
             network_formulation, HVDCTwoTerminalLossless, ipopt_optimizer,
         )
@@ -253,7 +253,7 @@ end
         hvdc = _no_reactive_hvdc(hvdc_type, arc)
         PSY.add_component!(sys, hvdc)
 
-        template = get_thermal_dispatch_template_network(NetworkModel(ACPNetworkModel))
+        template = get_thermal_dispatch_template_network(NetworkModel(ACPNetwork))
         set_device_model!(template, DeviceModel(hvdc_type, HVDCTwoTerminalLossless))
         model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
         output_dir = mktempdir(; cleanup = true)
@@ -277,7 +277,7 @@ end
 
 @testset "HVDCTwoTerminalLossless builds and solves under native NFA and DCPLL" begin
     for (network_formulation, optimizer) in
-        ((NFANetworkModel, HiGHS_optimizer), (DCPLLNetworkModel, ipopt_optimizer))
+        ((NFANetwork, HiGHS_optimizer), (DCPLLNetwork, ipopt_optimizer))
         model, build_status, from_no, to_no =
             _build_hvdc_model(network_formulation, HVDCTwoTerminalLossless, optimizer)
         @test build_status == IOM.ModelBuildStatus.BUILT
@@ -300,7 +300,7 @@ end
 # testset below covers solves.
 @testset "HVDCTwoTerminalDispatch under native AC formulations is active-power-only" begin
     for network_formulation in
-        (ACPNetworkModel, ACRNetworkModel, IVRNetworkModel, LPACCNetworkModel)
+        (ACPNetwork, ACRNetwork, IVRNetwork, LPACCNetwork)
         model, build_status, from_no, to_no =
             _build_hvdc_model(network_formulation, HVDCTwoTerminalDispatch, ipopt_optimizer)
         @test build_status == IOM.ModelBuildStatus.BUILT
@@ -329,7 +329,7 @@ end
 
 @testset "HVDCTwoTerminalPiecewiseLoss under native AC formulations is active-power-only" begin
     for network_formulation in
-        (ACPNetworkModel, ACRNetworkModel, IVRNetworkModel, LPACCNetworkModel)
+        (ACPNetwork, ACRNetwork, IVRNetwork, LPACCNetwork)
         model, build_status, from_no, to_no = _build_hvdc_model(
             network_formulation, HVDCTwoTerminalPiecewiseLoss, ipopt_optimizer,
         )
@@ -358,7 +358,7 @@ end
 # The DC natives share the Dispatch nodal wiring path with the AC natives.
 @testset "HVDCTwoTerminalDispatch wired into the DC-native nodal balances" begin
     for (network_formulation, optimizer) in
-        ((DCPNetworkModel, HiGHS_optimizer), (NFANetworkModel, HiGHS_optimizer))
+        ((DCPNetwork, HiGHS_optimizer), (NFANetwork, HiGHS_optimizer))
         model, build_status, from_no, to_no =
             _build_hvdc_model(network_formulation, HVDCTwoTerminalDispatch, optimizer)
         @test build_status == IOM.ModelBuildStatus.BUILT
@@ -381,9 +381,9 @@ end
 # MINLP, out of test scope: build+wiring only there, solve under DCP/NFA (both MILP).
 @testset "HVDCTwoTerminalPiecewiseLoss wired into the DC-native nodal balances" begin
     for (network_formulation, optimizer, run_solve) in (
-        (DCPNetworkModel, HiGHS_optimizer, true),
-        (NFANetworkModel, HiGHS_optimizer, true),
-        (DCPLLNetworkModel, ipopt_optimizer, false),
+        (DCPNetwork, HiGHS_optimizer, true),
+        (NFANetwork, HiGHS_optimizer, true),
+        (DCPLLNetwork, ipopt_optimizer, false),
     )
         model, build_status, from_no, to_no = _build_hvdc_model(
             network_formulation, HVDCTwoTerminalPiecewiseLoss, optimizer,
@@ -410,10 +410,10 @@ end
     end
 end
 
-@testset "HVDCTwoTerminalUnbounded builds under CopperPlateNetworkModel" begin
+@testset "HVDCTwoTerminalUnbounded builds under CopperPlateNetwork" begin
     model, build_status, _, _ =
         _build_hvdc_model(
-            CopperPlateNetworkModel,
+            CopperPlateNetwork,
             HVDCTwoTerminalUnbounded,
             HiGHS_optimizer,
         )
@@ -514,7 +514,7 @@ function _hvdc_net_received(container)
 end
 
 @testset "HVDCFlowCalculationConstraint ties received HVDC flows to the PWL loss segments" begin
-    for network_formulation in (PTDFNetworkModel, DCPNetworkModel, NFANetworkModel)
+    for network_formulation in (PTDFNetwork, DCPNetwork, NFANetwork)
         model, build_status, _, _ = _build_hvdc_model(
             network_formulation,
             HVDCTwoTerminalPiecewiseLoss,
@@ -530,9 +530,9 @@ end
     end
 end
 
-@testset "HVDCTwoTerminalPiecewiseLoss builds, wires losses, and solves under CopperPlateNetworkModel" begin
+@testset "HVDCTwoTerminalPiecewiseLoss builds, wires losses, and solves under CopperPlateNetwork" begin
     model, build_status, from_no, to_no = _build_hvdc_model(
-        CopperPlateNetworkModel,
+        CopperPlateNetwork,
         HVDCTwoTerminalPiecewiseLoss,
         HiGHS_optimizer;
         sys_builder = _c_sys5_with_lossy_hvdc_tie,
@@ -571,7 +571,7 @@ end
 
 @testset "HVDCTwoTerminalPiecewiseLoss with relaxed binaries" begin
     sys, _, _ = _c_sys5_with_lossy_hvdc_tie()
-    template = get_thermal_dispatch_template_network(NetworkModel(DCPNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(DCPNetwork))
     set_device_model!(
         template,
         DeviceModel(
@@ -626,9 +626,9 @@ function _two_area_sys_with_lossy_hvdc_tie()
     return sys
 end
 
-@testset "HVDCTwoTerminalPiecewiseLoss is a genuine inter-area interchange under AreaBalanceNetworkModel" begin
+@testset "HVDCTwoTerminalPiecewiseLoss is a genuine inter-area interchange under AreaBalanceNetwork" begin
     sys = _two_area_sys_with_lossy_hvdc_tie()
-    template = get_thermal_dispatch_template_network(NetworkModel(AreaBalanceNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(AreaBalanceNetwork))
     set_device_model!(
         template, DeviceModel(TwoTerminalGenericHVDCLine, HVDCTwoTerminalPiecewiseLoss),
     )
@@ -669,8 +669,8 @@ end
 # balances, where the terminal flows cannot carry the loss.
 @testset "HVDCTwoTerminalDispatch losses enter the nodal balances through the flow coupling" begin
     for (network_formulation, optimizer, run_solve) in (
-        (DCPNetworkModel, HiGHS_optimizer, true),
-        (ACPNetworkModel, ipopt_optimizer, false),
+        (DCPNetwork, HiGHS_optimizer, true),
+        (ACPNetwork, ipopt_optimizer, false),
     )
         model, build_status, from_no, to_no = _build_hvdc_model(
             network_formulation,
@@ -844,7 +844,7 @@ end
 
 @testset "Incremental-curve PWL loss builds and wires the segment coefficients" begin
     model, build_status, _, _ = _build_hvdc_model(
-        DCPNetworkModel,
+        DCPNetwork,
         HVDCTwoTerminalPiecewiseLoss,
         HiGHS_optimizer;
         sys_builder = _c_sys5_with_incremental_loss_hvdc_tie,
@@ -931,7 +931,7 @@ end
 
 function _copperplate_islands_model(sys, hvdc_formulations...; kwargs...)
     template = get_thermal_dispatch_template_network(
-        NetworkModel(CopperPlateNetworkModel; kwargs...))
+        NetworkModel(CopperPlateNetwork; kwargs...))
     for formulation in hvdc_formulations
         set_device_model!(template, DeviceModel(TwoTerminalGenericHVDCLine, formulation))
     end
@@ -1067,7 +1067,7 @@ end
         (from_to = (min = 0.0 * u"MW", max = 50.0 * u"MW"),
             to_from = (min = 0.0 * u"MW", max = 30.0 * u"MW")),
     )
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(
         template,
         DeviceModel(
@@ -1102,7 +1102,7 @@ end
     @test JuMP.lower_bound(ptf["probe_ofl", t]) ≈ -0.5
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 
-    template_off = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template_off = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(
         template_off,
         DeviceModel(
@@ -1131,7 +1131,7 @@ end
         (from_to = (min = 0.0 * u"MW", max = 50.0 * u"MW"),
             to_from = (min = 0.0 * u"MW", max = 30.0 * u"MW")),
     )
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(
         template,
         DeviceModel(TwoTerminalGenericHVDCLine, HVDCTwoTerminalLossless),

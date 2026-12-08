@@ -26,7 +26,7 @@ function get_initial_conditions_template(model::IOM.AbstractOptimizationModel)
     network_model.modeled_branch_types =
         get_modeled_branch_types(get_network_model(model.template))
     ic_template = PowerOperationsProblemTemplate(network_model)
-    ic_template.hvdc_network_model = get_hvdc_network_model(model.template)
+    ic_template.hvdc_network_formulation = get_hvdc_network_formulation(model.template)
     # Do not copy events here for initialization
     for device_model in values(get_device_models(model.template))
         base_model = get_initial_conditions_device_model(model, device_model)

@@ -59,13 +59,13 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
             push!(device_keys_to_delete, k)
         elseif models_reactive_power(get_formulation(device_model)) &&
                !network_has_reactive_power(network_formulation)
-            @info "Device model $(k) models reactive power but network model $(network_formulation) has no reactive power; dropping it from the template" _group =
+            @info "Device model $(k) models reactive power but network formulation $(network_formulation) has no reactive power; dropping it from the template" _group =
                 IOM.LOG_GROUP_MODELS_VALIDATION
             push!(device_keys_to_delete, k)
         elseif !_formulation_supports_network(get_formulation(device_model), network_model)
             throw(
                 IS.ConflictingInputsError(
-                    "Device model $(k) with formulation $(get_formulation(device_model)) has no construct path for network model $(network_formulation). Use a network model this formulation supports, change the formulation, or remove the device from the template.",
+                    "Device model $(k) with formulation $(get_formulation(device_model)) has no construct path for network formulation $(network_formulation). Use a network model this formulation supports, change the formulation, or remove the device from the template.",
                 ),
             )
         end
@@ -89,14 +89,14 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
             push!(branch_keys_to_delete, k)
         elseif models_reactive_power(get_formulation(device_model)) &&
                !network_has_reactive_power(network_formulation)
-            @info "Branch model $(k) models reactive power but network model $(network_formulation) has no reactive power; dropping it from the template" _group =
+            @info "Branch model $(k) models reactive power but network formulation $(network_formulation) has no reactive power; dropping it from the template" _group =
                 IOM.LOG_GROUP_MODELS_VALIDATION
             push!(branch_keys_to_delete, k)
             push!(unmodeled_branch_types, get_component_type(device_model))
         elseif !_formulation_supports_network(get_formulation(device_model), network_model)
             throw(
                 IS.ConflictingInputsError(
-                    "Branch model $(k) with formulation $(get_formulation(device_model)) has no construct path for network model $(network_formulation). Use a network model this formulation supports, change the formulation, or remove the branch from the template.",
+                    "Branch model $(k) with formulation $(get_formulation(device_model)) has no construct path for network formulation $(network_formulation). Use a network model this formulation supports, change the formulation, or remove the branch from the template.",
                 ),
             )
         else
@@ -162,10 +162,13 @@ end
 _interface_contributor_has_flow(
     ::PSY.ACTransmission,
     ::Type{N},
-) where {N <: AbstractNetworkModel} = branches_modeled(N)
-_interface_contributor_has_flow(::PSY.AreaInterchange, ::Type{<:AbstractNetworkModel}) =
+) where {N <: AbstractNetworkFormulation} = branches_modeled(N)
+_interface_contributor_has_flow(
+    ::PSY.AreaInterchange,
+    ::Type{<:AbstractNetworkFormulation},
+) =
     true
-_interface_contributor_has_flow(::PSY.Device, ::Type{<:AbstractNetworkModel}) = false
+_interface_contributor_has_flow(::PSY.Device, ::Type{<:AbstractNetworkFormulation}) = false
 
 function _check_filter(key::Symbol, model::Union{DeviceModel, ServiceModel})
     # Without this check, the model ignores the attribute and includes every component.
@@ -236,7 +239,7 @@ function _check_interface_branches(
     template::PowerOperationsProblemTemplate,
     sys::PSY.System,
     ::NetworkModel{N},
-) where {N <: AbstractNetworkModel}
+) where {N <: AbstractNetworkFormulation}
     problems = String[]
     modeled_names = Dict{DataType, Set{String}}()
     for service_model in values(get_service_models(template))
@@ -301,7 +304,7 @@ function _interface_branch_problems!(
     sys::PSY.System,
     interface::PSY.TransmissionInterface,
     ::Type{N},
-) where {N <: AbstractNetworkModel}
+) where {N <: AbstractNetworkFormulation}
     unmodeled = Dict{DataType, Vector{String}}()
     excluded = Dict{DataType, Vector{String}}()
     for branch in PSY.get_contributing_devices(sys, interface)
@@ -364,7 +367,7 @@ end
 # `PostContingencyBranchRatingTimeSeriesParameter` and the operational-limit time series
 # are only honored by the
 # `StaticBranch` (pre-contingency PTDF / DCP / ACP) and
-# `AbstractSecurityConstrainedStaticBranch` constructors. Any other
+# `AbstractSecurityConstrainedStaticBranchFormulation` constructors. Any other
 # formulation that carries any of these series passes validation but never builds a
 # usable parameter container, so the series would be silently ignored —
 # reject it up front instead. `StaticBranchUnbounded` enforces no flow limits
@@ -384,7 +387,7 @@ function _check_branch_rating_time_series_formulation!(
         )
             _any_component_has_branch_rating_ts(P, device_model, sys) || continue
             _time_series_enforced(P, device_model) || continue
-            if B <: StaticBranch || B <: AbstractSecurityConstrainedStaticBranch
+            if B <: StaticBranch || B <: AbstractSecurityConstrainedStaticBranchFormulation
                 continue
             elseif B <: StaticBranchUnbounded
                 @warn "$(P) is attached to $(D) components but $(B) does not \
@@ -395,8 +398,8 @@ function _check_branch_rating_time_series_formulation!(
             else
                 throw(
                     IS.ConflictingInputsError(
-                        "$(P) is only supported with the StaticBranch or \
-                        AbstractSecurityConstrainedStaticBranch formulations, \
+                        "$(P) is only supported with StaticBranch or a subtype of \
+                        AbstractSecurityConstrainedStaticBranchFormulation, \
                         but branch type $(D) was configured with $(B). Remove \
                         the $(_time_series_label(P)) from the components or \
                         change the formulation.",
@@ -548,12 +551,12 @@ function _check_power_flow_evaluations(
 end
 
 _check_topology_schedule_formulation(
-    ::Type{<:Union{AbstractPTDFNetworkModel, DCPNetworkModel}},
+    ::Type{<:Union{AbstractPTDFNetworkFormulation, DCPNetwork}},
     ::Vector,
 ) = nothing
 
 function _check_topology_schedule_formulation(
-    ::Type{<:Union{CopperPlateNetworkModel, AreaBalanceNetworkModel}},
+    ::Type{<:Union{CopperPlateNetwork, AreaBalanceNetwork}},
     branches::Vector,
 )
     @warn "Branch schedules are ignored by this network formulation, which models no \
@@ -569,8 +572,8 @@ function _check_topology_schedule_formulation(::Type{T}, branches::Vector) where
     isempty(ac_branches) && return
     throw(
         IS.ConflictingInputsError(
-            "Scheduled AC branch outages and switching are supported by PTDFNetworkModel, \
-             AreaPTDFNetworkModel and DCPNetworkModel; $(T) cannot model them, only \
+            "Scheduled AC branch outages and switching are supported by PTDFNetwork, \
+             AreaPTDFNetwork and DCPNetwork; $(T) cannot model them, only \
              injector and HVDC line schedules. Scheduled AC branches: \
              $(join(PSY.get_name.(ac_branches), ", "))",
         ),
@@ -628,17 +631,17 @@ _time_series_type_mismatch(component, ts_name, ts_type) = IS.ConflictingInputsEr
     transform_single_time_series!, or add it directly as $(ts_type).",
 )
 
-# Whether an `AbstractSecurityConstrainedStaticBranch` has a `construct_device!`
+# Whether an `AbstractSecurityConstrainedStaticBranchFormulation` has a `construct_device!`
 # path for this network model. The MODF post-contingency flow is a lossless
 # linear DC construct, so only PTDF/AreaPTDF/DCP build full post-contingency
 # limits; NFA/CopperPlate/AreaBalance are intentional no-ops. The fallback
 # returns `false` so the AC and lossy networks fail fast at validation instead
 # of hitting a `MethodError` during build.
-_sc_branch_network_supported(::NetworkModel{<:AbstractPTDFNetworkModel}) = true
-_sc_branch_network_supported(::NetworkModel{DCPNetworkModel}) = true
-_sc_branch_network_supported(::NetworkModel{NFANetworkModel}) = true
-_sc_branch_network_supported(::NetworkModel{CopperPlateNetworkModel}) = true
-_sc_branch_network_supported(::NetworkModel{AreaBalanceNetworkModel}) = true
+_sc_branch_network_supported(::NetworkModel{<:AbstractPTDFNetworkFormulation}) = true
+_sc_branch_network_supported(::NetworkModel{DCPNetwork}) = true
+_sc_branch_network_supported(::NetworkModel{NFANetwork}) = true
+_sc_branch_network_supported(::NetworkModel{CopperPlateNetwork}) = true
+_sc_branch_network_supported(::NetworkModel{AreaBalanceNetwork}) = true
 _sc_branch_network_supported(::NetworkModel) = false
 
 """
@@ -653,7 +656,7 @@ abstract type NetworkSupport end
 struct AllNetworks <: NetworkSupport end
 """
 Formulation needs a full AC network; the linear-programming AC cold-start approximation
-(LPACC, [`LPACCNetworkModel`](@ref)) linearizes the reactive layer and cannot build it.
+(LPACC, [`LPACCNetwork`](@ref)) linearizes the reactive layer and cannot build it.
 """
 struct AllNetworksExceptLPACC <: NetworkSupport end
 """
@@ -665,7 +668,7 @@ rejected instead of dropped.
 struct ReactiveNetworksOnly <: NetworkSupport end
 """
 Formulation places power at individual buses, so the aggregated balances
-([`CopperPlateNetworkModel`](@ref), [`AreaBalanceNetworkModel`](@ref)) cannot build it.
+([`CopperPlateNetwork`](@ref), [`AreaBalanceNetwork`](@ref)) cannot build it.
 """
 struct NodalNetworksOnly <: NetworkSupport end
 
@@ -704,18 +707,18 @@ end
 _supports_network(::AllNetworks, ::NetworkModel) = true
 
 _supports_network(::AllNetworksExceptLPACC, ::NetworkModel) = true
-_supports_network(::AllNetworksExceptLPACC, ::NetworkModel{LPACCNetworkModel}) = false
+_supports_network(::AllNetworksExceptLPACC, ::NetworkModel{LPACCNetwork}) = false
 
 _supports_network(::ReactiveNetworksOnly, ::NetworkModel) = false
 
 _supports_network(::NodalNetworksOnly, ::NetworkModel) = true
 _supports_network(
     ::NodalNetworksOnly,
-    ::NetworkModel{<:Union{CopperPlateNetworkModel, AreaBalanceNetworkModel}},
+    ::NetworkModel{<:Union{CopperPlateNetwork, AreaBalanceNetwork}},
 ) = false
 _supports_network(
     ::ReactiveNetworksOnly,
-    ::NetworkModel{<:AbstractReactivePowerNetworkModel},
+    ::NetworkModel{<:AbstractReactivePowerNetworkFormulation},
 ) = true
 
 # Validation-time counterpart of the `supports_flow_slacks` gate (see
@@ -727,7 +730,7 @@ function _validate_branch_slack_request(
     key::Symbol,
     device_model::IOM.DeviceModel,
     ::Type{N},
-) where {N <: AbstractNetworkModel}
+) where {N <: AbstractNetworkFormulation}
     get_use_slacks(device_model) || return
     F = get_formulation(device_model)
     supports_flow_slacks(F, N) && return
@@ -765,7 +768,10 @@ function _check_flow_slack_support(
 end
 
 _is_security_constrained(
-    ::DeviceModel{<:PSY.ACTransmission, <:AbstractSecurityConstrainedStaticBranch},
+    ::DeviceModel{
+        <:PSY.ACTransmission,
+        <:AbstractSecurityConstrainedStaticBranchFormulation,
+    },
 ) = true
 _is_security_constrained(::DeviceModel) = false
 
@@ -783,7 +789,7 @@ _has_unsupported_phase(::DeviceModel) = false
 # branch type (`requires_all_branch_models`), so every transformer is in some model's cache.
 function _check_security_constrained_phase_control(
     branch_models::IOM.BranchModelContainer,
-    network_model::NetworkModel{<:AbstractDCPLLNetworkModel},
+    network_model::NetworkModel{<:AbstractDCPLLNetworkFormulation},
 )
     any(_is_security_constrained(m) for m in values(branch_models)) || return
     any(_has_unsupported_phase(m) for m in values(branch_models)) && throw(
@@ -801,13 +807,13 @@ _check_security_constrained_phase_control(::IOM.BranchModelContainer, ::NetworkM
 function _check_security_constrained_network(
     branch_model::DeviceModel{<:PSY.ACTransmission, B},
     network_model::NetworkModel,
-) where {B <: AbstractSecurityConstrainedStaticBranch}
+) where {B <: AbstractSecurityConstrainedStaticBranchFormulation}
     _sc_branch_network_supported(network_model) || throw(
         IS.ConflictingInputsError(
-            "$(B) is not supported with network model \
+            "$(B) is not supported with network formulation \
             $(get_network_formulation(network_model)). Supported network \
-            models are PTDF, AreaPTDF and DCP. Security-constrained \
-            branches are not available on AC or lossy network models \
+            formulations are PTDF, AreaPTDF and DCP. Security-constrained \
+            branches are not available on AC or lossy network formulations \
             (ACP/ACR/IVR/LPACC/DCPLL) because the MODF post-contingency \
             formulation is a lossless linear DC construct. NFA, \
             CopperPlate and AreaBalance are inert for \
@@ -834,10 +840,10 @@ _check_security_constrained_reserve_network(::NetworkModel, ::ServiceModel) = no
 _check_security_constrained_reserve_network(
     ::NetworkModel{
         <:Union{
-            CopperPlateNetworkModel,
-            PTDFNetworkModel,
-            AreaPTDFNetworkModel,
-            AreaBalanceNetworkModel,
+            CopperPlateNetwork,
+            PTDFNetwork,
+            AreaPTDFNetwork,
+            AreaBalanceNetwork,
         },
     },
     ::ServiceModel{<:PSY.Service, <:AbstractSecurityConstrainedReservesFormulation},
@@ -850,9 +856,9 @@ function _check_security_constrained_reserve_network(
     throw(
         IS.ConflictingInputsError(
             "Security-constrained reserve formulations are not supported with network \
-            model $(get_network_formulation(network_model)). Supported network models \
-            are CopperPlateNetworkModel, PTDFNetworkModel, AreaPTDFNetworkModel and \
-            AreaBalanceNetworkModel.",
+            formulation $(get_network_formulation(network_model)). Supported network formulations \
+            are CopperPlateNetwork, PTDFNetwork, AreaPTDFNetwork and \
+            AreaBalanceNetwork.",
         ),
     )
 end
@@ -962,8 +968,8 @@ end
 # (component, tag) RegulatedVoltageMagnitude aux variable, so the same clash is
 # solver-infeasibility, not a silent override — those networks skip the check.
 _voltage_regulation_can_collide(::NetworkModel) = false
-_voltage_regulation_can_collide(::NetworkModel{ACPNetworkModel}) = true
-_voltage_regulation_can_collide(::NetworkModel{LPACCNetworkModel}) = true
+_voltage_regulation_can_collide(::NetworkModel{ACPNetwork}) = true
+_voltage_regulation_can_collide(::NetworkModel{LPACCNetwork}) = true
 
 # (device name, regulated ACBus) for the components this model puts in a voltage-
 # control mode. Default: nothing regulates voltage (DeviceModelForBranches is a
@@ -1135,7 +1141,7 @@ function _build_device_model_outages!(
         if !covered
             @warn "Outage $(outage_id) is attached to component(s) of \
                    type $(collect(attached_types)), but no DeviceModel with \
-                   an AbstractSecurityConstrainedStaticBranch formulation \
+                   an AbstractSecurityConstrainedStaticBranchFormulation \
                    covers those types; it will not contribute any \
                    post-contingency constraints." _group =
                 IOM.LOG_GROUP_MODELS_VALIDATION
@@ -1152,7 +1158,7 @@ end
 function _sc_branch_models(template::IOM.AbstractProblemTemplate)
     return IOM.DeviceModelForBranches[
         m for m in values(get_branch_models(template)) if
-        get_formulation(m) <: AbstractSecurityConstrainedStaticBranch
+        get_formulation(m) <: AbstractSecurityConstrainedStaticBranchFormulation
     ]
 end
 

@@ -62,7 +62,7 @@ end
 
 function _external_template(evaluations)
     return get_template_dispatch_with_network(
-        NetworkModel(PTDFNetworkModel);
+        NetworkModel(PTDFNetwork);
         evaluations = evaluations,
     )
 end
@@ -71,7 +71,7 @@ end
     ec = IOM.EvaluationContainer()
     IOM.add_evaluator!(ec, CountingEvaluator, CountingEvaluator())
     template = PowerOperationsProblemTemplate(
-        NetworkModel(PTDFNetworkModel);
+        NetworkModel(PTDFNetwork);
         evaluations = ec,
     )
     @test IOM.get_evaluations(template) === ec
@@ -151,7 +151,7 @@ end
 
 @testset "A standalone aux variable reads the template matrix through the solve context" begin
     sys = build_system(PSITestSystems, "c_sys5_uc")
-    template = get_template_dispatch_with_network(NetworkModel(PTDFNetworkModel))
+    template = get_template_dispatch_with_network(NetworkModel(PTDFNetwork))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           ModelBuildStatus.BUILT
@@ -175,7 +175,7 @@ end
 @testset "A rebuild makes new evaluation data and keeps the network data" begin
     sys = build_system(PSITestSystems, "c_sys5_uc")
     template = get_template_dispatch_with_network(
-        NetworkModel(PTDFNetworkModel);
+        NetworkModel(PTDFNetwork);
         evaluations = power_flow_evaluations(ACPowerFlow()),
     )
     # A simulation model rebuilds with these settings.
@@ -265,7 +265,7 @@ function _copy_case_system_and_template(sc, klu, outages, evaluations)
     if klu
         network_source = _klu_ptdf_source(sys)
     end
-    network_model = NetworkModel(PTDFNetworkModel; network_source = network_source)
+    network_model = NetworkModel(PTDFNetwork; network_source = network_source)
     if outages
         return sys, _sc_pf_template(network_model; evaluations = evaluations)
     end

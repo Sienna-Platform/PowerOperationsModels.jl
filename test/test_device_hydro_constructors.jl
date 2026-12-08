@@ -1,11 +1,11 @@
 #########################################
 #### RESERVOIR BUDGET DISPATCH TESTS ####
 #########################################
-@testset "Hydro DCPLossLess with HydroTurbineEnergyDispatch and HydroEnergyModelReservoir (with budget) Formulations" begin
+@testset "Hydro DCPLossLess with HydroTurbineEnergyDispatch and HydroReservoirEnergy (with budget) Formulations" begin
     turbine_model = DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch)
     reservoir_model = DeviceModel(
         HydroReservoir,
-        HydroEnergyModelReservoir;
+        HydroReservoirEnergy;
         attributes = Dict{String, Any}(
             "energy_target" => false,
             "hydro_budget" => true,
@@ -15,18 +15,18 @@
     c_sys5_hyd = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")
 
     # No Parameters Testing
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_hyd)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_hyd)
     mock_construct_device!(model, turbine_model)
     mock_construct_device!(model, reservoir_model)
     moi_tests(model, 120, 0, 25, 24, 24, false)
     psi_checkobjfun_test(model, GAEVF)
 end
 
-@testset "Hydro ACPNetworkModel with HydroTurbineEnergyDispatch and HydroEnergyModelReservoir (with budget) Formulations" begin
+@testset "Hydro ACPNetwork with HydroTurbineEnergyDispatch and HydroReservoirEnergy (with budget) Formulations" begin
     turbine_model = DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch)
     reservoir_model = DeviceModel(
         HydroReservoir,
-        HydroEnergyModelReservoir;
+        HydroReservoirEnergy;
         use_slacks = true,
         attributes = Dict{String, Any}(
             "energy_target" => false,
@@ -37,7 +37,7 @@ end
     c_sys5_hyd = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")
 
     # No Parameters Testing
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_hyd)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_hyd)
     mock_construct_device!(model, turbine_model)
     mock_construct_device!(model, reservoir_model)
     moi_tests(model, 192, 0, 49, 48, 24, false)
@@ -48,11 +48,11 @@ end
 #### RESERVOIR BUDGET COMMITMENT TESTS ####
 ###########################################
 
-@testset "Hydro DCPLossLess with HydroTurbineEnergyCommitment and HydroEnergyModelReservoir (with budget) Formulations" begin
+@testset "Hydro DCPLossLess with HydroTurbineEnergyCommitment and HydroReservoirEnergy (with budget) Formulations" begin
     turbine_model = DeviceModel(HydroTurbine, HydroTurbineEnergyCommitment)
     reservoir_model = DeviceModel(
         HydroReservoir,
-        HydroEnergyModelReservoir;
+        HydroReservoirEnergy;
         attributes = Dict{String, Any}(
             "energy_target" => false,
             "hydro_budget" => true,
@@ -62,18 +62,18 @@ end
     c_sys5_hyd = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")
 
     # No Parameters Testing
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_hyd)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_hyd)
     mock_construct_device!(model, turbine_model)
     mock_construct_device!(model, reservoir_model)
     moi_tests(model, 144, 0, 25, 24, 24, true)
     psi_checkobjfun_test(model, GAEVF)
 end
 
-@testset "Hydro ACPNetworkModel with HydroTurbineEnergyCommitment and HydroEnergyModelReservoir (with budget) Formulations" begin
+@testset "Hydro ACPNetwork with HydroTurbineEnergyCommitment and HydroReservoirEnergy (with budget) Formulations" begin
     turbine_model = DeviceModel(HydroTurbine, HydroTurbineEnergyCommitment)
     reservoir_model = DeviceModel(
         HydroReservoir,
-        HydroEnergyModelReservoir;
+        HydroReservoirEnergy;
         attributes = Dict{String, Any}(
             "energy_target" => false,
             "hydro_budget" => true,
@@ -83,7 +83,7 @@ end
     c_sys5_hyd = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")
 
     # No Parameters Testing
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_hyd)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_hyd)
     mock_construct_device!(model, turbine_model)
     mock_construct_device!(model, reservoir_model)
     moi_tests(model, 168, 0, 49, 48, 24, true)
@@ -94,11 +94,11 @@ end
 #### RESERVOIR TARGET DISPATCH TESTS ####
 #########################################
 
-@testset "Hydro DCPLossLess with HydroTurbineEnergyDispatch and HydroEnergyModelReservoir (with target) Formulations" begin
+@testset "Hydro DCPLossLess with HydroTurbineEnergyDispatch and HydroReservoirEnergy (with target) Formulations" begin
     turbine_model = DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch)
     reservoir_model = DeviceModel(
         HydroReservoir,
-        HydroEnergyModelReservoir;
+        HydroReservoirEnergy;
         attributes = Dict{String, Any}(
             "energy_target" => true,
             "hydro_budget" => false,
@@ -108,18 +108,18 @@ end
     c_sys5_hyd = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")
 
     # No Parameters Testing
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_hyd)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_hyd)
     mock_construct_device!(model, turbine_model)
     mock_construct_device!(model, reservoir_model)
     moi_tests(model, 120, 0, 24, 24, 25, false)
     psi_checkobjfun_test(model, GAEVF)
 end
 
-@testset "Hydro ACPNetworkModel with HydroTurbineEnergyDispatch and HydroEnergyModelReservoir (with target) Formulations" begin
+@testset "Hydro ACPNetwork with HydroTurbineEnergyDispatch and HydroReservoirEnergy (with target) Formulations" begin
     turbine_model = DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch)
     reservoir_model = DeviceModel(
         HydroReservoir,
-        HydroEnergyModelReservoir;
+        HydroReservoirEnergy;
         attributes = Dict{String, Any}(
             "energy_target" => true,
             "hydro_budget" => false,
@@ -129,7 +129,7 @@ end
     c_sys5_hyd = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")
 
     # No Parameters Testing
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_hyd)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_hyd)
     mock_construct_device!(model, turbine_model)
     mock_construct_device!(model, reservoir_model)
     moi_tests(model, 144, 0, 48, 48, 25, false)
@@ -137,20 +137,20 @@ end
 end
 
 # A turbine at efficiency η draws P / η from its head reservoir to deliver P.
-@testset "HydroEnergyModelReservoir drains a HydroTurbine's output over its efficiency" begin
+@testset "HydroReservoirEnergy drains a HydroTurbine's output over its efficiency" begin
     efficiency = 0.8
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy"))
     turbine = first(get_components(HydroTurbine, sys))
     set_efficiency!(turbine, efficiency)
     reservoir = only(get_connected_head_reservoirs(sys, turbine))
 
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
     mock_construct_device!(model, DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch))
     mock_construct_device!(
         model,
         DeviceModel(
             HydroReservoir,
-            HydroEnergyModelReservoir;
+            HydroReservoirEnergy;
             attributes = Dict{String, Any}(
                 "energy_target" => false,
                 "hydro_budget" => true,
@@ -178,7 +178,7 @@ end
 end
 
 # The tail reservoir gains the water energy the head gives up, so a round trip conserves it.
-@testset "HydroEnergyModelReservoir tail mirrors the head" begin
+@testset "HydroReservoirEnergy tail mirrors the head" begin
     function net_coefficient(container, reservoir, variable)
         incoming =
             IOM.get_expression(container, TotalHydroPowerReservoirIncoming, HydroReservoir)
@@ -187,7 +187,7 @@ end
         return JuMP.coefficient(incoming[reservoir, 1], variable) -
                JuMP.coefficient(outgoing[reservoir, 1], variable)
     end
-    reservoir_model = DeviceModel(HydroReservoir, HydroEnergyModelReservoir;
+    reservoir_model = DeviceModel(HydroReservoir, HydroReservoirEnergy;
         attributes = Dict{String, Any}("energy_target" => false))
 
     sys = deepcopy(
@@ -207,7 +207,7 @@ end
     @test efficiency.turbine < 1.0 && efficiency.pump < 1.0
     head = get_name(only(get_connected_head_reservoirs(sys, pump)))
     tail = get_name(only(get_connected_tail_reservoirs(sys, pump)))
-    model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, CopperPlateNetwork, sys)
     mock_construct_device!(model, DeviceModel(HydroPumpTurbine, HydroPumpEnergyDispatch))
     mock_construct_device!(model, reservoir_model)
     container = IOM.get_optimization_container(model)
@@ -235,7 +235,7 @@ end
     inflow = get_time_series(Deterministic, head_reservoir, "inflow")
     add_time_series!(sys, tail_reservoir, inflow)
     head = get_name(head_reservoir)
-    model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, CopperPlateNetwork, sys)
     mock_construct_device!(model, DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch))
     mock_construct_device!(model, reservoir_model)
     container = IOM.get_optimization_container(model)
@@ -251,10 +251,10 @@ end
 
 @testset "Solving ED Hydro System using Dispatch Run of River" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_hy")
-    networks = [ACPNetworkModel, DCPNetworkModel]
+    networks = [ACPNetwork, DCPNetwork]
 
     test_outputs =
-        Dict{Any, Float64}(ACPNetworkModel => 136581.41, DCPNetworkModel => 135382.37)
+        Dict{Any, Float64}(ACPNetwork => 136581.41, DCPNetwork => 135382.37)
 
     for net in networks
         @testset "HydroRoR ED model $(net)" begin
@@ -280,7 +280,7 @@ end
 
 @testset "Solving ED Hydro System using Commitment Run of River" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_hy")
-    net = CopperPlateNetworkModel
+    net = CopperPlateNetwork
 
     template = get_thermal_dispatch_template_network(net)
     set_device_model!(template, HydroDispatch, HydroCommitmentRunOfRiver)
@@ -296,7 +296,7 @@ end
 
 # currently broken due to PSB lagging behind.
 @testset "Test Reserves from Hydro with RunOfRiver" begin
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, HydroTurbine, HydroDispatchRunOfRiver)
     set_service_model!(
@@ -331,12 +331,12 @@ end
 
 @testset "Solving ED Hydro System using Dispatch with Reservoir" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")
-    networks = [ACPNetworkModel, DCPNetworkModel]
+    networks = [ACPNetwork, DCPNetwork]
     turbine_model = DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch)
     models = [
         DeviceModel(
             HydroReservoir,
-            HydroEnergyModelReservoir;
+            HydroReservoirEnergy;
             attributes = Dict{String, Any}(
                 "energy_target" => true,
                 "hydro_budget" => false,
@@ -344,7 +344,7 @@ end
         ),
         DeviceModel(
             HydroReservoir,
-            HydroEnergyModelReservoir;
+            HydroReservoirEnergy;
             attributes = Dict{String, Any}(
                 "energy_target" => false,
                 "hydro_budget" => true,
@@ -352,10 +352,10 @@ end
         ),
     ]
     test_outputs = Dict{Any, Float64}(
-        (ACPNetworkModel, HydroEnergyModelReservoir, true) => 136376.0,
-        (DCPNetworkModel, HydroEnergyModelReservoir, true) => 135405.0,
-        (ACPNetworkModel, HydroEnergyModelReservoir, false) => 173946.0,
-        (DCPNetworkModel, HydroEnergyModelReservoir, false) => 171884.0,
+        (ACPNetwork, HydroReservoirEnergy, true) => 136376.0,
+        (DCPNetwork, HydroReservoirEnergy, true) => 135405.0,
+        (ACPNetwork, HydroReservoirEnergy, false) => 173946.0,
+        (DCPNetwork, HydroReservoirEnergy, false) => 171884.0,
     )
 
     for net in networks
@@ -390,12 +390,12 @@ end
 
 @testset "Solving ED Hydro System using Commitment with Reservoir" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")
-    net = DCPNetworkModel
+    net = DCPNetwork
     turbine_model = DeviceModel(HydroTurbine, HydroTurbineEnergyCommitment)
     models = [
         DeviceModel(
             HydroReservoir,
-            HydroEnergyModelReservoir;
+            HydroReservoirEnergy;
             attributes = Dict{String, Any}(
                 "energy_target" => true,
                 "hydro_budget" => false,
@@ -403,7 +403,7 @@ end
         ),
         DeviceModel(
             HydroReservoir,
-            HydroEnergyModelReservoir;
+            HydroReservoirEnergy;
             attributes = Dict{String, Any}(
                 "energy_target" => false,
                 "hydro_budget" => true,
@@ -411,8 +411,8 @@ end
         ),
     ]
     test_outputs = Dict{Any, Float64}(
-        (DCPNetworkModel, HydroEnergyModelReservoir, true) => 150759.0,
-        (DCPNetworkModel, HydroEnergyModelReservoir, false) => 171884.0,
+        (DCPNetwork, HydroReservoirEnergy, true) => 150759.0,
+        (DCPNetwork, HydroReservoirEnergy, false) => 171884.0,
     )
 
     for reservoir_model in models
@@ -466,7 +466,7 @@ end
     add_time_series!(sys, hy, ts)
     transform_single_time_series!(sys, Hour(24), Hour(24))
 
-    model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, CopperPlateNetwork, sys)
     mock_construct_device!(model, device_model)
     moi_tests(model, 25, 0, 49, 24, 0, false)
     psi_checkobjfun_test(model, GAEVF)
@@ -488,7 +488,7 @@ end
     sys = PSB.build_system(PSITestSystems, "c_sys5_hy"; add_single_time_series = true)
     transform_single_time_series!(sys, Hour(24), Hour(24))
 
-    model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, CopperPlateNetwork, sys)
     mock_construct_device!(model, device_model)
 
     container = IOM.get_optimization_container(model)
@@ -578,7 +578,7 @@ end
     )
         device_model = DeviceModel(HydroDispatch, HydroCommitmentRunOfRiver;
             use_slacks = true, slack_penalty = penalty, attributes = attributes)
-        model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+        model = DecisionModel(MockOperationProblem, CopperPlateNetwork, sys)
         mock_construct_device!(model, device_model)
         container = IOM.get_optimization_container(model)
         budget_key = IOM.ConstraintKey(EnergyBudgetConstraint, HydroDispatch)
@@ -647,7 +647,7 @@ end
     add_time_series!(sys, hy, ts)
     transform_single_time_series!(sys, Hour(24), Hour(24))
 
-    model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, CopperPlateNetwork, sys)
     mock_construct_device!(model, device_model)
     container = IOM.get_optimization_container(model)
     base_power = IOM.get_global_normalization_constant(container)
@@ -727,7 +727,7 @@ end
 
         device_model = DeviceModel(HydroDispatch, formulation;
             attributes = Dict("hydro_budget" => true, "hydro_budget_interval" => interval))
-        model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+        model = DecisionModel(MockOperationProblem, CopperPlateNetwork, sys)
         err = try
             mock_construct_device!(model, device_model)
             nothing
@@ -976,7 +976,7 @@ end
     hy_pump = first(PSY.get_components(HydroPumpTurbine, c_sys5_bat))
     transform_single_time_series!(c_sys5_bat, Hour(24), Hour(24))
 
-    model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, c_sys5_bat)
+    model = DecisionModel(MockOperationProblem, CopperPlateNetwork, c_sys5_bat)
     mock_construct_device!(model, device_model)
     moi_tests(model, 72, 0, 48, 48, 0, true)
     psi_checkobjfun_test(model, GAEVF)
@@ -1000,7 +1000,7 @@ end
             HydroPumpEnergyDispatch;
             attributes = Dict{String, Any}("reservation" => reservation),
         )
-        model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+        model = DecisionModel(MockOperationProblem, CopperPlateNetwork, sys)
         mock_construct_device!(model, device_model)
         container = IOM.get_optimization_container(model)
         JuMP.set_optimizer(IOM.get_jump_model(container), HiGHS_optimizer)
@@ -1097,14 +1097,14 @@ end
     set_level_targets!(res, 0.9)
     template_ed = PowerOperationsProblemTemplate(
         NetworkModel(
-            CopperPlateNetworkModel;
+            CopperPlateNetwork;
         ),
     )
 
     set_device_model!(template_ed, ThermalStandard, ThermalBasicDispatch)
     set_device_model!(template_ed, PowerLoad, StaticPowerLoad)
-    set_device_model!(template_ed, HydroReservoir, HydroWaterFactorModel)
-    set_device_model!(template_ed, HydroTurbine, HydroWaterFactorModel)
+    set_device_model!(template_ed, HydroReservoir, HydroWaterFactor)
+    set_device_model!(template_ed, HydroTurbine, HydroWaterFactor)
 
     model = DecisionModel(
         template_ed,
@@ -1144,10 +1144,10 @@ end
 end
 
 ################################################
-######## HydroWaterModelReservoir TEST #########
+######## HydroReservoirWater TEST #########
 ################################################
 
-@testset "Solve HydroWaterModelReservoir" begin
+@testset "Solve HydroReservoirWater" begin
     output_dir = mktempdir(; cleanup = true)
 
     c_sys5_hy = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
@@ -1156,7 +1156,7 @@ end
 
     template = PowerOperationsProblemTemplate()
     set_device_model!(template, HydroTurbine, HydroTurbineBilinearDispatch)
-    set_device_model!(template, HydroReservoir, HydroWaterModelReservoir)
+    set_device_model!(template, HydroReservoir, HydroReservoirWater)
 
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
@@ -1212,11 +1212,11 @@ end
     sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
     for (filtered, formulation) in (
         (HydroTurbine, HydroTurbineBilinearDispatch),
-        (HydroReservoir, HydroWaterModelReservoir),
+        (HydroReservoir, HydroReservoirWater),
     )
         template = PowerOperationsProblemTemplate()
         set_device_model!(template, HydroTurbine, HydroTurbineBilinearDispatch)
-        set_device_model!(template, HydroReservoir, HydroWaterModelReservoir)
+        set_device_model!(template, HydroReservoir, HydroReservoirWater)
         set_device_model!(
             template,
             DeviceModel(
@@ -1250,7 +1250,7 @@ end
             attributes = Dict("bilinear_approximation" => "bin2"),
         ),
     )
-    set_device_model!(template, HydroReservoir, HydroWaterModelReservoir)
+    set_device_model!(template, HydroReservoir, HydroReservoirWater)
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
 
@@ -1301,7 +1301,7 @@ end
     sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
     template = PowerOperationsProblemTemplate()
     set_device_model!(template, HydroTurbine, HydroTurbineBilinearDispatch)
-    set_device_model!(template, HydroReservoir, HydroWaterModelReservoir)
+    set_device_model!(template, HydroReservoir, HydroReservoirWater)
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
 
@@ -1356,7 +1356,7 @@ end
     end
 end
 
-@testset "Solve HydroWaterModelReservoir with bilinear approximations" begin
+@testset "Solve HydroReservoirWater with bilinear approximations" begin
     output_dir = mktempdir(; cleanup = true)
 
     c_sys5_hy = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
@@ -1372,7 +1372,7 @@ end
             attributes = Dict("bilinear_approximation" => "bin2"),
         ),
     )
-    set_device_model!(template, HydroReservoir, HydroWaterModelReservoir)
+    set_device_model!(template, HydroReservoir, HydroReservoirWater)
 
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
@@ -1423,7 +1423,7 @@ end
     )
 end
 
-@testset "Solve HydroWaterModelReservoir with Budget" begin
+@testset "Solve HydroReservoirWater with Budget" begin
     sys = PSB.build_system(
         PSITestSystems,
         "c_sys5_hy_turbine_head";
@@ -1443,13 +1443,13 @@ end
     add_time_series!(sys, res, budget_ts)
     transform_single_time_series!(sys, Hour(24), Hour(24))
 
-    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, HydroTurbine, HydroTurbineWaterLinearDispatch)
     reservoir_model = DeviceModel(
         HydroReservoir,
-        HydroWaterModelReservoir;
+        HydroReservoirWater;
         attributes = Dict("hydro_target" => false, "hydro_budget" => true),
     )
     set_device_model!(template, reservoir_model)
@@ -1473,7 +1473,7 @@ end
     @test sum(flow) <= sum(vals) / 4.0
 end
 
-@testset "Solve HydroWaterModelReservoir with Target" begin
+@testset "Solve HydroReservoirWater with Target" begin
     sys = PSB.build_system(
         PSITestSystems,
         "c_sys5_hy_turbine_head";
@@ -1495,13 +1495,13 @@ end
     add_time_series!(sys, res, target_ts)
     transform_single_time_series!(sys, Hour(24), Hour(24))
 
-    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, HydroTurbine, HydroTurbineWaterLinearDispatch)
     reservoir_model = DeviceModel(
         HydroReservoir,
-        HydroWaterModelReservoir;
+        HydroReservoirWater;
         attributes = Dict("hydro_target" => true, "hydro_budget" => false),
     )
     set_device_model!(template, reservoir_model)
@@ -1522,7 +1522,7 @@ end
     @test head[24] >= 490
 end
 
-@testset "Solve HydroWaterModelReservoir with Budget and Commitment" begin
+@testset "Solve HydroReservoirWater with Budget and Commitment" begin
     sys = PSB.build_system(
         PSITestSystems,
         "c_sys5_hy_turbine_head";
@@ -1548,13 +1548,13 @@ end
         2.0,
     ))
 
-    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, HydroTurbine, HydroTurbineWaterLinearCommitment)
     reservoir_model = DeviceModel(
         HydroReservoir,
-        HydroWaterModelReservoir;
+        HydroReservoirWater;
         attributes = Dict("hydro_target" => false, "hydro_budget" => true),
     )
     set_device_model!(template, reservoir_model)
@@ -1579,17 +1579,17 @@ end
 end
 
 #####################################################
-######## HydroWaterModelReservoir Cascading #########
+######## HydroReservoirWater Cascading #########
 #####################################################
 
-@testset "Solve Cascading HydroWaterModelReservoir" begin
+@testset "Solve Cascading HydroReservoirWater" begin
     output_dir = mktempdir(; cleanup = true)
 
     c_sys5_hy = PSB.build_system(PSITestSystems, "c_sys5_hy_cascading_turbine_head")
 
     template = PowerOperationsProblemTemplate()
     set_device_model!(template, HydroTurbine, HydroTurbineBilinearDispatch)
-    set_device_model!(template, HydroReservoir, HydroWaterModelReservoir)
+    set_device_model!(template, HydroReservoir, HydroReservoirWater)
 
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
@@ -1613,11 +1613,11 @@ end
     psi_checkobjfun_test(model, AffExpr)
 end
 
-@testset "Cascading HydroWaterModelReservoir: tail inflow is the upstream turbine's head flow" begin
+@testset "Cascading HydroReservoirWater: tail inflow is the upstream turbine's head flow" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_hy_cascading_turbine_head")
     template = PowerOperationsProblemTemplate()
     set_device_model!(template, HydroTurbine, HydroTurbineBilinearDispatch)
-    set_device_model!(template, HydroReservoir, HydroWaterModelReservoir)
+    set_device_model!(template, HydroReservoir, HydroReservoirWater)
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
@@ -1649,14 +1649,14 @@ end
     @test all(abs(JuMP.value(incoming[tail, t])) < 1e-6 for t in time_steps)
 end
 
-@testset "Solve Cascading HydroEnergyModelReservoir" begin
+@testset "Solve Cascading HydroReservoirEnergy" begin
     output_dir = mktempdir(; cleanup = true)
 
     c_sys5_hy = PSB.build_system(PSITestSystems, "c_sys5_hy_cascading_turbine_energy")
 
     template = PowerOperationsProblemTemplate()
     set_device_model!(template, HydroTurbine, HydroTurbineEnergyDispatch)
-    set_device_model!(template, HydroReservoir, HydroEnergyModelReservoir)
+    set_device_model!(template, HydroReservoir, HydroReservoirEnergy)
 
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
@@ -1707,7 +1707,7 @@ end
             HydroPumpEnergyCommitment;
             attributes = Dict{String, Any}("reservation" => true),
         )
-        model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+        model = DecisionModel(MockOperationProblem, CopperPlateNetwork, sys)
         mock_construct_device!(model, device_model)
         container = IOM.get_optimization_container(model)
         JuMP.set_optimizer(IOM.get_jump_model(container), HiGHS_optimizer)
@@ -1753,7 +1753,7 @@ end
         HydroPumpEnergyCommitment;
         attributes = Dict{String, Any}("reservation" => false),
     )
-    model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, CopperPlateNetwork, sys)
     mock_construct_device!(model, device_model)
     container = IOM.get_optimization_container(model)
     JuMP.set_optimizer(IOM.get_jump_model(container), HiGHS_optimizer)
@@ -1784,7 +1784,7 @@ end
     set_device_model!(template, HydroTurbine, HydroTurbineEnergyCommitment)
     res_model = DeviceModel(
         HydroReservoir,
-        HydroEnergyModelReservoir;
+        HydroReservoirEnergy;
         use_slacks = true,
         attributes = Dict{String, Any}(
             "energy_target" => false,
@@ -1842,7 +1842,7 @@ end
     template = PowerOperationsProblemTemplate()
     res_model = DeviceModel(
         HydroReservoir,
-        HydroEnergyModelReservoir;
+        HydroReservoirEnergy;
         use_slacks = true,
         attributes = Dict{String, Any}(
             "energy_target" => false,
@@ -1910,7 +1910,7 @@ end
     @test POM.get_variable_lower_bound(
         POM.ActivePowerVariable,
         demo_hydro,
-        POM.HydroWaterFactorModel,
+        POM.HydroWaterFactor,
     ) == 0.17
 
     # Unit commitment: variable lb is 0.0 (the min moves into the semicontinuous
@@ -1973,13 +1973,13 @@ end
 # the water-side containers are non-empty to catch that regression.
 @testset "Hydro turbine water dispatch formulations build the real water model on AC networks" begin
     c_sys5_hy = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
-    ac_networks = (ACPNetworkModel, ACRNetworkModel, IVRNetworkModel, LPACCNetworkModel)
+    ac_networks = (ACPNetwork, ACRNetwork, IVRNetwork, LPACCNetwork)
 
     for formulation in (HydroTurbineBilinearDispatch, HydroTurbineWaterLinearDispatch)
-        for network_formulation in (ac_networks..., DCPNetworkModel)
+        for network_formulation in (ac_networks..., DCPNetwork)
             template = PowerOperationsProblemTemplate(NetworkModel(network_formulation))
             set_device_model!(template, HydroTurbine, formulation)
-            set_device_model!(template, HydroReservoir, HydroWaterModelReservoir)
+            set_device_model!(template, HydroReservoir, HydroReservoirWater)
             set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
             set_device_model!(template, PowerLoad, StaticPowerLoad)
             set_device_model!(template, Line, StaticBranch)
@@ -2023,11 +2023,11 @@ end
     # formulations cross-reference each other's variables, so both device models must have
     # their ArgumentConstructStage run before either's ModelConstructStage.
     c_sys5_hy = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
-    reservoir_model = DeviceModel(HydroReservoir, HydroWaterModelReservoir)
+    reservoir_model = DeviceModel(HydroReservoir, HydroReservoirWater)
     turbine_model = DeviceModel(HydroTurbine, HydroTurbineWaterLinearCommitment)
-    ac_networks = (ACPNetworkModel, ACRNetworkModel, IVRNetworkModel, LPACCNetworkModel)
+    ac_networks = (ACPNetwork, ACRNetwork, IVRNetwork, LPACCNetwork)
 
-    for network_formulation in (ac_networks..., DCPNetworkModel)
+    for network_formulation in (ac_networks..., DCPNetwork)
         model = DecisionModel(MockOperationProblem, network_formulation, c_sys5_hy)
         mock_construct_devices!(model, (reservoir_model, turbine_model))
 
@@ -2054,20 +2054,20 @@ end
     end
 end
 
-@testset "HydroWaterFactorModel builds the real water model on AC networks" begin
-    ac_networks = (ACPNetworkModel, ACRNetworkModel, IVRNetworkModel, LPACCNetworkModel)
+@testset "HydroWaterFactor builds the real water model on AC networks" begin
+    ac_networks = (ACPNetwork, ACRNetwork, IVRNetwork, LPACCNetwork)
     sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
     res = first(PSY.get_components(HydroReservoir, sys))
     set_head_to_volume_factor!(res, LinearFunctionData(1.0))
     set_storage_level_limits!(res, (min = 4000, max = 6000))
     set_level_targets!(res, 0.9)
 
-    for network_formulation in (ac_networks..., DCPNetworkModel)
+    for network_formulation in (ac_networks..., DCPNetwork)
         template = PowerOperationsProblemTemplate(NetworkModel(network_formulation))
         set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
         set_device_model!(template, PowerLoad, StaticPowerLoad)
-        set_device_model!(template, HydroReservoir, HydroWaterFactorModel)
-        set_device_model!(template, HydroTurbine, HydroWaterFactorModel)
+        set_device_model!(template, HydroReservoir, HydroWaterFactor)
+        set_device_model!(template, HydroTurbine, HydroWaterFactor)
         set_device_model!(template, Line, StaticBranch)
 
         model = DecisionModel(
@@ -2111,11 +2111,11 @@ function _water_model_initial_volume_terms(initial_level::Float64)
         set_level_targets!(res, 0.9)
         set_initial_level!(res, initial_level)
     end
-    template = PowerOperationsProblemTemplate(NetworkModel(DCPNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(DCPNetwork))
     set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
-    set_device_model!(template, HydroReservoir, HydroWaterFactorModel)
-    set_device_model!(template, HydroTurbine, HydroWaterFactorModel)
+    set_device_model!(template, HydroReservoir, HydroWaterFactor)
+    set_device_model!(template, HydroTurbine, HydroWaterFactor)
     set_device_model!(template, Line, StaticBranch)
     model = DecisionModel(
         template,
@@ -2150,7 +2150,7 @@ function _water_model_initial_volume_terms(initial_level::Float64)
     return inventory_constant, flow_coefficient, scale
 end
 
-@testset "HydroWaterFactorModel reads the initial level as a fraction of the maximum level" begin
+@testset "HydroWaterFactor reads the initial level as a fraction of the maximum level" begin
     max_level = 6000.0
     constant_a, coefficient_a, scale = _water_model_initial_volume_terms(0.5)
     constant_b, coefficient_b, _ = _water_model_initial_volume_terms(0.25)
@@ -2171,11 +2171,11 @@ end
 
     for network_formulation in
         (
-        ACPNetworkModel,
-        ACRNetworkModel,
-        IVRNetworkModel,
-        LPACCNetworkModel,
-        DCPNetworkModel,
+        ACPNetwork,
+        ACRNetwork,
+        IVRNetwork,
+        LPACCNetwork,
+        DCPNetwork,
     )
         model = DecisionModel(MockOperationProblem, network_formulation, c_sys5_hy)
         mock_construct_device!(model, device_model)
@@ -2185,7 +2185,7 @@ end
         on_var = IOM.get_variable(container, OnVariable, HydroDispatch)
         @test !isempty(on_var)
 
-        if network_formulation != DCPNetworkModel
+        if network_formulation != DCPNetwork
             q = IOM.get_variable(container, ReactivePowerVariable, HydroDispatch)
             balance = IOM.get_expression(container, POM.ReactivePowerBalance, PSY.ACBus)
             t1 = first(IOM.get_time_steps(container))
@@ -2199,7 +2199,7 @@ end
 end
 
 @testset "HydroCommitmentRunOfRiver container schema is stable across network families" begin
-    for (net, expected_reactive) in ((DCPNetworkModel, false), (ACPNetworkModel, true))
+    for (net, expected_reactive) in ((DCPNetwork, false), (ACPNetwork, true))
         c_sys5_hy = PSB.build_system(PSITestSystems, "c_sys5_hy")
         device_model = DeviceModel(HydroDispatch, HydroCommitmentRunOfRiver)
 
@@ -2228,11 +2228,11 @@ end
             attributes = Dict{String, Any}("reservation" => true),
         )
         for network_formulation in (
-            ACPNetworkModel,
-            ACRNetworkModel,
-            IVRNetworkModel,
-            LPACCNetworkModel,
-            DCPNetworkModel,
+            ACPNetwork,
+            ACRNetwork,
+            IVRNetwork,
+            LPACCNetwork,
+            DCPNetwork,
         )
             model = DecisionModel(MockOperationProblem, network_formulation, c_sys5_pump)
             mock_construct_device!(model, device_model)
@@ -2247,7 +2247,7 @@ end
                 @test !isempty(on_var)
             end
 
-            if network_formulation != DCPNetworkModel
+            if network_formulation != DCPNetwork
                 q = IOM.get_variable(container, ReactivePowerVariable, HydroPumpTurbine)
                 balance =
                     IOM.get_expression(container, POM.ReactivePowerBalance, PSY.ACBus)
@@ -2337,7 +2337,7 @@ end
 end
 
 function _hydro_pwl_normalization_row(sys::PSY.System, ::Type{F}) where {F}
-    model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, CopperPlateNetwork, sys)
     mock_construct_device!(model, DeviceModel(HydroDispatch, F))
     container = IOM.get_optimization_container(model)
     name = get_name(only(get_components(HydroDispatch, sys)))
@@ -2374,7 +2374,7 @@ end
 
 @testset "HydroGen FixedOutput reactive power is opt-in" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_hy")
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, sys)
     @test_logs (:warn, r"inject no reactive power") match_mode = :any mock_construct_device!(
         model,
         DeviceModel(HydroDispatch, FixedOutput),
@@ -2398,12 +2398,12 @@ end
 
     # Without reactive limits there is nothing to scale the series by.
     PSY.set_reactive_power_limits!(unit, nothing)
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, sys)
     @test_throws IS.ConflictingInputsError mock_construct_device!(model, device_model)
 
     # A mapped reactive series is scaled by the max reactive power.
     PSY.set_reactive_power_limits!(unit, (min = -0.2 * u"SU", max = 0.3 * u"SU"))
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, sys)
     mock_construct_device!(model, device_model)
     mult = IOM.get_parameter_multiplier_array(
         IOM.get_optimization_container(model),
@@ -2442,7 +2442,7 @@ function _set_hydro_ramp_companion_models!(
         template,
         DeviceModel(
             HydroReservoir,
-            HydroEnergyModelReservoir;
+            HydroReservoirEnergy;
             attributes = Dict{String, Any}(
                 "energy_target" => false,
                 "hydro_budget" => true,
@@ -2465,7 +2465,7 @@ function _hydro_ramp_system(case, rate::Float64)
 end
 
 function _build_hydro_ramp_model(case, sys::PSY.System, device_model::DeviceModel)
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_device_model!(template, device_model)
     _set_hydro_ramp_companion_models!(template, case.device)
     model = DecisionModel(

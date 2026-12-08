@@ -129,7 +129,7 @@ end
 
 function _ptdf_model(
     sys;
-    network = PTDFNetworkModel,
+    network = PTDFNetwork,
     template = get_thermal_dispatch_template_network(NetworkModel(network)),
 )
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
@@ -148,7 +148,7 @@ _out_by_step(n, steps, items) = [
 ]
 
 # The network formulations that follow a topology schedule.
-const _TOPOLOGY_NETWORKS = (PTDFNetworkModel, DCPNetworkModel)
+const _TOPOLOGY_NETWORKS = (PTDFNetwork, DCPNetwork)
 
 _n_steps(model) = length(IOM.get_time_steps(IOM.get_optimization_container(model)))
 
@@ -265,7 +265,7 @@ end
 # logged exception readable.
 function _build_ptdf(
     sys;
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel)),
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork)),
 )
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     status = _build_for_log(model)
@@ -304,7 +304,7 @@ function _prebuilt_source_template(
         PNM.VirtualPTDF(PNM.VirtualFactorCore(ybus); dist_slack = dist_slack),
     )
     template = get_thermal_dispatch_template_network(
-        NetworkModel(PTDFNetworkModel; network_source = source),
+        NetworkModel(PTDFNetwork; network_source = source),
     )
     set_device_model!(template, device_model)
     return template
@@ -347,13 +347,13 @@ _dispatch_values(model) =
         IOM.get_variable(_container(model), POM.ActivePowerVariable, PSY.ThermalStandard)
     )
 # The flow expression of a `StaticBranch` branch on `network`.
-_static_branch_flow(::Type{PTDFNetworkModel}) = POM.PTDFBranchFlow
-_static_branch_flow(::Type{DCPNetworkModel}) = POM.BThetaBranchFlow
+_static_branch_flow(::Type{PTDFNetwork}) = POM.PTDFBranchFlow
+_static_branch_flow(::Type{DCPNetwork}) = POM.BThetaBranchFlow
 
 _branch_flows(model, network, T) =
     IOM.get_expression(_container(model), _static_branch_flow(network), T)
-_flows(model, T) = _branch_flows(model, PTDFNetworkModel, T)
-_btheta(model, T) = _branch_flows(model, DCPNetworkModel, T)
+_flows(model, T) = _branch_flows(model, PTDFNetwork, T)
+_btheta(model, T) = _branch_flows(model, DCPNetwork, T)
 _flow_values(model, T) = JuMP.value.(_flows(model, T))
 _rate_constraint(model, T, meta) =
     IOM.get_constraint(
@@ -435,7 +435,7 @@ _sum_of_max_line_model(formulation) = DeviceModel(
     attributes = Dict{String, Any}(POM.PARALLEL_BRANCH_MAX_RATING_KEY => "sum_of_max"),
 )
 
-function _template_with_line_model(line_model; network = PTDFNetworkModel)
+function _template_with_line_model(line_model; network = PTDFNetwork)
     template = get_thermal_dispatch_template_network(NetworkModel(network))
     set_device_model!(template, line_model)
     return template
@@ -534,7 +534,7 @@ function _check_dcp_solution_against_rebuild(model, make_model, builder, out_by_
     return
 end
 
-_dcp_template() = get_thermal_dispatch_template_network(NetworkModel(DCPNetworkModel))
+_dcp_template() = get_thermal_dispatch_template_network(NetworkModel(DCPNetwork))
 _dcp_model(sys; template = _dcp_template()) = _built_model(template, sys)
 
 function _check_dcp_against_rebuild(model, builder, out_by_step; template = _dcp_template)
@@ -551,7 +551,7 @@ end
 # step `t`: on PTDF every flow expression matches the reference PTDF, and on DCP the solved
 # values match solved rebuilds of `builder()` built from `template()`.
 function _check_against_rebuild(
-    ::Type{PTDFNetworkModel},
+    ::Type{PTDFNetwork},
     model,
     builder,
     out_by_step;
@@ -562,7 +562,7 @@ function _check_against_rebuild(
 end
 
 function _check_against_rebuild(
-    ::Type{DCPNetworkModel},
+    ::Type{DCPNetwork},
     model,
     builder,
     out_by_step;
@@ -602,7 +602,7 @@ end
 
 # A thermal dispatch template on `network` with a `SecurityConstrainedStaticBranch` model for
 # every type in `sc_types`.
-function _sc_template(; network = PTDFNetworkModel, sc_types = (PSY.Line,))
+function _sc_template(; network = PTDFNetwork, sc_types = (PSY.Line,))
     template = get_thermal_dispatch_template_network(NetworkModel(network))
     for T in sc_types
         Logging.with_logger(Logging.NullLogger()) do

@@ -267,7 +267,7 @@ function _pin_transformer_controls!(
     m::DeviceModel{<:_TRANSFORMERS, <:_CONTROL_FORMULATIONS},
     sys::PSY.System,
     network_model::NetworkModel{N},
-) where {N <: AbstractNetworkModel}
+) where {N <: AbstractNetworkFormulation}
     _control_enabled(m) || return
     for transformer in get_device_cache(m)
         for circuit in PSY.get_circuits(transformer)

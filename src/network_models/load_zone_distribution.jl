@@ -330,7 +330,7 @@ function add_load_zone_load!(
     container::OptimizationContainer,
     sys::PSY.System,
     network_model::NetworkModel{T},
-) where {T <: AbstractNetworkModel}
+) where {T <: AbstractNetworkFormulation}
     if has_load_zone_distribution(network_model)
         _add_load_zone_load!(
             container, sys, network_model, reactive_power_support(T),
@@ -344,7 +344,7 @@ function _add_load_zone_load!(
     ::PSY.System,
     ::NetworkModel{T},
     ::HasReactivePower,
-) where {T <: AbstractNetworkModel}
+) where {T <: AbstractNetworkFormulation}
     error(
         "The \"$(LOAD_ZONE_DISTRIBUTION_ATTRIBUTE)\" attribute does not support the " *
         "$(T) network formulation: it distributes active power only.",
@@ -396,8 +396,8 @@ end
 # factors: one member on a nodal network, one area under AreaBalance, and every zone under
 # CopperPlate, which has one system row per subnetwork.
 _needs_factors(::NetworkModel, members::Vector{PSY.ACBus}) = length(members) > 1
-_needs_factors(::NetworkModel{CopperPlateNetworkModel}, ::Vector{PSY.ACBus}) = false
-_needs_factors(::NetworkModel{AreaBalanceNetworkModel}, members::Vector{PSY.ACBus}) =
+_needs_factors(::NetworkModel{CopperPlateNetwork}, ::Vector{PSY.ACBus}) = false
+_needs_factors(::NetworkModel{AreaBalanceNetwork}, members::Vector{PSY.ACBus}) =
     !allequal(PSY.get_area(b) for b in members)
 
 function _add_load_zone_load!(
@@ -485,7 +485,7 @@ end
 
 # CopperPlate and AreaBalance write to system and area rows, which no reduction removes.
 _check_zone_bus_retained(
-    ::NetworkModel{<:Union{CopperPlateNetworkModel, AreaBalanceNetworkModel}},
+    ::NetworkModel{<:Union{CopperPlateNetwork, AreaBalanceNetwork}},
     ::PSY.ACBus,
     ::String,
 ) = nothing
@@ -510,7 +510,7 @@ end
 # CopperPlate: the zonal total goes into the system row of the zone's reference bus.
 function _write_zone_load!(
     container::OptimizationContainer,
-    network_model::NetworkModel{CopperPlateNetworkModel},
+    network_model::NetworkModel{CopperPlateNetwork},
     ::PSY.LoadZone,
     ::Dict{Int, PSY.ACBus},
     members::Vector{PSY.ACBus},

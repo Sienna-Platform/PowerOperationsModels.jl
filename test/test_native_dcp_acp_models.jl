@@ -9,9 +9,9 @@ function _build_log_contains(output_dir, needle)
     return occursin(needle, read(logf, String))
 end
 
-@testset "native DCPNetworkModel builds and solves (c_sys5)" begin
+@testset "native DCPNetwork builds and solves (c_sys5)" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    template = get_thermal_dispatch_template_network(NetworkModel(DCPNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(DCPNetwork))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     out = mktempdir(; cleanup = true)
     @test build!(model; output_dir = out) == IOM.ModelBuildStatus.BUILT
@@ -42,9 +42,9 @@ end
     @test isapprox(pflow[1, lname] / base_power, b * (va[1, fr] - va[1, to]); atol = 1e-6)
 end
 
-@testset "native ACPNetworkModel builds and solves (c_sys5)" begin
+@testset "native ACPNetwork builds and solves (c_sys5)" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    template = get_thermal_dispatch_template_network(NetworkModel(ACPNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(ACPNetwork))
     model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
@@ -63,10 +63,10 @@ end
     end
 end
 
-@testset "native DCPNetworkModel solves under network reduction (c_sys14)" begin
+@testset "native DCPNetwork solves under network reduction (c_sys14)" begin
     sys = PSB.build_system(PSITestSystems, "c_sys14")
     net = NetworkModel(
-        DCPNetworkModel;
+        DCPNetwork;
         network_source = SystemNetworkSource(
             PNM.RadialReduction(),
             PNM.DegreeTwoReduction(),
@@ -81,10 +81,10 @@ end
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 end
 
-@testset "native ACPNetworkModel solves under network reduction (c_sys14)" begin
+@testset "native ACPNetwork solves under network reduction (c_sys14)" begin
     sys = PSB.build_system(PSITestSystems, "c_sys14")
     net = NetworkModel(
-        ACPNetworkModel;
+        ACPNetwork;
         network_source = SystemNetworkSource(
             PNM.RadialReduction(),
             PNM.DegreeTwoReduction(),
@@ -104,7 +104,7 @@ end
             PSY.set_bustype!(b, PSY.ACBusTypes.PV)
         end
     end
-    template = get_thermal_dispatch_template_network(NetworkModel(DCPNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(DCPNetwork))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     out = mktempdir(; cleanup = true)
     @test build!(model; output_dir = out) == IOM.ModelBuildStatus.BUILT
@@ -136,7 +136,7 @@ end
             PSY.set_bustype!(b, PSY.ACBusTypes.PV)
         end
     end
-    template = get_thermal_dispatch_template_network(NetworkModel(ACPNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(ACPNetwork))
     model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
     out = mktempdir(; cleanup = true)
     @test build!(model; output_dir = out) == IOM.ModelBuildStatus.BUILT
@@ -324,7 +324,7 @@ end
     # MATPOWER's rateA = 0 means "unlimited"; p² + q² ≤ 0 would silently pin the branch
     # to zero flow (deleting it from the network). Reject it loudly, matching the IVR
     # current-rating behavior.
-    for network_formulation in (ACPNetworkModel, ACRNetworkModel, LPACCNetworkModel)
+    for network_formulation in (ACPNetwork, ACRNetwork, LPACCNetwork)
         sys = PSB.build_system(PSITestSystems, "c_sys5")
         PSY.set_rating!(PSY.get_component(Line, sys, "1"), 0.0 * u"SU")
         template = get_thermal_dispatch_template_network(NetworkModel(network_formulation))
@@ -340,24 +340,24 @@ end
 # The NetworkFlowConstraint containers each network model must build for StaticBranchBounds.
 # The AC laws are split by meta (one container per directional flow); the DC laws are a
 # single unmetaed container. NFA is the flow approximation: it has no Ohm's law at all.
-_ohms_law_metas(::Type{<:Union{ACPNetworkModel, ACRNetworkModel, LPACCNetworkModel}}) =
+_ohms_law_metas(::Type{<:Union{ACPNetwork, ACRNetwork, LPACCNetwork}}) =
     ["p_ft", "q_ft", "p_tf", "q_tf"]
-_ohms_law_metas(::Type{IVRNetworkModel}) =
+_ohms_law_metas(::Type{IVRNetwork}) =
     ["p_ft", "q_ft", "p_tf", "q_tf", "cr_fr", "ci_fr", "cr_to", "ci_to", "vr_to", "vi_to"]
-_ohms_law_metas(::Type{<:Union{DCPNetworkModel, DCPLLNetworkModel, PTDFNetworkModel}}) =
+_ohms_law_metas(::Type{<:Union{DCPNetwork, DCPLLNetwork, PTDFNetwork}}) =
     [IOM.CONTAINER_KEY_EMPTY_META]
-_ohms_law_metas(::Type{NFANetworkModel}) = String[]
+_ohms_law_metas(::Type{NFANetwork}) = String[]
 
-@testset "StaticBranchBounds builds and solves on every native network model" begin
+@testset "StaticBranchBounds builds and solves on every native network formulation" begin
     for (network_formulation, optimizer) in (
-        (DCPNetworkModel, HiGHS_optimizer),
-        (NFANetworkModel, HiGHS_optimizer),
-        (PTDFNetworkModel, HiGHS_optimizer),
-        (DCPLLNetworkModel, ipopt_optimizer),
-        (ACPNetworkModel, ipopt_optimizer),
-        (ACRNetworkModel, ipopt_optimizer),
-        (LPACCNetworkModel, ipopt_optimizer),
-        (IVRNetworkModel, ipopt_optimizer),
+        (DCPNetwork, HiGHS_optimizer),
+        (NFANetwork, HiGHS_optimizer),
+        (PTDFNetwork, HiGHS_optimizer),
+        (DCPLLNetwork, ipopt_optimizer),
+        (ACPNetwork, ipopt_optimizer),
+        (ACRNetwork, ipopt_optimizer),
+        (LPACCNetwork, ipopt_optimizer),
+        (IVRNetwork, ipopt_optimizer),
     )
         @testset "$network_formulation" begin
             sys = PSB.build_system(PSITestSystems, "c_sys5")
@@ -387,9 +387,9 @@ _ohms_law_metas(::Type{NFANetworkModel}) = String[]
     end
 end
 
-@testset "NFANetworkModel + StaticBranchBounds has no Ohm's law" begin
+@testset "NFANetwork + StaticBranchBounds has no Ohm's law" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    template = get_thermal_dispatch_template_network(NetworkModel(NFANetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(NFANetwork))
     set_device_model!(template, DeviceModel(PSY.Line, StaticBranchBounds))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -415,7 +415,7 @@ end
         FlowReactivePowerFromToVariable,
         FlowReactivePowerToFromVariable,
     ]
-    for network_formulation in (ACRNetworkModel, LPACCNetworkModel)
+    for network_formulation in (ACRNetwork, LPACCNetwork)
         @testset "$network_formulation" begin
             var_keys = _line_variable_keys(network_formulation, ipopt_optimizer)
             for variable_type in directional_ac
@@ -424,27 +424,27 @@ end
         end
     end
 
-    @testset "DCPLLNetworkModel" begin
-        var_keys = _line_variable_keys(DCPLLNetworkModel, ipopt_optimizer)
+    @testset "DCPLLNetwork" begin
+        var_keys = _line_variable_keys(DCPLLNetwork, ipopt_optimizer)
         @test IOM.VariableKey(FlowActivePowerFromToVariable, PSY.Line) in var_keys
         @test IOM.VariableKey(FlowActivePowerToFromVariable, PSY.Line) in var_keys
         # DCPLL rates the directional pair; a scalar FlowActivePowerVariable is never created.
         @test !(IOM.VariableKey(FlowActivePowerVariable, PSY.Line) in var_keys)
     end
 
-    @testset "NFANetworkModel" begin
-        var_keys = _line_variable_keys(NFANetworkModel, HiGHS_optimizer)
+    @testset "NFANetwork" begin
+        var_keys = _line_variable_keys(NFANetwork, HiGHS_optimizer)
         @test IOM.VariableKey(FlowActivePowerVariable, PSY.Line) in var_keys
     end
 end
 
-@testset "DCPLLNetworkModel + StaticBranchBounds enforces the rating as hard flow bounds" begin
-    # Without slacks, DCPLLNetworkModel's FlowRateConstraint builder is a no-op (see
-    # add_constraints! for FlowRateConstraint under NetworkModel{DCPLLNetworkModel}), so
+@testset "DCPLLNetwork + StaticBranchBounds enforces the rating as hard flow bounds" begin
+    # Without slacks, DCPLLNetwork's FlowRateConstraint builder is a no-op (see
+    # add_constraints! for FlowRateConstraint under NetworkModel{DCPLLNetwork}), so
     # _set_dcpll_flow_bounds! setting the JuMP variable bounds is the only rating
     # enforcement on this path.
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    template = get_thermal_dispatch_template_network(NetworkModel(DCPLLNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(DCPLLNetwork))
     set_device_model!(template, DeviceModel(PSY.Line, StaticBranchBounds))
     model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -470,16 +470,16 @@ end
     end
 end
 
-@testset "NFANetworkModel + StaticBranchBounds rejects use_slacks" begin
+@testset "NFANetwork + StaticBranchBounds rejects use_slacks" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    model = DecisionModel(MockOperationProblem, NFANetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, NFANetwork, sys)
     device_model = DeviceModel(PSY.Line, StaticBranchBounds; use_slacks = true)
     @test_throws ArgumentError mock_construct_device!(model, device_model)
 end
 
-@testset "NFANetworkModel + StaticBranchBounds + use_slacks fails template validation" begin
+@testset "NFANetwork + StaticBranchBounds + use_slacks fails template validation" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    template = get_thermal_dispatch_template_network(NetworkModel(NFANetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(NFANetwork))
     set_device_model!(
         template,
         DeviceModel(PSY.Line, StaticBranchBounds; use_slacks = true),
@@ -493,7 +493,7 @@ end
     # slack containers rejects the request instead of silently ignoring it.
     # StaticBranchUnbounded builds nothing at all.
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    for network_formulation in (DCPNetworkModel, ACPNetworkModel)
+    for network_formulation in (DCPNetwork, ACPNetwork)
         template =
             get_thermal_dispatch_template_network(NetworkModel(network_formulation))
         set_device_model!(
@@ -505,13 +505,13 @@ end
     end
 end
 
-@testset "CopperPlateNetworkModel accepts use_slacks as inert with a validation warning" begin
+@testset "CopperPlateNetwork accepts use_slacks as inert with a validation warning" begin
     # The aggregated networks build no branch containers at all, so the request cannot be
     # honored but erroring would break template reuse; validation warns and the build
     # proceeds as the usual no-op.
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     template =
-        get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetworkModel))
+        get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetwork))
     set_device_model!(template, DeviceModel(PSY.Line, StaticBranch; use_slacks = true))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test_logs (:warn, r"use_slacks = true on branch model .* has no effect") match_mode =
@@ -532,7 +532,7 @@ end
     # (the relaxation is on the equality, not the bound), and the apparent-power
     # FlowRateConstraint stays exact.
     for network_formulation in
-        (ACPNetworkModel, ACRNetworkModel, LPACCNetworkModel, IVRNetworkModel)
+        (ACPNetwork, ACRNetwork, LPACCNetwork, IVRNetwork)
         @testset "$network_formulation" begin
             sys = PSB.build_system(PSITestSystems, "c_sys5")
             template =
@@ -646,9 +646,9 @@ end
     end
 end
 
-@testset "DCPLLNetworkModel + StaticBranchBounds with use_slacks builds and solves" begin
+@testset "DCPLLNetwork + StaticBranchBounds with use_slacks builds and solves" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    template = get_thermal_dispatch_template_network(NetworkModel(DCPLLNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(DCPLLNetwork))
     set_device_model!(
         template,
         DeviceModel(PSY.Line, StaticBranchBounds; use_slacks = true),
@@ -663,7 +663,7 @@ end
     @test !isempty(IOM.get_variable(container, FlowActivePowerSlackLowerBound, PSY.Line))
 end
 
-@testset "DCPNetworkModel + StaticBranchBounds with use_slacks slacks the Ohm's-law equality" begin
+@testset "DCPNetwork + StaticBranchBounds with use_slacks slacks the Ohm's-law equality" begin
     # SBB rates the flow with hard variable bounds (±rating) and relaxes via the
     # flow-definition equality, NOT rate-inequality rows: the decision flow stays within
     # rating while the physical angle-implied flow may deviate by the signed slack. So the
@@ -671,7 +671,7 @@ end
     # carries the slacks (coefficients -1 / +1 after normalization), there are no
     # FlowRateConstraint rows, and both slacks are priced.
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    template = get_thermal_dispatch_template_network(NetworkModel(DCPNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(DCPNetwork))
     set_device_model!(
         template,
         DeviceModel(PSY.Line, StaticBranchBounds; use_slacks = true),
@@ -715,7 +715,7 @@ function _expected_active_bounds(line)
     return min(rate, ofl.from_to.max), -min(rate, ofl.to_from.max)
 end
 
-@testset "PTDFNetworkModel/AreaPTDFNetworkModel + StaticBranchBounds with use_slacks wires the flow-definition slacks" begin
+@testset "PTDFNetwork/AreaPTDFNetwork + StaticBranchBounds with use_slacks wires the flow-definition slacks" begin
     # On PTDF-family networks NetworkFlowConstraint is not a rating constraint but the
     # flow-definition equality `PTDFBranchFlow - flow == slack_ub - slack_lb` (rhs 0.0
     # without slacks). The slack pair relaxes that equality, not the physical bound:
@@ -725,8 +725,8 @@ end
     sys_area_ptdf = PSB.build_system(PSB.PSISystems, "two_area_pjm_DA")
     transform_single_time_series!(sys_area_ptdf, Hour(24), Hour(1))
     build_cases = (
-        (network_model = PTDFNetworkModel, sys = sys_ptdf),
-        (network_model = AreaPTDFNetworkModel, sys = sys_area_ptdf),
+        (network_model = PTDFNetwork, sys = sys_ptdf),
+        (network_model = AreaPTDFNetwork, sys = sys_area_ptdf),
     )
     for case in build_cases
         @testset "$(case.network_model)" begin
@@ -781,13 +781,13 @@ end
     end
 end
 
-@testset "DCPLLNetworkModel + StaticBranchBounds with use_slacks wires the rating slacks" begin
+@testset "DCPLLNetwork + StaticBranchBounds with use_slacks wires the rating slacks" begin
     # With slacks the directional bounds (`_set_dcpll_flow_bounds!`) are skipped, so the
     # slacked FlowRateConstraint is the only rating enforcement and can actually relax:
     # `p - slack_ub <= rating`, `p + slack_lb >= -rating` for both directions, which share
     # the branch's single slack pair. Both slacks are priced in the objective.
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    template = get_thermal_dispatch_template_network(NetworkModel(DCPLLNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(DCPLLNetwork))
     set_device_model!(
         template,
         DeviceModel(PSY.Line, StaticBranchBounds; use_slacks = true),
@@ -836,12 +836,12 @@ end
     end
 end
 
-@testset "DCPNetworkModel + StaticBranchBounds without slacks bounds the flow variable" begin
+@testset "DCPNetwork + StaticBranchBounds without slacks bounds the flow variable" begin
     # StaticBranchBounds rates the flow purely with variable bounds at ±rating
     # (branch_rate_bounds!); it adds NO FlowRateConstraint inequality rows (those are only
     # for a time-varying DLR rating that a static bound cannot express).
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    template = get_thermal_dispatch_template_network(NetworkModel(DCPNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(DCPNetwork))
     set_device_model!(template, DeviceModel(PSY.Line, StaticBranchBounds))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -863,12 +863,12 @@ end
     end
 end
 
-@testset "NFANetworkModel + StaticBranchBounds enforces the rating as hard flow bounds" begin
+@testset "NFANetwork + StaticBranchBounds enforces the rating as hard flow bounds" begin
     # NFA has no ModelConstructStage override for StaticBranchBounds, so it falls to the
-    # generic `NetworkModel{<:AbstractActivePowerModel}` fallback, which calls
+    # generic `NetworkModel{<:AbstractActivePowerNetworkFormulation}` fallback, which calls
     # `branch_rate_bounds!` and sets ±rate directly on FlowActivePowerVariable.
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    template = get_thermal_dispatch_template_network(NetworkModel(NFANetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(NFANetwork))
     set_device_model!(template, DeviceModel(PSY.Line, StaticBranchBounds))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -889,9 +889,9 @@ end
     end
 end
 
-@testset "PTDFNetworkModel + StaticBranchBounds enforces the rating as hard flow bounds and ties flow to PTDFBranchFlow" begin
+@testset "PTDFNetwork + StaticBranchBounds enforces the rating as hard flow bounds and ties flow to PTDFBranchFlow" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(template, DeviceModel(PSY.Line, StaticBranchBounds))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -916,10 +916,10 @@ end
     end
 end
 
-@testset "AreaPTDFNetworkModel + StaticBranchBounds enforces the rating as hard flow bounds (two_area_pjm_DA)" begin
+@testset "AreaPTDFNetwork + StaticBranchBounds enforces the rating as hard flow bounds (two_area_pjm_DA)" begin
     sys = PSB.build_system(PSB.PSISystems, "two_area_pjm_DA")
     transform_single_time_series!(sys, Hour(24), Hour(1))
-    template = get_thermal_dispatch_template_network(NetworkModel(AreaPTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(AreaPTDFNetwork))
     set_device_model!(template, DeviceModel(PSY.Line, StaticBranchBounds))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -942,14 +942,14 @@ end
     end
 end
 
-@testset "ACPNetworkModel/ACRNetworkModel/LPACCNetworkModel/IVRNetworkModel + StaticBranchBounds set hard rating bounds on the flow variables AND keep the quadratic FlowRateConstraint" begin
+@testset "ACPNetwork/ACRNetwork/LPACCNetwork/IVRNetwork + StaticBranchBounds set hard rating bounds on the flow variables AND keep the quadratic FlowRateConstraint" begin
     # StaticBranchBounds adds explicit ±rating box bounds on all four directional flow
     # variables (PM parity: q shares p's ±rating), a solver-facing implementation
     # difference from StaticBranch. The quadratic apparent-power FlowRateConstraintFromTo/
     # ToFrom (p^2 + q^2 <= rate^2) is mathematically equivalent and is still built — both
     # mechanisms are present.
     for network_formulation in
-        (ACPNetworkModel, ACRNetworkModel, LPACCNetworkModel, IVRNetworkModel)
+        (ACPNetwork, ACRNetwork, LPACCNetwork, IVRNetwork)
         @testset "$network_formulation" begin
             sys = PSB.build_system(PSITestSystems, "c_sys5")
             template =
@@ -1005,7 +1005,7 @@ end
     ofl = PSY.get_operational_flow_limit(line, u"SU")
     rating = PSY.get_rating(line, u"SU")
     @test ofl.from_to.max < rating
-    template = get_thermal_dispatch_template_network(NetworkModel(ACPNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(ACPNetwork))
     set_device_model!(template, DeviceModel(PSY.Line, StaticBranchBounds))
     model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -1023,7 +1023,7 @@ end
     @test JuMP.lower_bound(qft["1", t]) ≈ -rating
 end
 
-@testset "PTDFNetworkModel + StaticBranchBounds: symmetric operational limit equals the old MonitoredLine bound" begin
+@testset "PTDFNetwork + StaticBranchBounds: symmetric operational limit equals the old MonitoredLine bound" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_ml")
     line = PSY.get_component(PSY.Line, sys, "1")
     PSY.set_operational_flow_limit!(
@@ -1033,7 +1033,7 @@ end
     )
     limit = PSY.get_operational_flow_limit(line, u"SU").from_to.max
     @test limit < PSY.get_rating(line, u"SU")
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(template, DeviceModel(PSY.Line, StaticBranchBounds))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -1064,7 +1064,7 @@ end
     line = PSY.get_component(PSY.Line, sys, "1")
     PSY.set_rating!(line, cut * u"SU")
 
-    template = get_thermal_dispatch_template_network(NetworkModel(ACPNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(ACPNetwork))
     set_device_model!(
         template,
         DeviceModel(PSY.Line, StaticBranchBounds; use_slacks = true),
@@ -1142,7 +1142,7 @@ end
     # converges, the no-slack objective must be strictly higher than the slacked one.
     sys_no_slack = PSB.build_system(PSITestSystems, "c_sys5")
     PSY.set_rating!(PSY.get_component(PSY.Line, sys_no_slack, "1"), cut * u"SU")
-    template_no_slack = get_thermal_dispatch_template_network(NetworkModel(ACPNetworkModel))
+    template_no_slack = get_thermal_dispatch_template_network(NetworkModel(ACPNetwork))
     set_device_model!(template_no_slack, DeviceModel(PSY.Line, StaticBranchBounds))
     model_no_slack =
         DecisionModel(template_no_slack, sys_no_slack; optimizer = ipopt_optimizer)
@@ -1168,7 +1168,7 @@ end
     function _acp_binding_solve(formulation)
         sys = PSB.build_system(PSITestSystems, "c_sys5")
         PSY.set_rating!(PSY.get_component(PSY.Line, sys, "1"), cut * u"SU")
-        template = get_thermal_dispatch_template_network(NetworkModel(ACPNetworkModel))
+        template = get_thermal_dispatch_template_network(NetworkModel(ACPNetwork))
         set_device_model!(template, DeviceModel(PSY.Line, formulation))
         model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
         @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -1210,7 +1210,7 @@ end
     function _dcp_binding_solve(formulation)
         sys = PSB.build_system(PSITestSystems, "c_sys5")
         PSY.set_rating!(PSY.get_component(PSY.Line, sys, "1"), cut * u"SU")
-        template = get_thermal_dispatch_template_network(NetworkModel(DCPNetworkModel))
+        template = get_thermal_dispatch_template_network(NetworkModel(DCPNetwork))
         set_device_model!(template, DeviceModel(PSY.Line, formulation))
         model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
         @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -1236,7 +1236,7 @@ end
     # meta-less squared-domain slack enters both FlowRateConstraintFromTo and
     # FlowRateConstraintToFrom with an affine coefficient of -1.
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    template = get_thermal_dispatch_template_network(NetworkModel(ACPNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(ACPNetwork))
     set_device_model!(template, DeviceModel(PSY.Line, StaticBranch; use_slacks = true))
     model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -1259,17 +1259,17 @@ end
 # plus the metas of the slack that relaxes it. Mirrors `_ohms_law_metas`: one method per
 # network, no `Union` alias driving dispatch beyond the ACP/ACR/LPACC trio that already
 # shares an Ohm's-law shape.
-_sbb_slack_probe(::Type{DCPNetworkModel}) =
+_sbb_slack_probe(::Type{DCPNetwork}) =
     (POM.NetworkFlowConstraint, IOM.CONTAINER_KEY_EMPTY_META, IOM.CONTAINER_KEY_EMPTY_META)
-_sbb_slack_probe(::Type{PTDFNetworkModel}) =
+_sbb_slack_probe(::Type{PTDFNetwork}) =
     (POM.NetworkFlowConstraint, IOM.CONTAINER_KEY_EMPTY_META, IOM.CONTAINER_KEY_EMPTY_META)
-_sbb_slack_probe(::Type{AreaPTDFNetworkModel}) =
+_sbb_slack_probe(::Type{AreaPTDFNetwork}) =
     (POM.NetworkFlowConstraint, IOM.CONTAINER_KEY_EMPTY_META, IOM.CONTAINER_KEY_EMPTY_META)
-_sbb_slack_probe(::Type{DCPLLNetworkModel}) =
+_sbb_slack_probe(::Type{DCPLLNetwork}) =
     (FlowRateConstraint, "ft_ub", IOM.CONTAINER_KEY_EMPTY_META)
-_sbb_slack_probe(::Type{<:Union{ACPNetworkModel, ACRNetworkModel, LPACCNetworkModel}}) =
+_sbb_slack_probe(::Type{<:Union{ACPNetwork, ACRNetwork, LPACCNetwork}}) =
     (POM.NetworkFlowConstraint, "p_ft", "p_ft")
-_sbb_slack_probe(::Type{IVRNetworkModel}) = (POM.NetworkFlowConstraint, "cr_fr", "cr_fr")
+_sbb_slack_probe(::Type{IVRNetwork}) = (POM.NetworkFlowConstraint, "cr_fr", "cr_fr")
 
 # Constraint-row wiring probe per formulation: StaticBranchBounds asserts its slack enters
 # the row `_sbb_slack_probe` promises; StaticBranch's row wiring is pinned by the dedicated
@@ -1277,7 +1277,7 @@ _sbb_slack_probe(::Type{IVRNetworkModel}) = (POM.NetworkFlowConstraint, "cr_fr",
 function _assert_slack_row_wiring(
     container,
     ::Type{StaticBranch},
-    ::Type{<:AbstractNetworkModel},
+    ::Type{<:AbstractNetworkFormulation},
 )
     return
 end
@@ -1286,7 +1286,7 @@ function _assert_slack_row_wiring(
     container,
     ::Type{StaticBranchBounds},
     ::Type{N},
-) where {N <: AbstractNetworkModel}
+) where {N <: AbstractNetworkFormulation}
     (constraint_type, constraint_meta, slack_meta) = _sbb_slack_probe(N)
     con = IOM.get_constraint(container, constraint_type, PSY.Line, constraint_meta)
     slack =
@@ -1307,17 +1307,17 @@ end
     transform_single_time_series!(sys_area, Hour(24), Hour(1))
     all_formulations = (StaticBranch, StaticBranchBounds)
     for (network_formulation, optimizer, sys, formulations) in (
-        (DCPNetworkModel, HiGHS_optimizer, sys_default, all_formulations),
-        (PTDFNetworkModel, HiGHS_optimizer, sys_default, all_formulations),
-        (AreaPTDFNetworkModel, HiGHS_optimizer, sys_area, all_formulations),
-        (DCPLLNetworkModel, ipopt_optimizer, sys_default, all_formulations),
+        (DCPNetwork, HiGHS_optimizer, sys_default, all_formulations),
+        (PTDFNetwork, HiGHS_optimizer, sys_default, all_formulations),
+        (AreaPTDFNetwork, HiGHS_optimizer, sys_area, all_formulations),
+        (DCPLLNetwork, ipopt_optimizer, sys_default, all_formulations),
         # NFA has no rating/equality row for StaticBranchBounds to relax (see
         # branch_slack_specs.jl), so that pair is the rejected combo and stays excluded.
-        (NFANetworkModel, HiGHS_optimizer, sys_default, (StaticBranch,)),
-        (ACPNetworkModel, ipopt_optimizer, sys_default, all_formulations),
-        (ACRNetworkModel, ipopt_optimizer, sys_default, all_formulations),
-        (LPACCNetworkModel, ipopt_optimizer, sys_default, all_formulations),
-        (IVRNetworkModel, ipopt_optimizer, sys_default, all_formulations),
+        (NFANetwork, HiGHS_optimizer, sys_default, (StaticBranch,)),
+        (ACPNetwork, ipopt_optimizer, sys_default, all_formulations),
+        (ACRNetwork, ipopt_optimizer, sys_default, all_formulations),
+        (LPACCNetwork, ipopt_optimizer, sys_default, all_formulations),
+        (IVRNetwork, ipopt_optimizer, sys_default, all_formulations),
     )
         for formulation in formulations
             @testset "$network_formulation $formulation" begin

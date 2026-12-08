@@ -16,7 +16,7 @@ function _phase_controlled_case()
         P_FLOW_CONTROL;
         circuit_index = MESHED_TRANSFORMER_INDEX,
     )
-    template = _controlled_template(DCPNetworkModel, PSY.TwoWindingTransformer)
+    template = _controlled_template(DCPNetwork, PSY.TwoWindingTransformer)
     return template, fixture.sys, HiGHS_optimizer
 end
 
@@ -39,7 +39,7 @@ function _regulated_voltage_case()
         input_basis = u"CU",
     )
     PSY.add_component!(sys, facts)
-    template = get_thermal_dispatch_template_network(NetworkModel(ACRNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(ACRNetwork))
     set_device_model!(template, PSY.FACTSControlDevice, ShuntSusceptanceDispatch)
     return template, sys, ipopt_optimizer
 end
@@ -65,7 +65,7 @@ const WARM_START_CASES = (
         [(PhaseShifterAngle, PSY.TwoWindingTransformer)],
     ),
     "ACP" => (
-        () -> _nodal_case(ACPNetworkModel),
+        () -> _nodal_case(ACPNetwork),
         [(VoltageMagnitude, PSY.ACBus)],
     ),
     "ACR regulated voltage" => (
@@ -77,7 +77,7 @@ const WARM_START_CASES = (
         ],
     ),
     "LPAC" => (
-        () -> _nodal_case(LPACCNetworkModel),
+        () -> _nodal_case(LPACCNetwork),
         [(VoltageDeviation, PSY.ACBus), (CosineApproximation, PSY.Line)],
     ),
 )

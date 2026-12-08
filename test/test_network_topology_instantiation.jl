@@ -31,7 +31,7 @@ end
 
 @testset "No schedules: no topology matrix" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_forecasts = true)
-    nm = _instantiated_network(sys, NetworkModel(PTDFNetworkModel))
+    nm = _instantiated_network(sys, NetworkModel(PTDFNetwork))
     @test POM.get_topology(nm) === POM.NoTopologySchedule()
     @test_throws r"no topology schedule" POM.get_topology_matrix(nm)
     @test_throws r"no topology schedule" POM.get_topology_sequence(nm)
@@ -39,7 +39,7 @@ end
 
 @testset "A scheduled network has a topology schedule and a sequence after the build" begin
     sys, _ = _sys_with_scheduled_switch()
-    nm = _instantiated_network(sys, NetworkModel(PTDFNetworkModel))
+    nm = _instantiated_network(sys, NetworkModel(PTDFNetwork))
     @test POM.get_topology(nm) isa POM.TopologySchedule
     @test POM.get_topology_sequence(nm) isa PNM.TopologySequence
 end
@@ -90,7 +90,7 @@ end
     sys, _ = _sys_with_scheduled_switch()
     source = PrebuiltMatrixSource(PNM.VirtualPTDF(sys))
     template = get_thermal_dispatch_template_network(
-        NetworkModel(PTDFNetworkModel; network_source = source),
+        NetworkModel(PTDFNetwork; network_source = source),
     )
     set_device_model!(template, PSY.DiscreteControlledACBranch, StaticBranch)
     _, status, log = _build_ptdf(sys; template = template)
@@ -315,10 +315,10 @@ end
 
 # The thermal dispatch template on a network that does not follow topology schedules.
 # AreaBalance also models the interchanges between its areas.
-_template_without_topology(network::Type{CopperPlateNetworkModel}) =
+_template_without_topology(network::Type{CopperPlateNetwork}) =
     get_thermal_dispatch_template_network(NetworkModel(network))
 
-function _template_without_topology(network::Type{AreaBalanceNetworkModel})
+function _template_without_topology(network::Type{AreaBalanceNetwork})
     template = get_thermal_dispatch_template_network(NetworkModel(network))
     set_device_model!(template, PSY.AreaInterchange, StaticBranch)
     return template
@@ -326,8 +326,8 @@ end
 
 @testset "CopperPlate and AreaBalance keep a scheduled switch open, as their data says" begin
     @testset "$(network)" for (network, system) in (
-        (CopperPlateNetworkModel, _sys_with_scheduled_tie),
-        (AreaBalanceNetworkModel, _two_area_with_scheduled_tie),
+        (CopperPlateNetwork, _sys_with_scheduled_tie),
+        (AreaBalanceNetwork, _two_area_with_scheduled_tie),
     )
         nm = _network_model(_built_model(_template_without_topology(network), system()))
         reference = _network_model(

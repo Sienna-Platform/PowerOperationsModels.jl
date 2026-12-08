@@ -95,7 +95,7 @@ end
     # reduced arc, NOT every member device name (unlike the old FlowActivePowerVariable
     # container, which exposed every member name aliased to the same JuMP variable).
     model_red, status_red =
-        _solve_case11_native(DCPNetworkModel, HiGHS_optimizer; reduce = true)
+        _solve_case11_native(DCPNetwork, HiGHS_optimizer; reduce = true)
     @test status_red == IOM.ModelBuildStatus.BUILT
     @test solve!(model_red) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 
@@ -126,7 +126,7 @@ end
     @test cross_type_owners == 1
 
     model_full, status_full =
-        _solve_case11_native(DCPNetworkModel, HiGHS_optimizer; reduce = false)
+        _solve_case11_native(DCPNetwork, HiGHS_optimizer; reduce = false)
     @test status_full == IOM.ModelBuildStatus.BUILT
     @test solve!(model_full) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 
@@ -151,7 +151,7 @@ end
     # Radial-only: the radial leaf "1-8-i_1" is absorbed, but with degree-two reduction
     # OFF the (1,2) series-chain segments stay three DISTINCT entries.
     model_rad, status_rad = _solve_case11_native(
-        DCPNetworkModel, HiGHS_optimizer;
+        DCPNetwork, HiGHS_optimizer;
         reduce_radial_branches = true, reduce_degree_two_branches = false,
     )
     @test status_rad == IOM.ModelBuildStatus.BUILT
@@ -166,7 +166,7 @@ end
     # Degree-two-only: with radial reduction OFF the radial leaf "1-8-i_1" is STILL
     # present, and the series chain IS collapsed to a single representative entry.
     model_deg, status_deg = _solve_case11_native(
-        DCPNetworkModel, HiGHS_optimizer;
+        DCPNetwork, HiGHS_optimizer;
         reduce_radial_branches = false, reduce_degree_two_branches = true,
     )
     @test status_deg == IOM.ModelBuildStatus.BUILT
@@ -181,7 +181,7 @@ end
 
 @testset "native ACP reduction: one corridor per reduced arc, exact parity" begin
     model_red, status_red =
-        _solve_case11_native(ACPNetworkModel, ipopt_optimizer; reduce = true)
+        _solve_case11_native(ACPNetwork, ipopt_optimizer; reduce = true)
     @test status_red == IOM.ModelBuildStatus.BUILT
     @test solve!(model_red) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 
@@ -222,7 +222,7 @@ end
     # The PNM series/parallel equivalents are exact two-port reductions, so the AC
     # solution (and objective) must match the unreduced problem.
     model_full, status_full =
-        _solve_case11_native(ACPNetworkModel, ipopt_optimizer; reduce = false)
+        _solve_case11_native(ACPNetwork, ipopt_optimizer; reduce = false)
     @test status_full == IOM.ModelBuildStatus.BUILT
     @test solve!(model_full) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     obj_red = IOM.get_objective_value(IOM.OptimizationProblemOutputs(model_red))
@@ -232,14 +232,14 @@ end
 
 @testset "native ACR/IVR/LPACC reduction: build, solve, ACP-oracle parity" begin
     model_acp, acp_status =
-        _solve_case11_native(ACPNetworkModel, ipopt_optimizer; reduce = true)
+        _solve_case11_native(ACPNetwork, ipopt_optimizer; reduce = true)
     @test acp_status == IOM.ModelBuildStatus.BUILT
     @test solve!(model_acp) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     acp_obj = IOM.get_objective_value(IOM.OptimizationProblemOutputs(model_acp))
 
     # ACR and IVR are exact reformulations of ACP, so their reduced solves must match the
     # reduced ACP objective.
-    for formulation in (ACRNetworkModel, IVRNetworkModel)
+    for formulation in (ACRNetwork, IVRNetwork)
         model, status = _solve_case11_native(formulation, ipopt_optimizer; reduce = true)
         @test status == IOM.ModelBuildStatus.BUILT
         @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
@@ -251,11 +251,11 @@ end
     # oracle is its own un-reduced solve. The corridor-level cosine relaxation is not
     # identical to the per-segment one, hence a small (observed ~0.6%) tolerance.
     model_lpacc_red, lpacc_red_status =
-        _solve_case11_native(LPACCNetworkModel, ipopt_optimizer; reduce = true)
+        _solve_case11_native(LPACCNetwork, ipopt_optimizer; reduce = true)
     @test lpacc_red_status == IOM.ModelBuildStatus.BUILT
     @test solve!(model_lpacc_red) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     model_lpacc_full, lpacc_full_status =
-        _solve_case11_native(LPACCNetworkModel, ipopt_optimizer; reduce = false)
+        _solve_case11_native(LPACCNetwork, ipopt_optimizer; reduce = false)
     @test lpacc_full_status == IOM.ModelBuildStatus.BUILT
     @test solve!(model_lpacc_full) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     lpacc_red_obj =
@@ -270,7 +270,7 @@ end
     # balance, so the flow-rate constraint (not NetworkFlowConstraint) is the corridor
     # to check: one lb/ub pair per reduced arc, shared across both branch types.
     model_red, status_red =
-        _solve_case11_native(NFANetworkModel, HiGHS_optimizer; reduce = true)
+        _solve_case11_native(NFANetwork, HiGHS_optimizer; reduce = true)
     @test status_red == IOM.ModelBuildStatus.BUILT
     @test solve!(model_red) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 
@@ -301,7 +301,7 @@ end
     # loss-coupling constraint (NetworkLossConstraint); both must appear exactly once
     # per reduced arc.
     model_red, status_red =
-        _solve_case11_native(DCPLLNetworkModel, ipopt_optimizer; reduce = true)
+        _solve_case11_native(DCPLLNetwork, ipopt_optimizer; reduce = true)
     @test status_red == IOM.ModelBuildStatus.BUILT
     @test solve!(model_red) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 
@@ -357,7 +357,7 @@ end
     )
     PSY.add_component!(sys, shunt)
     net = NetworkModel(
-        ACPNetworkModel;
+        ACPNetwork;
         network_source = SystemNetworkSource(
             PNM.RadialReduction(),
             PNM.DegreeTwoReduction(),
@@ -406,7 +406,7 @@ end
     #    PSY.remove_component!(sys, line)
     #
     #    net = NetworkModel(
-    #        DCPNetworkModel;
+    #        DCPNetwork;
     #        network_source = SystemNetworkSource(
     #            PNM.RadialReduction(),
     #            PNM.DegreeTwoReduction(),
@@ -431,7 +431,7 @@ end
         sys, _, _, _ = _controlled_sys14(VOLTAGE_CONTROL; circuit_index = i)
         model, status = _build_controlled(
             sys,
-            ACPNetworkModel,
+            ACPNetwork,
             PSY.TwoWindingTransformer;
             optimizer = ipopt_optimizer,
             network_source = SystemNetworkSource([
@@ -471,7 +471,7 @@ end
             input_basis = u"CU",
         ),
     )
-    template = _controlled_template(ACPNetworkModel, PSY.TwoWindingTransformer)
+    template = _controlled_template(ACPNetwork, PSY.TwoWindingTransformer)
     model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
     out = mktempdir(; cleanup = true)
     @test build!(model; output_dir = out, console_level = Logging.AboveMaxLevel) ==
@@ -498,7 +498,7 @@ end
     )
 
     net = NetworkModel(
-        ACPNetworkModel;
+        ACPNetwork;
         network_source = SystemNetworkSource(
             PNM.RadialReduction(),
             PNM.DegreeTwoReduction(),
@@ -673,7 +673,7 @@ end
         (true, true, 2),
     )
         net = NetworkModel(
-            POM.DCPNetworkModel;
+            POM.DCPNetwork;
             network_source = _network_source_from_flags(radial, degree_two),
         )
         reductions = POM._source_reductions(get_network_source(net))
@@ -689,7 +689,7 @@ end
     # the wrong source would fail here.
     for (radial, degree_two) in ((false, false), (true, false), (false, true), (true, true))
         model_dcp, status_dcp = _solve_case11_native(
-            DCPNetworkModel, HiGHS_optimizer;
+            DCPNetwork, HiGHS_optimizer;
             reduce_radial_branches = radial, reduce_degree_two_branches = degree_two,
         )
         @test status_dcp == IOM.ModelBuildStatus.BUILT
@@ -697,10 +697,10 @@ end
         @test PNM.has_radial_reduction(nr_dcp) == radial
         @test PNM.has_degree_two_reduction(nr_dcp) == degree_two
 
-        # Plain PTDFNetworkModel, no outage-aware branch: no contingency matrix is
+        # Plain PTDFNetwork, no outage-aware branch: no contingency matrix is
         # ever built, so this isolates the PTDF site.
         model_ptdf, status_ptdf = _solve_case11_native(
-            PTDFNetworkModel, HiGHS_optimizer;
+            PTDFNetwork, HiGHS_optimizer;
             reduce_radial_branches = radial, reduce_degree_two_branches = degree_two,
         )
         @test status_ptdf == IOM.ModelBuildStatus.BUILT
@@ -708,7 +708,7 @@ end
         @test PNM.has_radial_reduction(nr_ptdf) == radial
         @test PNM.has_degree_two_reduction(nr_ptdf) == degree_two
 
-        # PTDFNetworkModel + an outage-aware branch derives a MODF alongside the PTDF.
+        # PTDFNetwork + an outage-aware branch derives a MODF alongside the PTDF.
         # No reconciliation pass exists any more to repair a divergence after the fact,
         # so the MODF's own reduction is asserted directly below: this isolates the MODF
         # site the way the two checks above isolate theirs, and pins the property the
@@ -722,7 +722,7 @@ end
         )
         PSY.add_supplemental_attribute!(sys_modf, outaged_line, transition)
         net_modf = NetworkModel(
-            PTDFNetworkModel;
+            PTDFNetwork;
             network_source = _network_source_from_flags(radial, degree_two),
         )
         template_modf = get_thermal_dispatch_template_network(net_modf)
@@ -776,7 +776,7 @@ end
         ),
     )
     net = NetworkModel(
-        POM.DCPNetworkModel;
+        POM.DCPNetwork;
         network_source = SystemNetworkSource(PNM.RadialReduction()),
     )
     template = get_thermal_dispatch_template_network(net)
@@ -820,7 +820,7 @@ end
     )
     template = get_thermal_dispatch_template_network(
         NetworkModel(
-            POM.DCPNetworkModel;
+            POM.DCPNetwork;
             network_source = SystemNetworkSource(PNM.RadialReduction()),
         ),
     )
@@ -857,7 +857,7 @@ end
         )
         add_service!(sys, interface, [get_component(Line, sys, "1-8-i_1")])
         net = NetworkModel(
-            POM.DCPNetworkModel;
+            POM.DCPNetwork;
             network_source = SystemNetworkSource(PNM.RadialReduction()),
         )
         template = get_thermal_dispatch_template_network(net)
@@ -914,7 +914,7 @@ end
     # NetworkModel keyword to the Ybus's irreducible set is what is under test.
     function _retained_after_build(selector)
         net = NetworkModel(
-            POM.DCPNetworkModel;
+            POM.DCPNetwork;
             network_source = SystemNetworkSource(PNM.RadialReduction()),
             irreducible_buses = selector,
         )
@@ -954,7 +954,7 @@ end
 
     function _dcp_reduction_from(build_source)
         sys = _case11_with_forecast()
-        net = NetworkModel(POM.DCPNetworkModel; network_source = build_source(sys))
+        net = NetworkModel(POM.DCPNetwork; network_source = build_source(sys))
         template = get_thermal_dispatch_template_network(net)
         model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
         @test build!(
@@ -1058,7 +1058,7 @@ end
     )
     add_service!(sys, interface, [unrelated])
 
-    template = get_thermal_dispatch_template_network(NetworkModel(POM.DCPNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(POM.DCPNetwork))
     set_service_model!(
         template,
         ServiceModel(TransmissionInterface, MaxInterfaceFlow),
@@ -1100,7 +1100,7 @@ end
 @testset "a reduced arc pays the flow slack penalty once" begin
     sys = _case11_with_forecast()
     net = NetworkModel(
-        PTDFNetworkModel;
+        PTDFNetwork;
         network_source = _network_source_from_flags(true, true),
     )
     template = get_thermal_dispatch_template_network(net)

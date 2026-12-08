@@ -85,7 +85,7 @@ end
 
 function _build_factor_model(sys, network_model = nothing)
     if network_model === nothing
-        network_model = NetworkModel(PTDFNetworkModel; attributes = LZ_ATTRIBUTES)
+        network_model = NetworkModel(PTDFNetwork; attributes = LZ_ATTRIBUTES)
     end
     model = _build_lz_model(sys, network_model)
     return get_optimization_container(model), get_network_model(IOM.get_template(model))
@@ -324,7 +324,7 @@ const RADIAL = SystemNetworkSource(PNM.RadialReduction())
     n1, n2 = PSY.get_number.(zone_buses)
     container, network_model = _build_factor_model(
         sys,
-        NetworkModel(PTDFNetworkModel; network_source = RADIAL, attributes = LZ_ATTRIBUTES),
+        NetworkModel(PTDFNetwork; network_source = RADIAL, attributes = LZ_ATTRIBUTES),
     )
     @test PNM.get_mapped_bus_number(get_network_reduction(network_model), leaf) == n1
     factors = get_distribution_factors(container, sys, zone)
@@ -332,7 +332,7 @@ const RADIAL = SystemNetworkSource(PNM.RadialReduction())
     @test all(factors[99, t] ≈ 0.1 for t in get_time_steps(container))
     load =
         -PSY.get_peak_active_power(zone, u"SU") .* _zone_load_fraction(_factor_horizon(sys))
-    delta = _zone_load_delta(sys, PTDFNetworkModel, PSY.ACBus; network_source = RADIAL)
+    delta = _zone_load_delta(sys, PTDFNetwork, PSY.ACBus; network_source = RADIAL)
     @test all(delta[(n1, t)] ≈ 0.6 * load[t] for t in _steps(delta))
     @test all(delta[(n2, t)] ≈ 0.4 * load[t] for t in _steps(delta))
 end
@@ -389,7 +389,7 @@ const DEGREE_TWO = SystemNetworkSource(PNM.DegreeTwoReduction())
     container, network_model = _build_factor_model(
         sys,
         NetworkModel(
-            PTDFNetworkModel; network_source = DEGREE_TWO, attributes = LZ_ATTRIBUTES,
+            PTDFNetwork; network_source = DEGREE_TWO, attributes = LZ_ATTRIBUTES,
         ),
     )
     @test 99 ∉ PNM.get_removed_buses(get_network_reduction(network_model))
@@ -404,7 +404,7 @@ const DEGREE_TWO = SystemNetworkSource(PNM.DegreeTwoReduction())
     _, network_model = _build_factor_model(
         sys,
         NetworkModel(
-            PTDFNetworkModel; network_source = DEGREE_TWO, attributes = LZ_ATTRIBUTES,
+            PTDFNetwork; network_source = DEGREE_TWO, attributes = LZ_ATTRIBUTES,
         ),
     )
     @test 99 in PNM.get_removed_buses(get_network_reduction(network_model))
@@ -415,7 +415,7 @@ end
     container, network_model = _build_factor_model(
         sys,
         NetworkModel(
-            PTDFNetworkModel; network_source = DEGREE_TWO, attributes = LZ_ATTRIBUTES,
+            PTDFNetwork; network_source = DEGREE_TWO, attributes = LZ_ATTRIBUTES,
         ),
     )
     @test 99 ∉ PNM.get_removed_buses(get_network_reduction(network_model))
@@ -435,7 +435,7 @@ const RADIAL_DEGREE_TWO =
     container, network_model = _build_factor_model(
         sys,
         NetworkModel(
-            PTDFNetworkModel;
+            PTDFNetwork;
             network_source = SystemNetworkSource(RADIAL_DEGREE_TWO),
             attributes = LZ_ATTRIBUTES,
         ),
@@ -459,7 +459,7 @@ end
     _, network_model = _build_factor_model(
         sys,
         NetworkModel(
-            PTDFNetworkModel; network_source = source, attributes = LZ_ATTRIBUTES,
+            PTDFNetwork; network_source = source, attributes = LZ_ATTRIBUTES,
         ),
     )
     @test PNM.get_mapped_bus_number(get_network_reduction(network_model), leaf) ==
@@ -472,7 +472,7 @@ end
     @test PSY.get_name(PSY.get_area(leaf)) == "LZ_A2"
     load =
         -PSY.get_peak_active_power(zone, u"SU") .* _zone_load_fraction(_factor_horizon(sys))
-    delta = _zone_load_delta(sys, AreaPTDFNetworkModel, PSY.Area; network_source = RADIAL)
+    delta = _zone_load_delta(sys, AreaPTDFNetwork, PSY.Area; network_source = RADIAL)
     @test all(delta[("LZ_A1", t)] ≈ 0.9 * load[t] for t in _steps(delta))
     @test all(delta[("LZ_A2", t)] ≈ 0.1 * load[t] for t in _steps(delta))
 end
@@ -501,9 +501,9 @@ end
     peak = PSY.get_peak_active_power(zone, u"SU")
     fraction = _zone_load_fraction(_factor_horizon(sys))
 
-    off = _build_lz_model(sys, NetworkModel(PTDFNetworkModel))
+    off = _build_lz_model(sys, NetworkModel(PTDFNetwork))
     on = _build_lz_model(
-        sys, NetworkModel(PTDFNetworkModel; attributes = LZ_ATTRIBUTES); solve = true,
+        sys, NetworkModel(PTDFNetwork; attributes = LZ_ATTRIBUTES); solve = true,
     )
     c_off = get_optimization_container(off)
     c_on = get_optimization_container(on)
@@ -537,9 +537,9 @@ end
         sys, zone, _ = _build_zone_system(; with_factors = with_factors)
         peak = PSY.get_peak_active_power(zone, u"SU")
         fraction = _zone_load_fraction(_factor_horizon(sys))
-        off = _build_lz_model(sys, NetworkModel(CopperPlateNetworkModel))
+        off = _build_lz_model(sys, NetworkModel(CopperPlateNetwork))
         on = _build_lz_model(
-            sys, NetworkModel(CopperPlateNetworkModel; attributes = LZ_ATTRIBUTES),
+            sys, NetworkModel(CopperPlateNetwork; attributes = LZ_ATTRIBUTES),
         )
         c_on = get_optimization_container(on)
         sys_off = IOM.get_expression(
@@ -557,11 +557,11 @@ end
 
 @testset "Attribute off: the zonal load is ignored" begin
     sys, _, _ = _build_zone_system(; with_factors = false)
-    base = _build_lz_model(sys, NetworkModel(PTDFNetworkModel))
+    base = _build_lz_model(sys, NetworkModel(PTDFNetwork))
     explicit_off = _build_lz_model(
         sys,
         NetworkModel(
-            PTDFNetworkModel;
+            PTDFNetwork;
             attributes = Dict{String, Any}("load_zone_distribution" => false),
         ),
     )
@@ -591,7 +591,7 @@ end
         input_basis = u"CU",
     )
     PSY.add_component!(sys, zone)
-    model = _build_lz_model(sys, NetworkModel(PTDFNetworkModel; attributes = LZ_ATTRIBUTES))
+    model = _build_lz_model(sys, NetworkModel(PTDFNetwork; attributes = LZ_ATTRIBUTES))
     @test !IOM.has_container_key(
         get_optimization_container(model),
         ActivePowerTimeSeriesParameter,
@@ -610,7 +610,7 @@ end
 @testset "A zone with a load but no factors is an error" begin
     sys, _, _ = _build_zone_system(; with_factors = false)
     log = _build_failure_log(
-        sys, NetworkModel(PTDFNetworkModel; attributes = LZ_ATTRIBUTES),
+        sys, NetworkModel(PTDFNetwork; attributes = LZ_ATTRIBUTES),
     )
     @test occursin("Load zone LZ1 has no distribution_factor column", log)
 end
@@ -619,7 +619,7 @@ end
     sys, zone, zone_buses = _build_zone_system(; with_factors = false)
     _add_factor_matrix!(sys, zone, PSY.get_number.(zone_buses), [0.5, 0.3])
     log = _build_failure_log(
-        sys, NetworkModel(PTDFNetworkModel; attributes = LZ_ATTRIBUTES),
+        sys, NetworkModel(PTDFNetwork; attributes = LZ_ATTRIBUTES),
     )
     @test occursin("Load zone LZ1: the distribution_factor values sum to 0.8", log)
     # Rounded data within the tolerance passes.
@@ -641,7 +641,7 @@ end
     log = _build_failure_log(
         sys,
         NetworkModel(
-            PTDFNetworkModel; network_source = source, attributes = LZ_ATTRIBUTES,
+            PTDFNetwork; network_source = source, attributes = LZ_ATTRIBUTES,
         ),
     )
     @test occursin("Load zone LZ1 puts load on bus 99", log)
@@ -649,13 +649,13 @@ end
 
 @testset "A zone with a load but no factors builds under CopperPlate" begin
     sys, _, _ = _build_zone_system(; with_factors = false)
-    _build_lz_model(sys, NetworkModel(CopperPlateNetworkModel; attributes = LZ_ATTRIBUTES))
+    _build_lz_model(sys, NetworkModel(CopperPlateNetwork; attributes = LZ_ATTRIBUTES))
 end
 
 @testset "AC network formulations reject the attribute" begin
     sys, _, _ = _build_zone_system()
     log = _build_failure_log(
-        sys, NetworkModel(ACPNetworkModel; attributes = LZ_ATTRIBUTES),
+        sys, NetworkModel(ACPNetwork; attributes = LZ_ATTRIBUTES),
     )
     @test occursin("does not support the", log)
 end
@@ -665,7 +665,7 @@ end
     log = _build_failure_log(
         sys,
         NetworkModel(
-            PTDFNetworkModel;
+            PTDFNetwork;
             attributes = Dict{String, Any}("load_zone_distribution" => "true"),
         ),
     )
@@ -675,7 +675,7 @@ end
 @testset "CopperPlate: a zone that spans subnetworks is an error" begin
     sys, zone, zone_buses = _build_zone_system(; with_factors = false)
     model = _build_lz_model(
-        sys, NetworkModel(CopperPlateNetworkModel; attributes = LZ_ATTRIBUTES),
+        sys, NetworkModel(CopperPlateNetwork; attributes = LZ_ATTRIBUTES),
     )
     container = get_optimization_container(model)
     network_model = get_network_model(IOM.get_template(model))
@@ -702,8 +702,8 @@ end
     sys, zone, zone_buses = _build_zone_system()
     peak = PSY.get_peak_active_power(zone, u"SU")
     fraction = _zone_load_fraction(_factor_horizon(sys))
-    off = _build_lz_model(sys, NetworkModel(DCPNetworkModel))
-    on = _build_lz_model(sys, NetworkModel(DCPNetworkModel; attributes = LZ_ATTRIBUTES))
+    off = _build_lz_model(sys, NetworkModel(DCPNetwork))
+    on = _build_lz_model(sys, NetworkModel(DCPNetwork; attributes = LZ_ATTRIBUTES))
     nodal_off = IOM.get_expression(
         get_optimization_container(off), ActivePowerBalance, PSY.ACBus,
     )
@@ -726,7 +726,7 @@ end
         load =
             -PSY.get_peak_active_power(zone, u"SU") .*
             _zone_load_fraction(_factor_horizon(sys))
-        delta = _zone_load_delta(sys, AreaBalanceNetworkModel, PSY.Area)
+        delta = _zone_load_delta(sys, AreaBalanceNetwork, PSY.Area)
         @test all(delta[("LZ_A1", t)] ≈ load[t] for t in _steps(delta))
         @test all(iszero(delta[("LZ_A2", t)]) for t in _steps(delta))
     end
@@ -737,7 +737,7 @@ end
     _set_two_areas!(sys, 1)
     load =
         -PSY.get_peak_active_power(zone, u"SU") .* _zone_load_fraction(_factor_horizon(sys))
-    delta = _zone_load_delta(sys, AreaBalanceNetworkModel, PSY.Area)
+    delta = _zone_load_delta(sys, AreaBalanceNetwork, PSY.Area)
     @test all(delta[("LZ_A1", t)] ≈ 0.6 * load[t] for t in _steps(delta))
     @test all(delta[("LZ_A2", t)] ≈ 0.4 * load[t] for t in _steps(delta))
 end
@@ -746,7 +746,7 @@ end
     sys, _, _ = _build_zone_system(; with_factors = false)
     _set_two_areas!(sys, 1)
     log = _build_failure_log(
-        sys, NetworkModel(AreaBalanceNetworkModel; attributes = LZ_ATTRIBUTES),
+        sys, NetworkModel(AreaBalanceNetwork; attributes = LZ_ATTRIBUTES),
     )
     @test occursin("Load zone LZ1 has no distribution_factor column", log)
 end
@@ -757,7 +757,7 @@ end
     n1, n2 = PSY.get_number.(zone_buses)
     load =
         -PSY.get_peak_active_power(zone, u"SU") .* _zone_load_fraction(_factor_horizon(sys))
-    delta = _zone_load_delta(sys, PTDFNetworkModel, PSY.ACBus)
+    delta = _zone_load_delta(sys, PTDFNetwork, PSY.ACBus)
     @test all(delta[(n1, t)] ≈ load[t] for t in _steps(delta))
     @test all(iszero(delta[(n2, t)]) for t in _steps(delta))
 end
@@ -765,7 +765,7 @@ end
 @testset "Factors under recurrent solves turn on rebuild_model with a warning" begin
     sys, _, _ = _build_zone_system()
     template = get_thermal_dispatch_template_network(
-        NetworkModel(PTDFNetworkModel; attributes = LZ_ATTRIBUTES),
+        NetworkModel(PTDFNetwork; attributes = LZ_ATTRIBUTES),
     )
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer, rebuild_model = false)
     IOM.get_optimization_container(model).built_for_recurrent_solves = true
@@ -792,7 +792,7 @@ end
         ),
     )
     template = get_thermal_dispatch_template_network(
-        NetworkModel(PTDFNetworkModel; attributes = LZ_ATTRIBUTES),
+        NetworkModel(PTDFNetwork; attributes = LZ_ATTRIBUTES),
     )
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test_throws IS.ConflictingInputsError POM.validate_template(model)
@@ -813,7 +813,7 @@ end
         ),
     )
     template = get_thermal_dispatch_template_network(
-        NetworkModel(PTDFNetworkModel; attributes = LZ_ATTRIBUTES),
+        NetworkModel(PTDFNetwork; attributes = LZ_ATTRIBUTES),
     )
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test_throws IS.ConflictingInputsError POM.validate_template(model)
@@ -869,7 +869,7 @@ end
     nodal = Dict()
     for attributes in (Dict{String, Any}(), LZ_ATTRIBUTES)
         template = get_thermal_dispatch_template_network(
-            NetworkModel(PTDFNetworkModel; attributes = attributes),
+            NetworkModel(PTDFNetwork; attributes = attributes),
         )
         # Numeric parameters in both builds; the factors switch it on anyway.
         model = EmulationModel(

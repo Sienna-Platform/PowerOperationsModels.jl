@@ -1,6 +1,6 @@
 #! format: off
 
-requires_initialization(::ImportExportSourceModel) = false
+requires_initialization(::ImportExportSourceDispatch) = false
 
 
 get_variable_multiplier(::Type{ActivePowerOutVariable}, ::Type{<:PSY.Source}, ::Type{<:AbstractSourceFormulation}) = 1.0
@@ -27,7 +27,7 @@ get_multiplier_value(::Type{ActivePowerInTimeSeriesParameter}, ::PSY.Source, ::T
 get_multiplier_value(::Type{<:AbstractPiecewiseLinearBreakpointParameter}, d::PSY.Source, ::Type{<:AbstractSourceFormulation}) = 1.0
 
 ############## ReservationVariable, Source ####################
-get_variable_binary(::Type{ReservationVariable}, ::Type{<:PSY.Source}, ::Type{ImportExportSourceModel}) = true
+get_variable_binary(::Type{ReservationVariable}, ::Type{<:PSY.Source}, ::Type{ImportExportSourceDispatch}) = true
 
 
 #! format: on
@@ -97,7 +97,7 @@ function add_constraints!(
 ) where {
     V <: PSY.Source,
     W <: AbstractSourceFormulation,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     if get_attribute(model, "reservation")
         add_reserve_range_constraints!(container, T, U, devices, model, X)
@@ -116,7 +116,7 @@ function add_constraints!(
 ) where {
     U <: PSY.Source,
     V <: AbstractSourceFormulation,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     time_steps = get_time_steps(container)
     resolution = get_resolution(container)
@@ -176,7 +176,7 @@ function add_constraints!(
 ) where {
     V <: PSY.Source,
     W <: AbstractSourceFormulation,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     add_parameterized_upper_bound_range_constraints(
         container,
@@ -200,7 +200,7 @@ function add_constraints!(
 ) where {
     V <: PSY.Source,
     W <: AbstractSourceFormulation,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     add_parameterized_upper_bound_range_constraints(
         container,
@@ -219,7 +219,7 @@ function add_to_objective_function!(
     devices::Vector{T},
     ::DeviceModel{T, U},
     ::Type{V},
-) where {T <: PSY.Source, U <: AbstractSourceFormulation, V <: AbstractNetworkModel}
+) where {T <: PSY.Source, U <: AbstractSourceFormulation, V <: AbstractNetworkFormulation}
     add_variable_cost!(container, ActivePowerOutVariable, devices, U)
     add_variable_cost!(container, ActivePowerInVariable, devices, U)
     return

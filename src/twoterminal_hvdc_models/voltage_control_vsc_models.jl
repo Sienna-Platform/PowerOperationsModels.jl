@@ -36,7 +36,7 @@ function _add_vsc_regulated_voltage!(
     devices::Vector{U},
     sys::PSY.System,
     ::DeviceModel{U, VoltageControlVSC},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {U <: PSY.TwoTerminalVSCLine}
     add_regulated_voltage_magnitude!(
         container, devices, sys, network_model,
@@ -49,7 +49,7 @@ function _add_vsc_regulated_voltage!(
     ::Vector{U},
     ::PSY.System,
     ::DeviceModel{U, <:AbstractTwoTerminalVSCFormulation},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) where {U <: PSY.TwoTerminalVSCLine}
     return
 end
@@ -60,7 +60,7 @@ function _add_vsc_regulated_voltage_constraints!(
     devices::Vector{U},
     sys::PSY.System,
     ::DeviceModel{U, VoltageControlVSC},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {U <: PSY.TwoTerminalVSCLine}
     add_regulated_voltage_magnitude_constraints!(
         container, devices, sys, network_model,
@@ -73,7 +73,7 @@ function _add_vsc_regulated_voltage_constraints!(
     ::Vector{U},
     ::PSY.System,
     ::DeviceModel{U, <:AbstractTwoTerminalVSCFormulation},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) where {U <: PSY.TwoTerminalVSCLine}
     return
 end
@@ -157,7 +157,7 @@ function _apply_vsc_control_objective!(
     ::OptimizationContainer,
     ::Vector{U},
     ::DeviceModel{U, <:AbstractTwoTerminalVSCFormulation},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) where {U <: PSY.TwoTerminalVSCLine}
     return
 end
@@ -169,7 +169,7 @@ function _apply_vsc_control_objective!(
     container::OptimizationContainer,
     devices::Vector{U},
     ::DeviceModel{U, VoltageControlVSC},
-    ::NetworkModel{ACPNetworkModel},
+    ::NetworkModel{ACPNetwork},
 ) where {U <: PSY.TwoTerminalVSCLine}
     time_steps = get_time_steps(container)
     vm = get_variable(container, VoltageMagnitude, PSY.ACBus)
@@ -227,7 +227,7 @@ function _apply_vsc_control_objective!(
     container::OptimizationContainer,
     devices::Vector{U},
     ::DeviceModel{U, VoltageControlVSC},
-    ::NetworkModel{LPACCNetworkModel},
+    ::NetworkModel{LPACCNetwork},
 ) where {U <: PSY.TwoTerminalVSCLine}
     time_steps = get_time_steps(container)
     phi = get_variable(container, VoltageDeviation, PSY.ACBus)
@@ -293,7 +293,7 @@ function _apply_vsc_control_objective!(
     container::OptimizationContainer,
     devices::Vector{U},
     ::DeviceModel{U, VoltageControlVSC},
-    network_model::NetworkModel{<:Union{ACRNetworkModel, IVRNetworkModel}},
+    network_model::NetworkModel{<:Union{ACRNetwork, IVRNetwork}},
 ) where {U <: PSY.TwoTerminalVSCLine}
     time_steps = get_time_steps(container)
     q_f = get_variable(container, HVDCReactivePowerFromVariable, U)

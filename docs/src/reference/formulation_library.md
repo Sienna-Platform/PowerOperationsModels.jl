@@ -44,27 +44,27 @@ in the build. The tables mark unsupported pairs explicitly.
 The abstract bounds that drive dispatch:
 
 ```
-IOM.AbstractNetworkModel
-├── AbstractActivePowerModel
-│   ├── AbstractDCPNetworkModel
-│   │   ├── DCPNetworkModel
-│   │   ├── AbstractPTDFNetworkModel
-│   │   │   ├── PTDFNetworkModel
-│   │   │   └── AreaPTDFNetworkModel
-│   │   ├── AbstractNFANetworkModel   → NFANetworkModel
-│   │   └── AbstractDCPLLNetworkModel → DCPLLNetworkModel
-│   ├── CopperPlateNetworkModel
-│   └── AreaBalanceNetworkModel
-└── AbstractReactivePowerNetworkModel
-    ├── AbstractACPModel          → ACPNetworkModel
-    ├── AbstractACRNetworkModel   → ACRNetworkModel
-    ├── AbstractLPACCNetworkModel → LPACCNetworkModel
-    └── AbstractIVRNetworkModel   → IVRNetworkModel
+IOM.AbstractNetworkFormulation
+├── AbstractActivePowerNetworkFormulation
+│   ├── AbstractDCPNetworkFormulation
+│   │   ├── DCPNetwork
+│   │   ├── AbstractPTDFNetworkFormulation
+│   │   │   ├── PTDFNetwork
+│   │   │   └── AreaPTDFNetwork
+│   │   ├── AbstractNFANetworkFormulation   → NFANetwork
+│   │   └── AbstractDCPLLNetworkFormulation → DCPLLNetwork
+│   ├── CopperPlateNetwork
+│   └── AreaBalanceNetwork
+└── AbstractReactivePowerNetworkFormulation
+    ├── AbstractACPFormulation          → ACPNetwork
+    ├── AbstractACRNetworkFormulation   → ACRNetwork
+    ├── AbstractLPACCNetworkFormulation → LPACCNetwork
+    └── AbstractIVRNetworkFormulation   → IVRNetwork
 ```
 
-Note that `AbstractPTDFNetworkModel <: AbstractDCPNetworkModel`, so any method bound to
-`<:AbstractDCPNetworkModel` also matches the PTDF models. `CopperPlateNetworkModel` and
-`AreaBalanceNetworkModel` are *not* DCP subtypes.
+Note that `AbstractPTDFNetworkFormulation <: AbstractDCPNetworkFormulation`, so any method bound to
+`<:AbstractDCPNetworkFormulation` also matches the PTDF models. `CopperPlateNetwork` and
+`AreaBalanceNetwork` are *not* DCP subtypes.
 
 The shorthands used throughout these tables:
 
@@ -83,19 +83,19 @@ The balance expression containers themselves are allocated up front by
 create them; it wires the system slacks into them (argument stage) and closes them with a
 balance constraint (model stage).
 
-| Network model             | Argument stage: variables                                             | Model stage: constraints                                                                                                     |
-|:------------------------- |:--------------------------------------------------------------------- |:---------------------------------------------------------------------------------------------------------------------------- |
-| `DCPNetworkModel`         | `VoltageAngle`, system slacks (active only)                           | `ReferenceBusConstraint`, `NodalBalanceActiveConstraint`                                                                     |
-| `DCPLLNetworkModel`       | `VoltageAngle`, system slacks (active only)                           | `ReferenceBusConstraint`, `NodalBalanceActiveConstraint`                                                                     |
-| `NFANetworkModel`         | system slacks (active only); no voltage variables                     | `NodalBalanceActiveConstraint` **only** — no `ReferenceBusConstraint`                                                        |
-| `PTDFNetworkModel`        | system slacks (active only); no voltage variables                     | `CopperPlateBalanceConstraint`                                                                                               |
-| `AreaPTDFNetworkModel`    | system slacks (active only); no voltage variables                     | `CopperPlateBalanceConstraint` (keyed on `PSY.Area`)                                                                         |
-| `CopperPlateNetworkModel` | system slacks (active only); no voltage variables                     | `CopperPlateBalanceConstraint` (one row per synchronous island)                                                              |
-| `AreaBalanceNetworkModel` | system slacks (active only); no voltage variables                     | `CopperPlateBalanceConstraint` (keyed on `PSY.Area`)                                                                         |
-| `ACPNetworkModel`         | `VoltageAngle`, `VoltageMagnitude`, system slacks (active + reactive) | `ReferenceBusConstraint`, `NodalBalanceActiveConstraint`, `NodalBalanceReactiveConstraint`                                   |
-| `ACRNetworkModel`         | `VoltageReal`, `VoltageImaginary`, system slacks (active + reactive)  | `ReferenceBusConstraint`, `VoltageMagnitudeConstraint`, `NodalBalanceActiveConstraint`, `NodalBalanceReactiveConstraint`     |
-| `IVRNetworkModel`         | `VoltageReal`, `VoltageImaginary`, system slacks (active + reactive)  | `ReferenceBusConstraint`, `VoltageMagnitudeConstraint`, `NodalBalanceActiveConstraint`, `NodalBalanceReactiveConstraint`     |
-| `LPACCNetworkModel`       | `VoltageAngle`, `VoltageDeviation`, system slacks (active + reactive) | `ReferenceBusConstraint`, `NodalBalanceActiveConstraint`, `NodalBalanceReactiveConstraint` — no `VoltageMagnitudeConstraint` |
+| Network model        | Argument stage: variables                                             | Model stage: constraints                                                                                                     |
+|:-------------------- |:--------------------------------------------------------------------- |:---------------------------------------------------------------------------------------------------------------------------- |
+| `DCPNetwork`         | `VoltageAngle`, system slacks (active only)                           | `ReferenceBusConstraint`, `NodalBalanceActiveConstraint`                                                                     |
+| `DCPLLNetwork`       | `VoltageAngle`, system slacks (active only)                           | `ReferenceBusConstraint`, `NodalBalanceActiveConstraint`                                                                     |
+| `NFANetwork`         | system slacks (active only); no voltage variables                     | `NodalBalanceActiveConstraint` **only** — no `ReferenceBusConstraint`                                                        |
+| `PTDFNetwork`        | system slacks (active only); no voltage variables                     | `CopperPlateBalanceConstraint`                                                                                               |
+| `AreaPTDFNetwork`    | system slacks (active only); no voltage variables                     | `CopperPlateBalanceConstraint` (keyed on `PSY.Area`)                                                                         |
+| `CopperPlateNetwork` | system slacks (active only); no voltage variables                     | `CopperPlateBalanceConstraint` (one row per synchronous island)                                                              |
+| `AreaBalanceNetwork` | system slacks (active only); no voltage variables                     | `CopperPlateBalanceConstraint` (keyed on `PSY.Area`)                                                                         |
+| `ACPNetwork`         | `VoltageAngle`, `VoltageMagnitude`, system slacks (active + reactive) | `ReferenceBusConstraint`, `NodalBalanceActiveConstraint`, `NodalBalanceReactiveConstraint`                                   |
+| `ACRNetwork`         | `VoltageReal`, `VoltageImaginary`, system slacks (active + reactive)  | `ReferenceBusConstraint`, `VoltageMagnitudeConstraint`, `NodalBalanceActiveConstraint`, `NodalBalanceReactiveConstraint`     |
+| `IVRNetwork`         | `VoltageReal`, `VoltageImaginary`, system slacks (active + reactive)  | `ReferenceBusConstraint`, `VoltageMagnitudeConstraint`, `NodalBalanceActiveConstraint`, `NodalBalanceReactiveConstraint`     |
+| `LPACCNetwork`       | `VoltageAngle`, `VoltageDeviation`, system slacks (active + reactive) | `ReferenceBusConstraint`, `NodalBalanceActiveConstraint`, `NodalBalanceReactiveConstraint` — no `VoltageMagnitudeConstraint` |
 
 All network variables, **including the slacks**, are created in the argument stage. System slacks
 are only added when `use_slacks = true` on the `NetworkModel`, and they are penalized in the
@@ -123,12 +123,12 @@ step length.
 The slack container's key and axis depend on the network model, and the AC models are the only
 ones that use a `meta`:
 
-| Network models                                                               | Slack container key | Axis            | meta         |
-|:---------------------------------------------------------------------------- |:------------------- |:--------------- |:------------ |
-| `CopperPlateNetworkModel`, `PTDFNetworkModel`                                | `PSY.System`        | reference buses | —            |
-| `AreaBalanceNetworkModel`, `AreaPTDFNetworkModel`                            | `PSY.Area`          | area names      | —            |
-| `DCPNetworkModel`, `NFANetworkModel`, `DCPLLNetworkModel`                    | `PSY.ACBus`         | bus numbers     | —            |
-| `ACPNetworkModel`, `ACRNetworkModel`, `IVRNetworkModel`, `LPACCNetworkModel` | `PSY.ACBus`         | bus numbers     | `"P"`, `"Q"` |
+| Network models                                           | Slack container key | Axis            | meta         |
+|:-------------------------------------------------------- |:------------------- |:--------------- |:------------ |
+| `CopperPlateNetwork`, `PTDFNetwork`                      | `PSY.System`        | reference buses | —            |
+| `AreaBalanceNetwork`, `AreaPTDFNetwork`                  | `PSY.Area`          | area names      | —            |
+| `DCPNetwork`, `NFANetwork`, `DCPLLNetwork`               | `PSY.ACBus`         | bus numbers     | —            |
+| `ACPNetwork`, `ACRNetwork`, `IVRNetwork`, `LPACCNetwork` | `PSY.ACBus`         | bus numbers     | `"P"`, `"Q"` |
 
 The AC models split `SystemBalanceSlackUp` / `SystemBalanceSlackDown` into two containers — one
 for active power (`"P"`) and one for reactive (`"Q"`) — because a single bus axis has to carry
@@ -139,11 +139,11 @@ both. These metas are passed positionally, not as a `meta =` keyword.
 `ReferenceBusConstraint` pins the slack bus of each subnetwork, and what it pins depends on the
 voltage coordinates:
 
-| Network models                                              | meta           | Pins                                           |
-|:----------------------------------------------------------- |:-------------- |:---------------------------------------------- |
-| `DCPNetworkModel`, `DCPLLNetworkModel`, `LPACCNetworkModel` | —              | ``\theta_{ref} = 0``                           |
-| `ACPNetworkModel`                                           | `"va"`, `"vm"` | ``\theta_{ref} = 0`` and ``v_{ref} = v_{set}`` |
-| `ACRNetworkModel`, `IVRNetworkModel`                        | `"vi"`, `"vr"` | ``v_{i,ref} = 0`` and ``v_{r,ref} = v_{set}``  |
+| Network models                               | meta           | Pins                                           |
+|:-------------------------------------------- |:-------------- |:---------------------------------------------- |
+| `DCPNetwork`, `DCPLLNetwork`, `LPACCNetwork` | —              | ``\theta_{ref} = 0``                           |
+| `ACPNetwork`                                 | `"va"`, `"vm"` | ``\theta_{ref} = 0`` and ``v_{ref} = v_{set}`` |
+| `ACRNetwork`, `IVRNetwork`                   | `"vi"`, `"vr"` | ``v_{i,ref} = 0`` and ``v_{r,ref} = v_{set}``  |
 
 The AC models additionally error if the reference-bus setpoint falls outside the bus voltage
 limits.
@@ -169,20 +169,20 @@ models — adds only the upper slack.
 
 #### `StaticBranch` support matrix
 
-| Network model             | Argument stage                                                                                                                                                                                       | Model stage                                                                                                                                           |
-|:------------------------- |:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |:----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DCPNetworkModel`         | `FlowActivePowerVariable`; slacks (upper + lower); `ActivePowerBalance ← FlowActivePowerVariable`; `BranchRatingTimeSeriesParameter` if configured                                                   | `FlowRateConstraint` (`"lb"`/`"ub"`), `NetworkFlowConstraint`, `AngleDifferenceConstraint`                                                            |
-| `NFANetworkModel`         | same as DCP                                                                                                                                                                                          | `FlowRateConstraint` (`"lb"`/`"ub"`) only — no `NetworkFlowConstraint`, no `AngleDifferenceConstraint` (transportation model)                         |
-| `DCPLLNetworkModel`       | `FlowActivePowerFromToVariable`, `FlowActivePowerToFromVariable`; slacks **or** hard flow bounds (mutually exclusive); `ActivePowerBalance ←` each directional flow. No rating time-series parameter | `FlowRateConstraint` (`"ft_ub"`, `"ft_lb"`, `"tf_ub"`, `"tf_lb"`), `NetworkFlowConstraint`, `NetworkLossConstraint`, `AngleDifferenceConstraint`      |
-| `PTDFNetworkModel`        | **no flow variables**; slacks (upper + lower); rating parameters if configured                                                                                                                       | `PTDFBranchFlow` expression, then `FlowRateConstraint` (`"lb"`/`"ub"`) on that expression. No `NetworkFlowConstraint`                                 |
-| `CopperPlateNetworkModel` | no-op                                                                                                                                                                                                | no-op                                                                                                                                                 |
-| `AreaBalanceNetworkModel` | no-op                                                                                                                                                                                                | no-op                                                                                                                                                 |
-| `ACPNetworkModel`         | four directional flow variables; upper slack only; four balance wirings; `BranchRatingTimeSeriesParameter` if configured                                                                             | `FlowRateConstraintFromTo`, `FlowRateConstraintToFrom`, `NetworkFlowConstraint` (`"p_ft"`, `"q_ft"`, `"p_tf"`, `"q_tf"`), `AngleDifferenceConstraint` |
-| `ACRNetworkModel`         | same as ACP                                                                                                                                                                                          | same as ACP                                                                                                                                           |
-| `LPACCNetworkModel`       | same as ACP, **plus** `CosineApproximation`                                                                                                                                                          | same as ACP, **plus** `CosineRelaxationConstraint`                                                                                                    |
-| `IVRNetworkModel`         | same as ACP, **plus** the six branch current variables (`BranchCurrent{FromTo,ToFrom}{Real,Imaginary}`, `BranchSeriesCurrent{Real,Imaginary}`)                                                       | same as ACP, **plus** `CurrentLimitConstraint` (`"from"`/`"to"`). `NetworkFlowConstraint` carries ten metas here                                      |
+| Network model        | Argument stage                                                                                                                                                                                       | Model stage                                                                                                                                           |
+|:-------------------- |:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |:----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DCPNetwork`         | `FlowActivePowerVariable`; slacks (upper + lower); `ActivePowerBalance ← FlowActivePowerVariable`; `BranchRatingTimeSeriesParameter` if configured                                                   | `FlowRateConstraint` (`"lb"`/`"ub"`), `NetworkFlowConstraint`, `AngleDifferenceConstraint`                                                            |
+| `NFANetwork`         | same as DCP                                                                                                                                                                                          | `FlowRateConstraint` (`"lb"`/`"ub"`) only — no `NetworkFlowConstraint`, no `AngleDifferenceConstraint` (transportation model)                         |
+| `DCPLLNetwork`       | `FlowActivePowerFromToVariable`, `FlowActivePowerToFromVariable`; slacks **or** hard flow bounds (mutually exclusive); `ActivePowerBalance ←` each directional flow. No rating time-series parameter | `FlowRateConstraint` (`"ft_ub"`, `"ft_lb"`, `"tf_ub"`, `"tf_lb"`), `NetworkFlowConstraint`, `NetworkLossConstraint`, `AngleDifferenceConstraint`      |
+| `PTDFNetwork`        | **no flow variables**; slacks (upper + lower); rating parameters if configured                                                                                                                       | `PTDFBranchFlow` expression, then `FlowRateConstraint` (`"lb"`/`"ub"`) on that expression. No `NetworkFlowConstraint`                                 |
+| `CopperPlateNetwork` | no-op                                                                                                                                                                                                | no-op                                                                                                                                                 |
+| `AreaBalanceNetwork` | no-op                                                                                                                                                                                                | no-op                                                                                                                                                 |
+| `ACPNetwork`         | four directional flow variables; upper slack only; four balance wirings; `BranchRatingTimeSeriesParameter` if configured                                                                             | `FlowRateConstraintFromTo`, `FlowRateConstraintToFrom`, `NetworkFlowConstraint` (`"p_ft"`, `"q_ft"`, `"p_tf"`, `"q_tf"`), `AngleDifferenceConstraint` |
+| `ACRNetwork`         | same as ACP                                                                                                                                                                                          | same as ACP                                                                                                                                           |
+| `LPACCNetwork`       | same as ACP, **plus** `CosineApproximation`                                                                                                                                                          | same as ACP, **plus** `CosineRelaxationConstraint`                                                                                                    |
+| `IVRNetwork`         | same as ACP, **plus** the six branch current variables (`BranchCurrent{FromTo,ToFrom}{Real,Imaginary}`, `BranchSeriesCurrent{Real,Imaginary}`)                                                       | same as ACP, **plus** `CurrentLimitConstraint` (`"from"`/`"to"`). `NetworkFlowConstraint` carries ten metas here                                      |
 
-`DCPLLNetworkModel` enforces the rating either with slacks *or* with hard JuMP bounds on the
+`DCPLLNetwork` enforces the rating either with slacks *or* with hard JuMP bounds on the
 directional flow variables, never both: when `use_slacks = false` the `FlowRateConstraint` builder
 returns without emitting anything and the rating lives entirely in the variable bounds.
 
@@ -190,7 +190,7 @@ returns without emitting anything and the rating lives entirely in the variable 
 
 !!! note "`StaticBranchBounds` ≡ `StaticBranch` on the AC networks"
     
-    On `ACPNetworkModel`, `ACRNetworkModel`, `LPACCNetworkModel` and `IVRNetworkModel` the two
+    On `ACPNetwork`, `ACRNetwork`, `LPACCNetwork` and `IVRNetwork` the two
     formulations build the *same* apparent-power quadratic
     (`FlowRateConstraintFromTo`/`FlowRateConstraintToFrom`, `pft² + qft² ≤ rating²`) — the
     generic `add_constraints!` method is written for `U <: AbstractBranchFormulation` and
@@ -204,17 +204,17 @@ returns without emitting anything and the rating lives entirely in the variable 
 
 Rating enforcement per network model, `StaticBranch` vs `StaticBranchBounds` side by side:
 
-| Network model                                                                | `StaticBranch`                                                                                              | `StaticBranchBounds`                                                                                                                                                                                                                                                        |
-|:---------------------------------------------------------------------------- |:----------------------------------------------------------------------------------------------------------- |:--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ACPNetworkModel`, `ACRNetworkModel`, `LPACCNetworkModel`, `IVRNetworkModel` | `pft² + qft² ≤ rating²` quadratic row only (no variable bounds)                                             | Same quadratic row **plus** explicit JuMP bounds on the four directional flow variables (`branch_rate_bounds!`)                                                                                                                                                             |
-| `PTDFNetworkModel`, `AreaPTDFNetworkModel`                                   | `FlowRateConstraint` (`"lb"`/`"ub"`) rows on `PTDFBranchFlow`, no variable bounds                           | Explicit JuMP bounds on `FlowActivePowerVariable`, plus a `NetworkFlowConstraint` **equality** tying `PTDFBranchFlow` to `FlowActivePowerVariable` — with `use_slacks` that tie becomes `PTDFBranchFlow - FlowActivePowerVariable == slack_up - slack_lo` instead of `== 0` |
-| `DCPNetworkModel`                                                            | `FlowRateConstraint` (`"lb"`/`"ub"`) rows on `FlowActivePowerVariable`                                      | Same constraint-row style — `"lb"`/`"ub"` **constraints**, not variable bounds                                                                                                                                                                                              |
-| `DCPLLNetworkModel`                                                          | Slacked `FlowRateConstraint` rows *or* hard directional-variable bounds, mutually exclusive on `use_slacks` | Same mutually-exclusive choice: slacks add row constraints, no slacks fall back to `_set_dcpll_flow_bounds!`                                                                                                                                                                |
-| `NFANetworkModel`                                                            | `FlowRateConstraint` (`"lb"`/`"ub"`) rows on `FlowActivePowerVariable`                                      | Hard JuMP bounds only (`branch_rate_bounds!`); no constraint row exists to relax                                                                                                                                                                                            |
-| `CopperPlateNetworkModel`, `AreaBalanceNetworkModel`                         | no-op                                                                                                       | no-op                                                                                                                                                                                                                                                                       |
+| Network model                                            | `StaticBranch`                                                                                              | `StaticBranchBounds`                                                                                                                                                                                                                                                        |
+|:-------------------------------------------------------- |:----------------------------------------------------------------------------------------------------------- |:--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ACPNetwork`, `ACRNetwork`, `LPACCNetwork`, `IVRNetwork` | `pft² + qft² ≤ rating²` quadratic row only (no variable bounds)                                             | Same quadratic row **plus** explicit JuMP bounds on the four directional flow variables (`branch_rate_bounds!`)                                                                                                                                                             |
+| `PTDFNetwork`, `AreaPTDFNetwork`                         | `FlowRateConstraint` (`"lb"`/`"ub"`) rows on `PTDFBranchFlow`, no variable bounds                           | Explicit JuMP bounds on `FlowActivePowerVariable`, plus a `NetworkFlowConstraint` **equality** tying `PTDFBranchFlow` to `FlowActivePowerVariable` — with `use_slacks` that tie becomes `PTDFBranchFlow - FlowActivePowerVariable == slack_up - slack_lo` instead of `== 0` |
+| `DCPNetwork`                                             | `FlowRateConstraint` (`"lb"`/`"ub"`) rows on `FlowActivePowerVariable`                                      | Same constraint-row style — `"lb"`/`"ub"` **constraints**, not variable bounds                                                                                                                                                                                              |
+| `DCPLLNetwork`                                           | Slacked `FlowRateConstraint` rows *or* hard directional-variable bounds, mutually exclusive on `use_slacks` | Same mutually-exclusive choice: slacks add row constraints, no slacks fall back to `_set_dcpll_flow_bounds!`                                                                                                                                                                |
+| `NFANetwork`                                             | `FlowRateConstraint` (`"lb"`/`"ub"`) rows on `FlowActivePowerVariable`                                      | Hard JuMP bounds only (`branch_rate_bounds!`); no constraint row exists to relax                                                                                                                                                                                            |
+| `CopperPlateNetwork`, `AreaBalanceNetwork`               | no-op                                                                                                       | no-op                                                                                                                                                                                                                                                                       |
 
-`StaticBranchBounds` supports `use_slacks` on every network model **except**
-`NFANetworkModel` — the NFA rating has no equality or constraint row for a slack to relax.
+`StaticBranchBounds` supports `use_slacks` on every network formulation **except**
+`NFANetwork` — the NFA rating has no equality or constraint row for a slack to relax.
 Which pairs have slack machinery is declared once, per (formulation, network) pair, by the
 `slack_spec` trait (`core/branch_slack_specs.jl`); the `supports_flow_slacks` gate derives
 from it, so any pair whose constructors build no slack containers (`StaticBranchBounds` ×
@@ -222,7 +222,7 @@ NFA, `StaticBranchUnbounded` × anything) is rejected at template validation wit
 `IS.ConflictingInputsError`
 rather than left to silently ignore the request; a construct-time backstop
 (`_check_flow_slack_support`) throws `ArgumentError` for any direct-construct path that
-bypasses template validation. On `CopperPlateNetworkModel`/`AreaBalanceNetworkModel` the
+bypasses template validation. On `CopperPlateNetwork`/`AreaBalanceNetwork` the
 branch model is a no-op, so `use_slacks` is accepted but inert — validation emits a warning
 instead of erroring so templates stay reusable on aggregated networks.
 
@@ -236,7 +236,7 @@ mechanisms, following directly from where each formulation puts its rating:
 | `StaticBranch`       | The rating **row** itself: a slacked `FlowRateConstraint`/`FlowRateConstraintFromTo`/`FlowRateConstraintToFrom` on the linear DC networks (`_add_flow_slacks!` adds upper **and** lower), or a one-sided subtraction from the AC quadratic (`pft² + qft² - s ≤ rating²`, meta-less `FlowActivePowerSlackUpperBound`, upper only)                                                                                   |
 | `StaticBranchBounds` | The **flow-definition equality**, not the rating row: on the AC natives this is the Ohm's-law `NetworkFlowConstraint`, with one slack pair per directional row (metas `"p_ft"`/`"q_ft"`/`"p_tf"`/`"q_tf"`); on PTDF/AreaPTDF it's the `PTDFBranchFlow == FlowActivePowerVariable` tie; on DCP/DCPLL there is no separate flow-definition equality, so the slack falls back to the same row style as `StaticBranch` |
 
-On `IVRNetworkModel` both mechanisms are present at once, on different equations:
+On `IVRNetwork` both mechanisms are present at once, on different equations:
 
   - `StaticBranch` relaxes the terminal `CurrentLimitConstraint` quadratic
     (`cr² + ci² ≤ c_rating²`) with one-sided metaed slacks `"c_from"`/`"c_to"`.
@@ -260,7 +260,7 @@ On `IVRNetworkModel` both mechanisms are present at once, on different equations
 
 #### `StaticBranchUnbounded`
 
-A no-op on every network model except PTDF, where the model stage still builds the
+A no-op on every network formulation except PTDF, where the model stage still builds the
 `PTDFBranchFlow` expression (so flows are reportable, but unconstrained).
 
 #### `SecurityConstrainedStaticBranch`
@@ -268,12 +268,12 @@ A no-op on every network model except PTDF, where the model stage still builds t
 N-1 security constraints are built with Modified Outage Distribution Factors (PNM `VirtualMODF`).
 An outage of a `ThreeWindingTransformer` trips all of its in-service windings together; outages of a single winding are not supported.
 
-| Network model                                                                                     | Behaviour                                                                                                                                                                                                                                                                                                                               |
-|:------------------------------------------------------------------------------------------------- |:--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PTDFNetworkModel`, `AreaPTDFNetworkModel`                                                        | Full support: `PTDFBranchFlow` and `PostContingencyBranchFlow` expressions, `FlowRateConstraint` and `PostContingencyFlowRateConstraint` (`"lb"`/`"ub"`), optional post-contingency slacks. The post-contingency flow is the MODF-redistributed expression `MODF ⋅ nodal balance` (on these networks the balance holds only injections) |
-| `DCPNetworkModel`                                                                                 | Full support: replicates the DCP `StaticBranch` construction (`FlowActivePowerVariable`, DC Ohm's law, angle-difference and rate limits) and builds the genuine MODF post-contingency flow `MODF ⋅ nodal injections`, with the injections recovered exactly (by KCL) from the branch-flow terms of the zero-constrained nodal balance   |
-| `ACPNetworkModel`, `ACRNetworkModel`, `IVRNetworkModel`, `LPACCNetworkModel`, `DCPLLNetworkModel` | **Blocked** at template validation with an `IS.ConflictingInputsError`: the MODF post-contingency formulation is a lossless linear DC construct and is not available on AC or lossy network models                                                                                                                                      |
-| `NFANetworkModel`, `CopperPlateNetworkModel`, `AreaBalanceNetworkModel`                           | Deliberate no-op — a `@warn` states the security constraints are inert                                                                                                                                                                                                                                                                  |
+| Network model                                                            | Behaviour                                                                                                                                                                                                                                                                                                                               |
+|:------------------------------------------------------------------------ |:--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PTDFNetwork`, `AreaPTDFNetwork`                                         | Full support: `PTDFBranchFlow` and `PostContingencyBranchFlow` expressions, `FlowRateConstraint` and `PostContingencyFlowRateConstraint` (`"lb"`/`"ub"`), optional post-contingency slacks. The post-contingency flow is the MODF-redistributed expression `MODF ⋅ nodal balance` (on these networks the balance holds only injections) |
+| `DCPNetwork`                                                             | Full support: replicates the DCP `StaticBranch` construction (`FlowActivePowerVariable`, DC Ohm's law, angle-difference and rate limits) and builds the genuine MODF post-contingency flow `MODF ⋅ nodal injections`, with the injections recovered exactly (by KCL) from the branch-flow terms of the zero-constrained nodal balance   |
+| `ACPNetwork`, `ACRNetwork`, `IVRNetwork`, `LPACCNetwork`, `DCPLLNetwork` | **Blocked** at template validation with an `IS.ConflictingInputsError`: the MODF post-contingency formulation is a lossless linear DC construct and is not available on AC or lossy network models                                                                                                                                      |
+| `NFANetwork`, `CopperPlateNetwork`, `AreaBalanceNetwork`                 | Deliberate no-op — a `@warn` states the security constraints are inert                                                                                                                                                                                                                                                                  |
 
 !!! note "Post-contingency flows under scheduled topology"
     
@@ -346,12 +346,12 @@ positive objectives POM does not yet model (`ACTIVE_POWER_FLOW`, `CONTROL_OF_DC_
 `regulated_bus_number` must name a bus that exists in the system; a VOLTAGE-controlled
 circuit whose regulated bus cannot be resolved is rejected at template validation.
 
-| Network                                                 | Support                                                                                                                      |
-|:------------------------------------------------------- |:---------------------------------------------------------------------------------------------------------------------------- |
-| `ACPNetworkModel`, `ACRNetworkModel`, `IVRNetworkModel` | Full support on both `StaticBranch` and `StaticBranchBounds`                                                                 |
-| `LPACCNetworkModel`                                     | Supported, but a variable tap makes the model non-convex — a `@warn` says so; use a nonlinear solver                         |
-| `DCPNetworkModel`, `DCPLLNetworkModel`                  | Both objectives are AC quantities, so no tap variable or constraint is built; a `@warn` states the control is ignored        |
-| all others                                              | The attribute is not offered (`get_default_attributes` adds it only for the two control formulations) and is inert if forced |
+| Network                                  | Support                                                                                                                      |
+|:---------------------------------------- |:---------------------------------------------------------------------------------------------------------------------------- |
+| `ACPNetwork`, `ACRNetwork`, `IVRNetwork` | Full support on both `StaticBranch` and `StaticBranchBounds`                                                                 |
+| `LPACCNetwork`                           | Supported, but a variable tap makes the model non-convex — a `@warn` says so; use a nonlinear solver                         |
+| `DCPNetwork`, `DCPLLNetwork`             | Both objectives are AC quantities, so no tap variable or constraint is built; a `@warn` states the control is ignored        |
+| all others                               | The attribute is not offered (`get_default_attributes` adds it only for the two control formulations) and is inert if forced |
 
 A controlled circuit and its regulated bus are pinned irreducible, so a network reduction
 cannot absorb them. A controlled circuit that would be merged into a parallel-branch
@@ -361,19 +361,19 @@ equivalent is a hard error rather than a silent demotion.
 
 #### Two-terminal HVDC
 
-| Formulation                    | Supported networks                                                                                                       | Key variables                                                                                                                                                                            | Key constraints                                                                                                        |
-|:------------------------------ |:------------------------------------------------------------------------------------------------------------------------ |:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |:---------------------------------------------------------------------------------------------------------------------- |
-| `HVDCTwoTerminalUnbounded`     | all except `AreaBalanceNetworkModel`                                                                                     | `FlowActivePowerVariable` (+ reactive from/to on AC networks, all unbounded)                                                                                                             | none — active and reactive flows are unconstrained                                                                     |
-| `HVDCTwoTerminalLossless`      | all except `AreaBalanceNetworkModel`                                                                                     | `FlowActivePowerVariable` (+ reactive from/to on ACP/ACR/IVR/LPACC, bounded by `reactive_power_limits_from`/`to`)                                                                        | `FlowRateConstraint` (`"ub"`/`"lb"`)                                                                                   |
-| `HVDCTwoTerminalDispatch`      | PTDF, and all active-power + AC-native models                                                                            | `FlowActivePower{FromTo,ToFrom}Variable`, `HVDCLosses`, `HVDCFlowDirectionVariable`                                                                                                      | `FlowRateConstraint{FromTo,ToFrom}`, `HVDCPowerBalance` (nine metas)                                                   |
-| `HVDCTwoTerminalPiecewiseLoss` | all                                                                                                                      | `HVDCActivePowerReceived{From,To}Variable`, `HVDCPiecewiseLossVariable`, `HVDCPiecewiseBinaryLossVariable`                                                                               | `FlowRateConstraint{FromTo,ToFrom}`, `HVDCFlowCalculationConstraint` (`"ft"`, `"tf"`, `"bin"`)                         |
-| `HVDCTwoTerminalLCC`           | `ACPNetworkModel`, `ACRNetworkModel`, `IVRNetworkModel`, `LPACCNetworkModel` (rejected at template validation elsewhere) | 17 variables, including `HVDCRectifierActivePowerVariable`/`HVDCInverterActivePowerVariable` and their reactive counterparts (rectifier/inverter angles, DC voltages, AC currents, taps) | 11 constraints (DC line voltage, overlap angle, power-factor angle, AC current, power calculation)                     |
-| `HVDCTwoTerminalVSC`           | all except `AreaBalanceNetworkModel`                                                                                     | `FlowActivePower{FromTo,ToFrom}Variable`, `DCLineCurrentFlowVariable`, `HVDC{From,To}DCVoltage`                                                                                          | `HVDCCableOhmsLawConstraint`, `HVDCVSCConverterPowerConstraint` (`"ft"`/`"tf"`), `HVDCVSCApparentPowerLimitConstraint` |
-| `VoltageControlVSC`            | `ACPNetworkModel`, `ACRNetworkModel`, `IVRNetworkModel`, `LPACCNetworkModel` (auto-dropped from active-power templates)  | as `HVDCTwoTerminalVSC`, plus `RegulatedVoltageMagnitude` (`"from"`/`"to"`) on ACR/IVR                                                                                                   | as above, plus `HVDCDCControlConstraint` (`"from"`/`"to"`)                                                             |
+| Formulation                    | Supported networks                                                                                   | Key variables                                                                                                                                                                            | Key constraints                                                                                                        |
+|:------------------------------ |:---------------------------------------------------------------------------------------------------- |:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |:---------------------------------------------------------------------------------------------------------------------- |
+| `HVDCTwoTerminalUnbounded`     | all except `AreaBalanceNetwork`                                                                      | `FlowActivePowerVariable` (+ reactive from/to on AC networks, all unbounded)                                                                                                             | none — active and reactive flows are unconstrained                                                                     |
+| `HVDCTwoTerminalLossless`      | all except `AreaBalanceNetwork`                                                                      | `FlowActivePowerVariable` (+ reactive from/to on ACP/ACR/IVR/LPACC, bounded by `reactive_power_limits_from`/`to`)                                                                        | `FlowRateConstraint` (`"ub"`/`"lb"`)                                                                                   |
+| `HVDCTwoTerminalDispatch`      | PTDF, and all active-power + AC-native models                                                        | `FlowActivePower{FromTo,ToFrom}Variable`, `HVDCLosses`, `HVDCFlowDirectionVariable`                                                                                                      | `FlowRateConstraint{FromTo,ToFrom}`, `HVDCPowerBalance` (nine metas)                                                   |
+| `HVDCTwoTerminalPiecewiseLoss` | all                                                                                                  | `HVDCActivePowerReceived{From,To}Variable`, `HVDCPiecewiseLossVariable`, `HVDCPiecewiseBinaryLossVariable`                                                                               | `FlowRateConstraint{FromTo,ToFrom}`, `HVDCFlowCalculationConstraint` (`"ft"`, `"tf"`, `"bin"`)                         |
+| `HVDCTwoTerminalLCC`           | `ACPNetwork`, `ACRNetwork`, `IVRNetwork`, `LPACCNetwork` (rejected at template validation elsewhere) | 17 variables, including `HVDCRectifierActivePowerVariable`/`HVDCInverterActivePowerVariable` and their reactive counterparts (rectifier/inverter angles, DC voltages, AC currents, taps) | 11 constraints (DC line voltage, overlap angle, power-factor angle, AC current, power calculation)                     |
+| `HVDCTwoTerminalVSC`           | all except `AreaBalanceNetwork`                                                                      | `FlowActivePower{FromTo,ToFrom}Variable`, `DCLineCurrentFlowVariable`, `HVDC{From,To}DCVoltage`                                                                                          | `HVDCCableOhmsLawConstraint`, `HVDCVSCConverterPowerConstraint` (`"ft"`/`"tf"`), `HVDCVSCApparentPowerLimitConstraint` |
+| `VoltageControlVSC`            | `ACPNetwork`, `ACRNetwork`, `IVRNetwork`, `LPACCNetwork` (auto-dropped from active-power templates)  | as `HVDCTwoTerminalVSC`, plus `RegulatedVoltageMagnitude` (`"from"`/`"to"`) on ACR/IVR                                                                                                   | as above, plus `HVDCDCControlConstraint` (`"from"`/`"to"`)                                                             |
 
 !!! note "Two-terminal HVDC between CopperPlate islands"
     
-    `CopperPlateNetworkModel` builds one balance row per synchronous island, and each bus
+    `CopperPlateNetwork` builds one balance row per synchronous island, and each bus
     injects into the row of its own island.
     Each HVDC terminal enters the row of its own island, so a link between islands moves power
     between their rows and a link inside one island nets to its loss in that row.
@@ -382,11 +382,11 @@ equivalent is a hard error rather than a silent demotion.
     (`ft + tf == losses`), as on the nodal models.
     An island without a link must balance on its own.
     
-    On `PTDFNetworkModel`, `HVDCLosses` enters the system row when both terminals share one
+    On `PTDFNetwork`, `HVDCLosses` enters the system row when both terminals share one
     reference bus; otherwise the two directional flows enter the rows of their reference buses.
-    On `AreaPTDFNetworkModel`, both directional flows always enter the rows of their areas, so
+    On `AreaPTDFNetwork`, both directional flows always enter the rows of their areas, so
     their sum carries the losses and `HVDCLosses` is not added.
-    On `AreaBalanceNetworkModel` the Dispatch formulation is not built at all (warn no-op).
+    On `AreaBalanceNetwork` the Dispatch formulation is not built at all (warn no-op).
 
 !!! warning "HVDCTwoTerminalLossless pins reactive flow to zero on default VSC/LCC data"
     
@@ -399,9 +399,9 @@ equivalent is a hard error rather than a silent demotion.
 
 !!! note "HVDC terminal flows on PTDF and AreaPTDF"
     
-    On `PTDFNetworkModel`, the `HVDCTwoTerminalPiecewiseLoss` received flows always enter the
+    On `PTDFNetwork`, the `HVDCTwoTerminalPiecewiseLoss` received flows always enter the
     system row, so the losses of a line inside one subnetwork are in the system balance. On
-    `AreaPTDFNetworkModel`, the terminal flows of every two-terminal HVDC formulation enter the
+    `AreaPTDFNetwork`, the terminal flows of every two-terminal HVDC formulation enter the
     rows of their areas. An `AreaInterchange` meters the HVDC ties in its flow, so its flow
     limits include them. The area rows do not count the metered HVDC flow a second time.
 
@@ -414,18 +414,18 @@ linearizing scheme it becomes a box of eight half-planes, plus eight more octago
 
 `HVDCTwoTerminalLCC` models a `PSY.TwoTerminalLCCLine` as a non-linear line commutated converter
 pair. The rectifier is at the `from` bus and the inverter at the `to` bus. The formulation is
-available only on the networks that have a reactive power balance: `ACPNetworkModel`,
-`ACRNetworkModel`, `IVRNetworkModel` and `LPACCNetworkModel`. Template validation rejects every
+available only on the networks that have a reactive power balance: `ACPNetwork`,
+`ACRNetwork`, `IVRNetwork` and `LPACCNetwork`. Template validation rejects every
 other network model. Use `HVDCTwoTerminalDispatch` or `HVDCTwoTerminalLossless` there instead.
 
 The constraints below are the same on all four networks. Only the terminal AC voltage magnitude
 ``v^r`` / ``v^i`` changes:
 
-| Network model                        | Terminal voltage magnitude (`from` -> ``v^r``, `to` -> ``v^i``)                                                                                               |
-|:------------------------------------ |:------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ACPNetworkModel`                    | the bus `VoltageMagnitude`                                                                                                                                    |
-| `ACRNetworkModel`, `IVRNetworkModel` | the device-owned `RegulatedVoltageMagnitude` (`"from"`/`"to"`), tied to the bus by `RegulatedVoltageMagnitudeConstraint`: ``v_{reg}^2 = v_{re}^2 + v_{im}^2`` |
-| `LPACCNetworkModel`                  | ``1 + \phi`` with ``\phi`` the bus `VoltageDeviation`                                                                                                         |
+| Network model              | Terminal voltage magnitude (`from` -> ``v^r``, `to` -> ``v^i``)                                                                                               |
+|:-------------------------- |:------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ACPNetwork`               | the bus `VoltageMagnitude`                                                                                                                                    |
+| `ACRNetwork`, `IVRNetwork` | the device-owned `RegulatedVoltageMagnitude` (`"from"`/`"to"`), tied to the bus by `RegulatedVoltageMagnitudeConstraint`: ``v_{reg}^2 = v_{re}^2 + v_{im}^2`` |
+| `LPACCNetwork`             | ``1 + \phi`` with ``\phi`` the bus `VoltageDeviation`                                                                                                         |
 
 **Variables.** All variables are continuous, one per device and time step, and are in per-unit
 on the system base unless noted. A bound of "none" means POM sets no bound. The bounds come from
@@ -548,42 +548,42 @@ and sign, converted to a common "export at the measured terminal" convention:
 On PTDF/AreaPTDF networks the same table applies on top of each tie's own `PTDFBranchFlow`
 nodal-injection response, so the metering coefficient surfaces as the *difference* between the
 constraint's coefficient on a tie variable and that tie's own PTDF row. On
-`AreaPTDFNetworkModel` the HVDC terminal flows enter the area rows directly, so the network
+`AreaPTDFNetwork` the HVDC terminal flows enter the area rows directly, so the network
 stage removes the metered HVDC part of each interchange flow from the area rows
 (`_remove_metered_hvdc_from_area_rows!`): the interchange limits still include the HVDC ties,
 and each tie and its losses count once in the area balance.
 
 #### Multi-terminal HVDC (`PSY.InterconnectingConverter`, `PSY.TModelHVDCLine`)
 
-| Formulation               | Supported networks                                                           | Key variables                                                                                                                                                             | Key constraints                                                                                                                                                                        |
-|:------------------------- |:---------------------------------------------------------------------------- |:------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LosslessConverter`       | all except CopperPlate and AreaBalance                                       | `ActivePowerVariable` (+ `ReactivePowerVariable` on AC networks)                                                                                                          | `ConverterPowerCapabilityConstraint` on AC networks                                                                                                                                    |
-| `LinearLossConverter`     | all except CopperPlate and AreaBalance                                       | `ActivePowerVariable`, `CurrentAbsoluteValueVariable` (+ `ReactivePowerVariable` on AC networks)                                                                          | `CurrentAbsoluteValueConstraint` (`"ge_pos"`/`"ge_neg"`); `ConverterPowerCapabilityConstraint` on AC networks                                                                          |
-| `QuadraticLossConverter`  | all except CopperPlate and AreaBalance                                       | `ActivePowerVariable`, `ConverterCurrent`, `CurrentAbsoluteValueVariable` (`ConverterACCurrentVariable` instead on ACP/ACR/IVR; + `ReactivePowerVariable` on AC networks) | `ConverterLossConstraint`, `CurrentAbsoluteValueConstraint` (`"ge_pos"`/`"ge_neg"`); `ConverterACCurrentConstraint` and `ConverterPowerCapabilityConstraint` on AC networks            |
-| `VoltageControlConverter` | `ACPNetworkModel`, `ACRNetworkModel`, `IVRNetworkModel`, `LPACCNetworkModel` | `ActivePowerVariable`, `ReactivePowerVariable`, `ConverterCurrent`, `ConverterACCurrentVariable` (ACP/ACR/IVR) or `CurrentAbsoluteValueVariable` (LPACC)                  | `ConverterLossConstraint`, `ConverterPowerCapabilityConstraint`, `HVDCDCControlConstraint`; `ConverterACCurrentConstraint` on ACP/ACR/IVR; `EqualityConstraint` in `AC_REACTIVE_POWER` |
-| `LosslessLine`            | all                                                                          | `FlowActivePowerVariable`                                                                                                                                                 | none                                                                                                                                                                                   |
-| `DCLossyLine`             | all                                                                          | `DCLineCurrent`                                                                                                                                                           | `DCLineCurrentConstraint`                                                                                                                                                              |
+| Formulation               | Supported networks                                       | Key variables                                                                                                                                                             | Key constraints                                                                                                                                                                        |
+|:------------------------- |:-------------------------------------------------------- |:------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `LosslessConverter`       | all except CopperPlate and AreaBalance                   | `ActivePowerVariable` (+ `ReactivePowerVariable` on AC networks)                                                                                                          | `ConverterPowerCapabilityConstraint` on AC networks                                                                                                                                    |
+| `LinearLossConverter`     | all except CopperPlate and AreaBalance                   | `ActivePowerVariable`, `CurrentAbsoluteValueVariable` (+ `ReactivePowerVariable` on AC networks)                                                                          | `CurrentAbsoluteValueConstraint` (`"ge_pos"`/`"ge_neg"`); `ConverterPowerCapabilityConstraint` on AC networks                                                                          |
+| `QuadraticLossConverter`  | all except CopperPlate and AreaBalance                   | `ActivePowerVariable`, `ConverterCurrent`, `CurrentAbsoluteValueVariable` (`ConverterACCurrentVariable` instead on ACP/ACR/IVR; + `ReactivePowerVariable` on AC networks) | `ConverterLossConstraint`, `CurrentAbsoluteValueConstraint` (`"ge_pos"`/`"ge_neg"`); `ConverterACCurrentConstraint` and `ConverterPowerCapabilityConstraint` on AC networks            |
+| `VoltageControlConverter` | `ACPNetwork`, `ACRNetwork`, `IVRNetwork`, `LPACCNetwork` | `ActivePowerVariable`, `ReactivePowerVariable`, `ConverterCurrent`, `ConverterACCurrentVariable` (ACP/ACR/IVR) or `CurrentAbsoluteValueVariable` (LPACC)                  | `ConverterLossConstraint`, `ConverterPowerCapabilityConstraint`, `HVDCDCControlConstraint`; `ConverterACCurrentConstraint` on ACP/ACR/IVR; `EqualityConstraint` in `AC_REACTIVE_POWER` |
+| `LosslessLine`            | all                                                      | `FlowActivePowerVariable`                                                                                                                                                 | none                                                                                                                                                                                   |
+| `DCLossyLine`             | all                                                      | `DCLineCurrent`                                                                                                                                                           | `DCLineCurrentConstraint`                                                                                                                                                              |
 
 `LinearLossConverter` models the loss `b·|I| + c` from the converter `loss_function`
 proportional/constant terms, approximating `|I|` by `|P|` at nominal DC voltage; a
 non-zero quadratic term is rejected at build.
 
-The HVDC network model is a separate template slot from the AC network model:
+The HVDC network formulation is a separate template slot from the AC network model:
 
-| HVDC network model                | Adds                                                             | Required by                                                        |
-|:--------------------------------- |:---------------------------------------------------------------- |:------------------------------------------------------------------ |
-| `TransportHVDCNetworkModel`       | `NodalBalanceActiveConstraint` on each DC bus                    | `LosslessConverter`, `LinearLossConverter`, `LosslessLine`         |
-| `VoltageDispatchHVDCNetworkModel` | `DCVoltage` variable per DC bus; `NodalBalanceCurrentConstraint` | `QuadraticLossConverter`, `VoltageControlConverter`, `DCLossyLine` |
+| HVDC network formulation     | Adds                                                             | Required by                                                        |
+|:---------------------------- |:---------------------------------------------------------------- |:------------------------------------------------------------------ |
+| `TransportHVDCNetwork`       | `NodalBalanceActiveConstraint` on each DC bus                    | `LosslessConverter`, `LinearLossConverter`, `LosslessLine`         |
+| `VoltageDispatchHVDCNetwork` | `DCVoltage` variable per DC bus; `NodalBalanceCurrentConstraint` | `QuadraticLossConverter`, `VoltageControlConverter`, `DCLossyLine` |
 
 ## [ThermalGen Formulations](@id ThermalGen-Formulations)
 
 Nine concrete thermal formulations, under three abstract branches:
 
-| Abstract                             | Concrete                                                                                               |
-|:------------------------------------ |:------------------------------------------------------------------------------------------------------ |
-| `AbstractStandardUnitCommitment`     | `ThermalBasicUnitCommitment`, `ThermalStandardUnitCommitment`                                          |
-| `AbstractCompactUnitCommitment`      | `ThermalBasicCompactUnitCommitment`, `ThermalCompactUnitCommitment`, `ThermalMultiStartUnitCommitment` |
-| `AbstractThermalDispatchFormulation` | `ThermalBasicDispatch`, `ThermalStandardDispatch`, `ThermalDispatchNoMin`, `ThermalCompactDispatch`    |
+| Abstract                                    | Concrete                                                                                               |
+|:------------------------------------------- |:------------------------------------------------------------------------------------------------------ |
+| `AbstractStandardUnitCommitmentFormulation` | `ThermalBasicUnitCommitment`, `ThermalStandardUnitCommitment`                                          |
+| `AbstractCompactUnitCommitmentFormulation`  | `ThermalBasicCompactUnitCommitment`, `ThermalCompactUnitCommitment`, `ThermalMultiStartUnitCommitment` |
+| `AbstractThermalDispatchFormulation`        | `ThermalBasicDispatch`, `ThermalStandardDispatch`, `ThermalDispatchNoMin`, `ThermalCompactDispatch`    |
 
 The *standard* family dispatches `ActivePowerVariable` directly. The *compact* family instead
 dispatches `PowerAboveMinimumVariable` and reconstructs total power as ``p = P_{min} u + \hat{p}``,
@@ -601,7 +601,7 @@ wiring **both** the above-minimum variable and the commitment status into `Activ
 | `ThermalCompactUnitCommitment`                                   | as above                                                                                                                    | as above **+ `RampConstraint` + `DurationConstraint`**                                                                                                           |
 | `ThermalMultiStartUnitCommitment` (`PSY.ThermalMultiStart` only) | compact set **+ `ColdStartVariable`, `WarmStartVariable`, `HotStartVariable`**                                              | as above **+ `StartupTimeLimitTemperatureConstraint` (`"hot"`/`"warm"`), `StartTypeConstraint`, `StartupInitialConditionConstraint`, `ActiveRangeICConstraint`** |
 
-All nine implement both a `<:AbstractNetworkModel` and a `<:AbstractActivePowerModel` method, so all
+All nine implement both a `<:AbstractNetworkFormulation` and a `<:AbstractActivePowerNetworkFormulation` method, so all
 eleven network models are supported. The active-power method simply omits `ReactivePowerVariable`,
 the `ReactivePowerBalance` wiring, and `ReactivePowerVariableLimitsConstraint`.
 
@@ -611,7 +611,7 @@ Metas on thermal keys: `"lb"`/`"ub"` (range limits), `"up"`/`"dn"` (ramp and dur
 
 ### Commitment and operational status schedules
 
-The unit commitment formulations (`AbstractThermalUnitCommitment`) read two optional per-step series that bound `OnVariable`.
+The unit commitment formulations (`AbstractThermalUnitCommitmentFormulation`) read two optional per-step series that bound `OnVariable`.
 A device opts in by carrying either series; each name is configurable through the `DeviceModel` `time_series_names` entry of its parameter.
 
 | Series                | Parameter                                      | Values                  | Constraint                            |
@@ -648,7 +648,7 @@ A unit whose static `commitment_mode` is `MUST_RUN` has no `OnVariable`, so its 
 
 `FixedOutput` supports AC networks: for thermal devices its `ArgumentConstructStage` wires
 both `ActivePowerTimeSeriesParameter` and `ReactivePowerTimeSeriesParameter` into their
-respective balances under any `<:AbstractNetworkModel`.
+respective balances under any `<:AbstractNetworkFormulation`.
 
 ### Planned outages: `"available"` and `"status"`
 
@@ -705,11 +705,11 @@ per MWh, whatever the model resolution.
 
 ### On `PSY.HydroReservoir`
 
-| Formulation                 | Variables                                                                                                     | Constraints                                                                                                                                                                   |
-|:--------------------------- |:------------------------------------------------------------------------------------------------------------- |:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `HydroEnergyModelReservoir` | `EnergyVariable`, `WaterSpillageVariable`, `HydroEnergyShortage`/`SurplusVariable`                            | `EnergyBalanceConstraint`; optional `EnergyTargetConstraint`, `EnergyBudgetConstraint`                                                                                        |
-| `HydroWaterModelReservoir`  | `HydroReservoirHeadVariable`, `HydroReservoirVolumeVariable`, `WaterSpillageVariable`, water shortage/surplus | `ReservoirInventoryConstraint`, `ReservoirLevelLimitConstraint` (`"ub"`/`"lb"`), `ReservoirHeadToVolumeConstraint`; optional `WaterTargetConstraint`, `WaterBudgetConstraint` |
-| `HydroWaterFactorModel`     | `WaterSpillageVariable`, `HydroReservoirVolumeVariable`                                                       | `ReservoirInventoryConstraint`, `ReservoirLevelTargetConstraint`. Contributes nothing to the objective                                                                        |
+| Formulation            | Variables                                                                                                     | Constraints                                                                                                                                                                   |
+|:---------------------- |:------------------------------------------------------------------------------------------------------------- |:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `HydroReservoirEnergy` | `EnergyVariable`, `WaterSpillageVariable`, `HydroEnergyShortage`/`SurplusVariable`                            | `EnergyBalanceConstraint`; optional `EnergyTargetConstraint`, `EnergyBudgetConstraint`                                                                                        |
+| `HydroReservoirWater`  | `HydroReservoirHeadVariable`, `HydroReservoirVolumeVariable`, `WaterSpillageVariable`, water shortage/surplus | `ReservoirInventoryConstraint`, `ReservoirLevelLimitConstraint` (`"ub"`/`"lb"`), `ReservoirHeadToVolumeConstraint`; optional `WaterTargetConstraint`, `WaterBudgetConstraint` |
+| `HydroWaterFactor`     | `WaterSpillageVariable`, `HydroReservoirVolumeVariable`                                                       | `ReservoirInventoryConstraint`, `ReservoirLevelTargetConstraint`. Contributes nothing to the objective                                                                        |
 
 ### On `PSY.HydroTurbine` / `PSY.HydroPumpTurbine`
 
@@ -718,7 +718,7 @@ per MWh, whatever the model resolution.
 | `HydroTurbineEnergyDispatch` / `…Commitment`      | `ActivePowerVariable` (+ `OnVariable` for commitment)                                | range limits (semicontinuous for commitment)                                                                                                                   |
 | `HydroTurbineWaterLinearDispatch` / `…Commitment` | `HydroTurbineFlowRateVariable` (turbine × head reservoir × t), `ActivePowerVariable` | range limits + `TurbinePowerOutputConstraint` (linear, shallow-reservoir head model)                                                                           |
 | `HydroTurbineBilinearDispatch`                    | as above                                                                             | as above, with the flow × head product handled by the bilinear approximation API — exact NLP by default, MILP under a linearizing scheme                       |
-| `HydroWaterFactorModel` (turbine side)            | `HydroTurbineFlowRateVariable` (turbine × t), `ActivePowerVariable`                  | range limits + `HydroPowerConstraint`                                                                                                                          |
+| `HydroWaterFactor` (turbine side)                 | `HydroTurbineFlowRateVariable` (turbine × t), `ActivePowerVariable`                  | range limits + `HydroPowerConstraint`                                                                                                                          |
 | `HydroPumpEnergyDispatch` / `…Commitment`         | `ActivePowerVariable`, `ActivePowerPumpVariable`, optional `ReservationVariable`     | range limits; Dispatch adds `InputActivePowerVariableLimitsConstraint`; Commitment adds it too, plus `HydroPumpReservationCommitmentConstraint` when reserving |
 
 `ActivePowerPumpVariable` enters `ActivePowerBalance` with multiplier `-1.0` — pumping is a
@@ -733,11 +733,11 @@ active power series. When the series falls faster than the ramp-down limit, a un
 falling cap cannot ramp down to it, and the model is infeasible. A unit that starts low can
 stay under the cap. Set `use_slacks = true` on that `DeviceModel` to relax the rows.
 
-All hydro constructors are bound `<:AbstractNetworkModel` as well as `<:AbstractActivePowerModel`,
+All hydro constructors are bound `<:AbstractNetworkFormulation` as well as `<:AbstractActivePowerNetworkFormulation`,
 so every formulation in this section supports AC networks: `HydroCommitmentRunOfRiver`,
 `HydroPumpEnergyDispatch`, and `HydroPumpEnergyCommitment` add the reactive-power variable and
-constraint on their `<:AbstractNetworkModel` path, and the turbine water-flow formulations
-(`HydroTurbineBilinearDispatch`, `HydroTurbineWaterLinearDispatch`, and `HydroWaterFactorModel` on
+constraint on their `<:AbstractNetworkFormulation` path, and the turbine water-flow formulations
+(`HydroTurbineBilinearDispatch`, `HydroTurbineWaterLinearDispatch`, and `HydroWaterFactor` on
 a turbine) have their own `HydroTurbine`-specific methods for both stages, so they no longer fall
 through to the generic `HydroDispatchRunOfRiver` methods under an AC template.
 
@@ -792,20 +792,20 @@ consumption is *increased* by downward reserve.
 | `PowerLoadDispatch`                 | controllable load                          | `ActivePowerVariable`, `ReactivePowerVariable`                                         | `ActivePowerVariableTimeSeriesLimitsConstraint`; reactive limits are a constant-power-factor equality                                                          |
 | `PowerLoadInterruption`             | controllable load                          | as above **+ binary `OnVariable`**                                                     | as above **+ the binary linking constraint** (`meta = "binary"`)                                                                                               |
 | `PowerLoadShift`                    | `PSY.ShiftablePowerLoad`                   | `ShiftUp`/`ShiftDownActivePowerVariable`                                               | `ShiftedActivePowerBalanceConstraint` (optional `"additional"` meta), `RealizedShiftedLoadMinimumBoundConstraint`, shift limits, `NonAnticipativityConstraint` |
-| `ImportExportSourceModel`           | `PSY.Source`                               | `ActivePowerIn`/`OutVariable`, `ReactivePowerVariable`, optional `ReservationVariable` | range limits + `ImportExportBudgetConstraint` (`"export"`/`"import"`)                                                                                          |
+| `ImportExportSourceDispatch`        | `PSY.Source`                               | `ActivePowerIn`/`OutVariable`, `ReactivePowerVariable`, optional `ReservationVariable` | range limits + `ImportExportBudgetConstraint` (`"export"`/`"import"`)                                                                                          |
 | `SynchronousCondenserBasicDispatch` | `PSY.SynchronousCondenser`                 | `ReactivePowerVariable`                                                                | none                                                                                                                                                           |
 | `ShuntSusceptanceDispatch`          | `SwitchedAdmittance`, `FACTSControlDevice` | `ShuntSusceptanceVariable`, `ReactivePowerVariable`                                    | `ShuntReactivePowerConstraint` (``q = b V^2``)                                                                                                                 |
 | `FixedShuntAdmittance`              | `SwitchedAdmittance`, `FACTSControlDevice` | `ReactivePowerVariable`                                                                | `ShuntReactivePowerConstraint` (``q = b_\text{nominal} V^2``, fixed ``b``)                                                                                     |
 
-`ShuntSusceptanceDispatch` is supported on `ACPNetworkModel`, `ACRNetworkModel` and
-`IVRNetworkModel` only: it is dropped from active-power templates by the `models_reactive_power`
-gate and rejected on `LPACCNetworkModel` by template validation. `FixedShuntAdmittance` injects a
+`ShuntSusceptanceDispatch` is supported on `ACPNetwork`, `ACRNetwork` and
+`IVRNetwork` only: it is dropped from active-power templates by the `models_reactive_power`
+gate and rejected on `LPACCNetwork` by template validation. `FixedShuntAdmittance` injects a
 non-dispatched ``q = b_\text{nominal} V^2`` (`SwitchedAdmittance`: ``\operatorname{imag}(Y)``;
 `FACTSControlDevice`: the reactive-power setpoint) and builds on all four reactive networks — it is
-the only shunt formulation available under `LPACCNetworkModel`.
+the only shunt formulation available under `LPACCNetwork`.
 
 The `ActivePowerBalance ← RealizedShiftedLoad` wiring for `PowerLoadShift` is implemented for any
-`<:AbstractNetworkModel`, via the same `_balance_expression_targets` dispatch every other
+`<:AbstractNetworkFormulation`, via the same `_balance_expression_targets` dispatch every other
 injection uses to reach its nodal, area, or system target.
 
 Only `PowerLoadDispatch` and `PowerLoadInterruption` may contribute to reserves.
@@ -1046,7 +1046,7 @@ Most metas fall into a small number of families:
 | Family                      | Values                                                                                                                | Used by                                                                                                                                                                             |
 |:--------------------------- |:--------------------------------------------------------------------------------------------------------------------- |:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Bound direction             | `"lb"`, `"ub"`                                                                                                        | `FlowRateConstraint`, `AngleDifferenceConstraint`, `PostContingencyFlowRateConstraint`, `InterfaceFlowLimit`, and the generic device range constraints (from `IOM.constraint_meta`) |
-| Flow direction × bound      | `"ft_ub"`, `"ft_lb"`, `"tf_ub"`, `"tf_lb"`                                                                            | `FlowRateConstraint` under `DCPLLNetworkModel`; `HVDCPowerBalance`                                                                                                                  |
+| Flow direction × bound      | `"ft_ub"`, `"ft_lb"`, `"tf_ub"`, `"tf_lb"`                                                                            | `FlowRateConstraint` under `DCPLLNetwork`; `HVDCPowerBalance`                                                                                                                       |
 | Power component × direction | `"p_ft"`, `"q_ft"`, `"p_tf"`, `"q_tf"` (+ `"cr_fr"`, `"ci_fr"`, `"cr_to"`, `"ci_to"`, `"vr_to"`, `"vi_to"` under IVR) | `NetworkFlowConstraint` on the AC models                                                                                                                                            |
 | Terminal                    | `"from"`, `"to"`                                                                                                      | `HVDCDCControlConstraint`, `CurrentLimitConstraint`, `HVDCVSCApparentPowerLimitConstraint`, `RegulatedVoltageMagnitude` on VSC/LCC                                                  |
 | Voltage coordinate          | `"va"`, `"vm"` (ACP); `"vi"`, `"vr"` (ACR/IVR)                                                                        | `ReferenceBusConstraint`                                                                                                                                                            |

@@ -161,7 +161,7 @@ end
     # cross-service leakage) and (b) the proportional reserve cost prices each variable
     # exactly once (no double counting across the per-type objective pass).
     c_sys5_uc = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     # One per-type model covers both OnlineReserve{ReserveUp} services.
     set_service_model!(
         template,
@@ -211,7 +211,7 @@ end
 
 @testset "service_filter selects the modeled services" begin
     c_sys5_uc = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_service_model!(
         template,
         ServiceModel(
@@ -243,7 +243,7 @@ end
         ("filter_function", x -> PSY.get_name(x) == "Reserve1"),
         ("service_filter", x -> PSY.get_name(x) == "Reserve1"),
     )
-        template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+        template = get_thermal_dispatch_template_network(CopperPlateNetwork)
         set_service_model!(
             template,
             ServiceModel(
@@ -275,7 +275,7 @@ end
         IS.get_time_series_hashes((r1, r11), PSY.Deterministic, "requirement")
     @test requirement_hashes[IS.get_id(r1)] == requirement_hashes[IS.get_id(r11)]
 
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_service_model!(template, ServiceModel(OnlineReserve{ReserveUp}, RangeReserve))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -325,7 +325,7 @@ end
     )
     @test length(PSY.get_time_series_resolutions(sys)) == 2
 
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_service_model!(template, ServiceModel(OnlineReserve{ReserveUp}, RangeReserve))
     model = DecisionModel(
         template,
@@ -354,7 +354,7 @@ end
     empty_reserve = OnlineReserve{ReserveUp}("ReserveNoDevices", true, 5.0, 0.1)
     PSY.add_service!(sys, empty_reserve, PSY.Device[])
 
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_service_model!(template, ServiceModel(OnlineReserve{ReserveUp}, RangeReserve))
     @test_throws "ReserveNoDevices" DecisionModel(
         template,
@@ -382,7 +382,7 @@ end
     # them, so this exercises the all-unavailable path, not the no-devices-assigned path.
     @test n_disabled > 0
 
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_service_model!(template, ServiceModel(OnlineReserve{ReserveUp}, RangeReserve))
     @test_throws "no available contributing devices" DecisionModel(
         template,
@@ -397,7 +397,7 @@ end
     # services of the type (Reserve1 and Reserve11), each wired to the penalty cost; when
     # false (or omitted), no ReserveRequirementSlack container exists for the type at all.
     c_sys5_uc = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_service_model!(
         template,
         ServiceModel(
@@ -435,7 +435,7 @@ end
     end
 
     c_sys5_uc_noslack = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
-    template_noslack = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template_noslack = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_service_model!(
         template_noslack,
         ServiceModel(OnlineReserve{ReserveUp}, RangeReserve),
@@ -461,7 +461,7 @@ end
     # differing-device-count case here - so this also stands as the regression case for
     # same-device-set same-type services solving correctly end-to-end.
     c_sys5_uc = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_service_model!(
         template,
         ServiceModel(OnlineReserve{ReserveUp}, RangeReserve),
@@ -500,7 +500,7 @@ end
     # dual per service type keyed `(service_name, time)`, populated after solve. Uses an LP
     # dispatch template (no binaries) so the solver returns duals.
     c_sys5_uc = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_service_model!(
         template,
         ServiceModel(
@@ -554,7 +554,7 @@ end
     )
 
     template = PowerOperationsProblemTemplate(
-        NetworkModel(CopperPlateNetworkModel; use_slacks = true),
+        NetworkModel(CopperPlateNetwork; use_slacks = true),
     )
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
@@ -616,7 +616,7 @@ function _count_reserve_var_containers(model)
 end
 
 @testset "Test Reserves from Thermal Dispatch" begin
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     # OnlineReserve{ReserveUp} carries the ORDC, so it uses StepwiseCostReserve; the curve-less
     # requirement reserves of that direction are supply-only under the degenerate-demand skip.
     set_service_model!(
@@ -636,7 +636,7 @@ end
 end
 
 @testset "Test Ramp Reserves from Thermal Dispatch" begin
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_service_model!(
         template,
         ServiceModel(OnlineReserve{ReserveUp}, RampReserve),
@@ -702,7 +702,7 @@ end
         requirement = 0.1)
     add_service!(sys, service, vcat(thermals, hydros))
 
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
     set_device_model!(template, HydroDispatch, HydroCommitmentRunOfRiver)
@@ -839,7 +839,7 @@ end
 end
 
 @testset "Test Upwards Reserves from Renewable Dispatch" begin
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
     # OnlineReserve{ReserveUp} carries the ORDC, so it uses StepwiseCostReserve; the curve-less
@@ -858,7 +858,7 @@ end
 
 @testset "Test Reserves with slack variables" begin
     template = get_thermal_dispatch_template_network(
-        NetworkModel(CopperPlateNetworkModel; use_slacks = true),
+        NetworkModel(CopperPlateNetwork; use_slacks = true),
     )
     set_service_model!(
         template,
@@ -911,7 +911,7 @@ end
         PSY.set_max_participation_factor!(service, 0.8)
     end
 
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     # OnlineReserve{ReserveUp} carries the ORDC, so it uses StepwiseCostReserve; the curve-less
     # requirement reserves of that direction are supply-only under the degenerate-demand skip.
     set_service_model!(
@@ -940,7 +940,7 @@ end
 @testset "2 Areas AreaBalance With Transmission Interface" begin
     c_sys = PSB.build_system(PSISystems, "two_area_pjm_DA")
     transform_single_time_series!(c_sys, Hour(24), Hour(1))
-    template = get_thermal_dispatch_template_network(NetworkModel(AreaBalanceNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(AreaBalanceNetwork))
     set_device_model!(template, AreaInterchange, StaticBranch)
     ps_model =
         DecisionModel(template, c_sys; resolution = Hour(1), optimizer = HiGHS_optimizer)
@@ -983,7 +983,7 @@ end
     ]
     add_service!(c_sys5_uc, interface, interface_lines)
 
-    for net in (DCPNetworkModel, PTDFNetworkModel)
+    for net in (DCPNetwork, PTDFNetwork)
         template = get_thermal_dispatch_template_network(net)
         set_service_model!(
             template,
@@ -1020,7 +1020,7 @@ end
         get_component(Line, c_sys5_uc, "5"),
     ]
     add_service!(c_sys5_uc, interface, interface_lines)
-    template = get_thermal_dispatch_template_network(PTDFNetworkModel)
+    template = get_thermal_dispatch_template_network(PTDFNetwork)
     set_service_model!(template, ServiceModel(TransmissionInterface, MaxInterfaceFlow))
     model = DecisionModel(template, c_sys5_uc; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -1051,7 +1051,7 @@ end
         input_basis = u"CU",
     )
     add_service!(sys, interface, [line_1, line_2])
-    template = get_thermal_dispatch_template_network(DCPNetworkModel)
+    template = get_thermal_dispatch_template_network(DCPNetwork)
     set_service_model!(template, ServiceModel(TransmissionInterface, MaxInterfaceFlow))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -1111,7 +1111,7 @@ end
     add_time_series!(c_sys5_uc, interface, forecast_minflow)
     add_time_series!(c_sys5_uc, interface, forecast_maxflow)
 
-    for net in (DCPNetworkModel, PTDFNetworkModel)
+    for net in (DCPNetwork, PTDFNetwork)
         template = get_thermal_dispatch_template_network(net)
         set_service_model!(
             template,
@@ -1138,7 +1138,7 @@ end
     )
     add_service!(sys, interface, [get_component(Line, sys, l) for l in ("1", "2", "6")])
 
-    template = get_thermal_dispatch_template_network(DCPNetworkModel)
+    template = get_thermal_dispatch_template_network(DCPNetwork)
     set_service_model!(
         template,
         ServiceModel(TransmissionInterface, MaxInterfaceFlow; use_slacks = true),
@@ -1196,7 +1196,7 @@ end
         _add_interface_limit_ts!(sys, interface, ts_name, 0.5)
     end
 
-    template = get_thermal_dispatch_template_network(DCPNetworkModel)
+    template = get_thermal_dispatch_template_network(DCPNetwork)
     set_service_model!(
         template,
         ServiceModel(TransmissionInterface, MaxInterfaceFlow),
@@ -1229,7 +1229,7 @@ function _add_test_interface!(sys, name, lines)
 end
 
 function _build_interface_model(sys)
-    template = get_thermal_dispatch_template_network(DCPNetworkModel)
+    template = get_thermal_dispatch_template_network(DCPNetwork)
     set_service_model!(template, ServiceModel(TransmissionInterface, MaxInterfaceFlow))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -1296,7 +1296,7 @@ end
         interface,
         SingleTimeSeries("max_active_power_flow_limit", TimeArray(stamps, fill(0.5, 48))),
     )
-    template = get_thermal_dispatch_template_network(DCPNetworkModel)
+    template = get_thermal_dispatch_template_network(DCPNetwork)
     set_service_model!(template, ServiceModel(TransmissionInterface, MaxInterfaceFlow))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     output_dir = mktempdir(; cleanup = true)
@@ -1317,7 +1317,7 @@ end
     _add_interface_limit_ts!(sys, interface, "min_active_power_flow_limit", 0.0)
     _add_interface_limit_ts!(sys, interface, "max_active_power_flow_limit", 0.9)
 
-    template = get_thermal_dispatch_template_network(DCPNetworkModel)
+    template = get_thermal_dispatch_template_network(DCPNetwork)
     set_device_model!(template, ThermalStandard, ThermalStandardUnitCommitment)
     set_service_model!(template, ServiceModel(TransmissionInterface, MaxInterfaceFlow))
     model = DecisionModel(
@@ -1339,7 +1339,7 @@ end
         interface,
         SingleTimeSeries("max_active_power_flow_limit", TimeArray(stamps, fill(0.5, 48))),
     )
-    template = get_thermal_dispatch_template_network(DCPNetworkModel)
+    template = get_thermal_dispatch_template_network(DCPNetwork)
     set_device_model!(template, ThermalStandard, ThermalStandardUnitCommitment)
     set_service_model!(
         template,
@@ -1381,7 +1381,7 @@ end
         PSY.set_available!(l, false)
     end
 
-    template = get_thermal_dispatch_template_network(DCPNetworkModel)
+    template = get_thermal_dispatch_template_network(DCPNetwork)
     set_service_model!(
         template,
         ServiceModel(TransmissionInterface, MaxInterfaceFlow),
@@ -1433,7 +1433,7 @@ end
         input_basis = u"CU",
     )
     add_service!(sys_rts_da, interface, [interchange1, interchange2])
-    template = PowerOperationsProblemTemplate(NetworkModel(AreaBalanceNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(AreaBalanceNetwork))
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
@@ -1489,7 +1489,7 @@ end
     end
 end
 
-@testset "Test Interfaces on Interchanges and Double Circuits with AreaPTDFNetworkModel" begin
+@testset "Test Interfaces on Interchanges and Double Circuits with AreaPTDFNetwork" begin
     sys_rts_da = build_system(PSISystems, "modified_RTS_GMLC_DA_sys")
     transform_single_time_series!(sys_rts_da, Hour(24), Hour(1))
     interchange1 = AreaInterchange(;
@@ -1544,7 +1544,7 @@ end
 
     template =
         PowerOperationsProblemTemplate(
-            NetworkModel(AreaPTDFNetworkModel; use_slacks = true),
+            NetworkModel(AreaPTDFNetwork; use_slacks = true),
         )
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
@@ -1659,7 +1659,7 @@ _reduced_entry_kind(::PNM.BranchesParallel) = :parallel
     add_service!(sys_rts_da, interface_series_chain, [series_chain_1, series_chain_2])
     template = PowerOperationsProblemTemplate(
         NetworkModel(
-            AreaPTDFNetworkModel;
+            AreaPTDFNetwork;
             network_source = SystemNetworkSource(PNM.DegreeTwoReduction()),
             use_slacks = true,
         ),
@@ -1703,7 +1703,7 @@ _reduced_entry_kind(::PNM.BranchesParallel) = :parallel
     set_network_model!(
         template,
         NetworkModel(
-            AreaPTDFNetworkModel;
+            AreaPTDFNetwork;
             network_source = stale_source,
             use_slacks = true,
         ),
@@ -1794,7 +1794,7 @@ end
     )
     add_service!(sys, group, Service[r1])
 
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_service_model!(template, ServiceModel(OnlineReserve{ReserveUp}, RangeReserve))
     set_service_model!(
         template,
@@ -1849,7 +1849,7 @@ end
     )
     add_service!(sys, group, Service[r1, r11])
 
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_service_model!(template, ServiceModel(OnlineReserve{ReserveUp}, RangeReserve))
     set_service_model!(
         template,
@@ -1906,7 +1906,7 @@ end
         )
     end
 
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_service_model!(template, ServiceModel(OnlineReserve{ReserveUp}, RangeReserve))
     set_service_model!(
         template,
@@ -1953,7 +1953,7 @@ end
     )
     add_service!(sys, group, Service[r2])
 
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_service_model!(template, ServiceModel(OnlineReserve{ReserveDown}, RangeReserve))
     set_service_model!(
         template,
@@ -1984,7 +1984,7 @@ end
     )
     add_service!(sys, group, Service[r1])
 
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_service_model!(template, ServiceModel(OnlineReserve{ReserveUp}, RangeReserve))
     set_service_model!(
         template,
@@ -2024,7 +2024,7 @@ end
     )
     add_service!(sys, group, Service[r1])
 
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     # Deliberately omit `ServiceModel(OnlineReserve{ReserveUp}, RangeReserve)`.
     set_service_model!(
         template,
@@ -2051,7 +2051,7 @@ end
     )
     add_service!(sys, group, Service[r1])
 
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_service_model!(
         template,
         ServiceModel(GroupReserve{ReserveUp}, GroupRangeReserve),
@@ -2467,7 +2467,7 @@ end
         return template
     end
 
-    for net in (DCPNetworkModel, PTDFNetworkModel)
+    for net in (DCPNetwork, PTDFNetwork)
         template = _filtered_template(net, make_selector(Line, "1"))
         model = DecisionModel(template, c_sys5_uc; optimizer = HiGHS_optimizer)
         err = try
@@ -2487,7 +2487,7 @@ end
     # A filter consistent with the interface builds, and the interface flow is the sum over
     # every line in the interface.
     template = _filtered_template(
-        PTDFNetworkModel,
+        PTDFNetwork,
         make_selector(x -> PSY.get_name(x) in ("1", "2", "3", "6"), Line),
     )
     model = DecisionModel(template, c_sys5_uc; optimizer = HiGHS_optimizer)
@@ -2523,7 +2523,7 @@ end
     )
     add_service!(c_sys14, interface, [line, transformer])
 
-    template = PowerOperationsProblemTemplate(PTDFNetworkModel)
+    template = PowerOperationsProblemTemplate(PTDFNetwork)
     set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, Line, StaticBranch)
@@ -2583,7 +2583,7 @@ end
     )
     add_service!(sys_rts_da, interface, [interchange1, interchange2])
 
-    template = PowerOperationsProblemTemplate(NetworkModel(AreaBalanceNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(AreaBalanceNetwork))
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
@@ -2680,7 +2680,7 @@ function _build_nonnested_reserve_system(; nested::Bool)
 end
 
 function _nonnested_reserve_template(load_formulation)
-    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
     set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, PSY.InterruptiblePowerLoad, load_formulation)

@@ -31,24 +31,24 @@ import JSON
 import OrderedCollections: OrderedDict
 
 # Network-formulation abstract types: the two roots are IS-owned consts; the
-# intermediates are POM-native. AbstractNetworkModel is brought in via the import
+# intermediates are POM-native. AbstractNetworkFormulation is brought in via the import
 # block below.
-import InfrastructureOptimizationModels: AbstractNetworkModel
+import InfrastructureOptimizationModels: AbstractNetworkFormulation
 
-# POM owns the network-formulation taxonomy; it roots at IOM's neutral AbstractNetworkModel.
-abstract type AbstractActivePowerModel <: AbstractNetworkModel end
+# POM owns the network-formulation taxonomy; it roots at IOM's neutral AbstractNetworkFormulation.
+abstract type AbstractActivePowerNetworkFormulation <: AbstractNetworkFormulation end
 """
 Networks that carry a reactive power balance and an AC voltage representation: ACP, ACR,
-IVR and LPACC. This is the exact complement of `AbstractActivePowerModel` among the
+IVR and LPACC. This is the exact complement of `AbstractActivePowerNetworkFormulation` among the
 network models, and it is the set of networks the LCC converter and other reactive-aware
 branch formulations require. Dispatch on it instead of enumerating the concrete networks;
 a new reactive-capable network formulation should subtype it to inherit those methods.
 """
-abstract type AbstractReactivePowerNetworkModel <: AbstractNetworkModel end
-abstract type AbstractACPModel <: AbstractReactivePowerNetworkModel end
-abstract type AbstractDCPNetworkModel <: AbstractActivePowerModel end
-abstract type AbstractNFANetworkModel <: AbstractDCPNetworkModel end
-abstract type AbstractDCPLLNetworkModel <: AbstractDCPNetworkModel end
+abstract type AbstractReactivePowerNetworkFormulation <: AbstractNetworkFormulation end
+abstract type AbstractACPFormulation <: AbstractReactivePowerNetworkFormulation end
+abstract type AbstractDCPNetworkFormulation <: AbstractActivePowerNetworkFormulation end
+abstract type AbstractNFANetworkFormulation <: AbstractDCPNetworkFormulation end
+abstract type AbstractDCPLLNetworkFormulation <: AbstractDCPNetworkFormulation end
 
 @template (FUNCTIONS, METHODS) = """
                                  $(TYPEDSIGNATURES)
@@ -369,7 +369,7 @@ include("mt_hvdc_models/HVDCsystems.jl")
 include("mt_hvdc_models/hvdcsystems_constructor.jl")
 include("mt_hvdc_models/voltage_control_converter_models.jl")
 
-# HVDC Network Models
+# HVDC Network Formulations
 include("network_models/hvdc_networks.jl")
 include("network_models/hvdc_network_constructor.jl")
 
@@ -510,8 +510,8 @@ export set_device_model!
 export set_service_model!
 export set_network_model!
 export get_network_formulation
-export get_hvdc_network_model
-export set_hvdc_network_model!
+export get_hvdc_network_formulation
+export set_hvdc_network_formulation!
 export validate_time_series!
 export init_optimization_container!
 export get_network_model
@@ -713,12 +713,12 @@ export PostGeneratorContingencyFlowSlackLowerBound
 ######## Hydro Formulations ########
 export HydroDispatchRunOfRiver
 export HydroCommitmentRunOfRiver
-export HydroWaterFactorModel
-export HydroWaterModelReservoir
+export HydroWaterFactor
+export HydroReservoirWater
 export HydroTurbineBilinearDispatch
 export HydroTurbineWaterLinearDispatch
 export HydroTurbineWaterLinearCommitment
-export HydroEnergyModelReservoir
+export HydroReservoirEnergy
 export HydroTurbineEnergyDispatch
 export HydroTurbineEnergyCommitment
 export HydroPumpEnergyDispatch
@@ -832,7 +832,7 @@ export EnergyTargetParameter
 
 ######## Hybrid System Formulations ########
 export AbstractHybridFormulation
-export AbstractHybridFormulationWithReserves
+export AbstractHybridWithReservesFormulation
 export HybridDispatchWithReserves
 
 # Reserve / constraint marker traits used to parametrize hybrid + storage families.
@@ -995,7 +995,7 @@ export OnStatusParameter
 export AbstractDeviceFormulation
 export AbstractThermalFormulation
 export AbstractThermalDispatchFormulation
-export AbstractThermalUnitCommitment
+export AbstractThermalUnitCommitmentFormulation
 export AbstractLoadFormulation
 export AbstractRenewableFormulation
 export AbstractBranchFormulation
@@ -1022,7 +1022,7 @@ export RenewableFullDispatch
 export RenewableConstantPowerFactor
 
 # Source Formulations
-export ImportExportSourceModel
+export ImportExportSourceDispatch
 
 # SynCons Formulations
 export SynchronousCondenserBasicDispatch
@@ -1053,7 +1053,7 @@ export VoltageControlVSC
 # Converter Formulations
 export LosslessConverter
 export LinearLossConverter
-export AbstractQuadraticLossConverter
+export AbstractQuadraticLossConverterFormulation
 export QuadraticLossConverter
 export VoltageControlConverter
 
@@ -1061,10 +1061,10 @@ export VoltageControlConverter
 export DCLossyLine
 export LosslessLine
 
-# HVDC Network Model Formulations
-export AbstractHVDCNetworkModel
-export TransportHVDCNetworkModel
-export VoltageDispatchHVDCNetworkModel
+# HVDC Network Formulations
+export AbstractHVDCNetworkFormulation
+export TransportHVDCNetwork
+export VoltageDispatchHVDCNetwork
 
 # Service Formulations
 export AbstractServiceFormulation
@@ -1091,34 +1091,34 @@ export SecurityConstrainedRampReserve
 #################################################################################
 # Exports - Network Formulation Types (defined in core/network_formulations.jl)
 #################################################################################
-export AbstractNetworkModel
+export AbstractNetworkFormulation
 
 # Concrete Network Formulations
-export AbstractPTDFNetworkModel
-export PTDFNetworkModel
-export CopperPlateNetworkModel
-export AreaBalanceNetworkModel
-export AreaPTDFNetworkModel
+export AbstractPTDFNetworkFormulation
+export PTDFNetwork
+export CopperPlateNetwork
+export AreaBalanceNetwork
+export AreaPTDFNetwork
 
 # JuMP utilities
 export optimizer_with_attributes
 
-# Network formulation types (DCPNetworkModel/ACPNetworkModel/ACRNetworkModel/NFANetworkModel
+# Network formulation types (DCPNetwork/ACPNetwork/ACRNetwork/NFANetwork
 # defined in core/network_formulations.jl; abstract roots come from IOM or POM)
-export DCPNetworkModel
-export ACPNetworkModel
-export ACRNetworkModel
-export LPACCNetworkModel
-export IVRNetworkModel
-export AbstractDCPNetworkModel
-export AbstractACPModel
-export AbstractACRNetworkModel
-export AbstractLPACCNetworkModel
-export AbstractIVRNetworkModel
-export AbstractActivePowerModel
-export AbstractReactivePowerNetworkModel
-export NFANetworkModel
-export DCPLLNetworkModel
+export DCPNetwork
+export ACPNetwork
+export ACRNetwork
+export LPACCNetwork
+export IVRNetwork
+export AbstractDCPNetworkFormulation
+export AbstractACPFormulation
+export AbstractACRNetworkFormulation
+export AbstractLPACCNetworkFormulation
+export AbstractIVRNetworkFormulation
+export AbstractActivePowerNetworkFormulation
+export AbstractReactivePowerNetworkFormulation
+export NFANetwork
+export DCPLLNetwork
 
 # Network source declarations (network_models/network_sources.jl); the derived
 # network-data containers stay unexported — they are build outputs, not user inputs.

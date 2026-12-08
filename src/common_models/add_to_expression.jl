@@ -7,10 +7,10 @@
 #################################################################################
 
 # Network model type mappings for system-level expressions
-_system_expression_type(::Type{PTDFNetworkModel}) = PSY.System
-_system_expression_type(::Type{CopperPlateNetworkModel}) = PSY.System
-_system_expression_type(::Type{AreaPTDFNetworkModel}) = PSY.Area
-_system_expression_type(::Type{AreaBalanceNetworkModel}) = PSY.Area
+_system_expression_type(::Type{PTDFNetwork}) = PSY.System
+_system_expression_type(::Type{CopperPlateNetwork}) = PSY.System
+_system_expression_type(::Type{AreaPTDFNetwork}) = PSY.Area
+_system_expression_type(::Type{AreaBalanceNetwork}) = PSY.Area
 
 """
 Resolve, for a device under a given network model, the set of `(expression_matrix,
@@ -21,11 +21,11 @@ differ; the `_add_*_to_balance!` helpers pair this resolver with a per-device te
 share [`_apply_term_to_targets!`](@ref) for the inner write, keeping the device/time loop
 short. Dispatch is on disjoint network-model subtrees, so no ambiguity:
 
-  - `<:AbstractNetworkModel` — nodal bus only (default AC models; also the
+  - `<:AbstractNetworkFormulation` — nodal bus only (default AC models; also the
     security-constrained PTDF variants, matching prior variable-method behavior)
-  - `CopperPlateNetworkModel` — system reference bus only
-  - `AreaBalanceNetworkModel` — area only
-  - `PTDFNetworkModel` / `AreaPTDFNetworkModel` — system/area entry plus nodal bus
+  - `CopperPlateNetwork` — system reference bus only
+  - `AreaBalanceNetwork` — area only
+  - `PTDFNetwork` / `AreaPTDFNetwork` — system/area entry plus nodal bus
 
 When the container has a balance contribution expression for the device type, the targets
 also hold the `(expression, device name)` pair of that contribution.
@@ -33,7 +33,7 @@ also hold the `(expression, device name)` pair of that contribution.
 function _balance_expression_targets(
     container::OptimizationContainer,
     ::Type{T},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
     d::V,
 ) where {T <: ExpressionType, V <: PSY.Component}
     targets = _bus_balance_targets(container, T, network_model, PSY.get_bus(d))
@@ -52,7 +52,7 @@ The `(expression_matrix, row_index)` entries that an injection at `bus` contribu
 function _bus_balance_targets(
     container::OptimizationContainer,
     ::Type{T},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
     bus::PSY.ACBus,
 ) where {T <: ExpressionType}
     bus_no = PNM.get_mapped_bus_number(get_network_reduction(network_model), bus)
@@ -62,7 +62,7 @@ end
 function _bus_balance_targets(
     container::OptimizationContainer,
     ::Type{T},
-    network_model::NetworkModel{CopperPlateNetworkModel},
+    network_model::NetworkModel{CopperPlateNetwork},
     bus::PSY.ACBus,
 ) where {T <: ExpressionType}
     ref_bus = get_reference_bus(network_model, bus)
@@ -72,7 +72,7 @@ end
 function _bus_balance_targets(
     container::OptimizationContainer,
     ::Type{T},
-    ::NetworkModel{AreaBalanceNetworkModel},
+    ::NetworkModel{AreaBalanceNetwork},
     bus::PSY.ACBus,
 ) where {T <: ExpressionType}
     area_name = PSY.get_name(PSY.get_area(bus))
@@ -84,7 +84,7 @@ function _bus_balance_targets(
     ::Type{T},
     network_model::NetworkModel{X},
     bus::PSY.ACBus,
-) where {T <: ExpressionType, X <: Union{PTDFNetworkModel, AreaPTDFNetworkModel}}
+) where {T <: ExpressionType, X <: Union{PTDFNetwork, AreaPTDFNetwork}}
     bus_no = PNM.get_mapped_bus_number(get_network_reduction(network_model), bus)
     ref_index = _ref_index(network_model, bus)
     return (
@@ -673,7 +673,7 @@ function _add_both_terminals_to_nodal_by_device!(
 end
 
 function _hvdc_flow_enters_region_row(
-    network_model::NetworkModel{PTDFNetworkModel},
+    network_model::NetworkModel{PTDFNetwork},
     ::Type{W},
     arc::PSY.Arc,
 ) where {W <: AbstractBranchFormulation}
@@ -684,7 +684,7 @@ end
 # Each terminal injection enters the row of its own area. The AreaInterchange metering
 # of HVDC ties is removed from the area rows in `_remove_metered_hvdc_from_area_rows!`.
 function _hvdc_flow_enters_region_row(
-    ::NetworkModel{AreaPTDFNetworkModel},
+    ::NetworkModel{AreaPTDFNetwork},
     ::Type{<:AbstractBranchFormulation},
     ::PSY.Arc,
 )
@@ -692,7 +692,7 @@ function _hvdc_flow_enters_region_row(
 end
 
 function _hvdc_flow_enters_region_row(
-    ::NetworkModel{PTDFNetworkModel},
+    ::NetworkModel{PTDFNetwork},
     ::Type{HVDCTwoTerminalPiecewiseLoss},
     ::PSY.Arc,
 )
@@ -700,7 +700,7 @@ function _hvdc_flow_enters_region_row(
 end
 
 _hvdc_flow_enters_region_row(
-    ::NetworkModel{PTDFNetworkModel},
+    ::NetworkModel{PTDFNetwork},
     ::Type{<:AbstractTwoTerminalVSCFormulation},
     ::PSY.Arc,
 ) = true
@@ -725,7 +725,7 @@ function _add_terminal_flow_to_ptdf_balance!(
     U <: VariableType,
     V <: PSY.Component,
     W <: AbstractTwoTerminalDCLineFormulation,
-    X <: AbstractPTDFNetworkModel,
+    X <: AbstractPTDFNetworkFormulation,
 }
     var = get_variable(container, U, V)
     nodal_expr = get_expression(container, T, PSY.ACBus)
@@ -766,7 +766,7 @@ function _add_hvdc_copperplate_flow!(
     ::Type{T},
     ::Type{U},
     devices::Vector{V},
-    network_model::NetworkModel{CopperPlateNetworkModel},
+    network_model::NetworkModel{CopperPlateNetwork},
     multiplier::Float64,
 ) where {T <: ExpressionType, U <: VariableType, V <: PSY.Component}
     var = get_variable(container, U, V)
@@ -801,7 +801,7 @@ function add_to_expression!(
     U <: TimeSeriesParameter,
     V <: PSY.Device,
     W <: AbstractDeviceFormulation,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     _add_ts_parameter_to_balance!(container, T, U, devices, network_model, model)
     return
@@ -822,7 +822,7 @@ function add_to_expression!(
     U <: TimeSeriesParameter,
     V <: PSY.ElectricLoad,
     W <: AbstractLoadFormulation,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     _add_load_ts_parameter_to_balance!(container, T, U, devices, network_model, model)
     return
@@ -843,7 +843,7 @@ function add_to_expression!(
     U <: ActivePowerTimeSeriesParameter,
     V <: PSY.MotorLoad,
     W <: StaticPowerLoad,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     _add_constant_power_to_balance!(
         container,
@@ -855,7 +855,7 @@ function add_to_expression!(
 end
 
 """
-Motor load implementation to add constant power to ActivePowerBalance expression for AreaBalanceNetworkModel
+Motor load implementation to add constant power to ActivePowerBalance expression for AreaBalanceNetwork
 """
 function add_to_expression!(
     container::OptimizationContainer,
@@ -863,7 +863,7 @@ function add_to_expression!(
     ::Type{U},
     devices::Vector{V},
     model::DeviceModel{V, W},
-    network_model::NetworkModel{AreaBalanceNetworkModel},
+    network_model::NetworkModel{AreaBalanceNetwork},
 ) where {
     T <: ActivePowerBalance,
     U <: ActivePowerTimeSeriesParameter,
@@ -894,7 +894,7 @@ function add_to_expression!(
     U <: ReactivePowerTimeSeriesParameter,
     V <: PSY.MotorLoad,
     W <: StaticPowerLoad,
-    X <: ACPNetworkModel,
+    X <: ACPNetwork,
 }
     _add_constant_power_to_balance!(
         container,
@@ -911,7 +911,7 @@ function add_to_expression!(
     ::Type{U},
     devices::Vector{V},
     model::DeviceModel{V, W},
-    network_model::NetworkModel{AreaBalanceNetworkModel},
+    network_model::NetworkModel{AreaBalanceNetwork},
 ) where {
     T <: SystemBalanceExpressions,
     U <: TimeSeriesParameter,
@@ -928,7 +928,7 @@ function add_to_expression!(
     ::Type{U},
     devices::Vector{V},
     model::DeviceModel{V, W},
-    network_model::NetworkModel{AreaBalanceNetworkModel},
+    network_model::NetworkModel{AreaBalanceNetwork},
 ) where {
     T <: SystemBalanceExpressions,
     U <: TimeSeriesParameter,
@@ -951,7 +951,7 @@ function add_to_expression!(
     U <: OnStatusParameter,
     V <: PSY.ThermalGen,
     W <: AbstractDeviceFormulation,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     _add_onstatus_parameter_to_balance!(container, T, U, devices, network_model, model)
     return
@@ -972,7 +972,7 @@ function add_to_expression!(
     U <: VariableType,
     V <: PSY.StaticInjection,
     W <: AbstractDeviceFormulation,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     _add_variable_to_balance!(container, T, U, devices, network_model, model)
     return
@@ -984,7 +984,7 @@ function add_to_expression!(
     ::Type{U},
     devices::Vector{V},
     model::DeviceModel{V, W},
-    network_model::NetworkModel{AreaBalanceNetworkModel},
+    network_model::NetworkModel{AreaBalanceNetwork},
 ) where {
     T <: SystemBalanceExpressions,
     U <: VariableType,
@@ -1012,7 +1012,7 @@ function add_to_expression!(
     U <: HVDCLosses,
     V <: PSY.TwoTerminalHVDC,
     W <: HVDCTwoTerminalDispatch,
-    X <: PTDFNetworkModel,
+    X <: PTDFNetwork,
 }
     variable = get_variable(container, U, V)
     expression = get_expression(container, T, PSY.System)
@@ -1048,7 +1048,7 @@ function add_to_expression!(
     U <: HVDCLosses,
     V <: PSY.TwoTerminalHVDC,
     W <: HVDCTwoTerminalDispatch,
-    X <: AreaBalanceNetworkModel,
+    X <: AreaBalanceNetwork,
 }
     variable = get_variable(container, U, V)
     expression = get_expression(container, T, PSY.Area)
@@ -1075,7 +1075,7 @@ function add_to_expression!(
     ::Type{HVDCLosses},
     ::Vector{V},
     ::DeviceModel{V, HVDCTwoTerminalDispatch},
-    ::NetworkModel{AreaPTDFNetworkModel},
+    ::NetworkModel{AreaPTDFNetwork},
 ) where {V <: PSY.TwoTerminalHVDC}
     return
 end
@@ -1095,7 +1095,7 @@ function add_to_expression!(
     U <: FlowActivePowerToFromVariable,
     V <: PSY.TwoTerminalHVDC,
     W <: AbstractTwoTerminalDCLineFormulation,
-    X <: AbstractPTDFNetworkModel,
+    X <: AbstractPTDFNetworkFormulation,
 }
     _add_terminal_flow_to_ptdf_balance!(
         container, T, U, devices, W, network_model, -1.0,
@@ -1118,7 +1118,7 @@ function add_to_expression!(
     U <: FlowActivePowerFromToVariable,
     V <: PSY.TwoTerminalHVDC,
     W <: AbstractTwoTerminalDCLineFormulation,
-    X <: AbstractPTDFNetworkModel,
+    X <: AbstractPTDFNetworkFormulation,
 }
     _add_terminal_flow_to_ptdf_balance!(
         container, T, U, devices, W, network_model, -1.0,
@@ -1143,7 +1143,7 @@ function add_to_expression!(
     U <: Union{HVDCActivePowerReceivedFromVariable, HVDCActivePowerReceivedToVariable},
     V <: PSY.TwoTerminalHVDC,
     W <: HVDCTwoTerminalPiecewiseLoss,
-    X <: AbstractPTDFNetworkModel,
+    X <: AbstractPTDFNetworkFormulation,
 }
     _add_terminal_flow_to_ptdf_balance!(
         container, T, U, devices, W, network_model, 1.0,
@@ -1163,7 +1163,7 @@ function add_to_expression!(
     ::Type{U},
     devices::Vector{V},
     ::DeviceModel{V, W},
-    network_model::NetworkModel{CopperPlateNetworkModel},
+    network_model::NetworkModel{CopperPlateNetwork},
 ) where {
     T <: ActivePowerBalance,
     U <: Union{HVDCActivePowerReceivedFromVariable, HVDCActivePowerReceivedToVariable},
@@ -1199,7 +1199,7 @@ function add_to_expression!(
     ::Type{U},
     devices::Vector{V},
     ::DeviceModel{V, W},
-    network_model::NetworkModel{AreaBalanceNetworkModel},
+    network_model::NetworkModel{AreaBalanceNetwork},
 ) where {
     T <: ActivePowerBalance,
     U <: Union{HVDCActivePowerReceivedFromVariable, HVDCActivePowerReceivedToVariable},
@@ -1238,7 +1238,7 @@ function add_to_expression!(
     U <: HVDCRectifierActivePowerVariable,          # variable
     V <: PSY.TwoTerminalHVDC,                      # power system type
     W <: HVDCTwoTerminalLCC,                        # formulation
-    X <: AbstractReactivePowerNetworkModel,                  # network model
+    X <: AbstractReactivePowerNetworkFormulation,                  # network formulation
 }
     _add_terminal_flow_to_nodal!(
         container, T, U, devices, network_model, -1.0,
@@ -1261,7 +1261,7 @@ function add_to_expression!(
     U <: HVDCInverterActivePowerVariable,
     V <: PSY.TwoTerminalHVDC,
     W <: HVDCTwoTerminalLCC,
-    X <: AbstractReactivePowerNetworkModel,
+    X <: AbstractReactivePowerNetworkFormulation,
 }
     _add_terminal_flow_to_nodal!(
         container, T, U, devices, network_model, 1.0,
@@ -1285,7 +1285,7 @@ function add_to_expression!(
     U <: Union{HVDCRectifierReactivePowerVariable, HVDCInverterReactivePowerVariable},
     V <: PSY.TwoTerminalHVDC,
     W <: HVDCTwoTerminalLCC,
-    X <: AbstractReactivePowerNetworkModel,
+    X <: AbstractReactivePowerNetworkFormulation,
 }
     _add_terminal_flow_to_nodal!(
         container, T, U, devices, network_model, -1.0,
@@ -1308,7 +1308,7 @@ function add_to_expression!(
     U <: Union{HVDCReactivePowerFromVariable, HVDCReactivePowerToVariable},
     V <: PSY.TwoTerminalVSCLine,
     W <: AbstractTwoTerminalVSCFormulation,
-    X <: NativeACNetworkModel,
+    X <: NativeACNetworkFormulation,
 }
     _add_terminal_flow_to_nodal!(container, T, U, devices, network_model, 1.0)
     return
@@ -1329,7 +1329,7 @@ function add_to_expression!(
     U <: FlowActivePowerToFromVariable,
     V <: PSY.TwoTerminalHVDC,
     W <: AbstractTwoTerminalDCLineFormulation,
-    X <: CopperPlateNetworkModel,
+    X <: CopperPlateNetwork,
 }
     _add_hvdc_copperplate_flow!(container, T, U, devices, network_model, -1.0)
     return
@@ -1350,7 +1350,7 @@ function add_to_expression!(
     U <: FlowActivePowerFromToVariable,
     V <: PSY.TwoTerminalHVDC,
     W <: AbstractTwoTerminalDCLineFormulation,
-    X <: CopperPlateNetworkModel,
+    X <: CopperPlateNetwork,
 }
     _add_hvdc_copperplate_flow!(container, T, U, devices, network_model, -1.0)
     return
@@ -1371,7 +1371,7 @@ function add_to_expression!(
     U <: FlowActivePowerFromToVariable,
     V <: PSY.Branch,
     W <: AbstractDeviceFormulation,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     variable = get_variable(container, U, V)
     expression = get_expression(container, T, PSY.ACBus)
@@ -1407,7 +1407,7 @@ function add_to_expression!(
     U <: FlowActivePowerToFromVariable,
     V <: PSY.ACBranch,
     W <: AbstractDeviceFormulation,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     variable = get_variable(container, U, V)
     expression = get_expression(container, T, PSY.ACBus)
@@ -1434,7 +1434,7 @@ function add_to_expression!(
     ::Type{U},
     devices::Vector{V},
     ::DeviceModel{V, HVDCTwoTerminalDispatch},
-    network_model::NetworkModel{AreaBalanceNetworkModel},
+    network_model::NetworkModel{AreaBalanceNetwork},
 ) where {
     T <: ActivePowerBalance,
     U <: FlowActivePowerToFromVariable,
@@ -1463,12 +1463,12 @@ function add_to_expression!(
     ::Type{U},
     devices::Vector{V},
     device_model::DeviceModel{V, W},
-    network_model::NetworkModel{AreaBalanceNetworkModel},
+    network_model::NetworkModel{AreaBalanceNetwork},
 ) where {
     T <: SystemBalanceExpressions,
     U <: OnVariable,
     V <: PSY.ThermalGen,
-    W <: AbstractCompactUnitCommitment,
+    W <: AbstractCompactUnitCommitmentFormulation,
 }
     _add_compact_on_to_balance!(
         container,
@@ -1492,8 +1492,8 @@ function add_to_expression!(
     T <: SystemBalanceExpressions,
     U <: OnVariable,
     V <: PSY.ThermalGen,
-    W <: AbstractCompactUnitCommitment,
-    X <: AbstractNetworkModel,
+    W <: AbstractCompactUnitCommitmentFormulation,
+    X <: AbstractNetworkFormulation,
 }
     _add_compact_on_to_balance!(
         container,
@@ -1512,12 +1512,12 @@ function add_to_expression!(
     ::Type{U},
     devices::Vector{V},
     device_model::DeviceModel{V, W},
-    network_model::NetworkModel{AreaBalanceNetworkModel},
+    network_model::NetworkModel{AreaBalanceNetwork},
 ) where {
     T <: SystemBalanceExpressions,
     U <: OnVariable,
     V <: PSY.ThermalGen,
-    W <: Union{AbstractCompactUnitCommitment, ThermalCompactDispatch},
+    W <: Union{AbstractCompactUnitCommitmentFormulation, ThermalCompactDispatch},
 }
     _add_compact_on_to_balance!(container, T, U, devices, network_model, device_model)
     return
@@ -1532,7 +1532,7 @@ function add_to_expression!(
     ::Type{U},
     devices::Vector{V},
     device_model::DeviceModel{V, W},
-    network_model::NetworkModel{CopperPlateNetworkModel},
+    network_model::NetworkModel{CopperPlateNetwork},
 ) where {
     T <: SystemBalanceExpressions,
     U <: TimeSeriesParameter,
@@ -1552,7 +1552,7 @@ function add_to_expression!(
     ::Type{U},
     devices::Vector{V},
     device_model::DeviceModel{V, W},
-    network_model::NetworkModel{CopperPlateNetworkModel},
+    network_model::NetworkModel{CopperPlateNetwork},
 ) where {
     T <: SystemBalanceExpressions,
     U <: TimeSeriesParameter,
@@ -1579,7 +1579,7 @@ function add_to_expression!(
     ::Type{U},
     devices::Vector{V},
     device_model::DeviceModel{V, W},
-    network_model::NetworkModel{CopperPlateNetworkModel},
+    network_model::NetworkModel{CopperPlateNetwork},
 ) where {
     T <: ActivePowerBalance,
     U <: ActivePowerTimeSeriesParameter,
@@ -1601,7 +1601,7 @@ function add_to_expression!(
     ::Type{U},
     devices::Vector{V},
     model::DeviceModel{V, W},
-    network_model::NetworkModel{CopperPlateNetworkModel},
+    network_model::NetworkModel{CopperPlateNetwork},
 ) where {
     T <: ActivePowerBalance,
     U <: OnStatusParameter,
@@ -1621,7 +1621,7 @@ function add_to_expression!(
     ::Type{U},
     devices::Vector{V},
     device_model::DeviceModel{V, W},
-    network_model::NetworkModel{CopperPlateNetworkModel},
+    network_model::NetworkModel{CopperPlateNetwork},
 ) where {
     T <: ActivePowerBalance,
     U <: VariableType,
@@ -1638,12 +1638,12 @@ function add_to_expression!(
     ::Type{U},
     devices::Vector{V},
     device_model::DeviceModel{V, W},
-    network_model::NetworkModel{CopperPlateNetworkModel},
+    network_model::NetworkModel{CopperPlateNetwork},
 ) where {
     T <: ActivePowerBalance,
     U <: OnVariable,
     V <: PSY.ThermalGen,
-    W <: AbstractCompactUnitCommitment,
+    W <: AbstractCompactUnitCommitmentFormulation,
 }
     # No must-run branch here (matches PSI); the On variable carries the P_min scale.
     _add_pmin_scaled_on_to_balance!(
@@ -1672,7 +1672,7 @@ function add_to_expression!(
     U <: TimeSeriesParameter,
     V <: PSY.StaticInjection,
     W <: AbstractDeviceFormulation,
-    X <: AbstractPTDFNetworkModel,
+    X <: AbstractPTDFNetworkFormulation,
 }
     _add_ts_parameter_to_balance!(container, T, U, devices, network_model, device_model)
     return
@@ -1693,7 +1693,7 @@ function add_to_expression!(
     U <: TimeSeriesParameter,
     V <: PSY.ElectricLoad,
     W <: AbstractLoadFormulation,
-    X <: AbstractPTDFNetworkModel,
+    X <: AbstractPTDFNetworkFormulation,
 }
     _add_load_ts_parameter_to_balance!(
         container,
@@ -1721,7 +1721,7 @@ function add_to_expression!(
     U <: VariableType,
     V <: PSY.StaticInjection,
     W <: AbstractDeviceFormulation,
-    X <: PTDFNetworkModel,
+    X <: PTDFNetwork,
 }
     _add_variable_to_balance!(container, T, U, devices, network_model, device_model)
     return
@@ -1742,7 +1742,7 @@ function add_to_expression!(
     U <: ActivePowerTimeSeriesParameter,
     V <: PSY.MotorLoad,
     W <: StaticPowerLoad,
-    X <: AbstractPTDFNetworkModel,
+    X <: AbstractPTDFNetworkFormulation,
 }
     _add_constant_power_to_balance!(container, T, devices, network_model)
     return
@@ -1760,7 +1760,7 @@ function add_to_expression!(
     U <: ActivePowerVariable,
     V <: PSY.StaticInjection,
     W <: AbstractDeviceFormulation,
-    X <: AreaPTDFNetworkModel,
+    X <: AreaPTDFNetwork,
 }
     _add_variable_to_balance!(container, T, U, devices, network_model, device_model)
     return
@@ -1780,8 +1780,8 @@ function add_to_expression!(
     T <: ActivePowerBalance,
     U <: OnVariable,
     V <: PSY.ThermalGen,
-    W <: AbstractCompactUnitCommitment,
-    X <: PTDFNetworkModel,
+    W <: AbstractCompactUnitCommitmentFormulation,
+    X <: PTDFNetwork,
 }
     # No must-run branch here (matches PSI); the On variable carries the P_min scale.
     _add_pmin_scaled_on_to_balance!(
@@ -1810,7 +1810,7 @@ function add_to_expression!(
     U <: FlowActivePowerVariable,
     V <: PSY.ACBranch,
     W <: AbstractBranchFormulation,
-    X <: AbstractActivePowerModel,
+    X <: AbstractActivePowerNetworkFormulation,
 }
     _add_both_terminals_to_nodal!(container, T, U, devices, network_model)
     return
@@ -1825,7 +1825,7 @@ function add_to_expression!(
     network_model::NetworkModel{U},
 ) where {
     W <: AbstractBranchFormulation,
-    U <: Union{AreaBalanceNetworkModel, AreaPTDFNetworkModel},
+    U <: Union{AreaBalanceNetwork, AreaPTDFNetwork},
 }
     flow_variable = get_variable(container, FlowActivePowerVariable, PSY.AreaInterchange)
     expression = get_expression(container, ActivePowerBalance, PSY.Area)
@@ -1859,7 +1859,7 @@ function add_to_expression!(
     network_model::NetworkModel{U},
 ) where {
     W <: AbstractBranchFormulation,
-    U <: AbstractNetworkModel,
+    U <: AbstractNetworkFormulation,
 }
     @debug "AreaInterchanges do not contribute to ActivePowerBalance expressions in non-area models."
     return
@@ -1880,7 +1880,7 @@ function add_to_expression!(
     U <: FlowActivePowerVariable,
     V <: PSY.TwoTerminalHVDC,
     W <: AbstractBranchFormulation,
-    X <: AbstractPTDFNetworkModel,
+    X <: AbstractPTDFNetworkFormulation,
 }
     var = get_variable(container, U, V)
     nodal_expr = get_expression(container, T, PSY.ACBus)
@@ -1932,7 +1932,7 @@ function add_to_expression!(
     ::Type{U},
     devices::Vector{V},
     ::DeviceModel{V, W},
-    network_model::NetworkModel{CopperPlateNetworkModel},
+    network_model::NetworkModel{CopperPlateNetwork},
 ) where {
     T <: ActivePowerBalance,
     U <: FlowActivePowerVariable,
@@ -1988,7 +1988,7 @@ function add_to_expression!(
     U <: VariableType,
     V <: PSY.Device,
     W <: AbstractDeviceFormulation,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     variable = get_variable(container, U, V)
     if !has_container_key(container, T, V)
@@ -2143,7 +2143,7 @@ function add_to_expression!(
     ::Type{FlowActivePowerVariable},
     service::PSY.TransmissionInterface,
     model::ServiceModel{PSY.TransmissionInterface, V},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 ) where {V <: MaxInterfaceFlow}
     expression = get_expression(container, InterfaceTotalFlow, PSY.TransmissionInterface)
     service_name = PSY.get_name(service)
@@ -2173,7 +2173,7 @@ function add_to_expression!(
     ::Type{FlowActivePowerVariable},
     service::PSY.TransmissionInterface,
     model::ServiceModel{PSY.TransmissionInterface, V},
-    network_model::NetworkModel{DCPNetworkModel},
+    network_model::NetworkModel{DCPNetwork},
 ) where {V <: MaxInterfaceFlow}
     expression = get_expression(container, InterfaceTotalFlow, PSY.TransmissionInterface)
     service_name = PSY.get_name(service)
@@ -2214,7 +2214,7 @@ function add_to_expression!(
     ::Type{FlowActivePowerVariable},
     service::PSY.TransmissionInterface,
     model::ServiceModel{PSY.TransmissionInterface, V},
-    network_model::NetworkModel{AreaPTDFNetworkModel},
+    network_model::NetworkModel{AreaPTDFNetwork},
 ) where {V <: MaxInterfaceFlow}
     expression = get_expression(container, InterfaceTotalFlow, PSY.TransmissionInterface)
     service_name = PSY.get_name(service)
@@ -2250,7 +2250,7 @@ function add_to_expression!(
     ::Type{PTDFBranchFlow},
     service::PSY.TransmissionInterface,
     model::ServiceModel{PSY.TransmissionInterface, V},
-    network_model::NetworkModel{<:AbstractPTDFNetworkModel},
+    network_model::NetworkModel{<:AbstractPTDFNetworkFormulation},
 ) where {V <: MaxInterfaceFlow}
     expression = get_expression(container, InterfaceTotalFlow, PSY.TransmissionInterface)
     service_name = PSY.get_name(service)
@@ -2656,7 +2656,7 @@ function add_to_expression!(
 ) where {
     T <: ActivePowerBalance,
     U <: Union{SystemBalanceSlackUp, SystemBalanceSlackDown},
-    W <: Union{CopperPlateNetworkModel, PTDFNetworkModel},
+    W <: Union{CopperPlateNetwork, PTDFNetwork},
 }
     variable = get_variable(container, U, PSY.System)
     expression = get_expression(container, T, _system_expression_type(W))
@@ -2681,19 +2681,19 @@ function add_to_expression!(
 ) where {
     T <: ActivePowerBalance,
     U <: Union{SystemBalanceSlackUp, SystemBalanceSlackDown},
-    V <: AreaPTDFNetworkModel,
+    V <: AreaPTDFNetwork,
 }
     variable =
-        get_variable(container, U, _system_expression_type(AreaPTDFNetworkModel))
+        get_variable(container, U, _system_expression_type(AreaPTDFNetwork))
     expression =
-        get_expression(container, T, _system_expression_type(AreaPTDFNetworkModel))
+        get_expression(container, T, _system_expression_type(AreaPTDFNetwork))
     areas = get_available_components(network_model, PSY.Area, sys)
     time_steps = get_time_steps(container)
     for t in time_steps, n in PSY.get_name.(areas)
         add_proportional_to_jump_expression!(
             expression[n, t],
             variable[n, t],
-            get_variable_multiplier(U, PSY.Area, AreaPTDFNetworkModel),
+            get_variable_multiplier(U, PSY.Area, AreaPTDFNetwork),
         )
     end
     return
@@ -2704,7 +2704,7 @@ function add_to_expression!(
     ::Type{T},
     ::Type{U},
     sys::PSY.System,
-    ::NetworkModel{AreaBalanceNetworkModel},
+    ::NetworkModel{AreaBalanceNetwork},
 ) where {
     T <: ActivePowerBalance,
     U <: Union{SystemBalanceSlackUp, SystemBalanceSlackDown},
@@ -2717,7 +2717,7 @@ function add_to_expression!(
         add_proportional_to_jump_expression!(
             expression[n, t],
             variable[n, t],
-            get_variable_multiplier(U, PSY.Area, AreaBalanceNetworkModel),
+            get_variable_multiplier(U, PSY.Area, AreaBalanceNetwork),
         )
     end
     return
@@ -2732,7 +2732,7 @@ function add_to_expression!(
 ) where {
     T <: ActivePowerBalance,
     U <: Union{SystemBalanceSlackUp, SystemBalanceSlackDown},
-    W <: AbstractActivePowerModel,
+    W <: AbstractActivePowerNetworkFormulation,
 }
     variable = get_variable(container, U, PSY.ACBus)
     expression = get_expression(container, T, PSY.ACBus)
@@ -2758,7 +2758,7 @@ function add_to_expression!(
 ) where {
     T <: ActivePowerBalance,
     U <: Union{SystemBalanceSlackUp, SystemBalanceSlackDown},
-    W <: AbstractNetworkModel,
+    W <: AbstractNetworkFormulation,
 }
     variable = get_variable(container, U, PSY.ACBus, "P")
     expression = get_expression(container, T, PSY.ACBus)
@@ -2783,7 +2783,7 @@ function add_to_expression!(
 ) where {
     T <: ReactivePowerBalance,
     U <: Union{SystemBalanceSlackUp, SystemBalanceSlackDown},
-    W <: AbstractNetworkModel,
+    W <: AbstractNetworkFormulation,
 }
     variable = get_variable(container, U, PSY.ACBus, "Q")
     expression = get_expression(container, T, PSY.ACBus)
@@ -3094,7 +3094,7 @@ function add_to_expression!(
 end
 
 ################################################################################
-# ACPNetworkModel branch-flow → nodal balance contributions
+# ACPNetwork branch-flow → nodal balance contributions
 #
 # Each directional flow variable is subtracted from the nodal balance at the
 # bus where it originates (power leaves that bus, so it reduces the net injection).
@@ -3124,7 +3124,7 @@ function add_to_expression!(
     U <: FlowActivePowerVariable,
     V <: PSY.TwoTerminalHVDC,
     W <: AbstractBranchFormulation,
-    X <: NativeNodalNetworkModel,
+    X <: NativeNodalNetworkFormulation,
 }
     _add_both_terminals_to_nodal!(container, T, U, devices, network_model)
     return
@@ -3154,7 +3154,7 @@ function add_to_expression!(
     U <: Union{HVDCActivePowerReceivedFromVariable, HVDCActivePowerReceivedToVariable},
     V <: PSY.TwoTerminalHVDC,
     W <: HVDCTwoTerminalPiecewiseLoss,
-    X <: NativeNodalNetworkModel,
+    X <: NativeNodalNetworkFormulation,
 }
     _add_terminal_flow_to_nodal!(container, T, U, devices, network_model, 1.0)
     return
@@ -3176,11 +3176,11 @@ function add_to_expression!(
     ::DeviceModel{T, W},
     network_model::NetworkModel{
         <:Union{
-            ACPNetworkModel,
-            ACRNetworkModel,
-            DCPLLNetworkModel,
-            LPACCNetworkModel,
-            IVRNetworkModel,
+            ACPNetwork,
+            ACRNetwork,
+            DCPLLNetwork,
+            LPACCNetwork,
+            IVRNetwork,
         },
     },
 ) where {T <: PSY.ACTransmission, W <: AbstractBranchFormulation}
@@ -3203,11 +3203,11 @@ function add_to_expression!(
     ::DeviceModel{T, W},
     network_model::NetworkModel{
         <:Union{
-            ACPNetworkModel,
-            ACRNetworkModel,
-            DCPLLNetworkModel,
-            LPACCNetworkModel,
-            IVRNetworkModel,
+            ACPNetwork,
+            ACRNetwork,
+            DCPLLNetwork,
+            LPACCNetwork,
+            IVRNetwork,
         },
     },
 ) where {T <: PSY.ACTransmission, W <: AbstractBranchFormulation}
@@ -3220,7 +3220,7 @@ end
 
 """
 FlowReactivePower{From,To} branch contribution to ReactivePowerBalance for
-ACPNetworkModel and ACRNetworkModel. Each directional reactive flow is subtracted from its
+ACPNetwork and ACRNetwork. Each directional reactive flow is subtracted from its
 originating terminal's reactive balance; the terminal is resolved from the variable type.
 """
 function add_to_expression!(
@@ -3230,7 +3230,7 @@ function add_to_expression!(
     devices::Vector{T},
     ::DeviceModel{T, W},
     network_model::NetworkModel{
-        <:Union{ACPNetworkModel, ACRNetworkModel, LPACCNetworkModel, IVRNetworkModel},
+        <:Union{ACPNetwork, ACRNetwork, LPACCNetwork, IVRNetwork},
     },
 ) where {
     T <: PSY.ACTransmission,
@@ -3244,7 +3244,7 @@ function add_to_expression!(
 end
 
 """
-HVDC two-terminal lossless reactive flow → ReactivePowerBalance for ACPNetworkModel, ACRNetworkModel, and IVRNetworkModel.
+HVDC two-terminal lossless reactive flow → ReactivePowerBalance for ACPNetwork, ACRNetwork, and IVRNetwork.
 Mirrors the AC ACP/ACR/IVR convention: each directional reactive flow leaves its
 originating bus, so subtract at that terminal (resolved from the variable type).
 """
@@ -3255,7 +3255,7 @@ function add_to_expression!(
     devices::Vector{T},
     ::DeviceModel{T, W},
     network_model::NetworkModel{
-        <:Union{ACPNetworkModel, ACRNetworkModel, LPACCNetworkModel, IVRNetworkModel},
+        <:Union{ACPNetwork, ACRNetwork, LPACCNetwork, IVRNetwork},
     },
 ) where {
     T <: PSY.TwoTerminalHVDC,

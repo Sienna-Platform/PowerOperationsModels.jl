@@ -2,7 +2,7 @@
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     source = PrebuiltMatrixSource(PNM.VirtualPTDF(sys))
     template = get_thermal_dispatch_template_network(
-        NetworkModel(PTDFNetworkModel; network_source = source),
+        NetworkModel(PTDFNetwork; network_source = source),
     )
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -25,13 +25,13 @@
     @test_throws ErrorException deepcopy(built_template)
 end
 
-@testset "NetworkModel implements the IOM network container contract" begin
+@testset "NetworkModel implements the IOM network model contract" begin
     network_model = NetworkModel(
-        PTDFNetworkModel;
+        PTDFNetwork;
         use_slacks = true,
         duals = [CopperPlateBalanceConstraint],
     )
-    @test IOM.get_network_formulation(network_model) === PTDFNetworkModel
+    @test IOM.get_network_formulation(network_model) === PTDFNetwork
     @test IOM.get_duals(network_model) == [CopperPlateBalanceConstraint]
     @test isnothing(IOM.get_subsystem(network_model))
     @test IOM.get_use_slacks(network_model)
@@ -39,8 +39,8 @@ end
 end
 
 @testset "NetworkModel construction" begin
-    @test_throws ArgumentError NetworkModel(AbstractNetworkModel)
-    network_model = NetworkModel(PTDFNetworkModel)
+    @test_throws ArgumentError NetworkModel(AbstractNetworkFormulation)
+    network_model = NetworkModel(PTDFNetwork)
     @test get_network_source(network_model) === POM.DefaultNetworkSource()
     @test get_irreducible_buses(network_model) == IS.make_selector()
     @test isempty(get_subnetworks(network_model))
@@ -49,27 +49,27 @@ end
     @test isempty(POM.get_modeled_branch_types(network_model))
     @test !hasfield(NetworkModel, :evaluations)
     @test_throws MethodError NetworkModel(
-        PTDFNetworkModel;
+        PTDFNetwork;
         evaluations = IOM.EvaluationContainer(),
     )
 end
 
 @testset "NetworkModel slack penalty" begin
-    @test POM.get_slack_penalty(NetworkModel(PTDFNetworkModel)) == POM.BALANCE_SLACK_COST
-    network_model = NetworkModel(PTDFNetworkModel; use_slacks = true, slack_penalty = 5.0e4)
+    @test POM.get_slack_penalty(NetworkModel(PTDFNetwork)) == POM.BALANCE_SLACK_COST
+    network_model = NetworkModel(PTDFNetwork; use_slacks = true, slack_penalty = 5.0e4)
     @test POM.get_slack_penalty(network_model) == 5.0e4
-    @test_throws TypeError NetworkModel(PTDFNetworkModel; slack_penalty = "1e4")
-    @test POM.get_slack_penalty(NetworkModel(PTDFNetworkModel; slack_penalty = 5000)) ===
+    @test_throws TypeError NetworkModel(PTDFNetwork; slack_penalty = "1e4")
+    @test POM.get_slack_penalty(NetworkModel(PTDFNetwork; slack_penalty = 5000)) ===
           5000.0
     for bad in (-1.0, Inf, NaN)
-        @test_throws ArgumentError NetworkModel(PTDFNetworkModel; slack_penalty = bad)
+        @test_throws ArgumentError NetworkModel(PTDFNetwork; slack_penalty = bad)
     end
 end
 
 @testset "NetworkModel attributes" begin
-    @test isempty(POM.get_attributes(NetworkModel(PTDFNetworkModel)))
+    @test isempty(POM.get_attributes(NetworkModel(PTDFNetwork)))
     network_model =
-        NetworkModel(PTDFNetworkModel; attributes = Dict{String, Any}("key" => 1))
+        NetworkModel(PTDFNetwork; attributes = Dict{String, Any}("key" => 1))
     @test POM.get_attribute(network_model, "key") == 1
     @test isnothing(POM.get_attribute(network_model, "missing"))
 end
@@ -78,9 +78,9 @@ end
     text = sprint(
         show,
         MIME"text/plain"(),
-        NetworkModel(PTDFNetworkModel; duals = [CopperPlateBalanceConstraint]),
+        NetworkModel(PTDFNetwork; duals = [CopperPlateBalanceConstraint]),
     )
-    @test occursin("PTDFNetworkModel", text)
+    @test occursin("PTDFNetwork", text)
     @test occursin("Network Data", text)
     @test occursin("CopperPlateBalanceConstraint", text)
 end

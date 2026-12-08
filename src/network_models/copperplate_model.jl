@@ -6,7 +6,7 @@ function add_constraints!(
 ) where {
     T <: CopperPlateBalanceConstraint,
     U <: PSY.System,
-    V <: Union{CopperPlateNetworkModel, PTDFNetworkModel},
+    V <: Union{CopperPlateNetwork, PTDFNetwork},
 }
     time_steps = get_time_steps(container)
     expressions = get_expression(container, ActivePowerBalance, U)
@@ -29,7 +29,7 @@ function add_constraint_dual!(
     sys::PSY.System,
     model::NetworkModel{T},
 ) where {
-    T <: Union{CopperPlateNetworkModel, AbstractPTDFNetworkModel, AreaBalanceNetworkModel},
+    T <: Union{CopperPlateNetwork, AbstractPTDFNetworkFormulation, AreaBalanceNetwork},
 }
     if !isempty(get_duals(model))
         for constraint_type in get_duals(model)
@@ -43,7 +43,7 @@ function assign_dual_variable!(
     container::OptimizationContainer,
     constraint_type::Type{CopperPlateBalanceConstraint},
     ::U,
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {U <: PSY.System}
     time_steps = get_time_steps(container)
     ref_buses = get_reference_buses(network_model)
@@ -55,7 +55,7 @@ function assign_dual_variable!(
     container::OptimizationContainer,
     ::Type{CopperPlateBalanceConstraint},
     ::PSY.System,
-    ::NetworkModel{<:Union{AreaBalanceNetworkModel, AreaPTDFNetworkModel}},
+    ::NetworkModel{<:Union{AreaBalanceNetwork, AreaPTDFNetwork}},
 )
     time_steps = get_time_steps(container)
     existing = get_constraint(container, CopperPlateBalanceConstraint(), PSY.Area)
@@ -94,7 +94,7 @@ function add_constraints!(
 ) where {
     T <: CopperPlateBalanceConstraint,
     U <: PSY.System,
-    V <: AreaPTDFNetworkModel,
+    V <: AreaPTDFNetwork,
 }
     time_steps = get_time_steps(container)
     expressions = get_expression(container, ActivePowerBalance, PSY.Area)

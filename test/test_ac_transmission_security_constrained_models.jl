@@ -45,7 +45,7 @@ _dcp_transformer_flow(container, ::Type{POM.SecurityConstrainedStaticBranch}, na
 
     template = get_thermal_dispatch_template_network(
         NetworkModel(
-            PTDFNetworkModel;
+            PTDFNetwork;
             network_source = PrebuiltMatrixSource(PNM.VirtualPTDF(c_sys5)),
         ),
     )
@@ -166,7 +166,7 @@ end
     end
     template = get_thermal_dispatch_template_network(
         NetworkModel(
-            PTDFNetworkModel;
+            PTDFNetwork;
             network_source = PrebuiltMatrixSource(PNM.VirtualPTDF(c_sys5)),
         ),
     )
@@ -204,7 +204,7 @@ end
 
     template = get_thermal_dispatch_template_network(
         NetworkModel(
-            PTDFNetworkModel;
+            PTDFNetwork;
             network_source = PrebuiltMatrixSource(PNM.VirtualPTDF(c_sys14)),
         ),
     )
@@ -268,7 +268,7 @@ function _t3w_monitored_line_outage_model(sys::PSY.System)
     PSY.add_supplemental_attribute!(sys, get_component(PSY.Line, sys, "1"), outage)
     template = get_thermal_dispatch_template_network(
         NetworkModel(
-            PTDFNetworkModel;
+            PTDFNetwork;
             network_source = PrebuiltMatrixSource(PNM.VirtualPTDF(sys)),
         ),
     )
@@ -360,7 +360,7 @@ end
 # `SecurityConstrainedStaticBranch`. `device_kwargs` go to the transformer's DeviceModel.
 function _t3w_outage_model(
     sys::PSY.System;
-    network = PTDFNetworkModel,
+    network = PTDFNetwork,
     network_kwargs = (;),
     transformer_formulation = POM.SecurityConstrainedStaticBranch,
     device_kwargs...,
@@ -518,7 +518,7 @@ end
 @testset "DCP ThreeWindingTransformer outage matches MODF x injection ground truth" begin
     sys = _sys5_with_3w()
     _tie_t3w_terminals!(sys)
-    model, outage = _t3w_outage_model(sys; network = POM.DCPNetworkModel)
+    model, outage = _t3w_outage_model(sys; network = POM.DCPNetwork)
     container = _build_t3w_model!(model)
     time_steps = IOM.get_time_steps(container)
 
@@ -664,7 +664,7 @@ end
         container, POM.PostContingencyBranchFlow, PSY.ThreeWindingTransformer,
     )
     @test occursin(
-        r"no DeviceModel with\s+an AbstractSecurityConstrainedStaticBranch formulation\s+covers those types",
+        r"no DeviceModel with\s+an AbstractSecurityConstrainedStaticBranchFormulation\s+covers those types",
         read(IOM.get_log_file(model), String),
     )
 end
@@ -688,7 +688,7 @@ end
 
     template = get_thermal_dispatch_template_network(
         NetworkModel(
-            PTDFNetworkModel;
+            PTDFNetwork;
             network_source = PrebuiltMatrixSource(PNM.VirtualPTDF(c_sys14)),
         ),
     )
@@ -766,7 +766,7 @@ function _add_line_outage!(sys::PSY.System, line_name::String)
 end
 
 function _sc_branch_template(line_model::DeviceModel)
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(template, line_model)
     set_device_model!(
         template,
@@ -865,7 +865,7 @@ function _add_unmonitored_line_outage!(sys::PSY.System, line_name::String)
 end
 
 function _selection_only_sc_template(line_outages::Vector{<:PSY.Outage})
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(
         template,
         DeviceModel(
@@ -1002,7 +1002,7 @@ end
     outage_uuid_str = string(outage_uuid)
 
     template = get_thermal_dispatch_template_network(
-        NetworkModel(PTDFNetworkModel),
+        NetworkModel(PTDFNetwork),
     )
     set_device_model!(template, PSY.Line, POM.SecurityConstrainedStaticBranch)
     set_device_model!(
@@ -1090,7 +1090,7 @@ end
     outage_uuid = string(IS.get_id(outage))
 
     template = get_thermal_dispatch_template_network(
-        NetworkModel(PTDFNetworkModel),
+        NetworkModel(PTDFNetwork),
     )
     set_device_model!(template, PSY.Line, POM.SecurityConstrainedStaticBranch)
     ps_model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
@@ -1158,9 +1158,9 @@ end
     # (ACP/ACR/IVR/LPACC/DCPLL) are rejected at template validation — see the
     # "blocked on AC and lossy network models" testset.
     for (label, NetFormulation, optimizer) in [
-        ("PTDFNetworkModel", PTDFNetworkModel, HiGHS_optimizer),
-        ("AreaPTDFNetworkModel", POM.AreaPTDFNetworkModel, HiGHS_optimizer),
-        ("DCPNetworkModel", POM.DCPNetworkModel, HiGHS_optimizer),
+        ("PTDFNetwork", PTDFNetwork, HiGHS_optimizer),
+        ("AreaPTDFNetwork", POM.AreaPTDFNetwork, HiGHS_optimizer),
+        ("DCPNetwork", POM.DCPNetwork, HiGHS_optimizer),
     ]
         @testset "$label" begin
             template = get_thermal_dispatch_template_network(
@@ -1207,7 +1207,7 @@ end
         )
     end
 
-    template = get_thermal_dispatch_template_network(NetworkModel(POM.DCPNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(POM.DCPNetwork))
     set_device_model!(template, PSY.Line, POM.SecurityConstrainedStaticBranch)
 
     ps_model = DecisionModel(template, c_sys5; optimizer = HiGHS_optimizer)
@@ -1253,7 +1253,7 @@ end
         )
     end
 
-    template = get_thermal_dispatch_template_network(NetworkModel(POM.DCPNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(POM.DCPNetwork))
     set_device_model!(template, PSY.Line, POM.SecurityConstrainedStaticBranch)
 
     ps_model = DecisionModel(template, c_sys5; optimizer = HiGHS_optimizer)
@@ -1365,7 +1365,7 @@ end
             )
         end
         template =
-            get_thermal_dispatch_template_network(NetworkModel(POM.DCPNetworkModel))
+            get_thermal_dispatch_template_network(NetworkModel(POM.DCPNetwork))
         set_device_model!(template, PSY.Line, POM.SecurityConstrainedStaticBranch)
         set_device_model!(template, PSY.TwoWindingTransformer, transformer_formulation)
         ps_model = DecisionModel(template, c_sys14; optimizer = HiGHS_optimizer)
@@ -1461,11 +1461,11 @@ end
     )
 
     for NetFormulation in (
-        POM.ACPNetworkModel,
-        POM.ACRNetworkModel,
-        POM.IVRNetworkModel,
-        POM.LPACCNetworkModel,
-        POM.DCPLLNetworkModel,
+        POM.ACPNetwork,
+        POM.ACRNetwork,
+        POM.IVRNetwork,
+        POM.LPACCNetwork,
+        POM.DCPLLNetwork,
     )
         template = get_thermal_dispatch_template_network(NetworkModel(NetFormulation))
         set_device_model!(template, PSY.Line, POM.SecurityConstrainedStaticBranch)
@@ -1498,9 +1498,9 @@ end
     end
 
     for (NetFormulation, sys) in (
-        (POM.NFANetworkModel, c_sys5_nfa),
-        (POM.CopperPlateNetworkModel, c_sys5_cp),
-        (POM.AreaBalanceNetworkModel, two_area),
+        (POM.NFANetwork, c_sys5_nfa),
+        (POM.CopperPlateNetwork, c_sys5_cp),
+        (POM.AreaBalanceNetwork, two_area),
     )
         template = get_thermal_dispatch_template_network(NetworkModel(NetFormulation))
         set_device_model!(template, PSY.Line, POM.SecurityConstrainedStaticBranch)
@@ -1582,7 +1582,7 @@ end
             PSY.add_supplemental_attribute!(sys, component, transition_data)
         end
         template = get_thermal_dispatch_template_network(
-            NetworkModel(PTDFNetworkModel),
+            NetworkModel(PTDFNetwork),
         )
         set_device_model!(template, PSY.Line, POM.SecurityConstrainedStaticBranch)
         set_device_model!(
@@ -1657,7 +1657,7 @@ end
             PSY.add_supplemental_attribute!(sys, component_parallel, transition_data)
         end
         template = get_thermal_dispatch_template_network(
-            NetworkModel(PTDFNetworkModel),
+            NetworkModel(PTDFNetwork),
         )
         set_device_model!(template, PSY.Line, POM.SecurityConstrainedStaticBranch)
         set_device_model!(
@@ -1732,7 +1732,7 @@ end
         nr = NetworkReduction[DegreeTwoReduction()]
         template = get_thermal_dispatch_template_network(
             NetworkModel(
-                PTDFNetworkModel;
+                PTDFNetwork;
                 network_source = SystemNetworkSource(nr),
             ),
         )
@@ -1847,7 +1847,7 @@ end
         nr = NetworkReduction[DegreeTwoReduction()]
         template = get_thermal_dispatch_template_network(
             NetworkModel(
-                PTDFNetworkModel;
+                PTDFNetwork;
                 network_source = SystemNetworkSource(nr),
             ),
         )
@@ -1970,7 +1970,7 @@ end
     # HiGHS returns the dual values directly.
     c_sys5 = _attach_some_branch_outages!(PSB.build_system(PSITestSystems, "c_sys5"))
     template = get_thermal_dispatch_template_network(
-        NetworkModel(PTDFNetworkModel),
+        NetworkModel(PTDFNetwork),
     )
     set_device_model!(
         template,
@@ -2006,7 +2006,7 @@ end
     c_sys5 = _attach_some_branch_outages!(PSB.build_system(PSITestSystems, "c_sys5"))
     template =
         PowerOperationsProblemTemplate(
-            NetworkModel(PTDFNetworkModel),
+            NetworkModel(PTDFNetwork),
         )
     set_device_model!(template, PSY.PowerLoad, StaticPowerLoad)
     set_device_model!(template, PSY.ThermalStandard, ThermalStandardUnitCommitment)
@@ -2066,7 +2066,7 @@ _sc_retained_buses(nrd) = Set(keys(PNM.get_bus_reduction_map(nrd)))
     nr = NetworkReduction[RadialReduction(), DegreeTwoReduction()]
     template = get_thermal_dispatch_template_network(
         NetworkModel(
-            PTDFNetworkModel;
+            PTDFNetwork;
             network_source = SystemNetworkSource(nr),
         ),
     )
@@ -2103,7 +2103,7 @@ end
 
     function _build_sc_slack_model(use_slacks)
         template = get_thermal_dispatch_template_network(
-            NetworkModel(PTDFNetworkModel),
+            NetworkModel(PTDFNetwork),
         )
         set_device_model!(
             template,
@@ -2232,7 +2232,7 @@ end
         monitored_components = [monitored],
     )
     PSY.add_supplemental_attribute!(sys, PSY.get_component(PSY.Line, sys, "1"), outage)
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(template, PSY.Line, POM.SecurityConstrainedStaticBranch)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     output_dir = mktempdir(; cleanup = true)
@@ -2316,7 +2316,7 @@ end
 
     function _build_sc(use_slacks)
         template = get_thermal_dispatch_template_network(
-            NetworkModel(PTDFNetworkModel),
+            NetworkModel(PTDFNetwork),
         )
         set_device_model!(
             template,
@@ -2420,7 +2420,7 @@ end
 
     template = get_thermal_dispatch_template_network(
         NetworkModel(
-            PTDFNetworkModel;
+            PTDFNetwork;
             network_source = PrebuiltMatrixSource(PNM.VirtualPTDF(c_sys14)),
         ),
     )
@@ -2539,7 +2539,7 @@ function _build_pc_rating_ts_model(
 )
     template = get_thermal_dispatch_template_network(
         NetworkModel(
-            PTDFNetworkModel;
+            PTDFNetwork;
             network_source = PrebuiltMatrixSource(PNM.VirtualPTDF(sys)),
         ),
     )
@@ -2813,7 +2813,7 @@ end
     )
     template = get_thermal_dispatch_template_network(
         NetworkModel(
-            PTDFNetworkModel;
+            PTDFNetwork;
             network_source = PrebuiltMatrixSource(PNM.VirtualPTDF(sys)),
         ),
     )
@@ -2884,7 +2884,7 @@ end
 
     template = get_thermal_dispatch_template_network(
         NetworkModel(
-            PTDFNetworkModel;
+            PTDFNetwork;
             network_source = PrebuiltMatrixSource(PNM.VirtualPTDF(sys)),
         ),
     )
@@ -2956,7 +2956,7 @@ end
     de_energized = get_component(PSY.ACTransmission, sys, "6")
     PSY.set_available!(de_energized, false)
 
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(template, PSY.Line, POM.SecurityConstrainedStaticBranch)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     output_dir = mktempdir(; cleanup = true)
@@ -3046,7 +3046,7 @@ function _test_pair_limits(container, outages, pair, factors::Vector{Float64})
 end
 
 @testset "post-contingency limit of a parallel pair counts only the circuits in service" begin
-    for network_model in (NetworkModel(PTDFNetworkModel), NetworkModel(DCPNetworkModel))
+    for network_model in (NetworkModel(PTDFNetwork), NetworkModel(DCPNetwork))
         sys, outages = _n1_parallel_system()
         template = get_thermal_dispatch_template_network(network_model)
         set_device_model!(template, PSY.Line, POM.SecurityConstrainedStaticBranch)
@@ -3063,7 +3063,7 @@ end
         POM.SUM_OF_MAX_RATING,
         POM.IMPEDANCE_AVERAGED_RATING,
     )
-        template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+        template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
         set_device_model!(
             template,
             DeviceModel(
@@ -3119,7 +3119,7 @@ end
         end
         outages[names] = outage
     end
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(template, PSY.Line, POM.SecurityConstrainedStaticBranch)
     set_device_model!(
         template,
@@ -3185,7 +3185,7 @@ end
         initial_date = "2024-01-01", ts_name = _PC_RATING_TS_NAME,
         rating_su = branch_rating_b_su,
     )
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(
         template,
         DeviceModel(

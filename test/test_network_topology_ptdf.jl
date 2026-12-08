@@ -27,7 +27,7 @@ end
     sys = builder()
     line = first(_sorted(PSY.Line, sys))
     _schedule_outage!(sys, line, _maintenance)
-    model = _ptdf_model(sys; network = AreaPTDFNetworkModel)
+    model = _ptdf_model(sys; network = AreaPTDFNetwork)
     out = _out_by_step(_n_steps(model), _OUT_STEPS, [(PSY.Line, PSY.get_name(line))])
     _check_flows_against_rebuild(model, builder, out)
 end
@@ -87,8 +87,8 @@ end
 # Ratings for the three circuits of `_c_sys5_uc_with_parallel_line` on `network`. DCP compares
 # solved values with solved rebuilds, so its ratings are loose enough that every rating method
 # leaves c_sys5_uc feasible; PTDF compares flow expressions, which hold at any rating.
-_parallel_ratings(::Type{PTDFNetworkModel}) = (1.0, 0.8, 0.5)
-_parallel_ratings(::Type{DCPNetworkModel}) = (3.0, 2.4, 1.5)
+_parallel_ratings(::Type{PTDFNetwork}) = (1.0, 0.8, 0.5)
+_parallel_ratings(::Type{DCPNetwork}) = (3.0, 2.4, 1.5)
 
 _rating_method_line_model(method) = DeviceModel(
     PSY.Line,
@@ -290,7 +290,7 @@ end
         PSY.get_component(PSY.TwoWindingTransformer, sys, "T"),
         _maintenance,
     )
-    template = PowerOperationsProblemTemplate(NetworkModel(PTDFNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(PTDFNetwork))
     set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, Line, StaticBranch)
@@ -308,7 +308,7 @@ end
     closed_steps = 2:3
     pattern = h -> ifelse(h in closed_steps, 1.0, 0.0)
     sys, _ = _sys_with_scheduled_switch(pattern)
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(template, PSY.DiscreteControlledACBranch, StaticBranch)
     model = _ptdf_model(sys; template = template)
     key_by_step = [t in closed_steps for t in 1:_n_steps(model)]
@@ -481,7 +481,7 @@ end
 @testset "A shifted branch between areas adds no shift to the area balances" begin
     area_balance(alpha) = IOM.get_expression(
         _container(
-            _ptdf_model(_two_area_pocket(; alpha = alpha); network = AreaPTDFNetworkModel),
+            _ptdf_model(_two_area_pocket(; alpha = alpha); network = AreaPTDFNetwork),
         ),
         POM.ActivePowerBalance,
         PSY.Area,
@@ -499,7 +499,7 @@ end
 
 # The pocket of `_cut_off_pocket!` with "P" phase-controlled to keep its flow within
 # `quantity_limits`, built on `network`.
-function _phase_controlled_pocket_model(quantity_limits; network = PTDFNetworkModel)
+function _phase_controlled_pocket_model(quantity_limits; network = PTDFNetwork)
     sys = _cut_off_pocket!(_c_sys5_uc_pocket())
     circuit = PSY.get_circuit(PSY.get_component(PSY.TwoWindingTransformer, sys, "P"))
     PSY.set_control_objective!(circuit, P_FLOW_CONTROL)
@@ -600,7 +600,7 @@ end
     sys = builder()
     line = first(_sorted(PSY.Line, sys))
     _schedule_outage!(sys, line, _maintenance)
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(template, ThermalStandard, ThermalStandardDispatch)
     model = _ptdf_model(sys; template = template)
     @test IOM.has_container_key(
@@ -625,7 +625,7 @@ _ward_ptdf(study) =
     pinned = only(b for b in PSY.get_components(PSY.ACBus, sys) if PSY.get_number(b) == 9)
     template = get_thermal_dispatch_template_network(
         NetworkModel(
-            PTDFNetworkModel;
+            PTDFNetwork;
             network_source = _ward_source([1, 2, 3, 4, 5]),
             irreducible_buses = make_selector(PSY.ACBus, PSY.get_name(pinned)),
         ),
@@ -653,7 +653,7 @@ end
     name = PSY.get_name(_component_on_arc(PSY.Line, sys, arc))
     _schedule_outage!(sys, PSY.get_component(PSY.Line, sys, name), _maintenance)
     template = get_thermal_dispatch_template_network(
-        NetworkModel(PTDFNetworkModel; network_source = _ward_source(study)),
+        NetworkModel(PTDFNetwork; network_source = _ward_source(study)),
     )
     model = _ptdf_model(sys; template = template)
     nm = _network_model(model)
@@ -685,7 +685,7 @@ end
     _attach_rating_series!(sys, line, "branch_rating", fraction, own)
     _schedule_outage!(sys, line, _maintenance)
     template = get_thermal_dispatch_template_network(
-        NetworkModel(PTDFNetworkModel; network_source = _ward_source(study)),
+        NetworkModel(PTDFNetwork; network_source = _ward_source(study)),
     )
     set_device_model!(
         template,
@@ -721,7 +721,7 @@ end
     transformer = PSY.get_component(PSY.TwoWindingTransformer, sys, pst)
     _schedule_outage!(sys, transformer, _maintenance)
     template = _controlled_template(
-        PTDFNetworkModel,
+        PTDFNetwork,
         PSY.TwoWindingTransformer;
         network_source = _ward_source(study),
     )
@@ -798,7 +798,7 @@ end
     band_limits = (min = 0.15, max = 0.25)
     sys, pst = _pst_out_sys14(; quantity_limits = band_limits)
     template = _controlled_template(
-        PTDFNetworkModel,
+        PTDFNetwork,
         PSY.TwoWindingTransformer;
         network_source = _ward_source(study),
     )
@@ -874,7 +874,7 @@ end
 @testset "A phase-controlled transformer in service with an empty sparsified row keeps its angle" begin
     sys, pst = _pst_out_sys14()
     template = _controlled_template(
-        PTDFNetworkModel,
+        PTDFNetwork,
         PSY.TwoWindingTransformer;
         network_source = SystemNetworkSource(; tolerance = _ROW_EMPTYING_TOLERANCE),
     )
@@ -907,7 +907,7 @@ end
         _schedule_outage!(sys, first(_sorted(PSY.Line, sys)), _maintenance)
         template = get_thermal_dispatch_template_network(
             NetworkModel(
-                PTDFNetworkModel;
+                PTDFNetwork;
                 network_source = SystemNetworkSource(; tolerance = tolerance),
             ),
         )

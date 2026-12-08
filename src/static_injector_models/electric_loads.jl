@@ -252,7 +252,7 @@ function add_to_expression!(
     U <: RealizedShiftedLoad,
     V <: PSY.ShiftablePowerLoad,
     W <: PowerLoadShift,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     realized_load = get_expression(container, U, V)
     time_steps = get_time_steps(container)
@@ -287,7 +287,7 @@ function add_constraints!(
 ) where {
     V <: PSY.ElectricLoad,
     W <: AbstractControllablePowerLoadFormulation,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     time_steps = get_time_steps(container)
     constraint = add_constraints_container!(container, T,
@@ -325,7 +325,7 @@ function add_constraints!(
 ) where {
     V <: PSY.ShiftablePowerLoad,
     W <: PowerLoadShift,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     time_steps = get_time_steps(container)
     constraint = add_constraints_container!(container, T,
@@ -358,7 +358,7 @@ function add_constraints!(
     devices::Vector{V},
     model::DeviceModel{V, W},
     ::NetworkModel{X},
-) where {V <: PSY.ControllableLoad, W <: PowerLoadDispatch, X <: AbstractNetworkModel}
+) where {V <: PSY.ControllableLoad, W <: PowerLoadDispatch, X <: AbstractNetworkFormulation}
     add_parameterized_upper_bound_range_constraints(
         container,
         ActivePowerVariableTimeSeriesLimitsConstraint,
@@ -380,7 +380,7 @@ function add_constraints!(
     devices::Vector{V},
     model::DeviceModel{V, W},
     ::NetworkModel{X},
-) where {V <: PSY.ControllableLoad, W <: PowerLoadDispatch, X <: AbstractNetworkModel}
+) where {V <: PSY.ControllableLoad, W <: PowerLoadDispatch, X <: AbstractNetworkFormulation}
     add_range_constraints!(container, T, U, devices, model, X)
     return
 end
@@ -416,7 +416,11 @@ function add_constraints!(
     devices::Vector{V},
     model::DeviceModel{V, W},
     ::NetworkModel{X},
-) where {V <: PSY.ControllableLoad, W <: PowerLoadInterruption, X <: AbstractNetworkModel}
+) where {
+    V <: PSY.ControllableLoad,
+    W <: PowerLoadInterruption,
+    X <: AbstractNetworkFormulation,
+}
     add_parameterized_upper_bound_range_constraints(
         container,
         ActivePowerVariableTimeSeriesLimitsConstraint,
@@ -439,7 +443,11 @@ function add_constraints!(
     devices::Vector{V},
     model::DeviceModel{V, W},
     ::NetworkModel{X},
-) where {V <: PSY.ControllableLoad, W <: PowerLoadInterruption, X <: AbstractNetworkModel}
+) where {
+    V <: PSY.ControllableLoad,
+    W <: PowerLoadInterruption,
+    X <: AbstractNetworkFormulation,
+}
     add_range_constraints!(container, T, U, devices, model, X)
     return
 end
@@ -460,7 +468,11 @@ function add_constraints!(
     devices::Vector{V},
     model::DeviceModel{V, W},
     ::NetworkModel{X},
-) where {V <: PSY.ControllableLoad, W <: PowerLoadInterruption, X <: AbstractNetworkModel}
+) where {
+    V <: PSY.ControllableLoad,
+    W <: PowerLoadInterruption,
+    X <: AbstractNetworkFormulation,
+}
     if has_service_model(model)
         priced, unoffered = _partition_by_dispatch_basis(devices)
         if !isempty(priced)
@@ -530,7 +542,7 @@ function add_constraints!(
     devices::Vector{V},
     model::DeviceModel{V, W},
     ::NetworkModel{X},
-) where {V <: PSY.ShiftablePowerLoad, W <: PowerLoadShift, X <: AbstractNetworkModel}
+) where {V <: PSY.ShiftablePowerLoad, W <: PowerLoadShift, X <: AbstractNetworkFormulation}
     time_steps = get_time_steps(container)
     time_steps_end = time_steps[end]
     # Keep this container 2D (name, terminal-time marker) to match standard indexing patterns.
@@ -629,7 +641,7 @@ function add_constraints!(
     devices::Vector{V},
     ::DeviceModel{V, W},
     ::NetworkModel{X},
-) where {V <: PSY.ShiftablePowerLoad, W <: PowerLoadShift, X <: AbstractNetworkModel}
+) where {V <: PSY.ShiftablePowerLoad, W <: PowerLoadShift, X <: AbstractNetworkFormulation}
     time_steps = get_time_steps(container)
     constraint = add_constraints_container!(
         container,
@@ -653,7 +665,7 @@ function add_constraints!(
     devices::Vector{V},
     ::DeviceModel{V, W},
     ::NetworkModel{X},
-) where {V <: PSY.ShiftablePowerLoad, W <: PowerLoadShift, X <: AbstractNetworkModel}
+) where {V <: PSY.ShiftablePowerLoad, W <: PowerLoadShift, X <: AbstractNetworkFormulation}
     time_steps = get_time_steps(container)
     constraint = add_constraints_container!(
         container,
@@ -684,7 +696,7 @@ function add_constraints!(
     devices::Vector{V},
     model::DeviceModel{V, W},
     ::NetworkModel{X},
-) where {V <: PSY.ShiftablePowerLoad, W <: PowerLoadShift, X <: AbstractNetworkModel}
+) where {V <: PSY.ShiftablePowerLoad, W <: PowerLoadShift, X <: AbstractNetworkFormulation}
     add_parameterized_upper_bound_range_constraints(
         container,
         ShiftUpActivePowerVariableLimitsConstraint,
@@ -704,7 +716,7 @@ function add_constraints!(
     devices::Vector{V},
     model::DeviceModel{V, W},
     ::NetworkModel{X},
-) where {V <: PSY.ShiftablePowerLoad, W <: PowerLoadShift, X <: AbstractNetworkModel}
+) where {V <: PSY.ShiftablePowerLoad, W <: PowerLoadShift, X <: AbstractNetworkFormulation}
     add_parameterized_upper_bound_range_constraints(
         container,
         ShiftDownActivePowerVariableLimitsConstraint,
@@ -941,7 +953,7 @@ function add_reserve_range_expressions!(
     container::OptimizationContainer,
     devices::Vector{L},
     model::DeviceModel{L, <:AbstractControllablePowerLoadFormulation},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {L <: PSY.ControllableLoad}
     for T in (ActivePowerRangeExpressionLB, ActivePowerRangeExpressionUB)
         add_expressions!(container, T, devices, model)
@@ -961,7 +973,7 @@ function add_to_objective_function!(
     container::OptimizationContainer,
     devices::Vector{T},
     ::DeviceModel{T, U},
-    ::Type{<:AbstractNetworkModel},
+    ::Type{<:AbstractNetworkFormulation},
 ) where {T <: PSY.ControllableLoad, U <: PowerLoadDispatch}
     priced, _ = _partition_by_dispatch_basis(devices)
     add_variable_cost!(container, ActivePowerVariable, priced, U)
@@ -972,7 +984,7 @@ function add_to_objective_function!(
     container::OptimizationContainer,
     devices::Vector{T},
     ::DeviceModel{T, U},
-    ::Type{<:AbstractNetworkModel},
+    ::Type{<:AbstractNetworkFormulation},
 ) where {T <: PSY.ControllableLoad, U <: PowerLoadInterruption}
     priced, _ = _partition_by_dispatch_basis(devices)
     add_variable_cost!(container, ActivePowerVariable, priced, U)
@@ -1019,7 +1031,7 @@ function objective_function!(
     container::OptimizationContainer,
     devices::Vector{T},
     ::DeviceModel{T, U},
-    ::Type{<:AbstractNetworkModel},
+    ::Type{<:AbstractNetworkFormulation},
 ) where {T <: PSY.ShiftablePowerLoad, U <: PowerLoadShift}
     add_variable_cost!(container, ShiftUpActivePowerVariable, devices, U)
     add_variable_cost!(container, ShiftDownActivePowerVariable, devices, U)

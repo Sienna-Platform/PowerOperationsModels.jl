@@ -195,7 +195,7 @@ end
     # countdown carries the outage's memory, availability is derived from it.
     container, _ = mock_event_container(
         DeviceModel(PSY.ThermalStandard, ThermalBasicUnitCommitment),
-        DCPNetworkModel,
+        DCPNetwork,
         "c_sys5_uc",
     )
     @test event_parameter_keys(container, PSY.ThermalStandard) == [
@@ -205,7 +205,7 @@ end
 
     load_container, _ = mock_event_container(
         DeviceModel(PSY.PowerLoad, StaticPowerLoad),
-        ACPNetworkModel,
+        ACPNetwork,
         "c_sys5_uc",
     )
     @test event_parameter_keys(load_container, PSY.PowerLoad) == [

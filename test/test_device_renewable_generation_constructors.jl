@@ -1,11 +1,11 @@
 @testset "Renewable DCPLossless FullDispatch" begin
     device_model = DeviceModel(RenewableDispatch, RenewableFullDispatch)
     c_sys5_re = PSB.build_system(PSITestSystems, "c_sys5_re")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_re)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_re)
     mock_construct_device!(model, device_model)
     moi_tests(model, 72, 0, 72, 0, 0, false)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_re)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_re)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 72, 0, 96, 0, 0, false)
 end
@@ -13,11 +13,11 @@ end
 @testset "Renewable ACPPower Full Dispatch" begin
     device_model = DeviceModel(RenewableDispatch, RenewableFullDispatch)
     c_sys5_re = PSB.build_system(PSITestSystems, "c_sys5_re")
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_re;)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_re;)
     mock_construct_device!(model, device_model)
     moi_tests(model, 144, 0, 144, 72, 0, false)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_re;)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_re;)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 144, 0, 168, 72, 0, false, 24)
 end
@@ -25,11 +25,11 @@ end
 @testset "Renewable DCPLossless Constantpower_factor" begin
     device_model = DeviceModel(RenewableDispatch, RenewableConstantPowerFactor)
     c_sys5_re = PSB.build_system(PSITestSystems, "c_sys5_re")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_re)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_re)
     mock_construct_device!(model, device_model)
     moi_tests(model, 72, 0, 72, 0, 0, false)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_re)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_re)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 72, 0, 96, 0, 0, false)
 end
@@ -37,11 +37,11 @@ end
 @testset "Renewable ACPPower Constantpower_factor" begin
     device_model = DeviceModel(RenewableDispatch, RenewableConstantPowerFactor)
     c_sys5_re = PSB.build_system(PSITestSystems, "c_sys5_re")
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_re;)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_re;)
     mock_construct_device!(model, device_model)
     moi_tests(model, 144, 0, 72, 0, 72, false)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_re;)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_re;)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 144, 0, 96, 0, 72, false, 24)
 end
@@ -49,23 +49,23 @@ end
 @testset "Renewable DCPLossless FixedOutput" begin
     device_model = DeviceModel(RenewableDispatch, FixedOutput)
     c_sys5_re = PSB.build_system(PSITestSystems, "c_sys5_re")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_re;)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_re;)
     mock_construct_device!(model, device_model)
     moi_tests(model, 0, 0, 0, 0, 0, false)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_re;)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_re;)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 0, 0, 0, 0, 0, false)
 end
 
-@testset "Renewable ACPNetworkModel FixedOutput" begin
+@testset "Renewable ACPNetwork FixedOutput" begin
     device_model = DeviceModel(RenewableDispatch, FixedOutput)
     c_sys5_re = PSB.build_system(PSITestSystems, "c_sys5_re")
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_re;)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_re;)
     mock_construct_device!(model, device_model)
     moi_tests(model, 0, 0, 0, 0, 0, false)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_re;)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_re;)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 0, 0, 0, 0, 0, false)
 end
@@ -73,7 +73,7 @@ end
 @testset "Test Renewable CurtailmentCostExpression nonnegativity" begin
     c_sys5_re = PSB.build_system(PSITestSystems, "c_sys5_re")
 
-    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
     set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
     set_device_model!(template, ThermalStandard, ThermalStandardDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
@@ -125,7 +125,7 @@ end
     # absent from it.
     remove_time_series!(c_sys5_re, Deterministic, no_ts_re, "max_active_power")
 
-    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
     set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
     set_device_model!(template, ThermalStandard, ThermalStandardDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
@@ -162,7 +162,7 @@ end
         get_max_active_power(wind, u"MW");
         keep_time_series = true,
     )
-    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
     set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
     set_device_model!(template, ThermalStandard, ThermalStandardDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
@@ -213,7 +213,7 @@ end
     )
 
     device_model = DeviceModel(RenewableDispatch, RenewableFullDispatch)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_re)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_re)
     # Before the fix this threw `ArgumentError: get_active_power_limits not implemented
     # for RenewableDispatch`; now it constructs a quadratic objective.
     mock_construct_device!(model, device_model)
@@ -239,7 +239,7 @@ end
                 curtailment_cost = CostCurve(LinearCurve(c_curt)),
             ),
         )
-        template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+        template = PowerOperationsProblemTemplate(CopperPlateNetwork)
         set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
         set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
         set_device_model!(template, PowerLoad, StaticPowerLoad)
@@ -267,7 +267,7 @@ end
     wind = get_component(RenewableDispatch, c_sys5_re, "WindBusA")
     set_power_factor!(wind, 0.8)
     device_model = DeviceModel(RenewableDispatch, FixedOutput)
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_re)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_re)
     mock_construct_device!(model, device_model)
     container = IOM.get_optimization_container(model)
     mult = IOM.get_parameter_multiplier_array(
@@ -286,7 +286,7 @@ end
     wind = get_component(RenewableDispatch, c_sys5_re, "WindBusA")
     set_power_factor!(wind, 0.8)
     device_model = DeviceModel(RenewableDispatch, RenewableConstantPowerFactor)
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_re)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_re)
     mock_construct_device!(model, device_model)
     container = IOM.get_optimization_container(model)
     p = IOM.get_variable(container, ActivePowerVariable, RenewableDispatch)
@@ -298,7 +298,7 @@ end
     for formulation in (FixedOutput, RenewableConstantPowerFactor)
         c_sys5_re = PSB.build_system(PSITestSystems, "c_sys5_re")
         set_power_factor!(get_component(RenewableDispatch, c_sys5_re, "WindBusA"), 0.0)
-        model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_re)
+        model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_re)
         @test_throws r"WindBusA has power_factor = 0" mock_construct_device!(
             model,
             DeviceModel(RenewableDispatch, formulation),

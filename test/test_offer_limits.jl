@@ -64,7 +64,7 @@ function _ol_template(
     duals = DataType[],
     service_types = _OL_SERVICE_TYPES,
 )
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(
         template, DeviceModel(ThermalStandard, formulation; attributes, duals),
@@ -549,7 +549,7 @@ end
     end
     _ol_add_links!(sys, il, ["UP_A", "UP_B"], [[1, 1], [2, 0]])
 
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(

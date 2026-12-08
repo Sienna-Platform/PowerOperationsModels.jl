@@ -25,7 +25,7 @@ network from the system with no reductions applied.
 """
 struct DefaultNetworkSource <: AbstractNetworkSource end
 
-function _check_network_formulation(::Type{T}) where {T <: AbstractNetworkModel}
+function _check_network_formulation(::Type{T}) where {T <: AbstractNetworkFormulation}
     if !isconcretetype(T)
         throw(
             ArgumentError(
@@ -39,7 +39,7 @@ end
 Establishes the NetworkModel for a given AC network formulation type.
 
 # Arguments
-- `::Type{T}` where `T <: AbstractNetworkModel`: the network formulation type.
+- `::Type{T}` where `T <: AbstractNetworkFormulation`: the network formulation type.
 
 # Accepted keyword arguments
 - `use_slacks::Bool` = false
@@ -68,11 +68,11 @@ Establishes the NetworkModel for a given AC network formulation type.
 # Examples
 
 ```julia
-nw = NetworkModel(PTDFNetworkModel; network_source = SystemNetworkSource(RadialReduction()))
-nw2 = NetworkModel(CopperPlateNetworkModel)
+nw = NetworkModel(PTDFNetwork; network_source = SystemNetworkSource(RadialReduction()))
+nw2 = NetworkModel(CopperPlateNetwork)
 ```
 """
-mutable struct NetworkModel{T <: AbstractNetworkModel} <: IOM.AbstractNetworkContainer{T}
+mutable struct NetworkModel{T <: AbstractNetworkFormulation} <: IOM.AbstractNetworkModel{T}
     use_slacks::Bool
     slack_penalty::Float64
     network_source::AbstractNetworkSource
@@ -94,7 +94,7 @@ mutable struct NetworkModel{T <: AbstractNetworkModel} <: IOM.AbstractNetworkCon
         irreducible_buses::IS.ComponentSelector = IS.make_selector(),
         duals = Vector{DataType}(),
         attributes = Dict{String, Any}(),
-    ) where {T <: AbstractNetworkModel}
+    ) where {T <: AbstractNetworkFormulation}
         _check_network_formulation(T)
         IOM._check_slack_penalty(slack_penalty)
         new{T}(
@@ -136,7 +136,7 @@ function get_network_reduction end
 get_reduced_branch_tracker(m::NetworkModel) = m.reduced_branch_tracker
 """Return the branch types that the network model represents."""
 get_modeled_branch_types(m::NetworkModel) = m.modeled_branch_types
-get_reference_buses(m::NetworkModel{T}) where {T <: AbstractNetworkModel} =
+get_reference_buses(m::NetworkModel{T}) where {T <: AbstractNetworkFormulation} =
     collect(keys(m.subnetworks))
 get_subnetworks(m::NetworkModel) = m.subnetworks
 get_bus_area_map(m::NetworkModel) = m.bus_area_map
@@ -175,22 +175,22 @@ function _template_has_outage_aware_branch(branch_models::BranchModelContainer)
 end
 
 # Defaults of the network model compatibility checks; network formulations specialize them.
-requires_all_branch_models(::Type{<:AbstractNetworkModel}) = true
-supports_branch_filtering(::Type{<:AbstractNetworkModel}) = false
-ignores_branch_filtering(::Type{<:AbstractNetworkModel}) = false
-branches_modeled(::Type{<:AbstractNetworkModel}) = true
+requires_all_branch_models(::Type{<:AbstractNetworkFormulation}) = true
+supports_branch_filtering(::Type{<:AbstractNetworkFormulation}) = false
+ignores_branch_filtering(::Type{<:AbstractNetworkFormulation}) = false
+branches_modeled(::Type{<:AbstractNetworkFormulation}) = true
 
 function _check_branch_network_compatibility(
     ::NetworkModel{T},
     unmodeled_branch_types::Vector{DataType},
-) where {T <: AbstractNetworkModel}
+) where {T <: AbstractNetworkFormulation}
     if requires_all_branch_models(T) && !isempty(unmodeled_branch_types)
         for d in unmodeled_branch_types
             @error "The system has a branch branch type $(d) but the DeviceModel is not included in the Template."
         end
         throw(
             IS.ConflictingInputsError(
-                "Network model $(T) requires all AC Transmission devices have a model",
+                "Network formulation $(T) requires all AC Transmission devices have a model",
             ),
         )
     end
@@ -200,24 +200,24 @@ end
 function _validate_branch_models(
     ::Type{T},
     model_has_branch_filters::Bool,
-) where {T <: AbstractNetworkModel}
+) where {T <: AbstractNetworkFormulation}
     if supports_branch_filtering(T) || !model_has_branch_filters
         return
     elseif model_has_branch_filters
         if ignores_branch_filtering(T)
-            @warn "Branch filtering is ignored for network model $(T)"
+            @warn "Branch filtering is ignored for network formulation $(T)"
         else
             throw(
                 IS.ConflictingInputsError(
-                    "Branch filtering is not supported for network model $(T). Remove branch \\
-                    filter functions from branch models or use a different network model.",
+                    "Branch filtering is not supported for network formulation $(T). Remove branch \\
+                    filter functions from branch models or use a different network formulation.",
                 ),
             )
         end
     else
         throw(
             IS.ConflictingInputsError(
-                "Network model $(T) can't be validated against branch models",
+                "Network formulation $(T) can't be validated against branch models",
             ),
         )
     end
@@ -228,7 +228,7 @@ function validate_network_model(
     network_model::NetworkModel{T},
     unmodeled_branch_types::Vector{DataType},
     model_has_branch_filters::Bool,
-) where {T <: AbstractNetworkModel}
+) where {T <: AbstractNetworkFormulation}
     _check_branch_network_compatibility(network_model, unmodeled_branch_types)
     _validate_branch_models(T, model_has_branch_filters)
     return

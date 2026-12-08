@@ -6,7 +6,7 @@
         PSY.get_component(PSY.ThermalStandard, c_sys5_radial, "Solitude"),
         PSY.get_component(PSY.ACBus, c_sys5_radial, "nodeC_ext2"),
     )
-    template = get_thermal_dispatch_template_network(PTDFNetworkModel)
+    template = get_thermal_dispatch_template_network(PTDFNetwork)
     model = DecisionModel(template, c_sys5_radial; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT

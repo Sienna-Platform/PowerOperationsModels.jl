@@ -11,7 +11,7 @@ _renewable_limit_rows(model) = IOM.get_constraint(
 )
 
 function _renewable_template()
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
@@ -110,7 +110,7 @@ _nodal_constant(model, bus, t) = JuMP.constant(
 end
 
 function _basic_uc_template()
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     return template
@@ -261,9 +261,9 @@ end
 end
 
 function _hydro_template()
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_device_model!(template, HydroTurbine, HydroTurbineEnergyDispatch)
-    set_device_model!(template, HydroReservoir, HydroEnergyModelReservoir)
+    set_device_model!(template, HydroReservoir, HydroReservoirEnergy)
     return template
 end
 
@@ -364,8 +364,8 @@ end
 
 @testset "An out motor load leaves the balance at its out steps on $(net)" for net in
                                                                                (
-    CopperPlateNetworkModel,
-    PTDFNetworkModel,
+    CopperPlateNetwork,
+    PTDFNetwork,
 )
     template() = begin
         t = get_thermal_dispatch_template_network(NetworkModel(net))
@@ -379,7 +379,7 @@ end
     ref = _built_model(template(), _sys_with_motor_load())
     power = PSY.get_active_power(motor, u"SU")
     @test power > 0.0
-    if net == PTDFNetworkModel
+    if net == PTDFNetwork
         bus = PSY.get_number(PSY.get_bus(motor))
     else
         bus = nothing
@@ -407,8 +407,8 @@ end
 
 @testset "An out load without a series leaves the balance at its out steps on $(net)" for net in
                                                                                           (
-    CopperPlateNetworkModel,
-    PTDFNetworkModel,
+    CopperPlateNetwork,
+    PTDFNetwork,
 )
     template() = get_thermal_dispatch_template_network(NetworkModel(net))
     sys = _sys_with_static_load()
@@ -418,7 +418,7 @@ end
     ref = _built_model(template(), _sys_with_static_load())
     demand = PSY.get_max_active_power(load, u"SU")
     @test demand > 0.0
-    if net == PTDFNetworkModel
+    if net == PTDFNetwork
         bus = PSY.get_number(PSY.get_bus(load))
     else
         bus = nothing
@@ -446,7 +446,7 @@ function _sys_with_must_run(; out = true)
 end
 
 function _uc_template(formulation)
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, ThermalStandard, formulation)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     return template
@@ -622,7 +622,7 @@ end
         ThermalBasicDispatch,
         ThermalCompactDispatch,
     ),
-    net in (CopperPlateNetworkModel, PTDFNetworkModel)
+    net in (CopperPlateNetwork, PTDFNetwork)
 
     sys, unit = _sys_with_dispatch_unit()
     p_min = PSY.get_active_power_limits(unit, u"SU").min
@@ -638,7 +638,7 @@ end
     else
         pmin_constant = 0.0
     end
-    if net == PTDFNetworkModel
+    if net == PTDFNetwork
         bus = PSY.get_number(PSY.get_bus(unit))
     else
         bus = nothing
@@ -682,7 +682,7 @@ end
 # model's system does not change. Every feedforward row that bounds or fixes a variable the
 # outage fixes to zero is scaled by the unit's status.
 function _feedforward_template(formulation, feedforwards...)
-    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
     device_model = DeviceModel(ThermalStandard, formulation)
     for ff in feedforwards
         attach_feedforward!(device_model, ff)
@@ -755,7 +755,7 @@ end
 # variable's own limits times the commitment; an out unit's rows read zero.
 @testset "A semi-continuous feedforward on reactive power bounds an out unit by zero" begin
     sys, unit = _sys_with_dispatch_unit()
-    template = PowerOperationsProblemTemplate(NetworkModel(ACPNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(ACPNetwork))
     device_model = DeviceModel(ThermalStandard, ThermalBasicDispatch)
     attach_feedforward!(device_model, _semicontinuous(ReactivePowerVariable))
     set_device_model!(template, device_model)
@@ -847,8 +847,8 @@ end
 
 @testset "An out HVDC line has zero flow under HVDCTwoTerminalLossless on $(net)" for net in
                                                                                       (
-    PTDFNetworkModel,
-    DCPNetworkModel,
+    PTDFNetwork,
+    DCPNetwork,
 )
     sys = _sys_with_hvdc_tie_out(3:5)
     model = _built_model(_hvdc_template(net, HVDCTwoTerminalLossless), sys)
@@ -862,7 +862,7 @@ end
 
 @testset "An out HVDC line has no flow or losses under HVDCTwoTerminalDispatch" begin
     sys = _sys_with_hvdc_tie_out(3:5)
-    model = _built_model(_hvdc_template(PTDFNetworkModel, HVDCTwoTerminalDispatch), sys)
+    model = _built_model(_hvdc_template(PTDFNetwork, HVDCTwoTerminalDispatch), sys)
     D = PSY.TwoTerminalGenericHVDCLine
     for T in (FlowActivePowerFromToVariable, FlowActivePowerToFromVariable, HVDCLosses)
         _check_fixed_only_when_out(_var(model, T, D), "hvdc_tie", 3:5)
@@ -877,7 +877,7 @@ end
 @testset "An out HVDC line has no flow under HVDCTwoTerminalPiecewiseLoss" begin
     sys = _sys_with_hvdc_tie_out(3:5)
     model =
-        _built_model(_hvdc_template(PTDFNetworkModel, HVDCTwoTerminalPiecewiseLoss), sys)
+        _built_model(_hvdc_template(PTDFNetwork, HVDCTwoTerminalPiecewiseLoss), sys)
     D = PSY.TwoTerminalGenericHVDCLine
     for T in (
         POM.HVDCActivePowerReceivedFromVariable,
@@ -892,13 +892,13 @@ end
     sys = deepcopy(PSB.build_system(PSISystems, "sys10_pjm_ac_dc"))
     line = first(_sorted(PSY.TModelHVDCLine, sys))
     _schedule_outage!(sys, line, _out_at(2:2))
-    template = PowerOperationsProblemTemplate(NetworkModel(DCPNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(DCPNetwork))
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, DeviceModel(Line, StaticBranch))
     set_device_model!(template, TModelHVDCLine, LosslessLine)
     set_device_model!(template, InterconnectingConverter, LosslessConverter)
-    set_hvdc_network_model!(template, TransportHVDCNetworkModel)
+    set_hvdc_network_formulation!(template, TransportHVDCNetwork)
     model = _built_model(template, sys; horizon = _SHORT_HORIZON)
     flow = _var(model, FlowActivePowerVariable, PSY.TModelHVDCLine)
     _check_fixed_only_when_out(flow, PSY.get_name(line), 2:2)
@@ -913,7 +913,7 @@ end
 # A template without a model for the HVDC line's type ignores its schedule with a warning, as
 # it does for an injector. A network formulation that cannot follow scheduled AC branches
 # still models a scheduled HVDC line through its status.
-@testset "A schedule on an HVDC line does not fail an ACPNetworkModel build" begin
+@testset "A schedule on an HVDC line does not fail an ACPNetwork build" begin
     sys = _sys_with_hvdc_tie_out(1:1)
     acp_model(template) = DecisionModel(
         template,
@@ -921,7 +921,7 @@ end
         optimizer = ipopt_optimizer,
         horizon = _SHORT_HORIZON,
     )
-    template = PowerOperationsProblemTemplate(NetworkModel(ACPNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(ACPNetwork))
     set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, Line, StaticBranch)
@@ -931,7 +931,7 @@ end
     )
     @test build!(unmodeled; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
-    modeled = acp_model(_hvdc_template(ACPNetworkModel, HVDCTwoTerminalLossless))
+    modeled = acp_model(_hvdc_template(ACPNetwork, HVDCTwoTerminalLossless))
     @test build!(modeled; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     flow = _var(modeled, FlowActivePowerVariable, PSY.TwoTerminalGenericHVDCLine)
@@ -944,13 +944,13 @@ end
     sys = deepcopy(PSB.build_system(PSISystems, "sys10_pjm_ac_dc"))
     converter = first(_sorted(PSY.InterconnectingConverter, sys))
     _schedule_outage!(sys, converter, _out_at(2:2))
-    template = PowerOperationsProblemTemplate(NetworkModel(DCPNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(DCPNetwork))
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, DeviceModel(Line, StaticBranch))
     set_device_model!(template, TModelHVDCLine, LosslessLine)
     set_device_model!(template, InterconnectingConverter, LinearLossConverter)
-    set_hvdc_network_model!(template, TransportHVDCNetworkModel)
+    set_hvdc_network_formulation!(template, TransportHVDCNetwork)
     model = DecisionModel(
         template,
         sys;
@@ -968,7 +968,7 @@ end
     sys = _c_sys5_uc()
     line = first(_sorted(PSY.Line, sys))
     _schedule_outage!(sys, line, _out_at(3:5))
-    template = PowerOperationsProblemTemplate(NetworkModel(PTDFNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(PTDFNetwork))
     set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, Line, StaticBranchBounds)
@@ -996,7 +996,7 @@ IOM.get_min_max_bounds(
     unit = first(_sorted(PSY.ThermalStandard, sys))
     name = PSY.get_name(unit)
     _schedule_outage!(sys, unit, _out_at(3:5))
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     model = _built_model(template, sys)
@@ -1015,7 +1015,7 @@ IOM.get_min_max_bounds(
             POM.ActivePowerVariable,
             devices,
             device_model,
-            CopperPlateNetworkModel,
+            CopperPlateNetwork,
         )
         constraints = IOM.get_constraints(container)
         key(meta) = IOM.ConstraintKey(_StatusProbeConstraint, PSY.ThermalStandard, meta)
@@ -1046,7 +1046,7 @@ end
     line = first(_sorted(PSY.Line, sys))
     _schedule_outage!(sys, unit, _out_at(2:2))
     _schedule_outage!(sys, line, _out_at(4:4))
-    model = _built_model(_hvdc_template(PTDFNetworkModel, HVDCTwoTerminalLossless), sys)
+    model = _built_model(_hvdc_template(PTDFNetwork, HVDCTwoTerminalLossless), sys)
     container = _container(model)
     @test IOM.has_container_key(container, POM.BranchStatusParameter, PSY.Line)
     thermal = IOM.get_component_statuses(container, PSY.ThermalStandard)
@@ -1076,11 +1076,13 @@ end
 
 function _power_output(model, formulation, name)
     outputs = IOM.OptimizationProblemOutputs(model)
-    key = if formulation <: Union{POM.AbstractCompactUnitCommitment, ThermalCompactDispatch}
-        "PowerOutput__ThermalStandard"
-    else
-        "ActivePowerVariable__ThermalStandard"
-    end
+    key =
+        if formulation <:
+           Union{POM.AbstractCompactUnitCommitmentFormulation, ThermalCompactDispatch}
+            "PowerOutput__ThermalStandard"
+        else
+            "ActivePowerVariable__ThermalStandard"
+        end
     if startswith(key, "PowerOutput")
         reader = read_aux_variable
     else
@@ -1124,14 +1126,14 @@ end
     sys = make_5_bus_with_import_export(; add_single_time_series = false)
     source = PSY.get_component(PSY.Source, sys, "source")
     _schedule_outage!(sys, source, _maintenance)
-    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
     set_device_model!(template, ThermalStandard, ThermalStandardUnitCommitment)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(
         template,
         DeviceModel(
             PSY.Source,
-            ImportExportSourceModel;
+            ImportExportSourceDispatch;
             attributes = Dict("reservation" => false),
         ),
     )
@@ -1212,7 +1214,7 @@ end
     )
     PSY.remove_time_series!(sys, PSY.Deterministic, unit, "max_active_power")
     _schedule_outage!(sys, unit, _maintenance)
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
     set_device_model!(template, ThermalStandard, ThermalStandardDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
@@ -1239,7 +1241,7 @@ end
 # A DC power flow evaluated on the solution must see the injections the optimizer saw.
 function _pf_model(sys)
     template = PowerOperationsProblemTemplate(
-        NetworkModel(PTDFNetworkModel);
+        NetworkModel(PTDFNetwork);
         evaluations = power_flow_evaluations(DCPowerFlow()),
     )
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
@@ -1309,7 +1311,7 @@ function _compact_uc_objective(; feedforward, fuel = false)
             affected_values = [PowerAboveMinimumVariable],
         ),
     )
-    model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, CopperPlateNetwork, sys)
     mock_construct_device!(model, device_model)
     return sys, IOM.get_optimization_container(model)
 end
@@ -1440,7 +1442,7 @@ const _APPROVED_FREE_WHILE_OUT = Dict{DataType, Set{DataType}}(
         PSY.get_component(PSY.ThermalStandard, sys, _UC_UNIT),
         _out_at(4:6),
     )
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, ThermalStandard, ThermalCompactUnitCommitment)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     _merge_free_types!(free, _built_model(template, sys))
@@ -1462,7 +1464,7 @@ const _APPROVED_FREE_WHILE_OUT = Dict{DataType, Set{DataType}}(
 
     for formulation in (HVDCTwoTerminalDispatch, HVDCTwoTerminalPiecewiseLoss)
         model = _built_model(
-            _hvdc_template(PTDFNetworkModel, formulation),
+            _hvdc_template(PTDFNetwork, formulation),
             _sys_with_hvdc_tie_out(3:5),
         )
         _merge_free_types!(free, model)
@@ -1471,13 +1473,13 @@ const _APPROVED_FREE_WHILE_OUT = Dict{DataType, Set{DataType}}(
     sys, _ = _build_shiftable_load_system(;
         prepare! = (sys, load) -> _schedule_single_outage!(sys, load, _out_at(3:5)),
     )
-    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetwork))
     set_device_model!(template, ShiftablePowerLoad, PowerLoadShift)
     _merge_free_types!(free, _built_model(template, sys))
 
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_il"))
     _schedule_outage!(sys, first(_sorted(PSY.InterruptiblePowerLoad, sys)), _out_at(3:5))
-    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetwork))
     set_device_model!(template, InterruptiblePowerLoad, PowerLoadInterruption)
     _merge_free_types!(free, _built_model(template, sys))
 
@@ -1491,13 +1493,13 @@ const _APPROVED_FREE_WHILE_OUT = Dict{DataType, Set{DataType}}(
     pump = only(PSY.get_components(PSY.HydroPumpTurbine, sys))
     _schedule_single_outage!(sys, pump, _out_at(3:5))
     PSY.transform_single_time_series!(sys, Hour(24), Hour(24))
-    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetwork))
     set_device_model!(template, HydroPumpTurbine, HydroPumpEnergyDispatch)
     _merge_free_types!(free, _built_model(template, sys))
 
     sys = _generate_test_vsc_sys()
     _schedule_outage!(sys, PSY.get_component(TwoTerminalVSCLine, sys, "1"), _out_at(2:2))
-    model = _build_vsc_model(_vsc_milp(), DCPNetworkModel, HiGHS_optimizer; sys = sys)
+    model = _build_vsc_model(_vsc_milp(), DCPNetwork, HiGHS_optimizer; sys = sys)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     _merge_free_types!(free, model)

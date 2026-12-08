@@ -5,11 +5,11 @@ function construct_device!(
     ::ArgumentConstructStage,
     ::DeviceModel{T, StaticBranch},
     ::Union{
-        NetworkModel{CopperPlateNetworkModel},
-        NetworkModel{AreaBalanceNetworkModel},
+        NetworkModel{CopperPlateNetwork},
+        NetworkModel{AreaBalanceNetwork},
     },
 ) where {T <: PSY.ACTransmission}
-    @debug "No argument construction needed for CopperPlateNetworkModel or AreaBalanceNetworkModel and DeviceModel{$T, StaticBranch}" _group =
+    @debug "No argument construction needed for CopperPlateNetwork or AreaBalanceNetwork and DeviceModel{$T, StaticBranch}" _group =
         LOG_GROUP_BRANCH_CONSTRUCTIONS
     return
 end
@@ -20,11 +20,11 @@ function construct_device!(
     ::ModelConstructStage,
     ::DeviceModel{T, StaticBranch},
     ::Union{
-        NetworkModel{CopperPlateNetworkModel},
-        NetworkModel{AreaBalanceNetworkModel},
+        NetworkModel{CopperPlateNetwork},
+        NetworkModel{AreaBalanceNetwork},
     },
 ) where {T <: PSY.ACTransmission}
-    @debug "No model construction needed for CopperPlateNetworkModel or AreaBalanceNetworkModel and DeviceModel{$T, StaticBranch}" _group =
+    @debug "No model construction needed for CopperPlateNetwork or AreaBalanceNetwork and DeviceModel{$T, StaticBranch}" _group =
         LOG_GROUP_BRANCH_CONSTRUCTIONS
     return
 end
@@ -35,11 +35,11 @@ function construct_device!(
     ::ArgumentConstructStage,
     ::DeviceModel{T, StaticBranchBounds},
     ::Union{
-        NetworkModel{CopperPlateNetworkModel},
-        NetworkModel{AreaBalanceNetworkModel},
+        NetworkModel{CopperPlateNetwork},
+        NetworkModel{AreaBalanceNetwork},
     },
 ) where {T <: PSY.ACTransmission}
-    @debug "No argument construction needed for CopperPlateNetworkModel or AreaBalanceNetworkModel and DeviceModel{$T, StaticBranchBounds}" _group =
+    @debug "No argument construction needed for CopperPlateNetwork or AreaBalanceNetwork and DeviceModel{$T, StaticBranchBounds}" _group =
         LOG_GROUP_BRANCH_CONSTRUCTIONS
     return
 end
@@ -50,11 +50,11 @@ function construct_device!(
     ::ModelConstructStage,
     ::DeviceModel{T, StaticBranchBounds},
     ::Union{
-        NetworkModel{CopperPlateNetworkModel},
-        NetworkModel{AreaBalanceNetworkModel},
+        NetworkModel{CopperPlateNetwork},
+        NetworkModel{AreaBalanceNetwork},
     },
 ) where {T <: PSY.ACTransmission}
-    @debug "No model construction needed for CopperPlateNetworkModel or AreaBalanceNetworkModel and DeviceModel{$T, StaticBranchBounds}" _group =
+    @debug "No model construction needed for CopperPlateNetwork or AreaBalanceNetwork and DeviceModel{$T, StaticBranchBounds}" _group =
         LOG_GROUP_BRANCH_CONSTRUCTIONS
     return
 end
@@ -64,7 +64,7 @@ construct_device!(
     ::PSY.System,
     ::ArgumentConstructStage,
     ::DeviceModel{<:PSY.ACTransmission, StaticBranchUnbounded},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) = nothing
 
 construct_device!(
@@ -72,7 +72,7 @@ construct_device!(
     ::PSY.System,
     ::ModelConstructStage,
     ::DeviceModel{<:PSY.ACTransmission, StaticBranchUnbounded},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 ) = nothing
 
 # For DC Power only. Implements constraints
@@ -81,7 +81,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, StaticBranch},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 ) where {T <: PSY.ACTransmission}
     devices = get_device_cache(device_model)
     if get_use_slacks(device_model)
@@ -99,7 +99,7 @@ function construct_device!(
     ::ModelConstructStage,
     device_model::DeviceModel{T, StaticBranch},
     network_model::NetworkModel{U},
-) where {T <: PSY.ACTransmission, U <: AbstractActivePowerModel}
+) where {T <: PSY.ACTransmission, U <: AbstractActivePowerNetworkFormulation}
     @debug "construct_device" _group = LOG_GROUP_BRANCH_CONSTRUCTIONS
 
     devices = get_device_cache(device_model)
@@ -111,7 +111,7 @@ function construct_device!(
     return
 end
 
-################################## ACPNetworkModel branch constructors #################
+################################## ACPNetwork branch constructors #################
 
 # Shared directional flow-variable block for the StaticBranch family.
 function _add_static_branch_flow_variables!(
@@ -267,7 +267,7 @@ function _add_static_branch_balance_arguments!(
 end
 
 """
-ArgumentConstructStage for StaticBranch under ACPNetworkModel.
+ArgumentConstructStage for StaticBranch under ACPNetwork.
 
 Creates the four directional flow variables (active and reactive, from-to and to-from),
 optional slack variables, and registers each flow variable's contribution to the
@@ -278,7 +278,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, StaticBranch},
-    network_model::NetworkModel{ACPNetworkModel},
+    network_model::NetworkModel{ACPNetwork},
 ) where {T <: PSY.ACTransmission}
     @debug "construct_device ACP StaticBranch (ArgumentConstructStage)" _group =
         LOG_GROUP_BRANCH_CONSTRUCTIONS
@@ -297,7 +297,7 @@ function construct_device!(
 end
 
 """
-ModelConstructStage for StaticBranch under ACPNetworkModel.
+ModelConstructStage for StaticBranch under ACPNetwork.
 
 Applies the apparent-power rate limits (from-to and to-from), the π-model AC Ohm's law
 constraints, and (when applicable) the branch angle-difference limits.
@@ -307,7 +307,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, StaticBranch},
-    network_model::NetworkModel{ACPNetworkModel},
+    network_model::NetworkModel{ACPNetwork},
 ) where {T <: PSY.ACTransmission}
     @debug "construct_device ACP StaticBranch (ModelConstructStage)" _group =
         LOG_GROUP_BRANCH_CONSTRUCTIONS
@@ -329,13 +329,13 @@ function construct_device!(
     )
     add_operational_flow_limit_constraints!(container, devices, device_model, network_model)
     add_feedforward_constraints!(container, sys, device_model, devices)
-    add_to_objective_function!(container, devices, device_model, ACPNetworkModel)
+    add_to_objective_function!(container, devices, device_model, ACPNetwork)
     add_constraint_dual!(container, sys, device_model)
     return
 end
 
 """
-ArgumentConstructStage for StaticBranchBounds under ACPNetworkModel and ACRNetworkModel.
+ArgumentConstructStage for StaticBranchBounds under ACPNetwork and ACRNetwork.
 
 Creates the four directional flow variables and registers their contributions to the
 per-bus balance expressions. Both network models take the same argument-stage variable
@@ -347,7 +347,7 @@ function construct_device!(
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, StaticBranchBounds},
     network_model::NetworkModel{U},
-) where {T <: PSY.ACTransmission, U <: Union{ACPNetworkModel, ACRNetworkModel}}
+) where {T <: PSY.ACTransmission, U <: Union{ACPNetwork, ACRNetwork}}
     @debug "construct_device $U StaticBranchBounds (ArgumentConstructStage)" _group =
         LOG_GROUP_BRANCH_CONSTRUCTIONS
     devices = get_device_cache(device_model)
@@ -363,7 +363,7 @@ function construct_device!(
 end
 
 """
-ModelConstructStage for StaticBranchBounds under ACPNetworkModel and ACRNetworkModel.
+ModelConstructStage for StaticBranchBounds under ACPNetwork and ACRNetwork.
 
 Applies the apparent-power rate limits (from-to and to-from), the π-model AC Ohm's law
 constraints, and (when applicable) the branch angle-difference limits.
@@ -374,7 +374,7 @@ function construct_device!(
     ::ModelConstructStage,
     device_model::DeviceModel{T, StaticBranchBounds},
     network_model::NetworkModel{U},
-) where {T <: PSY.ACTransmission, U <: Union{ACPNetworkModel, ACRNetworkModel}}
+) where {T <: PSY.ACTransmission, U <: Union{ACPNetwork, ACRNetwork}}
     @debug "construct_device $U StaticBranchBounds (ModelConstructStage)" _group =
         LOG_GROUP_BRANCH_CONSTRUCTIONS
     devices = get_device_cache(device_model)
@@ -399,10 +399,10 @@ function construct_device!(
     return
 end
 
-################################## ACRNetworkModel branch constructors #################
+################################## ACRNetwork branch constructors #################
 
 """
-ArgumentConstructStage for StaticBranch under ACRNetworkModel.
+ArgumentConstructStage for StaticBranch under ACRNetwork.
 
 Creates the four directional flow variables (active and reactive, from-to and to-from),
 optional slack variables, and registers each flow variable's contribution to the
@@ -413,7 +413,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, StaticBranch},
-    network_model::NetworkModel{ACRNetworkModel},
+    network_model::NetworkModel{ACRNetwork},
 ) where {T <: PSY.ACTransmission}
     @debug "construct_device ACR StaticBranch (ArgumentConstructStage)" _group =
         LOG_GROUP_BRANCH_CONSTRUCTIONS
@@ -432,7 +432,7 @@ function construct_device!(
 end
 
 """
-ModelConstructStage for StaticBranch under ACRNetworkModel.
+ModelConstructStage for StaticBranch under ACRNetwork.
 
 Applies the apparent-power rate limits (from-to and to-from), the π-model rectangular
 AC Ohm's law constraints, and cross-product angle-difference limits for branches with
@@ -443,7 +443,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, StaticBranch},
-    network_model::NetworkModel{ACRNetworkModel},
+    network_model::NetworkModel{ACRNetwork},
 ) where {T <: PSY.ACTransmission}
     @debug "construct_device ACR StaticBranch (ModelConstructStage)" _group =
         LOG_GROUP_BRANCH_CONSTRUCTIONS
@@ -465,7 +465,7 @@ function construct_device!(
     )
     add_operational_flow_limit_constraints!(container, devices, device_model, network_model)
     add_feedforward_constraints!(container, sys, device_model, devices)
-    add_to_objective_function!(container, devices, device_model, ACRNetworkModel)
+    add_to_objective_function!(container, devices, device_model, ACRNetwork)
     add_constraint_dual!(container, sys, device_model)
     return
 end
@@ -478,7 +478,7 @@ function construct_device!(
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, HVDCTwoTerminalLossless},
     network_model::NetworkModel{
-        <:Union{ACRNetworkModel, LPACCNetworkModel, IVRNetworkModel},
+        <:Union{ACRNetwork, LPACCNetwork, IVRNetwork},
     },
 ) where {T <: PSY.TwoTerminalHVDC}
     devices = get_device_cache(device_model)
@@ -526,10 +526,10 @@ function construct_device!(
     return
 end
 
-################################## LPACCNetworkModel branch constructors ###############
+################################## LPACCNetwork branch constructors ###############
 
 """
-ArgumentConstructStage for StaticBranch under LPACCNetworkModel.
+ArgumentConstructStage for StaticBranch under LPACCNetwork.
 
 Creates the four directional flow variables, the bus-pair cosine variable (cs), optional
 slacks, and registers each flow's contribution to the per-bus ActivePowerBalance and
@@ -540,7 +540,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, StaticBranch},
-    network_model::NetworkModel{LPACCNetworkModel},
+    network_model::NetworkModel{LPACCNetwork},
 ) where {T <: PSY.ACTransmission}
     @debug "construct_device LPACC StaticBranch (ArgumentConstructStage)" _group =
         LOG_GROUP_BRANCH_CONSTRUCTIONS
@@ -560,7 +560,7 @@ function construct_device!(
 end
 
 """
-ModelConstructStage for StaticBranch under LPACCNetworkModel.
+ModelConstructStage for StaticBranch under LPACCNetwork.
 
 Applies the apparent-power rate limits, the LPAC-linearized AC Ohm's law constraints, the
 convex cosine relaxation, and (when applicable) the branch angle-difference limits.
@@ -570,7 +570,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, StaticBranch},
-    network_model::NetworkModel{LPACCNetworkModel},
+    network_model::NetworkModel{LPACCNetwork},
 ) where {T <: PSY.ACTransmission}
     @debug "construct_device LPACC StaticBranch (ModelConstructStage)" _group =
         LOG_GROUP_BRANCH_CONSTRUCTIONS
@@ -595,13 +595,13 @@ function construct_device!(
     )
     add_operational_flow_limit_constraints!(container, devices, device_model, network_model)
     add_feedforward_constraints!(container, sys, device_model, devices)
-    add_to_objective_function!(container, devices, device_model, LPACCNetworkModel)
+    add_to_objective_function!(container, devices, device_model, LPACCNetwork)
     add_constraint_dual!(container, sys, device_model)
     return
 end
 
 """
-ArgumentConstructStage for StaticBranchBounds under LPACCNetworkModel.
+ArgumentConstructStage for StaticBranchBounds under LPACCNetwork.
 
 Creates the four directional flow variables and the bus-pair cosine variable, and registers
 each flow's contribution to the per-bus ActivePowerBalance and ReactivePowerBalance.
@@ -611,7 +611,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, StaticBranchBounds},
-    network_model::NetworkModel{LPACCNetworkModel},
+    network_model::NetworkModel{LPACCNetwork},
 ) where {T <: PSY.ACTransmission}
     @debug "construct_device LPACC StaticBranchBounds (ArgumentConstructStage)" _group =
         LOG_GROUP_BRANCH_CONSTRUCTIONS
@@ -619,7 +619,7 @@ function construct_device!(
     _add_static_branch_flow_variables!(container, devices, device_model, network_model)
     _add_flow_definition_slacks!(
         container, device_model, devices, network_model,
-        get_pair_metas(slack_spec(StaticBranchBounds, LPACCNetworkModel)),
+        get_pair_metas(slack_spec(StaticBranchBounds, LPACCNetwork)),
     )
     add_variables!(container, CosineApproximation, devices, device_model, network_model)
     _add_transformer_control_variables!(container, devices, device_model, network_model)
@@ -629,7 +629,7 @@ function construct_device!(
 end
 
 """
-ModelConstructStage for StaticBranchBounds under LPACCNetworkModel.
+ModelConstructStage for StaticBranchBounds under LPACCNetwork.
 
 Applies the apparent-power rate limits, the LPAC-linearized AC Ohm's law constraints, the
 convex cosine relaxation, and (when applicable) the branch angle-difference limits.
@@ -639,7 +639,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, StaticBranchBounds},
-    network_model::NetworkModel{LPACCNetworkModel},
+    network_model::NetworkModel{LPACCNetwork},
 ) where {T <: PSY.ACTransmission}
     @debug "construct_device LPACC StaticBranchBounds (ModelConstructStage)" _group =
         LOG_GROUP_BRANCH_CONSTRUCTIONS
@@ -663,15 +663,15 @@ function construct_device!(
         container, sys, devices, device_model, network_model,
     )
     add_feedforward_constraints!(container, sys, device_model, devices)
-    add_to_objective_function!(container, devices, device_model, LPACCNetworkModel)
+    add_to_objective_function!(container, devices, device_model, LPACCNetwork)
     add_constraint_dual!(container, sys, device_model)
     return
 end
 
-################################## IVRNetworkModel branch constructors ################
+################################## IVRNetwork branch constructors ################
 
 """
-ArgumentConstructStage for StaticBranch under IVRNetworkModel.
+ArgumentConstructStage for StaticBranch under IVRNetwork.
 
 Creates the four directional power flow variables (active and reactive, from-to and to-from)
 and the six branch current variables (cr_fr, ci_fr, cr_to, ci_to, csr, csi) bounded ±c_rating_a.
@@ -682,7 +682,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, StaticBranch},
-    network_model::NetworkModel{IVRNetworkModel},
+    network_model::NetworkModel{IVRNetwork},
 ) where {T <: PSY.ACTransmission}
     @debug "construct_device IVR StaticBranch (ArgumentConstructStage)" _group =
         LOG_GROUP_BRANCH_CONSTRUCTIONS
@@ -735,7 +735,7 @@ function construct_device!(
 end
 
 """
-ModelConstructStage for StaticBranch under IVRNetworkModel.
+ModelConstructStage for StaticBranch under IVRNetwork.
 
 Applies apparent-power rate limits (from-to and to-from), the IVR π-model constraints
 (bilinear power-current linking, KCL at each terminal, Ohm's law across series impedance),
@@ -747,7 +747,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, StaticBranch},
-    network_model::NetworkModel{IVRNetworkModel},
+    network_model::NetworkModel{IVRNetwork},
 ) where {T <: PSY.ACTransmission}
     @debug "construct_device IVR StaticBranch (ModelConstructStage)" _group =
         LOG_GROUP_BRANCH_CONSTRUCTIONS
@@ -772,13 +772,13 @@ function construct_device!(
     )
     add_operational_flow_limit_constraints!(container, devices, device_model, network_model)
     add_feedforward_constraints!(container, sys, device_model, devices)
-    add_to_objective_function!(container, devices, device_model, IVRNetworkModel)
+    add_to_objective_function!(container, devices, device_model, IVRNetwork)
     add_constraint_dual!(container, sys, device_model)
     return
 end
 
 """
-ArgumentConstructStage for StaticBranchBounds under IVRNetworkModel.
+ArgumentConstructStage for StaticBranchBounds under IVRNetwork.
 
 Identical to StaticBranch but uses the StaticBranchBounds formulation tag (variable-level
 bounds on the power flows). With `use_slacks`, adds the metaed "p"/"q" flow-definition
@@ -789,7 +789,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, StaticBranchBounds},
-    network_model::NetworkModel{IVRNetworkModel},
+    network_model::NetworkModel{IVRNetwork},
 ) where {T <: PSY.ACTransmission}
     @debug "construct_device IVR StaticBranchBounds (ArgumentConstructStage)" _group =
         LOG_GROUP_BRANCH_CONSTRUCTIONS
@@ -797,7 +797,7 @@ function construct_device!(
     _add_static_branch_flow_variables!(container, devices, device_model, network_model)
     _add_flow_definition_slacks!(
         container, device_model, devices, network_model,
-        get_pair_metas(slack_spec(StaticBranchBounds, IVRNetworkModel)),
+        get_pair_metas(slack_spec(StaticBranchBounds, IVRNetwork)),
     )
     add_variables!(container, BranchCurrentFromToReal, devices, device_model, network_model)
     add_variables!(
@@ -830,14 +830,14 @@ function construct_device!(
 end
 
 """
-ModelConstructStage for StaticBranchBounds under IVRNetworkModel.
+ModelConstructStage for StaticBranchBounds under IVRNetwork.
 """
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, StaticBranchBounds},
-    network_model::NetworkModel{IVRNetworkModel},
+    network_model::NetworkModel{IVRNetwork},
 ) where {T <: PSY.ACTransmission}
     @debug "construct_device IVR StaticBranchBounds (ModelConstructStage)" _group =
         LOG_GROUP_BRANCH_CONSTRUCTIONS
@@ -858,12 +858,12 @@ function construct_device!(
         container, sys, devices, device_model, network_model,
     )
     add_feedforward_constraints!(container, sys, device_model, devices)
-    add_to_objective_function!(container, devices, device_model, IVRNetworkModel)
+    add_to_objective_function!(container, devices, device_model, IVRNetwork)
     add_constraint_dual!(container, sys, device_model)
     return
 end
 
-################################## DCPNetworkModel branch constructors #################
+################################## DCPNetwork branch constructors #################
 
 # StaticBranch under DCP has no FlowActivePowerVariable: its flow is the BThetaBranchFlow
 # expression, built in `construct_network!` (network_constructor.jl) once VoltageAngle exists.
@@ -873,7 +873,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, StaticBranch},
-    network_model::NetworkModel{DCPNetworkModel},
+    network_model::NetworkModel{DCPNetwork},
 ) where {T <: PSY.ACTransmission}
     @debug "construct_device DCP (ArgumentConstructStage)" _group =
         LOG_GROUP_BRANCH_CONSTRUCTIONS
@@ -897,7 +897,7 @@ function construct_device!(
 end
 
 """
-ModelConstructStage for StaticBranch under DCPNetworkModel.
+ModelConstructStage for StaticBranch under DCPNetwork.
 
 Applies the branch flow rate limits directly on `BThetaBranchFlow` (no variable to
 bound instead) and, when applicable, the branch angle-difference limits. There is no
@@ -909,7 +909,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, StaticBranch},
-    network_model::NetworkModel{DCPNetworkModel},
+    network_model::NetworkModel{DCPNetwork},
 ) where {T <: PSY.ACTransmission}
     @debug "construct_device DCP (ModelConstructStage)" _group =
         LOG_GROUP_BRANCH_CONSTRUCTIONS
@@ -927,15 +927,15 @@ function construct_device!(
     )
     add_operational_flow_limit_constraints!(container, devices, device_model, network_model)
     add_feedforward_constraints!(container, sys, device_model, devices)
-    add_to_objective_function!(container, devices, device_model, DCPNetworkModel)
+    add_to_objective_function!(container, devices, device_model, DCPNetwork)
     add_constraint_dual!(container, sys, device_model)
     return
 end
 
-################################## NFANetworkModel branch constructors #################
+################################## NFANetwork branch constructors #################
 
 """
-ArgumentConstructStage for StaticBranch under NFANetworkModel.
+ArgumentConstructStage for StaticBranch under NFANetwork.
 
 Creates the FlowActivePowerVariable (unbounded; the rating is enforced by the
 FlowRateConstraint rows) and optional slacks, and registers its contribution to the
@@ -946,7 +946,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, StaticBranch},
-    network_model::NetworkModel{NFANetworkModel},
+    network_model::NetworkModel{NFANetwork},
 ) where {T <: PSY.ACTransmission}
     @debug "construct_device NFA (ArgumentConstructStage)" _group =
         LOG_GROUP_BRANCH_CONSTRUCTIONS
@@ -980,7 +980,7 @@ function construct_device!(
 end
 
 """
-ModelConstructStage for StaticBranch under NFANetworkModel.
+ModelConstructStage for StaticBranch under NFANetwork.
 
 Applies only the branch flow rate limit — the transportation model has no Ohm's law
 or angle-difference constraint.
@@ -990,7 +990,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, StaticBranch},
-    network_model::NetworkModel{NFANetworkModel},
+    network_model::NetworkModel{NFANetwork},
 ) where {T <: PSY.ACTransmission}
     @debug "construct_device NFA (ModelConstructStage)" _group =
         LOG_GROUP_BRANCH_CONSTRUCTIONS
@@ -998,13 +998,13 @@ function construct_device!(
     add_constraints!(container, FlowRateConstraint, devices, device_model, network_model)
     add_operational_flow_limit_constraints!(container, devices, device_model, network_model)
     add_feedforward_constraints!(container, sys, device_model, devices)
-    add_to_objective_function!(container, devices, device_model, NFANetworkModel)
+    add_to_objective_function!(container, devices, device_model, NFANetwork)
     add_constraint_dual!(container, sys, device_model)
     return
 end
 
 """
-ArgumentConstructStage for StaticBranchBounds under NFANetworkModel.
+ArgumentConstructStage for StaticBranchBounds under NFANetwork.
 
 Creates the FlowActivePowerVariable and registers its contribution to the per-bus
 ActivePowerBalance expression. The rating is enforced as variable bounds at creation
@@ -1015,7 +1015,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, StaticBranchBounds},
-    network_model::NetworkModel{NFANetworkModel},
+    network_model::NetworkModel{NFANetwork},
 ) where {T <: PSY.ACTransmission}
     @debug "construct_device NFA StaticBranchBounds (ArgumentConstructStage)" _group =
         LOG_GROUP_BRANCH_CONSTRUCTIONS
@@ -1034,10 +1034,10 @@ function construct_device!(
     return
 end
 
-################################## DCPLLNetworkModel branch constructors ##############
+################################## DCPLLNetwork branch constructors ##############
 
 """
-ArgumentConstructStage for StaticBranch under DCPLLNetworkModel.
+ArgumentConstructStage for StaticBranch under DCPLLNetwork.
 
 Creates two directional flow variables (from-to and to-from), applies rating bounds via
 `_set_dcpll_flow_bounds!`, and registers each flow's contribution to ActivePowerBalance.
@@ -1048,7 +1048,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, StaticBranch},
-    network_model::NetworkModel{DCPLLNetworkModel},
+    network_model::NetworkModel{DCPLLNetwork},
 ) where {T <: PSY.ACTransmission}
     @debug "construct_device DCPLL (ArgumentConstructStage)" _group =
         LOG_GROUP_BRANCH_CONSTRUCTIONS
@@ -1090,7 +1090,7 @@ function construct_device!(
 end
 
 """
-ModelConstructStage for StaticBranch under DCPLLNetworkModel.
+ModelConstructStage for StaticBranch under DCPLLNetwork.
 
 Applies the DC Ohm's law on p_fr (NetworkFlowConstraint), the quadratic line-loss
 coupling p_fr + p_to >= r * p_fr^2 (NetworkLossConstraint), and angle-difference limits.
@@ -1100,7 +1100,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, StaticBranch},
-    network_model::NetworkModel{DCPLLNetworkModel},
+    network_model::NetworkModel{DCPLLNetwork},
 ) where {T <: PSY.ACTransmission}
     @debug "construct_device DCPLL (ModelConstructStage)" _group =
         LOG_GROUP_BRANCH_CONSTRUCTIONS
@@ -1124,13 +1124,13 @@ function construct_device!(
     )
     add_operational_flow_limit_constraints!(container, devices, device_model, network_model)
     add_feedforward_constraints!(container, sys, device_model, devices)
-    add_to_objective_function!(container, devices, device_model, DCPLLNetworkModel)
+    add_to_objective_function!(container, devices, device_model, DCPLLNetwork)
     add_constraint_dual!(container, sys, device_model)
     return
 end
 
 """
-ArgumentConstructStage for StaticBranchBounds under DCPLLNetworkModel.
+ArgumentConstructStage for StaticBranchBounds under DCPLLNetwork.
 
 Creates the two directional flow variables and applies the rating as variable bounds. As
 with StaticBranch, slacks and hard bounds are mutually exclusive enforcement styles.
@@ -1140,7 +1140,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, StaticBranchBounds},
-    network_model::NetworkModel{DCPLLNetworkModel},
+    network_model::NetworkModel{DCPLLNetwork},
 ) where {T <: PSY.ACTransmission}
     @debug "construct_device DCPLL StaticBranchBounds (ArgumentConstructStage)" _group =
         LOG_GROUP_BRANCH_CONSTRUCTIONS
@@ -1179,7 +1179,7 @@ function construct_device!(
 end
 
 """
-ModelConstructStage for StaticBranchBounds under DCPLLNetworkModel.
+ModelConstructStage for StaticBranchBounds under DCPLLNetwork.
 
 Applies the DC Ohm's law on p_fr (NetworkFlowConstraint), the quadratic line-loss
 coupling (NetworkLossConstraint), and angle-difference limits. The rating is a
@@ -1191,7 +1191,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, StaticBranchBounds},
-    network_model::NetworkModel{DCPLLNetworkModel},
+    network_model::NetworkModel{DCPLLNetwork},
 ) where {T <: PSY.ACTransmission}
     @debug "construct_device DCPLL StaticBranchBounds (ModelConstructStage)" _group =
         LOG_GROUP_BRANCH_CONSTRUCTIONS
@@ -1215,13 +1215,13 @@ function construct_device!(
     )
     add_operational_flow_limit_constraints!(container, devices, device_model, network_model)
     add_feedforward_constraints!(container, sys, device_model, devices)
-    add_to_objective_function!(container, devices, device_model, DCPLLNetworkModel)
+    add_to_objective_function!(container, devices, device_model, DCPLLNetwork)
     add_constraint_dual!(container, sys, device_model)
     return
 end
 
 """
-ArgumentConstructStage for StaticBranchBounds under DCPNetworkModel.
+ArgumentConstructStage for StaticBranchBounds under DCPNetwork.
 
 Creates the FlowActivePowerVariable (with variable-level bounds set) and registers the
 branch flow contribution to the per-bus ActivePowerBalance expression.
@@ -1231,7 +1231,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, StaticBranchBounds},
-    network_model::NetworkModel{DCPNetworkModel},
+    network_model::NetworkModel{DCPNetwork},
 ) where {T <: PSY.ACTransmission}
     @debug "construct_device DCP StaticBranchBounds (ArgumentConstructStage)" _group =
         LOG_GROUP_BRANCH_CONSTRUCTIONS
@@ -1254,14 +1254,14 @@ function construct_device!(
 end
 
 """
-ModelConstructStage for StaticBranchBounds under DCPNetworkModel.
+ModelConstructStage for StaticBranchBounds under DCPNetwork.
 """
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, StaticBranchBounds},
-    network_model::NetworkModel{DCPNetworkModel},
+    network_model::NetworkModel{DCPNetwork},
 ) where {T <: PSY.ACTransmission}
     @debug "construct_device DCP StaticBranchBounds (ModelConstructStage)" _group =
         LOG_GROUP_BRANCH_CONSTRUCTIONS
@@ -1282,7 +1282,7 @@ function construct_device!(
         network_model,
     )
     add_feedforward_constraints!(container, sys, device_model, devices)
-    add_to_objective_function!(container, devices, device_model, DCPNetworkModel)
+    add_to_objective_function!(container, devices, device_model, DCPNetwork)
     add_constraint_dual!(container, sys, device_model)
     return
 end
@@ -1293,7 +1293,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, StaticBranch},
-    network_model::NetworkModel{<:AbstractPTDFNetworkModel},
+    network_model::NetworkModel{<:AbstractPTDFNetworkFormulation},
 ) where {T <: PSY.ACTransmission}
     devices = get_device_cache(device_model)
     _add_transformer_control_variables!(container, devices, device_model, network_model)
@@ -1334,7 +1334,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, StaticBranch},
-    network_model::NetworkModel{<:AbstractPTDFNetworkModel},
+    network_model::NetworkModel{<:AbstractPTDFNetworkFormulation},
 ) where {T <: PSY.ACTransmission}
     devices = get_device_cache(device_model)
 
@@ -1356,7 +1356,7 @@ function construct_device!(
     )
     add_operational_flow_limit_constraints!(container, devices, device_model, network_model)
     add_feedforward_constraints!(container, sys, device_model, devices)
-    add_to_objective_function!(container, devices, device_model, PTDFNetworkModel)
+    add_to_objective_function!(container, devices, device_model, PTDFNetwork)
     add_constraint_dual!(container, sys, device_model)
     return
 end
@@ -1366,7 +1366,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, StaticBranchBounds},
-    network_model::NetworkModel{<:AbstractPTDFNetworkModel},
+    network_model::NetworkModel{<:AbstractPTDFNetworkFormulation},
 ) where {T <: PSY.ACTransmission}
     devices = get_device_cache(device_model)
 
@@ -1386,7 +1386,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, StaticBranchBounds},
-    network_model::NetworkModel{<:AbstractPTDFNetworkModel},
+    network_model::NetworkModel{<:AbstractPTDFNetworkFormulation},
 ) where {T <: PSY.ACTransmission}
     devices = get_device_cache(device_model)
     # The order of these methods is important. The add_ptdf_branch_flow_expressions! must be before the constraints
@@ -1406,7 +1406,7 @@ function construct_device!(
         network_model,
     )
     add_feedforward_constraints!(container, sys, device_model, devices)
-    add_to_objective_function!(container, devices, device_model, PTDFNetworkModel)
+    add_to_objective_function!(container, devices, device_model, PTDFNetwork)
     add_constraint_dual!(container, sys, device_model)
     return
 end
@@ -1416,7 +1416,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, StaticBranchUnbounded},
-    network_model::NetworkModel{<:AbstractPTDFNetworkModel},
+    network_model::NetworkModel{<:AbstractPTDFNetworkFormulation},
 ) where {T <: PSY.ACTransmission}
     devices = get_device_cache(device_model)
     add_feedforward_arguments!(container, sys, device_model, devices)
@@ -1428,7 +1428,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, StaticBranchUnbounded},
-    network_model::NetworkModel{<:AbstractPTDFNetworkModel},
+    network_model::NetworkModel{<:AbstractPTDFNetworkFormulation},
 ) where {T <: PSY.ACTransmission}
     devices = get_device_cache(device_model)
     # The order of these methods is important. The add_ptdf_branch_flow_expressions! must be before the constraints
@@ -1450,7 +1450,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, StaticBranch},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {T <: PSY.ACTransmission}
     devices = get_device_cache(device_model)
 
@@ -1474,7 +1474,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, StaticBranch},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {T <: PSY.ACTransmission}
     devices = get_device_cache(device_model)
     add_operational_flow_limit_constraints!(container, devices, device_model, network_model)
@@ -1502,7 +1502,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, StaticBranchBounds},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetworkFormulation},
 ) where {T <: PSY.ACTransmission}
     devices = get_device_cache(device_model)
     add_constraint_dual!(container, sys, device_model)
@@ -1544,7 +1544,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, HVDCTwoTerminalLossless},
-    network_model::NetworkModel{CopperPlateNetworkModel},
+    network_model::NetworkModel{CopperPlateNetwork},
 ) where {T <: PSY.TwoTerminalHVDC}
     if has_subnetworks(network_model)
         devices = get_device_cache(device_model)
@@ -1573,7 +1573,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, HVDCTwoTerminalLossless},
-    network_model::NetworkModel{CopperPlateNetworkModel},
+    network_model::NetworkModel{CopperPlateNetwork},
 ) where {T <: PSY.TwoTerminalHVDC}
     if has_subnetworks(network_model)
         devices =
@@ -1601,7 +1601,7 @@ function construct_device!(
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, HVDCTwoTerminalUnbounded},
     network_model::NetworkModel{
-        <:Union{DCPNetworkModel, NFANetworkModel, DCPLLNetworkModel},
+        <:Union{DCPNetwork, NFANetwork, DCPLLNetwork},
     },
 ) where {T <: PSY.TwoTerminalHVDC}
     devices = get_device_cache(device_model)
@@ -1616,7 +1616,7 @@ function construct_device!(
     return
 end
 
-# ACPNetworkModel HVDC ArgumentConstructStage: unbounded active scalar plus directional
+# ACPNetwork HVDC ArgumentConstructStage: unbounded active scalar plus directional
 # reactive flow variables, wired into ActivePowerBalance and ReactivePowerBalance.
 # Mirrors HVDCTwoTerminalLossless; only the (absent) rate constraints differ.
 function construct_device!(
@@ -1624,7 +1624,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, HVDCTwoTerminalUnbounded},
-    network_model::NetworkModel{ACPNetworkModel},
+    network_model::NetworkModel{ACPNetwork},
 ) where {T <: PSY.TwoTerminalHVDC}
     devices = get_device_cache(device_model)
     add_variables!(
@@ -1677,7 +1677,7 @@ function construct_device!(
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, HVDCTwoTerminalUnbounded},
     network_model::NetworkModel{
-        <:Union{ACRNetworkModel, LPACCNetworkModel, IVRNetworkModel},
+        <:Union{ACRNetwork, LPACCNetwork, IVRNetwork},
     },
 ) where {T <: PSY.TwoTerminalHVDC}
     devices = get_device_cache(device_model)
@@ -1729,7 +1729,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{<:PSY.TwoTerminalHVDC, HVDCTwoTerminalUnbounded},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 )
     devices = get_device_cache(device_model)
     add_constraint_dual!(container, sys, device_model)
@@ -1742,7 +1742,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, HVDCTwoTerminalUnbounded},
-    network_model::NetworkModel{CopperPlateNetworkModel},
+    network_model::NetworkModel{CopperPlateNetwork},
 ) where {T <: PSY.TwoTerminalHVDC}
     devices = get_device_cache(device_model)
     _add_hvdc_active_flow_arguments!(
@@ -1761,7 +1761,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{<:PSY.TwoTerminalHVDC, HVDCTwoTerminalUnbounded},
-    ::NetworkModel{CopperPlateNetworkModel},
+    ::NetworkModel{CopperPlateNetwork},
 )
     devices = get_device_cache(device_model)
     add_constraint_dual!(container, sys, device_model)
@@ -1774,9 +1774,9 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, HVDCTwoTerminalDispatch},
-    ::NetworkModel{AreaBalanceNetworkModel},
+    ::NetworkModel{AreaBalanceNetwork},
 ) where {T <: PSY.TwoTerminalHVDC}
-    @warn "AreaBalanceNetworkModel doesn't model individual line flows for $T. Arguments not built"
+    @warn "AreaBalanceNetwork doesn't model individual line flows for $T. Arguments not built"
     return
 end
 
@@ -1785,9 +1785,9 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, HVDCTwoTerminalDispatch},
-    ::NetworkModel{AreaBalanceNetworkModel},
+    ::NetworkModel{AreaBalanceNetwork},
 ) where {T <: PSY.TwoTerminalHVDC}
-    @warn "AreaBalanceNetworkModel doesn't model individual line flows for $T. Model not built"
+    @warn "AreaBalanceNetwork doesn't model individual line flows for $T. Model not built"
     return
 end
 
@@ -1797,9 +1797,9 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, HVDCTwoTerminalUnbounded},
-    ::NetworkModel{AreaBalanceNetworkModel},
+    ::NetworkModel{AreaBalanceNetwork},
 ) where {T <: PSY.TwoTerminalHVDC}
-    @warn "AreaBalanceNetworkModel doesn't model individual line flows for $T. Arguments not built"
+    @warn "AreaBalanceNetwork doesn't model individual line flows for $T. Arguments not built"
     return
 end
 
@@ -1808,9 +1808,9 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, HVDCTwoTerminalUnbounded},
-    ::NetworkModel{AreaBalanceNetworkModel},
+    ::NetworkModel{AreaBalanceNetwork},
 ) where {T <: PSY.TwoTerminalHVDC}
-    @warn "AreaBalanceNetworkModel doesn't model individual line flows for $T. Model not built"
+    @warn "AreaBalanceNetwork doesn't model individual line flows for $T. Model not built"
     return
 end
 
@@ -1820,9 +1820,9 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, HVDCTwoTerminalLossless},
-    ::NetworkModel{AreaBalanceNetworkModel},
+    ::NetworkModel{AreaBalanceNetwork},
 ) where {T <: PSY.TwoTerminalHVDC}
-    @warn "AreaBalanceNetworkModel doesn't model individual line flows for $T. Arguments not built"
+    @warn "AreaBalanceNetwork doesn't model individual line flows for $T. Arguments not built"
     return
 end
 
@@ -1831,9 +1831,9 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, HVDCTwoTerminalLossless},
-    ::NetworkModel{AreaBalanceNetworkModel},
+    ::NetworkModel{AreaBalanceNetwork},
 ) where {T <: PSY.TwoTerminalHVDC}
-    @warn "AreaBalanceNetworkModel doesn't model individual line flows for $T. Model not built"
+    @warn "AreaBalanceNetwork doesn't model individual line flows for $T. Model not built"
     return
 end
 
@@ -1843,7 +1843,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, HVDCTwoTerminalUnbounded},
-    network_model::NetworkModel{<:AbstractPTDFNetworkModel},
+    network_model::NetworkModel{<:AbstractPTDFNetworkFormulation},
 ) where {T <: PSY.TwoTerminalHVDC}
     devices = get_device_cache(device_model)
     _add_hvdc_active_flow_arguments!(
@@ -1863,7 +1863,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{<:PSY.TwoTerminalHVDC, HVDCTwoTerminalUnbounded},
-    network_model::NetworkModel{<:AbstractPTDFNetworkModel},
+    network_model::NetworkModel{<:AbstractPTDFNetworkFormulation},
 )
     devices = get_device_cache(device_model)
     add_constraint_dual!(container, sys, device_model)
@@ -1876,7 +1876,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, HVDCTwoTerminalLossless},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {T <: PSY.TwoTerminalHVDC}
     devices = get_device_cache(device_model)
     add_constraints!(container, FlowRateConstraint, devices, device_model, network_model)
@@ -1892,7 +1892,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, HVDCTwoTerminalLossless},
-    network_model::NetworkModel{<:AbstractPTDFNetworkModel},
+    network_model::NetworkModel{<:AbstractPTDFNetworkFormulation},
 ) where {T <: PSY.TwoTerminalHVDC}
     devices = get_device_cache(device_model)
     _add_hvdc_active_flow_arguments!(
@@ -1915,7 +1915,7 @@ function construct_device!(
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, HVDCTwoTerminalLossless},
     network_model::NetworkModel{
-        <:Union{DCPNetworkModel, NFANetworkModel, DCPLLNetworkModel},
+        <:Union{DCPNetwork, NFANetwork, DCPLLNetwork},
     },
 ) where {T <: PSY.TwoTerminalHVDC}
     devices = get_device_cache(device_model)
@@ -1930,14 +1930,14 @@ function construct_device!(
     return
 end
 
-# ACPNetworkModel HVDC ArgumentConstructStage: active-power scalar plus directional reactive
+# ACPNetwork HVDC ArgumentConstructStage: active-power scalar plus directional reactive
 # flow variables (from-to and to-from), wired into ActivePowerBalance and ReactivePowerBalance.
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, HVDCTwoTerminalLossless},
-    network_model::NetworkModel{ACPNetworkModel},
+    network_model::NetworkModel{ACPNetwork},
 ) where {T <: PSY.TwoTerminalHVDC}
     devices = get_device_cache(device_model)
     _warn_no_hvdc_reactive_capability(devices)
@@ -1990,7 +1990,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, HVDCTwoTerminalLossless},
-    network_model::NetworkModel{PTDFNetworkModel},
+    network_model::NetworkModel{PTDFNetwork},
 ) where {
     T <: PSY.TwoTerminalHVDC,
 }
@@ -2007,7 +2007,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, HVDCTwoTerminalDispatch},
-    network_model::NetworkModel{<:AbstractPTDFNetworkModel},
+    network_model::NetworkModel{<:AbstractPTDFNetworkFormulation},
 ) where {T <: PSY.TwoTerminalHVDC}
     devices = get_device_cache(device_model)
     add_variables!(
@@ -2071,7 +2071,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, HVDCTwoTerminalDispatch},
-    network_model::NetworkModel{<:AbstractPTDFNetworkModel},
+    network_model::NetworkModel{<:AbstractPTDFNetworkFormulation},
 ) where {T <: PSY.TwoTerminalHVDC}
     devices = get_device_cache(device_model)
     add_constraints!(
@@ -2103,7 +2103,9 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, HVDCTwoTerminalDispatch},
-    network_model::NetworkModel{<:Union{AbstractActivePowerModel, NativeACNetworkModel}},
+    network_model::NetworkModel{
+        <:Union{AbstractActivePowerNetworkFormulation, NativeACNetworkFormulation},
+    },
 ) where {T <: PSY.TwoTerminalHVDC}
     devices = get_device_cache(device_model)
     add_variables!(
@@ -2165,7 +2167,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, U},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {
     T <: PSY.TwoTerminalHVDC,
     U <: HVDCTwoTerminalPiecewiseLoss,
@@ -2211,7 +2213,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, U},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {
     T <: PSY.TwoTerminalHVDC,
     U <: HVDCTwoTerminalPiecewiseLoss,
@@ -2248,7 +2250,9 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, HVDCTwoTerminalDispatch},
-    network_model::NetworkModel{<:Union{AbstractActivePowerModel, NativeACNetworkModel}},
+    network_model::NetworkModel{
+        <:Union{AbstractActivePowerNetworkFormulation, NativeACNetworkFormulation},
+    },
 ) where {T <: PSY.TwoTerminalHVDC}
     devices = get_device_cache(device_model)
     add_constraints!(
@@ -2280,7 +2284,7 @@ function _lcc_terminal_voltage(
     container::OptimizationContainer,
     d::T,
     tag::String,
-    ::NetworkModel{LPACCNetworkModel},
+    ::NetworkModel{LPACCNetwork},
 ) where {T <: PSY.TwoTerminalLCCLine}
     phi = get_variable(container, VoltageDeviation, PSY.ACBus)
     arc = PSY.get_arc(d)
@@ -2297,7 +2301,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, HVDCTwoTerminalLCC},
-    network_model::NetworkModel{<:AbstractReactivePowerNetworkModel},
+    network_model::NetworkModel{<:AbstractReactivePowerNetworkFormulation},
 ) where {T <: PSY.TwoTerminalLCCLine}
     devices = get_device_cache(device_model)
     # Per-terminal voltage-magnitude aux for the converter equations under ACR/IVR
@@ -2469,7 +2473,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, HVDCTwoTerminalLCC},
-    network_model::NetworkModel{<:AbstractReactivePowerNetworkModel},
+    network_model::NetworkModel{<:AbstractReactivePowerNetworkFormulation},
 ) where {T <: PSY.TwoTerminalLCCLine}
     devices = get_device_cache(device_model)
     add_regulated_voltage_magnitude_constraints!(container, devices, sys, network_model)
@@ -2560,7 +2564,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{PSY.AreaInterchange, U},
-    network_model::NetworkModel{CopperPlateNetworkModel},
+    network_model::NetworkModel{CopperPlateNetwork},
 ) where {U <: Union{StaticBranchUnbounded, StaticBranch}}
     devices = get_device_cache(device_model)
     add_feedforward_arguments!(container, sys, device_model, devices)
@@ -2573,7 +2577,7 @@ function construct_device!(
     ::ModelConstructStage,
     device_model::DeviceModel{PSY.AreaInterchange, StaticBranchUnbounded},
     network_model::NetworkModel{T},
-) where {T <: AbstractActivePowerModel}
+) where {T <: AbstractActivePowerNetworkFormulation}
     devices = get_device_cache(device_model)
     add_feedforward_constraints!(container, sys, device_model, devices)
     return
@@ -2587,7 +2591,7 @@ function construct_device!(
     network_model::NetworkModel{U},
 ) where {
     T <: Union{StaticBranchUnbounded, StaticBranch},
-    U <: AbstractNetworkModel,
+    U <: AbstractNetworkFormulation,
 }
     devices = get_device_cache(device_model)
     has_ts = PSY.has_time_series.(devices)
@@ -2637,7 +2641,7 @@ function construct_device!(
     ::ModelConstructStage,
     device_model::DeviceModel{PSY.AreaInterchange, StaticBranch},
     network_model::NetworkModel{T},
-) where {T <: AbstractActivePowerModel}
+) where {T <: AbstractActivePowerNetworkFormulation}
     devices = get_device_cache(device_model)
     add_constraints!(container, FlowLimitConstraint, devices, device_model, network_model)
     add_feedforward_constraints!(container, sys, device_model, devices)
@@ -2737,7 +2741,7 @@ function construct_device!(
     ::ModelConstructStage,
     device_model::DeviceModel{PSY.AreaInterchange, StaticBranch},
     network_model::NetworkModel{T},
-) where {T <: AbstractPTDFNetworkModel}
+) where {T <: AbstractPTDFNetworkFormulation}
     devices = get_device_cache(device_model)
     add_constraints!(container, FlowLimitConstraint, devices, device_model, network_model)
     _add_inter_area_flow_bound_constraints!(
@@ -2753,7 +2757,7 @@ function construct_device!(
     ::ModelConstructStage,
     device_model::DeviceModel{PSY.AreaInterchange, StaticBranch},
     network_model::NetworkModel{T},
-) where {T <: AbstractReactivePowerNetworkModel}
+) where {T <: AbstractReactivePowerNetworkFormulation}
     devices = get_device_cache(device_model)
     add_constraints!(container, FlowLimitConstraint, devices, device_model, network_model)
     _add_inter_area_flow_bound_constraints!(
@@ -2769,7 +2773,7 @@ function construct_device!(
     ::ModelConstructStage,
     device_model::DeviceModel{PSY.AreaInterchange, StaticBranchUnbounded},
     network_model::NetworkModel{T},
-) where {T <: AbstractReactivePowerNetworkModel}
+) where {T <: AbstractReactivePowerNetworkFormulation}
     devices = get_device_cache(device_model)
     _add_inter_area_flow_bound_constraints!(
         container, sys, devices, device_model, network_model,
@@ -2847,7 +2851,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{PSY.AreaInterchange, StaticBranchUnbounded},
-    network_model::NetworkModel{AreaBalanceNetworkModel},
+    network_model::NetworkModel{AreaBalanceNetwork},
 )
     devices = get_device_cache(device_model)
     add_feedforward_constraints!(container, sys, device_model, devices)
@@ -2860,7 +2864,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{PSY.AreaInterchange, StaticBranchUnbounded},
-    network_model::NetworkModel{AreaPTDFNetworkModel},
+    network_model::NetworkModel{AreaPTDFNetwork},
 )
     devices = get_device_cache(device_model)
     _add_inter_area_flow_bound_constraints!(
@@ -2875,7 +2879,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{PSY.TwoTerminalVSCLine, F},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {F <: AbstractTwoTerminalVSCFormulation}
     devices = get_device_cache(device_model)
 
@@ -2942,7 +2946,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{PSY.TwoTerminalVSCLine, F},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {F <: AbstractTwoTerminalVSCFormulation}
     devices = get_device_cache(device_model)
     time_steps = get_time_steps(container)
@@ -3015,15 +3019,15 @@ function construct_device!(
     return
 end
 
-# AreaBalanceNetworkModel warning (consistent with other two-terminal formulations).
+# AreaBalanceNetwork warning (consistent with other two-terminal formulations).
 function construct_device!(
     ::OptimizationContainer,
     ::PSY.System,
     ::ArgumentConstructStage,
     ::DeviceModel{PSY.TwoTerminalVSCLine, <:AbstractTwoTerminalVSCFormulation},
-    ::NetworkModel{AreaBalanceNetworkModel},
+    ::NetworkModel{AreaBalanceNetwork},
 )
-    @warn "AreaBalanceNetworkModel doesn't model individual line flows for PSY.TwoTerminalVSCLine. Arguments not built"
+    @warn "AreaBalanceNetwork doesn't model individual line flows for PSY.TwoTerminalVSCLine. Arguments not built"
     return
 end
 
@@ -3032,8 +3036,8 @@ function construct_device!(
     ::PSY.System,
     ::ModelConstructStage,
     ::DeviceModel{PSY.TwoTerminalVSCLine, <:AbstractTwoTerminalVSCFormulation},
-    ::NetworkModel{AreaBalanceNetworkModel},
+    ::NetworkModel{AreaBalanceNetwork},
 )
-    @warn "AreaBalanceNetworkModel doesn't model individual line flows for PSY.TwoTerminalVSCLine. Model not built"
+    @warn "AreaBalanceNetwork doesn't model individual line flows for PSY.TwoTerminalVSCLine. Model not built"
     return
 end

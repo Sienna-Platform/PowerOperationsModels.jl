@@ -36,7 +36,7 @@ function add_variables!(
     model::NetworkModel{T},
     devices::Vector{PSY.AreaInterchange},
     ::Type{<:AbstractBranchFormulation},
-) where {T <: AbstractNetworkModel}
+) where {T <: AbstractNetworkFormulation}
     time_steps = get_time_steps(container)
 
     variable = add_variable_container!(container, FlowActivePowerVariable,
@@ -58,12 +58,12 @@ end
 function add_variables!(
     container::OptimizationContainer,
     ::Type{FlowActivePowerVariable},
-    model::NetworkModel{CopperPlateNetworkModel},
+    model::NetworkModel{CopperPlateNetwork},
     devices::Vector{PSY.AreaInterchange},
     ::Type{<:AbstractBranchFormulation},
 )
     @warn(
-        "CopperPlateNetworkModel ignores AreaInterchanges. Instead use AreaBalanceNetworkModel."
+        "CopperPlateNetwork ignores AreaInterchanges. Instead use AreaBalanceNetwork."
     )
     return
 end
@@ -77,7 +77,7 @@ function add_constraints!(
     devices::Vector{PSY.AreaInterchange},
     model::DeviceModel{PSY.AreaInterchange, StaticBranch},
     ::NetworkModel{T},
-) where {T <: AbstractNetworkModel}
+) where {T <: AbstractNetworkFormulation}
     time_steps = get_time_steps(container)
     device_names = PSY.get_name.(devices)
 
@@ -159,7 +159,7 @@ function add_constraints!(
         Tuple{String, String},
         Dict{DataType, Vector{String}},
     },
-) where {T <: AbstractPTDFNetworkModel}
+) where {T <: AbstractPTDFNetworkFormulation}
     @assert !isempty(inter_area_branch_map)
 
     time_steps = get_time_steps(container)
@@ -271,7 +271,7 @@ end
 function _remove_metered_hvdc_from_area_rows!(
     ::OptimizationContainer,
     ::PSY.System,
-    ::NetworkModel{PTDFNetworkModel},
+    ::NetworkModel{PTDFNetwork},
     ::PowerOperationsProblemTemplate,
 )
     return
@@ -284,7 +284,7 @@ end
 function _remove_metered_hvdc_from_area_rows!(
     container::OptimizationContainer,
     sys::PSY.System,
-    network_model::NetworkModel{AreaPTDFNetworkModel},
+    network_model::NetworkModel{AreaPTDFNetwork},
     template::PowerOperationsProblemTemplate,
 )
     branch_models = get_branch_models(template)
@@ -302,7 +302,7 @@ function _remove_metered_hvdc_from_area_rows!(
     ::OptimizationContainer,
     ::PSY.System,
     ::DeviceModel{PSY.AreaInterchange, <:AbstractBranchFormulation},
-    ::NetworkModel{AreaPTDFNetworkModel},
+    ::NetworkModel{AreaPTDFNetwork},
 )
     return
 end
@@ -311,7 +311,7 @@ function _remove_metered_hvdc_from_area_rows!(
     container::OptimizationContainer,
     sys::PSY.System,
     device_model::DeviceModel{PSY.AreaInterchange, F},
-    network_model::NetworkModel{AreaPTDFNetworkModel},
+    network_model::NetworkModel{AreaPTDFNetwork},
 ) where {F <: Union{StaticBranch, StaticBranchUnbounded}}
     hvdc_branch_map = Dict{Tuple{String, String}, Dict{DataType, Vector{String}}}()
     _add_hvdc_inter_area_branches!(hvdc_branch_map, sys, network_model)
@@ -414,7 +414,7 @@ function add_constraints!(
         Tuple{String, String},
         Dict{DataType, Vector{String}},
     },
-) where {T <: AbstractReactivePowerNetworkModel}
+) where {T <: AbstractReactivePowerNetworkFormulation}
     @assert !isempty(inter_area_branch_map)
 
     time_steps = get_time_steps(container)
