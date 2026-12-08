@@ -232,7 +232,7 @@ Outage modeling notes:
 - Only `PSY.UnplannedOutage`s are contingencies. Planned outages are not
   contingencies; they are ignored.
 - Both the monitored AND the outaged component endpoints are pinned in the
-  network reduction (added to `irreducible_buses`). This prevents radial /
+  network reduction (added to `irreducible_components`). This prevents radial /
   degree-two reductions from collapsing the contingency arc out of the
   reduced topology, which would otherwise leave PNM's MODF column without a
   matching arc to apply.

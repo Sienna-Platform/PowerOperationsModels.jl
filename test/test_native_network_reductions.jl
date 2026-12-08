@@ -908,7 +908,7 @@ end
     end
 end
 
-@testset "Caller-selected irreducible_buses survive the build's reduction" begin
+@testset "Caller-selected irreducible_components survive the build's reduction" begin
     # Bus 8 hangs off a radial branch, so RadialReduction absorbs it into bus 1 unless
     # something pins it. Asserted through a real build so the wiring from the
     # NetworkModel keyword to the Ybus's irreducible set is what is under test.
@@ -916,7 +916,7 @@ end
         net = NetworkModel(
             POM.DCPNetworkModel;
             network_source = SystemNetworkSource(PNM.RadialReduction()),
-            irreducible_buses = selector,
+            irreducible_components = selector,
         )
         template = get_thermal_dispatch_template_network(net)
         model = DecisionModel(
@@ -930,7 +930,7 @@ end
             console_level = Logging.Error,
         ) == IOM.ModelBuildStatus.BUILT
         network_model = get_network_model(get_template(model))
-        @test get_irreducible_buses(network_model) == selector
+        @test get_irreducible_components(network_model) == selector
         return Set(
             keys(PNM.get_bus_reduction_map(get_network_reduction(network_model))),
         )
