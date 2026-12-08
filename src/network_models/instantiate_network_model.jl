@@ -306,7 +306,7 @@ function _validate_prebuilt_exceptions(
             NetworkModel's `irreducible_buses` selector selects, plus the buses of DC converter terminals, branches with \
             rating time series, outaged and monitored components, controlled transformer \
             circuits and their regulated buses, and transmission interface branches. \
-            Rebuild the matrix with these buses passed as `irreducible_buses`, or pass a \
+            Rebuild the matrix with these buses passed as `irreducible_components`, or pass a \
             `SystemNetworkSource` so the build derives the reduction itself.",
         ),
     )
@@ -337,7 +337,7 @@ function _validate_prebuilt_topology(
              (scheduled switches it leaves open: $(missing_switches); switches it closes \
              without a branch status schedule this model follows: $(extra_switches); buses of \
              scheduled branches it reduced away: $(missing_buses)). Build its Ybus with \
-             `PNM.Ybus(sys; closed_switches, irreducible_buses)` from \
+             `PNM.Ybus(sys; closed_switches, irreducible_components)` from \
              `topology_schedule_components(sys)`: close its scheduled switches, select its \
              scheduled branches as irreducible buses, and close no other switch.",
         ),
