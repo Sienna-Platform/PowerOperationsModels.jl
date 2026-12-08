@@ -124,27 +124,17 @@ _scheduled_branch_selector(scheduled::ScheduledComponents) = PSY.make_selector(
     )...,
 )
 
-# The buses PNM keeps for the scheduled branches under its `irreducible_buses` rule: the
-# end buses of each available branch's arcs.
-_scheduled_branch_buses(sys::PSY.System, scheduled::ScheduledComponents) =
-    PNM.get_irreducible_bus_numbers(sys, _scheduled_branch_selector(scheduled))
-
 # The build's reduction exceptions plus the scheduled branches, pinned like any other branch:
-# their buses are kept and each available one keeps its arc.
-function _with_scheduled_branches(
-    sys::PSY.System,
-    exc::_ReductionExceptions,
-    scheduled::ScheduledComponents,
-)
+# each available one keeps its arc through every reduction. PNM keeps the buses its ends merge
+# into from the radial and degree-two reductions; the zero-impedance merge can still join each
+# end into a neighbouring bus.
+function _with_scheduled_branches(exc::_ReductionExceptions, scheduled::ScheduledComponents)
     _has_scheduled_branches(scheduled) || return exc
     branches = copy(exc.branches)
     for branch in get_scheduled_branches(scheduled)
         _push_kept_branch!(branches, branch)
     end
-    return _ReductionExceptions(
-        union(exc.buses, _scheduled_branch_buses(sys, scheduled)),
-        branches,
-    )
+    return _ReductionExceptions(exc.buses, branches)
 end
 
 # The selector drops an unknown bus number without a message, so check the numbers first.
@@ -175,7 +165,7 @@ end
 
 #=
 The scheduled components a formulation's base network reads: it closes the scheduled
-switches and keeps the buses of scheduled branches out of reductions. Only formulations that
+switches and keeps the arc of each scheduled branch. Only formulations that
 resolve a `PNM.TopologySequence` read them; every other formulation ignores branch
 schedules, so its base network holds each switch in its data state.
 =#
@@ -197,7 +187,7 @@ function _build_ybus(
         network_reductions = source.reductions,
         irreducible_buses = _irreducible_selector(
             sys,
-            _with_scheduled_branches(sys, exc, scheduled),
+            _with_scheduled_branches(exc, scheduled),
         ),
         closed_switches = get_scheduled_switches(scheduled),
     )
@@ -213,7 +203,7 @@ function _build_ybus(
         sys;
         irreducible_buses = _irreducible_selector(
             sys,
-            _with_scheduled_branches(sys, exc, scheduled),
+            _with_scheduled_branches(exc, scheduled),
         ),
         closed_switches = get_scheduled_switches(scheduled),
     )

@@ -632,7 +632,10 @@ _ward_ptdf(study) =
     )
     _, status, log = _build_ptdf(sys; template = template)
     @test status == IOM.ModelBuildStatus.FAILED
-    @test occursin("WardReduction study_buses exclude the buses [9]", log)
+    @test occursin(
+        "WardReduction study_buses exclude buses the reductions must keep: 9",
+        log,
+    )
 end
 
 function _component_on_arc(T, sys, arc)
@@ -1202,6 +1205,76 @@ end
         _test_rows_at_every_step(cons, pst, 1:n)
         for t in _OUT_STEPS
             _test_inert_flow_control_rows(cons, pst, t)
+        end
+    end
+end
+
+@testset "A scheduled branch on a bus a jumper merges keeps its arc and follows its schedule" begin
+    builder = _c_sys5_uc_with_jumper
+    @testset "$(network)" for network in _TOPOLOGY_NETWORKS
+        sys = builder()
+        line = PSY.get_component(PSY.Line, sys, "1")
+        _schedule_outage!(sys, line, _maintenance)
+        template = () -> get_thermal_dispatch_template_network(NetworkModel(network))
+        model = _ptdf_model(sys; template = template())
+        nm = _network_model(model)
+        reduction = IOM.get_network_reduction(nm)
+        @test PNM.get_zero_impedance_merge_map(reduction) == Dict(2 => 3)
+        @test IS.get_id(line) in PNM.get_user_kept_branches(PNM.get_reductions(reduction))
+        @test PNM.get_name_to_arc_map(POM.get_branch_catalog(nm), PSY.Line)["1"] == (1, 3)
+        out = _out_by_step(_n_steps(model), _OUT_STEPS, [(PSY.Line, "1")])
+        _check_against_rebuild(network, model, builder, out; template = template)
+    end
+end
+
+# "tie" is open at `_OUT_STEPS` and closed at the other steps. The reference of a step holds
+# "tie" closed or open in its data, without a schedule to follow.
+@testset "A scheduled switch on a merged bus follows its schedule beside anti-parallel lines" begin
+    pattern = h -> Float64(!(h in _OUT_STEPS))
+    switch_template = function (network)
+        t = get_thermal_dispatch_template_network(NetworkModel(network))
+        set_device_model!(t, PSY.DiscreteControlledACBranch, StaticBranch)
+        return t
+    end
+    make_reference = function (closed)
+        status = if closed
+            PSY.DiscreteControlledBranchStatus.CLOSED
+        else
+            PSY.DiscreteControlledBranchStatus.OPEN
+        end
+        ref_sys, switch = _sys_with_switch_on_merged_bus(pattern; status = status)
+        PSY.remove_time_series!(
+            ref_sys,
+            PSY.Deterministic,
+            switch,
+            POM.BRANCH_STATUS_SCHEDULE,
+        )
+        return ref_sys
+    end
+    @testset "$(network)" for network in _TOPOLOGY_NETWORKS
+        sys, switch = _sys_with_switch_on_merged_bus(pattern)
+        model = _ptdf_model(sys; template = switch_template(network))
+        nm = _network_model(model)
+        reduction = IOM.get_network_reduction(nm)
+        @test PNM.get_zero_impedance_merge_map(reduction) == Dict(2 => 3)
+        load = PSY.get_component(PSY.PowerLoad, sys, "Bus2")
+        @test PNM.get_mapped_bus_number(reduction, PSY.get_bus(load)) == 3
+        rep = POM._representative_branch(nm, PSY.DiscreteControlledACBranch, "tie")
+        @test rep.arc in ((1, 3), (3, 1))
+        members = (switch, PSY.get_component(PSY.Line, sys, "7"))
+        @test any(m -> PNM.get_arc_tuple(m, reduction) == reverse(rep.arc), members)
+        @test any(m -> PNM.get_arc_tuple(m, reduction) == rep.arc, members)
+        closed_by_step = [!(t in _OUT_STEPS) for t in 1:_n_steps(model)]
+        if network === PTDFNetworkModel
+            _check_flows_against_references(model, closed_by_step, make_reference)
+            @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+        else
+            _check_dcp_solution_against_references(
+                model,
+                ref_sys -> _dcp_model(ref_sys; template = switch_template(network)),
+                closed_by_step,
+                make_reference,
+            )
         end
     end
 end

@@ -274,7 +274,7 @@ function _source_ybus(
 )
     reduction = _prebuilt_reduction(source)
     _validate_prebuilt_exceptions(reduction, exceptions)
-    _validate_prebuilt_topology(sys, reduction, scheduled)
+    _validate_prebuilt_topology(reduction, scheduled)
     return _prebuilt_ybus(source, reduction, sys, scheduled)
 end
 
@@ -304,11 +304,7 @@ function _validate_prebuilt_exceptions(
     dropped_buses = sort!([
         b for b in exceptions.buses if !(get(merges, b, b) in retained)
     ])
-    arcs = Set(PNM.get_arc_axis(reduction))
-    dropped_branches = sort!([
-        "$(nameof(typeof(branch))) \"$(PSY.get_name(branch))\"" for
-        branch in exceptions.branches if !_keeps_arcs(branch, reduction, arcs)
-    ])
+    dropped_branches = _branches_without_arcs(exceptions.branches, reduction)
     isempty(dropped_buses) && isempty(dropped_branches) && return
     dropped = String[]
     isempty(dropped_buses) ||
@@ -332,8 +328,18 @@ function _validate_prebuilt_exceptions(
     )
 end
 
+# The labels of the `branches` that have no arc of their own in the reduction, sorted.
+function _branches_without_arcs(branches, reduction::PNM.NetworkReductionData)
+    arcs = Set(PNM.get_arc_axis(reduction))
+    return sort!([
+        "$(nameof(typeof(branch))) \"$(PSY.get_name(branch))\"" for
+        branch in branches if !_keeps_arcs(branch, reduction, arcs)
+    ])
+end
+
 # Whether the reduction keeps the arc of `branch`, in either orientation, between the buses
-# its ends were mapped to.
+# its ends were mapped to. A zero-impedance merge or a reduction can renumber either end, and
+# the arc may hold a parallel group filed in the opposite orientation.
 function _keeps_arcs(
     branch::PSY.ACTransmission,
     reduction::PNM.NetworkReductionData,
@@ -364,12 +370,12 @@ function _keeps_arc(
 end
 
 # Scheduled topology changes are resolved against the base network, so a prebuilt source
-# must close exactly the switches the build closes, the scheduled ones, and keep every bus a
-# scheduled branch touches; otherwise the scheduled rows would be computed on a different
-# network. A switch closed in the source but not scheduled would conduct at every step
-# although its data leaves it open.
+# must close exactly the switches the build closes, the scheduled ones, and keep an arc of its
+# own for every available scheduled branch, as the build does; otherwise the scheduled rows
+# would be computed on a different network. A switch closed in the source but not scheduled
+# would conduct at every step although its data leaves it open. The buses of a scheduled
+# branch may be merged into neighbouring buses, as in the build.
 function _validate_prebuilt_topology(
-    sys::PSY.System,
     reduction::PNM.NetworkReductionData,
     scheduled::ScheduledComponents,
 )
@@ -377,28 +383,35 @@ function _validate_prebuilt_topology(
     scheduled_switches = Set(PSY.get_name.(get_scheduled_switches(scheduled)))
     missing_switches = sort!(collect(setdiff(scheduled_switches, closed)))
     extra_switches = sort!(collect(setdiff(closed, scheduled_switches)))
-    retained = keys(PNM.get_bus_reduction_map(reduction))
-    scheduled_buses = _scheduled_branch_buses(sys, scheduled)
-    missing_buses = sort!([b for b in scheduled_buses if !(b in retained)])
-    isempty(missing_switches) && isempty(extra_switches) && isempty(missing_buses) &&
+    missing_arcs = _branches_without_arcs(
+        Iterators.filter(PSY.get_available, get_scheduled_branches(scheduled)),
+        reduction,
+    )
+    isempty(missing_switches) && isempty(extra_switches) && isempty(missing_arcs) &&
         return
     throw(
         IS.ConflictingInputsError(
             "The prebuilt network source was not built on the network this model follows \
              (scheduled switches it leaves open: $(missing_switches); switches it closes \
-             without a branch status schedule this model follows: $(extra_switches); buses of \
-             scheduled branches it reduced away: $(missing_buses)). Build its Ybus with \
+             without a branch status schedule this model follows: $(extra_switches); \
+             scheduled branches with no arc of their own in the matrix: \
+             [$(join(missing_arcs, ", "))]). Build its Ybus with \
              `PNM.Ybus(sys; closed_switches, irreducible_buses)` from \
              `topology_schedule_components(sys)`: close its scheduled switches, select its \
-             scheduled branches as irreducible buses, and close no other switch.",
+             scheduled branches with `irreducible_buses` so each keeps its arc, and close \
+             no other switch.",
         ),
     )
 end
 
 # A prebuilt source fixed the reduction before the build, so its Ybus is reproduced from
-# the source's own reduction rather than from the model. The result is checked against
-# that reduction: anything the spec cannot reproduce must fail loudly rather than hand
-# downstream code a Ybus describing a different network than the matrices do.
+# the source's own reduction rather than from the model: its irreducible buses, its kept
+# branches and its closed switches, which `_validate_prebuilt_topology` found equal to the
+# scheduled ones. The scheduled branches are not added: the validation found an arc of their
+# own in the source, and selecting a branch the source did not select could change the
+# reduction. The result is checked against that reduction: anything the spec cannot reproduce
+# must fail loudly rather than hand downstream code a Ybus describing a different network
+# than the matrices do.
 function _prebuilt_ybus(
     source::IOM.AbstractNetworkSource,
     reduction::PNM.NetworkReductionData,
@@ -412,7 +425,11 @@ function _prebuilt_ybus(
             _source_irreducible_buses(reduction),
             _source_kept_branches(reduction, sys),
         ),
-        scheduled,
+        ScheduledComponents(
+            PSY.Component[],
+            get_scheduled_switches(scheduled),
+            PSY.ACTransmission[],
+        ),
     )
     reproduced = PNM.get_network_reduction_data(ybus)
     if PNM.get_bus_reduction_map(reproduced) != PNM.get_bus_reduction_map(reduction)

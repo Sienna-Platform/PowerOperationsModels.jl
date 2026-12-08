@@ -179,7 +179,7 @@ end
     )
     reduction = PNM.get_network_reduction_data(ybus)
     @test 103 ∉ keys(PNM.get_bus_reduction_map(reduction))
-    @test isnothing(POM._validate_prebuilt_topology(sys, reduction, scheduled))
+    @test isnothing(POM._validate_prebuilt_topology(reduction, scheduled))
 end
 
 # "tie" is open at `_OUT_STEPS` and closed at the other steps, which serve as the control.
@@ -209,6 +209,65 @@ end
     end
     @test !isempty(scheduled_buses)
     @test issubset(scheduled_buses, POM._source_irreducible_buses(reduction))
+end
+
+# A PTDF template on the prebuilt source of `ybus`, with every branch type of c_sys5_uc.
+_prebuilt_line_template(ybus) = get_thermal_dispatch_template_network(
+    NetworkModel(
+        PTDFNetworkModel;
+        network_source = PrebuiltMatrixSource(PNM.VirtualPTDF(PNM.VirtualFactorCore(ybus))),
+    ),
+)
+
+# Line "1" is scheduled out at `_OUT_STEPS`; jumper "4" merges its bus 2 into bus 3.
+@testset "A prebuilt source accepts a scheduled branch whose bus a jumper merges" begin
+    builder = _c_sys5_uc_with_jumper
+    @testset "$(name)" for (name, make_ybus) in (
+        ("selected", (sys, scheduled) -> _scheduled_ybus(sys, scheduled)),
+        ("not selected, its arc kept", (sys, _) -> PNM.Ybus(sys)),
+    )
+        sys = builder()
+        line = PSY.get_component(PSY.Line, sys, "1")
+        _schedule_outage!(sys, line, _maintenance)
+        scheduled = POM.topology_schedule_components(sys)
+        @test POM.get_scheduled_branches(scheduled) == [line]
+        ybus = make_ybus(sys, scheduled)
+        reduction = PNM.get_network_reduction_data(ybus)
+        @test PNM.get_zero_impedance_merge_map(reduction) == Dict(2 => 3)
+        @test 2 ∉ keys(PNM.get_bus_reduction_map(reduction))
+        @test isnothing(POM._validate_prebuilt_topology(reduction, scheduled))
+        model = _ptdf_model(sys; template = _prebuilt_line_template(ybus))
+        out = _out_by_step(_n_steps(model), _OUT_STEPS, [(PSY.Line, "1")])
+        _check_flows_against_rebuild(model, builder, out)
+    end
+end
+
+# The jumper "4" is scheduled out; a source built without selecting it merges its ends.
+@testset "A prebuilt source without a scheduled branch's arc is rejected, naming it" begin
+    sys = _c_sys5_uc_with_jumper()
+    jumper = PSY.get_component(PSY.Line, sys, "4")
+    _schedule_outage!(sys, jumper, _maintenance)
+    scheduled = POM.topology_schedule_components(sys)
+    ybus = PNM.Ybus(sys)
+    reduction = PNM.get_network_reduction_data(ybus)
+    @test PNM.get_zero_impedance_merge_map(reduction) == Dict(2 => 3)
+    @test_throws IS.ConflictingInputsError POM._validate_prebuilt_topology(
+        reduction,
+        scheduled,
+    )
+    _, status, log = _build_ptdf(sys; template = _prebuilt_line_template(ybus))
+    @test status == IOM.ModelBuildStatus.FAILED
+    @test occursin("scheduled branches with no arc of their own in the matrix", log)
+    @test occursin("Line \"4\"", log)
+    @test !occursin("not reproducible", log)
+
+    selected = _scheduled_ybus(sys, scheduled)
+    @test isnothing(
+        POM._validate_prebuilt_topology(
+            PNM.get_network_reduction_data(selected),
+            scheduled,
+        ),
+    )
 end
 
 @testset "Distributed slack with branch schedules is rejected" begin
