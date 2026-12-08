@@ -100,6 +100,10 @@ _cc_sos2(jump_model) = [
     c in JuMP.all_constraints(jump_model, Vector{JuMP.VariableRef}, MOI.SOS2{Float64})
 ]
 
+# The binary SOS2 rows `"piecewise"` adds on a convex CT curve's weights.
+_cc_manual_sos2(container, ::Type{T}) where {T} = IOM.get_constraint(
+    container, IOM.ManualSOS2AdjacencyConstraint, T, IOM.MANUAL_SOS2_WEIGHTS_META)
+
 function _cc_build(sys, template; optimizer = HiGHS_optimizer)
     output_dir = mktempdir(; cleanup = true)
     model = DecisionModel(template, sys; optimizer = optimizer)
@@ -263,11 +267,26 @@ end
             IOM.get_variable(container, PiecewiseLinearCostVariable, PSY.ThermalStandard)
         balance = IOM.get_constraint(
             container, HRSGHeatBalanceConstraint, PSY.CombinedCycleBlock)
-        sos2 = _cc_sos2(IOM.get_jump_model(container))
+        @test isempty(_cc_sos2(IOM.get_jump_model(container)))
+        adjacency = _cc_manual_sos2(container, PSY.ThermalStandard)
+        z = IOM.get_variable(
+            container, IOM.ManualSOS2BinaryVariable, PSY.ThermalStandard,
+            IOM.MANUAL_SOS2_WEIGHTS_META)
+        selection = IOM.get_constraint(
+            container, IOM.ManualSOS2SegmentSelectionConstraint, PSY.ThermalStandard,
+            IOM.MANUAL_SOS2_WEIGHTS_META)
+        n = length(fuel)
         for t in IOM.get_time_steps(container)
-            w = [weights["Park City", i, t] for i in eachindex(fuel)]
+            w = [weights["Park City", i, t] for i in 1:n]
             @test [_cc_coef(balance["cc__hrsg1", t], x) for x in w] ≈ -0.3 .* fuel
-            @test w in sos2
+            # One binary per segment, summing to the dispatch on status of 1.
+            @test JuMP.normalized_rhs(selection["Park City", t]) ≈ 1.0
+            for i in 1:n
+                row = adjacency["Park City", i, t]
+                @test _cc_coef(row, w[i]) ≈ 1.0
+                @test [-_cc_coef(row, z["Park City", j, t]) for j in 1:(n - 1)] ≈
+                      [Float64(j == i - 1 || j == i) for j in 1:(n - 1)]
+            end
         end
     end
 end
@@ -358,6 +377,39 @@ end
     relaxed = _cc_relaxed_run("piecewise_relaxed", 0.0)
     @test sos2 ≈ _cc_alta_power(840.0) atol = 1e-4
     @test relaxed ≈ _cc_alta_power(875.0) atol = 1e-4
+end
+
+@testset "Combined cycle piecewise exhaust returns finite duals" begin
+    template = PowerOperationsProblemTemplate(
+        NetworkModel(CopperPlateNetworkModel; duals = [CopperPlateBalanceConstraint]),
+    )
+    set_device_model!(template, PSY.PowerLoad, StaticPowerLoad)
+    set_device_model!(template, PSY.ThermalStandard, ThermalBasicUnitCommitment)
+    set_plant_model!(
+        template,
+        PlantModel(
+            PSY.CombinedCycleBlock,
+            SharedHRSGHeatBalance;
+            duals = [HRSGHeatBalanceConstraint],
+            attributes = Dict{String, Any}("exhaust_line" => "piecewise"),
+        ),
+    )
+    model, status, _ = _cc_build(
+        _cc_system(; duct = nothing, ct_curve = _CC_PWL), template;
+        optimizer = _CC_ZERO_GAP_HIGHS)
+    @test status == IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    @test isempty(_cc_sos2(IOM.get_jump_model(container)))
+    @test !isempty(_cc_manual_sos2(container, PSY.ThermalStandard))
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    outputs = OptimizationProblemOutputs(model)
+    for key in ("CopperPlateBalanceConstraint__System",
+        "HRSGHeatBalanceConstraint__CombinedCycleBlock")
+        table = read_dual(outputs, key; table_format = TableFormat.WIDE)
+        duals = Matrix(table[:, propertynames(table) .!= :DateTime])
+        @test !isempty(duals)
+        @test all(isfinite, duals)
+    end
 end
 
 @testset "Combined cycle piecewise exhaust needs an optimizer with integer support" begin

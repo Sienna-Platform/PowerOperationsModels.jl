@@ -3,11 +3,11 @@
 const EXHAUST_LINE_ATTRIBUTE = "exhaust_line"
 
 get_default_attributes(::Type{PSY.CombinedCycleBlock}, ::Type{SharedHRSGHeatBalance}) =
-    Dict{String, Any}(EXHAUST_LINE_ATTRIBUTE => "piecewise")
+    Dict{String, Any}(EXHAUST_LINE_ATTRIBUTE => "max_load")
 
 # How a CT's exhaust follows a piecewise fuel curve, set by the `"exhaust_line"` attribute.
 abstract type ExhaustLine end
-# The curve itself, with SOS2 rows on its breakpoint weights.
+# The curve itself, with binary SOS2 rows on its breakpoint weights.
 struct PiecewiseExhaust <: ExhaustLine end
 # The curve itself with no SOS2 rows, so mixing far breakpoints can overstate the exhaust.
 struct RelaxedPiecewiseExhaust <: ExhaustLine end
@@ -650,6 +650,7 @@ end
 
 # IOM adds SOS2 rows only for a non-convex piecewise cost. A convex CT curve needs them here
 # too under `"piecewise"`, or the model could mix far breakpoints to overstate the exhaust.
+# Binary rows, not a solver SOS2 set, so MILP duals can fix them.
 add_exhaust_sos2!(
     ::OptimizationContainer,
     ::DevicesModelContainer,
@@ -672,18 +673,19 @@ function add_exhaust_sos2!(
         throw(
             IS.ConflictingInputsError(
                 "CT $(name) in block $(PSY.get_name(block)) has a piecewise fuel curve, " *
-                "whose \"piecewise\" `$(EXHAUST_LINE_ATTRIBUTE)` needs SOS2 rows, but the " *
-                "optimizer does not support integer variables. Set the attribute to " *
-                "\"piecewise_relaxed\", \"max_load\" or \"min_load\", or give the CT a linear " *
-                "fuel curve",
+                "whose \"piecewise\" `$(EXHAUST_LINE_ATTRIBUTE)` needs binary SOS2 rows, " *
+                "but the optimizer does not support integer variables. Set the attribute " *
+                "to \"max_load\" (the default), \"piecewise_relaxed\" or \"min_load\", or " *
+                "give the CT a linear fuel curve",
             ),
         )
     end
     weights = get_variable(container, PiecewiseLinearCostVariable, D)
     n_points = length(PSY.get_points(device_breakpoints(devices_template, ct, value_curve)))
     for t in get_time_steps(container)
-        IOM.add_pwl_sos2_constraint!(
-            container, D, name, t, [weights[name, i, t] for i in 1:n_points])
+        IOM.add_manual_sos2_constraint!(
+            container, D, name, t, [weights[name, i, t] for i in 1:n_points],
+            commitment_term(container, devices_template, ct, t))
     end
     return
 end

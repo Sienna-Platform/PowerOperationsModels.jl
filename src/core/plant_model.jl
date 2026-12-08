@@ -4,7 +4,7 @@
 Establishes the model for a `PSY.PowerPlant` supplemental attribute type `P` under the plant
 formulation `F`. One `PlantModel` covers every attribute of its type in the system. A plant
 model couples the devices the attribute groups, so those devices must also carry a
-`DeviceModel` in the template.
+`DeviceModel` in the template; template validation rejects an available member without one.
 
 # Arguments
 
@@ -13,6 +13,9 @@ model couples the devices the attribute groups, so those devices must also carry
   - `duals::Vector{DataType}`: constraint types whose duals are written to the outputs.
   - `attributes::Dict{String, Any}`: formulation attributes, merged over the pair's
     `get_default_attributes`.
+
+`SharedHRSGHeatBalance` reads the `"exhaust_line"` attribute: `"max_load"` (the default),
+`"min_load"`, `"piecewise"` or `"piecewise_relaxed"`; see [`SharedHRSGHeatBalance`](@ref).
 
 # Example
 
