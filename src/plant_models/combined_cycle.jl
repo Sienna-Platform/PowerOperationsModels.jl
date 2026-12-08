@@ -363,33 +363,25 @@ _takes_heat(::Any) = false
 
 ##################################### Unit terms ###########################################
 
-# A unit has an `OnVariable` entry unless its formulation has none or skips it (must run).
-function has_on_variable(
+# Whether the unit's on status is its component status, with no commitment variable or
+# feedforward parameter: dispatch formulations and must-run units. The precedence of
+# `IOM.get_on_status`.
+function has_constant_commitment(
     container::OptimizationContainer,
     devices_template::DevicesModelContainer,
     device::D,
 ) where {D <: PSY.ThermalGen}
+    is_must_run(device) && return true
     formulation = get_formulation(devices_template[nameof(D)])
-    return has_container_key(container, OnVariable, D) &&
-           !skip_variable(OnVariable, device, formulation)
+    commits =
+        IOM.uses_commitment_variables(D) && IOM.uses_commitment_formulation(formulation)
+    return !commits && !has_container_key(container, OnStatusParameter, D)
 end
 
-# The `OnStatusParameter` of a feedforward has no entry for a must-run unit.
-has_on_parameter(container::OptimizationContainer, device::D) where {D <: PSY.ThermalGen} =
-    has_container_key(container, OnStatusParameter, D) && !_is_must_run(device)
-
-# A unit with no commitment variable or parameter is always on.
-has_constant_commitment(
-    container::OptimizationContainer,
-    devices_template::DevicesModelContainer,
-    device::PSY.ThermalGen,
-) =
-    !has_on_variable(container, devices_template, device) &&
-    !has_on_parameter(container, device)
-
 """
-The unit's commitment at `t`: its `OnVariable` entry, else its `OnStatusParameter` entry
-(a feedforward), else the constant `1.0` (dispatch formulations and must-run units).
+The unit's on status at `t`, from `IOM.get_on_status`: its commitment variable, else its
+`OnStatusParameter` scaled by its component status, else its component status, which is 0
+while it is out of service.
 """
 function commitment_term(
     container::OptimizationContainer,
@@ -397,13 +389,14 @@ function commitment_term(
     device::D,
     t::Int,
 ) where {D <: PSY.ThermalGen}
-    name = PSY.get_name(device)
-    if has_on_variable(container, devices_template, device)
-        return get_variable(container, OnVariable, D)[name, t]
-    elseif has_on_parameter(container, device)
-        return get_parameter_array(container, OnStatusParameter, D)[name, t]
-    end
-    return 1.0
+    return IOM.get_on_status(
+        container,
+        get_formulation(devices_template[nameof(D)]),
+        device,
+        t;
+        on_var_type = typeof(get_default_on_variable(device)),
+        commitment_first = true,
+    )
 end
 
 """
@@ -879,7 +872,8 @@ function add_constraints!(
     blocks::Vector{CombinedCycleBlockData},
     devices_template::DevicesModelContainer,
 )
-    # No row for a steam turbine that is always on, or that has a CT that is always on.
+    # No row for a steam turbine whose on status is fixed. A CT with a fixed on status adds
+    # that status, which is 0 while it is out of service.
     linked = Pair{PSY.ThermalGen, Vector{PSY.ThermalGen}}[]
     for data in blocks, (ca, feeding) in steam_units(data)
         cts = unique(IS.get_id, PSY.ThermalGen[ct for hrsg in feeding for ct in hrsg.cts])
@@ -893,7 +887,6 @@ function add_constraints!(
             )
             continue
         end
-        any(ct -> has_constant_commitment(container, devices_template, ct), cts) && continue
         push!(linked, ca => cts)
     end
     isempty(linked) && return

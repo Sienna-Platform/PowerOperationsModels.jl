@@ -483,3 +483,120 @@ end
     end
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 end
+
+# Out at steps 3 to 5 of each forecast window.
+const _CC_OUT_STEPS = 3:5
+
+function _cc_outage_system(name; kwargs...)
+    sys = _cc_system(; kwargs...)
+    _schedule_outage!(
+        sys, get_component(PSY.ThermalStandard, sys, name), _out_at(_CC_OUT_STEPS))
+    return sys
+end
+
+# The unit's component status at step `t`.
+function _cc_out_factor(t)
+    if t in _CC_OUT_STEPS
+        return 0.0
+    end
+    return 1.0
+end
+
+@testset "Combined cycle CT out of service under a dispatch formulation" begin
+    # A piecewise CT's weights sum to 0 while it is out, so its heat loss of 5 must go too.
+    # A linear CT recovers 0.3 * 50 - 5 = 10 of no-load exhaust only while in service.
+    for (curve, in_service_rhs) in ((_CC_PWL, -5.0), (PSY.LinearCurve(9.0, 50.0), 10.0))
+        sys = _cc_outage_system("Park City"; duct = nothing, ct_curve = curve)
+        model, status, _ = _cc_build(sys, _cc_dispatch_template(ThermalBasicDispatch))
+        @test status == IOM.ModelBuildStatus.BUILT
+        container = IOM.get_optimization_container(model)
+        balance = IOM.get_constraint(
+            container, HRSGHeatBalanceConstraint, PSY.CombinedCycleBlock)
+        for t in IOM.get_time_steps(container)
+            @test JuMP.normalized_rhs(balance["cc__hrsg1", t]) ≈
+                  in_service_rhs * _cc_out_factor(t)
+        end
+        @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    end
+end
+
+@testset "Combined cycle duct-fired steam turbine out of service under a dispatch formulation" begin
+    sys = _cc_outage_system("Alta")
+    model, status, _ = _cc_build(sys, _cc_dispatch_template(ThermalBasicDispatch))
+    @test status == IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    B = PSY.CombinedCycleBlock
+    draw = IOM.get_constraint(container, SteamHeatDrawConstraint, B)
+    lower = IOM.get_constraint(container, SteamHeatOnlyRangeConstraint, B, "lb")
+    upper = IOM.get_constraint(container, SteamHeatOnlyRangeConstraint, B, "ub")
+    for t in IOM.get_time_steps(container)
+        # Alta's 10 MMBtu/h of no-load heat, its 20 MW minimum and 30 MW heat-only cap.
+        @test JuMP.normalized_rhs(draw["Alta", t]) ≈ 10.0 * _cc_out_factor(t)
+        @test JuMP.normalized_rhs(lower["Alta", t]) ≈ 0.2 * _cc_out_factor(t)
+        @test JuMP.normalized_rhs(upper["Alta", t]) ≈ 0.3 * _cc_out_factor(t)
+    end
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+end
+
+@testset "Combined cycle CT out of service closes its duct share" begin
+    sys = _cc_outage_system("Park City"; ct_curve = PSY.LinearCurve(9.0, 50.0))
+    model, status, _ = _cc_build(sys, _cc_dispatch_template(ThermalBasicDispatch))
+    @test status == IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    limit = IOM.get_constraint(container, DuctFiringLimitConstraint, PSY.CombinedCycleBlock)
+    for t in IOM.get_time_steps(container)
+        # Each lit CT opens 0.05 per unit of Alta's 10 MW duct.
+        @test JuMP.normalized_rhs(limit["Alta", t]) ≈ 0.05 * (1.0 + _cc_out_factor(t))
+    end
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+end
+
+@testset "Combined cycle under ThermalCompactDispatch" begin
+    sys = _cc_outage_system("Park City"; duct = nothing)
+    model, status, _ = _cc_build(sys, _cc_dispatch_template(ThermalCompactDispatch))
+    @test status == IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    p = IOM.get_variable(container, PowerAboveMinimumVariable, PSY.ThermalStandard)
+    on = IOM.get_parameter_array(container, OnStatusParameter, PSY.ThermalStandard)
+    balance =
+        IOM.get_constraint(container, HRSGHeatBalanceConstraint, PSY.CombinedCycleBlock)
+    # Park City's fuel is 900 (0.65 u + p) + 50 u with u its on status, 0 while out.
+    for t in IOM.get_time_steps(container)
+        row = balance["cc__hrsg1", t]
+        u = on["Park City", t] * _cc_out_factor(t)
+        @test _cc_coef(row, p["Park City", t]) ≈ -0.3 * 900.0
+        @test JuMP.normalized_rhs(row) ≈ (0.3 * (900.0 * 0.65 + 50.0) - 5.0) * u
+    end
+    # No solve: every c_sys5_uc unit at its minimum overshoots the load, plant or not.
+end
+
+@testset "Combined cycle under an on-status feedforward" begin
+    template = _cc_dispatch_template(ThermalBasicDispatch)
+    set_device_model!(
+        template,
+        DeviceModel(
+            PSY.ThermalStandard,
+            ThermalBasicDispatch;
+            feedforwards = [
+                SemiContinuousFeedforward(;
+                    component_type = PSY.ThermalStandard,
+                    source = OnVariable,
+                    affected_values = [ActivePowerVariable],
+                ),
+            ],
+        ),
+    )
+    model, status, _ = _cc_build(_cc_system(; duct = nothing), template)
+    @test status == IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    on = IOM.get_parameter_array(container, OnStatusParameter, PSY.ThermalStandard)
+    p = IOM.get_variable(container, ActivePowerVariable, PSY.ThermalStandard)
+    balance =
+        IOM.get_constraint(container, HRSGHeatBalanceConstraint, PSY.CombinedCycleBlock)
+    for t in IOM.get_time_steps(container)
+        row = balance["cc__hrsg1", t]
+        @test _cc_coef(row, p["Park City", t]) ≈ -0.3 * 900.0
+        # 0.3 * 50 of no-load exhaust less the heat loss of 5, per unit of on status.
+        @test JuMP.normalized_rhs(row) ≈ 10.0 * on["Park City", t]
+    end
+end
