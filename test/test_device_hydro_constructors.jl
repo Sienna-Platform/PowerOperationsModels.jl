@@ -481,7 +481,7 @@ end
               (1, 2)
         base_power = IOM.get_global_normalization_constant(container)
         slack = IOM.get_variable(container, HydroEnergyShortageVariable, HydroDispatch)
-        @test axes(slack)[2] == [12, 24]
+        @test Set(eachindex(slack)) == Set([(get_name(hy), 12), (get_name(hy), 24)])
         for t in (12, 24)
             coef = obj_coef(
                 container, HydroEnergyShortageVariable, HydroDispatch, get_name(hy), t)
@@ -550,7 +550,7 @@ end
     steps_per_window = 144
     @test size(budget) == (1, 2)
     # One energy slack per window, indexed by the window's last step.
-    @test axes(slack)[2] == [144, 288]
+    @test Set(eachindex(slack)) == Set([(name, 144), (name, 288)])
     for (w, window) in enumerate((1:144, 145:288))
         con = budget[name, w]
         @test JuMP.normalized_rhs(con) ≈ steps_per_window * budget_per_step / base_power
@@ -634,7 +634,7 @@ end
 end
 
 # A cheap slack lets the unit run past its budget. The slack is the energy over budget in
-# each window, in MWh.
+# each window, in MWh, reported on the last step of the window.
 @testset "Hydro Dispatch Run Of River budget slack is MWh per window" begin
     budget_per_step = 0.5 # MWh
     sys = PSB.build_system(PSITestSystems, "c_sys5_hy"; add_single_time_series = true)
@@ -660,13 +660,15 @@ end
           IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
 
     outputs = OptimizationProblemOutputs(model)
-    power = read_variable(outputs, "ActivePowerVariable__HydroDispatch")[!, :value]
-    slack = read_variable(outputs, "HydroEnergyShortageVariable__HydroDispatch")[!, :value]
-    @test length(slack) == 2
-    for (w, window) in enumerate((1:12, 13:24))
-        over_budget = sum(power[window]) - 12 * budget_per_step # 1-hour steps
+    power = read_variable(outputs, "ActivePowerVariable__HydroDispatch")
+    slack = read_variable(outputs, "HydroEnergyShortageVariable__HydroDispatch")
+    @test slack[!, :DateTime] == power[!, :DateTime]
+    window_ends = [12, 24]
+    @test findall(!isnan, slack[!, :value]) == window_ends
+    for window in (1:12, 13:24)
+        over_budget = sum(power[window, :value]) - 12 * budget_per_step # 1-hour steps
         @test over_budget > 1.0
-        @test slack[w] ≈ over_budget atol = 1e-6
+        @test slack[last(window), :value] ≈ over_budget atol = 1e-6
     end
 end
 

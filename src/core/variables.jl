@@ -653,7 +653,8 @@ struct WaterSpillageVariable <: VariableType end
 Struct to dispatch the creation of a slack variable for energy storage levels < target storage levels
 
 On a run-of-river hydro generator it relaxes the energy budget instead: one value per budget
-window, indexed by the last time step of the window and reported in MWh.
+window, in MWh. Outputs report it on the last time step of the window and hold `NaN` on the
+other steps.
 
 Docs abbreviation: ``e^\\text{shortage}``
 """

@@ -1696,7 +1696,8 @@ end
 
 """
 Add the slack of the run-of-river energy budget: one energy value per budget window,
-indexed by the last time step of the window.
+indexed by the last time step of the window. The container is sparse, so each value is
+reported on that step.
 """
 function add_variables!(
     container::OptimizationContainer,
@@ -1707,10 +1708,10 @@ function add_variables!(
     window_ends = last.(_hydro_budget_windows(container, model))
     names = [PSY.get_name(d) for d in devices]
     variable = add_variable_container!(
-        container, HydroEnergyShortageVariable, V, names, window_ends)
+        container, HydroEnergyShortageVariable, V, names, window_ends; sparse = true)
     jump_model = get_jump_model(container)
     for name in names, t in window_ends
-        variable[name, t] = JuMP.@variable(
+        variable[(name, t)] = JuMP.@variable(
             jump_model,
             base_name = "HydroEnergyShortageVariable_$(nameof(V))_{$(name), $(t)}",
             lower_bound = 0.0
@@ -2906,9 +2907,8 @@ function add_proportional_cost!(
     return
 end
 
-# Balance and budget slacks cost the `slack_penalty` of the `DeviceModel`, scaled by
-# `base_power` like the cost data above. A budget slack is energy, so its penalty is per
-# MWh and is not scaled by the step length.
+# Balance slacks cost the `slack_penalty` of the `DeviceModel`, scaled by `base_power` like
+# the cost data above.
 function add_proportional_cost!(
     container::OptimizationContainer,
     ::Type{U},
@@ -2916,16 +2916,35 @@ function add_proportional_cost!(
     model::DeviceModel{T, <:AbstractHydroFormulation},
 ) where {
     T <: PSY.Component,
-    U <: Union{
-        HydroBalanceShortageVariable, HydroBalanceSurplusVariable,
-        HydroEnergyShortageVariable,
-    },
+    U <: Union{HydroBalanceShortageVariable, HydroBalanceSurplusVariable},
 }
     rate = get_slack_penalty(model) * get_global_normalization_constant(container)
     variable = get_variable(container, U, T)
     for d in devices
         name = PSY.get_name(d)
         for t in axes(variable)[2]
+            IOM.add_cost_term_invariant!(
+                container, variable[name, t], rate, ProductionCostExpression, T, name, t,
+            )
+        end
+    end
+    return
+end
+
+# The run-of-river budget slack costs the `slack_penalty` at the last step of each window.
+# It is energy, so the penalty is per MWh and is not scaled by the step length.
+function add_proportional_cost!(
+    container::OptimizationContainer,
+    ::Type{HydroEnergyShortageVariable},
+    devices::Vector{T},
+    model::DeviceModel{T, <:RunOfRiverBudgetFormulation},
+) where {T <: PSY.HydroGen}
+    rate = get_slack_penalty(model) * get_global_normalization_constant(container)
+    variable = get_variable(container, HydroEnergyShortageVariable, T)
+    window_ends = last.(_hydro_budget_windows(container, model))
+    for d in devices
+        name = PSY.get_name(d)
+        for t in window_ends
             IOM.add_cost_term_invariant!(
                 container, variable[name, t], rate, ProductionCostExpression, T, name, t,
             )
