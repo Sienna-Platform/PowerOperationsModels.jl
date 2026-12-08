@@ -293,7 +293,10 @@ end
 # bus that was already eliminated, or a pinned branch with no arc of its own in the matrix,
 # makes every contingency and time-varying rating on it silently unenforceable. A pinned bus
 # survives when it is retained, or when the zero-impedance reduction merged it into a
-# retained bus; a bus removed by any other reduction does not.
+# retained bus; a bus removed by any other reduction does not. A pinned two-terminal HVDC
+# line needs its terminals on two buses: PNM throws building a source whose zero-impedance
+# merge would join the terminals of an available HVDC line it did not select, so a source
+# merges them only when the line was unavailable at its build.
 function _validate_prebuilt_exceptions(
     reduction::PNM.NetworkReductionData,
     exceptions::_ReductionExceptions,
@@ -305,7 +308,12 @@ function _validate_prebuilt_exceptions(
         b for b in exceptions.buses if !(get(merges, b, b) in retained)
     ])
     dropped_branches = _branches_without_arcs(exceptions.branches, reduction)
-    isempty(dropped_buses) && isempty(dropped_branches) && return
+    joined_hvdc_lines = sort!([
+        "$(nameof(typeof(line))) \"$(PSY.get_name(line))\"" for
+        line in exceptions.hvdc_lines if _joins_terminals(merges, line)
+    ])
+    isempty(dropped_buses) && isempty(dropped_branches) && isempty(joined_hvdc_lines) &&
+        return
     dropped = String[]
     isempty(dropped_buses) ||
         push!(dropped, "Eliminated buses: $(join(dropped_buses, ", ")).")
@@ -314,18 +322,30 @@ function _validate_prebuilt_exceptions(
             dropped,
             "Branches with no arc of their own in the matrix: $(join(dropped_branches, ", ")).",
         )
+    isempty(joined_hvdc_lines) ||
+        push!(
+            dropped,
+            "Two-terminal HVDC lines whose terminals the matrix merges into one bus: \
+            $(join(joined_hvdc_lines, ", ")).",
+        )
     throw(
         IS.ConflictingInputsError(
             "The prebuilt network source does not keep what the model pins as reduction \
             exceptions. $(join(dropped, " ")) The model pins the components that the \
             NetworkModel's `irreducible_buses` selector selects, plus DC converter \
-            terminals, branches with rating time series, outaged and monitored components, \
-            controlled transformers and their regulated buses, and transmission interface \
+            terminals and VSC lines, branches with rating time series, outaged and \
+            monitored components, controlled transformers and their regulated buses, and transmission interface \
             branches. Rebuild the matrix with these components selected by \
             `irreducible_buses`, or pass a `SystemNetworkSource` so the build derives the \
             reduction itself.",
         ),
     )
+end
+
+# Whether the zero-impedance merge put both terminals of `line` on one bus.
+function _joins_terminals(merges::AbstractDict{Int, Int}, line::PSY.TwoTerminalHVDC)
+    from_no, to_no = _hvdc_terminals(line)
+    return get(merges, from_no, from_no) == get(merges, to_no, to_no)
 end
 
 # The labels of the `branches` that have no arc of their own in the reduction, sorted.
@@ -395,8 +415,8 @@ end
 
 # A prebuilt source fixed the reduction before the build, so its Ybus is reproduced from
 # the source's own reduction rather than from the model: its irreducible buses, its kept
-# branches and its closed switches, which `_validate_prebuilt_topology` found equal to the
-# scheduled ones. The scheduled branches are not added: the validation found an arc of their
+# branches and HVDC lines and its closed switches, which `_validate_prebuilt_topology` found
+# equal to the scheduled ones. The scheduled branches are not added: the validation found an arc of their
 # own in the source, and selecting a branch the source did not select could change the
 # reduction. The result is checked against that reduction: anything the spec cannot reproduce
 # must fail loudly rather than hand downstream code a Ybus describing a different network
@@ -413,6 +433,7 @@ function _prebuilt_ybus(
         _ReductionExceptions(
             _source_irreducible_buses(reduction),
             _source_kept_branches(reduction, sys),
+            _source_kept_hvdc_lines(reduction, sys),
         ),
         ScheduledComponents(
             PSY.Component[],

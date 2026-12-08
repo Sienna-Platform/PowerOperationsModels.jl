@@ -1,4 +1,8 @@
-_no_exceptions() = POM._ReductionExceptions(Set{Int}(), Set{PSY.ACTransmission}())
+_no_exceptions() = POM._ReductionExceptions(
+    Set{Int}(),
+    Set{PSY.ACTransmission}(),
+    Set{PSY.TwoTerminalHVDC}(),
+)
 
 function _instantiated_network(sys, network)
     template = get_thermal_dispatch_template_network(network)

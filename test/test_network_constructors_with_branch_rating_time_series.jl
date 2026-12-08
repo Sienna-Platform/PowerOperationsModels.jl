@@ -961,7 +961,11 @@ end
         StaticBranch;
         time_series_names = Dict(BranchRatingTimeSeriesParameter => "branch_rating"),
     )
-    exceptions = POM._ReductionExceptions(Set{Int}(), Set{PSY.ACTransmission}())
+    exceptions = POM._ReductionExceptions(
+        Set{Int}(),
+        Set{PSY.ACTransmission}(),
+        Set{PSY.TwoTerminalHVDC}(),
+    )
     POM._pin_time_series_branch_buses!(exceptions, device_model, sys)
 
     @test PSY.get_number(PSY.get_from(PSY.get_arc(line))) in exceptions.buses
@@ -973,7 +977,11 @@ end
         StaticBranch;
         time_series_names = Dict(BranchRatingTimeSeriesParameter => "absent_series"),
     )
-    absent = POM._ReductionExceptions(Set{Int}(), Set{PSY.ACTransmission}())
+    absent = POM._ReductionExceptions(
+        Set{Int}(),
+        Set{PSY.ACTransmission}(),
+        Set{PSY.TwoTerminalHVDC}(),
+    )
     POM._pin_time_series_branch_buses!(absent, absent_model, sys)
     @test isempty(absent)
 end

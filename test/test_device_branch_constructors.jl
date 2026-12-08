@@ -1152,7 +1152,9 @@ end
     @test occursin("ConflictingInputsError", log_contents)
     # The log prints the error with its quotes escaped.
     @test occursin("Line \\\"1\\\"", log_contents)
-    exceptions = POM._ReductionExceptions(Set{Int}(), Set{PSY.ACTransmission}([line]))
+    exceptions = POM._ReductionExceptions(Set{Int}(), Set{PSY.ACTransmission}([line]),
+        Set{PSY.TwoTerminalHVDC}(),
+    )
     err = try
         POM._validate_prebuilt_exceptions(PNM.get_network_reduction_data(core), exceptions)
     catch e

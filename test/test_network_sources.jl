@@ -1,5 +1,9 @@
 _bus_exceptions(buses = Int[]) =
-    POM._ReductionExceptions(Set{Int}(buses), Set{PSY.ACTransmission}())
+    POM._ReductionExceptions(
+        Set{Int}(buses),
+        Set{PSY.ACTransmission}(),
+        Set{PSY.TwoTerminalHVDC}(),
+    )
 
 @testset "SystemNetworkSource builds a Ybus with the requested reductions" begin
     sys = PSB.build_system(PSITestSystems, "case11_network_reductions")
@@ -83,11 +87,12 @@ end
     exceptions = POM._ReductionExceptions(
         Set([1, 2]),
         Set{PSY.ACTransmission}(PSY.get_components(PSY.Line, sys)),
+        Set{PSY.TwoTerminalHVDC}(),
     )
     selector = POM._irreducible_selector(sys, exceptions)
     @test IS.get_name(selector) == "irreducible_buses"
     @test Set(IS.get_name.(IS.get_groups(selector, sys))) ==
-          Set(["irreducible_bus_numbers", "irreducible_branches"])
+          Set(["irreducible_bus_numbers", "irreducible_branches", "irreducible_hvdc_lines"])
 end
 
 @testset "PTDFNetworkData shares one reduction between PTDF and MODF" begin
@@ -679,4 +684,84 @@ end
     nm = get_network_model(get_template(model))
     modf = IOM.get_contingency_matrix(nm)
     @test POM.PNM.get_cutoff(POM.PNM.get_core(modf)) == POM.PNM.AbsoluteCutoff(1e-4)
+end
+
+# The test VSC system, whose VSC line "1" joins buses 1 and 2, with a zero-impedance line
+# beside it on the same arc.
+function _vsc_sys_with_parallel_jumper()
+    sys = _generate_test_vsc_sys()
+    vsc = PSY.get_component(PSY.TwoTerminalVSCLine, sys, "1")
+    jumper = get_copied_line(PSY.get_component(PSY.Line, sys, "2"))
+    PSY.set_arc!(jumper, PSY.get_arc(vsc))
+    PSY.add_component!(sys, jumper)
+    _make_jumper!(sys, PSY.get_name(jumper))
+    return sys, vsc
+end
+
+_vsc_exceptions(vsc) = POM._ReductionExceptions(
+    Set(POM._hvdc_terminals(vsc)),
+    Set{PSY.ACTransmission}(),
+    Set{PSY.TwoTerminalHVDC}([vsc]),
+)
+
+@testset "A VSC line keeps a parallel zero-impedance branch from joining its terminals" begin
+    sys, vsc = _vsc_sys_with_parallel_jumper()
+    model = _build_vsc_model(_vsc_milp(), DCPNetworkModel, HiGHS_optimizer; sys = sys)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    @test _zero_impedance_survivor(model, 1) != _zero_impedance_survivor(model, 2)
+    reduction = POM.get_network_reduction(POM.get_network_model(IOM.get_template(model)))
+    @test POM.PNM.get_user_kept_hvdc_terminals(POM.PNM.get_reductions(reduction)) ==
+          Set([POM._hvdc_terminals(vsc)])
+end
+
+@testset "A prebuilt source that selected the VSC line rebuilds its Ybus" begin
+    sys, vsc = _vsc_sys_with_parallel_jumper()
+    ybus = POM.PNM.Ybus(sys; irreducible_buses = PSY.make_selector(PSY.TwoTerminalVSCLine))
+    core = POM.PNM.VirtualFactorCore(ybus; system_uuid = PSY.get_system_uuid(sys))
+    source = POM.PrebuiltCoreSource(core)
+    @test POM._source_kept_hvdc_lines(POM.PNM.get_network_reduction_data(core), sys) ==
+          Set{PSY.TwoTerminalHVDC}([vsc])
+    rebuilt = POM._source_ybus(source, sys, _vsc_exceptions(vsc), POM.ScheduledComponents())
+    @test _bus_map(rebuilt) == _bus_map(core)
+end
+
+@testset "A prebuilt source that merged a VSC line's terminals names the line" begin
+    sys, vsc = _vsc_sys_with_parallel_jumper()
+    # Unavailable at the source's build, the line plays no part in its merge.
+    PSY.set_available!(vsc, false)
+    core = POM.PNM.VirtualFactorCore(
+        POM.PNM.Ybus(sys);
+        system_uuid = PSY.get_system_uuid(sys),
+    )
+    PSY.set_available!(vsc, true)
+    err = try
+        POM._validate_prebuilt_exceptions(
+            POM.PNM.get_network_reduction_data(core),
+            _vsc_exceptions(vsc),
+        )
+    catch e
+        e
+    end
+    @test err isa IS.ConflictingInputsError
+    @test occursin(
+        "Two-terminal HVDC lines whose terminals the matrix merges into one bus: \
+        TwoTerminalVSCLine \"1\".",
+        err.msg,
+    )
+end
+
+@testset "A prebuilt source that left a VSC line unselected passes when nothing joins its terminals" begin
+    sys = _generate_test_vsc_sys()
+    vsc = PSY.get_component(PSY.TwoTerminalVSCLine, sys, "1")
+    core = POM.PNM.VirtualFactorCore(
+        POM.PNM.Ybus(sys);
+        system_uuid = PSY.get_system_uuid(sys),
+    )
+    @test isnothing(
+        POM._validate_prebuilt_exceptions(
+            POM.PNM.get_network_reduction_data(core),
+            _vsc_exceptions(vsc),
+        ),
+    )
 end

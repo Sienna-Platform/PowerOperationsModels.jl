@@ -85,6 +85,21 @@ function _source_kept_branches(reduction::PNM.NetworkReductionData, sys::PSY.Sys
     return branches
 end
 
+"The two-terminal HVDC lines whose terminals an already-applied reduction was built to keep apart."
+function _source_kept_hvdc_lines(reduction::PNM.NetworkReductionData, sys::PSY.System)
+    terminals = PNM.get_user_kept_hvdc_terminals(PNM.get_reductions(reduction))
+    lines = Set{PSY.TwoTerminalHVDC}()
+    for line in PSY.get_available_components(PSY.TwoTerminalHVDC, sys)
+        _hvdc_terminals(line) in terminals && push!(lines, line)
+    end
+    return lines
+end
+
+function _hvdc_terminals(line::PSY.TwoTerminalHVDC)
+    arc = PSY.get_arc(line)
+    return (PSY.get_number(PSY.get_from(arc)), PSY.get_number(PSY.get_to(arc)))
+end
+
 # The sparsification cutoff for a core this build factorizes itself. A prebuilt source
 # carries a core whose cutoff the caller already fixed, so it falls back to PNM's auto
 # rule: the value is consulted only on the paths that factorize a core of their own.
@@ -116,6 +131,12 @@ end
 
 (f::_BranchFilter)(branch::PSY.ACTransmission) = branch in f.branches
 
+struct _HVDCLineFilter <: Function
+    lines::Set{PSY.TwoTerminalHVDC}
+end
+
+(f::_HVDCLineFilter)(line::PSY.TwoTerminalHVDC) = line in f.lines
+
 # The build's reduction exceptions plus the scheduled branches, pinned like any other branch:
 # each available one keeps its arc through every reduction. PNM keeps the buses its ends merge
 # into from the radial and degree-two reductions; the zero-impedance merge can still join each
@@ -126,7 +147,7 @@ function _with_scheduled_branches(exc::_ReductionExceptions, scheduled::Schedule
     for branch in get_scheduled_branches(scheduled)
         _push_kept_branch!(branches, branch)
     end
-    return _ReductionExceptions(exc.buses, branches)
+    return _ReductionExceptions(exc.buses, branches, exc.hvdc_lines)
 end
 
 # The selector drops an unknown bus number without a message, so check the numbers first.
@@ -150,6 +171,11 @@ function _irreducible_selector(sys::PSY.System, exc::_ReductionExceptions)
             _BranchFilter(copy(exc.branches)),
             PSY.ACTransmission;
             name = "irreducible_branches",
+        ),
+        PSY.make_selector(
+            _HVDCLineFilter(copy(exc.hvdc_lines)),
+            PSY.TwoTerminalHVDC;
+            name = "irreducible_hvdc_lines",
         );
         name = "irreducible_buses",
     )

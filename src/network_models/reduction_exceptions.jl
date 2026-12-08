@@ -3,8 +3,11 @@ Buses and branches that must survive PNM network reductions because something th
 models is pinned to them. One rule per method.
 
 This set is the sole authority on reduction exceptions: the components that the
-`irreducible_buses` selector of the `NetworkModel` selects, plus the buses and branches these
-rules derive. A pinned AC branch keeps its arc: the reduction never merges its two ends. PNM's
+`irreducible_buses` selector of the `NetworkModel` selects, plus the buses, branches and
+two-terminal HVDC lines these rules derive. A pinned AC branch keeps its arc: the reduction
+never merges its two ends. A pinned two-terminal HVDC line keeps its two terminals apart the
+same way; PNM throws when a zero-impedance path joins the terminals of an HVDC line nobody
+pinned. PNM's
 own `_collect_protected_set` protects the buses and arcs of every system Outage; this protects
 only what the template actually models, so a contingency the model never enforces cannot block
 a reduction.
@@ -13,9 +16,11 @@ a reduction.
 struct _ReductionExceptions
     buses::Set{Int}
     branches::Set{PSY.ACTransmission}
+    hvdc_lines::Set{PSY.TwoTerminalHVDC}
 end
 
-Base.isempty(exc::_ReductionExceptions) = isempty(exc.buses) && isempty(exc.branches)
+Base.isempty(exc::_ReductionExceptions) =
+    isempty(exc.buses) && isempty(exc.branches) && isempty(exc.hvdc_lines)
 
 # An available AC branch keeps its arc; every other component pins buses only.
 function _push_kept_branch!(branches::Set{PSY.ACTransmission}, branch::PSY.ACTransmission)
@@ -25,9 +30,26 @@ end
 
 _push_kept_branch!(::Set{PSY.ACTransmission}, ::PSY.Component) = nothing
 
+# An available two-terminal HVDC line keeps its terminals apart.
+function _push_kept_hvdc_line!(
+    lines::Set{PSY.TwoTerminalHVDC},
+    line::PSY.TwoTerminalHVDC,
+)
+    PSY.get_available(line) && push!(lines, line)
+    return
+end
+
+_push_kept_hvdc_line!(::Set{PSY.TwoTerminalHVDC}, ::PSY.Component) = nothing
+
+function _push_kept_components!(exc::_ReductionExceptions, component::PSY.Component)
+    _push_kept_branch!(exc.branches, component)
+    _push_kept_hvdc_line!(exc.hvdc_lines, component)
+    return
+end
+
 function _push_component_buses!(exc::_ReductionExceptions, component::PSY.Component)
     _push_component_buses!(exc.buses, component)
-    _push_kept_branch!(exc.branches, component)
+    _push_kept_components!(exc, component)
     return
 end
 
@@ -89,9 +111,10 @@ function _collect_reduction_exceptions(
     exc = _ReductionExceptions(
         PNM.get_irreducible_bus_numbers(sys, selector),
         Set{PSY.ACTransmission}(),
+        Set{PSY.TwoTerminalHVDC}(),
     )
     for component in PSY.get_available_components(selector, sys)
-        _push_kept_branch!(exc.branches, component)
+        _push_kept_components!(exc, component)
     end
     _pin_dc_converter_buses!(exc, sys)
     _pin_regulated_buses!(exc, sys)
@@ -129,11 +152,15 @@ _pin_interface_branch_buses!(::_ReductionExceptions, ::ServiceModel) = nothing
 # removing one drops the converter from the model without a word. A zero-impedance branch
 # can still merge the terminal into a neighbour; the converter then reads the voltage of,
 # and injects at, the bus the merge kept, which is exact because merged buses share one
-# voltage. Keyed on the system rather than on a DeviceModel — the exposure exists whether
-# or not the template happens to model the converter's type. Unconditional, unlike
-# PowerFlows' matching set, which skips `g == 0` VSC lines because it treats an open DC link
-# as unmodelable; POM builds device models for whatever the template declares and has no
-# such exclusion.
+# voltage. The two terminals of a VSC line are never merged into one bus: its from and to
+# converters regulate their own terminals and the DC link carries power between them, so a
+# zero-impedance branch that would join them keeps its arc. This rule does not pin LCC or
+# generic two-terminal HVDC lines: a zero-impedance path between their terminals is a data
+# error, and PNM throws on it, as PowerFlows does. Keyed on the system rather than on a
+# DeviceModel — the exposure exists whether or not the template happens to model the
+# converter's type. Unconditional, unlike PowerFlows' matching set, which skips `g == 0` VSC
+# lines because it treats an open DC link as unmodelable; POM builds device models for
+# whatever the template declares and has no such exclusion.
 function _pin_dc_converter_buses!(exc::_ReductionExceptions, sys::PSY.System)
     for line in PSY.get_available_components(PSY.TwoTerminalVSCLine, sys)
         _push_component_buses!(exc, line)
