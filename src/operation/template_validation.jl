@@ -147,7 +147,7 @@ _check_reservoir_level_data_types(::DeviceModel, ::PSY.System) = nothing
 function _check_reservoir_level_data_types(
     ::DeviceModel{<:PSY.HydroReservoir, F},
     sys::PSY.System,
-) where {F <: AbstractHydroReservoirFormulation}
+) where {F <: Union{HydroEnergyModelReservoir, HydroWaterModelReservoir}}
     for d in get_available_reservoirs(sys)
         _check_level_data_type(d, F, "")
     end

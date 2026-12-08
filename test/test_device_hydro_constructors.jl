@@ -922,12 +922,6 @@ end
         ),
         (
             head_sys,
-            HydroWaterFactorModel,
-            HydroWaterFactorModel,
-            PSY.ReservoirDataType.ENERGY,
-        ),
-        (
-            head_sys,
             HydroTurbineWaterLinearDispatch,
             HydroEnergyModelReservoir,
             PSY.ReservoirDataType.ENERGY,
@@ -946,7 +940,7 @@ end
 
 @testset "HydroTurbineWaterLinearDispatch: max head from volume reservoirs" begin
     head_fraction = 0.5
-    function flow_coefficient(sys)
+    function build_linear_turbine_model(sys)
         template = PowerOperationsProblemTemplate()
         set_device_model!(
             template,
@@ -962,7 +956,9 @@ end
         model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
         @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
               ModelBuildStatus.BUILT
-        container = IOM.get_optimization_container(model)
+        return IOM.get_optimization_container(model)
+    end
+    function flow_coefficient(container, sys)
         constraint =
             IOM.get_constraint(container, TurbinePowerOutputConstraint, HydroTurbine)
         flow = IOM.get_variable(container, HydroTurbineFlowRateVariable, HydroTurbine)
@@ -973,6 +969,31 @@ end
             constraint[turbine_name, t],
             flow[turbine_name, res_name, t],
         )
+    end
+    function head_to_volume_terms(container, sys)
+        constraint =
+            IOM.get_constraint(container, ReservoirHeadToVolumeConstraint, HydroReservoir)
+        volume =
+            IOM.get_variable(container, HydroReservoirVolumeVariable, HydroReservoir)
+        head = IOM.get_variable(container, HydroReservoirHeadVariable, HydroReservoir)
+        t = first(IOM.get_time_steps(container))
+        res_name = PSY.get_name(only(get_components(HydroReservoir, sys)))
+        con = constraint[res_name, t]
+        return (
+            volume = JuMP.normalized_coefficient(con, volume[res_name, t]),
+            head = JuMP.normalized_coefficient(con, head[res_name, t]),
+            rhs = JuMP.normalized_rhs(con),
+        )
+    end
+    function initial_volume(container)
+        ic = only(
+            IOM.get_initial_condition(
+                container,
+                InitialReservoirVolume(),
+                HydroReservoir,
+            ),
+        )
+        return IOM.get_condition(ic)
     end
 
     head_sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
@@ -987,26 +1008,51 @@ end
             head_fraction * (head_limits.max - intake) + intake -
             PSY.get_powerhouse_elevation(turbine)
         ) / (1e6 * PSY.get_base_power(head_sys))
-    @test flow_coefficient(head_sys) ≈ expected
+    @test flow_coefficient(build_linear_turbine_model(head_sys), head_sys) ≈ expected
 
     slope, intercept = 2.0e5, -1.0e6
+
+    head_intercept_sys = deepcopy(head_sys)
+    head_intercept_res = only(get_components(HydroReservoir, head_intercept_sys))
+    PSY.set_head_to_volume_factor!(
+        head_intercept_res,
+        IS.LinearFunctionData(slope, intercept),
+    )
+    container = build_linear_turbine_model(head_intercept_sys)
+    terms = head_to_volume_terms(container, head_intercept_sys)
+    @test terms.volume ≈ 1.0
+    @test terms.head ≈ -slope * POM.M3_TO_KM3
+    @test terms.rhs ≈ intercept * POM.M3_TO_KM3
+    @test initial_volume(container) ≈
+          (slope * PSY.get_initial_level(res) * head_limits.max + intercept) *
+          POM.M3_TO_KM3
+
     linear_sys = deepcopy(head_sys)
     linear_res = only(get_components(HydroReservoir, linear_sys))
     PSY.set_head_to_volume_factor!(linear_res, IS.LinearFunctionData(slope, intercept))
-    PSY.set_storage_level_limits!(
-        linear_res,
-        (
-            min = slope * head_limits.min + intercept,
-            max = slope * head_limits.max + intercept,
-        ),
+    volume_limits = (
+        min = slope * head_limits.min + intercept,
+        max = slope * head_limits.max + intercept,
     )
+    PSY.set_storage_level_limits!(linear_res, volume_limits)
     PSY.set_level_data_type!(linear_res, PSY.ReservoirDataType.USABLE_VOLUME)
-    @test flow_coefficient(linear_sys) ≈ expected
+    container = build_linear_turbine_model(linear_sys)
+    @test flow_coefficient(container, linear_sys) ≈ expected
+    terms = head_to_volume_terms(container, linear_sys)
+    reservoir_max_head =
+        (terms.rhs - terms.volume * volume_limits.max * POM.M3_TO_KM3) / terms.head
+    @test reservoir_max_head ≈ head_limits.max
 end
 
-@testset "Reservoir volume-to-head conversion rejects unusable head_to_volume_factor" begin
+@testset "Reservoir head/volume conversion rejects unusable head_to_volume_factor" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
     res = only(get_components(HydroReservoir, sys))
+    @test POM._head_to_volume(IS.LinearFunctionData(2.0, -3.0), 5.0, res) ≈ 7.0
+    @test_throws ArgumentError POM._head_to_volume(
+        IS.PiecewiseLinearData([(0.0, 0.0), (1.0, 2.0)]),
+        1.0,
+        res,
+    )
     @test_throws ArgumentError POM._volume_to_head(IS.LinearFunctionData(-1.0), 1.0, res)
     @test_throws ArgumentError POM._volume_to_head(
         IS.PiecewiseLinearData([(0.0, 0.0), (1.0, 2.0)]),
