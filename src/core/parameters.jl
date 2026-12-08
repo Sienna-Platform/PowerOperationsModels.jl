@@ -14,31 +14,37 @@
 Parameter to define active power time series
 """
 struct ActivePowerTimeSeriesParameter <: TimeSeriesParameter end
+IOM.scaled_by_component_status(::Type{ActivePowerTimeSeriesParameter}) = true
 
 """
 Parameter to define reactive power time series
 """
 struct ReactivePowerTimeSeriesParameter <: TimeSeriesParameter end
+IOM.scaled_by_component_status(::Type{ReactivePowerTimeSeriesParameter}) = true
 
 """
 Parameter to define active power out time series
 """
 struct ActivePowerOutTimeSeriesParameter <: TimeSeriesParameter end
+IOM.scaled_by_component_status(::Type{ActivePowerOutTimeSeriesParameter}) = true
 
 """
 Parameter to define active power in time series
 """
 struct ActivePowerInTimeSeriesParameter <: TimeSeriesParameter end
+IOM.scaled_by_component_status(::Type{ActivePowerInTimeSeriesParameter}) = true
 
 """
 Parameter to define active power in time series
 """
 struct ShiftUpActivePowerTimeSeriesParameter <: TimeSeriesParameter end
+IOM.scaled_by_component_status(::Type{ShiftUpActivePowerTimeSeriesParameter}) = true
 
 """
 Parameter to define active power in time series
 """
 struct ShiftDownActivePowerTimeSeriesParameter <: TimeSeriesParameter end
+IOM.scaled_by_component_status(::Type{ShiftDownActivePowerTimeSeriesParameter}) = true
 
 """
 Parameter to define requirement time series
@@ -187,7 +193,8 @@ Parameter to define energy storage target level time series for hydro reservoirs
 struct EnergyTargetTimeSeriesParameter <: TimeSeriesParameter end
 
 """
-Parameter to define energy budget time series for hydro generators
+Parameter to define the energy budget time series of a hydro generator or an energy
+reservoir. The series is energy per time step (MWh).
 """
 struct EnergyBudgetTimeSeriesParameter <: TimeSeriesParameter end
 
@@ -290,7 +297,6 @@ Parameter to define cost function coefficient
 struct CostFunctionParameter <: ObjectiveFunctionParameter end
 
 # startup, shutdown, fuel cost parameters: in IOM
-# Offer curve parameter types (CostAtMin, PiecewiseLinearSlope, PiecewiseLinearBreakpoint): moved into IOM
 
 #################################################################################
 # Event Parameters
@@ -325,10 +331,32 @@ struct AvailableStatusChangeCountdownParameter <: EventParameter end
 "Time-series parameter for the maximum active power available from a hybrid system's
 renewable subcomponent, normalized by the renewable unit's `max_active_power` rating."
 struct HybridRenewableActivePowerTimeSeriesParameter <: TimeSeriesParameter end
+IOM.scaled_by_component_status(::Type{HybridRenewableActivePowerTimeSeriesParameter}) = true
 
 "Time-series parameter for a hybrid system's electric-load subcomponent demand,
 normalized by the load's `max_active_power`."
 struct HybridElectricLoadTimeSeriesParameter <: TimeSeriesParameter end
+IOM.scaled_by_component_status(::Type{HybridElectricLoadTimeSeriesParameter}) = true
+
+#################################################################################
+# Component Status Parameters
+#################################################################################
+
+"""
+Status of a component at each time step of the model window, derived from its availability
+and switch status schedules: 1.0 in service, 0.0 out. Values are read at build time to
+shape the model, so containers always hold `Float64` and a model carrying them is rebuilt
+every simulation step.
+"""
+abstract type ComponentStatusParameter <: ParameterType end
+
+"""Status of a branch (each parallel member separately)."""
+struct BranchStatusParameter <: ComponentStatusParameter end
+
+"""Status of a static injector."""
+struct InjectorStatusParameter <: ComponentStatusParameter end
+
+IOM.requires_rebuild(::Type{<:ComponentStatusParameter}) = true
 
 #################################################################################
 # Method extensions for should_write_resulting_value
@@ -337,6 +365,7 @@ struct HybridElectricLoadTimeSeriesParameter <: TimeSeriesParameter end
 should_write_resulting_value(::Type{<:TimeSeriesParameter}) = true
 should_write_resulting_value(::Type{<:VariableValueParameter}) = true
 should_write_resulting_value(::Type{<:EventParameter}) = true
+should_write_resulting_value(::Type{<:ComponentStatusParameter}) = true
 
 should_write_resulting_value(::Type{<:FuelCostParameter}) = true
 should_write_resulting_value(::Type{<:ShutdownCostParameter}) = true

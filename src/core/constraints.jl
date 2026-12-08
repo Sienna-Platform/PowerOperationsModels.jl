@@ -26,8 +26,16 @@ The specified constraint is generally formulated as:
 struct AreaParticipationAssignmentConstraint <: ConstraintType end
 struct BalanceAuxConstraint <: ConstraintType end
 # Links a device's per-service reserve OFFER blocks to its reserve award:
-# `Σ_k δ[(service, device, k, t)] == ActivePowerReserveVariable[(service, device, t)]`.
-struct ReserveOfferLinkingConstraint <: ConstraintType end
+# `ActivePowerReserveVariable[(service, device, t)] == Σ_k δ[(service, device, k, t)]`.
+# The row is stored in this order, so its dual has the opposite sign of the psy5 row.
+struct ReserveOfferLinkingConstraint <: IOM.AbstractPiecewiseLinearBlockConstraint end
+
+"""
+Limits each block of a per-device reserve offer to the width of its offer curve step.
+Sparse, keyed `(service_name, device_name, block, time_step)`:
+`PiecewiseLinearBlockReserveOffer` at most `P_{k+1} - P_k`.
+"""
+struct ReserveOfferBlockWidthConstraint <: IOM.AbstractPiecewiseLinearBlockWidthConstraint end
 
 """
 Sells a device's reserve offer block once across the services it is linked into. Built when
@@ -291,12 +299,20 @@ with controls enabled.
 struct VoltageControlConstraint <: TransformerControlConstraint end
 """
 Imposed by transformer circuits with REACTIVE_POWER_FLOW control on a branch
-formulation with controls enabled.
+formulation with controls enabled. The lower and upper rows of the target band are stored
+under the meta `"lb"` and `"ub"`, one row per circuit and time step.
+At a step where the limit does not apply (the circuit is out, another entry carries the
+arc's flow, or the arc lies on an island without a reference bus), the row holds no flow
+term, binds nothing and reports a zero dual.
 """
 struct ReactivePowerFlowControlConstraint <: TransformerControlConstraint end
 """
 Imposed by transformer circuits with ACTIVE_POWER_FLOW control on a branch
-formulation with controls enabled.
+formulation with controls enabled. The lower and upper rows of the target band are stored
+under the meta `"lb"` and `"ub"`, one row per circuit and time step.
+At a step where the limit does not apply (the circuit is out, another entry carries the
+arc's flow, or the arc lies on an island without a reference bus), the row holds no flow
+term, binds nothing and reports a zero dual.
 """
 struct ActivePowerFlowControlConstraint <: TransformerControlConstraint end
 """
@@ -317,7 +333,11 @@ primitive, so neither this constraint nor [`RegulatedVoltageMagnitude`](@ref) is
 struct RegulatedVoltageMagnitudeConstraint <: ConstraintType end
 """IVR terminal-current apparent-power limit: cr² + ci² ≤ c_rating² where c_rating = rate_a / vmin."""
 struct CurrentLimitConstraint <: ConstraintType end
-"""Branch voltage-angle-difference limits: angmin ≤ va_fr - va_to ≤ angmax."""
+"""
+Branch voltage-angle-difference limits: angmin ≤ va_fr - va_to ≤ angmax. At a step where no
+limit applies (the arc is out, or the entry in service on it carries no angle limit), the
+row holds no angle term, binds nothing and reports a zero dual.
+"""
 struct AngleDifferenceConstraint <: ConstraintType end
 """LPAC convex cosine relaxation: cs ≤ 1 - (1-cos(vad_max))/vad_max² · (va_fr - va_to)²."""
 struct CosineRelaxationConstraint <: ConstraintType end
@@ -336,8 +356,6 @@ r_{d,t} \\le \\text{RequirementTimeSeriesParameter}_{t} \\cdot \\text{PF}\\quad 
 struct ParticipationFractionConstraint <: ConstraintType end
 
 # PiecewiseLinearCostConstraint: moved into IOM.
-
-# AbstractPiecewiseLinearBlockOfferConstraint and concrete subtypes: moved into IOM
 
 """
 Struct to create the PiecewiseLinearUpperBoundConstraint associated with a specified variable.
@@ -868,15 +886,28 @@ struct WaterTargetConstraint <: ConstraintType end
 struct EnergyShortageVariableLimitsConstraint <: ConstraintType end
 
 """
-Struct to create the constraint that limits the budget for reservoir formulations.
+Struct to create the constraint that limits the energy a hydro generator or an energy
+reservoir releases. The budget series is energy per time step.
 
 For more information check [HydroPowerSimulations Formulations](@ref HydroPowerSimulations-Formulations).
 
-The specified constraint is formulated as:
+On a hydro generator, which has no reservoir and no efficiency, the budget caps the
+generation:
 
 ```math
-\\sum_{t=1}^T p^\\text{hy}_t \\le \\sum_{t=1}^T \\text{EnergyBudgetTimeSeriesParameter}_t,
+\\sum_{t=1}^T p^\\text{hy}_t \\Delta t \\le \\sum_{t=1}^T \\text{EnergyBudgetTimeSeriesParameter}_t,
 ```
+
+On an energy reservoir the budget caps the water energy drawn from it, not the energy
+delivered. A turbine or pump-turbine ``u`` generating ``p_{u,t}`` at turbine efficiency
+``\\eta_u`` draws ``p_{u,t} / \\eta_u``, and a pump-turbine ``k`` pumping ``p^\\text{pump}_{k,t}``
+out of the reservoir at pump efficiency ``\\eta^\\text{pump}_k`` draws ``\\eta^\\text{pump}_k p^\\text{pump}_{k,t}``:
+
+```math
+\\sum_{t=1}^T \\Delta t \\left( \\sum_{u} \\frac{p_{u,t}}{\\eta_u} + \\sum_{k} \\eta^\\text{pump}_k p^\\text{pump}_{k,t} \\right) \\le \\sum_{t=1}^T \\text{EnergyBudgetTimeSeriesParameter}_t
+```
+
+With an efficiency below 1 the reservoir budget is used up faster than the energy delivered.
 """
 struct EnergyBudgetConstraint <: ConstraintType end
 """
@@ -1126,10 +1157,29 @@ The specified constraints are formulated as:
 & sb_{std,p,t}  \\frac{1}{\\eta^{ds}_{st}} N_{p} \\Delta t \\leq e^{st}_{t-1} - E^{min}_{st}, \\quad \\forall p \\in \\mathcal{P}^{as_{up}},  \\forall t \\in \\{2,\\dots, T\\}
 \\end{align*}
 ```
+
+For `StorageDispatchWithReserves` with `reservation = false`, a device can charge and discharge in
+the same step, so both awards of
+a product deliver it. The rows then cover each award over its whole deployment of ``N_p`` steps,
+at every step boundary the deployment reaches and at its end, ``j = 1, \\dots, \\lceil N_p \\rceil``:
+
+```math
+\\begin{align*}
+& e^{st}_{t-1+\\min(j, N_p)} + \\min(j, N_p) \\Delta t \\left(\\eta^{ch}_{st} sb_{stc,p,t} + \\frac{sb_{std,p,t}}{\\eta^{ds}_{st}}\\right) \\le E_{st}^{max}, \\quad \\forall p \\in \\mathcal{P}^{as_{dn}}, \\forall t \\in \\{1,\\dots, T\\} \\\\
+& e^{st}_{t-1+\\min(j, N_p)} - \\min(j, N_p) \\Delta t \\, \\frac{sb_{std,p,t} + sb_{stc,p,t}}{\\eta^{ds}_{st}} \\ge E^{min}_{st}, \\quad \\forall p \\in \\mathcal{P}^{as_{up}}, \\forall t \\in \\{1,\\dots, T\\}
+\\end{align*}
+```
+
+Energy at a point inside a step is interpolated between its boundaries, and boundaries past the
+horizon hold ``e^{st}_T``. The schedule enters only through ``e^{st}``, so each step's charging
+and discharging is counted once, for the steps the deployment spans. ``e^{st}`` includes the
+expected deployment of all awards, scaled by their deployed fraction.
 """
 struct ReserveCoverageConstraint <: ConstraintType end
 """
 Struct to specify the individual product ancillary service coverage at the end of the period for charge and discharge variables.
+For `StorageDispatchWithReserves`, added only with `reservation = true`; without the binary,
+[`ReserveCoverageConstraint`](@ref) checks every step boundary a deployment reaches.
 
 The specified constraints are formulated as:
 
@@ -1156,12 +1206,30 @@ The specified constraints are formulated as:
 & \\sum_{p \\in \\mathcal{P}^{\\text{as}_\\text{up}}} sb_{std,p,t}  \\frac{1}{\\eta^{ds}_{st}} N_{p} \\Delta t \\leq e^{st}_{t-1}- E^{min}_{st}, \\quad \\forall t \\in \\{2,\\dots, T\\}
 \\end{align*}
 ```
+
+For `StorageDispatchWithReserves` with `reservation = false`, all awards of a direction deploy together from the start of step
+``t``, each over its own ``N_p`` steps. The rows check the planned energy, less (up) or plus
+(down) the energy deployed so far, at every step boundary inside the longest deployment and at
+the end of each deployment, ``\\tau \\in \\mathcal{K}``:
+
+```math
+\\begin{align*}
+& e^{st}_{t-1+\\tau} + \\sum_{p \\in \\mathcal{P}^{as_{dn}}} \\min(\\tau, N_p) \\Delta t \\left(\\eta^{ch}_{st} sb_{stc,p,t} + \\frac{sb_{std,p,t}}{\\eta^{ds}_{st}}\\right) \\le E_{st}^{max}, \\quad \\forall t \\in \\{1,\\dots, T\\} \\\\
+& e^{st}_{t-1+\\tau} - \\sum_{p \\in \\mathcal{P}^{as_{up}}} \\min(\\tau, N_p) \\Delta t \\, \\frac{sb_{std,p,t} + sb_{stc,p,t}}{\\eta^{ds}_{st}} \\ge E^{min}_{st}, \\quad \\forall t \\in \\{1,\\dots, T\\}
+\\end{align*}
+```
+
+The containers are keyed by direction (`"discharge"` for up, `"charge"` for down) with axes
+`(name, t, j)`. Energy inside a step is interpolated between its boundaries, and boundaries
+past the horizon hold ``e^{st}_T``. A device whose products end before a point repeats the row
+at its own longest deployment.
 """
 struct ReserveCompleteCoverageConstraint <: ConstraintType end
 
 """
 Struct to specify all products ancillary service coverage at the end of the period for charge and discharge variables.
-Used when the attribute `complete_coverage = true`.
+Used when the attributes `complete_coverage = true` and `reservation = true`; without the binary,
+[`ReserveCompleteCoverageConstraint`](@ref) checks every point of the deployment.
 
 The specified constraints are formulated as:
 
@@ -1173,6 +1241,41 @@ The specified constraints are formulated as:
 ```
 """
 struct ReserveCompleteCoverageConstraintEndOfPeriod <: ConstraintType end
+
+"""
+Struct to specify that each reserve award of `StorageDispatchWithReserves` fits the power
+headroom in every later step its deployment reaches. Added with `reservation = false` and
+`reserve_coverage = true`, for products longer than one step.
+
+A deployment of the step-``t`` award lasting ``N_p`` steps reaches step ``t-1+k`` for
+``k = 2, \\dots, \\lceil N_p \\rceil``. Steps past the horizon hold step ``T``. Both awards of a
+product deliver it on either side:
+
+```math
+\\begin{align*}
+& sb_{std,p,t} + sb_{stc,p,t} \\le P^{max}_{ds} - p^{ds}_{s} + p^{ch}_{s} - P^{min}_{ch}, \\quad \\forall p \\in \\mathcal{P}^{as_{up}} \\\\
+& sb_{std,p,t} + sb_{stc,p,t} \\le p^{ds}_{s} - P^{min}_{ds} + P^{max}_{ch} - p^{ch}_{s}, \\quad \\forall p \\in \\mathcal{P}^{as_{dn}}
+\\end{align*}
+```
+
+with ``s = \\min(t-1+k, T)``. The step-``t`` award is checked in step ``t`` by
+[`ReserveDischargeConstraint`](@ref) and [`ReserveChargeConstraint`](@ref).
+"""
+struct ReserveDeploymentPowerConstraint <: ConstraintType end
+
+"""
+Struct to specify that all reserve awards of one direction of `StorageDispatchWithReserves`,
+deployed together, fit the power headroom in every later step the deployment reaches. Added
+with `reservation = false`, `reserve_coverage = true` and `complete_coverage = true`, when the
+longest product is longer than one step.
+
+Row ``(t, k)`` sums the step-``t`` awards of the products still deploying in step
+``s = \\min(t-1+k, T)``, ``\\lceil N_p \\rceil \\ge k``, against the same headroom as
+[`ReserveDeploymentPowerConstraint`](@ref). The containers are keyed by direction
+(`"discharge"` for up, `"charge"` for down). A device whose products end before step ``k``
+repeats the row at its own longest deployment.
+"""
+struct ReserveCompleteDeploymentPowerConstraint <: ConstraintType end
 
 """
 Struct to specify an auxiliary constraint for adding charge and discharge into a single active power reserve variable.
@@ -1355,9 +1458,9 @@ forbidden in the time step a unit goes off:
 `sum(those awards) <= q_limit * (1 - u_{t-1} + u_t)`, with `u_0` from the `DeviceStatus`
 initial condition (the initialization solve's commitment when the model initializes, the
 PSY status otherwise). The right-hand side is `0` only when `u_{t-1} = 1` and `u_t = 0`.
-Built for thermal unit commitment (a must-run device never goes off and gets no row) and
-`HydroCommitmentRunOfRiver`, whose constructor adds the `DeviceStatus` initial condition only
-under this attribute. Rows are keyed `(device, t)`.
+Built for thermal unit commitment (the model never shuts a must-run device down, so it gets
+no row) and `HydroCommitmentRunOfRiver`, whose constructor adds the `DeviceStatus` initial
+condition only under this attribute. Rows are keyed `(device, t)`.
 """
 struct OfflineReserveShutdownConstraint <: ConstraintType end
 
@@ -1391,8 +1494,9 @@ struct OfflineReserveBandConstraint <: ConstraintType end
 
 """
 Offline awards of services whose `ServiceModel` sets `"offline_only" = true` need
-the unit off: `sum(those awards) <= q_limit * (1 - u)`. A must-run device has no
-`u` (always committed), so its row fixes those awards to `0` outright. Scope: thermal
+the unit off: `sum(those awards) <= q_limit * (1 - u)`. A must-run device has no `u`: it
+is committed whenever in service, so its injector status stands in for `u` and its row fixes
+those awards to `0` while it is in service. Scope: thermal
 unit commitment and `HydroCommitmentRunOfRiver`; other formulations book `OfflineReserve`
 awards against their headroom and are not restricted.
 """

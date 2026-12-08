@@ -1646,7 +1646,7 @@ end
     data = get_inner_data(only(values(get_evaluation_data(container))))
     @test PFS.has_controlled_area(data, "Area2")
     @test !PFS.has_controlled_area(data, "Area1")
-    base = get_model_base_power(container)
+    base = get_global_normalization_constant(container)
     area2 = only(
         a for a in PFS.get_area_interchange_data(data).pristine_areas if a.name == "Area2"
     )

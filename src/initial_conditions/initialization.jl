@@ -95,6 +95,7 @@ function build_initial_conditions_model!(
         get_initial_conditions_model_container(internal),
         get_network_model(template),
         get_system(model),
+        _device_count(template, get_system(model)),
     )
     JuMP.set_string_names_on_creation(
         get_jump_model(get_initial_conditions_model_container(internal)),
@@ -102,10 +103,13 @@ function build_initial_conditions_model!(
     )
     TimerOutputs.disable_timer!(BUILD_PROBLEMS_TIMER)
 
+    # The initial conditions template models the same component types as the model's
+    # template, so it reads the same schedules.
     build_problem!(
         model.internal.initial_conditions_model_container,
         template,
         get_system(model),
+        scheduled_components(model),
     )
     TimerOutputs.enable_timer!(BUILD_PROBLEMS_TIMER)
     return template

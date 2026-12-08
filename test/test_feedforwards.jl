@@ -578,6 +578,42 @@ end
     PSY.set_commitment_mode!(must_run_unit, PSY.CommitmentModes.COMMITTED)
 end
 
+# The t = 1 ramp rows read the status before t = 1 from the DeviceStatus initial condition.
+# An offline unit relaxes the row by p_max for the initial status and by p_max for its
+# OnStatusParameter at t = 1, which also follows the unit status.
+@testset "SemiContinuousFeedforward ramp rows at t = 1 read the initial status" begin
+    rhs = Dict{Bool, Float64}()
+    p_max = 0.0
+    for online in (true, false)
+        c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
+        unit = PSY.get_component(PSY.ThermalStandard, c_sys5, "Solitude")
+        if online
+            PSY.set_status!(unit, PSY.OperationalStates.ONLINE)
+        else
+            PSY.set_status!(unit, PSY.OperationalStates.OFFLINE)
+        end
+        p_max = PSY.get_active_power_limits(unit, u"SU").max
+        device_model = DeviceModel(PSY.ThermalStandard, ThermalStandardDispatch)
+        attach_feedforward!(
+            device_model,
+            SemiContinuousFeedforward(;
+                component_type = PSY.ThermalStandard,
+                source = OnVariable,
+                affected_values = [ActivePowerVariable],
+            ),
+        )
+        model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+        mock_construct_device!(model, device_model)
+        container = IOM.get_optimization_container(model)
+        status = IOM.get_initial_condition(container, DeviceStatus(), PSY.ThermalStandard)
+        status_by_name = Dict(IOM.get_component_name(ic) => ic for ic in status)
+        @test IOM.get_value(status_by_name["Solitude"]) == Float64(online)
+        con_up = IOM.get_constraint(container, RampConstraint, PSY.ThermalStandard, "up")
+        rhs[online] = JuMP.normalized_rhs(con_up["Solitude", 1])
+    end
+    @test rhs[false] - rhs[true] ≈ 2 * p_max
+end
+
 @testset "must-run unit under SemiContinuousFeedforward keeps its ActivePowerBalance contribution (ThermalCompactDispatch)" begin
     # `ThermalCompactDispatch`'s `ArgumentConstructStage` unconditionally routes
     # `OnStatusParameter` into `ActivePowerBalance` via
@@ -1771,7 +1807,12 @@ end
     end
 
     IOM.reset_optimization_model!(container)
-    POM.build_problem!(container, IOM.get_template(model), IOM.get_system(model))
+    POM.build_problem!(
+        container,
+        IOM.get_template(model),
+        IOM.get_system(model),
+        IOM.get_schedule_catalog!(model),
+    )
     @test IOM.get_parameters(container)[key] === param
     @test IOM.get_parameter_attributes(container, key).affected_keys ==
           Set([IOM.VariableKey(OnVariable, PSY.ThermalStandard)])
@@ -1847,6 +1888,11 @@ end
     end
 
     IOM.reset_optimization_model!(container)
-    POM.build_problem!(container, IOM.get_template(model), IOM.get_system(model))
+    POM.build_problem!(
+        container,
+        IOM.get_template(model),
+        IOM.get_system(model),
+        IOM.get_schedule_catalog!(model),
+    )
     check_separate(container)
 end

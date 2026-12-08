@@ -9,7 +9,7 @@ get_parameter_multiplier(::Type{<:VariableValueParameter}, d::PSY.RenewableGen, 
 ########################### ActivePowerVariable, RenewableGen #################################
 
 get_variable_binary(::Type{ActivePowerVariable}, ::Type{<:PSY.RenewableGen}, ::Type{<:AbstractRenewableFormulation}) = false
-get_min_max_limits(d::PSY.RenewableGen, ::Type{ActivePowerVariableLimitsConstraint}, ::Type{<:AbstractRenewableFormulation}) = (min = 0.0, max = PSY.get_max_active_power(d, u"SU"))
+get_min_max_bounds(d::PSY.RenewableGen, ::Type{ActivePowerVariableLimitsConstraint}, ::Type{<:AbstractRenewableFormulation}) = (min = 0.0, max = PSY.get_max_active_power(d, u"SU"))
 get_variable_lower_bound(::Type{ActivePowerVariable}, d::PSY.RenewableGen, ::Type{<:AbstractRenewableFormulation}) = 0.0
 get_variable_upper_bound(::Type{ActivePowerVariable}, d::PSY.RenewableGen, ::Type{<:AbstractRenewableFormulation}) = PSY.get_max_active_power(d, u"SU")
 
@@ -56,7 +56,7 @@ get_initial_conditions_device_model(
     ::DeviceModel{T, FixedOutput},
 ) where {T <: PSY.RenewableGen} = DeviceModel(T, FixedOutput)
 
-function get_min_max_limits(
+function get_min_max_bounds(
     device::PSY.RenewableGen,
     ::Type{ReactivePowerVariableLimitsConstraint},
     ::Type{<:AbstractRenewableFormulation},

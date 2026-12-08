@@ -23,48 +23,6 @@ function _read_awards(res, service_type::String)
     return reduce((a, b) -> innerjoin(a, b; on = :DateTime), frames)
 end
 
-# Give every contributing thermal device of `reserve` a MarketBidCost with an energy offer and a
-# per-device reserve OFFER curve (PiecewiseStepData, NaturalUnit) named after the service.
-function add_device_reserve_offers!(
-    sys,
-    reserve;
-    init_times = [DateTime("2024-01-01T00:00:00"), DateTime("2024-01-02T00:00:00")],
-    horizon = 24,
-    resolution = Hour(1),
-)
-    contributors =
-        [d for d in get_components(ThermalStandard, sys) if reserve in PSY.get_services(d)]
-    @assert !isempty(contributors) "reserve has no thermal contributors"
-    offer_curve(price) = IS.PiecewiseStepData([0.0, 50.0, 100.0], [price, price * 1.5])
-    # device name -> first-segment offer slope ($/MWh, natural units); segment 2 is 1.5x it.
-    base_slope = Dict{String, Float64}()
-    for (i, g) in enumerate(contributors)
-        pmax = PSY.get_max_active_power(g, u"NU")
-        # Keep the unit's own marginal energy cost: read the proportional (linear) term of its
-        # existing variable cost before overwriting, and use it as the single-block energy offer.
-        energy_slope = PSY.get_proportional_term(
-            PSY.get_value_curve(PSY.get_variable_operation_cost(get_operation_cost(g))),
-        )
-        set_operation_cost!(
-            g,
-            MarketBidCost(;
-                minimum_energy_offer = LinearCurve(0.0),
-                start_up = (hot = 0.0, warm = 0.0, cold = 0.0),
-                shut_down = LinearCurve(0.0),
-                incremental_offer_curves = make_market_bid_curve(
-                    [0.0, pmax], [energy_slope], 0.0; power_units = IS.NaturalUnit(),
-                ),
-            ),
-        )
-        price = 8.0 + 2.0 * i
-        base_slope[PSY.get_name(g)] = price
-        data = Dict(it => [offer_curve(price) for _ in 1:horizon] for it in init_times)
-        ts = Deterministic(PSY.get_name(reserve), data, resolution)
-        PSY.set_service_bid!(sys, g, reserve, ts, IS.NaturalUnit())
-    end
-    return contributors, base_slope
-end
-
 @testset "Per-device reserve offers: data model" begin
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true))
     reserve = get_component(OnlineReserve{ReserveUp}, sys, "Reserve1")
@@ -123,7 +81,7 @@ end
 
     sname = PSY.get_name(reserve)
     obj = JuMP.objective_function(IOM.get_jump_model(container))
-    base_p = IOM.get_model_base_power(container)
+    base_p = IOM.get_global_normalization_constant(container)
     dt = 1.0  # Hour(1) resolution -> 1 hour per step
     for g in contributors
         gname = PSY.get_name(g)
@@ -136,12 +94,37 @@ end
         slope1 = base_slope[gname]
         @test JuMP.coefficient(obj, seg1) ≈ slope1 * base_p * dt
         @test JuMP.coefficient(obj, seg2) ≈ 1.5 * slope1 * base_p * dt
-        # Linking constraint sum(segments) == award: normalized to sum(delta) - award == 0.
+        # Row form is award == Σ blocks since the IOM driver writes every PWL link row this way.
         lc = cons[(sname, gname, 1)]
-        @test JuMP.normalized_coefficient(lc, seg1) ≈ 1.0
-        @test JuMP.normalized_coefficient(lc, seg2) ≈ 1.0
-        @test JuMP.normalized_coefficient(lc, award[(sname, gname, 1)]) ≈ -1.0
+        @test JuMP.normalized_coefficient(lc, seg1) ≈ -1.0
+        @test JuMP.normalized_coefficient(lc, seg2) ≈ -1.0
+        @test JuMP.normalized_coefficient(lc, award[(sname, gname, 1)]) ≈ 1.0
     end
+
+    # One width row per block key, with the block width as right-hand side.
+    width = IOM.get_constraint(
+        container, POM.ReserveOfferBlockWidthConstraint, ThermalStandard)
+    @test Set(keys(width.data)) == Set(keys(blk.data))
+    for g in contributors
+        gname = PSY.get_name(g)
+        @test JuMP.normalized_rhs(width[(sname, gname, 1, 1)]) ≈ 50.0 / base_p
+        @test JuMP.normalized_rhs(width[(sname, gname, 2, 1)]) ≈ 50.0 / base_p
+    end
+end
+
+@testset "Per-device reserve offers: a non-convex offer fails the build" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true))
+    reserve = get_component(OnlineReserve{ReserveUp}, sys, "Reserve1")
+    add_device_reserve_offers!(sys, reserve; second_block_ratio = 0.5)
+    template = get_thermal_standard_uc_template()
+    set_service_model!(template, ServiceModel(OnlineReserve{ReserveUp}, RangeReserve))
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    dir = mktempdir(; cleanup = true)
+    @test build!(model; output_dir = dir) == IOM.ModelBuildStatus.FAILED
+    @test occursin(
+        r"Reserve offer curve of ThermalStandard .* for Reserve1 is non-convex at time step 1",
+        read(joinpath(dir, "operation_problem.log"), String),
+    )
 end
 
 @testset "StepwiseCostReserve prices per-device reserve offers (demand curve + offer supply)" begin
@@ -178,7 +161,7 @@ end
     # (the ORDC demand curve prices the ServiceRequirementVariable separately, as a benefit).
     sname = PSY.get_name(ordc)
     obj = JuMP.objective_function(IOM.get_jump_model(container))
-    base_p = IOM.get_model_base_power(container)
+    base_p = IOM.get_global_normalization_constant(container)
     for g in contributors
         gname = PSY.get_name(g)
         seg1 = blk[(sname, gname, 1, 1)]
@@ -471,6 +454,12 @@ end
         container, POM.PiecewiseLinearBlockReserveOffer, PSY.InterruptiblePowerLoad,
     )
 
+    blocks = IOM.get_variable(
+        container, POM.PiecewiseLinearBlockReserveOffer, ThermalStandard)
+    block_names = [JuMP.name(v) for v in values(blocks.data)]
+    @test length(unique(block_names)) == length(block_names)
+    @test length(unique(k[1] for k in keys(blocks.data))) > 1
+
     res = IOM.OptimizationProblemOutputs(model)
     elastic_dem = read_variable(
         res, "ServiceRequirementVariable__OnlineReserve__ReserveUp";
@@ -645,7 +634,7 @@ function _check_offline_band(
         d = get_component(device_type, sys, name)
         limits = PSY.get_active_power_limits(d, u"SU")
         u_coefficient = expected_u_coefficient(limits)
-        if IOM.get_must_run(d)
+        if POM.is_must_run(d)
             @test JuMP.normalized_rhs(c) ≈ limits.max - u_coefficient
         else
             @test JuMP.normalized_rhs(c) ≈ limits.max
@@ -1513,7 +1502,7 @@ _has_off_state_rows(container) = any(
 end
 
 @testset "OfflineReserve: must-run units never clear offline_only awards" begin
-    # A must-run unit is always committed (IOM.get_must_run(d) == true, no OnVariable
+    # A must-run unit is always committed (POM.is_must_run(d) == true, no OnVariable
     # lower bound of 0), so its opted-in offline awards must stay pinned at 0 - the
     # band row alone would let it clear like any other committed unit.
     sys, offunit = _offline_ordc_uc_system()

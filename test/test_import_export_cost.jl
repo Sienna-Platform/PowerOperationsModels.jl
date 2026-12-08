@@ -45,17 +45,17 @@ _static_iec(import_xs, import_ys, export_xs, export_ys) = PSY.ImportExportCost(;
 
     # Import side: IncrementalOffer sign = +1.
     @test pwl_delta_coefs(
-        container, IOM.IncrementalOffer(), PSY.Source, _SOURCE_NAME, 1,
+        container, POM.IncrementalOffer(), PSY.Source, _SOURCE_NAME, 1,
     ) ≈ [2.0, 5.0]
     @test pwl_delta_widths(
-        container, IOM.IncrementalOffer(), PSY.Source, _SOURCE_NAME, 1,
+        container, POM.IncrementalOffer(), PSY.Source, _SOURCE_NAME, 1,
     ) ≈ [0.25, 0.75]
     # Export side: DecrementalOffer sign = -1, distinct breakpoints.
     @test pwl_delta_coefs(
-        container, IOM.DecrementalOffer(), PSY.Source, _SOURCE_NAME, 1,
+        container, POM.DecrementalOffer(), PSY.Source, _SOURCE_NAME, 1,
     ) ≈ [-4.0, -8.0]
     @test pwl_delta_widths(
-        container, IOM.DecrementalOffer(), PSY.Source, _SOURCE_NAME, 1,
+        container, POM.DecrementalOffer(), PSY.Source, _SOURCE_NAME, 1,
     ) ≈ [0.4, 0.5]
 end
 
@@ -88,18 +88,18 @@ end
 
     # Import slope coefficient = +(6 × 100) × 0.25 = +150.
     @test pwl_delta_coefs(
-        container, IOM.IncrementalOffer(), PSY.Source, _SOURCE_NAME, 1,
+        container, POM.IncrementalOffer(), PSY.Source, _SOURCE_NAME, 1,
     ) ≈ [150.0]
     # Export slope coefficient = -(9 × 100) × 0.25 = -225.
     @test pwl_delta_coefs(
-        container, IOM.DecrementalOffer(), PSY.Source, _SOURCE_NAME, 1,
+        container, POM.DecrementalOffer(), PSY.Source, _SOURCE_NAME, 1,
     ) ≈ [-225.0]
     # Breakpoint widths = 200 / 100 = 2.0 for both directions.
     @test pwl_delta_widths(
-        container, IOM.IncrementalOffer(), PSY.Source, _SOURCE_NAME, 1,
+        container, POM.IncrementalOffer(), PSY.Source, _SOURCE_NAME, 1,
     ) ≈ [2.0]
     @test pwl_delta_widths(
-        container, IOM.DecrementalOffer(), PSY.Source, _SOURCE_NAME, 1,
+        container, POM.DecrementalOffer(), PSY.Source, _SOURCE_NAME, 1,
     ) ≈ [2.0]
 end
 
@@ -124,10 +124,10 @@ end
     )
 
     @test IOM.has_container_key(
-        container, IOM.PiecewiseLinearBlockIncrementalOffer, PSY.Source,
+        container, POM.PiecewiseLinearBlockIncrementalOffer, PSY.Source,
     )
     @test !IOM.has_container_key(
-        container, IOM.PiecewiseLinearBlockDecrementalOffer, PSY.Source,
+        container, POM.PiecewiseLinearBlockDecrementalOffer, PSY.Source,
     )
 end
 
@@ -230,13 +230,13 @@ end
         reshape([[2.0, 5.0], [11.0, 15.0]], 1, 2),
         reshape([[0.0, 0.25, 1.0], [0.0, 0.35, 0.8]], 1, 2),
         1:2;
-        dir = IOM.IncrementalOffer())
+        dir = POM.IncrementalOffer())
     setup_delta_pwl_parameters!(
         container, PSY.Source, [_SOURCE_NAME],
         reshape([[4.0, 8.0], [14.0, 18.0]], 1, 2),
         reshape([[0.0, 0.40, 0.9], [0.0, 0.50, 0.8]], 1, 2),
         1:2;
-        dir = IOM.DecrementalOffer())
+        dir = POM.DecrementalOffer())
 
     POM.add_variable_cost_to_objective!(
         container, IOM.ActivePowerOutVariable, source, cost, POM.ImportExportSourceModel,
@@ -247,9 +247,9 @@ end
 
     variant = IOM.get_variant_terms(IOM.get_objective_expression(container))
     incr_pwl = IOM.get_variable(
-        container, IOM.PiecewiseLinearBlockIncrementalOffer, PSY.Source)
+        container, POM.PiecewiseLinearBlockIncrementalOffer, PSY.Source)
     decr_pwl = IOM.get_variable(
-        container, IOM.PiecewiseLinearBlockDecrementalOffer, PSY.Source)
+        container, POM.PiecewiseLinearBlockDecrementalOffer, PSY.Source)
 
     @test [JuMP.coefficient(variant, incr_pwl[(_SOURCE_NAME, s, 1)]) for s in 1:2] ≈
           [2.0, 5.0]
@@ -261,15 +261,15 @@ end
           [-14.0, -18.0]
 
     @test pwl_delta_widths(
-        container, IOM.IncrementalOffer(), PSY.Source, _SOURCE_NAME, 1,
+        container, POM.IncrementalOffer(), PSY.Source, _SOURCE_NAME, 1,
     ) ≈ [0.25, 0.75]
     @test pwl_delta_widths(
-        container, IOM.IncrementalOffer(), PSY.Source, _SOURCE_NAME, 2,
+        container, POM.IncrementalOffer(), PSY.Source, _SOURCE_NAME, 2,
     ) ≈ [0.35, 0.45]
     @test pwl_delta_widths(
-        container, IOM.DecrementalOffer(), PSY.Source, _SOURCE_NAME, 1,
+        container, POM.DecrementalOffer(), PSY.Source, _SOURCE_NAME, 1,
     ) ≈ [0.4, 0.5]
     @test pwl_delta_widths(
-        container, IOM.DecrementalOffer(), PSY.Source, _SOURCE_NAME, 2,
+        container, POM.DecrementalOffer(), PSY.Source, _SOURCE_NAME, 2,
     ) ≈ [0.5, 0.3]
 end
