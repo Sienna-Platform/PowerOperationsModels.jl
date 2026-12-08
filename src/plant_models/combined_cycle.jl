@@ -993,6 +993,34 @@ function add_constraints!(
     return
 end
 
+# A steam turbine that is always on needs heat at every step it is in service, so at least
+# one of its CTs must be in service then too.
+function check_steam_has_lit_ct(
+    container::OptimizationContainer,
+    block::PSY.CombinedCycleBlock,
+    ca::C,
+    cts::Vector{PSY.ThermalGen},
+) where {C <: PSY.ThermalGen}
+    unfed = Int[
+        t for t in get_time_steps(container) if
+        IOM.get_component_status(container, C, PSY.get_name(ca), t) > 0.0 && all(
+            ct -> iszero(
+                IOM.get_component_status(container, typeof(ct), PSY.get_name(ct), t),
+            ),
+            cts,
+        )
+    ]
+    isempty(unfed) && return
+    throw(
+        IS.ConflictingInputsError(
+            "Steam turbine $(PSY.get_name(ca)) in block $(PSY.get_name(block)) is always " *
+            "on under its formulation, but every CT that feeds it is out of service at " *
+            "steps $(unfed), so it has no heat there. Schedule it out at those steps " *
+            "too, or use a unit commitment formulation.",
+        ),
+    )
+end
+
 function add_constraints!(
     container::OptimizationContainer,
     ::Type{CombinedCycleCommitmentConstraint},
@@ -1012,6 +1040,7 @@ function add_constraints!(
                     "or use a unit commitment formulation.",
                 ),
             )
+            check_steam_has_lit_ct(container, data.block, ca, cts)
             continue
         end
         push!(linked, ca => cts)

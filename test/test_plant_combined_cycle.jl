@@ -793,3 +793,21 @@ end
     end
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 end
+
+@testset "Combined cycle always-on steam turbine with every CT out of service" begin
+    sys = _cc_outage_system("Park City"; duct = nothing)
+    _schedule_outage!(
+        sys, get_component(PSY.ThermalStandard, sys, "Sundance"), _out_at(_CC_OUT_STEPS))
+    _, status, output_dir = _cc_build(sys, _cc_dispatch_template(ThermalBasicDispatch))
+    @test status == IOM.ModelBuildStatus.FAILED
+    @test occursin(
+        "Steam turbine Alta in block cc is always on under its formulation, but every CT " *
+        "that feeds it is out of service at steps [3, 4, 5]",
+        read(joinpath(output_dir, "operation_problem.log"), String),
+    )
+    # One CT left in service keeps the turbine fed.
+    _, status, _ =
+        _cc_build(_cc_outage_system("Park City"; duct = nothing),
+            _cc_dispatch_template(ThermalBasicDispatch))
+    @test status == IOM.ModelBuildStatus.BUILT
+end
