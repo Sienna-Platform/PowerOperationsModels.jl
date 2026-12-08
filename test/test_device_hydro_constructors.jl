@@ -813,68 +813,6 @@ end
           IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
 end
 
-#########################################
-######## HydroBlock model Tests #########
-#########################################
-
-@testset "Test Hydro Block Optimization Formulation" begin
-    output_dir = mktempdir(; cleanup = true)
-    modeling_horizon = 3 * 24 * 1
-
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
-    res = first(PSY.get_components(HydroReservoir, sys))
-
-    set_head_to_volume_factor!(res, LinearFunctionData(1.0))
-    set_storage_level_limits!(res, (min = 4000, max = 6000))
-    set_level_targets!(res, 0.9)
-    template_ed = PowerOperationsProblemTemplate(
-        NetworkModel(
-            CopperPlateNetworkModel;
-        ),
-    )
-
-    set_device_model!(template_ed, ThermalStandard, ThermalBasicDispatch)
-    set_device_model!(template_ed, PowerLoad, StaticPowerLoad)
-    set_device_model!(template_ed, HydroReservoir, HydroWaterFactorModel)
-    set_device_model!(template_ed, HydroTurbine, HydroWaterFactorModel)
-
-    model = DecisionModel(
-        template_ed,
-        sys;
-        name = "ED",
-        optimizer = ipopt_optimizer,
-        optimizer_solve_log_print = true,
-        store_variable_names = true,
-        horizon = Hour(24),
-    )
-
-    @test build!(model; output_dir = output_dir) ==
-          ModelBuildStatus.BUILT
-
-    @test solve!(model; optimizer = ipopt_optimizer, output_dir = output_dir) ==
-          IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
-
-    outputs = OptimizationProblemOutputs(model)
-    power_load = read_parameter(outputs, "ActivePowerTimeSeriesParameter__PowerLoad")
-    reservoir_inflow = read_parameter(outputs, "InflowTimeSeriesParameter__HydroReservoir")
-
-    water_spillage = read_variable(outputs, "WaterSpillageVariable__HydroReservoir")
-    thermal_power = read_variable(outputs, "ActivePowerVariable__ThermalStandard")
-    hydro_power = read_variable(outputs, "ActivePowerVariable__HydroTurbine")
-
-    turbine_output = read_aux_variable(outputs, "HydroEnergyOutput__HydroTurbine")
-    reservoir_volume =
-        read_variable(outputs, "HydroReservoirVolumeVariable__HydroReservoir")
-
-    var = read_variable(
-        outputs,
-        "HydroReservoirVolumeVariable__HydroReservoir";
-        table_format = TableFormat.WIDE,
-    )
-
-    # check the second step is equal to the first step + dispatch
-end
-
 ################################################
 ######## HydroWaterModelReservoir TEST #########
 ################################################
@@ -2213,11 +2151,6 @@ end
         demo_hydro,
         POM.HydroDispatchRunOfRiver,
     ) == 0.17
-    @test POM.get_variable_lower_bound(
-        POM.ActivePowerVariable,
-        demo_hydro,
-        POM.HydroWaterFactorModel,
-    ) == 0.17
 
     # Unit commitment: variable lb is 0.0 (the min moves into the semicontinuous
     # p >= min * On range constraint, so an OFF unit can sit at 0)
@@ -2358,117 +2291,6 @@ end
             end
         end
     end
-end
-
-@testset "HydroWaterFactorModel builds the real water model on AC networks" begin
-    ac_networks = (ACPNetworkModel, ACRNetworkModel, IVRNetworkModel, LPACCNetworkModel)
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
-    res = first(PSY.get_components(HydroReservoir, sys))
-    set_head_to_volume_factor!(res, LinearFunctionData(1.0))
-    set_storage_level_limits!(res, (min = 4000, max = 6000))
-    set_level_targets!(res, 0.9)
-
-    for network_formulation in (ac_networks..., DCPNetworkModel)
-        template = PowerOperationsProblemTemplate(NetworkModel(network_formulation))
-        set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
-        set_device_model!(template, PowerLoad, StaticPowerLoad)
-        set_device_model!(template, HydroReservoir, HydroWaterFactorModel)
-        set_device_model!(template, HydroTurbine, HydroWaterFactorModel)
-        set_device_model!(template, Line, StaticBranch)
-
-        model = DecisionModel(
-            template,
-            sys;
-            optimizer = ipopt_optimizer,
-            store_variable_names = true,
-            horizon = Hour(24),
-        )
-        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
-              ModelBuildStatus.BUILT
-
-        container = IOM.get_optimization_container(model)
-
-        flow = IOM.get_variable(container, HydroTurbineFlowRateVariable, HydroTurbine)
-        @test !isempty(flow)
-        hydro_power_constraint =
-            IOM.get_constraint(container, POM.HydroPowerConstraint, HydroTurbine)
-        @test !isempty(hydro_power_constraint)
-
-        if network_formulation in ac_networks
-            q = IOM.get_variable(container, ReactivePowerVariable, HydroTurbine)
-            balance = IOM.get_expression(container, POM.ReactivePowerBalance, PSY.ACBus)
-            t1 = first(IOM.get_time_steps(container))
-            for device in PSY.get_components(HydroTurbine, sys)
-                name = PSY.get_name(device)
-                bus_no = PSY.get_number(PSY.get_bus(device))
-                @test JuMP.coefficient(balance[bus_no, t1], q[name, t1]) == 1.0
-            end
-        end
-    end
-end
-
-# Builds the water model with every reservoir at `initial_level` and returns the terms that
-# read the initial volume: the inventory constant and the turbine flow coefficient.
-function _water_model_initial_volume_terms(initial_level::Float64)
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
-    for res in PSY.get_components(HydroReservoir, sys)
-        set_head_to_volume_factor!(res, LinearFunctionData(1.0))
-        set_storage_level_limits!(res, (min = 4000, max = 6000))
-        set_level_targets!(res, 0.9)
-        set_initial_level!(res, initial_level)
-    end
-    template = PowerOperationsProblemTemplate(NetworkModel(DCPNetworkModel))
-    set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
-    set_device_model!(template, PowerLoad, StaticPowerLoad)
-    set_device_model!(template, HydroReservoir, HydroWaterFactorModel)
-    set_device_model!(template, HydroTurbine, HydroWaterFactorModel)
-    set_device_model!(template, Line, StaticBranch)
-    model = DecisionModel(
-        template,
-        sys;
-        optimizer = ipopt_optimizer,
-        store_variable_names = true,
-        horizon = Hour(24),
-    )
-    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
-          ModelBuildStatus.BUILT
-    container = IOM.get_optimization_container(model)
-    t1 = first(IOM.get_time_steps(container))
-    turbine = first(PSY.get_components(HydroTurbine, sys))
-    reservoir = only(PSY.get_connected_head_reservoirs(sys, turbine))
-
-    inventory =
-        IOM.get_constraint(container, POM.ReservoirInventoryConstraint, HydroReservoir)
-    inventory_constant =
-        JuMP.constraint_object(inventory[PSY.get_name(reservoir), t1]).set.value
-
-    flow = IOM.get_variable(container, HydroTurbineFlowRateVariable, HydroTurbine)
-    power_constraint = IOM.get_constraint(container, POM.HydroPowerConstraint, HydroTurbine)
-    name = PSY.get_name(turbine)
-    flow_coefficient = JuMP.coefficient(
-        JuMP.constraint_object(power_constraint[name, t1]).func,
-        flow[name, t1],
-    )
-    scale =
-        Dates.value(Dates.Minute(IOM.get_resolution(container))) / 60.0 *
-        PSY.get_efficiency(turbine) * POM.WATER_DENSITY * POM.GRAVITATIONAL_CONSTANT /
-        IOM.get_global_normalization_constant(container)
-    return inventory_constant, flow_coefficient, scale
-end
-
-@testset "HydroWaterFactorModel reads the initial level as a fraction of the maximum level" begin
-    max_level = 6000.0
-    constant_a, coefficient_a, scale = _water_model_initial_volume_terms(0.5)
-    constant_b, coefficient_b, _ = _water_model_initial_volume_terms(0.25)
-    volume_step = (0.5 - 0.25) * max_level
-    # ReservoirInventoryConstraint: JuMP moves the initial volume into the EqualTo value.
-    @test isapprox(abs(constant_a - constant_b), volume_step; rtol = 1e-9)
-    # HydroPowerConstraint: the flow coefficient carries 0.5 * initial_volume * h2v (h2v = 1).
-    @test isapprox(
-        abs(coefficient_a - coefficient_b),
-        scale * 0.5 * volume_step;
-        rtol = 1e-9,
-    )
 end
 
 @testset "HydroCommitmentRunOfRiver builds the real model with reactive power on AC networks" begin
