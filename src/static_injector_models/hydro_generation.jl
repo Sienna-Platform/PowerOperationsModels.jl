@@ -107,6 +107,9 @@ get_variable_upper_bound(::Type{EnergyVariable}, d::PSY.HydroReservoir, ::Type{H
 get_variable_binary(::Type{HydroTurbineFlowRateVariable}, ::Type{<:PSY.HydroTurbine}, ::Type{<:AbstractHydroFormulation}) = false
 get_variable_lower_bound(::Type{HydroTurbineFlowRateVariable}, d::PSY.HydroTurbine, ::Type{<:AbstractHydroFormulation}) = isnothing(PSY.get_outflow_limits(d)) ? 0.0 : PSY.get_outflow_limits(d).min
 get_variable_upper_bound(::Type{HydroTurbineFlowRateVariable}, d::PSY.HydroTurbine, ::Type{<:AbstractHydroFormulation}) = isnothing(PSY.get_outflow_limits(d)) ? nothing : PSY.get_outflow_limits(d).max
+# The turbine limits bound the total over head reservoirs (TurbineFlowLimitConstraint).
+get_variable_lower_bound(::Type{HydroTurbineFlowRateVariable}, ::PSY.HydroTurbine, ::Type{<:HydroTurbineWaterFormulation}) = 0.0
+get_min_max_bounds(d::PSY.HydroTurbine, ::Type{TurbineFlowLimitConstraint}, ::Type{<:HydroTurbineWaterFormulation}) = PSY.get_outflow_limits(d)
 # IOM types bounds as MinMax (two Float64), so a missing upper bound is Inf.
 _variable_bounds(::Type{T}, d, ::Type{W}) where {T <: VariableType, W} = (min = Float64(get_variable_lower_bound(T, d, W)), max = Float64(something(get_variable_upper_bound(T, d, W), Inf)))
 
@@ -2134,6 +2137,56 @@ function add_constraints!(
             )
         end
     end
+    return
+end
+
+"""
+Bound the total flow of each turbine over its head reservoirs by `outflow_limits`.
+Turbines without `outflow_limits` get no rows.
+"""
+function add_constraints!(
+    container::OptimizationContainer,
+    ::Type{TurbineFlowLimitConstraint},
+    devices::Vector{V},
+    model::DeviceModel{V, W},
+    ::NetworkModel{X},
+) where {
+    V <: PSY.HydroTurbine,
+    W <: HydroTurbineWaterFormulation,
+    X <: AbstractNetworkModel,
+}
+    limited = filter(d -> !isnothing(PSY.get_outflow_limits(d)), devices)
+    isempty(limited) && return
+    flow = get_expression(container, TotalHydroFlowRateTurbineOutgoing, V)
+    for dir in (IOM.LowerBound(), IOM.UpperBound())
+        _add_turbine_flow_bound!(container, dir, flow, limited, model)
+    end
+    return
+end
+
+# Commitment: OnVariable gates the flow range, so an off unit passes no water.
+function _add_turbine_flow_bound!(
+    container::OptimizationContainer,
+    dir::IOM.BoundDirection,
+    flow,
+    devices::Vector{V},
+    model::DeviceModel{V, HydroTurbineWaterLinearCommitment},
+) where {V <: PSY.HydroTurbine}
+    IOM.add_commitment_bound_range_constraints!(
+        container, TurbineFlowLimitConstraint, dir, flow, devices, model)
+    return
+end
+
+# Dispatch: the range scales by the component status.
+function _add_turbine_flow_bound!(
+    container::OptimizationContainer,
+    dir::IOM.BoundDirection,
+    flow,
+    devices::Vector{V},
+    model::DeviceModel{V},
+) where {V <: PSY.HydroTurbine}
+    IOM._add_bound_range_constraints_impl!(
+        container, TurbineFlowLimitConstraint, dir, flow, devices, model)
     return
 end
 

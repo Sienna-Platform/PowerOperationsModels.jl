@@ -908,7 +908,7 @@ end
 
     outputs = OptimizationProblemOutputs(model)
 
-    moi_tests(model, 288, 0, 168, 168, 72, false)
+    moi_tests(model, 288, 0, 192, 192, 72, false)
     psi_checkobjfun_test(model, AffExpr)
 
     df_outflow = read_expression(outputs, "TotalHydroFlowRateTurbineOutgoing__HydroTurbine")
@@ -1019,9 +1019,10 @@ end
         outflow = PSY.get_outflow_limits(turbine)
         @test outflow !== nothing
         t_name = PSY.get_name(turbine)
+        # The turbine minimum bounds the total flow, so each pair flow starts at zero.
         for res in reservoirs, t in time_steps
             v = flow[t_name, PSY.get_name(res), t]
-            @test JuMP.lower_bound(v) == outflow.min
+            @test JuMP.lower_bound(v) == 0.0
             @test JuMP.upper_bound(v) == outflow.max
         end
     end
@@ -1830,7 +1831,7 @@ end
 
     outputs = OptimizationProblemOutputs(model)
 
-    moi_tests(model, 456, 0, 216, 216, 120, false)
+    moi_tests(model, 456, 0, 264, 264, 120, false)
     psi_checkobjfun_test(model, AffExpr)
 end
 

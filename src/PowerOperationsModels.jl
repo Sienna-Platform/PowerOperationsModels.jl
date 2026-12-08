@@ -766,6 +766,7 @@ export WaterBudgetConstraint
 export ReservoirLevelLimitConstraint
 export ReservoirLevelTargetConstraint
 export TurbinePowerOutputConstraint
+export TurbineFlowLimitConstraint
 export ReservoirHeadToVolumeConstraint
 export ReservoirInventoryConstraint
 export FeedForwardWaterLevelBudgetConstraint
