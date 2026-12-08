@@ -1,7 +1,7 @@
-@testset "test_resolve_component_axis_loaded_from_psy" begin
+@testset "test_resolve_ids_and_names_loaded_from_psy" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     bus = PSY.get_bus(sys, 1)
-    (ids, names) = IOM.resolve_component_axis(sys, PSY.ACBus, [string(PSY.get_number(bus))])
+    (ids, names) = IOM.resolve_ids_and_names(sys, PSY.ACBus, [string(PSY.get_number(bus))])
     @test ids == [IS.get_id(bus)]
     @test names == [PSY.get_name(bus)]
 end
