@@ -85,7 +85,7 @@ function _source_kept_branches(reduction::PNM.NetworkReductionData, sys::PSY.Sys
     return branches
 end
 
-"The two-terminal HVDC lines whose terminals an already-applied reduction was built to keep apart."
+"The HVDC lines whose terminals an already-applied reduction was built to keep apart."
 function _source_kept_hvdc_lines(reduction::PNM.NetworkReductionData, sys::PSY.System)
     terminals = PNM.get_user_kept_hvdc_terminals(PNM.get_reductions(reduction))
     lines = Set{PSY.TwoTerminalHVDC}()

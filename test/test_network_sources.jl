@@ -765,3 +765,84 @@ end
         ),
     )
 end
+
+# c_sys5 with a generic HVDC line beside Line "1", which is made a zero-impedance jumper.
+function _c_sys5_with_hvdc_beside_jumper()
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"))
+    line = PSY.get_component(PSY.Line, sys, "1")
+    hvdc = PSY.TwoTerminalGenericHVDCLine(;
+        name = "hvdc_tie",
+        available = true,
+        active_power_flow = 0.0,
+        rating = 2.0,
+        rating_from = 2.0,
+        rating_to = 2.0,
+        reactive_power_limits_from = (min = -1.0, max = 1.0),
+        reactive_power_limits_to = (min = -1.0, max = 1.0),
+        arc = PSY.get_arc(line),
+        loss = PSY.LossCurve(PSY.LinearCurve(0.0), PSY.CU),
+        input_basis = u"CU",
+    )
+    PSY.add_component!(sys, hvdc)
+    _make_jumper!(sys, "1")
+    return sys, hvdc
+end
+
+# The components that the `irreducible_hvdc_lines` part of the irreducible selector selects.
+function _selected_hvdc_lines(sys, exceptions)
+    selector = POM._irreducible_selector(sys, exceptions)
+    group = only(
+        filter(
+            g -> IS.get_name(g) == "irreducible_hvdc_lines",
+            collect(IS.get_groups(selector, sys)),
+        ),
+    )
+    return Set{PSY.TwoTerminalHVDC}(PSY.get_components(group, sys))
+end
+
+@testset "An HVDC line in the NetworkModel selector builds beside a jumper" begin
+    sys, hvdc = _c_sys5_with_hvdc_beside_jumper()
+    network_model = NetworkModel(
+        DCPNetworkModel;
+        irreducible_buses = PSY.make_selector(PSY.TwoTerminalGenericHVDCLine, "hvdc_tie"),
+    )
+    template = get_thermal_dispatch_template_network(network_model)
+    set_device_model!(template, PSY.TwoTerminalGenericHVDCLine, HVDCTwoTerminalLossless)
+
+    exceptions = POM._collect_reduction_exceptions(
+        sys,
+        network_model,
+        IOM.get_branch_models(template),
+        IOM.get_service_models(template),
+    )
+    @test exceptions.hvdc_lines == Set{PSY.TwoTerminalHVDC}([hvdc])
+    @test _selected_hvdc_lines(sys, exceptions) == Set{PSY.TwoTerminalHVDC}([hvdc])
+
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    terminals = POM._hvdc_terminals(hvdc)
+    @test _zero_impedance_survivor(model, terminals[1]) !=
+          _zero_impedance_survivor(model, terminals[2])
+    reduction = POM.get_network_reduction(POM.get_network_model(IOM.get_template(model)))
+    @test POM.PNM.get_user_kept_hvdc_terminals(POM.PNM.get_reductions(reduction)) ==
+          Set([terminals])
+end
+
+@testset "An outaged HVDC line reaches the irreducible selector" begin
+    sys, hvdc = _c_sys5_with_hvdc_beside_jumper()
+    outage = PSY.FixedForcedOutage(; outage_status = 1.0)
+    PSY.add_supplemental_attribute!(sys, hvdc, outage)
+    dm = DeviceModel(PSY.Line, POM.SecurityConstrainedStaticBranch)
+    IOM.get_outages(dm)[IS.get_id(outage)] = Dict{DataType, Set{String}}()
+
+    exceptions = POM._ReductionExceptions(
+        Set{Int}(),
+        Set{PSY.ACTransmission}(),
+        Set{PSY.TwoTerminalHVDC}(),
+    )
+    POM._pin_outage_buses!(exceptions, dm, sys)
+    @test exceptions.hvdc_lines == Set{PSY.TwoTerminalHVDC}([hvdc])
+    @test Set(POM._hvdc_terminals(hvdc)) ⊆ exceptions.buses
+    @test _selected_hvdc_lines(sys, exceptions) == Set{PSY.TwoTerminalHVDC}([hvdc])
+end

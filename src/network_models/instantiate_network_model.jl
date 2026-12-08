@@ -334,10 +334,10 @@ function _validate_prebuilt_exceptions(
             exceptions. $(join(dropped, " ")) The model pins the components that the \
             NetworkModel's `irreducible_buses` selector selects, plus DC converter \
             terminals and VSC lines, branches with rating time series, outaged and \
-            monitored components, controlled transformers and their regulated buses, and transmission interface \
-            branches. Rebuild the matrix with these components selected by \
-            `irreducible_buses`, or pass a `SystemNetworkSource` so the build derives the \
-            reduction itself.",
+            monitored components, controlled transformers and their regulated buses, and \
+            transmission interface branches. Rebuild the matrix with these components \
+            selected by `irreducible_buses`, or pass a `SystemNetworkSource` so the build \
+            derives the reduction itself.",
         ),
     )
 end
@@ -416,11 +416,11 @@ end
 # A prebuilt source fixed the reduction before the build, so its Ybus is reproduced from
 # the source's own reduction rather than from the model: its irreducible buses, its kept
 # branches and HVDC lines and its closed switches, which `_validate_prebuilt_topology` found
-# equal to the scheduled ones. The scheduled branches are not added: the validation found an arc of their
-# own in the source, and selecting a branch the source did not select could change the
-# reduction. The result is checked against that reduction: anything the spec cannot reproduce
-# must fail loudly rather than hand downstream code a Ybus describing a different network
-# than the matrices do.
+# equal to the scheduled ones. The scheduled branches are not added: the validation found an
+# arc of their own in the source, and selecting a branch the source did not select could
+# change the reduction. The result is checked against that reduction: anything the spec
+# cannot reproduce must fail loudly rather than hand downstream code a Ybus describing a
+# different network than the matrices do.
 function _prebuilt_ybus(
     source::IOM.AbstractNetworkSource,
     reduction::PNM.NetworkReductionData,
