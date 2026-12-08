@@ -507,6 +507,9 @@ struct HydroCommitmentRunOfRiver <: AbstractHydroUnitCommitment end
 
 """
 Formulation type to add reservoir methods with hydro turbines using water flow variables for [`PowerSystems.HydroReservoir`](@extref)
+
+The volume variable is in km3, level data is in m3 (volume reservoirs) or m (`HEAD` reservoirs), and flows are in m3/s.
+`head_to_volume_factor` must be a `LinearFunctionData` with a positive slope.
 """
 struct HydroWaterModelReservoir <: AbstractHydroReservoirFormulation end
 

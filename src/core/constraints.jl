@@ -872,15 +872,18 @@ e_t + e^\\text{shortage} + e^\\text{surplus} = \\text{EnergyTargetTimeSeriesPara
 struct EnergyTargetConstraint <: ConstraintType end
 
 """
-Struct to create the constraint that set-up the target for reservoir formulations. It can use head or volume as the storage variable.
+Struct to create the constraint that set-up the target for reservoir formulations.
+The level ``l_t`` is the volume for `USABLE_VOLUME` and `TOTAL_VOLUME` reservoirs and the head for `HEAD` reservoirs.
 
 For more information check [HydroPowerSimulations Formulations](@ref HydroPowerSimulations-Formulations).
 
-The specified constraint is formulated as:
+The specified constraint is formulated at the last step ``T`` only:
 
 ```math
-l_t + l^\\text{shortage} + l^\\text{surplus} = \\text{WaterTargetTimeSeriesParameter}_t, \\quad \\forall t \\in \\{1,\\dots, T\\}
+l_T + l^\\text{shortage}_T + l^\\text{surplus}_T = \\text{WaterTargetTimeSeriesParameter}_T
 ```
+
+The row of a volume reservoir is scaled by ``10^3``, so its dual is per ``10^6`` m3.
 """
 struct WaterTargetConstraint <: ConstraintType end
 struct EnergyShortageVariableLimitsConstraint <: ConstraintType end
@@ -1020,6 +1023,8 @@ Struct to model reservoir stored volume/head limits
 ```math
 h_{t}^{min} \\le h_{t} \\le h_{t}^{max},
 ```
+
+The limits are `storage_level_limits`, converted from m3 to km3 for volume reservoirs.
 """
 struct ReservoirLevelLimitConstraint <: ConstraintType end
 
@@ -1036,8 +1041,11 @@ struct ReservoirLevelTargetConstraint <: ConstraintType end
 Struct to model the transformation from head to volume constraint
 
 ```math
-v_{t} = h_{t} \\text{head_to_volume},
+v_{t} = (a h_{t} + b) 10^{-9},
 ```
+
+with ``a`` and ``b`` the proportional and constant terms of a `LinearFunctionData`
+`head_to_volume_factor`, in m3 per m and m3. Other curve types and ``a \\le 0`` are rejected.
 """
 struct ReservoirHeadToVolumeConstraint <: ConstraintType end
 

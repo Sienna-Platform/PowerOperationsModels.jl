@@ -664,6 +664,9 @@ Hydro is the largest family. It splits by *which PSY device* the formulation att
 | `HydroWaterModelReservoir`  | `HydroReservoirHeadVariable`, `HydroReservoirVolumeVariable`, `WaterSpillageVariable`, water shortage/surplus | `ReservoirInventoryConstraint`, `ReservoirLevelLimitConstraint` (`"ub"`/`"lb"`), `ReservoirHeadToVolumeConstraint`; optional `WaterTargetConstraint`, `WaterBudgetConstraint` |
 | `HydroWaterFactorModel`     | `WaterSpillageVariable`, `HydroReservoirVolumeVariable`                                                       | `ReservoirInventoryConstraint`, `ReservoirLevelTargetConstraint`. Contributes nothing to the objective                                                                        |
 
+Under `HydroWaterModelReservoir` the volume variable is in km3, level data is in m3 (volume reservoirs) or m (`HEAD` reservoirs), and flows are in m3/s.
+`WaterTargetConstraint` targets the volume of `USABLE_VOLUME` and `TOTAL_VOLUME` reservoirs and the head of `HEAD` reservoirs.
+
 ### On `PSY.HydroTurbine` / `PSY.HydroPumpTurbine`
 
 | Formulation                                       | Variables                                                                            | Constraints                                                                                                                                                    |
