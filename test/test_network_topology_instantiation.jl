@@ -8,18 +8,25 @@ function _instantiated_network(sys, network)
 end
 
 @testset "A scheduled open switch is in the base network" begin
-    sys, switch = _sys_with_scheduled_switch()
-    nm = _instantiated_network(sys, NetworkModel(PTDFNetworkModel))
-    catalog = POM.get_branch_catalog(nm)
-    @test haskey(PNM.get_name_to_arc_map(catalog, PSY.DiscreteControlledACBranch), "tie") ||
-          haskey(
-        PNM.get_component_to_reduction_name_map(catalog, PSY.DiscreteControlledACBranch),
-        "tie",
-    )
-    @test POM.get_topology_matrix(nm) isa PNM.VirtualMODF
-    @test "tie" in PNM.get_closed_switches(
-        PNM.get_reductions(POM.get_reduction(IOM.get_network_data(nm))),
-    )
+    @testset "$(network)" for network in _TOPOLOGY_NETWORKS
+        sys, _ = _sys_with_scheduled_switch()
+        nm = _instantiated_network(sys, NetworkModel(network))
+        catalog = POM.get_branch_catalog(nm)
+        @test haskey(
+            PNM.get_name_to_arc_map(catalog, PSY.DiscreteControlledACBranch),
+            "tie",
+        ) || haskey(
+            PNM.get_component_to_reduction_name_map(
+                catalog,
+                PSY.DiscreteControlledACBranch,
+            ),
+            "tie",
+        )
+        @test POM.get_topology_matrix(nm) isa PNM.VirtualMODF
+        @test "tie" in PNM.get_closed_switches(
+            PNM.get_reductions(POM.get_reduction(IOM.get_network_data(nm))),
+        )
+    end
 end
 
 @testset "No schedules: no topology matrix" begin
@@ -37,81 +44,46 @@ end
     @test POM.get_topology_sequence(nm) isa PNM.TopologySequence
 end
 
-function _c_sys5_factor_core()
+@testset "The topology sequence errors until it is set and after it is reset" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     ybus =
         POM._build_ybus(POM.SystemNetworkSource(), sys, Int[], POM.ScheduledComponents())
-    return sys, ybus, PNM.VirtualFactorCore(ybus; system_uuid = PSY.get_system_uuid(sys))
-end
-
-_unregistered_modf(core, sys) =
-    PNM.VirtualMODF(core, sys; automatically_register_outages = false)
-
-@testset "The topology sequence errors until it is set and after it is reset" begin
-    sys, ybus, core = _c_sys5_factor_core()
-    matrix = _unregistered_modf(core, sys)
+    core = PNM.VirtualFactorCore(ybus; system_uuid = PSY.get_system_uuid(sys))
+    matrix = PNM.VirtualMODF(core, sys; automatically_register_outages = false)
     topology = POM.TopologySchedule(matrix, sys)
     nd = POM.PTDFNetworkData(PNM.VirtualPTDF(core), PNM.get_branch_catalog(core), topology)
     @test POM.get_topology(nd) === topology
     @test POM.get_topology_matrix(topology) === matrix
     @test_throws r"topology sequence has not been set" POM.get_topology_sequence(topology)
     ts = PNM.TopologySequence(matrix, sys, [Set{PSY.Component}()])
-    POM.set_topology_sequence!(topology, ts)
+    @test !applicable(POM.set_topology_sequence!, topology, ts)
+    post_contingency = POM._PostContingencyNetworks()
+    POM.set_topology_sequence!(topology, ts, post_contingency)
     @test POM.get_topology_sequence(topology) === ts
+    @test POM.get_post_contingency_networks(topology) === post_contingency
     POM.reset_topology_sequence!(topology)
     @test_throws r"topology sequence has not been set" POM.get_topology_sequence(topology)
 end
 
-@testset "The topology matrix and the contingency matrix share one factorization" begin
-    sys, ybus, core = _c_sys5_factor_core()
-    contingency_matrix = _unregistered_modf(core, sys)
-    catalog = PNM.get_branch_catalog(core)
-    ptdf = PNM.VirtualPTDF(core)
-    nd = POM.PTDFNetworkData(
-        ptdf,
-        contingency_matrix,
-        catalog,
-        POM.TopologySchedule(contingency_matrix, sys),
-    )
-    @test POM.get_topology_matrix(POM.get_topology(nd)) ===
-          POM.get_network_data_contingency_matrix(nd)
-    @test_throws ArgumentError POM.PTDFNetworkData(
-        ptdf,
-        contingency_matrix,
-        catalog,
-        POM.TopologySchedule(_unregistered_modf(core, sys), sys),
-    )
-    @test_throws ArgumentError POM.DCPNetworkData(
-        ybus,
-        contingency_matrix,
-        catalog,
-        POM.TopologySchedule(_unregistered_modf(core, sys), sys),
-    )
-end
-
-@testset "DCP with schedules gets a topology matrix" begin
-    sys, _ = _sys_with_scheduled_switch()
-    nm = _instantiated_network(sys, NetworkModel(DCPNetworkModel))
-    @test POM.get_topology_matrix(nm) isa PNM.VirtualMODF
-end
-
-@testset "Security-constrained branch models reject AC branch schedules" begin
-    sys, switch = _sys_with_scheduled_switch()
-    line = first(sort!(collect(PSY.get_components(PSY.Line, sys)); by = PSY.get_name))
-    PSY.add_supplemental_attribute!(
-        sys,
-        line,
-        PSY.FixedForcedOutage(; outage_status = 1.0, monitored_components = [line]),
-    )
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
-    set_device_model!(template, PSY.Line, SecurityConstrainedStaticBranch)
-    set_device_model!(template, PSY.DiscreteControlledACBranch, StaticBranch)
-    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
-    output_dir = mktempdir(; cleanup = true)
-    @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.FAILED
-    log = read(joinpath(output_dir, IOM.PROBLEM_LOG_FILENAME), String)
-    @test occursin("Security-constrained branch formulations do not model scheduled", log)
-    @test occursin(PSY.get_name(switch), log)
+@testset "Security-constrained models share their contingency matrix" begin
+    @testset "$(network)" for network in _TOPOLOGY_NETWORKS
+        sys, switch = _sys_with_scheduled_switch()
+        line = first(_sorted(PSY.Line, sys))
+        # The switch rates its arc once the parallel line trips.
+        PSY.set_rating!(switch, PSY.get_rating(line, u"SU") * u"SU")
+        PSY.set_rating_b!(switch, nothing)
+        PSY.set_rating_c!(switch, nothing)
+        PSY.add_supplemental_attribute!(
+            sys,
+            line,
+            PSY.FixedForcedOutage(; outage_status = 1.0, monitored_components = [line]),
+        )
+        template = get_thermal_dispatch_template_network(NetworkModel(network))
+        set_device_model!(template, PSY.Line, SecurityConstrainedStaticBranch)
+        set_device_model!(template, PSY.DiscreteControlledACBranch, StaticBranch)
+        nm = _network_model(_built_model(template, sys))
+        @test POM.get_topology_matrix(nm) === IOM.get_contingency_matrix(nm)
+    end
 end
 
 @testset "A prebuilt source without the scheduled switch is rejected" begin
@@ -121,10 +93,8 @@ end
         NetworkModel(PTDFNetworkModel; network_source = source),
     )
     set_device_model!(template, PSY.DiscreteControlledACBranch, StaticBranch)
-    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
-    output_dir = mktempdir(; cleanup = true)
-    @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.FAILED
-    log = read(joinpath(output_dir, IOM.PROBLEM_LOG_FILENAME), String)
+    _, status, log = _build_ptdf(sys; template = template)
+    @test status == IOM.ModelBuildStatus.FAILED
     @test occursin("topology_schedule_components", log)
 end
 
@@ -205,17 +175,8 @@ end
     pattern = h -> Float64(!(h in _OUT_STEPS))
     sys, _ = _sys_with_scheduled_switch(pattern)
     scheduled = POM.topology_schedule_components(sys)
-    ybus = PNM.Ybus(
-        sys;
-        closed_switches = POM.get_scheduled_switches(scheduled),
-        irreducible_buses = POM._scheduled_branch_selector(scheduled),
-    )
-    source = PrebuiltMatrixSource(PNM.VirtualPTDF(PNM.VirtualFactorCore(ybus)))
-    template = get_thermal_dispatch_template_network(
-        NetworkModel(PTDFNetworkModel; network_source = source),
-    )
-    set_device_model!(template, PSY.DiscreteControlledACBranch, StaticBranch)
-    model = _ptdf_model(sys; template = template)
+    ybus = _scheduled_ybus(sys, scheduled)
+    model = _ptdf_model(sys; template = _prebuilt_source_template(ybus))
     nm = _network_model(model)
     @test POM.get_topology_matrix(nm) isa PNM.VirtualMODF
     open_by_step = [t in _OUT_STEPS for t in 1:_n_steps(model)]
@@ -240,25 +201,10 @@ end
 
 @testset "Distributed slack with branch schedules is rejected" begin
     sys, _ = _sys_with_scheduled_switch()
-    scheduled = POM.topology_schedule_components(sys)
-    ybus = PNM.Ybus(
-        sys;
-        closed_switches = POM.get_scheduled_switches(scheduled),
-        irreducible_buses = POM._scheduled_branch_selector(scheduled),
-    )
-    buses = PNM.get_bus_axis(ybus)
-    slack = Dict(b => 1.0 / length(buses) for b in buses)
-    source = PrebuiltMatrixSource(
-        PNM.VirtualPTDF(PNM.VirtualFactorCore(ybus); dist_slack = slack),
-    )
-    template = get_thermal_dispatch_template_network(
-        NetworkModel(PTDFNetworkModel; network_source = source),
-    )
-    set_device_model!(template, PSY.DiscreteControlledACBranch, StaticBranch)
-    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
-    output_dir = mktempdir(; cleanup = true)
-    @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.FAILED
-    log = read(joinpath(output_dir, IOM.PROBLEM_LOG_FILENAME), String)
+    ybus = _scheduled_ybus(sys)
+    template = _prebuilt_source_template(ybus; dist_slack = _uniform_slack(ybus))
+    _, status, log = _build_ptdf(sys; template = template)
+    @test status == IOM.ModelBuildStatus.FAILED
     @test occursin("distributed slack", log)
 end
 
@@ -275,15 +221,11 @@ end
 @testset "An HVDC-only schedule combines with a distributed slack" begin
     sys = _sys_with_hvdc_tie_out(3:5)
     ybus = PNM.Ybus(sys)
-    buses = PNM.get_bus_axis(ybus)
-    slack = Dict(b => 1.0 / length(buses) for b in buses)
-    source = PrebuiltMatrixSource(
-        PNM.VirtualPTDF(PNM.VirtualFactorCore(ybus); dist_slack = slack),
+    template = _prebuilt_source_template(
+        ybus;
+        dist_slack = _uniform_slack(ybus),
+        device_model = DeviceModel(PSY.TwoTerminalGenericHVDCLine, HVDCTwoTerminalLossless),
     )
-    template = get_thermal_dispatch_template_network(
-        NetworkModel(PTDFNetworkModel; network_source = source),
-    )
-    set_device_model!(template, PSY.TwoTerminalGenericHVDCLine, HVDCTwoTerminalLossless)
     model = _built_model(template, sys)
     @test POM.get_topology(_network_model(model)) === POM.NoTopologySchedule()
 end
@@ -320,32 +262,6 @@ function _sys_with_scheduled_tie(; with_switch = true)
     PSY.set_arc!(switch, arc)
     _attach_forecast_schedule!(sys, switch, POM.BRANCH_STATUS_SCHEDULE, h -> 1.0)
     return sys
-end
-
-@testset "CopperPlate keeps a scheduled switch open, as its data says" begin
-    for network in (CopperPlateNetworkModel,)
-        template = get_thermal_dispatch_template_network(NetworkModel(network))
-        model =
-            DecisionModel(template, _sys_with_scheduled_tie(); optimizer = HiGHS_optimizer)
-        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
-              IOM.ModelBuildStatus.BUILT
-        reference = DecisionModel(
-            get_thermal_dispatch_template_network(NetworkModel(network)),
-            _sys_with_scheduled_tie(; with_switch = false);
-            optimizer = HiGHS_optimizer,
-        )
-        @test build!(reference; output_dir = mktempdir(; cleanup = true)) ==
-              IOM.ModelBuildStatus.BUILT
-        subnetworks(m) = IOM.get_subnetworks(IOM.get_network_model(IOM.get_template(m)))
-        @test length(subnetworks(reference)) == 2
-        @test subnetworks(model) == subnetworks(reference)
-        nm = IOM.get_network_model(IOM.get_template(model))
-        @test isempty(
-            PNM.get_closed_switches(
-                PNM.get_reductions(POM.get_reduction(IOM.get_network_data(nm))),
-            ),
-        )
-    end
 end
 
 # two_area_pjm_DA with a bus "island" reached only through the open switch "tie", whose
@@ -397,26 +313,37 @@ function _add_island_bus!(sys; with_switch)
     return sys
 end
 
-@testset "AreaBalance keeps a scheduled switch open, as its data says" begin
-    function build_area_balance(sys)
-        template = get_thermal_dispatch_template_network(
-            NetworkModel(AreaBalanceNetworkModel),
-        )
-        set_device_model!(template, PSY.AreaInterchange, StaticBranch)
-        model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
-        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
-              IOM.ModelBuildStatus.BUILT
-        return IOM.get_network_model(IOM.get_template(model))
-    end
-    nm = build_area_balance(_two_area_with_scheduled_tie())
-    reference = build_area_balance(_two_area_with_scheduled_tie(; with_switch = false))
-    @test length(IOM.get_subnetworks(reference)) == 2
-    @test IOM.get_subnetworks(nm) == IOM.get_subnetworks(reference)
-    @test isempty(
-        PNM.get_closed_switches(
-            PNM.get_reductions(POM.get_reduction(IOM.get_network_data(nm))),
-        ),
+# The thermal dispatch template on a network that does not follow topology schedules.
+# AreaBalance also models the interchanges between its areas.
+_template_without_topology(network::Type{CopperPlateNetworkModel}) =
+    get_thermal_dispatch_template_network(NetworkModel(network))
+
+function _template_without_topology(network::Type{AreaBalanceNetworkModel})
+    template = get_thermal_dispatch_template_network(NetworkModel(network))
+    set_device_model!(template, PSY.AreaInterchange, StaticBranch)
+    return template
+end
+
+@testset "CopperPlate and AreaBalance keep a scheduled switch open, as their data says" begin
+    @testset "$(network)" for (network, system) in (
+        (CopperPlateNetworkModel, _sys_with_scheduled_tie),
+        (AreaBalanceNetworkModel, _two_area_with_scheduled_tie),
     )
+        nm = _network_model(_built_model(_template_without_topology(network), system()))
+        reference = _network_model(
+            _built_model(
+                _template_without_topology(network),
+                system(; with_switch = false),
+            ),
+        )
+        @test length(IOM.get_subnetworks(reference)) == 2
+        @test IOM.get_subnetworks(nm) == IOM.get_subnetworks(reference)
+        @test isempty(
+            PNM.get_closed_switches(
+                PNM.get_reductions(POM.get_reduction(IOM.get_network_data(nm))),
+            ),
+        )
+    end
 end
 
 @testset "A prebuilt source closing a switch with no schedule is rejected" begin
@@ -424,20 +351,9 @@ end
     spare = _add_open_switch!(sys, "spare", PSY.get_arc(tie))
     scheduled = POM.topology_schedule_components(sys)
     @test PSY.get_name.(POM.get_scheduled_switches(scheduled)) == ["tie"]
-    ybus = PNM.Ybus(
-        sys;
-        closed_switches = [tie, spare],
-        irreducible_buses = POM._scheduled_branch_selector(scheduled),
-    )
-    source = PrebuiltMatrixSource(PNM.VirtualPTDF(PNM.VirtualFactorCore(ybus)))
-    template = get_thermal_dispatch_template_network(
-        NetworkModel(PTDFNetworkModel; network_source = source),
-    )
-    set_device_model!(template, PSY.DiscreteControlledACBranch, StaticBranch)
-    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
-    output_dir = mktempdir(; cleanup = true)
-    @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.FAILED
-    log = read(joinpath(output_dir, IOM.PROBLEM_LOG_FILENAME), String)
+    ybus = _scheduled_ybus(sys, scheduled; closed_switches = [tie, spare])
+    _, status, log = _build_ptdf(sys; template = _prebuilt_source_template(ybus))
+    @test status == IOM.ModelBuildStatus.FAILED
     @test occursin("without a branch status schedule", log)
     @test occursin("spare", log)
 end

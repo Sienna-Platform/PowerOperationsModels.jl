@@ -112,13 +112,7 @@ function _add_hydro_budget_arguments!(
     get_attribute(model, "hydro_budget") === true || return
     add_parameters!(container, EnergyBudgetTimeSeriesParameter, devices, model)
     get_use_slacks(model) || return
-    add_variables!(
-        container,
-        HydroEnergyShortageVariable,
-        devices,
-        D,
-        get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
-    )
+    add_variables!(container, HydroEnergyShortageVariable, devices, model)
     return
 end
 
