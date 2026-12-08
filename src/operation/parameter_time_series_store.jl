@@ -576,6 +576,12 @@ function write_outputs_system_bundle!(
 )
     mkpath(bundle_dir)
     sidecar = joinpath(bundle_dir, PSY.TIME_SERIES_FILE)
+    # A read-only load opens this catalog in place and cannot add the attribute rows that
+    # the document lists, so the catalog must already hold them.
+    IS.restore_associations!(
+        IS.SupplementalAttributeAssociations(store.store),
+        IS.list_supplemental_attribute_association_rows(sys.data),
+    )
     IS.serialize(store.store, sidecar)
     rows = parameter_association_rows(store)
     doc = PSY.to_openapi(
