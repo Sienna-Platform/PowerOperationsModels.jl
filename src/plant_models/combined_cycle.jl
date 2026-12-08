@@ -487,6 +487,44 @@ function commitment_term(
 end
 
 """
+The on status a CT's exhaust rows scale with at `t`. A piecewise CT's breakpoint weights sum
+to the on status of IOM's piecewise cost rows, so its no-load terms use that one too.
+"""
+function exhaust_on_status(
+    container::OptimizationContainer,
+    devices_template::DevicesModelContainer,
+    ct::PSY.ThermalGen,
+    t::Int,
+)
+    value_curve = PSY.get_value_curve(member_energy_input_curve(ct))
+    return exhaust_on_status(container, devices_template, ct, value_curve, t)
+end
+
+exhaust_on_status(
+    container::OptimizationContainer,
+    devices_template::DevicesModelContainer,
+    ct::PSY.ThermalGen,
+    ::IS.ValueCurve,
+    t::Int,
+) = commitment_term(container, devices_template, ct, t)
+
+function exhaust_on_status(
+    container::OptimizationContainer,
+    devices_template::DevicesModelContainer,
+    ct::D,
+    ::PSY.PiecewisePointCurve,
+    t::Int,
+) where {D <: PSY.ThermalGen}
+    return IOM.get_on_status(
+        container,
+        get_formulation(devices_template[nameof(D)]),
+        ct,
+        t;
+        on_var_type = typeof(get_default_on_variable(ct)),
+    )
+end
+
+"""
 The unit's active power at `t`, in system base: its `ActivePowerVariable`, or under a
 compact formulation its minimum power times its commitment plus `PowerAboveMinimumVariable`.
 """
@@ -656,7 +694,7 @@ function exhaust_terms(
     JuMP.add_to_expression!(
         expr,
         point.y - slopes[k] * point.x,
-        commitment_term(container, devices_template, ct, t),
+        exhaust_on_status(container, devices_template, ct, value_curve, t),
     )
     return expr
 end
@@ -688,17 +726,17 @@ function add_exhaust_sos2!(
                 "CT $(name) in block $(PSY.get_name(block)) has a piecewise fuel curve, " *
                 "whose \"piecewise\" `$(EXHAUST_LINE_ATTRIBUTE)` needs binary SOS2 rows, " *
                 "but the optimizer does not support integer variables. Set the attribute " *
-                "to \"max_load\" (the default), \"piecewise_relaxed\" or \"min_load\", or " *
-                "give the CT a linear fuel curve",
+                "to \"max_load\" (the default), \"piecewise_relaxed\" or \"min_load\", " *
+                "or give the CT a linear fuel curve",
             ),
         )
     end
     weights = get_variable(container, PiecewiseLinearCostVariable, D)
     n_points = length(PSY.get_points(device_breakpoints(devices_template, ct, value_curve)))
     for t in get_time_steps(container)
-        IOM.add_manual_sos2_constraint!(
-            container, D, name, t, [weights[name, i, t] for i in 1:n_points],
-            commitment_term(container, devices_template, ct, t))
+        w = [weights[name, i, t] for i in 1:n_points]
+        # The binaries sum to exactly what IOM's normalization row sums the weights to.
+        IOM.add_manual_sos2_constraint!(container, D, name, t, w, sum(w))
     end
     return
 end
@@ -921,7 +959,7 @@ function add_constraints!(
                     exhaust_terms(container, devices_template, exhaust, ct, power, t),
                 )
                 JuMP.add_to_expression!(
-                    lhs, heat_loss, commitment_term(container, devices_template, ct, t))
+                    lhs, heat_loss, exhaust_on_status(container, devices_template, ct, t))
             end
             constraint[hrsg.name, t] = JuMP.@constraint(jump_model, lhs <= 0.0)
         end

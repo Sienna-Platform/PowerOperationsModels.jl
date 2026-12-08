@@ -279,8 +279,12 @@ end
         for t in IOM.get_time_steps(container)
             w = [weights["Park City", i, t] for i in 1:n]
             @test [_cc_coef(balance["cc__hrsg1", t], x) for x in w] ≈ -0.3 .* fuel
-            # One binary per segment, summing to the dispatch on status of 1.
-            @test JuMP.normalized_rhs(selection["Park City", t]) ≈ 1.0
+            # One binary per segment, summing to what the weights sum to.
+            @test all(_cc_coef(selection["Park City", t], x) ≈ -1.0 for x in w)
+            @test all(
+                _cc_coef(selection["Park City", t], z["Park City", j, t]) ≈ 1.0 for
+                j in 1:(n - 1)
+            )
             for i in 1:n
                 row = adjacency["Park City", i, t]
                 @test _cc_coef(row, w[i]) ≈ 1.0
@@ -737,4 +741,55 @@ end
         # 0.3 * 50 of no-load exhaust less the heat loss of 5, per unit of on status.
         @test JuMP.normalized_rhs(row) ≈ 10.0 * on["Park City", t]
     end
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+end
+
+# Under a commitment formulation with a feedforward, IOM's piecewise cost rows sum the weights
+# to the OnStatusParameter, not the OnVariable, so the exhaust rows must follow the weights.
+@testset "Combined cycle piecewise CT under a unit commitment with an on-status feedforward" begin
+    template = _cc_dispatch_template(ThermalBasicUnitCommitment; exhaust = "piecewise")
+    set_device_model!(
+        template,
+        DeviceModel(
+            PSY.ThermalStandard,
+            ThermalBasicUnitCommitment;
+            feedforwards = [
+                SemiContinuousFeedforward(;
+                    component_type = PSY.ThermalStandard,
+                    source = OnVariable,
+                    affected_values = [ActivePowerVariable],
+                ),
+            ],
+        ),
+    )
+    model, status, _ = _cc_build(
+        _cc_system(; duct = nothing, ct_curve = _CC_PWL), template;
+        optimizer = _CC_ZERO_GAP_HIGHS)
+    @test status == IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    T = PSY.ThermalStandard
+    on = IOM.get_parameter_array(container, OnStatusParameter, T)
+    u = IOM.get_variable(container, OnVariable, T)
+    w = IOM.get_variable(container, PiecewiseLinearCostVariable, T)
+    z = IOM.get_variable(
+        container,
+        IOM.ManualSOS2BinaryVariable,
+        T,
+        IOM.MANUAL_SOS2_WEIGHTS_META,
+    )
+    selection = IOM.get_constraint(
+        container, IOM.ManualSOS2SegmentSelectionConstraint, T,
+        IOM.MANUAL_SOS2_WEIGHTS_META)
+    balance =
+        IOM.get_constraint(container, HRSGHeatBalanceConstraint, PSY.CombinedCycleBlock)
+    for t in IOM.get_time_steps(container)
+        # The binaries sum to the weights, and the heat loss of 5 scales with what they sum to.
+        row = selection["Park City", t]
+        @test all(_cc_coef(row, z["Park City", j, t]) ≈ 1.0 for j in 1:2)
+        @test all(_cc_coef(row, w["Park City", i, t]) ≈ -1.0 for i in 1:3)
+        row = balance["cc__hrsg1", t]
+        @test iszero(_cc_coef(row, u["Park City", t]))
+        @test JuMP.normalized_rhs(row) ≈ -5.0 * on["Park City", t]
+    end
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 end
