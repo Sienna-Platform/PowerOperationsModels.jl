@@ -37,6 +37,9 @@ function exhaust_line(model::PlantModel{PSY.CombinedCycleBlock, SharedHRSGHeatBa
     return EXHAUST_LINES[value]
 end
 
+exhaust_line_label(::MaxLoadExhaust) = "\"max_load\" (the default)"
+exhaust_line_label(::MinLoadExhaust) = "\"min_load\""
+
 segment_index(::MaxLoadExhaust, slopes::Vector{Float64}) = length(slopes)
 segment_index(::MinLoadExhaust, ::Vector{Float64}) = 1
 
@@ -292,10 +295,14 @@ function check_exhaust_curve(
 )
     if !IS.is_convex(value_curve)
         throw(
-            ArgumentError(
+            IS.ConflictingInputsError(
                 "CT $(PSY.get_name(ct)) in block $(PSY.get_name(block)) has a non-convex " *
-                "fuel curve, so one of its segments can sit above it and overstate the " *
-                "exhaust; use the \"piecewise\" `$(EXHAUST_LINE_ATTRIBUTE)`",
+                "fuel curve, so under the $(exhaust_line_label(exhaust)) " *
+                "`$(EXHAUST_LINE_ATTRIBUTE)` one of its segments can sit above it and " *
+                "overstate the exhaust. Set the `$(EXHAUST_LINE_ATTRIBUTE)` attribute of " *
+                "the CombinedCycleBlock PlantModel to \"piecewise\", or to " *
+                "\"piecewise_relaxed\", which is also exact here because the CT's cost " *
+                "rows already add SOS2 on the same breakpoint weights",
             ),
         )
     end
@@ -355,8 +362,9 @@ function check_combined_cycle_members(
         elseif !(id in modeled)
             throw(
                 IS.ConflictingInputsError(
-                    "$where_ is left out by the device filter of its DeviceModel. Keep it " *
-                    "in the filter, or make the member unavailable.",
+                    "$where_ is not among the components of its DeviceModel, for example " *
+                    "because a device filter removes it. Include it in the DeviceModel, " *
+                    "or make the member unavailable.",
                 ),
             )
         end
@@ -364,8 +372,8 @@ function check_combined_cycle_members(
         if !supports_combined_cycle_member(formulation)
             throw(
                 IS.ConflictingInputsError(
-                    "$where_ is under $(nameof(formulation)), which builds no power variable for " *
-                    "the SharedHRSGHeatBalance rows. Use a thermal formulation.",
+                    "$where_ is under $(nameof(formulation)), which builds no power " *
+                    "variable for the SharedHRSGHeatBalance rows. Use a thermal formulation.",
                 ),
             )
         end
@@ -390,11 +398,16 @@ function validate_plant_model(
     end
     blocks = resolve_combined_cycle_blocks(sys, devices_template)
     if isempty(blocks) && !isempty(get_duals(model))
+        if isempty(PSY.get_supplemental_attributes(PSY.CombinedCycleBlock, sys))
+            reason = "the system has no CombinedCycleBlock"
+        else
+            reason = "no block in the system has an available steam turbine"
+        end
         throw(
             IS.ConflictingInputsError(
                 "The CombinedCycleBlock plant model requests duals for " *
-                "$(join(nameof.(get_duals(model)), ", ")), but no block in the system " *
-                "has an available steam turbine, so it builds no rows",
+                "$(join(nameof.(get_duals(model)), ", ")), but $(reason), so it builds " *
+                "no rows",
             ),
         )
     end

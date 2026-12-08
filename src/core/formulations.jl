@@ -961,11 +961,14 @@ that needs no recovered heat. Every row and plant variable is keyed on
   - `"exhaust_line"` (default `"max_load"`): how the exhaust follows a piecewise CT fuel
     curve. `"max_load"` and `"min_load"` replace a convex curve with its last or first
     segment, which never overstates the exhaust and adds no integer variables; a non-convex
-    curve needs `"piecewise"`. `"piecewise"` uses the curve itself, with binary SOS2 rows on its breakpoint weights, so
-    it needs an optimizer with integer support and makes the problem a MILP; duals then come
-    from the LP with those binaries fixed. `"piecewise_relaxed"` drops the SOS2 rows; it is
-    exact whenever the extra steam is worth less than the CT fuel it would take, and
-    otherwise mixing far breakpoints can overstate the exhaust. A linear CT curve is exact
-    under all four.
+    curve needs `"piecewise"` or `"piecewise_relaxed"`. `"piecewise"` uses the curve
+    itself, with binary SOS2 rows on its breakpoint weights, so it needs an optimizer with
+    integer support and makes the problem a MILP; duals then come from the LP with those
+    binaries fixed. `"piecewise_relaxed"` drops those rows; it is exact whenever the extra
+    steam is worth less than the CT fuel it would take, and otherwise mixing far
+    breakpoints can overstate the exhaust. A linear CT curve is exact under all four.
+
+A non-convex CT curve gets solver SOS2 rows from its own piecewise cost under every
+setting, which is why `"piecewise_relaxed"` is exact for it, and which blocks duals.
 """
 struct SharedHRSGHeatBalance <: AbstractPlantFormulation end

@@ -839,7 +839,8 @@ Each CT feeds a single HRSG, which `PSY.CombinedCycleBlock` enforces.
 CT and steam turbine curves must be linear or piecewise point curves, and a steam turbine with duct firing needs a linear HEAT curve.
 The `"exhaust_line"` attribute sets how the exhaust follows a piecewise CT curve.
 With the default `"max_load"`, and with `"min_load"`, a convex curve is replaced by its last or first segment, extended over the whole range, which never overstates the exhaust and adds no integer variables.
-A non-convex curve needs `"piecewise"`.
+A non-convex curve needs `"piecewise"` or `"piecewise_relaxed"`; both are exact for it, since its piecewise cost already adds solver SOS2 rows on the same breakpoint weights.
+Those solver SOS2 rows also mean a model with a non-convex CT curve cannot return duals under any `"exhaust_line"`.
 `"piecewise"` adds binary SOS2 rows on the curve's breakpoint weights, so the exhaust follows the curve; this needs an optimizer with integer support and makes the problem a MILP.
 The rows use binaries rather than a solver SOS2 set, so requested duals still work: they come from the LP with the binaries fixed.
 `"piecewise_relaxed"` drops the SOS2 rows.

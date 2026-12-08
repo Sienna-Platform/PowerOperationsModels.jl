@@ -511,7 +511,15 @@ end
                     [(50.0, 600.0), (100.0, 1100.0), (170.0, 1700.0)]),
             ),
             _cc_template(; exhaust = "max_load"),
-            "CT Park City in block cc has a non-convex fuel curve",
+            "CT Park City in block cc has a non-convex fuel curve, so under the",
+        ),
+        (
+            _cc_system(;
+                ct_curve = PSY.PiecewisePointCurve(
+                    [(50.0, 600.0), (100.0, 1100.0), (170.0, 1700.0)]),
+            ),
+            _cc_template(; exhaust = "max_load"),
+            "(the default) `exhaust_line` one of its segments can sit above it",
         ),
     ]
     # Members the template does not build, or builds without a power variable.
@@ -543,7 +551,7 @@ end
             (
                 _cc_system(),
                 filtered,
-                "Member Park City (ThermalStandard) of combined cycle block cc is left out by the device filter",
+                "Member Park City (ThermalStandard) of combined cycle block cc is not among the components of its DeviceModel",
             ),
             (
                 _cc_system(),
@@ -560,6 +568,17 @@ end
                     ),
                 ),
                 "requests duals for HRSGHeatBalanceConstraint, but no block in the system has an available steam turbine",
+            ),
+            (
+                deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc")),
+                _cc_template_with_plant(
+                    PlantModel(
+                        PSY.CombinedCycleBlock,
+                        SharedHRSGHeatBalance;
+                        duals = [HRSGHeatBalanceConstraint],
+                    ),
+                ),
+                "but the system has no CombinedCycleBlock",
             ),
         ],
     )
@@ -685,7 +704,8 @@ end
         @test _cc_coef(row, p["Park City", t]) ≈ -0.3 * 900.0
         @test JuMP.normalized_rhs(row) ≈ (0.3 * (900.0 * 0.65 + 50.0) - 5.0) * u
     end
-    # No solve: every c_sys5_uc unit at its minimum overshoots the load, plant or not.
+    # Coefficients only: c_sys5_uc is infeasible under ThermalCompactDispatch, which holds
+    # every unit at its minimum, with or without the plant.
 end
 
 @testset "Combined cycle under an on-status feedforward" begin
