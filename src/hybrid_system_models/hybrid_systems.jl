@@ -506,12 +506,6 @@ initial_condition_default(
     PSY.get_storage_capacity(PSY.get_storage(d), u"SU") *
     PSY.get_conversion_factor(PSY.get_storage(d))
 
-initial_condition_variable(
-    ::InitialEnergyLevel,
-    d::PSY.HybridSystem,
-    ::AbstractHybridFormulation,
-) = EnergyVariable()
-
 function initial_conditions!(
     container::OptimizationContainer,
     devices::Vector{T},

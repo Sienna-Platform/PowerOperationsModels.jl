@@ -1,14 +1,8 @@
 #! format: off
 
-# These methods are defined in PowerSimulations
-requires_initialization(::AbstractHydroReservoirFormulation) = false
-requires_initialization(::AbstractHydroUnitCommitment) = true
-# Like ThermalBasicUnitCommitment: HydroCommitmentRunOfRiver has no min up/down-time or
-# ramp constraints and its constructors never call `initial_conditions!`, so no
-# initialization sub-model is needed. Inheriting `true` from AbstractHydroUnitCommitment
-# forced a pointless IC solve whose template may not even be feasible/constructible for
-# the other devices in the system (IC swaps dispatch loads to StaticPowerLoad).
-requires_initialization(::HydroCommitmentRunOfRiver) = false
+# Every hydro initial condition has a data default, so a hydro model alone never asks for
+# the initialization solve.
+requires_initialization(::AbstractHydroFormulation) = false
 
 get_variable_multiplier(::Type{<:VariableType}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroFormulation}) = 1.0
 get_variable_multiplier(::Type{ActivePowerPumpVariable}, ::Type{<:PSY.HydroPumpTurbine}, ::Type{<:AbstractHydroPumpFormulation}) = -1.0
@@ -315,7 +309,6 @@ end
 initial_condition_variable(::DevicePower, d::PSY.HydroGen, ::AbstractHydroFormulation) = ActivePowerVariable()
 
 initial_condition_default(::InitialEnergyLevel, d::PSY.HydroReservoir, ::HydroEnergyModelReservoir) = PSY.get_initial_level(d) * PSY.get_storage_level_limits(d).max / PSY._get_system_base_power(d)
-initial_condition_variable(::InitialEnergyLevel, d::PSY.HydroReservoir, ::HydroEnergyModelReservoir) = EnergyVariable()
 function initial_condition_default(
     ::InitialReservoirVolume,
     d::PSY.HydroReservoir,
@@ -327,7 +320,6 @@ function initial_condition_default(
         return PSY.get_initial_level(d) * PSY.get_storage_level_limits(d).max * PSY.get_proportional_term(PSY.get_head_to_volume_factor(d)) * M3_TO_KM3
     end
 end
-initial_condition_variable(::InitialReservoirVolume, d::PSY.HydroReservoir, ::AbstractHydroFormulation) = HydroReservoirVolumeVariable()
 
 ########################Objective Function##################################################
 proportional_cost(cost::Nothing, ::Type{ActivePowerVariable}, ::PSY.HydroGen, ::Type{<:AbstractHydroFormulation})=0.0
@@ -377,17 +369,6 @@ function get_initial_conditions_device_model(
     model::DeviceModel{T, <:AbstractHydroReservoirFormulation},
 ) where {T <: PSY.HydroReservoir}
     return model
-end
-
-# The initialization model drops the budget, for dispatch and commitment alike.
-for D in (HydroDispatchRunOfRiver, HydroCommitmentRunOfRiver)
-    @eval function get_initial_conditions_device_model(
-        ::IOM.AbstractOptimizationModel,
-        model::DeviceModel{T, $D},
-    ) where {T <: PSY.HydroGen}
-        get_attribute(model, "hydro_budget") === true || return model
-        return DeviceModel(T, $D)
-    end
 end
 
 function get_initial_conditions_device_model(

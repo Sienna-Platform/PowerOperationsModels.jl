@@ -363,8 +363,8 @@ function _modify_device_model!(
         for device_model in values(devices_template)
             # add message here when it exists
             get_component_type(device_model) != dt && continue
-            # One model per service type: the initialization template shares some device
-            # models by reference and would otherwise attach a second copy of this one.
+            # One model per service type, so a second call on the same template does not
+            # attach this one twice.
             S = get_component_type(service_model)
             any(sm -> get_component_type(sm) == S, device_model.services) && continue
             # The element type of `device_model.services` is abstract (IOM field). This `push!` uses dynamic dispatch.

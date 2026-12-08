@@ -163,11 +163,6 @@ initial_condition_default(
     PSY.get_initial_storage_capacity_level(d) *
     PSY.get_storage_capacity(d, u"SU") *
     PSY.get_conversion_factor(d)
-initial_condition_variable(
-    ::InitialEnergyLevel,
-    d::PSY.Storage,
-    ::AbstractStorageFormulation,
-) = EnergyVariable()
 
 function initial_conditions!(
     container::OptimizationContainer,

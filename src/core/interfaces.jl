@@ -316,7 +316,10 @@ function power_flow_evaluations(ev::T) where {T}
 end
 
 """
-Get the device model to use for initialization.
+Get the device model to use for initialization. A method picks the formulation of the
+initialization model. That model keeps the slacks, time series names and attributes of the
+user's model, carries no feedforwards, duals or events, and switches off the attributes in
+`INITIALIZATION_DISABLED_ATTRIBUTES` (`"energy_target"`, `"hydro_target"`, `"hydro_budget"`).
 """
 get_initial_conditions_device_model(
     ::IOM.AbstractOptimizationModel,

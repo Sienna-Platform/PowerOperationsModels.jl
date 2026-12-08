@@ -1,3 +1,34 @@
+# Attributes that add rows tied to the horizon end or to the whole horizon. The
+# initialization model is a few steps long, so it switches them off.
+const INITIALIZATION_DISABLED_ATTRIBUTES = ("energy_target", "hydro_target", "hydro_budget")
+
+# The hook picks the formulation. The copy keeps the slacks, time series names, attributes,
+# subsystem and device cache of the user's model, and carries no feedforwards, duals or events.
+function _initialization_device_model(
+    model::IOM.AbstractOptimizationModel,
+    device_model::DeviceModel,
+)
+    hook_model = get_initial_conditions_device_model(model, device_model)
+    attributes = copy(get_attributes(device_model))
+    for key in INITIALIZATION_DISABLED_ATTRIBUTES
+        if haskey(attributes, key)
+            attributes[key] = false
+        end
+    end
+    ic_model = DeviceModel(
+        get_component_type(hook_model),
+        get_formulation(hook_model);
+        use_slacks = get_use_slacks(device_model),
+        slack_penalty = IOM.get_slack_penalty(device_model),
+        time_series_names = get_time_series_names(device_model),
+        attributes = attributes,
+    )
+    ic_model.subsystem = get_subsystem(device_model)
+    # The IC template skips validate_template!, so carry the cache over by hand.
+    ic_model.device_cache = get_device_cache(device_model)
+    return ic_model
+end
+
 function get_initial_conditions_template(model::IOM.AbstractOptimizationModel)
     # This is done to avoid passing the duals but also not re-allocating the PTDF when it
     # exists
@@ -32,22 +63,10 @@ function get_initial_conditions_template(model::IOM.AbstractOptimizationModel)
     ic_template = PowerOperationsProblemTemplate(network_model)
     # Do not copy events here for initialization
     for device_model in values(get_device_models(model.template))
-        base_model = get_initial_conditions_device_model(model, device_model)
-        base_model.use_slacks = device_model.use_slacks
-        base_model.time_series_names = device_model.time_series_names
-        base_model.attributes = device_model.attributes
-        # The IC template skips validate_template!, so carry the cache over by hand.
-        base_model.device_cache = get_device_cache(device_model)
-        set_device_model!(ic_template, base_model)
+        set_device_model!(ic_template, _initialization_device_model(model, device_model))
     end
     for device_model in values(get_branch_models(model.template))
-        base_model = get_initial_conditions_device_model(model, device_model)
-        base_model.use_slacks = device_model.use_slacks
-        base_model.time_series_names = device_model.time_series_names
-        base_model.attributes = device_model.attributes
-        # The IC template skips validate_template!, so carry the cache over by hand.
-        base_model.device_cache = get_device_cache(device_model)
-        set_device_model!(ic_template, base_model)
+        set_device_model!(ic_template, _initialization_device_model(model, device_model))
     end
 
     for service_model in values(get_service_models(model.template))
