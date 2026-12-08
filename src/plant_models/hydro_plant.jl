@@ -4,7 +4,7 @@ const COMMITMENT_ORDER_ATTRIBUTE = "commitment_order"
 get_default_attributes(::Type{PSY.HydroPowerPlant}, ::Type{EqualUnitLoading}) =
     Dict{String, Any}(
         UNIT_LOADING_VARIABLE_ATTRIBUTE => "auto",
-        COMMITMENT_ORDER_ATTRIBUTE => true,
+        COMMITMENT_ORDER_ATTRIBUTE => false,
     )
 
 abstract type UnitLoading end
@@ -91,12 +91,17 @@ function UnitGroup(
     return UnitGroup{D, V}(plant_name, number, members)
 end
 
-unit_pair_name(group::UnitGroup, unit::PSY.HydroTurbine) =
-    "$(group.plant_name)__g$(group.number)__$(PSY.get_name(unit))"
+unit_group_name(group::UnitGroup) = "$(group.plant_name)__g$(group.number)"
+
+unit_row_name(group::UnitGroup, unit::PSY.HydroTurbine) =
+    "$(unit_group_name(group))__$(PSY.get_name(unit))"
+
+unit_row_names(group::UnitGroup) =
+    String[unit_row_name(group, unit) for unit in group.members]
 
 # One row per adjacent pair, named after the pair's first unit.
 unit_pair_names(group::UnitGroup) = String[
-    unit_pair_name(group, group.members[i]) for i in 1:(length(group.members) - 1)
+    unit_row_name(group, group.members[i]) for i in 1:(length(group.members) - 1)
 ]
 
 sorted_unit_group_numbers(plant::PSY.HydroPowerPlant) =
@@ -409,6 +414,43 @@ outflow_upper_limit(device::PSY.HydroTurbine, ::Nothing) = throw(
     ),
 )
 
+################################## Variables ###############################################
+
+function add_variables!(
+    container::OptimizationContainer,
+    ::Type{UnitGroupLoadingVariable},
+    groups::Vector{UnitGroup},
+)
+    time_steps = get_time_steps(container)
+    names = String[unit_group_name(group) for group in groups]
+    variable = add_variable_container!(
+        container, UnitGroupLoadingVariable, PSY.HydroGen, names, time_steps)
+    for group in groups
+        add_group_loading_variables!(container, variable, group)
+    end
+    return
+end
+
+# Members are identical, so the first one's limit bounds the group's common loading.
+function add_group_loading_variables!(
+    container::OptimizationContainer,
+    variable,
+    group::UnitGroup{D, V},
+) where {D <: PSY.HydroTurbine, V <: VariableType}
+    jump_model = get_jump_model(container)
+    name = unit_group_name(group)
+    x_max = loading_upper_limit(V, first(group.members))
+    for t in get_time_steps(container)
+        variable[name, t] = JuMP.@variable(
+            jump_model,
+            base_name = "UnitGroupLoadingVariable_HydroGen_{$(name), $(t)}",
+            lower_bound = 0.0,
+            upper_bound = x_max,
+        )
+    end
+    return
+end
+
 ################################## Constraints #############################################
 
 function add_constraints!(
@@ -418,7 +460,7 @@ function add_constraints!(
     devices_template::DevicesModelContainer,
 )
     time_steps = get_time_steps(container)
-    names = String[name for group in groups for name in unit_pair_names(group)]
+    names = String[name for group in groups for name in unit_row_names(group)]
     upper = add_constraints_container!(
         container, EqualUnitLoadingConstraint, PSY.HydroGen, names, time_steps;
         meta = "ub")
@@ -442,21 +484,22 @@ function add_equal_loading_rows!(
     time_steps = get_time_steps(container)
     jump_model = get_jump_model(container)
     loading = get_variable(container, V, D)
-    members = group.members
-    for i in 1:(length(members) - 1)
-        unit, next = members[i], members[i + 1]
-        row = unit_pair_name(group, unit)
-        unit_name, next_name = PSY.get_name(unit), PSY.get_name(next)
+    group_loading = get_variable(container, UnitGroupLoadingVariable, PSY.HydroGen)
+    group_name = unit_group_name(group)
+    for unit in group.members
+        row = unit_row_name(group, unit)
+        unit_name = PSY.get_name(unit)
         x_max = loading_upper_limit(V, unit)
         for t in time_steps
-            next_on = commitment_term(container, devices_template, next, t)
+            unit_on = commitment_term(container, devices_template, unit, t)
             upper[row, t] = JuMP.@constraint(
                 jump_model,
-                loading[unit_name, t] - loading[next_name, t] <= x_max * (1.0 - next_on)
+                loading[unit_name, t] <= group_loading[group_name, t]
             )
             lower[row, t] = JuMP.@constraint(
                 jump_model,
-                loading[next_name, t] - loading[unit_name, t] <= 0.0
+                group_loading[group_name, t] - loading[unit_name, t] <=
+                x_max * (1.0 - unit_on)
             )
         end
     end
@@ -496,7 +539,7 @@ function add_commitment_order_rows!(
     for i in 1:(length(members) - 1), t in get_time_steps(container)
         unit_on = commitment_term(container, devices_template, members[i], t)
         next_on = commitment_term(container, devices_template, members[i + 1], t)
-        constraint[unit_pair_name(group, members[i]), t] =
+        constraint[unit_row_name(group, members[i]), t] =
             JuMP.@constraint(jump_model, unit_on - next_on >= 0.0)
     end
     return

@@ -1,12 +1,16 @@
-# EqualUnitLoading couples existing device variables and adds none of its own.
 function construct_plant!(
-    ::OptimizationContainer,
-    ::PSY.System,
+    container::OptimizationContainer,
+    sys::PSY.System,
     ::ArgumentConstructStage,
-    ::PlantModel{PSY.HydroPowerPlant, EqualUnitLoading},
+    model::PlantModel{PSY.HydroPowerPlant, EqualUnitLoading},
     ::DevicesModelContainer,
     ::NetworkModel{<:AbstractNetworkModel},
 )
+    groups = resolve_unit_groups(container, sys, model)
+    if isempty(groups)
+        return
+    end
+    add_variables!(container, UnitGroupLoadingVariable, groups)
     return
 end
 

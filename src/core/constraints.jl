@@ -1558,17 +1558,18 @@ See [`EqualUnitLoading`](@ref).
 struct UnitCommitmentOrderConstraint <: ConstraintType end
 
 """
-Equal loading of a unit group of a `PSY.HydroPowerPlant`: adjacent units of the group's
-priority order carry the same loading ``x`` (output or flow) while both are on. Rows `"ub"`
-and `"lb"`, one of each per adjacent pair, named `"<plant>__g<N>__<unit i>"`, keyed on
-`PSY.HydroGen`. ``X^\\text{max}_i`` is the upper limit of the loading of unit ``i``.
+Equal loading of a unit group of a `PSY.HydroPowerPlant`: every unit that is on carries the
+group's common loading ``y`` ([`UnitGroupLoadingVariable`](@ref)) on its loading ``x``
+(output or flow). Rows `"ub"` and `"lb"`, one of each per unit, named
+`"<plant>__g<N>__<unit>"`, keyed on `PSY.HydroGen`. ``X^\\text{max}_i`` is the upper limit
+of the loading of unit ``i``.
 
 ```math
-x_{i,t} - x_{i+1,t} \\le X^\\text{max}_i (1 - u_{i+1,t}), \\qquad x_{i+1,t} \\le x_{i,t}
+x_{i,t} \\le y_t, \\qquad y_t - x_{i,t} \\le X^\\text{max}_i (1 - u_{i,t})
 ```
 
-Under a dispatch formulation ``u`` is the component status, and for two units in service
-the rows reduce to ``x_{i,t} = x_{i+1,t}``.
+A unit that is off is released from the group. Under a dispatch formulation ``u`` is the
+component status, so every unit in service carries ``y``.
 
 See [`EqualUnitLoading`](@ref).
 """

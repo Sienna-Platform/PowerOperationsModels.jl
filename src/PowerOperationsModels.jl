@@ -734,6 +734,7 @@ export HydroWaterSurplusVariable
 export HydroReservoirHeadVariable
 export HydroReservoirVolumeVariable
 export HydroTurbineFlowRateVariable
+export UnitGroupLoadingVariable
 export HydroBalanceShortageVariable
 export HydroBalanceSurplusVariable
 export HydroBudgetSlackVariable
