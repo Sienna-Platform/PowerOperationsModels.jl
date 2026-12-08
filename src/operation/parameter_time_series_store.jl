@@ -596,12 +596,16 @@ end
 """
 Build `model`'s outputs-system bundle at `sys_dir`, replacing any bundle already there.
 The bundle is built in a staging directory first, so a failed build keeps the old bundle.
-The old bundle moves aside before the swap and comes back if the swap fails.
+The old bundle moves aside before the swap and comes back if the swap fails. A bundle left
+aside by a killed swap comes back before the next build starts.
 """
 function _write_outputs_bundle!(model, sys::PSY.System, sys_dir::AbstractString)
     staging = sys_dir * ".staging"
     old = sys_dir * ".old"
     rm(staging; recursive = true, force = true)
+    if !ispath(sys_dir) && ispath(old)
+        mv(old, sys_dir)
+    end
     rm(old; recursive = true, force = true)
     store, key_map = parameter_store_from_model(model)
     try

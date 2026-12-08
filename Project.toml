@@ -6,6 +6,7 @@ authors = ["Sienna-Platform"]
 [deps]
 Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
 DocStringExtensions = "ffbed154-4ef7-542d-bbb7-c09d3a79fcae"
+HDF5 = "f67ccb44-e63f-5c2f-98bd-6dc0ccc4ba2f"
 InfraStore = "6aee0376-896a-4a59-96ff-12f221c99746"
 InfrastructureOptimizationModels = "bed98974-b02a-5e2f-9ee0-a103f5c45069"
 InfrastructureSystems = "2cd47ed4-ca9b-11e9-27f2-ab636a7671f1"
@@ -41,6 +42,7 @@ PowerFlowsExt = "PowerFlows"
 [compat]
 Dates = "1"
 DocStringExtensions = "~0.8, ~0.9"
+HDF5 = "~0.17"
 InfrastructureSystems = "3"
 InteractiveUtils = "1.11.0"
 JSON = "1"

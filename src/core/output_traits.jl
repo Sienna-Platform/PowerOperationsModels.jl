@@ -72,6 +72,9 @@ key type `T` from `OUTPUT_KIND_UNIT_SYSTEM`. Give `units` to replace the default
 units of the kind in `OUTPUT_KIND_NATURAL_UNITS`.
 """
 macro output_kind(T, kind::String, units::String...)
+    if !haskey(OUTPUT_KIND_UNIT_SYSTEM, kind)
+        error("$T: unknown quantity kind \"$kind\"")
+    end
     unit_system = OUTPUT_KIND_UNIT_SYSTEM[kind]
     return esc(
         quote
@@ -147,7 +150,7 @@ end
 @output_kind HydroEnergyShortageVariable "ElectricalEnergy"
 @output_kind HydroEnergySurplusVariable "ElectricalEnergy"
 @output_kind HydroReservoirHeadVariable "Elevation"
-@output_kind HydroReservoirVolumeVariable "Volume" "km3"
+@output_kind HydroReservoirVolumeVariable "Volume" "m3"
 @output_kind HydroTurbineFlowRateVariable "VolumeFlowRate"
 @output_kind HydroWaterShortageVariable "Elevation"
 @output_kind HydroWaterSurplusVariable "Elevation"

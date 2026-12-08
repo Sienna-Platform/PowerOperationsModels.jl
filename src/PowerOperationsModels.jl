@@ -4,6 +4,7 @@ module PowerOperationsModels
 # Package imports
 #################################################################################
 import Dates
+import HDF5
 import Random
 import InfrastructureSystems
 import InfrastructureSystems: @assert_op, TableFormat

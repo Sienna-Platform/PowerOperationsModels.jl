@@ -690,6 +690,38 @@ end
     @test occursin(joinpath(output_dir, "outputs.h5"), log)
 end
 
+@testset "Failed bundle build keeps the previous bundle" begin
+    output_dir = mktempdir(; cleanup = true)
+    sys = PSB.build_system(PSITestSystems, "c_sys5")
+    model = DecisionModel(
+        get_thermal_dispatch_template_network(),
+        sys;
+        optimizer = HiGHS_optimizer,
+    )
+    @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.BUILT
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    sys_dir = joinpath(output_dir, IOM.make_system_dirname(PSY.get_system_uuid(sys)))
+    document = joinpath(sys_dir, PSY.SYSTEM_DOCUMENT_FILE)
+    before = read(document)
+    # A read-only output directory makes the staging build fail.
+    chmod(output_dir, 0o555)
+    try
+        @test_throws Exception POM._write_outputs_bundle!(model, sys, sys_dir)
+    finally
+        chmod(output_dir, 0o755)
+    end
+    @test read(document) == before
+    @test !ispath(sys_dir * ".staging")
+    @test !ispath(sys_dir * ".old")
+
+    # A killed swap leaves the old bundle as the only copy. `nothing` is not a model, so the
+    # next write fails before it builds anything.
+    mv(sys_dir, sys_dir * ".old")
+    @test_throws Exception POM._write_outputs_bundle!(nothing, sys, sys_dir)
+    @test read(document) == before
+    @test !ispath(sys_dir * ".old")
+end
+
 @testset "Test Numerical Stability of Constraints" begin
     template = get_thermal_dispatch_template_network()
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")

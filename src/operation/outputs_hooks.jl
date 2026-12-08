@@ -64,7 +64,7 @@ function _write_network_factors!(group, m::NetworkModel{F}, sys::PSY.System) whe
 end
 
 function IOM.write_output_attachment!(
-    group::IOM.HDF5.Group,
+    group::HDF5.Group,
     model::_PowerOperationModel,
     attachment::IS.OutputsAttachment,
 )

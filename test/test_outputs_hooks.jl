@@ -64,10 +64,10 @@ end
     model = _ptdf_model(_c_sys5_uc())
     other = IS.OutputsAttachment(; name = "other", format = "power_network_factors",
         format_version = 1)
-    file = IOM.HDF5.h5open(joinpath(mktempdir(; cleanup = true), "x.h5"), "w")
+    file = HDF5.h5open(joinpath(mktempdir(; cleanup = true), "x.h5"), "w")
     try
         @test_throws ArgumentError IOM.write_output_attachment!(
-            IOM.HDF5.create_group(file, "g"), model, other,
+            HDF5.create_group(file, "g"), model, other,
         )
     finally
         close(file)

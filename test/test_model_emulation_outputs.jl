@@ -48,3 +48,20 @@ end
     @test IS.validate_components(a, name, sys.data) === nothing
     @test IS.read_table(a, name, "optimizer_stats").execution == [1, 2]
 end
+
+@testset "Outputs write failure fails the emulation run" begin
+    output_dir = mktempdir(; cleanup = true)
+    sys = PSB.build_system(PSITestSystems, "c_sys5"; add_single_time_series = true)
+    model = EmulationModel(
+        get_thermal_dispatch_template_network(),
+        sys;
+        optimizer = HiGHS_optimizer,
+    )
+    @test build!(model; executions = 2, output_dir = output_dir) ==
+          IOM.ModelBuildStatus.BUILT
+    mkpath(joinpath(output_dir, "outputs.h5", "blocker"))
+    @test run!(model) == IOM.RunStatus.FAILED
+    log = read(joinpath(output_dir, IOM.PROBLEM_LOG_FILENAME), String)
+    @test occursin("Emulation Problem Run failed", log)
+    @test occursin(joinpath(output_dir, "outputs.h5"), log)
+end

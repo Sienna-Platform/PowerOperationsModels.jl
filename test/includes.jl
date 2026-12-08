@@ -24,6 +24,7 @@ import JuMP.MOI as MOI
 import MathOptInterface.Utilities as MOIU
 using TimeSeries
 using CSV
+import HDF5
 import JSON
 using DataStructures
 import UUIDs

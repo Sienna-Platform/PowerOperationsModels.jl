@@ -73,6 +73,7 @@ end
     end
     @test IOM.output_unit_system(POM.VoltageAngle) === IS.NU
     @test IOM.natural_units(POM.VoltageAngle) == "rad"
+    @test IOM.natural_units(POM.HydroReservoirVolumeVariable) == "m3"
     @test IOM.quantity_kind(POM.BranchStatusParameter) == "Dimensionless"
 end
 
