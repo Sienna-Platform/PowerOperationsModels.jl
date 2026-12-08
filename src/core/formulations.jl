@@ -514,6 +514,8 @@ struct HydroWaterModelReservoir <: AbstractHydroReservoirFormulation end
 
 """
 Formulation type to add reservoir methods with hydro turbines using only energy inflow/outflow variables (no water flow variables) for [`PowerSystems.HydroReservoir`](@extref)
+
+The reservoir's energy is the energy of its water, as the volume is in [`HydroWaterModelReservoir`](@ref). A turbine or pump-turbine delivering `P` at turbine efficiency `η` moves `P / η` from its head reservoir to its tail reservoir, and pumping `P_pump` at pump efficiency `η_pump` moves `η_pump * P_pump` back. With an efficiency below 1, give the reservoir's `storage_level_limits` and `"hydro_budget"` series in water energy (MWh) and its inflow in water-energy power (MW), not in delivered energy.
 """
 struct HydroEnergyModelReservoir <: AbstractHydroReservoirFormulation end
 
