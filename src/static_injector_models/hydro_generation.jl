@@ -107,6 +107,8 @@ get_variable_upper_bound(::Type{EnergyVariable}, d::PSY.HydroReservoir, ::Type{H
 get_variable_binary(::Type{HydroTurbineFlowRateVariable}, ::Type{<:PSY.HydroTurbine}, ::Type{<:AbstractHydroFormulation}) = false
 get_variable_lower_bound(::Type{HydroTurbineFlowRateVariable}, d::PSY.HydroTurbine, ::Type{<:AbstractHydroFormulation}) = isnothing(PSY.get_outflow_limits(d)) ? 0.0 : PSY.get_outflow_limits(d).min
 get_variable_upper_bound(::Type{HydroTurbineFlowRateVariable}, d::PSY.HydroTurbine, ::Type{<:AbstractHydroFormulation}) = isnothing(PSY.get_outflow_limits(d)) ? nothing : PSY.get_outflow_limits(d).max
+# IOM types bounds as MinMax (two Float64), so a missing upper bound is Inf.
+_variable_bounds(::Type{T}, d, ::Type{W}) where {T <: VariableType, W} = (min = Float64(get_variable_lower_bound(T, d, W)), max = Float64(something(get_variable_upper_bound(T, d, W), Inf)))
 
 ############## HydroEnergyBlock ####################
 get_variable_lower_bound(::Type{HydroReservoirVolumeVariable}, d::PSY.HydroReservoir, ::Type{HydroWaterFactorModel}) = isnothing(PSY.get_storage_level_limits(d)) ? 0.0 : PSY.get_storage_level_limits(d).min
@@ -2135,8 +2137,18 @@ function add_constraints!(
     return
 end
 
+# Per-unit power per m3/s of flow and m of net head: eta * rho * g / (1e6 * base_power).
+# `conversion_factor` is a dimensionless multiplier, 1.0 by default.
+function _water_power_coefficient(d::PSY.HydroTurbine, base_power::Float64)
+    return PSY.get_efficiency(d) * PSY.get_conversion_factor(d) * WATER_DENSITY *
+           GRAVITATIONAL_CONSTANT / (1e6 * base_power)
+end
+
 """
-This function define the relationship between turbined flow and power produced with constant head
+This function defines the relationship between turbined flow and power produced with a
+constant head: `p = eta * rho * g * conversion_factor * sum(h * q) / (1e6 * base_power)`,
+with `eta = HydroTurbine.efficiency`, `h` the net head of each head reservoir above
+`powerhouse_elevation` and `p` per unit on the system base.
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -2164,15 +2176,14 @@ function add_constraints!(
     fraction_max_head = get_attribute(model, "head_fraction_usage")
     for d in devices
         name = PSY.get_name(d)
-        conversion_factor = PSY.get_conversion_factor(d)
+        coefficient = _water_power_coefficient(d, base_power)
         reservoirs = filter(PSY.get_available, PSY.get_connected_head_reservoirs(sys, d))
         powerhouse_elevation = PSY.get_powerhouse_elevation(d)
         for t in time_steps
             constraint[name, t] = JuMP.@constraint(
                 container.JuMPmodel,
                 power[name, t] ==
-                GRAVITATIONAL_CONSTANT * WATER_DENSITY * conversion_factor *
-                sum(
+                coefficient * sum(
                     (
                         fraction_max_head * (
                             PSY.get_storage_level_limits(res).max -
@@ -2181,7 +2192,7 @@ function add_constraints!(
                         PSY.get_intake_elevation(res) -
                         powerhouse_elevation
                     ) * flow[name, PSY.get_name(res), t] for res in reservoirs
-                ) / (1e6 * base_power)
+                )
             )
         end
     end
@@ -2189,11 +2200,67 @@ function add_constraints!(
 end
 
 """
-This function defines the relationship between turbined flow and power produced.
-The flow×head bilinear product is bridged to IOM's approximation API
-(`_build_bilinear_config` / `IOM._add_bilinear_approx!`): with
-`"bilinear_approximation" => "none"` (the default) the product is exact (NLP);
-a linearizing scheme produces a tolerance-driven MILP approximation.
+Size the bilinear approximation of the flow times head product of turbine `d`.
+The exact product (`"bilinear_approximation" => "none"`) needs no bounds. A linearizing
+scheme needs finite flow and head bounds and scales a relative tolerance by
+`q_max * (h_max - powerhouse_elevation)`, the flow times the largest net head.
+"""
+function _turbine_bilinear_config(
+    model::DeviceModel,
+    d::PSY.HydroTurbine,
+    reservoirs,
+    flow_bounds,
+    head_bounds,
+)
+    method = get_attribute(model, "bilinear_approximation")
+    method == "none" && return IOM.NoBilinearApproxConfig()
+    name = PSY.get_name(d)
+    flow = first(flow_bounds)
+    isfinite(flow.max) || error(
+        "HydroTurbineBilinearDispatch requires finite turbine outflow " *
+        "limits to size the bilinear approximation, but turbine \"$(name)\" " *
+        "has no `outflow_limits`. Set finite outflow limits or use a " *
+        "different hydro turbine formulation.",
+    )
+    for (res, b) in zip(reservoirs, head_bounds)
+        isfinite(b.max) || error(
+            "HydroTurbineBilinearDispatch requires finite head bounds " *
+            "to size the bilinear approximation, but reservoir " *
+            "\"$(PSY.get_name(res))\" (connected to turbine \"$(name)\") has " *
+            "no finite head upper bound (its level data is not stored as " *
+            "HEAD). Provide HEAD level limits or use a different hydro " *
+            "turbine formulation.",
+        )
+    end
+    powerhouse_elevation = PSY.get_powerhouse_elevation(d)
+    net_head_max = maximum(b.max for b in head_bounds) - powerhouse_elevation
+    net_head_max > 0.0 || error(
+        "HydroTurbineBilinearDispatch turbine \"$(name)\" has its powerhouse " *
+        "elevation $(powerhouse_elevation) m at or above the maximum head of its " *
+        "reservoirs; cannot size the bilinear approximation.",
+    )
+    tolerance = _resolve_tolerance(
+        get_attribute(model, "bilinear_absolute_tolerance"),
+        get_attribute(model, "bilinear_relative_tolerance"),
+        flow.max * net_head_max,
+    )
+    # The widest head range over the reservoirs gives one config for every pair.
+    return _build_bilinear_config(
+        method,
+        get_attribute(model, "bilinear_quadratic_method"),
+        tolerance,
+        flow.max - flow.min,
+        maximum(b.max - b.min for b in head_bounds),
+    )
+end
+
+"""
+This function defines the relationship between turbined flow and power produced:
+`p = eta * rho * g * conversion_factor * sum((h - powerhouse_elevation) * q) / (1e6 * base_power)`,
+with `eta = HydroTurbine.efficiency` and `p` per unit on the system base.
+The flow times head product is bridged to IOM's approximation API through
+`_turbine_bilinear_config`: exact by default (an NLP) or a tolerance-driven
+MILP approximation under a linearizing scheme.
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -2221,95 +2288,21 @@ function add_constraints!(
     power = get_variable(container, ActivePowerVariable, V)
     flow = get_variable(container, HydroTurbineFlowRateVariable, V)
     head = get_variable(container, HydroReservoirHeadVariable, PSY.HydroReservoir)
-    bilinear_method = get_attribute(model, "bilinear_approximation")
-    quad_method = get_attribute(model, "bilinear_quadratic_method")
-    rel_tolerance = get_attribute(model, "bilinear_relative_tolerance")
-    abs_tolerance = get_attribute(model, "bilinear_absolute_tolerance")
     for d in devices
         name = PSY.get_name(d)
-        conversion_factor = PSY.get_conversion_factor(d)
         reservoirs = filter(PSY.get_available, PSY.get_connected_head_reservoirs(sys, d))
         isempty(reservoirs) && error(
             "HydroTurbineBilinearDispatch turbine \"$(name)\" has no available " *
             "connected head reservoirs; cannot size the bilinear approximation.",
         )
         powerhouse_elevation = PSY.get_powerhouse_elevation(d)
-
-        flow_lb = get_variable_lower_bound(HydroTurbineFlowRateVariable, d, W)
-        flow_ub = get_variable_upper_bound(HydroTurbineFlowRateVariable, d, W)
-        bilinear_method != "none" && isnothing(flow_ub) &&
-            error(
-                "HydroTurbineBilinearDispatch requires finite turbine outflow " *
-                "limits to size the bilinear approximation, but turbine \"$(name)\" " *
-                "has no `outflow_limits`. Set finite outflow limits or use a " *
-                "different hydro turbine formulation.",
-            )
-        flow_delta = flow_ub - flow_lb
-
-        head_bounds = [
-            (
-                min = get_variable_lower_bound(HydroReservoirHeadVariable, res, W),
-                max = get_variable_upper_bound(HydroReservoirHeadVariable, res, W),
-            ) for res in reservoirs
-        ]
-        for (res, b) in zip(reservoirs, head_bounds)
-            bilinear_method != "none" && isnothing(b.max) &&
-                error(
-                    "HydroTurbineBilinearDispatch requires finite head bounds " *
-                    "to size the bilinear approximation, but reservoir " *
-                    "\"$(PSY.get_name(res))\" (connected to turbine \"$(name)\") has " *
-                    "no finite head upper bound (its level data is not stored as " *
-                    "HEAD). Provide HEAD level limits or use a different hydro " *
-                    "turbine formulation.",
-                )
-        end
-        # Worst-case head range across the turbine's reservoirs — gives a
-        # single config that meets the requested tolerance for every pair.
-        head_delta = maximum(b.max - b.min for b in head_bounds)
-
-        flow_bounds = repeat([(min = flow_lb, max = flow_ub)], length(reservoirs))
-
-        # The exact (NLP) product needs no bounds to size a discretization; only
-        # the linearizing schemes require finite bounds and a tolerance.
-        if bilinear_method == "none"
-            config = IOM.NoBilinearApproxConfig()
-        else
-            isnothing(flow_ub) &&
-                error(
-                    "HydroTurbineBilinearDispatch requires finite turbine outflow " *
-                    "limits to size the bilinear approximation, but turbine \"$(name)\" " *
-                    "has no `outflow_limits`. Set finite outflow limits or use a " *
-                    "different hydro turbine formulation.",
-                )
-            for (res, b) in zip(reservoirs, head_bounds)
-                isnothing(b.max) &&
-                    error(
-                        "HydroTurbineBilinearDispatch requires finite head bounds " *
-                        "to size the bilinear approximation, but reservoir " *
-                        "\"$(PSY.get_name(res))\" (connected to turbine \"$(name)\") has " *
-                        "no finite head upper bound (its level data is not stored as " *
-                        "HEAD). Provide HEAD level limits or use a different hydro " *
-                        "turbine formulation.",
-                    )
-            end
-            flow_delta = flow_ub - flow_lb
-            # Worst-case head range across the turbine's reservoirs — gives a
-            # single config that meets the requested tolerance for every pair.
-            head_delta = maximum(b.max - b.min for b in head_bounds)
-            # Scale a relative tolerance by the flow×head product magnitude.
-            tolerance = _resolve_tolerance(
-                abs_tolerance,
-                rel_tolerance,
-                _max_abs(flow_bounds) * _max_abs(head_bounds),
-            )
-            config = _build_bilinear_config(
-                bilinear_method,
-                quad_method,
-                tolerance,
-                flow_delta,
-                head_delta,
-            )
-        end
+        flow_bounds = fill(
+            _variable_bounds(HydroTurbineFlowRateVariable, d, W),
+            length(reservoirs),
+        )
+        head_bounds =
+            [_variable_bounds(HydroReservoirHeadVariable, res, W) for res in reservoirs]
+        config = _turbine_bilinear_config(model, d, reservoirs, flow_bounds, head_bounds)
         fh_prod = IOM._add_bilinear_approx!(
             config,
             container,
@@ -2323,17 +2316,17 @@ function add_constraints!(
             "$(get_name(d))_FlowHeadProduct",
         )
 
+        coefficient = _water_power_coefficient(d, base_power)
         for t in time_steps
             constraint[name, t] = JuMP.@constraint(
                 container.JuMPmodel,
                 power[name, t] ==
-                GRAVITATIONAL_CONSTANT * WATER_DENSITY * conversion_factor *
-                sum(
+                coefficient * sum(
                     fh_prod[PSY.get_name(res), t]
                     -
                     powerhouse_elevation * flow[name, PSY.get_name(res), t]
                     for res in reservoirs
-                ) / (1e6 * base_power)
+                )
             )
         end
     end

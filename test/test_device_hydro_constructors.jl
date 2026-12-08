@@ -1031,6 +1031,7 @@ end
     output_dir = mktempdir(; cleanup = true)
 
     sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
+    set_efficiency!(only(get_components(HydroTurbine, sys)), 0.9)
     template = PowerOperationsProblemTemplate()
     set_device_model!(template, HydroTurbine, HydroTurbineBilinearDispatch)
     set_device_model!(template, HydroReservoir, HydroWaterModelReservoir)
@@ -1059,7 +1060,9 @@ end
         elev = PSY.get_powerhouse_elevation(turbine)
         reservoirs =
             filter(PSY.get_available, PSY.get_connected_head_reservoirs(sys, turbine))
-        scale = POM.GRAVITATIONAL_CONSTANT * POM.WATER_DENSITY * conv / (1e6 * base_power)
+        eff = PSY.get_efficiency(turbine)
+        @test eff == 0.9
+        scale = 9.81 * 1000.0 * eff * conv / (1e6 * base_power)
 
         # power = scale * Σ_res (head_res * flow - elev * flow)
         #   ⇒ rearranged: power - scale * Σ head*flow + scale*elev * Σ flow == 0
@@ -1169,7 +1172,7 @@ end
     psi_checksolve_test(
         model,
         [MOI.OPTIMAL, MOI.ALMOST_OPTIMAL, MOI.LOCALLY_SOLVED],
-        211666.58,
+        210136.73,
         1000,
     )
 end
