@@ -331,7 +331,7 @@ function _check_operational_time_series_entry(
         IS.ConflictingInputsError(
             "Branch $(name) carries an operational_flow_limit time series and is merged \
              into a parallel or series group. An operational limit time series is not \
-             supported on a merged branch. `irreducible_buses` on the NetworkModel only \
+             supported on a merged branch. `irreducible_components` on the NetworkModel only \
              prevents series and radial merging, not parallel grouping.",
         ),
     )
