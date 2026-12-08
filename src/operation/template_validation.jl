@@ -74,6 +74,11 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
         delete!(template.devices, k)
     end
     foreach(_check_converter_ac_control, values(template.devices))
+    check_combined_cycle_plant_model(
+        system, get_plant_models(template), get_device_models(template))
+    for plant_model in values(get_plant_models(template))
+        validate_plant_model(plant_model, system, get_device_models(template))
+    end
 
     # Runs before branch models are dropped, so a dropped model is rejected too.
     model_has_branch_filters = false

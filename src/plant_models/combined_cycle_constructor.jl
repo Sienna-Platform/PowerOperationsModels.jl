@@ -32,13 +32,11 @@ function construct_plant!(
     container::OptimizationContainer,
     sys::PSY.System,
     ::ArgumentConstructStage,
-    model::PlantModel{PSY.CombinedCycleBlock, SharedHRSGHeatBalance},
+    ::PlantModel{PSY.CombinedCycleBlock, SharedHRSGHeatBalance},
     devices_template::DevicesModelContainer,
     ::NetworkModel{<:AbstractNetworkModel},
 )
     blocks = resolve_combined_cycle_blocks(sys, devices_template)
-    exhaust = exhaust_line(model)
-    foreach(data -> validate_combined_cycle_block(data, exhaust), blocks)
     add_heat_allocation_variables!(container, blocks)
     add_duct_firing_variables!(container, blocks)
     return

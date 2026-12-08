@@ -328,6 +328,80 @@ function validate_combined_cycle_block(data::CombinedCycleBlockData, exhaust::Ex
     return
 end
 
+# The plant rows read a member's power and on status, which these formulations build.
+supports_combined_cycle_member(::Type{<:AbstractDeviceFormulation}) = false
+supports_combined_cycle_member(::Type{<:AbstractThermalFormulation}) = true
+
+# Every available member must be built, under a formulation the plant rows can read.
+function check_combined_cycle_members(
+    sys::PSY.System,
+    block::PSY.CombinedCycleBlock,
+    devices_template::DevicesModelContainer,
+    modeled::Set{Int},
+)
+    for (id, member) in combined_cycle_members(sys, block)
+        PSY.get_available(member) || continue
+        type = nameof(typeof(member))
+        where_ =
+            "Member $(PSY.get_name(member)) ($(type)) of combined cycle block " *
+            "$(PSY.get_name(block))"
+        if !haskey(devices_template, type)
+            throw(
+                IS.ConflictingInputsError(
+                    "$where_ has no DeviceModel in the template. Add a DeviceModel for " *
+                    "$(type), or make the member unavailable.",
+                ),
+            )
+        elseif !(id in modeled)
+            throw(
+                IS.ConflictingInputsError(
+                    "$where_ is left out by the device filter of its DeviceModel. Keep it " *
+                    "in the filter, or make the member unavailable.",
+                ),
+            )
+        end
+        formulation = get_formulation(devices_template[type])
+        if !supports_combined_cycle_member(formulation)
+            throw(
+                IS.ConflictingInputsError(
+                    "$where_ is under $(nameof(formulation)), which builds no power variable for " *
+                    "the SharedHRSGHeatBalance rows. Use a thermal formulation.",
+                ),
+            )
+        end
+    end
+    return
+end
+
+"""
+Check a `SharedHRSGHeatBalance` plant model against the template and the system before
+anything is built: the `"exhaust_line"` attribute, every block member, and every modeled
+member's curves and duct firing.
+"""
+function validate_plant_model(
+    model::PlantModel{PSY.CombinedCycleBlock, SharedHRSGHeatBalance},
+    sys::PSY.System,
+    devices_template::DevicesModelContainer,
+)
+    exhaust = exhaust_line(model)
+    modeled = modeled_thermal_ids(devices_template)
+    for block in PSY.get_supplemental_attributes(PSY.CombinedCycleBlock, sys)
+        check_combined_cycle_members(sys, block, devices_template, modeled)
+    end
+    blocks = resolve_combined_cycle_blocks(sys, devices_template)
+    if isempty(blocks) && !isempty(get_duals(model))
+        throw(
+            IS.ConflictingInputsError(
+                "The CombinedCycleBlock plant model requests duals for " *
+                "$(join(nameof.(get_duals(model)), ", ")), but no block in the system " *
+                "has an available steam turbine, so it builds no rows",
+            ),
+        )
+    end
+    foreach(data -> validate_combined_cycle_block(data, exhaust), blocks)
+    return
+end
+
 """
 A steam turbine whose HEAT curve sits in a `PSY.CombinedCycleBlock` gets its heat from the
 block's CTs; without a `SharedHRSGHeatBalance` plant model nothing bounds that heat.

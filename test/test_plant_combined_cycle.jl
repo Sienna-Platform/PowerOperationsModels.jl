@@ -77,6 +77,12 @@ function _cc_template(; plant = true, exhaust = "piecewise")
     return template
 end
 
+function _cc_template_with_plant(plant::PlantModel)
+    template = get_thermal_standard_uc_template()
+    set_plant_model!(template, plant)
+    return template
+end
+
 function _cc_dispatch_template(formulation; exhaust = "piecewise")
     template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
     set_device_model!(template, PSY.PowerLoad, StaticPowerLoad)
@@ -456,11 +462,71 @@ end
             "CT Park City in block cc has a non-convex fuel curve",
         ),
     ]
+    # Members the template does not build, or builds without a power variable.
+    no_thermal_model = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    set_device_model!(no_thermal_model, PSY.PowerLoad, StaticPowerLoad)
+    set_plant_model!(no_thermal_model, _cc_plant("max_load"))
+    filtered = _cc_dispatch_template(ThermalBasicDispatch)
+    set_device_model!(
+        filtered,
+        DeviceModel(
+            PSY.ThermalStandard,
+            ThermalBasicDispatch;
+            attributes = Dict{String, Any}(
+                "device_filter" => make_selector(
+                    x -> PSY.get_name(x) != "Park City", PSY.ThermalStandard),
+            ),
+        ),
+    )
+    no_steam = _cc_system()
+    PSY.set_available!(get_component(PSY.ThermalStandard, no_steam, "Alta"), false)
+    append!(
+        cases,
+        [
+            (
+                _cc_system(),
+                no_thermal_model,
+                "(ThermalStandard) of combined cycle block cc has no DeviceModel in the template",
+            ),
+            (
+                _cc_system(),
+                filtered,
+                "Member Park City (ThermalStandard) of combined cycle block cc is left out by the device filter",
+            ),
+            (
+                _cc_system(),
+                _cc_dispatch_template(FixedOutput),
+                "(ThermalStandard) of combined cycle block cc is under FixedOutput, which builds no power variable",
+            ),
+            (
+                no_steam,
+                _cc_template_with_plant(
+                    PlantModel(
+                        PSY.CombinedCycleBlock,
+                        SharedHRSGHeatBalance;
+                        duals = [HRSGHeatBalanceConstraint],
+                    ),
+                ),
+                "requests duals for HRSGHeatBalanceConstraint, but no block in the system has an available steam turbine",
+            ),
+        ],
+    )
     for (sys, template, message) in cases
         _, status, output_dir = _cc_build(sys, template)
         @test status == IOM.ModelBuildStatus.FAILED
         @test occursin(message, read(joinpath(output_dir, "operation_problem.log"), String))
     end
+end
+
+@testset "Combined cycle members are checked before anything is built" begin
+    model = DecisionModel(
+        _cc_dispatch_template(FixedOutput), _cc_system(); optimizer = HiGHS_optimizer)
+    @test_throws "is under FixedOutput" POM.validate_template(model)
+    # The unavailable Sundance needs no DeviceModel match.
+    sys = _cc_system()
+    PSY.set_available!(get_component(PSY.ThermalStandard, sys, "Sundance"), false)
+    model = DecisionModel(_cc_template(), sys; optimizer = HiGHS_optimizer)
+    @test isnothing(POM.validate_template(model))
 end
 
 @testset "Combined cycle under a compact unit commitment" begin

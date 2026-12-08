@@ -160,8 +160,6 @@ function build_problem!(
     end
 
     TimerOutputs.@timeit BUILD_PROBLEMS_TIMER "Plants" begin
-        check_combined_cycle_plant_model(
-            sys, get_plant_models(template), get_device_models(template))
         construct_plants!(
             container,
             sys,
