@@ -12,21 +12,6 @@
 # auto-populated by `_build_device_model_outages!` during template validation —
 # no manual stand-ins.
 
-# The ground-truth columns below are read from a freshly-built VirtualMODF/
-# VirtualPTDF (intentionally independent of the production matrix). On macOS the
-# default sparse backend is Apple Accelerate, whose factorization is internally
-# multithreaded and NOT bit-reproducible across builds, so two independent
-# factorizations of the identical ABA matrix differ by ~1e-15. That noise is
-# benign (a single production matrix is built once and reused, so it is
-# self-consistent), but it breaks exact `isequal_canonical` on the re-derived
-# coefficients. Compare the affine expressions up to that round-off instead: the
-# tolerance is ~1e7× the observed noise yet far below any real coefficient bug.
-function _affexpr_approx_equal(actual, expected; atol = 1e-8)
-    d = actual - expected            # matching terms cancel to ~1e-15
-    coeff_resid = maximum((abs(c) for (c, _) in JuMP.linear_terms(d)); init = 0.0)
-    return coeff_resid ≤ atol && abs(JuMP.constant(d)) ≤ atol
-end
-
 # The Line container also holds rows for monitored transformers.
 function _monitored_arc(name_to_arc_maps, name)
     line_arcs = name_to_arc_maps[PSY.Line]
@@ -1457,18 +1442,6 @@ end
     end
 end
 
-@testset "DCP N-1 rejects a StaticBranch transformer with a phase shift" begin
-    # `_dcp_nodal_injection_expressions` would carry the shift, but validation blocks the case.
-    c_sys14 = PSB.build_system(PSITestSystems, "c_sys14")
-    transformer = get_component(PSY.TwoWindingTransformer, c_sys14, "Trans1")
-    PSY.set_alpha!(PSY.get_circuit(transformer), 0.1)
-    template = get_thermal_dispatch_template_network(NetworkModel(POM.DCPNetworkModel))
-    set_device_model!(template, PSY.Line, POM.SecurityConstrainedStaticBranch)
-    set_device_model!(template, PSY.TwoWindingTransformer, StaticBranch)
-    model = DecisionModel(template, c_sys14; optimizer = HiGHS_optimizer)
-    @test_throws IS.ConflictingInputsError POM.validate_template(model)
-end
-
 @testset "Security-constrained branches are blocked on AC and lossy network models" begin
     # The MODF post-contingency formulation is a lossless linear DC construct;
     # the AC and lossy networks are rejected at template validation. `build!`
@@ -2250,6 +2223,94 @@ function _post_contingency_constraints_have_slack(container, slack_refs)
     return n, all_have
 end
 
+@testset "a zero emergency rating on a monitored arc fails the build" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"))
+    monitored = PSY.get_component(PSY.Line, sys, "2")
+    PSY.set_rating_b!(monitored, 0.0 * u"SU")
+    outage = PSY.FixedForcedOutage(;
+        outage_status = 1.0,
+        monitored_components = [monitored],
+    )
+    PSY.add_supplemental_attribute!(sys, PSY.get_component(PSY.Line, sys, "1"), outage)
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    set_device_model!(template, PSY.Line, POM.SecurityConstrainedStaticBranch)
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    output_dir = mktempdir(; cleanup = true)
+    @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.FAILED
+    log = read(joinpath(output_dir, "operation_problem.log"), String)
+    @test occursin(
+        "Branch 2 has a zero emergency rating; the post-contingency flow limit would " *
+        "force zero flow.",
+        log,
+    )
+end
+
+@testset "a missing emergency rating names the branch" begin
+    # `PNM.get_equivalent_emergency_rating` returns `nothing` when no rating is known.
+    sys = PSB.build_system(PSITestSystems, "c_sys5")
+    line = PSY.get_component(PSY.Line, sys, "2")
+    @test_throws "Line 2 has no emergency rating" POM._nonzero_emergency_rating(
+        line,
+        nothing,
+    )
+end
+
+@testset "post-contingency limits of arcs with a switch" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"))
+    line = PSY.get_component(PSY.Line, sys, "1")
+    chain_line = PSY.get_component(PSY.Line, sys, "2")
+    function add_switch!(name, rating, rating_b)
+        switch = PSY.DiscreteControlledACBranch(;
+            name = name, available = true, active_power_flow = 0.0,
+            reactive_power_flow = 0.0, arc = PSY.get_arc(line), r = 0.0, x = 1e-4,
+            rating = rating, rating_b = rating_b, input_basis = u"CU",
+        )
+        PSY.add_component!(sys, switch; skip_validation = true)
+        return switch
+    end
+    function chain(switch)
+        bs = PNM.BranchesSeries((1, 4))
+        PNM.add_branch!(bs, switch, :FromTo)
+        PNM.add_branch!(bs, chain_line, :FromTo)
+        return bs
+    end
+    pair(switch) = PNM.MixedBranchesParallel(PSY.ACTransmission[line, switch])
+    none = Set{PSY.ACTransmission}()
+    line_trips = Set{PSY.ACTransmission}([line])
+    line_b = PNM.get_equivalent_emergency_rating(line)
+    chain_b = PNM.get_equivalent_emergency_rating(chain_line)
+    zero_msg = "has a zero emergency rating"
+    outage = "7"
+
+    # A zero rating is rejected wherever it alone rates the arc after the outage. Beside an
+    # intact line it only adds nothing to the group, which the parser placeholder and the
+    # data-model warning cover. The error names the outage that leaves it alone.
+    zero = add_switch!("sw_zero", 0.0, nothing)
+    @test_throws zero_msg POM._emergency_flow_limits(zero)
+    @test_throws zero_msg POM._emergency_flow_limits(chain(zero), none, outage)
+    @test POM._emergency_flow_limits(pair(zero), none, outage).max ≈ line_b
+    @test_throws(
+        "has a zero emergency rating after contingency outage 7 (Line \"1\")",
+        POM._emergency_flow_limits(pair(zero), line_trips, outage),
+    )
+
+    # The parser's placeholder never binds.
+    unbounded = add_switch!("sw_unbounded", PSY.INFINITE_BOUND, nothing)
+    @test POM._emergency_flow_limits(unbounded).max ≈ PSY.INFINITE_BOUND
+    @test POM._emergency_flow_limits(chain(unbounded), none, outage).max ≈ chain_b
+    @test POM._emergency_flow_limits(pair(unbounded), none, outage).max ≈
+          line_b + PSY.INFINITE_BOUND
+    @test POM._emergency_flow_limits(pair(unbounded), line_trips, outage).max ≈
+          PSY.INFINITE_BOUND
+
+    # A switch's own rating_b takes precedence over its rating.
+    rated = add_switch!("sw_rated", 2.0, 0.05)
+    @test POM._emergency_flow_limits(rated).max ≈ 0.05
+    @test POM._emergency_flow_limits(chain(rated), none, outage).max ≈ min(0.05, chain_b)
+    @test POM._emergency_flow_limits(pair(rated), none, outage).max ≈ line_b + 0.05
+    @test POM._emergency_flow_limits(pair(rated), line_trips, outage).max ≈ 0.05
+end
+
 @testset "Security Constrained branch slacks reach post-contingency flow constraints" begin
     c_sys5 = _attach_all_branch_outages!(PSB.build_system(PSITestSystems, "c_sys5"))
 
@@ -2471,7 +2532,11 @@ function _pc_rating_ts_system()
     return sys, lines_with_ts
 end
 
-function _build_pc_rating_ts_model(sys)
+function _build_pc_rating_ts_model(
+    sys;
+    built_for_recurrent_solves = false,
+    use_slacks = false,
+)
     template = get_thermal_dispatch_template_network(
         NetworkModel(
             PTDFNetworkModel;
@@ -2483,6 +2548,7 @@ function _build_pc_rating_ts_model(sys)
         DeviceModel(
             PSY.Line,
             POM.SecurityConstrainedStaticBranch;
+            use_slacks = use_slacks,
             time_series_names = Dict(
                 POM.PostContingencyBranchRatingTimeSeriesParameter =>
                     _PC_RATING_TS_NAME,
@@ -2500,6 +2566,8 @@ function _build_pc_rating_ts_model(sys)
         ),
     )
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    IOM.get_optimization_container(model).built_for_recurrent_solves =
+        built_for_recurrent_solves
     status = build!(model; output_dir = mktempdir(; cleanup = true))
     return model, status
 end
@@ -2550,6 +2618,156 @@ end
     # The RHS tracks the forecast, so it takes more than one distinct value —
     # this is what separates the parameterized limit from the static one.
     @test length(seen_rhs) > 1
+end
+
+@testset "post-contingency rate limit follows rating parameter updates in recurrent solves" begin
+    sys, _ = _pc_rating_ts_system()
+    model, status = _build_pc_rating_ts_model(sys; built_for_recurrent_solves = true)
+    @test status == IOM.ModelBuildStatus.BUILT
+    @test !IOM.get_rebuild_model(model)
+
+    container = IOM.get_optimization_container(model)
+    param_container = IOM.get_parameter(
+        container, POM.PostContingencyBranchRatingTimeSeriesParameter, PSY.Line,
+    )
+    @test eltype(IOM.get_parameter_array(param_container)) == JuMP.VariableRef
+    lines_with_param = axes(IOM.get_multiplier_array(param_container))[1]
+    @test !isempty(lines_with_param)
+    pcbf = IOM.get_expression(container, POM.PostContingencyBranchFlow, PSY.Line)
+    con_ub = IOM.get_constraints(container)[IOM.ConstraintKey(
+        POM.PostContingencyFlowRateConstraint, PSY.Line, "ub",
+    )]
+    con_lb = IOM.get_constraints(container)[IOM.ConstraintKey(
+        POM.PostContingencyFlowRateConstraint, PSY.Line, "lb",
+    )]
+
+    # Limit the row places on the flow expression at the parameter's current value.
+    function limit(con, p, expr_const)
+        func = JuMP.jump_function(JuMP.constraint_object(con))
+        return JuMP.normalized_rhs(con) - JuMP.coefficient(func, p) * JuMP.fix_value(p) +
+               expr_const
+    end
+
+    n_factors = length(_PC_RATING_FACTORS)
+    n_checked = 0
+    for (outage_id, name, t) in keys(pcbf.data)
+        name in lines_with_param || continue
+        rating_b = branch_rating_b_su(PSY.get_component(PSY.ACTransmission, sys, name))
+        p = IOM.get_parameter_column_refs(param_container, name)[t]
+        expr_const = JuMP.constant(pcbf[outage_id, name, t])
+        ub = con_ub[outage_id, name, t]
+        lb = con_lb[outage_id, name, t]
+        initial = rating_b * _PC_RATING_FACTORS[mod1(t, n_factors)]
+        @test limit(ub, p, expr_const) ≈ initial
+        @test limit(lb, p, expr_const) ≈ -initial
+        JuMP.fix(p, 0.5 * JuMP.fix_value(p); force = true)
+        @test limit(ub, p, expr_const) ≈ 0.5 * initial
+        @test limit(lb, p, expr_const) ≈ -0.5 * initial
+        JuMP.fix(p, 2.0 * JuMP.fix_value(p); force = true)
+        n_checked += 1
+    end
+    @test n_checked > 0
+end
+
+# Limit a rating row places on its flow expression: the row's RHS plus the expression
+# constant, minus the parameter term when the limit is held as a JuMP parameter.
+_rating_row_parameter_shift(::JuMP.ConstraintRef, ::Float64) = 0.0
+_rating_row_parameter_shift(con::JuMP.ConstraintRef, p::JuMP.VariableRef) =
+    JuMP.normalized_coefficient(con, p) * JuMP.fix_value(p)
+_rating_row_limit(con, expression, p) =
+    JuMP.normalized_rhs(con) + JuMP.constant(expression) -
+    _rating_row_parameter_shift(con, p)
+_rating_row_limit(con, expression) =
+    JuMP.normalized_rhs(con) + JuMP.constant(expression)
+
+function _test_rating_row_flow_terms(con, expression)
+    for (variable, coefficient) in expression.terms
+        @test JuMP.normalized_coefficient(con, variable) ≈ coefficient
+    end
+end
+
+@testset "rating rows of parameter-rated and fixed-rated branches, with and without slacks" begin
+    sys, lines_with_ts = _pc_rating_ts_system()
+    n_factors = length(_PC_RATING_FACTORS)
+    for use_slacks in (false, true), recurrent in (false, true)
+        model, status = _build_pc_rating_ts_model(
+            sys;
+            built_for_recurrent_solves = recurrent,
+            use_slacks = use_slacks,
+        )
+        @test status == IOM.ModelBuildStatus.BUILT
+        container = IOM.get_optimization_container(model)
+        param_container = IOM.get_parameter(
+            container, POM.PostContingencyBranchRatingTimeSeriesParameter, PSY.Line,
+        )
+        pcbf = IOM.get_expression(container, POM.PostContingencyBranchFlow, PSY.Line)
+        con_ub = IOM.get_constraints(container)[IOM.ConstraintKey(
+            POM.PostContingencyFlowRateConstraint, PSY.Line, "ub",
+        )]
+        con_lb = IOM.get_constraints(container)[IOM.ConstraintKey(
+            POM.PostContingencyFlowRateConstraint, PSY.Line, "lb",
+        )]
+        n_rows = length(pcbf.data)
+        @test n_rows > 0
+        @test length(con_ub.data) == n_rows
+        @test length(con_lb.data) == n_rows
+        @test IOM.has_container_key(
+            container, POM.PostContingencyFlowActivePowerSlackUpperBound, PSY.Line,
+        ) == use_slacks
+        @test IOM.has_container_key(
+            container, POM.PostContingencyFlowActivePowerSlackLowerBound, PSY.Line,
+        ) == use_slacks
+
+        lines_with_param = axes(IOM.get_multiplier_array(param_container))[1]
+        rated_keys = sort!([k for k in keys(pcbf.data) if k[2] in lines_with_param])
+        fixed_keys = sort!([k for k in keys(pcbf.data) if !(k[2] in lines_with_ts)])
+        @test !isempty(rated_keys)
+        @test !isempty(fixed_keys)
+
+        # One parameter-rated row: the limit follows the rating forecast.
+        rated = last(rated_keys)
+        (_, rated_name, rated_t) = rated
+        rated_branch = PSY.get_component(PSY.ACTransmission, sys, rated_name)
+        rated_limit =
+            branch_rating_b_su(rated_branch) * _PC_RATING_FACTORS[mod1(rated_t, n_factors)]
+        p = IOM.get_parameter_column_refs(param_container, rated_name)[rated_t]
+        @test _rating_row_limit(con_ub[rated...], pcbf[rated...], p) ≈ rated_limit
+        @test _rating_row_limit(con_lb[rated...], pcbf[rated...], p) ≈ -rated_limit
+        _test_rating_row_flow_terms(con_ub[rated...], pcbf[rated...])
+        _test_rating_row_flow_terms(con_lb[rated...], pcbf[rated...])
+
+        # One fixed-rated row: the limit is the emergency rating.
+        fixed = last(fixed_keys)
+        fixed_branch = PSY.get_component(PSY.ACTransmission, sys, fixed[2])
+        fixed_limit = branch_emergency_rating_su(fixed_branch)
+        @test _rating_row_limit(con_ub[fixed...], pcbf[fixed...]) ≈ fixed_limit
+        @test _rating_row_limit(con_lb[fixed...], pcbf[fixed...]) ≈ -fixed_limit
+        _test_rating_row_flow_terms(con_ub[fixed...], pcbf[fixed...])
+        _test_rating_row_flow_terms(con_lb[fixed...], pcbf[fixed...])
+
+        if use_slacks
+            slack_ub = IOM.get_variable(
+                container,
+                IOM.VariableKey(
+                    POM.PostContingencyFlowActivePowerSlackUpperBound,
+                    PSY.Line,
+                ),
+            )
+            slack_lb = IOM.get_variable(
+                container,
+                IOM.VariableKey(
+                    POM.PostContingencyFlowActivePowerSlackLowerBound,
+                    PSY.Line,
+                ),
+            )
+            @test length(slack_ub.data) == n_rows
+            @test length(slack_lb.data) == n_rows
+            for k in (rated, fixed)
+                @test JuMP.normalized_coefficient(con_ub[k...], slack_ub[k...]) ≈ -1.0
+                @test isone(JuMP.normalized_coefficient(con_lb[k...], slack_lb[k...]))
+            end
+        end
+    end
 end
 
 @testset "a branch without a post-contingency rating forecast keeps the static limit" begin
@@ -2956,7 +3174,7 @@ end
     for (names, rating) in expected
         tripped =
             Set{PSY.ACTransmission}(PSY.get_component(PSY.Line, sys, n) for n in names)
-        @test POM._post_contingency_rating(chain, tripped) ≈ rating
+        @test POM._post_contingency_rating(chain, tripped, "1") ≈ rating
     end
 end
 

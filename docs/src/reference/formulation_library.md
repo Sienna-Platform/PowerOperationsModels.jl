@@ -275,6 +275,46 @@ An outage of a `ThreeWindingTransformer` trips all of its in-service windings to
 | `ACPNetworkModel`, `ACRNetworkModel`, `IVRNetworkModel`, `LPACCNetworkModel`, `DCPLLNetworkModel` | **Blocked** at template validation with an `IS.ConflictingInputsError`: the MODF post-contingency formulation is a lossless linear DC construct and is not available on AC or lossy network models                                                                                                                                      |
 | `NFANetworkModel`, `CopperPlateNetworkModel`, `AreaBalanceNetworkModel`                           | Deliberate no-op — a `@warn` states the security constraints are inert                                                                                                                                                                                                                                                                  |
 
+!!! note "Post-contingency flows under scheduled topology"
+    
+    With availability or switch status schedules on branches, each step's post-contingency
+    flow is computed on the network in effect at that step with the contingency's components
+    removed.
+    Every `(outage, monitored branch, step)` entry exists, but no post-contingency limit applies
+    at a step where every component of the contingency is already out, or where the monitored
+    branch is out or lies on an island without a reference bus in the step's network before the
+    contingency.
+    There the `PostContingencyBranchFlow` entry is the zero expression and its
+    `PostContingencyFlowRateConstraint` rows bind nothing.
+    A zero in the outputs at such a step therefore means "no post-contingency limit", not "no
+    post-contingency flow": the monitored branch carries its pre-contingency flow, reported by
+    `PTDFBranchFlow` or `FlowActivePowerVariable`.
+    A monitored branch that the contingency itself cuts off from every reference bus also has a
+    zero entry, but there it means the branch is de-energized after the contingency; see the
+    next note.
+
+!!! note "Islands without a reference bus"
+    
+    A contingency can cut buses off from every reference bus, alone or together with the
+    components a schedule takes out.
+    PowerNetworkMatrices gives such buses zero rows, so the model treats their island as
+    de-energized after the contingency.
+    A monitored branch on the island has a zero `PostContingencyBranchFlow`, and injections on
+    the island do not enter the post-contingency flow of any other branch.
+    Nothing makes up the lost injections elsewhere: post-contingency flows on the rest of the
+    network use the pre-contingency injections of the buses still connected.
+    The build logs each contingency that leaves an in-service injector of a modeled device type,
+    or a terminal of an in-service HVDC line, on such an island, and names the injectors and
+    their steps.
+    A model built once logs one `@info` line per contingency.
+    A model built for recurrent solves logs the number of such contingencies at `@info` and
+    the per-contingency lines at `@debug`.
+    With a schedule, the model is rebuilt, and logs again, every window.
+    The log does not stop the build.
+    An island that a schedule makes without a contingency is an error instead: a step that
+    leaves an in-service injector of a modeled device type on a bus cut off from every
+    reference bus raises an `IS.ConflictingInputsError` when the model is built.
+
 #### Transformer tap control
 
 Tap control is **not** a separate formulation. It is an opt-in attribute on the ordinary
@@ -600,7 +640,7 @@ A unit that carries both series must store the same windows in both: each `statu
 
 Start and stop variables follow from `OnVariable`, so an `OFFLINE` window forces a shutdown before it and a paid start after it.
 An `OFFLINE` step does not block `OfflineReserve`: an off unit supplies offline awards up to its `ActivePowerTimeSeriesParameter`, or its static maximum without one.
-A unit on outage that must not supply reserves also needs that series at 0 in those steps.
+A planned outage that also removes the unit's reserves uses the `"available"` series described below.
 
 The enum values are mapped to the bounds when the parameter is written, at build and at each simulation update, so new schedules need no rebuild.
 Devices without a series get no parameter and no constraint, so a model where no device carries one is unchanged.
@@ -609,6 +649,24 @@ A unit whose static `commitment_mode` is `MUST_RUN` has no `OnVariable`, so its 
 `FixedOutput` supports AC networks: for thermal devices its `ArgumentConstructStage` wires
 both `ActivePowerTimeSeriesParameter` and `ReactivePowerTimeSeriesParameter` into their
 respective balances under any `<:AbstractNetworkModel`.
+
+### Planned outages: `"available"` and `"status"`
+
+Two series can force a thermal unit off.
+Use `"available"` for a planned outage; `"status"` `OFFLINE` is a commitment restriction under unit commitment.
+
+|                    | `"available"` at 0                                                                                                                                                                  | `"status"` `OFFLINE`                                   |
+|:------------------ |:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |:------------------------------------------------------ |
+| Meaning            | Planned outage: the unit is out of service                                                                                                                                          | Commitment restriction: the unit may not be committed  |
+| Formulations       | Every formulation, dispatch and unit commitment                                                                                                                                     | Unit commitment formulations only                      |
+| Effect on the unit | Its output is zero at the out steps: its power, commitment and reserve variables are fixed to zero, and under `FixedOutput`, which has no variable, its injection is scaled to zero | ``u_t \le s_t``, with ``s_t = 0`` at `OFFLINE` steps   |
+| Reserves           | Removed: the unit offers no reserve, offline reserves included                                                                                                                      | Kept: offline reserves stay available                  |
+| Must-run units     | Applies: the unit is off at the out steps                                                                                                                                           | Ignored with a warning, since there is no `OnVariable` |
+| Simulation         | Changes the model's shape, so the model is rebuilt every step                                                                                                                       | Updated in place, without a rebuild                    |
+
+A unit under unit commitment that carries both series is off wherever either one says so, and only `"available"` removes its reserves.
+A must-run unit reads only `"available"`: it has no `OnVariable`, so it stays committed at `"status"` `OFFLINE` steps where it is available.
+The `"available"` series takes the values 0 and 1, and any other value fails the build.
 
 ## [RenewableGen Formulations](@id PowerSystems.RenewableGen-Formulations)
 
@@ -632,11 +690,18 @@ Hydro is the largest family. It splits by *which PSY device* the formulation att
 
 ### On `PSY.HydroGen`
 
-| Formulation                     | Variables                                                                 | Constraints                                                                    |
-|:------------------------------- |:------------------------------------------------------------------------- |:------------------------------------------------------------------------------ |
-| `HydroDispatchRunOfRiver`       | `ActivePowerVariable`, `ReactivePowerVariable`, `HydroEnergyOutput` (aux) | range limits + `ActivePowerVariableTimeSeriesLimitsConstraint`                 |
-| `HydroDispatchRunOfRiverBudget` | as above, **+ `HydroEnergyShortageVariable`** when `use_slacks`           | as above **+ `EnergyBudgetConstraint`** (optional `"interval"` meta container) |
-| `HydroCommitmentRunOfRiver`     | as above **+ `OnVariable`**                                               | semicontinuous range limits + TS limits                                        |
+| Formulation                                             | Variables                                                                 | Constraints                                                                                              |
+|:------------------------------------------------------- |:------------------------------------------------------------------------- |:-------------------------------------------------------------------------------------------------------- |
+| `HydroDispatchRunOfRiver`                               | `ActivePowerVariable`, `ReactivePowerVariable`, `HydroEnergyOutput` (aux) | range limits + `ActivePowerVariableTimeSeriesLimitsConstraint`                                           |
+| `HydroDispatchRunOfRiver` with `"hydro_budget" => true` | as above, **+ `HydroEnergyShortageVariable`** when `use_slacks`           | as above **+ `EnergyBudgetConstraint`**, one per `"hydro_budget_interval"` window or one for the horizon |
+| `HydroCommitmentRunOfRiver`                             | as above **+ `OnVariable`**                                               | semicontinuous range limits + TS limits, **+ `EnergyBudgetConstraint`** with `"hydro_budget" => true`    |
+
+The run-of-river budget is energy: the `"hydro_budget"` series holds MWh per time step, and the
+constraint is ``\sum_t p_t \Delta t \le \sum_t \text{budget}_t`` over each window.
+`"hydro_budget_interval"` must be a whole multiple of the model resolution. The
+`HydroEnergyShortageVariable` slack is energy too: one value per window, in MWh. Outputs report
+it on the last time step of the window and hold `NaN` on the other steps. Its `slack_penalty` is
+per MWh, whatever the model resolution.
 
 ### On `PSY.HydroReservoir`
 
@@ -659,6 +724,14 @@ Hydro is the largest family. It splits by *which PSY device* the formulation att
 `ActivePowerPumpVariable` enters `ActivePowerBalance` with multiplier `-1.0` — pumping is a
 withdrawal. The three water-flow turbine formulations are collected by the union alias
 `HydroTurbineWaterFormulation`.
+
+`HydroDispatchRunOfRiver`, `HydroTurbineEnergyDispatch` and `HydroPumpEnergyDispatch` add
+`RampConstraint` rows for a unit with ramp limits. With `"reservation" => true`,
+`ReservationVariable` gates the pump rows, with the status before the first step from the
+`DeviceReservationStatus` initial condition. A run-of-river unit stays under its maximum
+active power series. When the series falls faster than the ramp-down limit, a unit above the
+falling cap cannot ramp down to it, and the model is infeasible. A unit that starts low can
+stay under the cap. Set `use_slacks = true` on that `DeviceModel` to relax the rows.
 
 All hydro constructors are bound `<:AbstractNetworkModel` as well as `<:AbstractActivePowerModel`,
 so every formulation in this section supports AC networks: `HydroCommitmentRunOfRiver`,
@@ -916,23 +989,26 @@ model, the sum nets in served regulation reserves (`HydroServedReserveUpExpressi
 There are **two** piecewise-linear cost formulations, and which one you get is decided by the
 *shape of the cost data*, not by a flag:
 
-|                    | Lambda (convex combination)                                             | Delta (incremental block offer)                                                               |
-|:------------------ |:----------------------------------------------------------------------- |:--------------------------------------------------------------------------------------------- |
-| Triggered by       | `PiecewisePointCurve` — absolute (power, cost) breakpoints              | `PiecewiseIncrementalCurve` / `PiecewiseAverageCurve` — per-segment slopes                    |
-| Variable           | `PiecewiseLinearCostVariable` (``\lambda \in [0,1]``)                   | `PiecewiseLinearBlockIncrementalOffer` / `…DecrementalOffer` (``\delta \ge 0``)               |
-| Linking constraint | `PiecewiseLinearCostConstraint`: ``p = \sum_i \lambda_i P_i``           | block-offer constraint: ``p = \sum_k \delta_k + P_{min}``                                     |
-| Normalization      | `PiecewiseLinearCostNormalizationConstraint`: ``\sum_i \lambda_i = u``  | none                                                                                          |
-| Segment bounds     | none                                                                    | ``\delta_k \le P_{k+1} - P_k``                                                                |
-| SOS2               | **only when the curve is non-convex** — then the problem becomes a MILP | **never** — the segment-width bounds enforce ordering, so even a non-convex curve stays an LP |
+|                    | Lambda (convex combination)                                             | Delta (incremental block offer)                                                                                   |
+|:------------------ |:----------------------------------------------------------------------- |:----------------------------------------------------------------------------------------------------------------- |
+| Triggered by       | `PiecewisePointCurve` — absolute (power, cost) breakpoints              | `PiecewiseIncrementalCurve` / `PiecewiseAverageCurve` — per-segment slopes                                        |
+| Variable           | `PiecewiseLinearCostVariable` (``\lambda \in [0,1]``)                   | `PiecewiseLinearBlockIncrementalOffer` / `…DecrementalOffer` / `PiecewiseLinearBlockCostCurve` (``\delta \ge 0``) |
+| Linking constraint | `PiecewiseLinearCostConstraint`: ``p = \sum_i \lambda_i P_i``           | block-offer constraint: ``p = \sum_k \delta_k + P_{min}``                                                         |
+| Normalization      | `PiecewiseLinearCostNormalizationConstraint`: ``\sum_i \lambda_i = u``  | none                                                                                                              |
+| Segment bounds     | none                                                                    | ``\delta_k \le P_{k+1} - P_k``                                                                                    |
+| SOS2               | **only when the curve is non-convex** — then the problem becomes a MILP | **never** — the segment-width bounds enforce ordering, so even a non-convex curve stays an LP                     |
 
 The lambda normalization couples to the commitment status: its right-hand side is `1.0` with no
 commitment, the `OnStatusParameter` for a compact dispatch, or the `OnVariable` for a unit
 commitment.
 
-Offer *direction* selects the delta family: generation is an `IncrementalOffer`; the charging side
-of storage, the import side of a `Source`, and controllable loads are `DecrementalOffer` (negative
-objective sign). Operating reserve demand curves are also decremental, because a
-willingness-to-pay curve is concave.
+The cost *sense* selects the delta family. Generation offers use `IncrementalOffer`. The charging
+side of storage, the import side of a `Source`, and controllable loads use `DecrementalOffer`
+(negative objective sign). Operating reserve demand curves are also decremental, because a
+willingness-to-pay curve is concave. A plain time series `CostCurve` that is not an offer uses
+`CostCurveSense` and the `PiecewiseLinearBlockCostCurve` variables. Only the dispatch
+formulations of thermal, renewable and hydro units support it; unit commitment, controllable
+loads, `StorageCost` and `HybridSystem` throw an `ArgumentError`.
 
 ## [When to use `meta` versus a new key type](@id meta_vs_key_type)
 

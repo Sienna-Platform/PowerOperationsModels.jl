@@ -192,6 +192,51 @@ end
     @test maximum(abs.(p.data)) > 1e-3
 end
 
+# The subnetworks come from the Ybus, which holds only available buses. With two
+# islands, an unavailable bus in the bus lookup has no reference bus to map to.
+@testset "PTDFNetworkModel with two islands skips an unavailable bus" begin
+    sys = deepcopy(build_system(PSISystems, "sys10_pjm_ac_dc"))
+    reference_bus = first(get_components(ACBus, sys))
+    unavailable_number = 99
+    add_component!(
+        sys,
+        ACBus(;
+            input_basis = u"CU",
+            number = unavailable_number,
+            name = "UnavailableBus",
+            available = false,
+            bustype = ACBusTypes.PQ,
+            angle = 0.0,
+            magnitude = 1.0,
+            voltage_limits = (min = 0.95, max = 1.05),
+            base_voltage = 230.0,
+            area = get_area(reference_bus),
+            load_zone = get_load_zone(reference_bus),
+        ),
+    )
+    available_numbers =
+        Set(get_number(b) for b in get_components(get_available, ACBus, sys))
+    @test unavailable_number ∉ available_numbers
+
+    template = get_thermal_dispatch_template_network(PTDFNetworkModel)
+    set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
+    set_device_model!(template, DeviceModel(InterconnectingConverter, LosslessConverter))
+    set_device_model!(template, DeviceModel(TModelHVDCLine, LosslessLine))
+    set_hvdc_network_model!(template, TransportHVDCNetworkModel)
+
+    ps_model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(ps_model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    @test solve!(ps_model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+
+    network_model = IOM.get_network_model(IOM.get_template(ps_model))
+    looked_up = IOM.get_available_components(network_model, ACBus, sys)
+    @test Set(get_number(b) for b in looked_up) == available_numbers
+    container = IOM.get_optimization_container(ps_model)
+    ac_expr = IOM.get_expression(container, ActivePowerBalance, ACBus)
+    @test Set(axes(ac_expr, 1)) == available_numbers
+end
+
 @testset "2 Areas area-aggregated duals" begin
     for network_formulation in (
         AreaBalanceNetworkModel,

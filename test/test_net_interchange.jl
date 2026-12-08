@@ -56,7 +56,7 @@ end
 function _area1_net_export_mw(model)
     container = IOM.get_optimization_container(model)
     flow = IOM.get_variable(container, FlowActivePowerVariable, AreaInterchange)
-    base = IOM.get_model_base_power(container)
+    base = IOM.get_global_normalization_constant(container)
     return [JuMP.value(flow["1_2", t]) * base for t in axes(flow, 2)]
 end
 

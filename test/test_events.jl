@@ -231,7 +231,12 @@ end
     # `build_problem!` without validating the template again.
     container = IOM.get_optimization_container(model)
     IOM.reset_optimization_model!(container)
-    POM.build_problem!(container, IOM.get_template(model), sys)
+    POM.build_problem!(
+        container,
+        IOM.get_template(model),
+        sys,
+        IOM.get_schedule_catalog!(model),
+    )
     @test event_device_names(model) == Set(["Alta"])
     @test outage_constraint_device_names(model) == Set(["Alta"])
     @test get_attribute_device_map(em) == map_before
@@ -307,6 +312,7 @@ end
         IOM.get_optimization_container(model),
         IOM.get_template(model),
         IOM.get_system(model),
+        IOM.get_schedule_catalog!(model),
     )
     main_keys = IOM.get_parameter_keys(IOM.get_optimization_container(model))
     @test any(k -> IOM.get_entry_type(k) <: EventParameter, main_keys)
@@ -435,7 +441,8 @@ end
     @test c1.set isa MOI.LessThan{Float64}
     # Value-level check on the baked RHS: guards the IOM
     # `_bound_range_with_parameter!` EventParameter specialization together with
-    # `IOM.get_max_active_power`. At build time status = 1.0 and the LHS
+    # the POM `get_min_max_bounds` method for `ActivePowerOutageConstraint`.
+    # At build time status = 1.0 and the LHS
     # expression (ActivePowerRangeExpressionUB) carries no constant term here, so
     # the normalized upper bound must equal the device's rated max active power.
     outaged_device = PSY.get_component(PSY.ThermalStandard, sys, outaged_name)
@@ -644,8 +651,8 @@ end
 # Semantic checks beyond constraint counts.
 #
 # The shared path (`add_parameterized_upper_bound_range_constraints` ->
-# IOM `_bound_range_with_parameter!` -> `IOM.get_max_active_power`, whose single
-# POM method passes `u"SU"`) is component-neutral, so the thermal RHS check
+# IOM `_bound_range_with_parameter!` -> POM `get_min_max_bounds` for
+# `ActivePowerOutageConstraint`, which passes `u"SU"`) is component-neutral, so the thermal RHS check
 # above covers units for thermal/renewable/load/hydro alike. What is *not*
 # shared, and is checked here:
 #

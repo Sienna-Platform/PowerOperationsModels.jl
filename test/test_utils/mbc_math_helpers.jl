@@ -252,10 +252,10 @@ function build_test_container(
         resolution = resolution,
     )
     container = IOM.OptimizationContainer(
-        sys,
         settings,
         JuMP.Model(),
-        PSY.Deterministic,
+        PSY.Deterministic;
+        POM._system_kwargs(sys)...,
     )
     IOM.set_time_steps!(container, time_steps)
     return container
@@ -326,12 +326,12 @@ one per segment, in order.
 """
 function pwl_delta_coefs(
     container::IOM.OptimizationContainer,
-    dir::IOM.OfferDirection,
+    dir::POM.OfferDirection,
     ::Type{T},
     name::String,
     t::Int,
 ) where {T}
-    V = IOM._block_offer_var(dir)
+    V = IOM.get_block_variable(dir)
     pwl = IOM.get_variable(container, V, T)
     inv = IOM.get_invariant_terms(IOM.get_objective_expression(container))
     segs = sort!([k[2] for k in keys(pwl.data) if k[1] == name && k[3] == t])
@@ -346,7 +346,7 @@ end
 # pre-populated parameter containers (via `setup_delta_pwl_parameters!` and friends), not
 # from the time-series store, so the fabricated ids are never resolved. Mirrors IOM's
 # pattern in test/test_ts_value_curve_objective. The reserved zero id marks the
-# placeholder/absent side of a one-sided participant (IOM's `is_nontrivial_offer`);
+# placeholder/absent side of a one-sided participant (IOM's `is_nontrivial_curve`);
 # the store mints real ids from 1.
 #################################################################################
 
@@ -363,7 +363,7 @@ _stub_linear_curve() = PSY.TimeSeriesLinearCurve(_stub_linear_key(_next_stub_ts_
 Construct a `CostCurve{TimeSeriesPiecewiseIncrementalCurve}` with stub TS keys. Pass
 `trivial = true` for the absent side of a one-sided participant (a load with no supply
 offer, or a generator with no demand offer): it carries the reserved zero-id keys, which
-IOM's `is_nontrivial_offer` treats as the placeholder/absent side.
+IOM's `is_nontrivial_curve` treats as the placeholder/absent side.
 """
 function stub_ts_offer_curve(;
     power_units = PSY.SU,
@@ -493,7 +493,7 @@ function setup_delta_pwl_parameters!(
     slopes::Matrix{Vector{Float64}},
     breakpoints::Matrix{Vector{Float64}},
     time_steps::UnitRange{Int};
-    dir::IOM.OfferDirection = IOM.IncrementalOffer(),
+    dir::POM.OfferDirection = POM.IncrementalOffer(),
 ) where {C}
     n_segments = length(first(slopes))
     n_points = n_segments + 1
@@ -511,25 +511,27 @@ function setup_delta_pwl_parameters!(
         end
     end
     add_test_parameter!(
-        container, IOM._slope_param(dir), C, names, 1:n_segments, time_steps, slope_vals)
+        container, IOM.get_slope_parameter(dir), C, names, 1:n_segments, time_steps,
+        slope_vals)
     add_test_parameter!(
-        container, IOM._breakpoint_param(dir), C, names, 1:n_points, time_steps, bp_vals)
+        container, IOM.get_breakpoint_parameter(dir), C, names, 1:n_points, time_steps,
+        bp_vals)
     return
 end
 
 """
 Upper-bound widths encoded by the per-segment `δ_k ≤ breakpoints[k+1] - breakpoints[k]`
-constraints that `add_pwl_block_offer_constraints!` emits as anonymous JuMP constraints.
+constraints that `add_pwl_block_constraints!` emits as anonymous JuMP constraints.
 Returns one value per segment, in order.
 """
 function pwl_delta_widths(
     container::IOM.OptimizationContainer,
-    dir::IOM.OfferDirection,
+    dir::POM.OfferDirection,
     ::Type{T},
     name::String,
     t::Int,
 ) where {T}
-    V = IOM._block_offer_var(dir)
+    V = IOM.get_block_variable(dir)
     pwl = IOM.get_variable(container, V, T)
     jmodel = IOM.get_jump_model(container)
     segs = sort!([k[2] for k in keys(pwl.data) if k[1] == name && k[3] == t])

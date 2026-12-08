@@ -29,6 +29,10 @@ get_variable_lower_bound(::Type{ActivePowerVariable}, d::PSY.HydroGen, ::Type{<:
 get_variable_upper_bound(::Type{ActivePowerVariable}, d::PSY.HydroGen, ::Type{<:AbstractHydroFormulation}) = PSY.get_active_power_limits(d, u"SU").max
 
 ############## ReactivePowerVariable, HydroGen ####################
+############## Ramp slack variables, HydroGen ####################
+get_variable_binary(::Type{<:Union{RateofChangeConstraintSlackUp, RateofChangeConstraintSlackDown}}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroFormulation}) = false
+get_variable_lower_bound(::Type{<:Union{RateofChangeConstraintSlackUp, RateofChangeConstraintSlackDown}}, d::PSY.HydroGen, ::Type{<:AbstractHydroFormulation}) = 0.0
+
 get_variable_binary(::Type{ReactivePowerVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroDispatchFormulation}) = false
 get_variable_binary(::Type{ReactivePowerVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroReservoirFormulation}) = false
 get_variable_binary(::Type{ReactivePowerVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroUnitCommitment}) = false
@@ -82,9 +86,9 @@ end
 get_variable_binary(::Type{ReservationVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroFormulation}) = true
 
 ############## EnergyShortageVariable, HydroGen ####################
+# The run-of-river formulations that take the `"hydro_budget"` attribute.
+const RunOfRiverBudgetFormulation = Union{HydroDispatchRunOfRiver, HydroCommitmentRunOfRiver}
 get_variable_binary(::Type{HydroEnergyShortageVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroFormulation}) = false
-get_variable_lower_bound(::Type{HydroEnergyShortageVariable}, d::PSY.HydroDispatch, ::Type{HydroDispatchRunOfRiver}) = 0.0
-get_variable_upper_bound(::Type{HydroEnergyShortageVariable}, d::PSY.HydroDispatch, ::Type{HydroDispatchRunOfRiver}) = nothing
 
 # HydroEnergySurplusVariable is modeled on HydroReservoir (below), never HydroGen:
 # same PSY6 reservoir-state move; get_storage_capacity on a HydroGen no longer exists.
@@ -270,10 +274,10 @@ function _head_to_volume(f::IS.FunctionData, head, res::PSY.HydroReservoir)
 end
 
 ########################### Parameter related set functions ################################
-# A hydro generator's series are power, including the minimum power, the pump minimum and the
-# budget: a turbine's budget bounds a sum of per-step power, so it is power. A reservoir's
-# budget is energy per step (see the `EnergyBudgetConstraint` methods).
+# A hydro generator's series are power, including the minimum power and the pump minimum.
+# Its budget is energy per step, as a reservoir's is (see the `EnergyBudgetConstraint` methods).
 time_series_quantity(::Type{<:TimeSeriesParameter}, ::PSY.HydroGen, ::Type{<:AbstractHydroFormulation}) = :ActivePower
+time_series_quantity(::Type{EnergyBudgetTimeSeriesParameter}, ::PSY.HydroGen, ::Type{<:AbstractHydroFormulation}) = :Energy
 time_series_quantity(::Type{<:TimeSeriesParameter}, ::PSY.HydroGen, ::Type{FixedOutput}) = :ActivePower
 # FixedOutput has no default reactive series; a user-mapped one is a reactive-power series or an active-power profile scaled to max reactive power.
 time_series_quantity(::Type{ReactivePowerTimeSeriesParameter}, ::PSY.HydroGen, ::Type{FixedOutput}) = :ReactivePower
@@ -309,14 +313,75 @@ get_expression_multiplier(::Type{OnStatusParameter}, ::Type{ActivePowerRangeExpr
 get_expression_multiplier(::Type{OnStatusParameter}, ::Type{ActivePowerRangeExpressionLB}, d::PSY.HydroGen, ::Type{<:AbstractHydroFormulation}) = PSY.get_active_power_limits(d, u"SU").min
 
 #################### Initial Conditions for models ###############
-initial_condition_default(::DeviceStatus, d::PSY.HydroGen, ::AbstractHydroReservoirFormulation) = Float64(is_online(d))
-initial_condition_variable(::DeviceStatus, d::PSY.HydroGen, ::AbstractHydroReservoirFormulation) = OnVariable()
-initial_condition_default(::DevicePower, d::PSY.HydroGen, ::AbstractHydroReservoirFormulation) = PSY.get_active_power(d, u"SU")
-initial_condition_variable(::DevicePower, d::PSY.HydroGen, ::AbstractHydroReservoirFormulation) = ActivePowerVariable()
+# The status before the first step, read by OfflineReserveShutdownConstraint and the gated ramp rows.
+initial_condition_default(::DeviceStatus, d::PSY.HydroGen, ::AbstractHydroFormulation) = Float64(is_online(d))
+initial_condition_variable(::DeviceStatus, d::PSY.HydroGen, ::AbstractHydroFormulation) = OnVariable()
+initial_condition_default(::DeviceReservationStatus, d::PSY.HydroPumpTurbine, ::HydroPumpEnergyDispatch) = Float64(PSY.get_active_power(d, u"SU") > 0.0)
+initial_condition_variable(::DeviceReservationStatus, d::PSY.HydroPumpTurbine, ::HydroPumpEnergyDispatch) = ReservationVariable()
+initial_condition_default(::DevicePower, d::PSY.HydroGen, ::AbstractHydroFormulation) = PSY.get_active_power(d, u"SU")
+# The t = 1 ramp row reads this value. Data outside the power range at t = 1 makes that row
+# infeasible. A min active power series sets the minimum at t = 1.
+function initial_condition_default(
+    ::DevicePower,
+    d::PSY.HydroGen,
+    ::AbstractHydroDispatchFormulation,
+    container::OptimizationContainer,
+)
+    limits = PSY.get_active_power_limits(d, u"SU")
+    p_min = first(min_active_power_values(container, d))
+    return _clamp_initial_power(d, p_min, limits.max)
+end
+# The t = 1 upper bound of run-of-river is also the max active power series at t = 1, when
+# the device has one.
+function initial_condition_default(
+    ::DevicePower,
+    d::V,
+    ::HydroDispatchRunOfRiver,
+    container::OptimizationContainer,
+)::Float64 where {V <: PSY.HydroGen}
+    limits = PSY.get_active_power_limits(d, u"SU")
+    name = PSY.get_name(d)
+    upper = limits.max
+    if has_container_key(container, ActivePowerTimeSeriesParameter, V)
+        param_container = get_parameter(container, ActivePowerTimeSeriesParameter, V)
+        if name in IOM.get_component_names(IOM.get_attributes(param_container))
+            refs = get_parameter_column_refs(param_container, name)
+            series_1 = IOM.jump_fixed_value(first(refs))
+            upper = min(upper, series_1 * get_multiplier_array(param_container)[name, 1])
+        end
+    end
+    p_min = first(min_active_power_values(container, d))
+    return _clamp_initial_power(d, p_min, upper)
+end
+# The generation stays in [Pmin, Pmax]. With a reservation, a pump that does not generate
+# before t = 1 has a reservation status of 0, so the t = 1 rows do not read this value.
+function initial_condition_default(
+    ::DevicePower,
+    d::PSY.HydroPumpTurbine,
+    ::AbstractHydroPumpFormulation,
+    container::OptimizationContainer,
+)
+    limits = PSY.get_active_power_limits(d, u"SU")
+    p_min = first(min_active_power_values(container, d))
+    # A pump at 0 does not generate, which is not a data error.
+    if PSY.get_active_power(d, u"SU") <= 0.0
+        return p_min
+    end
+    return _clamp_initial_power(d, p_min, limits.max)
+end
 
-# OfflineReserveShutdownConstraint reads the status before the first step (the init solve's, if any).
-initial_condition_default(::DeviceStatus, d::PSY.HydroGen, ::HydroCommitmentRunOfRiver) = Float64(is_online(d))
-initial_condition_variable(::DeviceStatus, d::PSY.HydroGen, ::HydroCommitmentRunOfRiver) = OnVariable()
+# Clamps the data power into the t = 1 range and warns when that changes it.
+function _clamp_initial_power(d::PSY.HydroGen, lower::Float64, upper::Float64)
+    value = PSY.get_active_power(d, u"SU")
+    clamped = clamp(value, lower, upper)
+    if !isapprox(clamped, value; atol = ABSOLUTE_TOLERANCE)
+        @warn "The initial power of $(nameof(typeof(d))) $(PSY.get_name(d)) is $value SU, " *
+              "outside its t = 1 range [$lower, $upper] SU. The ramp rows start from " *
+              "$clamped SU."
+    end
+    return clamped
+end
+initial_condition_variable(::DevicePower, d::PSY.HydroGen, ::AbstractHydroFormulation) = ActivePowerVariable()
 
 initial_condition_default(::InitialEnergyLevel, d::PSY.HydroReservoir, ::HydroEnergyModelReservoir) = PSY.get_initial_level(d) * PSY.get_storage_level_limits(d).max / PSY._get_system_base_power(d)
 initial_condition_variable(::InitialEnergyLevel, d::PSY.HydroReservoir, ::HydroEnergyModelReservoir) = EnergyVariable()
@@ -361,8 +426,6 @@ IOM.uses_commitment_variables(::Type{<:PSY.HydroGen}) = true
 IOM.uses_commitment_formulation(::Type{<:AbstractHydroUnitCommitment}) = true
 
 variable_cost(::Nothing, ::Type{ActivePowerVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroReservoirFormulation})=0.0
-variable_cost(cost::PSY.OperationalCost, ::Type{ActivePowerVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroFormulation})=PSY.get_variable_operation_cost(cost)
-variable_cost(cost::PSY.OperationalCost, ::Type{ActivePowerPumpVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroFormulation})=PSY.get_variable_operation_cost(cost)
 
 # variable_cost(cost::PSY.OperationalCost, ::ActivePowerOutVariable, ::PSY.HydroTurbine, ::AbstractHydroFormulation)=PSY.get_variable_operation_cost(cost)
 
@@ -385,12 +448,15 @@ function get_initial_conditions_device_model(
     return model
 end
 
-function get_initial_conditions_device_model(
-    ::IOM.AbstractOptimizationModel,
-    model::DeviceModel{T, HydroDispatchRunOfRiver},
-) where {T <: PSY.HydroGen}
-    get_attribute(model, "hydro_budget") === true || return model
-    return DeviceModel(T, HydroDispatchRunOfRiver)
+# The initialization model drops the budget, for dispatch and commitment alike.
+for D in (HydroDispatchRunOfRiver, HydroCommitmentRunOfRiver)
+    @eval function get_initial_conditions_device_model(
+        ::IOM.AbstractOptimizationModel,
+        model::DeviceModel{T, $D},
+    ) where {T <: PSY.HydroGen}
+        get_attribute(model, "hydro_budget") === true || return model
+        return DeviceModel(T, $D)
+    end
 end
 
 function get_initial_conditions_device_model(
@@ -431,7 +497,7 @@ end
 
 function get_default_time_series_names(
     ::Type{<:PSY.HydroGen},
-    ::Type{HydroDispatchRunOfRiver},
+    ::Type{<:RunOfRiverBudgetFormulation},
 )
     return Dict{Type{<:TimeSeriesParameter}, String}(
         ActivePowerTimeSeriesParameter => "max_active_power",
@@ -486,15 +552,17 @@ function get_default_attributes(
     return Dict{String, Any}("reservation" => false, RELAX_BINARIES_ATTRIBUTE => false)
 end
 
-function get_default_attributes(
-    ::Type{T},
-    ::Type{HydroDispatchRunOfRiver},
-) where {T <: PSY.HydroGen}
-    return Dict{String, Any}(
-        "reservation" => false,
-        "hydro_budget" => false,
-        RELAX_BINARIES_ATTRIBUTE => false,
-    )
+for D in (HydroDispatchRunOfRiver, HydroCommitmentRunOfRiver)
+    @eval function get_default_attributes(
+        ::Type{T},
+        ::Type{$D},
+    ) where {T <: PSY.HydroGen}
+        return Dict{String, Any}(
+            "reservation" => false,
+            "hydro_budget" => false,
+            RELAX_BINARIES_ATTRIBUTE => false,
+        )
+    end
 end
 
 function get_default_attributes(
@@ -905,7 +973,7 @@ end
 """
 Min and max reactive Power Variable limits
 """
-function get_min_max_limits(
+function get_min_max_bounds(
     x::PSY.HydroGen,
     ::Type{<:ReactivePowerVariableLimitsConstraint},
     ::Type{<:AbstractHydroReservoirFormulation},
@@ -913,7 +981,7 @@ function get_min_max_limits(
     return PSY.get_reactive_power_limits(x, u"SU")
 end
 
-function get_min_max_limits(
+function get_min_max_bounds(
     x::PSY.HydroGen,
     ::Type{<:ReactivePowerVariableLimitsConstraint},
     ::Type{<:AbstractHydroDispatchFormulation},
@@ -921,7 +989,7 @@ function get_min_max_limits(
     return PSY.get_reactive_power_limits(x, u"SU")
 end
 
-function get_min_max_limits(
+function get_min_max_bounds(
     x::PSY.HydroGen,
     ::Type{<:ReactivePowerVariableLimitsConstraint},
     ::Type{<:AbstractHydroUnitCommitment},
@@ -929,7 +997,7 @@ function get_min_max_limits(
     return PSY.get_reactive_power_limits(x, u"SU")
 end
 
-function get_min_max_limits(
+function get_min_max_bounds(
     x::PSY.HydroGen,
     ::Type{<:ActivePowerVariableLimitsConstraint},
     ::Type{<:AbstractHydroFormulation},
@@ -940,7 +1008,7 @@ end
 """
 Min and max active Power Variable limits
 """
-function get_min_max_limits(
+function get_min_max_bounds(
     x::PSY.HydroGen,
     ::Type{<:ActivePowerVariableLimitsConstraint},
     ::Type{<:AbstractHydroReservoirFormulation},
@@ -948,7 +1016,7 @@ function get_min_max_limits(
     return PSY.get_active_power_limits(x, u"SU")
 end
 
-function get_min_max_limits(
+function get_min_max_bounds(
     x::PSY.HydroGen,
     ::Type{<:ActivePowerVariableLimitsConstraint},
     ::Type{<:HydroDispatchRunOfRiver},
@@ -956,7 +1024,7 @@ function get_min_max_limits(
     return (min = 0.0, max = PSY.get_max_active_power(x, u"SU"))
 end
 
-function IOM.get_min_max_limit_values(
+function IOM.get_min_max_bound_values(
     container::OptimizationContainer,
     ::Type{ActivePowerVariableLimitsConstraint},
     d::V,
@@ -966,7 +1034,7 @@ function IOM.get_min_max_limit_values(
         container,
         W,
         d,
-        get_min_max_limits(d, ActivePowerVariableLimitsConstraint, W),
+        get_min_max_bounds(d, ActivePowerVariableLimitsConstraint, W),
     )
 end
 
@@ -993,29 +1061,29 @@ function set_min_power_variable_bounds!(
 end
 
 # The pump rows read the minimum of each side per step. Without a series it is the static one.
-function IOM.get_min_max_limit_values(
+function IOM.get_min_max_bound_values(
     container::OptimizationContainer,
     ::Type{ActivePowerVariableLimitsConstraint},
     d::V,
     ::DeviceModel{V, W},
 ) where {V <: PSY.HydroPumpTurbine, W <: AbstractHydroPumpFormulation}
-    return _min_max_limit_values(
+    return _min_max_bound_values(
         AbsoluteBase(),
-        get_min_max_limits(d, ActivePowerVariableLimitsConstraint, W),
+        get_min_max_bounds(d, ActivePowerVariableLimitsConstraint, W),
         d,
         min_active_power_values(container, d),
     )
 end
 
-function IOM.get_min_max_limit_values(
+function IOM.get_min_max_bound_values(
     container::OptimizationContainer,
     ::Type{InputActivePowerVariableLimitsConstraint},
     d::V,
     ::DeviceModel{V, W},
 ) where {V <: PSY.HydroPumpTurbine, W <: AbstractHydroPumpFormulation}
-    return _min_max_limit_values(
+    return _min_max_bound_values(
         AbsoluteBase(),
-        get_min_max_limits(d, InputActivePowerVariableLimitsConstraint, W),
+        get_min_max_bounds(d, InputActivePowerVariableLimitsConstraint, W),
         d,
         min_active_power_in_values(container, d),
     )
@@ -1024,7 +1092,7 @@ end
 """
 Min and max active Power Variable limits
 """
-function get_min_max_limits(
+function get_min_max_bounds(
     x::PSY.HydroTurbine,
     ::Type{<:ActivePowerVariableLimitsConstraint},
     ::Type{<:AbstractHydroUnitCommitment},
@@ -1035,7 +1103,7 @@ end
 """
 Min and max active pump Power Variable limits
 """
-function get_min_max_limits(
+function get_min_max_bounds(
     x::PSY.HydroPumpTurbine,
     ::Type{<:InputActivePowerVariableLimitsConstraint},
     ::Type{<:AbstractHydroPumpFormulation},
@@ -1046,12 +1114,115 @@ end
 """
 Min and max active Power Variable limits
 """
-function get_min_max_limits(
+function get_min_max_bounds(
     x::PSY.HydroPumpTurbine,
     ::Type{<:ActivePowerVariableLimitsConstraint},
     ::Type{<:AbstractHydroPumpFormulation},
 )
     return PSY.get_active_power_limits(x, u"SU")
+end
+
+########################### Ramp/Rate of Change Constraints ################################
+_get_initial_condition_type(
+    ::Type{RampConstraint},
+    ::Type{<:PSY.HydroGen},
+    ::Type{<:AbstractHydroFormulation},
+) = DevicePower
+
+# The pump generation variable has a lower bound of 0: a reservation turns generation off.
+function IOM.get_min_max_bound_values(
+    container::OptimizationContainer,
+    ::Type{RampConstraint},
+    d::V,
+    ::DeviceModel{V, HydroPumpEnergyDispatch},
+) where {V <: PSY.HydroPumpTurbine}
+    p_max = get_min_max_bounds(d, RampConstraint, HydroPumpEnergyDispatch).max
+    n = length(get_time_steps(container))
+    return (min = zeros(n), max = fill(p_max, n))
+end
+
+function add_constraints!(
+    container::OptimizationContainer,
+    T::Type{RampConstraint},
+    devices::Vector{U},
+    model::DeviceModel{U, V},
+    ::NetworkModel{W},
+) where {
+    U <: PSY.HydroGen,
+    V <: AbstractHydroDispatchFormulation,
+    W <: AbstractNetworkModel,
+}
+    _add_status_gated_ramp_constraints!(container, T, devices, model, W)
+    return
+end
+
+# The pump ramp rows hold the generation side (ActivePowerVariable) only.
+function add_constraints!(
+    container::OptimizationContainer,
+    T::Type{RampConstraint},
+    devices::Vector{U},
+    model::DeviceModel{U, HydroPumpEnergyDispatch},
+    ::NetworkModel{W},
+) where {U <: PSY.HydroPumpTurbine, W <: AbstractNetworkModel}
+    if get_attribute(model, "reservation")
+        # ReservationVariable is 1 when the unit generates. It gates the ramp rows, so a step
+        # into or out of generation is not ramp limited, also at t = 1 from the
+        # DeviceReservationStatus initial condition.
+        add_initial_condition!(
+            container, devices, HydroPumpEnergyDispatch(), DeviceReservationStatus())
+        add_commitment_gated_linear_ramp_constraints!(
+            container, T, ActivePowerVariable,
+            get_variable(container, ReservationVariable, U),
+            _initial_status_by_name(container, DeviceReservationStatus(), U), devices, model,
+        )
+    else
+        _add_status_gated_ramp_constraints!(container, T, devices, model, W)
+    end
+    return
+end
+
+# The IOM ramp builders read slacks only for devices with ramp limits.
+function _ramp_slack_devices(devices::Vector{U}, ::Type{F}) where {U <: PSY.HydroGen, F}
+    ramp_devices = Vector{U}()
+    for d in devices
+        if IOM.has_ramp_limits(d, RampConstraint, F)
+            push!(ramp_devices, d)
+        end
+    end
+    return ramp_devices
+end
+
+function _add_ramp_slack_variables!(
+    container::OptimizationContainer,
+    devices::Vector{U},
+    model::DeviceModel{U, F},
+) where {U <: PSY.HydroGen, F <: AbstractHydroFormulation}
+    ramp_devices = _ramp_slack_devices(devices, F)
+    if get_use_slacks(model) && !isempty(ramp_devices)
+        relax = get_attribute(model, RELAX_BINARIES_ATTRIBUTE)
+        add_variables!(container, RateofChangeConstraintSlackUp, ramp_devices, F, relax)
+        add_variables!(container, RateofChangeConstraintSlackDown, ramp_devices, F, relax)
+    end
+    return
+end
+
+function _add_ramp_slack_costs!(
+    container::OptimizationContainer,
+    devices::Vector{U},
+    model::DeviceModel{U, F},
+) where {U <: PSY.HydroGen, F <: AbstractHydroFormulation}
+    ramp_devices = _ramp_slack_devices(devices, F)
+    if get_use_slacks(model) && !isempty(ramp_devices)
+        add_proportional_cost!(
+            container,
+            RateofChangeConstraintSlackUp,
+            ramp_devices,
+            model,
+        )
+        add_proportional_cost!(
+            container, RateofChangeConstraintSlackDown, ramp_devices, model)
+    end
+    return
 end
 
 """
@@ -1404,7 +1575,7 @@ function add_constraints!(
         time_steps,
     )
 
-    base_power = get_model_base_power(container)
+    base_power = get_global_normalization_constant(container)
     t_first = first(time_steps)
     t_final = last(time_steps)
 
@@ -1557,10 +1728,72 @@ _fixed_level_limits(limits) = limits
 _fixed_level_limits(::IS.TimeSeriesKey) =
     error("Level limits are not supported with timeseries yet")
 
+# The windows a run-of-river budget is enforced over: one per `"hydro_budget_interval"`, or
+# the whole horizon without one.
+function _hydro_budget_windows(
+    container::OptimizationContainer,
+    model::DeviceModel{V, W},
+) where {V <: PSY.HydroGen, W <: RunOfRiverBudgetFormulation}
+    time_steps = get_time_steps(container)
+    interval = get_attribute(model, "hydro_budget_interval")
+    if isnothing(interval)
+        return [time_steps]
+    end
+    resolution = get_resolution(container)
+    interval_ms = Dates.Millisecond(interval).value
+    resolution_ms = Dates.Millisecond(resolution).value
+    if interval_ms < resolution_ms || !iszero(interval_ms % resolution_ms)
+        throw(
+            IS.ConflictingInputsError(
+                "The \"hydro_budget_interval\" attribute of the DeviceModel{$(nameof(V)), " *
+                "$(nameof(W))} is $(interval), which is not a whole multiple of the model " *
+                "resolution $(Dates.canonicalize(resolution)). Set it to one or more whole " *
+                "time steps.",
+            ),
+        )
+    end
+    return collect(Iterators.partition(time_steps, interval_ms ÷ resolution_ms))
+end
+
+# The second axis of the budget constraint: `"horizon"`, or the window number.
+function _hydro_budget_window_names(model::DeviceModel, windows)
+    if isnothing(get_attribute(model, "hydro_budget_interval"))
+        return ["horizon"]
+    end
+    return collect(eachindex(windows))
+end
+
+"""
+Add the slack of the run-of-river energy budget: one energy value per budget window,
+indexed by the last time step of the window. The container is sparse, so each value is
+reported on that step.
+"""
+function add_variables!(
+    container::OptimizationContainer,
+    ::Type{HydroEnergyShortageVariable},
+    devices::Vector{V},
+    model::DeviceModel{V, W},
+) where {V <: PSY.HydroGen, W <: RunOfRiverBudgetFormulation}
+    window_ends = last.(_hydro_budget_windows(container, model))
+    names = [PSY.get_name(d) for d in devices]
+    variable = add_variable_container!(
+        container, HydroEnergyShortageVariable, V, names, window_ends; sparse = true)
+    jump_model = get_jump_model(container)
+    for name in names, t in window_ends
+        variable[(name, t)] = JuMP.@variable(
+            jump_model,
+            base_name = "HydroEnergyShortageVariable_$(nameof(V))_{$(name), $(t)}",
+            lower_bound = 0.0
+        )
+    end
+    return
+end
+
 """
 This function define the budget constraint for the
-active power budget formulation.
-`` sum(P[t]) <= Budget ``
+energy budget formulation of a run-of-river unit, dispatch or commitment. The budget series
+is energy per time step, and the slack is energy per budget window.
+`` sum(P[t] * Δt) <= sum(Budget[t]) + slack ``
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -1570,59 +1803,37 @@ function add_constraints!(
     ::NetworkModel{X},
 ) where {
     V <: PSY.HydroGen,
-    W <: HydroDispatchRunOfRiver,
+    W <: RunOfRiverBudgetFormulation,
     X <: AbstractNetworkModel,
 }
-    time_steps = get_time_steps(container)
     set_name = [PSY.get_name(d) for d in devices]
     variable_out = get_variable(container, ActivePowerVariable, V)
     param_container = get_parameter(container, EnergyBudgetTimeSeriesParameter, V)
     multiplier = get_multiplier_array(param_container)
     jump_model = get_jump_model(container)
+    fraction_of_hour = IOM.get_resolution_in_hours(container)
 
     slacks = if get_use_slacks(model)
         get_variable(container, HydroEnergyShortageVariable, V)
     else
         nothing
     end
-    slack_term(name, window) =
-        isnothing(slacks) ? 0.0 : sum(slacks[name, t] for t in window)
+    slack_term(name, window) = isnothing(slacks) ? 0.0 : slacks[name, last(window)]
 
-    hydro_budget_interval = get_attribute(model, "hydro_budget_interval")
-    if isnothing(hydro_budget_interval)
-        constraint =
-            add_constraints_container!(
-                container, EnergyBudgetConstraint, V, set_name, ["horizon"])
-        for d in devices
-            name = PSY.get_name(d)
-            param = get_parameter_column_values(param_container, name)
-            constraint[name, "horizon"] = JuMP.@constraint(
+    windows = _hydro_budget_windows(container, model)
+    window_names = _hydro_budget_window_names(model, windows)
+    constraint = add_constraints_container!(
+        container, EnergyBudgetConstraint, V, set_name, window_names)
+    for d in devices
+        name = PSY.get_name(d)
+        param = get_parameter_column_values(param_container, name)
+        for (w, window) in zip(window_names, windows)
+            constraint[name, w] = JuMP.@constraint(
                 jump_model,
-                sum(variable_out[name, t] for t in time_steps) <=
-                sum(multiplier[name, t] * param[t] for t in time_steps) +
-                slack_term(name, time_steps)
+                fraction_of_hour * sum(variable_out[name, t] for t in window) <=
+                sum(multiplier[name, t] * param[t] for t in window) +
+                slack_term(name, window)
             )
-        end
-    else
-        resolution = get_resolution(container)
-        interval_length =
-            Dates.Millisecond(hydro_budget_interval).value ÷
-            Dates.Millisecond(resolution).value
-        windows = collect(Iterators.partition(time_steps, interval_length))
-        constraint = add_constraints_container!(
-            container, EnergyBudgetConstraint, V, set_name, eachindex(windows),
-        )
-        for d in devices
-            name = PSY.get_name(d)
-            param = get_parameter_column_values(param_container, name)
-            for (w, window) in enumerate(windows)
-                constraint[name, w] = JuMP.@constraint(
-                    jump_model,
-                    sum(variable_out[name, t] for t in window) <=
-                    sum(multiplier[name, t] * param[t] for t in window) +
-                    slack_term(name, window)
-                )
-            end
         end
     end
     return
@@ -1630,8 +1841,11 @@ end
 
 """
 This function define the budget constraint for the
-reservoir energy budget formulation. The budget series is energy per time step.
-`` sum(P[t] * Δt) <= sum(Budget[t]) ``
+reservoir energy budget formulation. The budget series is energy per time step, and it
+caps the water energy drawn from the reservoir (`TotalHydroPowerReservoirOutgoing`): each
+downstream turbine and pump-turbine draws `P / η`, and each pump-turbine pumping out of the
+reservoir draws `η_pump * P_pump`.
+`` sum(Δt * (sum(P[u, t] / η[u]) + sum(η_pump[k] * P_pump[k, t]))) <= sum(Budget[t]) ``
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -2019,7 +2233,7 @@ function add_constraints!(
     X <: AbstractNetworkModel,
 }
     time_steps = get_time_steps(container)
-    base_power = get_model_base_power(container)
+    base_power = get_global_normalization_constant(container)
     names = PSY.get_name.(devices)
     constraint =
         add_constraints_container!(container, TurbinePowerOutputConstraint,
@@ -2076,7 +2290,7 @@ function add_constraints!(
     X <: AbstractNetworkModel,
 }
     time_steps = get_time_steps(container)
-    base_power = get_model_base_power(container)
+    base_power = get_global_normalization_constant(container)
     names = PSY.get_name.(devices)
     constraint =
         add_constraints_container!(
@@ -2336,11 +2550,14 @@ function add_expressions!(
         )
         isempty(turbines) && continue
         variable = get_variable(container, ActivePowerVariable, PSY.HydroTurbine)
-        turbine_names = PSY.get_name.(turbines)
         reservoir_name = PSY.get_name(d)
         for t in time_steps
+            # The tail receives the water the turbine drew from its head reservoir
             JuMP.add_to_expression!(expression[reservoir_name, t],
-                sum(variable[name, t] for name in turbine_names))
+                sum(
+                    variable[PSY.get_name(turbine), t] / PSY.get_efficiency(turbine)
+                    for turbine in turbines
+                ))
         end
     end
     ## Add power incoming from upstream PumpTurbines
@@ -2352,11 +2569,14 @@ function add_expressions!(
         isempty(pumps) && continue
         turbine_power =
             get_variable(container, ActivePowerVariable, PSY.HydroPumpTurbine)
-        pump_names = PSY.get_name.(pumps)
         reservoir_name = PSY.get_name(d)
         for t in time_steps
+            # The tail receives the water the PumpTurbine drew from its head reservoir
             JuMP.add_to_expression!(expression[reservoir_name, t],
-                sum(turbine_power[name, t] for name in pump_names))
+                sum(
+                    turbine_power[PSY.get_name(pump), t] / PSY.get_efficiency(pump).turbine
+                    for pump in pumps
+                ))
         end
     end
     ## Add pumped power incoming from downstream PumpTurbines
@@ -2405,11 +2625,14 @@ function add_expressions!(
         )
         isempty(turbines) && continue
         variable = get_variable(container, ActivePowerVariable, PSY.HydroTurbine)
-        turbine_names = PSY.get_name.(turbines)
         reservoir_name = PSY.get_name(d)
         for t in time_steps
+            # More power has to be taken from the head reservoir to produce the turbine power
             JuMP.add_to_expression!(expression[reservoir_name, t],
-                sum(variable[name, t] for name in turbine_names))
+                sum(
+                    variable[PSY.get_name(turbine), t] / PSY.get_efficiency(turbine)
+                    for turbine in turbines
+                ))
         end
     end
     ## Add power going to downstream PumpTurbines
@@ -2442,8 +2665,12 @@ function add_expressions!(
             get_variable(container, ActivePowerPumpVariable, PSY.HydroPumpTurbine)
         reservoir_name = PSY.get_name(d)
         for t in time_steps
+            # The tail gives up the water the PumpTurbine lifts into its head reservoir
             JuMP.add_to_expression!(expression[reservoir_name, t],
-                sum(pump_power[PSY.get_name(pump), t] for pump in pumps))
+                sum(
+                    pump_power[PSY.get_name(pump), t] * PSY.get_efficiency(pump).pump for
+                    pump in pumps
+                ))
         end
     end
     return
@@ -2534,15 +2761,15 @@ function add_to_balance_expression!(
     param_multiplier = get_parameter_multiplier_array(container, V,
         W,
     )
+    status = get_component_statuses(container, W)
 
     for d in devices
         name = PSY.get_name(d)
+        status_row = _status_row(status, name, time_steps)
         param = get_parameter_column_refs(param_container, name)
         for t in time_steps
-            JuMP.add_to_expression!(
-                expression[ref_bus, t],
-                param_multiplier[name, t] * param[t],
-            )
+            mult = param_multiplier[name, t] * status_row[t]
+            JuMP.add_to_expression!(expression[ref_bus, t], mult * param[t])
         end
     end
 end
@@ -2632,15 +2859,18 @@ end
 function add_to_objective_function!(
     container::OptimizationContainer,
     devices::Vector{T},
-    ::DeviceModel{T, U},
+    model::DeviceModel{T, U},
     ::Type{<:AbstractNetworkModel},
 ) where {T <: PSY.HydroGen, U <: AbstractHydroUnitCommitment}
     add_variable_cost!(container, ActivePowerVariable, devices, U)
     add_proportional_cost!(container, OnVariable, devices, U)
+    if get_attribute(model, "hydro_budget") === true && get_use_slacks(model)
+        add_proportional_cost!(container, HydroEnergyShortageVariable, devices, model)
+    end
     return
 end
 
-skip_proportional_cost(d::PSY.HydroPumpTurbine) = _is_must_run(d)
+skip_proportional_cost(d::PSY.HydroPumpTurbine) = is_must_run(d)
 
 # The OnVariable `add_proportional_cost!` forwarder (thermal + hydro) lives in
 # common_models/objective_function.jl: it routes through
@@ -2665,36 +2895,13 @@ function proportional_cost(
 end
 IOM.is_time_variant_proportional(::PSY.HydroGenerationCost) = false
 
-# These _include_{constant}_min_gen_power functions are needed for MarketBidCost.
-# Commitment has an on/off choice, so add OnVariable * breakpoint1 to power constraint.
-_include_min_gen_power_in_constraint(
-    ::Type{<:PSY.HydroGen},
-    ::Type{ActivePowerVariable},
-    ::Type{HydroCommitmentRunOfRiver},
-) = true
 # Hydro dispatch has no OnVariable: the blocks start at the offer's first breakpoint.
-_include_min_gen_power_in_constraint(
+# Commitment gets the OnVariable offset from the Generator default.
+pwl_offset_kind(
     ::Type{<:PSY.HydroGen},
     ::Type{ActivePowerVariable},
     ::Type{<:AbstractHydroDispatchFormulation},
-) = false
-
-_include_constant_min_gen_power_in_constraint(
-    ::Type{<:PSY.HydroGen},
-    ::Type{ActivePowerVariable},
-    ::Type{<:AbstractHydroDispatchFormulation},
-) = true
-
-_include_min_gen_power_in_constraint(
-    ::Type{<:PSY.EnergyReservoirStorage},
-    ::Type{ActivePowerInVariable},
-    ::Type{<:AbstractDeviceFormulation},
-) = false
-_include_min_gen_power_in_constraint(
-    ::Type{<:PSY.EnergyReservoirStorage},
-    ::Type{ActivePowerOutVariable},
-    ::Type{<:AbstractDeviceFormulation},
-) = false
+) = ConstantPWLOffset()
 
 function add_to_objective_function!(
     container::OptimizationContainer,
@@ -2767,7 +2974,7 @@ function add_proportional_cost!(
     },
     V <: AbstractDeviceFormulation,
 }
-    base_p = get_model_base_power(container)
+    base_p = get_global_normalization_constant(container)
     multiplier = objective_function_multiplier(U, V)
     for d in devices
         op_cost_data = PSY.get_operation_cost(d)
@@ -2785,8 +2992,8 @@ function add_proportional_cost!(
     return
 end
 
-# Balance and budget slacks cost the `slack_penalty` of the `DeviceModel`, scaled by
-# `base_power` like the cost data above.
+# Balance slacks cost the `slack_penalty` of the `DeviceModel`, scaled by `base_power` like
+# the cost data above.
 function add_proportional_cost!(
     container::OptimizationContainer,
     ::Type{U},
@@ -2794,16 +3001,35 @@ function add_proportional_cost!(
     model::DeviceModel{T, <:AbstractHydroFormulation},
 ) where {
     T <: PSY.Component,
-    U <: Union{
-        HydroBalanceShortageVariable, HydroBalanceSurplusVariable,
-        HydroEnergyShortageVariable,
-    },
+    U <: Union{HydroBalanceShortageVariable, HydroBalanceSurplusVariable},
 }
-    rate = get_slack_penalty(model) * get_model_base_power(container)
+    rate = get_slack_penalty(model) * get_global_normalization_constant(container)
     variable = get_variable(container, U, T)
     for d in devices
         name = PSY.get_name(d)
-        for t in get_time_steps(container)
+        for t in axes(variable)[2]
+            IOM.add_cost_term_invariant!(
+                container, variable[name, t], rate, ProductionCostExpression, T, name, t,
+            )
+        end
+    end
+    return
+end
+
+# The run-of-river budget slack costs the `slack_penalty` at the last step of each window.
+# It is energy, so the penalty is per MWh and is not scaled by the step length.
+function add_proportional_cost!(
+    container::OptimizationContainer,
+    ::Type{HydroEnergyShortageVariable},
+    devices::Vector{T},
+    model::DeviceModel{T, <:RunOfRiverBudgetFormulation},
+) where {T <: PSY.HydroGen}
+    rate = get_slack_penalty(model) * get_global_normalization_constant(container)
+    variable = get_variable(container, HydroEnergyShortageVariable, T)
+    window_ends = last.(_hydro_budget_windows(container, model))
+    for d in devices
+        name = PSY.get_name(d)
+        for t in window_ends
             IOM.add_cost_term_invariant!(
                 container, variable[name, t], rate, ProductionCostExpression, T, name, t,
             )
@@ -2953,7 +3179,7 @@ function add_constraints!(
         jump_model = get_jump_model(container)
         for device in devices
             name = PSY.get_name(device)
-            limits = get_min_max_limits(device, T, W)
+            limits = get_min_max_bounds(device, T, W)
             pmin = min_active_power_in_values(container, device)
             for t in time_steps
                 pumping_status = on[name, t] - reservation[name, t]
@@ -2987,7 +3213,7 @@ function add_constraints!(
     return
 end
 
-get_min_max_limits(
+get_min_max_bounds(
     x::PSY.HydroPumpTurbine,
     ::Type{<:ActivePowerPumpReservationConstraint},
     ::Type{<:AbstractHydroPumpFormulation},
@@ -2996,7 +3222,7 @@ get_min_max_limits(
 """
 Min and max reactive Power Variable limits for hydro pump/turbine formulations.
 """
-get_min_max_limits(
+get_min_max_bounds(
     x::PSY.HydroPumpTurbine,
     ::Type{<:ReactivePowerVariableLimitsConstraint},
     ::Type{<:AbstractHydroPumpFormulation},

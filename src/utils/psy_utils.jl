@@ -41,9 +41,15 @@ _negated_rating(::Nothing) = nothing
 # PowerSystems #1783 replaced `must_run::Bool` with `commitment_mode` and the Bool `status`
 # with `OperationalStates`. Only MUST_RUN forces a unit on; SELF_SCHEDULED and RELIABILITY
 # stay committable. `HydroTurbine` carries the field too but had no `must_run` before.
-_is_must_run(::PSY.Component) = false
-_is_must_run(d::PSY.ThermalGen) = PSY.get_commitment_mode(d) == PSY.CommitmentModes.MUST_RUN
-_is_must_run(d::PSY.HydroPumpTurbine) =
+"""
+    is_must_run(d) -> Bool
+
+Whether the commitment mode of `d` is `MUST_RUN`. Only thermal units and pumped-storage
+hydro turbines can be must-run; every other component returns `false`.
+"""
+is_must_run(::PSY.Component) = false
+is_must_run(d::PSY.ThermalGen) = PSY.get_commitment_mode(d) == PSY.CommitmentModes.MUST_RUN
+is_must_run(d::PSY.HydroPumpTurbine) =
     PSY.get_commitment_mode(d) == PSY.CommitmentModes.MUST_RUN
 
 """
@@ -56,9 +62,6 @@ function is_online(d::PSY.Component)
     status = PSY.get_status(d)
     return status == PSY.OperationalStates.ONLINE || status == PSY.OperationalStates.STARTUP
 end
-
-# IOM's own callers (start-up costs, ramps) read the predicate POM's formulations use.
-IOM.get_must_run(c::PSY.Component) = _is_must_run(c)
 
 """
 Metadata rows of the series `name` of `owner` that match the model resolution and interval.

@@ -50,7 +50,7 @@ function construct_device!(
     devices = get_device_cache(model)
 
     add_parameters!(container, ActivePowerTimeSeriesParameter, devices, model)
-    process_market_bid_parameters!(container, devices, model)
+    process_cost_parameters!(container, devices, model)
 
     # Expression
     add_to_expression!(
@@ -88,7 +88,7 @@ function construct_device!(
     devices = get_device_cache(model)
 
     add_parameters!(container, ActivePowerTimeSeriesParameter, devices, model)
-    process_market_bid_parameters!(container, devices, model)
+    process_cost_parameters!(container, devices, model)
 
     # Expression
     add_to_expression!(
@@ -100,6 +100,19 @@ function construct_device!(
         network_model,
     )
     add_event_arguments!(container, devices, model, network_model)
+    return
+end
+
+# The `"hydro_budget"` series of a run-of-river unit, and its shortage slack under `use_slacks`.
+function _add_hydro_budget_arguments!(
+    container::OptimizationContainer,
+    devices,
+    model::DeviceModel{H, D},
+) where {H <: PSY.HydroGen, D <: AbstractHydroFormulation}
+    get_attribute(model, "hydro_budget") === true || return
+    add_parameters!(container, EnergyBudgetTimeSeriesParameter, devices, model)
+    get_use_slacks(model) || return
+    add_variables!(container, HydroEnergyShortageVariable, devices, model)
     return
 end
 
@@ -157,19 +170,8 @@ function construct_device!(
 
     add_parameters!(container, ActivePowerTimeSeriesParameter, devices, model)
     _handle_common_hydro_parameters!(container, devices, model)
-    if get_attribute(model, "hydro_budget") === true
-        add_parameters!(container, EnergyBudgetTimeSeriesParameter, devices, model)
-        if get_use_slacks(model)
-            add_variables!(
-                container,
-                HydroEnergyShortageVariable,
-                devices,
-                D,
-                get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
-            )
-        end
-    end
-    process_market_bid_parameters!(container, devices, model)
+    _add_hydro_budget_arguments!(container, devices, model)
+    process_cost_parameters!(container, devices, model)
 
     add_expressions!(container, ProductionCostExpression, devices, model)
 
@@ -195,6 +197,8 @@ function construct_device!(
         network_model,
     )
 
+    _add_ramp_slack_variables!(container, devices, model)
+    add_initial_condition!(container, devices, D(), DevicePower())
     add_feedforward_arguments!(container, sys, model, devices)
     add_event_arguments!(container, devices, model, network_model)
     return
@@ -260,6 +264,8 @@ function construct_device!(
     if get_attribute(model, "hydro_budget") === true
         add_constraints!(container, EnergyBudgetConstraint, devices, model, network_model)
     end
+    add_constraints!(container, RampConstraint, devices, model, network_model)
+    _add_ramp_slack_costs!(container, devices, model)
     add_feedforward_constraints!(container, sys, model, devices)
 
     add_to_objective_function!(container, devices, model, S)
@@ -305,19 +311,8 @@ function construct_device!(
 
     add_parameters!(container, ActivePowerTimeSeriesParameter, devices, model)
     _handle_common_hydro_parameters!(container, devices, model)
-    if get_attribute(model, "hydro_budget") === true
-        add_parameters!(container, EnergyBudgetTimeSeriesParameter, devices, model)
-        if get_use_slacks(model)
-            add_variables!(
-                container,
-                HydroEnergyShortageVariable,
-                devices,
-                D,
-                get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
-            )
-        end
-    end
-    process_market_bid_parameters!(container, devices, model)
+    _add_hydro_budget_arguments!(container, devices, model)
+    process_cost_parameters!(container, devices, model)
 
     add_to_expression!(
         container,
@@ -342,6 +337,8 @@ function construct_device!(
         add_expressions!(container, HydroServedReserveDownExpression, devices, model)
     end
 
+    _add_ramp_slack_variables!(container, devices, model)
+    add_initial_condition!(container, devices, D(), DevicePower())
     add_feedforward_arguments!(container, sys, model, devices)
     add_event_arguments!(container, devices, model, network_model)
     return
@@ -409,7 +406,8 @@ function construct_device!(
 
     add_parameters!(container, ActivePowerTimeSeriesParameter, devices, model)
     _handle_common_hydro_parameters!(container, devices, model)
-    process_market_bid_parameters!(container, devices, model)
+    _add_hydro_budget_arguments!(container, devices, model)
+    process_cost_parameters!(container, devices, model)
 
     add_expressions!(container, ProductionCostExpression, devices, model)
     if has_service_model(model)
@@ -485,7 +483,8 @@ function construct_device!(
 
     add_parameters!(container, ActivePowerTimeSeriesParameter, devices, model)
     _handle_common_hydro_parameters!(container, devices, model)
-    process_market_bid_parameters!(container, devices, model)
+    _add_hydro_budget_arguments!(container, devices, model)
+    process_cost_parameters!(container, devices, model)
 
     add_expressions!(container, ProductionCostExpression, devices, model)
     if has_service_model(model)
@@ -565,6 +564,9 @@ function _add_hydro_commitment_run_of_river_constraints!(
             model,
             network_model,
         )
+    end
+    if get_attribute(model, "hydro_budget") === true
+        add_constraints!(container, EnergyBudgetConstraint, devices, model, network_model)
     end
 
     add_feedforward_constraints!(container, sys, model, devices)
@@ -816,7 +818,7 @@ function construct_device!(
     )
 
     add_expressions!(container, ProductionCostExpression, devices, model)
-    process_market_bid_parameters!(container, devices, model)
+    process_cost_parameters!(container, devices, model)
 
     if has_service_model(model)
         add_expressions!(container, HydroServedReserveUpExpression, devices, model)
@@ -840,6 +842,8 @@ function construct_device!(
         network_model,
     )
 
+    _add_ramp_slack_variables!(container, devices, model)
+    add_initial_condition!(container, devices, D(), DevicePower())
     add_feedforward_arguments!(container, sys, model, devices)
     add_event_arguments!(container, devices, model, network_model)
     return
@@ -902,6 +906,8 @@ function construct_device!(
         ReactivePowerVariableLimitsConstraint,
         ReactivePowerVariable,
     )
+    add_constraints!(container, RampConstraint, devices, model, network_model)
+    _add_ramp_slack_costs!(container, devices, model)
     add_feedforward_constraints!(container, sys, model, devices)
 
     add_to_objective_function!(container, devices, model, S)
@@ -946,7 +952,7 @@ function construct_device!(
     )
 
     add_expressions!(container, ProductionCostExpression, devices, model)
-    process_market_bid_parameters!(container, devices, model)
+    process_cost_parameters!(container, devices, model)
 
     if has_service_model(model)
         add_expressions!(container, HydroServedReserveUpExpression, devices, model)
@@ -970,6 +976,8 @@ function construct_device!(
         network_model,
     )
 
+    _add_ramp_slack_variables!(container, devices, model)
+    add_initial_condition!(container, devices, D(), DevicePower())
     add_feedforward_arguments!(container, sys, model, devices)
     add_event_arguments!(container, devices, model, network_model)
     return
@@ -1036,7 +1044,7 @@ function construct_device!(
     )
 
     add_expressions!(container, ProductionCostExpression, devices, model)
-    process_market_bid_parameters!(container, devices, model)
+    process_cost_parameters!(container, devices, model)
 
     if has_service_model(model)
         add_expressions!(container, HydroServedReserveUpExpression, devices, model)
@@ -1173,7 +1181,7 @@ function construct_device!(
     )
 
     add_expressions!(container, ProductionCostExpression, devices, model)
-    process_market_bid_parameters!(container, devices, model)
+    process_cost_parameters!(container, devices, model)
 
     if has_service_model(model)
         add_expressions!(container, HydroServedReserveUpExpression, devices, model)
@@ -1325,7 +1333,7 @@ function _add_hydro_water_factor_model_turbine_arguments!(
         model,
         network_model,
     )
-    process_market_bid_parameters!(container, devices, model)
+    process_cost_parameters!(container, devices, model)
 
     add_expressions!(container, ProductionCostExpression, devices, model)
     if has_service_model(model)
@@ -1735,7 +1743,7 @@ function _add_hydro_turbine_water_arguments!(
         network_model,
     )
 
-    process_market_bid_parameters!(container, devices, model)
+    process_cost_parameters!(container, devices, model)
     if has_service_model(model)
         error("$D does not support service models yet")
         add_expressions!(container, HydroServedReserveUpExpression, devices, model)
@@ -1958,7 +1966,7 @@ function construct_device!(
         )
     end
 
-    process_market_bid_parameters!(container, devices, model)
+    process_cost_parameters!(container, devices, model)
     add_to_expression!(
         container,
         ActivePowerRangeExpressionLB,
@@ -2002,6 +2010,8 @@ function construct_device!(
         network_model,
     )
 
+    _add_ramp_slack_variables!(container, devices, model)
+    add_initial_condition!(container, devices, D(), DevicePower())
     add_feedforward_arguments!(container, sys, model, devices)
     add_event_arguments!(container, devices, model, network_model)
     return
@@ -2045,7 +2055,7 @@ function construct_device!(
         )
     end
 
-    process_market_bid_parameters!(container, devices, model)
+    process_cost_parameters!(container, devices, model)
     add_to_expression!(
         container,
         ActivePowerRangeExpressionLB,
@@ -2081,6 +2091,8 @@ function construct_device!(
         network_model,
     )
 
+    _add_ramp_slack_variables!(container, devices, model)
+    add_initial_condition!(container, devices, D(), DevicePower())
     add_feedforward_arguments!(container, sys, model, devices)
     add_event_arguments!(container, devices, model, network_model)
     return
@@ -2118,6 +2130,9 @@ function _add_hydro_pump_energy_dispatch_constraints!(
         model,
         network_model,
     )
+
+    add_constraints!(container, RampConstraint, devices, model, network_model)
+    _add_ramp_slack_costs!(container, devices, model)
 
     add_to_objective_function!(container, devices, model, S)
     add_event_constraints!(container, devices, model, network_model)
@@ -2211,7 +2226,7 @@ function construct_device!(
         )
     end
 
-    process_market_bid_parameters!(container, devices, model)
+    process_cost_parameters!(container, devices, model)
     add_to_expression!(
         container,
         ActivePowerRangeExpressionLB,
@@ -2305,7 +2320,7 @@ function construct_device!(
         )
     end
 
-    process_market_bid_parameters!(container, devices, model)
+    process_cost_parameters!(container, devices, model)
     add_to_expression!(
         container,
         ActivePowerRangeExpressionLB,

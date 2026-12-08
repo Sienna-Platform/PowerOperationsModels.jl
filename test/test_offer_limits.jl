@@ -154,7 +154,7 @@ const _OL_TWO_SERVICES =
     # Unlinked, block 1 clears in both services: 10 + 20 MW of UP_A and 10 MW of UP_B.
     @test _ol_solve!(model)
     award = _ol_award(c1)
-    base = IOM.get_model_base_power(c1)
+    base = IOM.get_global_normalization_constant(c1)
     for t in 1:24
         total =
             JuMP.value(award[("UP_A", _OL_UNIT, t)]) +
@@ -184,7 +184,7 @@ const _OL_LINKED = Dict{String, Any}("linked_reserve_offers" => true)
     c = get_optimization_container(model)
     rows = IOM.get_constraint(c, POM.LinkedReserveOfferConstraint, ThermalStandard)
     blk = _ol_blk(c)
-    base = IOM.get_model_base_power(c)
+    base = IOM.get_global_normalization_constant(c)
     @test _ol_rows(c, POM.LinkedReserveOfferConstraint) == [(_OL_UNIT, 1, t) for t in 1:24]
     for t in 1:24
         row = rows[(_OL_UNIT, 1, t)]
@@ -213,7 +213,7 @@ end
     _ol_add_links!(sys, g, ["UP_A", "UP_B"], [[1, 1]])
     c = get_optimization_container(_ol_model(sys; attributes = _OL_LINKED))
     rows = IOM.get_constraint(c, POM.LinkedReserveOfferConstraint, ThermalStandard)
-    base = IOM.get_model_base_power(c)
+    base = IOM.get_global_normalization_constant(c)
     @test all(JuMP.normalized_rhs(rows[(_OL_UNIT, 1, t)]) ≈ 8.0 / base for t in 1:24)
 end
 
@@ -290,7 +290,7 @@ _ol_energy(c, t) =
     sys, _ = _ol_system(; up = _OL_ONE_SERVICE, energy_top = 400.0)
     model = _ol_model(sys; attributes = _OL_CAP)
     c = get_optimization_container(model)
-    base = IOM.get_model_base_power(c)
+    base = IOM.get_global_normalization_constant(c)
     @test _ol_rows(c, POM.EnergyOfferCapConstraint) == [(_OL_UNIT, t) for t in 1:24]
     row =
         IOM.get_constraint(c, POM.EnergyOfferCapConstraint, ThermalStandard)[(_OL_UNIT, 1)]
@@ -339,7 +339,7 @@ end
     rows = IOM.get_constraint(c, POM.EnergyOfferCapConstraint, ThermalStandard)
     @test _ol_rows(c, POM.EnergyOfferCapConstraint) == [(_OL_UNIT, t) for t in 2:24]
     @test JuMP.normalized_rhs(rows[(_OL_UNIT, 2)]) ≈
-          400.0 / IOM.get_model_base_power(c)
+          400.0 / IOM.get_global_normalization_constant(c)
 end
 
 @testset "Energy offer cap: compact UC adds pmin times the commitment" begin
@@ -348,7 +348,7 @@ end
         sys; formulation = ThermalBasicCompactUnitCommitment, attributes = _OL_CAP,
     )
     c = get_optimization_container(model)
-    base = IOM.get_model_base_power(c)
+    base = IOM.get_global_normalization_constant(c)
     row =
         IOM.get_constraint(c, POM.EnergyOfferCapConstraint, ThermalStandard)[(_OL_UNIT, 1)]
     above = IOM.get_variable(c, PowerAboveMinimumVariable, ThermalStandard)
@@ -411,7 +411,7 @@ end
     c = get_optimization_container(
         _ol_model(sys; formulation = ThermalCompactDispatch, attributes = _OL_CAP),
     )
-    base = IOM.get_model_base_power(c)
+    base = IOM.get_global_normalization_constant(c)
     row =
         IOM.get_constraint(c, POM.EnergyOfferCapConstraint, ThermalStandard)[(_OL_UNIT, 1)]
     above = IOM.get_variable(c, PowerAboveMinimumVariable, ThermalStandard)

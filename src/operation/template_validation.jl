@@ -5,7 +5,7 @@ const _TEMPLATE_VALIDATION_EXCLUSIONS = [PSY.Arc, PSY.Area, PSY.ACBus, PSY.LoadZ
 # ambiguous (multiple-resolution) or unavailable resolutions. Shared by the DecisionModel
 # and EmulationModel `validate_time_series!` methods.
 function _reconcile_resolution!(settings, sys)
-    available_resolutions = IOM.get_time_series_resolutions(sys)
+    available_resolutions = PSY.get_time_series_resolutions(sys)
     if get_resolution(settings) == IOM.UNSET_RESOLUTION &&
        length(available_resolutions) != 1
         throw(
@@ -76,6 +76,7 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
     foreach(_check_converter_ac_control, values(template.devices))
     foreach(m -> _check_reservoir_level_data_types(m, system), values(template.devices))
 
+    # Runs before branch models are dropped, so a dropped model is rejected too.
     model_has_branch_filters = false
     branch_keys_to_delete = Symbol[]
     validate_branches =
@@ -122,7 +123,8 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
     _check_voltage_regulation_conflicts!(template, system, network_model)
     _check_branch_rating_time_series_formulation!(template.branches, system)
     _check_lhs_time_series_types(model)
-    _resolve_lhs_rebuild!(model)
+    scheduled = _check_topology_schedules(model)
+    _resolve_lhs_rebuild!(model, scheduled)
     validate_network_model(network_model, unmodeled_branch_types, model_has_branch_filters)
     _build_device_model_outages!(template, system)
     # Must follow `_build_device_model_outages!`: that call is what fills the per-type
@@ -485,21 +487,162 @@ function _first_lhs_parameter_component(model::IOM.AbstractOptimizationModel)
     )
 end
 
-# Left-hand-side parameter values are fixed coefficients, so under recurrent solves the model
-# must be rebuilt every step to read the refreshed values: `rebuild_model` is switched on, with
-# a warning, whatever it was set to.
-function _resolve_lhs_rebuild!(model::IOM.AbstractOptimizationModel)
+# Left-hand-side parameter values and topology sequences are fixed when the model is built, so
+# under recurrent solves the model must be rebuilt every step to read the refreshed values.
+# Their parameter types declare `IOM.requires_rebuild`, which IOM enforces when the containers
+# are allocated, so `rebuild_model` is switched on here, before any allocation.
+function _resolve_lhs_rebuild!(
+    model::IOM.AbstractOptimizationModel,
+    scheduled::ScheduledComponents,
+)
     built_for_recurrent_solves(get_optimization_container(model)) || return
     settings = get_settings(model)
     get_rebuild_model(settings) && return
     found = _first_lhs_parameter_component(model)
-    isnothing(found) && return
-    component, P = found
-    @warn "$(PSY.get_name(component)) carries a $(nameof(P)) time series, a left-hand-side \
-           parameter; setting rebuild_model = true so every step rebuilds the model with the \
+    _needs_rebuild(found, scheduled) || return
+    message = _rebuild_message(found)
+    @info "$message; setting rebuild_model = true so every step rebuilds the model with the \
            refreshed values." _group = IOM.LOG_GROUP_MODELS_VALIDATION
     IOM.set_rebuild_model!(settings, true)
     return
+end
+
+#################################################################################
+# Topology schedules
+#################################################################################
+
+# Check the model's schedules against its template and return its
+# `scheduled_components`, computed once for the validation.
+function _check_topology_schedules(model::IOM.AbstractOptimizationModel)
+    template = get_template(model)
+    available = topology_schedule_components(
+        get_system(model),
+        IOM.get_candidates(IOM.get_schedule_catalog!(model)),
+    )
+    _warn_unmodeled_scheduled_injectors(template, available)
+    scheduled = scheduled_components(template, available)
+    _check_topology_schedule_formulation(
+        template,
+        get_network_model(template),
+        get_scheduled_components(scheduled),
+    )
+    return scheduled
+end
+
+function _check_topology_schedule_formulation(
+    template::PowerOperationsProblemTemplate,
+    network_model::NetworkModel,
+    components::Vector{PSY.Component},
+)
+    foreach(_check_scheduled_component, components)
+    branches = [c for c in components if _is_scheduled_branch(c)]
+    isempty(branches) && return
+    _check_power_flow_evaluations(template, branches)
+    _check_topology_schedule_formulation(get_network_formulation(network_model), branches)
+    return
+end
+
+function _warn_unmodeled_scheduled_injectors(
+    template::PowerOperationsProblemTemplate,
+    available::ScheduledComponents,
+)
+    types = sort!(
+        unique(
+            string(nameof(typeof(c))) for
+            c in get_scheduled_components(available) if !_reads_schedule(template, c)
+        ),
+    )
+    isempty(types) && return
+    @warn "Availability schedules are ignored on components of types the template does \
+           not model: $(join(types, ", "))" _group =
+        IOM.LOG_GROUP_MODELS_VALIDATION
+    return
+end
+
+_is_scheduled_branch(::PSY.Branch) = true
+_is_scheduled_branch(::PSY.Component) = false
+
+_is_ac_transmission(::PSY.ACTransmission) = true
+_is_ac_transmission(::PSY.Component) = false
+
+_check_scheduled_component(::PSY.Component) = nothing
+
+function _check_scheduled_component(converter::PSY.InterconnectingConverter)
+    throw(
+        IS.ConflictingInputsError(
+            "InterconnectingConverter $(PSY.get_name(converter)) carries a schedule, but \
+             converter formulations are not covered by injector statuses.",
+        ),
+    )
+end
+
+function _check_scheduled_component(hybrid::PSY.HybridSystem)
+    throw(
+        IS.ConflictingInputsError(
+            "HybridSystem $(PSY.get_name(hybrid)) carries a schedule, but hybrid \
+             subcomponents are not covered by injector statuses.",
+        ),
+    )
+end
+
+function _check_power_flow_evaluations(
+    template::PowerOperationsProblemTemplate,
+    branches::Vector,
+)
+    isempty(IOM.get_evaluations(template)) && return
+    throw(
+        IS.ConflictingInputsError(
+            "Power flow evaluations solve the system's static network and cannot follow \
+             scheduled topology. Scheduled branches: \
+             $(join(PSY.get_name.(branches), ", "))",
+        ),
+    )
+end
+
+_check_topology_schedule_formulation(
+    ::Type{<:Union{AbstractPTDFNetworkModel, DCPNetworkModel}},
+    ::Vector,
+) = nothing
+
+function _check_topology_schedule_formulation(
+    ::Type{<:Union{CopperPlateNetworkModel, AreaBalanceNetworkModel}},
+    branches::Vector,
+)
+    @warn "Branch schedules are ignored by this network formulation, which models no \
+           branches; its subnetworks follow each branch's data, with open switches open: \
+           $(join(PSY.get_name.(branches), ", "))" _group =
+        IOM.LOG_GROUP_MODELS_VALIDATION
+    return
+end
+
+# Scheduled HVDC lines are modeled through their statuses; scheduled AC branches are not.
+function _check_topology_schedule_formulation(::Type{T}, branches::Vector) where {T}
+    ac_branches = filter(_is_ac_transmission, branches)
+    isempty(ac_branches) && return
+    throw(
+        IS.ConflictingInputsError(
+            "Scheduled AC branch outages and switching are supported by PTDFNetworkModel, \
+             AreaPTDFNetworkModel and DCPNetworkModel; $(T) cannot model them, only \
+             injector and HVDC line schedules. Scheduled AC branches: \
+             $(join(PSY.get_name.(ac_branches), ", "))",
+        ),
+    )
+end
+
+# `found` is the result of `_first_lhs_parameter_component`: a component and the
+# left-hand-side parameter whose series it carries, or `nothing`.
+_needs_rebuild(found, scheduled::ScheduledComponents) =
+    !isnothing(found) || _has_status_components(scheduled)
+
+# Why the model needs a rebuild every step; called where `_needs_rebuild` is true.
+_rebuild_message(::Nothing) =
+    "The system carries availability or switch status schedules, which change the model's \
+     topology and injector availability between steps"
+
+function _rebuild_message(found::Tuple)
+    component, P = found
+    return "$(PSY.get_name(component)) carries a $(nameof(P)) time series, a \
+            left-hand-side parameter"
 end
 
 # A left-hand-side parameter series stored under a time series type other than the one the
@@ -692,13 +835,13 @@ _has_unsupported_phase(::DeviceModel) = false
 # branch type (`requires_all_branch_models`), so every transformer is in some model's cache.
 function _check_security_constrained_phase_control(
     branch_models::IOM.BranchModelContainer,
-    network_model::NetworkModel{<:Union{DCPNetworkModel, AbstractDCPLLNetworkModel}},
+    network_model::NetworkModel{<:AbstractDCPLLNetworkModel},
 )
     any(_is_security_constrained(m) for m in values(branch_models)) || return
     any(_has_unsupported_phase(m) for m in values(branch_models)) && throw(
         IS.ConflictingInputsError(
-            "N-1 on DCP or DCPLL networks does not support transformers with phase " *
-            "control or a nonzero phase shift. Use a PTDF network model.",
+            "N-1 on DCPLL networks does not support transformers with phase " *
+            "control or a nonzero phase shift. Use a PTDF or DCP network model.",
         ),
     )
     return
