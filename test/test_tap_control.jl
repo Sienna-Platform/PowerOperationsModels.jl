@@ -410,9 +410,21 @@ function _regulated_bus_behind_jumper_sys()
     return fixture.sys
 end
 
+# The right-hand sides of a VOLTAGE control's lower and upper constraint for the band
+# `band` in pu: |V| on ACP, |V|^2 on ACR and the deviation from 1.0 pu on LPACC.
+_voltage_control_rhs(band, ::Type{ACPNetworkModel}) = (band.min, band.max)
+_voltage_control_rhs(band, ::Type{ACRNetworkModel}) = (band.min^2, band.max^2)
+_voltage_control_rhs(band, ::Type{LPACCNetworkModel}) = (band.min - 1.0, band.max - 1.0)
+
 @testset "a VOLTAGE control reads the bus a zero-impedance merge kept for its regulated bus" begin
     for network_formulation in VOLTAGE_NETWORKS
         sys = _regulated_bus_behind_jumper_sys()
+        band = PSY.get_controlled_voltage_limits(
+            PSY.get_circuit(PSY.get_component(PSY.TwoWindingTransformer, sys, "Trans1")),
+        )
+        @test 0.0 < band.min < band.max < 2.0
+        @test 1.0 ∉ (band.min, band.max)
+        lower_rhs, upper_rhs = _voltage_control_rhs(band, network_formulation)
         model, status = _build_controlled(
             sys, network_formulation, PSY.TwoWindingTransformer;
             optimizer = ipopt_optimizer,
@@ -427,10 +439,14 @@ end
         @test collect(axes(cons)[1]) == ["Trans1"]
         for t in IOM.get_time_steps(container)
             expected = _regulated_voltage_term(container, "Bus 2", t, network_formulation)
-            for side in 1:2
-                func = JuMP.constraint_object(cons["Trans1", side, t]).func
-                @test JuMP.isequal_canonical(func, expected)
-            end
+            lower = JuMP.constraint_object(cons["Trans1", 1, t])
+            upper = JuMP.constraint_object(cons["Trans1", 2, t])
+            @test JuMP.isequal_canonical(lower.func, expected)
+            @test JuMP.isequal_canonical(upper.func, expected)
+            @test lower.set isa MOI.GreaterThan{Float64}
+            @test upper.set isa MOI.LessThan{Float64}
+            @test isapprox(MOI.constant(lower.set), lower_rhs; atol = 1e-12)
+            @test isapprox(MOI.constant(upper.set), upper_rhs; atol = 1e-12)
         end
         if network_formulation === ACPNetworkModel
             @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
