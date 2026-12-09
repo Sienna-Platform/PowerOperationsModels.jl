@@ -323,7 +323,7 @@ end
             ac_control_from = ac_from_mode,
             ac_setpoint_from = 1.0,
             ac_control_to = ac_to_mode,
-            ac_setpoint_to = 0.0,
+            ac_setpoint_to = 1.0,
         )
         template = _vsc_reactive_template(ACRNetworkModel)
         model = DecisionModel(

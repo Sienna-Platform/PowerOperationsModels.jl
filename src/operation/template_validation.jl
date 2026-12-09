@@ -1006,12 +1006,18 @@ function _check_outage_monitored_components(
     return
 end
 
+# The networks with bus voltage variables, whose regulators validation checks against the
+# voltage limits of the bus they act on.
+_has_voltage_variables(::NetworkModel) = false
+_has_voltage_variables(::NetworkModel{<:NativeACNetworkModel}) = true
+
 # Under ACP a VOLTAGE-control device pins the shared network VoltageMagnitude at its
 # regulated bus via JuMP.fix(force=true), and a VOLTAGE-controlled transformer bounds it
 # with a band; LPACC has the same shape on the shared VoltageDeviation. Several devices
 # acting on one voltage variable must therefore agree, which validation checks. Under
 # ACR/IVR each device owns a (component, tag) RegulatedVoltageMagnitude aux variable, so a
-# clash is solver infeasibility, not a silent override; those networks skip the check.
+# clash is solver infeasibility, not a silent override; those networks skip the agreement
+# check.
 _voltage_regulation_can_collide(::NetworkModel) = false
 _voltage_regulation_can_collide(::NetworkModel{ACPNetworkModel}) = true
 _voltage_regulation_can_collide(::NetworkModel{LPACCNetworkModel}) = true
@@ -1204,7 +1210,8 @@ end
 
 # A fixed setpoint pins the voltage variable of `kept` with `JuMP.fix(force = true)`, which
 # drops its bounds, and a band outside the bounds is infeasible. So every regulator must hold
-# that voltage within `limits`, the voltage limits of `kept`'s zero-impedance merge group.
+# that voltage within `limits`, the voltage limits of `kept`'s zero-impedance merge group, and
+# a band must not be empty.
 function _check_regulators_within_limits(
     kept::PSY.ACBus,
     limits::PSY.MinMax,
@@ -1212,6 +1219,14 @@ function _check_regulators_within_limits(
 )
     tol = _VOLTAGE_SETPOINT_TOLERANCE
     for r in regulators
+        if r.min > r.max
+            throw(
+                IS.ConflictingInputsError(
+                    "$(_describe(r)), an empty band: its lower edge is above its upper " *
+                    "edge. Fix the band.",
+                ),
+            )
+        end
         if r.min < limits.min - tol || r.max > limits.max + tol
             throw(
                 IS.ConflictingInputsError(
@@ -1228,16 +1243,16 @@ function _check_regulators_within_limits(
     return
 end
 
-# Validate the voltage regulators of a template under ACP or LPACC, once the network is
-# reduced: those acting on one voltage variable must agree on it and stay within its
-# limits. Setpoints are static
-# bus and device fields, so one check covers every time step.
+# Validate the voltage regulators of a template once the network is reduced: each must stay
+# within the limits of the voltage variable it acts on, and under ACP or LPACC those acting on
+# one voltage variable must also agree on it. Setpoints are static bus and device fields, so
+# one check covers every time step.
 function _check_voltage_regulation_conflicts!(
     template::IOM.AbstractProblemTemplate,
     sys::PSY.System,
     network_model::NetworkModel,
 )
-    _voltage_regulation_can_collide(network_model) || return
+    _has_voltage_variables(network_model) || return
     regulators = _VoltageRegulator[]
     for device_model in
         Iterators.flatten((values(template.devices), values(template.branches)))
@@ -1251,7 +1266,9 @@ function _check_voltage_regulation_conflicts!(
     for kept_bus in sort!(collect(keys(by_kept_bus)))
         kept = PSY.get_component(PSY.ACBus, sys, kept_bus)
         regulators_on_kept = by_kept_bus[kept_bus]
-        _check_regulators_agree(kept, regulators_on_kept)
+        if _voltage_regulation_can_collide(network_model)
+            _check_regulators_agree(kept, regulators_on_kept)
+        end
         _check_regulators_within_limits(
             kept,
             _bus_voltage_limits(sys, network_model, kept_bus),

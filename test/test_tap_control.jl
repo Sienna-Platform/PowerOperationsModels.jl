@@ -516,18 +516,10 @@ end
         log = read(joinpath(dir, "operation_problem.log"), String)
         @test occursin("ConflictingInputsError", log)
         @test !occursin("Bus Bus", log)
-        if network_formulation === ACRNetworkModel
-            # ACR skips the regulator validation; the constraint builder checks the band.
-            @test occursin(
-                r"The voltage control band \[1\.0, 1\.06\] pu of circuit Trans1, regulating Bus 4 \(4\), is not within \[[\d.]+, 0\.98\] pu, the voltage limits shared by Bus 2 and every bus a zero-impedance merge joined to it",
-                log,
-            )
-        else
-            @test occursin(
-                r"TwoWindingTransformer Trans1_winding_1 at Bus 4 \(4\) holds \|V\| in \[1\.0, 1\.06\] pu, outside the voltage limits \[[\d.]+, 0\.98\] pu of Bus 2 \(2\)",
-                log,
-            )
-        end
+        @test occursin(
+            r"TwoWindingTransformer Trans1_winding_1 at Bus 4 \(4\) holds \|V\| in \[1\.0, 1\.06\] pu, outside the voltage limits \[[\d.]+, 0\.98\] pu of Bus 2 \(2\)",
+            log,
+        )
     end
 end
 
@@ -781,6 +773,26 @@ end
     @test isnothing(agree(band("a", bus_2, 0.95, 1.0), band("b", bus_4, 1.0, 1.05)))
     message = conflict_message(band("a", bus_2, 0.95, 0.99), band("b", bus_4, 1.0, 1.05))
     @test occursin("the voltage bands do not overlap", message)
+end
+
+@testset "a regulator must stay within its voltage variable's limits" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys14")
+    bus_2 = PSY.get_bus(sys, 2)
+    tol = POM._VOLTAGE_SETPOINT_TOLERANCE
+    limits = (min = 0.95, max = 1.05)
+    fixed(v) = POM._VoltageRegulator(:Device, "a", bus_2, true, v, v)
+    band(lo, hi) = POM._VoltageRegulator(:Device, "a", bus_2, false, lo, hi)
+    check(r) = POM._check_regulators_within_limits(bus_2, limits, [r])
+    message(r) = sprint(showerror, (@test_throws IS.ConflictingInputsError check(r)).value)
+
+    @test isnothing(check(fixed(1.05 + tol / 2)))
+    @test isnothing(check(band(0.95, 1.05)))
+    @test occursin(
+        "outside the voltage limits [0.95, 1.05] pu of Bus 2 (2)",
+        message(fixed(1.07)),
+    )
+    @test occursin("outside the voltage limits", message(band(0.9, 1.0)))
+    @test occursin("holds |V| in [1.02, 1.0] pu, an empty band", message(band(1.02, 1.0)))
 end
 
 ################################ static tap ############################################
