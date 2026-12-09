@@ -108,7 +108,7 @@ _scheduled_branch_selector(scheduled::ScheduledComponents) = PSY.make_selector(
     )...,
 )
 
-# The buses PNM keeps for the scheduled branches under its `irreducible_buses` rule: the
+# The buses PNM keeps for the scheduled branches under its `irreducible_components` rule: the
 # end buses of each available branch's arcs.
 _scheduled_branch_buses(sys::PSY.System, scheduled::ScheduledComponents) =
     PNM.get_irreducible_bus_numbers(sys, _scheduled_branch_selector(scheduled))
@@ -116,7 +116,7 @@ _scheduled_branch_buses(sys::PSY.System, scheduled::ScheduledComponents) =
 # The irreducible buses of the build: `exceptions` and the buses of the scheduled branches,
 # which the reductions keep so each scheduled branch stays an arc. The selector drops an
 # unknown bus number without a message, so check the numbers first.
-function _irreducible_bus_selector(
+function _irreducible_component_selector(
     sys::PSY.System,
     exceptions::Vector{Int},
     scheduled::ScheduledComponents,
@@ -158,7 +158,11 @@ function _build_ybus(
     return PNM.Ybus(
         sys;
         network_reductions = source.reductions,
-        irreducible_buses = _irreducible_bus_selector(sys, exceptions, scheduled),
+        irreducible_components = _irreducible_component_selector(
+            sys,
+            exceptions,
+            scheduled,
+        ),
         closed_switches = get_scheduled_switches(scheduled),
     )
 end
@@ -171,7 +175,11 @@ function _build_ybus(
 )
     return PNM.Ybus(
         sys;
-        irreducible_buses = _irreducible_bus_selector(sys, exceptions, scheduled),
+        irreducible_components = _irreducible_component_selector(
+            sys,
+            exceptions,
+            scheduled,
+        ),
         closed_switches = get_scheduled_switches(scheduled),
     )
 end
