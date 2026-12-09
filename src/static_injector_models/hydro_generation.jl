@@ -1824,7 +1824,8 @@ function _add_hydro_budget_rows!(
     multiplier = get_multiplier_array(param_container)
     jump_model = get_jump_model(container)
     for name in names
-        param = get_parameter_column_values(param_container, name)
+        # References, not values: a recurrent build updates the parameter between solves.
+        param = get_parameter_column_refs(param_container, name)
         for (w, window) in zip(window_names, windows)
             constraint[name, w] = JuMP.@constraint(
                 jump_model,
