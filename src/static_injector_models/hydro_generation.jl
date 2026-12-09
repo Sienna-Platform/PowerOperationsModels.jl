@@ -242,11 +242,14 @@ supported_level_data_types(
     PSY.ReservoirDataType.TOTAL_VOLUME,
 )
 
-############## Maximum head of a reservoir ####################
-_max_head(res::PSY.HydroReservoir) = _max_head(res, Val(PSY.get_level_data_type(res)))
-_max_head(res::PSY.HydroReservoir, ::Val{PSY.ReservoirDataType.HEAD}) =
-    PSY.get_storage_level_limits(res).max
-function _max_head(
+############## Head limits of a reservoir ####################
+# Head range (m) set by the level limits. A volume reservoir's head variable has no bounds,
+# but the head-to-volume row maps its volume limits to this range: h = (V - constant) / slope.
+_head_limits(res::PSY.HydroReservoir) =
+    _head_limits(res, Val(PSY.get_level_data_type(res)))
+_head_limits(res::PSY.HydroReservoir, ::Val{PSY.ReservoirDataType.HEAD}) =
+    _fixed_level_limits(PSY.get_storage_level_limits(res))
+function _head_limits(
     res::PSY.HydroReservoir,
     ::Union{
         Val{PSY.ReservoirDataType.USABLE_VOLUME},
@@ -254,8 +257,13 @@ function _max_head(
     },
 )
     terms = _head_to_volume_terms(res)
-    return (PSY.get_storage_level_limits(res).max - terms.constant) / terms.slope
+    limits = _fixed_level_limits(PSY.get_storage_level_limits(res))
+    return (
+        min = (limits.min - terms.constant) / terms.slope,
+        max = (limits.max - terms.constant) / terms.slope,
+    )
 end
+_max_head(res::PSY.HydroReservoir) = _head_limits(res).max
 
 ########################### Parameter related set functions ################################
 # A hydro generator's series are power, including the minimum power and the pump minimum.
@@ -1975,6 +1983,27 @@ function add_constraints!(
     return
 end
 
+_is_finite_bound(b) = isfinite(b.min) && isfinite(b.max)
+
+function _truncated_names(names::Vector{String}, limit::Int = 10)
+    length(names) <= limit && return join(names, ", ")
+    return join(first(names, limit), ", ") * " and $(length(names) - limit) more"
+end
+
+# Unbounded flow in the bilinear power rows makes solvers converge very slowly on large
+# systems. Heads are always bounded: infinite level limits fail at the reservoir variables.
+function _unbounded_bilinear_message(
+    ::Type{V},
+    ::Type{W},
+    turbines::Vector{String},
+) where {V <: PSY.HydroTurbine, W <: AbstractHydroFormulation}
+    return "$(nameof(V)) model with $(nameof(W)) builds the flow times head product " *
+           "of TurbinePowerOutputConstraint with unbounded flow variables. Missing " *
+           "finite `outflow_limits` on turbines: $(_truncated_names(turbines)). " *
+           "Solver convergence may be very slow or fail. Set finite `outflow_limits` " *
+           "on each listed turbine."
+end
+
 """
 Size the bilinear approximation of the flow times head product of turbine `d`.
 The exact product (`"bilinear_approximation" => "none"`) needs no bounds. A linearizing
@@ -1999,13 +2028,12 @@ function _turbine_bilinear_config(
         "different hydro turbine formulation.",
     )
     for (res, b) in zip(reservoirs, head_bounds)
-        isfinite(b.max) || error(
+        _is_finite_bound(b) || error(
             "HydroTurbineBilinearDispatch requires finite head bounds " *
             "to size the bilinear approximation, but reservoir " *
             "\"$(PSY.get_name(res))\" (connected to turbine \"$(name)\") has " *
-            "no finite head upper bound (its level data is not stored as " *
-            "HEAD). Provide HEAD level limits or use a different hydro " *
-            "turbine formulation.",
+            "level limits that do not bound its head. Set finite " *
+            "`storage_level_limits` or use a different hydro turbine formulation.",
         )
     end
     powerhouse_elevation = PSY.get_powerhouse_elevation(d)
@@ -2067,6 +2095,7 @@ function add_constraints!(
     power = get_variable(container, ActivePowerVariable, V)
     flow = get_variable(container, HydroTurbineFlowRateVariable, V)
     head = get_variable(container, HydroReservoirHeadVariable, PSY.HydroReservoir)
+    unbounded_turbines = String[]
     for d in devices
         name = PSY.get_name(d)
         reservoirs = filter(PSY.get_available, PSY.get_connected_head_reservoirs(sys, d))
@@ -2079,9 +2108,9 @@ function add_constraints!(
             _variable_bounds(HydroTurbineFlowRateVariable, d, W),
             length(reservoirs),
         )
-        head_bounds =
-            [_variable_bounds(HydroReservoirHeadVariable, res, W) for res in reservoirs]
+        head_bounds = [_head_limits(res) for res in reservoirs]
         config = _turbine_bilinear_config(model, d, reservoirs, flow_bounds, head_bounds)
+        _is_finite_bound(first(flow_bounds)) || push!(unbounded_turbines, name)
         fh_prod = IOM._add_bilinear_approx!(
             config,
             container,
@@ -2109,6 +2138,8 @@ function add_constraints!(
             )
         end
     end
+    isempty(unbounded_turbines) ||
+        @warn _unbounded_bilinear_message(V, W, unbounded_turbines)
     return
 end
 

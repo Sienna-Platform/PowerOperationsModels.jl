@@ -1564,6 +1564,11 @@ end
 
     @test build!(model; output_dir = output_dir) ==
           ModelBuildStatus.BUILT
+    # The turbine has outflow limits, so no warning.
+    @test !occursin(
+        "unbounded flow variables",
+        read(joinpath(output_dir, "operation_problem.log"), String),
+    )
 
     @test solve!(model; output_dir = output_dir) ==
           IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
@@ -2113,6 +2118,16 @@ _water_turbine_template(formulation::Type) =
     output_dir = mktempdir(; cleanup = true)
     @test build!(model; console_level = Logging.AboveMaxLevel, output_dir = output_dir) ==
           ModelBuildStatus.BUILT
+    log = read(joinpath(output_dir, "operation_problem.log"), String)
+    @test occursin(
+        POM._unbounded_bilinear_message(
+            HydroTurbine,
+            HydroTurbineBilinearDispatch,
+            [PSY.get_name(turbine)],
+        ),
+        log,
+    )
+    @test count("unbounded flow variables", log) == 1
     @test solve!(model; output_dir = output_dir) ==
           IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
     container = IOM.get_optimization_container(model)
@@ -2120,6 +2135,32 @@ _water_turbine_template(formulation::Type) =
     for t in IOM.get_time_steps(container)
         @test !JuMP.has_upper_bound(flow[PSY.get_name(turbine), PSY.get_name(res), t])
     end
+end
+
+@testset "Unbounded bilinear message names the data and truncates long lists" begin
+    msg = POM._unbounded_bilinear_message(
+        HydroTurbine, HydroTurbineBilinearDispatch, ["T$(i)" for i in 1:12])
+    @test occursin("HydroTurbine model with HydroTurbineBilinearDispatch", msg)
+    @test occursin("`outflow_limits` on turbines: T1, T2", msg)
+    @test occursin("T10 and 2 more.", msg)
+    @test !occursin("T11", msg)
+    @test occursin("may be very slow or fail", msg)
+    msg = POM._unbounded_bilinear_message(
+        HydroTurbine, HydroTurbineBilinearDispatch, ["T1"])
+    @test occursin("on turbines: T1. ", msg)
+    @test !occursin("more", msg)
+end
+
+@testset "Bilinear head bounds of a volume reservoir come from its volume limits" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"))
+    res = only(get_components(HydroReservoir, sys))
+    @test POM._head_limits(res) == (min = 463.5, max = 555.5)
+    set_level_data_type!(res, PSY.ReservoirDataType.TOTAL_VOLUME)
+    set_head_to_volume_factor!(res, IS.LinearFunctionData(2.0e5, -1.0e6))
+    set_storage_level_limits!(res, (min = 1.0e7, max = 5.0e7))
+    # h = (V - constant) / slope
+    @test POM._head_limits(res).min ≈ 55.0
+    @test POM._head_limits(res).max ≈ 255.0
 end
 
 @testset "HydroTurbineBilinearDispatch exact product builds on a volume reservoir" begin
@@ -2132,16 +2173,43 @@ end
         sys;
         optimizer = ipopt_optimizer,
     )
-    @test build!(
-        model;
-        console_level = Logging.AboveMaxLevel,
-        output_dir = mktempdir(; cleanup = true),
-    ) == ModelBuildStatus.BUILT
+    output_dir = mktempdir(; cleanup = true)
+    @test build!(model; console_level = Logging.AboveMaxLevel, output_dir = output_dir) ==
+          ModelBuildStatus.BUILT
     container = IOM.get_optimization_container(model)
     head = IOM.get_variable(container, HydroReservoirHeadVariable, HydroReservoir)
     for t in IOM.get_time_steps(container)
         @test !JuMP.has_upper_bound(head[PSY.get_name(res), t])
     end
+
+    # A linearizing scheme sizes from the head range the volume limits imply: the
+    # HEAD fixture's 463.5 m to 555.5 m, so the same config as for that fixture.
+    bin2 = DeviceModel(
+        HydroTurbine,
+        HydroTurbineBilinearDispatch;
+        attributes = Dict("bilinear_approximation" => "bin2"),
+    )
+    turbine = only(get_components(HydroTurbine, sys))
+    @test POM._turbine_bilinear_config(
+        bin2,
+        turbine,
+        [res],
+        [(min = 0.0, max = 30.0)],
+        [POM._head_limits(res)],
+    ) == POM._build_bilinear_config(
+        "bin2",
+        "solver_sos2",
+        0.05 * 30.0 * (555.5 - 317.12),
+        30.0,
+        92.0,
+    )
+    bin2_model =
+        DecisionModel(_water_turbine_template(bin2), sys; optimizer = HiGHS_optimizer)
+    @test build!(
+        bin2_model;
+        console_level = Logging.AboveMaxLevel,
+        output_dir = mktempdir(; cleanup = true),
+    ) == ModelBuildStatus.BUILT
 end
 
 @testset "HydroTurbineBilinearDispatch with a linearizing scheme needs outflow limits" begin
