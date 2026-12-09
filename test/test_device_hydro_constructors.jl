@@ -2744,10 +2744,8 @@ end
 end
 
 @testset "Run-of-river energy budget holds in a recurrent build" begin
-    sys = deepcopy(
-        PSB.build_system(PSITestSystems, "c_sys5_hy"; add_single_time_series = true),
-    )
-    name = get_name(_add_hydro_budget_series!(sys, 1.0))
+    sys, hy = _hydro_budget_system(1.0)
+    name = get_name(hy)
     template = PowerOperationsProblemTemplate()
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
