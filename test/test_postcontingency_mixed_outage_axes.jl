@@ -157,11 +157,7 @@ end
         )
     branch_models[nameof(PSY.Line)] = dm
 
-    exceptions = POM._ReductionExceptions(
-        Set{Int}(),
-        Set{PSY.ACTransmission}(),
-        Set{PSY.TwoTerminalHVDC}(),
-    )
+    exceptions = POM._ReductionExceptions()
     for m in values(branch_models)
         POM._pin_outage_buses!(exceptions, m, sys)
     end
@@ -207,11 +203,7 @@ end
     # `_pin_outage_buses!` skips it.
     branch_models[nameof(PSY.Line)] = dm
 
-    exceptions = POM._ReductionExceptions(
-        Set{Int}(),
-        Set{PSY.ACTransmission}(),
-        Set{PSY.TwoTerminalHVDC}(),
-    )
+    exceptions = POM._ReductionExceptions()
     for m in values(branch_models)
         POM._pin_outage_buses!(exceptions, m, sys)
     end
@@ -231,11 +223,7 @@ end
     )
     set_device_model!(template, DeviceModel(PSY.Line, POM.SecurityConstrainedStaticBranch))
     POM._build_device_model_outages!(template, sys)
-    exceptions = POM._ReductionExceptions(
-        Set{Int}(),
-        Set{PSY.ACTransmission}(),
-        Set{PSY.TwoTerminalHVDC}(),
-    )
+    exceptions = POM._ReductionExceptions()
     for m in values(IOM.get_branch_models(template))
         POM._pin_outage_buses!(exceptions, m, sys)
     end

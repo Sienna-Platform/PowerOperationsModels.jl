@@ -588,14 +588,53 @@ end
     end
 end
 
-@testset "regulators merged onto one bus agree within VOLTAGE_SETPOINT_TOLERANCE" begin
+@testset "an out-of-service winding with a VOLTAGE objective regulates nothing" begin
+    # Winding 2 is out and its terminal bus, the bus it regulates, is isolated, so the
+    # network holds no voltage variable for that bus.
+    fixture = _controlled_sys3w(VOLTAGE_CONTROL; circuit_index = 2)
+    sys = fixture.sys
+    PSY.set_available!(fixture.circuit, false)
+    terminal = PSY.get_bus(sys, T3W_TERMINALS[1])
+    PSY.set_bustype!(terminal, PSY.ACBusTypes.ISOLATED)
+    for name in ("Load_Bus3WT", "Gen_Bus3WT_1")
+        PSY.set_available!(PSY.get_component(PSY.StaticInjection, sys, name), false)
+    end
+    @test T3W_TERMINALS[1] ∉
+          keys(PNM.get_bus_reduction_map(PNM.get_network_reduction_data(PNM.Ybus(sys))))
+
+    device_model = DeviceModel(
+        PSY.ThreeWindingTransformer,
+        StaticBranch;
+        attributes = Dict(POM.ENABLE_CONTROLS_KEY => true),
+    )
+    @test isempty(
+        POM._voltage_regulators(device_model, sys, NetworkModel(ACPNetworkModel)),
+    )
+    model, status = _build_controlled(
+        sys, ACPNetworkModel, PSY.ThreeWindingTransformer;
+        optimizer = ipopt_optimizer,
+    )
+    @test status == IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    cons = _control_constraints(
+        container,
+        VoltageControlConstraint,
+        PSY.ThreeWindingTransformer,
+    )
+    cons === nothing || @test _has_no_rows(cons)
+    @test !_has_tap_variable(container) || isempty(
+        IOM.get_variable(container, TapRatioVariable, PSY.ThreeWindingTransformer),
+    )
+end
+
+@testset "regulators merged onto one bus agree within the setpoint tolerance" begin
     sys = PSB.build_system(PSITestSystems, "c_sys14")
     bus_2, bus_4 = PSY.get_bus(sys, 2), PSY.get_bus(sys, 4)
-    tol = POM.VOLTAGE_SETPOINT_TOLERANCE
+    tol = POM._VOLTAGE_SETPOINT_TOLERANCE
     fixed(name, bus, v) =
-        POM._VoltageRegulator(:Device, name, bus, POM.FixedVoltageSetpoint(v))
+        POM._VoltageRegulator(:Device, name, bus, POM._FixedVoltageSetpoint(v))
     band(name, bus, lo, hi) =
-        POM._VoltageRegulator(:Device, name, bus, POM.VoltageBand(lo, hi))
+        POM._VoltageRegulator(:Device, name, bus, POM._VoltageBand(lo, hi))
     agree(regulators...) = POM._check_merged_regulators_agree("Bus 2", collect(regulators))
     conflict_message(regulators...) =
         sprint(

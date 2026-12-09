@@ -4,8 +4,9 @@ models is pinned to them. One rule per method.
 
 This set is the sole authority on reduction exceptions: the components that the
 `irreducible_buses` selector of the `NetworkModel` selects, plus the buses, branches and
-two-terminal HVDC lines these rules derive. A pinned AC branch keeps its arc: the reduction
-never merges its two ends. A pinned two-terminal HVDC line keeps its two terminals apart the
+two-terminal HVDC lines these rules derive. A pinned AC branch in the base network keeps its
+arc: the reduction never merges its two ends. An unavailable branch, or an open switch that is
+not scheduled, is not in the network and pins its buses only. A pinned two-terminal HVDC line keeps its two terminals apart the
 same way; PNM throws when a zero-impedance path joins the terminals of an HVDC line nobody
 pinned. PNM's
 own `_collect_protected_set` protects the buses and arcs of every system Outage; this protects
@@ -19,12 +20,31 @@ struct _ReductionExceptions
     hvdc_lines::Set{PSY.TwoTerminalHVDC}
 end
 
+function _ReductionExceptions()
+    return _ReductionExceptions(
+        Set{Int}(),
+        Set{PSY.ACTransmission}(),
+        Set{PSY.TwoTerminalHVDC}(),
+    )
+end
+
 Base.isempty(exc::_ReductionExceptions) =
     isempty(exc.buses) && isempty(exc.branches) && isempty(exc.hvdc_lines)
 
-# An available AC branch keeps its arc; every other component pins buses only.
+# Whether PNM stamps `branch` in the base network, which is where a kept branch keeps its arc:
+# available, and for a switch closed by its status. A scheduled switch is closed through
+# `closed_switches`, which keeps its arc in PNM on its own.
+_in_base_network(branch::PSY.ACTransmission) = PSY.get_available(branch)
+
+function _in_base_network(switch::PSY.DiscreteControlledACBranch)
+    return PSY.get_available(switch) &&
+           PSY.get_branch_status(switch) == PSY.DiscreteControlledBranchStatus.CLOSED
+end
+
+# An AC branch in the base network keeps its arc; every other component pins buses only. A
+# two-terminal HVDC line keeps its terminals apart (`_push_kept_hvdc_line!`).
 function _push_kept_branch!(branches::Set{PSY.ACTransmission}, branch::PSY.ACTransmission)
-    PSY.get_available(branch) && push!(branches, branch)
+    _in_base_network(branch) && push!(branches, branch)
     return
 end
 

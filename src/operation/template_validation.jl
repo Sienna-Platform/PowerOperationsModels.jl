@@ -968,24 +968,24 @@ _voltage_regulation_can_collide(::NetworkModel{LPACCNetworkModel}) = true
 # validation treats as the same value: two fixed setpoints, a fixed setpoint and a band
 # edge, or the edges of two bands. LPACC fixes and bounds |V| - 1, a shift by a constant,
 # so the comparison holds unchanged there.
-const VOLTAGE_SETPOINT_TOLERANCE = 1e-6
+const _VOLTAGE_SETPOINT_TOLERANCE = 1e-6
 
 # What a voltage regulator asks of |V| at its regulated bus.
 abstract type _VoltageRegulation end
 
 # A regulator that fixes |V| at its regulated bus to `value`.
-struct FixedVoltageSetpoint <: _VoltageRegulation
+struct _FixedVoltageSetpoint <: _VoltageRegulation
     value::Float64
 end
 
 # A regulator that holds |V| at its regulated bus within [min, max].
-struct VoltageBand <: _VoltageRegulation
+struct _VoltageBand <: _VoltageRegulation
     min::Float64
     max::Float64
 end
 
-_describe(r::FixedVoltageSetpoint) = "fixes |V| = $(r.value) pu"
-_describe(r::VoltageBand) = "holds |V| in [$(r.min), $(r.max)] pu"
+_describe(r::_FixedVoltageSetpoint) = "fixes |V| = $(r.value) pu"
+_describe(r::_VoltageBand) = "holds |V| in [$(r.min), $(r.max)] pu"
 
 # A device (or one terminal or winding of it) in a voltage-control mode, with the bus it
 # regulates as the system defines it, before any network reduction.
@@ -1028,13 +1028,14 @@ function _voltage_regulators(
     _supports_tap_control(network_model) || return regulators
     for d in get_available_components(device_model, sys)
         for (i, circuit) in enumerate(PSY.get_circuits(d))
+            PSY.get_available(circuit) || continue
             PSY.get_control_objective(circuit) === _VOLTAGE_CONTROL || continue
             band = _quantity_limits(circuit)
             push!(
                 regulators,
                 _VoltageRegulator(
                     d, "$(PSY.get_name(d))_winding_$i", _regulated_bus(circuit),
-                    VoltageBand(band.min, band.max),
+                    _VoltageBand(band.min, band.max),
                 ),
             )
         end
@@ -1057,7 +1058,7 @@ function _voltage_regulators(
                 regulators,
                 _VoltageRegulator(
                     d, PSY.get_name(d), bus,
-                    FixedVoltageSetpoint(_bus_voltage_setpoint(bus, d)),
+                    _FixedVoltageSetpoint(_bus_voltage_setpoint(bus, d)),
                 ),
             )
         end
@@ -1077,7 +1078,7 @@ function _voltage_regulators(
                 regulators,
                 _VoltageRegulator(
                     d, PSY.get_name(d), _ic_regulated_bus(d),
-                    FixedVoltageSetpoint(_ic_ac_voltage_setpoint(d)),
+                    _FixedVoltageSetpoint(_ic_ac_voltage_setpoint(d)),
                 ),
             )
         end
@@ -1098,7 +1099,7 @@ function _voltage_regulators(
                 regulators,
                 _VoltageRegulator(
                     d, "$(PSY.get_name(d))_from", bus,
-                    FixedVoltageSetpoint(_bus_voltage_setpoint(bus, d)),
+                    _FixedVoltageSetpoint(_bus_voltage_setpoint(bus, d)),
                 ),
             )
         end
@@ -1108,7 +1109,7 @@ function _voltage_regulators(
                 regulators,
                 _VoltageRegulator(
                     d, "$(PSY.get_name(d))_to", bus,
-                    FixedVoltageSetpoint(_bus_voltage_setpoint(bus, d)),
+                    _FixedVoltageSetpoint(_bus_voltage_setpoint(bus, d)),
                 ),
             )
         end
@@ -1128,10 +1129,10 @@ end
 
 _VoltageEnvelope() = _VoltageEnvelope(Inf, -Inf, -Inf, Inf)
 
-_absorb(e::_VoltageEnvelope, r::FixedVoltageSetpoint) = _VoltageEnvelope(
+_absorb(e::_VoltageEnvelope, r::_FixedVoltageSetpoint) = _VoltageEnvelope(
     min(e.fixed_min, r.value), max(e.fixed_max, r.value), e.band_min, e.band_max,
 )
-_absorb(e::_VoltageEnvelope, r::VoltageBand) = _VoltageEnvelope(
+_absorb(e::_VoltageEnvelope, r::_VoltageBand) = _VoltageEnvelope(
     e.fixed_min, e.fixed_max, max(e.band_min, r.min), min(e.band_max, r.max),
 )
 
@@ -1140,7 +1141,7 @@ _has_fixed_setpoint(e::_VoltageEnvelope) = e.fixed_min <= e.fixed_max
 # Why the regulators behind `e` cannot hold together; empty when they can.
 function _envelope_conflicts(e::_VoltageEnvelope)
     reasons = String[]
-    tol = VOLTAGE_SETPOINT_TOLERANCE
+    tol = _VOLTAGE_SETPOINT_TOLERANCE
     if _has_fixed_setpoint(e) && e.fixed_max - e.fixed_min > tol
         push!(
             reasons,
@@ -1202,7 +1203,7 @@ function _check_merged_regulators_agree(
             "Bus $(kept_bus) carries the voltage of buses a zero-impedance merge " *
             "joined, and their voltage regulators conflict: " *
             "$(join(_describe.(regulators), "; ")). Conflict: $(join(reasons, "; ")) " *
-            "(tolerance $(VOLTAGE_SETPOINT_TOLERANCE) pu). Align the setpoints or bands, " *
+            "(tolerance $(_VOLTAGE_SETPOINT_TOLERANCE) pu). Align the setpoints or bands, " *
             "or keep one of these regulators.",
         ),
     )

@@ -1,9 +1,3 @@
-_no_exceptions() = POM._ReductionExceptions(
-    Set{Int}(),
-    Set{PSY.ACTransmission}(),
-    Set{PSY.TwoTerminalHVDC}(),
-)
-
 function _instantiated_network(sys, network)
     template = get_thermal_dispatch_template_network(network)
     set_device_model!(template, PSY.DiscreteControlledACBranch, StaticBranch)
@@ -56,7 +50,7 @@ end
         POM._build_ybus(
             POM.SystemNetworkSource(),
             sys,
-            _no_exceptions(),
+            POM._ReductionExceptions(),
             POM.ScheduledComponents(),
         )
     core = PNM.VirtualFactorCore(ybus; system_uuid = PSY.get_system_uuid(sys))
@@ -119,7 +113,7 @@ _kept_branch_ids(ybus) =
     reduction = PNM.NetworkReduction[PNM.RadialReduction()]
     source = POM.SystemNetworkSource(reduction)
     base_axis = PNM.get_bus_axis(
-        POM._build_ybus(source, sys, _no_exceptions(), POM.ScheduledComponents()),
+        POM._build_ybus(source, sys, POM._ReductionExceptions(), POM.ScheduledComponents()),
     )
     eliminated = setdiff(PSY.get_bus_numbers(sys), base_axis)
     @test !isempty(eliminated)
@@ -138,13 +132,13 @@ _kept_branch_ids(ybus) =
         PSY.ACTransmission[branch],
     )
     ends = PNM.get_arc_tuple(branch)
-    ybus = POM._build_ybus(source, sys, _no_exceptions(), scheduled)
+    ybus = POM._build_ybus(source, sys, POM._ReductionExceptions(), scheduled)
     @test issubset(ends, PNM.get_bus_axis(ybus))
     @test issubset(ends, _exempt_buses(ybus))
     @test IS.get_id(branch) in _kept_branch_ids(ybus)
 
     PSY.set_available!(branch, false)
-    unavailable = POM._build_ybus(source, sys, _no_exceptions(), scheduled)
+    unavailable = POM._build_ybus(source, sys, POM._ReductionExceptions(), scheduled)
     @test isdisjoint(ends, _exempt_buses(unavailable))
     @test !(IS.get_id(branch) in _kept_branch_ids(unavailable))
 end
@@ -458,4 +452,35 @@ end
     @test status == IOM.ModelBuildStatus.FAILED
     @test occursin("without a branch status schedule", log)
     @test occursin("spare", log)
+end
+
+@testset "An open switch pins its buses but keeps no arc unless closed" begin
+    sys, switch = _sys_with_scheduled_switch()
+    @test PSY.get_branch_status(switch) == PSY.DiscreteControlledBranchStatus.OPEN
+    exceptions = POM._ReductionExceptions()
+    POM._push_component_buses!(exceptions, switch)
+    @test exceptions.buses == Set(PNM.get_arc_tuple(switch))
+    @test isempty(exceptions.branches)
+
+    PSY.set_branch_status!(switch, PSY.DiscreteControlledBranchStatus.CLOSED)
+    closed = POM._ReductionExceptions()
+    POM._push_component_buses!(closed, switch)
+    @test closed.branches == Set{PSY.ACTransmission}([switch])
+end
+
+@testset "A scheduled switch is checked as a switch, not as a scheduled branch" begin
+    sys, switch = _sys_with_scheduled_switch()
+    scheduled = POM.topology_schedule_components(sys)
+    @test switch in POM.get_scheduled_branches(scheduled)
+    @test switch in POM.get_scheduled_switches(scheduled)
+    @test isempty(POM._arc_kept_scheduled_branches(scheduled))
+    # A source that leaves the scheduled switch open names it once, as a switch.
+    reduction = PNM.get_network_reduction_data(PNM.Ybus(sys))
+    result = @test_throws IS.ConflictingInputsError POM._validate_prebuilt_topology(
+        reduction,
+        scheduled,
+    )
+    message = sprint(showerror, result.value)
+    @test occursin("scheduled switches it leaves open: [tie]", message)
+    @test occursin("scheduled branches with no arc of their own in the matrix: []", message)
 end

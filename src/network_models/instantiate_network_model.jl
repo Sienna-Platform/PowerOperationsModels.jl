@@ -261,10 +261,24 @@ function _source_ybus(
     return _build_ybus(source, sys, exceptions, scheduled)
 end
 
-_prebuilt_reduction(source::PrebuiltMatrixSource) =
-    PNM.get_network_reduction_data(PNM.get_core(get_matrix(source)))
-_prebuilt_reduction(source::PrebuiltCoreSource) =
-    PNM.get_network_reduction_data(get_core(source))
+_prebuilt_core(source::PrebuiltMatrixSource) = PNM.get_core(get_matrix(source))
+_prebuilt_core(source::PrebuiltCoreSource) = get_core(source)
+
+# A matrix restored from a factor file has no branch maps and an empty Ybus build
+# configuration, so nothing below could check it against the template or reproduce its Ybus.
+function _prebuilt_reduction(source::Union{PrebuiltMatrixSource, PrebuiltCoreSource})
+    core = _prebuilt_core(source)
+    PNM.holds_components(core) || throw(
+        IS.ConflictingInputsError(
+            "The prebuilt network source $(nameof(typeof(source))) was restored from a \
+            factor file. It holds no branch maps and none of the Ybus build \
+            configuration the build checks it against: its closed switches, irreducible \
+            buses, kept branches and kept HVDC terminals. Pass the matrix built on the \
+            system, or a `SystemNetworkSource`.",
+        ),
+    )
+    return PNM.get_network_reduction_data(core)
+end
 
 function _source_ybus(
     source::Union{PrebuiltMatrixSource, PrebuiltCoreSource},
@@ -363,22 +377,19 @@ end
 # axis: a Ward reduction maps external buses onto boundary buses, so the ends of a branch it
 # removed can land on an arc that holds an equivalent.
 _keeps_arcs(branch::PSY.ACTransmission, reduction::PNM.NetworkReductionData) =
-    _holds_own_arc(reduction, branch)
+    haskey(PNM.get_reverse_direct_branch_map(reduction), branch) ||
+    haskey(PNM.get_reverse_parallel_branch_map(reduction), branch)
 
 function _keeps_arcs(
     transformer::PSY.ThreeWindingTransformer,
     reduction::PNM.NetworkReductionData,
 )
     return all(
-        _holds_own_arc(reduction, PNM.ThreeWindingTransformerCircuit(transformer, w)) for
+        _keeps_arcs(PNM.ThreeWindingTransformerCircuit(transformer, w), reduction) for
         (w, winding) in enumerate(PSY.get_circuits(transformer)) if
         PSY.get_available(winding)
     )
 end
-
-_holds_own_arc(reduction::PNM.NetworkReductionData, branch::PSY.ACTransmission) =
-    haskey(PNM.get_reverse_direct_branch_map(reduction), branch) ||
-    haskey(PNM.get_reverse_parallel_branch_map(reduction), branch)
 
 # Scheduled topology changes are resolved against the base network, so a prebuilt source
 # must close exactly the switches the build closes, the scheduled ones, and keep an arc of its
@@ -394,7 +405,8 @@ function _validate_prebuilt_topology(
     scheduled_switches = Set(PSY.get_name.(get_scheduled_switches(scheduled)))
     missing_switches = sort!(collect(setdiff(scheduled_switches, closed)))
     extra_switches = sort!(collect(setdiff(closed, scheduled_switches)))
-    missing_arcs = _branches_without_arcs(get_scheduled_branches(scheduled), reduction)
+    missing_arcs =
+        _branches_without_arcs(_arc_kept_scheduled_branches(scheduled), reduction)
     isempty(missing_switches) && isempty(extra_switches) && isempty(missing_arcs) &&
         return
     throw(
@@ -410,6 +422,17 @@ function _validate_prebuilt_topology(
              scheduled branches with `irreducible_buses` so each keeps its arc, and close \
              no other switch.",
         ),
+    )
+end
+
+# The scheduled branches the build keeps as arcs through `irreducible_buses`: those in the
+# base network. The scheduled switches keep theirs through `closed_switches`, which the switch
+# check covers, and an open switch that is not scheduled is not in the network.
+function _arc_kept_scheduled_branches(scheduled::ScheduledComponents)
+    switches = Set{PSY.ACTransmission}(get_scheduled_switches(scheduled))
+    return filter(
+        branch -> !(branch in switches) && _in_base_network(branch),
+        get_scheduled_branches(scheduled),
     )
 end
 

@@ -967,7 +967,7 @@ end
 _bus_merged_away(nrd, b) = any(b in s for s in values(PNM.get_bus_reduction_map(nrd)))
 
 function _sys5_zib_line()
-    sys = PSB.build_system(PSITestSystems, "c_sys5_ml")
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_ml"))
     line = PSY.get_component(Line, sys, "1")
     PSY.set_r!(line, 0.0 * u"SU")
     PSY.set_x!(line, 1e-5 * u"SU")
@@ -1110,6 +1110,43 @@ _zib_network_reduction(model) =
         IOM.get_network_matrix(IOM.get_network_model(IOM.get_template(model))),
     )
 
+# Solves `model` and checks the post-contingency flow of every monitored arc under each of
+# `outages` (tripped line name => outage) against a PTDF of a rebuild of `builder()` with
+# that line unavailable, applied to the solved nodal injections. A monitored parallel group
+# is checked as the flow of its arc.
+function _check_post_contingency_flows(model, builder, outages)
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    container = IOM.get_optimization_container(model)
+    pcbf = IOM.get_expression(container, POM.PostContingencyBranchFlow, Line)
+    balance = IOM.get_expression(container, POM.ActivePowerBalance, PSY.ACBus)
+    buses = axes(balance, 1)
+    network_model = IOM.get_network_model(IOM.get_template(model))
+    arcs = PNM.get_name_to_arc_map(POM.get_branch_catalog(network_model), Line)
+    n_checked = 0
+    for (tripped, outage) in outages
+        ref_sys, _ = builder()
+        PSY.set_available!(PSY.get_component(Line, ref_sys, tripped), false)
+        ref_ptdf = PNM.PTDF(ref_sys)
+        @test collect(PNM.get_bus_axis(ref_ptdf)) == collect(buses)
+        outage_id = string(IS.get_id(outage))
+        for (id, name, t) in keys(pcbf.data)
+            id == outage_id || continue
+            arc = arcs[name]
+            # The tripped line itself has no arc in the rebuild and carries no flow.
+            expected = 0.0
+            if arc in PNM.get_arc_axis(ref_ptdf)
+                expected = sum(
+                    ref_ptdf[arc, b] * JuMP.value(balance[b, t]) for b in buses
+                )
+            end
+            @test JuMP.value(pcbf[id, name, t]) ≈ expected atol = 1e-6
+            n_checked += 1
+        end
+    end
+    @test n_checked > 0
+    return
+end
+
 @testset "Two outages in one substation do not keep the jumper between them" begin
     # Lines "1" (1-2) and "4" (2-3) are jumpers, so buses 1, 2 and 3 form one group.
     # Line "3" leaves bus 1 and line "5" leaves bus 3.
@@ -1117,11 +1154,19 @@ _zib_network_reduction(model) =
     jumper = PSY.get_component(Line, sys, "4")
     PSY.set_r!(jumper, 0.0 * u"SU")
     PSY.set_x!(jumper, 1e-5 * u"SU")
-    _add_line_outages!(sys, ("3", "5"), ("2", "3", "5", "6"))
+    outages = _add_line_outages!(sys, ("3", "5"), ("2", "3", "5", "6"))
     model, status, _ = _build_zib_sc(sys, NetworkModel(PTDFNetworkModel))
     @test status == IOM.ModelBuildStatus.BUILT
     nrd = _zib_network_reduction(model)
     @test length(unique(PNM.get_mapped_bus_number(nrd, b) for b in (1, 2, 3))) == 1
+    builder = function ()
+        ref_sys, _ = _sys5_zib_line()
+        ref_jumper = PSY.get_component(Line, ref_sys, "4")
+        PSY.set_r!(ref_jumper, 0.0 * u"SU")
+        PSY.set_x!(ref_jumper, 1e-5 * u"SU")
+        return ref_sys, ref_jumper
+    end
+    _check_post_contingency_flows(model, builder, outages)
 end
 
 @testset "An outaged zero-impedance line keeps its arc" begin
@@ -1137,6 +1182,7 @@ end
     con = IOM.get_constraint(container, PostContingencyFlowRateConstraint, Line, "ub")
     outage_id = string(IS.get_id(outages["1"]))
     @test any(key -> first(key) == outage_id, keys(con.data))
+    _check_post_contingency_flows(model, _sys5_zib_line, outages)
 end
 
 @testset "A prebuilt core without a selected branch is rejected" begin

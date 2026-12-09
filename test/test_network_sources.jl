@@ -245,6 +245,37 @@ end
     @test IOM.get_network_matrix(get_network_model(get_template(model))) === vptdf
 end
 
+@testset "A prebuilt source restored from a factor file is rejected, naming what it lacks" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5")
+    path = joinpath(mktempdir(; cleanup = true), "factors.h5")
+    POM.PNM.to_hdf5(POM.PNM.VirtualPTDF(sys), path)
+    restored = POM.PNM.from_hdf5(POM.PNM.VirtualPTDF, path)
+    for source in (
+        POM.PrebuiltMatrixSource(restored),
+        POM.PrebuiltCoreSource(POM.PNM.get_core(restored)),
+    )
+        result = @test_throws IS.ConflictingInputsError POM._source_ybus(
+            source,
+            sys,
+            POM._ReductionExceptions(),
+            POM.ScheduledComponents(),
+        )
+        message = sprint(showerror, result.value)
+        @test occursin("restored from a factor file", message)
+        @test occursin("kept branches", message)
+    end
+    template = get_thermal_dispatch_template_network(
+        NetworkModel(
+            POM.PTDFNetworkModel;
+            network_source = POM.PrebuiltMatrixSource(restored),
+        ),
+    )
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.FAILED
+    @test occursin("restored from a factor file", read(IOM.get_log_file(model), String))
+end
+
 @testset "subnetworks is not a constructor keyword" begin
     @test_throws MethodError NetworkModel(
         POM.CopperPlateNetworkModel;
@@ -836,11 +867,7 @@ end
     dm = DeviceModel(PSY.Line, POM.SecurityConstrainedStaticBranch)
     IOM.get_outages(dm)[IS.get_id(outage)] = Dict{DataType, Set{String}}()
 
-    exceptions = POM._ReductionExceptions(
-        Set{Int}(),
-        Set{PSY.ACTransmission}(),
-        Set{PSY.TwoTerminalHVDC}(),
-    )
+    exceptions = POM._ReductionExceptions()
     POM._pin_outage_buses!(exceptions, dm, sys)
     @test exceptions.hvdc_lines == Set{PSY.TwoTerminalHVDC}([hvdc])
     @test Set(POM._hvdc_terminals(hvdc)) ⊆ exceptions.buses
