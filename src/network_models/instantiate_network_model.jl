@@ -265,7 +265,7 @@ _prebuilt_core(source::PrebuiltMatrixSource) = PNM.get_core(get_matrix(source))
 _prebuilt_core(source::PrebuiltCoreSource) = get_core(source)
 
 # A matrix restored from a factor file has no branch maps and an empty Ybus build
-# configuration, so nothing below could check it against the template or rebuild its Ybus.
+# configuration, so nothing below could check it against the template or reproduce its Ybus.
 function _prebuilt_reduction(source::Union{PrebuiltMatrixSource, PrebuiltCoreSource})
     core = _prebuilt_core(source)
     PNM.holds_components(core) || throw(
@@ -273,8 +273,8 @@ function _prebuilt_reduction(source::Union{PrebuiltMatrixSource, PrebuiltCoreSou
             "The prebuilt network source $(nameof(typeof(source))) was restored from a \
             factor file. It holds no branch maps and none of the Ybus build \
             configuration the build checks it against: its closed switches, irreducible \
-            buses and kept arcs. Pass the matrix built on the system, or a \
-            `SystemNetworkSource`.",
+            buses, kept branches and kept HVDC terminals. Pass the matrix built on the \
+            system, or a `SystemNetworkSource`.",
         ),
     )
     return PNM.get_network_reduction_data(core)
@@ -289,10 +289,7 @@ function _source_ybus(
     reduction = _prebuilt_reduction(source)
     _validate_prebuilt_exceptions(reduction, exceptions)
     _validate_prebuilt_topology(reduction, scheduled)
-    # The validations found the source's closed switches equal to the scheduled ones and an
-    # arc of its own for every scheduled branch, so the source's own configuration is the
-    # build's. PNM checks the rebuilt bus set against the source.
-    return PNM.Ybus(sys, _prebuilt_core(source))
+    return _prebuilt_ybus(source, reduction, sys, scheduled)
 end
 
 function _warn_ignored_radial_exceptions(
@@ -313,8 +310,7 @@ end
 # retained bus; a bus removed by any other reduction does not. A pinned two-terminal HVDC
 # line needs its terminals on two buses: PNM throws building a source whose zero-impedance
 # merge would join the terminals of an available HVDC line it did not select, so a source
-# merges them only when the line was unavailable at its build. Only a pinned branch in the
-# base network has an arc to keep, as in the build.
+# merges them only when the line was unavailable at its build.
 function _validate_prebuilt_exceptions(
     reduction::PNM.NetworkReductionData,
     exceptions::_ReductionExceptions,
@@ -325,8 +321,7 @@ function _validate_prebuilt_exceptions(
     dropped_buses = sort!([
         b for b in exceptions.buses if !(get(merges, b, b) in retained)
     ])
-    dropped_branches =
-        _branches_without_arcs(filter(_in_base_network, exceptions.branches), reduction)
+    dropped_branches = _branches_without_arcs(exceptions.branches, reduction)
     joined_hvdc_lines = sort!([
         "$(nameof(typeof(line))) \"$(PSY.get_name(line))\"" for
         line in exceptions.hvdc_lines if _joins_terminals(merges, line)
@@ -433,6 +428,49 @@ function _arc_kept_scheduled_branches(scheduled::ScheduledComponents)
         branch -> !(branch in switches) && _in_base_network(branch),
         get_scheduled_branches(scheduled),
     )
+end
+
+# A prebuilt source fixed the reduction before the build, so its Ybus is reproduced from
+# the source's own reduction rather than from the model: its irreducible buses, its kept
+# branches and HVDC lines and its closed switches, which `_validate_prebuilt_topology` found
+# equal to the scheduled ones. The scheduled branches are not added: the validation found an
+# arc of their own in the source, and selecting a branch the source did not select could
+# change the reduction. The result is checked against that reduction: anything the spec
+# cannot reproduce must fail loudly rather than hand downstream code a Ybus describing a
+# different network than the matrices do.
+function _prebuilt_ybus(
+    source::IOM.AbstractNetworkSource,
+    reduction::PNM.NetworkReductionData,
+    sys::PSY.System,
+    scheduled::ScheduledComponents,
+)
+    ybus = _build_ybus(
+        SystemNetworkSource(_source_reductions(source)),
+        sys,
+        _ReductionExceptions(
+            _source_irreducible_buses(reduction),
+            _source_kept_branches(reduction, sys),
+            _source_kept_hvdc_lines(reduction, sys),
+        ),
+        ScheduledComponents(
+            PSY.Component[],
+            get_scheduled_switches(scheduled),
+            PSY.ACTransmission[],
+        ),
+    )
+    reproduced = PNM.get_network_reduction_data(ybus)
+    if PNM.get_bus_reduction_map(reproduced) != PNM.get_bus_reduction_map(reduction)
+        throw(
+            IS.ConflictingInputsError(
+                "The Ybus rebuilt from the prebuilt network source's reduction retained a \
+                different bus set than the source itself ($(length(PNM.get_bus_reduction_map(reproduced))) \
+                vs $(length(PNM.get_bus_reduction_map(reduction))) buses). The source's \
+                reduction is not reproducible from its recorded reduction spec; build the \
+                matrices from a `SystemNetworkSource` instead.",
+            ),
+        )
+    end
+    return ybus
 end
 
 # Derive the MODF only when the template uses an outage-aware branch formulation.

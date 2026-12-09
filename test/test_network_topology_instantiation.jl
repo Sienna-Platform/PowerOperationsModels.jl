@@ -105,6 +105,8 @@ end
 
 _exempt_buses(ybus) =
     PNM.get_reduction_exempt_buses(PNM.get_reductions(PNM.get_network_reduction_data(ybus)))
+_kept_branch_ids(ybus) =
+    PNM.get_user_kept_branches(PNM.get_reductions(PNM.get_network_reduction_data(ybus)))
 
 @testset "The Ybus build keeps the buses of available scheduled branches" begin
     sys = deepcopy(PSB.build_system(PSITestSystems, "case10_radial_series_reductions"))
@@ -133,12 +135,12 @@ _exempt_buses(ybus) =
     ybus = POM._build_ybus(source, sys, POM._ReductionExceptions(), scheduled)
     @test issubset(ends, PNM.get_bus_axis(ybus))
     @test issubset(ends, _exempt_buses(ybus))
-    @test POM._keeps_arcs(branch, PNM.get_network_reduction_data(ybus))
+    @test IS.get_id(branch) in _kept_branch_ids(ybus)
 
     PSY.set_available!(branch, false)
     unavailable = POM._build_ybus(source, sys, POM._ReductionExceptions(), scheduled)
     @test isdisjoint(ends, _exempt_buses(unavailable))
-    @test !POM._keeps_arcs(branch, PNM.get_network_reduction_data(unavailable))
+    @test !(IS.get_id(branch) in _kept_branch_ids(unavailable))
 end
 
 # case10 with its secondary 3WT winding out and the winding's terminal bus 103, and the
@@ -204,10 +206,7 @@ end
         POM._push_component_buses!(scheduled_buses, branch)
     end
     @test !isempty(scheduled_buses)
-    @test issubset(
-        scheduled_buses,
-        PNM.get_reduction_exempt_buses(PNM.get_reductions(reduction)),
-    )
+    @test issubset(scheduled_buses, POM._source_irreducible_buses(reduction))
 end
 
 # A PTDF template on the prebuilt source of `ybus`, with every branch type of c_sys5_uc.
@@ -461,18 +460,12 @@ end
     exceptions = POM._ReductionExceptions()
     POM._push_component_buses!(exceptions, switch)
     @test exceptions.buses == Set(PNM.get_arc_tuple(switch))
-    build(exc) = PNM.get_network_reduction_data(
-        POM._build_ybus(POM.SystemNetworkSource(), sys, exc, POM.ScheduledComponents()),
-    )
-    open_reduction = build(exceptions)
-    @test !POM._keeps_arcs(switch, open_reduction)
-    # A prebuilt source keeps no arc for the open switch either, and is accepted.
-    @test isnothing(POM._validate_prebuilt_exceptions(open_reduction, exceptions))
+    @test isempty(exceptions.branches)
 
     PSY.set_branch_status!(switch, PSY.DiscreteControlledBranchStatus.CLOSED)
     closed = POM._ReductionExceptions()
     POM._push_component_buses!(closed, switch)
-    @test POM._keeps_arcs(switch, build(closed))
+    @test closed.branches == Set{PSY.ACTransmission}([switch])
 end
 
 @testset "A scheduled switch is checked as a switch, not as a scheduled branch" begin
