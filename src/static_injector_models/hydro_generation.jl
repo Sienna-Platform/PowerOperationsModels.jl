@@ -23,7 +23,6 @@ offline_reserve_in_range_ub(::Type{HydroCommitmentRunOfRiver}) = false
 ########################### ActivePowerVariable, HydroGen #################################
 # These methods are defined in PowerSimulations
 get_variable_binary(::Type{ActivePowerVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroFormulation}) = false
-get_variable_warm_start_value(::Type{ActivePowerVariable}, d::PSY.HydroGen, ::Type{<:AbstractHydroReservoirFormulation}) = PSY.get_active_power(d, u"SU")
 get_variable_lower_bound(::Type{ActivePowerVariable}, d::PSY.HydroGen, ::Type{<:AbstractHydroFormulation}) = PSY.get_active_power_limits(d, u"SU").min
 get_variable_lower_bound(::Type{ActivePowerVariable}, d::PSY.HydroGen, ::Type{<:AbstractHydroUnitCommitment}) = 0.0
 get_variable_upper_bound(::Type{ActivePowerVariable}, d::PSY.HydroGen, ::Type{<:AbstractHydroFormulation}) = PSY.get_active_power_limits(d, u"SU").max
@@ -36,9 +35,6 @@ get_variable_lower_bound(::Type{<:Union{RateofChangeConstraintSlackUp, RateofCha
 get_variable_binary(::Type{ReactivePowerVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroDispatchFormulation}) = false
 get_variable_binary(::Type{ReactivePowerVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroReservoirFormulation}) = false
 get_variable_binary(::Type{ReactivePowerVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroUnitCommitment}) = false
-get_variable_warm_start_value(::Type{ReactivePowerVariable}, d::PSY.HydroGen, ::Type{<:AbstractHydroReservoirFormulation}) = PSY.get_active_power(d, u"SU")
-get_variable_lower_bound(::Type{ReactivePowerVariable}, d::PSY.HydroGen, ::Type{<:AbstractHydroReservoirFormulation}) = PSY.get_active_power_limits(d, u"SU").min
-get_variable_upper_bound(::Type{ReactivePowerVariable}, d::PSY.HydroGen, ::Type{<:AbstractHydroReservoirFormulation}) = PSY.get_active_power_limits(d, u"SU").max
 
 # EnergyVariable is no longer modeled on HydroGen: PSY6 moved reservoir/energy state
 # off the generator and onto the HydroReservoir component, so these getters
@@ -61,7 +57,6 @@ get_variable_multiplier(::Type{ActivePowerOutVariable}, d::Type{<:PSY.HydroGen},
 # These methods are defined in PowerSimulations
 get_variable_binary(::Type{OnVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroReservoirFormulation}) = true
 get_variable_binary(::Type{OnVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroUnitCommitment}) = true
-get_variable_warm_start_value(::Type{OnVariable}, d::PSY.HydroGen, ::Type{<:AbstractHydroReservoirFormulation}) = PSY.get_active_power(d, u"SU") > 0 ? 1.0 : 0.0
 
 ############## WaterSpillageVariable, HydroGen ####################
 get_variable_binary(::Type{WaterSpillageVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroFormulation}) = false
@@ -102,7 +97,6 @@ get_variable_lower_bound(::Type{EnergyVariable}, d::PSY.HydroReservoir, ::Type{H
 get_variable_upper_bound(::Type{EnergyVariable}, d::PSY.HydroReservoir, ::Type{HydroEnergyModelReservoir}) = PSY.get_storage_level_limits(d).max / PSY._get_system_base_power(d)
 
 ############## PSY.HydroTurbine ####################
-get_variable_binary(::Type{HydroTurbineFlowRateVariable}, ::Type{<:PSY.HydroTurbine}, ::Type{<:AbstractHydroFormulation}) = false
 get_variable_lower_bound(::Type{HydroTurbineFlowRateVariable}, d::PSY.HydroTurbine, ::Type{<:AbstractHydroFormulation}) = isnothing(PSY.get_outflow_limits(d)) ? 0.0 : PSY.get_outflow_limits(d).min
 get_variable_upper_bound(::Type{HydroTurbineFlowRateVariable}, d::PSY.HydroTurbine, ::Type{<:AbstractHydroFormulation}) = isnothing(PSY.get_outflow_limits(d)) ? nothing : PSY.get_outflow_limits(d).max
 # The turbine limits bound the total over head reservoirs (TurbineFlowLimitConstraint).
@@ -110,10 +104,6 @@ get_variable_lower_bound(::Type{HydroTurbineFlowRateVariable}, ::PSY.HydroTurbin
 get_min_max_bounds(d::PSY.HydroTurbine, ::Type{TurbineFlowLimitConstraint}, ::Type{<:HydroTurbineWaterFormulation}) = PSY.get_outflow_limits(d)
 # IOM types bounds as MinMax (two Float64), so a missing bound is -Inf or Inf.
 _variable_bounds(::Type{T}, d, ::Type{W}) where {T <: VariableType, W} = (min = Float64(something(get_variable_lower_bound(T, d, W), -Inf)), max = Float64(something(get_variable_upper_bound(T, d, W), Inf)))
-
-############## HydroEnergyBlock ####################
-get_variable_lower_bound(::Type{HydroReservoirVolumeVariable}, d::PSY.HydroReservoir, ::Type{HydroWaterFactorModel}) = isnothing(PSY.get_storage_level_limits(d)) ? 0.0 : PSY.get_storage_level_limits(d).min
-get_variable_upper_bound(::Type{HydroReservoirVolumeVariable}, d::PSY.HydroReservoir, ::Type{HydroWaterFactorModel}) = isnothing(PSY.get_storage_level_limits(d)) ? nothing : PSY.get_storage_level_limits(d).max
 
 ############## HydroPumpTurbine ####################
 get_variable_binary(::Type{ReservationVariable}, ::Type{<:PSY.HydroPumpTurbine}, ::Type{<:AbstractHydroPumpFormulation}) = true
@@ -413,7 +403,6 @@ objective_function_multiplier(::Type{HydroBalanceShortageVariable}, ::Type{<:Abs
 objective_function_multiplier(::Type{HydroWaterSurplusVariable}, ::Type{<:AbstractHydroReservoirFormulation})=OBJECTIVE_FUNCTION_NEGATIVE
 objective_function_multiplier(::Type{HydroWaterShortageVariable}, ::Type{<:AbstractHydroReservoirFormulation})=OBJECTIVE_FUNCTION_POSITIVE
 objective_function_multiplier(::Type{WaterSpillageVariable}, ::Type{<:AbstractHydroReservoirFormulation})=OBJECTIVE_FUNCTION_POSITIVE
-# objective_function_multiplier(::ActivePowerOutVariable, ::HydroWaterFactorModel)=OBJECTIVE_FUNCTION_POSITIVE
 
 IOM.uses_commitment_variables(::Type{<:PSY.HydroGen}) = true
 IOM.uses_commitment_formulation(::Type{<:AbstractHydroUnitCommitment}) = true
@@ -495,16 +484,6 @@ function get_default_time_series_names(
     return Dict{Type{<:TimeSeriesParameter}, String}(
         ActivePowerTimeSeriesParameter => "max_active_power",
         EnergyBudgetTimeSeriesParameter => "hydro_budget",
-    )
-end
-
-function get_default_time_series_names(
-    ::Type{PSY.HydroReservoir},
-    ::Type{<:HydroWaterFactorModel},
-)
-    return Dict{Type{<:TimeSeriesParameter}, String}(
-        InflowTimeSeriesParameter => "inflow",
-        OutflowTimeSeriesParameter => "outflow",
     )
 end
 
@@ -600,13 +579,6 @@ function get_default_attributes(
         "head_fraction_usage" => 0.0,
         RELAX_BINARIES_ATTRIBUTE => false,
     )
-end
-
-function get_default_attributes(
-    ::Type{PSY.HydroReservoir},
-    ::Type{HydroWaterFactorModel},
-)
-    return Dict{String, Any}(RELAX_BINARIES_ATTRIBUTE => false)
 end
 
 function get_default_attributes(
@@ -994,17 +966,6 @@ function get_min_max_bounds(
     x::PSY.HydroGen,
     ::Type{<:ActivePowerVariableLimitsConstraint},
     ::Type{<:AbstractHydroFormulation},
-)
-    return PSY.get_active_power_limits(x, u"SU")
-end
-
-"""
-Min and max active Power Variable limits
-"""
-function get_min_max_bounds(
-    x::PSY.HydroGen,
-    ::Type{<:ActivePowerVariableLimitsConstraint},
-    ::Type{<:AbstractHydroReservoirFormulation},
 )
     return PSY.get_active_power_limits(x, u"SU")
 end
@@ -1538,185 +1499,6 @@ function add_constraints!(
     return
 end
 
-##################################### Energy Block Optimization ############################
-"""
-This function defines the constraint for the hydro power generation
-for the [`HydroWaterFactorModel`](@ref).
-"""
-function add_constraints!(
-    container::OptimizationContainer,
-    sys::PSY.System,
-    ::Type{HydroPowerConstraint},
-    devices::Vector{PSY.HydroTurbine},
-    model::DeviceModel{PSY.HydroTurbine, W},
-    ::NetworkModel{X},
-) where {
-    W <: AbstractHydroReservoirFormulation,
-    X <: AbstractNetworkModel,
-}
-    time_steps = get_time_steps(container)
-    resolution = get_resolution(container)
-    fraction_of_hour = Dates.value(Dates.Minute(resolution)) / MINUTES_IN_HOUR
-    names = [PSY.get_name(x) for x in devices]
-
-    energy_var =
-        get_variable(container, HydroReservoirVolumeVariable, PSY.HydroReservoir)
-    turbined_out_flow_var =
-        get_variable(container, HydroTurbineFlowRateVariable, PSY.HydroTurbine)
-
-    hydro_power = get_variable(container, ActivePowerVariable, PSY.HydroTurbine)
-
-    constraint = add_constraints_container!(container, HydroPowerConstraint,
-        PSY.HydroTurbine,
-        names,
-        time_steps,
-    )
-
-    base_power = get_global_normalization_constant(container)
-    t_first = first(time_steps)
-    t_final = last(time_steps)
-
-    for d in devices
-        name = PSY.get_name(d)
-        reservoir = only(PSY.get_connected_head_reservoirs(sys, d))
-        reservoir_name = PSY.get_name(reservoir)
-        initial_level =
-            PSY.get_initial_level(reservoir) *
-            _fixed_level_limits(PSY.get_storage_level_limits(reservoir)).max
-        elevation_head =
-            PSY.get_intake_elevation(reservoir) - PSY.get_powerhouse_elevation(d)
-        efficiency = PSY.get_efficiency(d)
-        K = efficiency * WATER_DENSITY * GRAVITATIONAL_CONSTANT
-
-        h2v_factor = PSY.get_proportional_term(PSY.get_head_to_volume_factor(reservoir))
-        if isa(h2v_factor, PSY.PiecewisePointCurve)
-            error(
-                "EnergyBlockOptimization does not support piecewise head to volume factor",
-            )
-        end
-
-        constraint[name, t_first] = JuMP.@constraint(
-            container.JuMPmodel,
-            hydro_power[name, t_first] ==
-            fraction_of_hour * (
-                K * turbined_out_flow_var[name, t_first] *
-                (
-                    0.5 * (energy_var[reservoir_name, t_first] + initial_level) *
-                    h2v_factor + elevation_head
-                )
-            ) / base_power
-        )
-        for t in time_steps[(t_first + 1):t_final]
-            constraint[name, t] = JuMP.@constraint(
-                container.JuMPmodel,
-                hydro_power[name, t] ==
-                fraction_of_hour * (
-                    K * turbined_out_flow_var[name, t] *
-                    (
-                        h2v_factor * 0.5 *
-                        (energy_var[reservoir_name, t] + energy_var[reservoir_name, t - 1])
-                        +
-                        elevation_head
-                    )
-                ) / base_power
-            )
-        end
-    end
-    return
-end
-
-"""
-This function defines the constraints for the water level (or state of charge)
-for the [`HydroWaterFactorModel`](@ref).
-"""
-function add_constraints!(
-    container::OptimizationContainer,
-    sys::PSY.System,
-    ::Type{ReservoirInventoryConstraint},
-    devices::Vector{V},
-    model::DeviceModel{V, W},
-    ::NetworkModel{X},
-) where {
-    V <: PSY.HydroReservoir,
-    W <: HydroWaterFactorModel,
-    X <: AbstractNetworkModel,
-}
-    time_steps = get_time_steps(container)
-    resolution = get_resolution(container)
-    fraction_of_hour = Dates.value(Dates.Minute(resolution)) / MINUTES_IN_HOUR
-    names = [PSY.get_name(x) for x in devices]
-
-    energy_var = get_variable(container, HydroReservoirVolumeVariable, V)
-    turbined_out_flow_var =
-        get_variable(container, HydroTurbineFlowRateVariable, PSY.HydroTurbine)
-    spillage_var = get_variable(container, WaterSpillageVariable, V)
-
-    constraint = add_constraints_container!(container, ReservoirInventoryConstraint,
-        V,
-        names,
-        time_steps,
-    )
-
-    param_container = get_parameter(container, InflowTimeSeriesParameter, V)
-    multiplier = get_multiplier_array(param_container)
-
-    t_first = first(time_steps)
-    t_final = last(time_steps)
-
-    for d in devices
-        name = PSY.get_name(d)
-        initial_level =
-            PSY.get_initial_level(d) *
-            _fixed_level_limits(PSY.get_storage_level_limits(d)).max
-        target_level = PSY.get_level_targets(d)
-
-        turbines = PSY.get_downstream_turbines(d)
-        turbine_names = [PSY.get_name(turbine) for turbine in turbines]
-
-        constraint[name, t_first] = JuMP.@constraint(
-            container.JuMPmodel,
-            energy_var[name, t_first] ==
-            initial_level
-            +
-            fraction_of_hour * SECONDS_IN_HOUR *
-            (
-                get_parameter_column_refs(param_container, name)[t_first] *
-                multiplier[name, t_first] -
-                (
-                    sum(
-                        turbined_out_flow_var[turbine_name, t_first] for
-                        turbine_name in turbine_names
-                    )
-                    +
-                    spillage_var[name, t_first]
-                )
-            )
-        )
-
-        for t in time_steps[(t_first + 1):(t_final)]
-            constraint[name, t] = JuMP.@constraint(
-                container.JuMPmodel,
-                energy_var[name, t] ==
-                energy_var[name, t - 1] +
-                fraction_of_hour * SECONDS_IN_HOUR *
-                (
-                    get_parameter_column_refs(param_container, name)[t] *
-                    multiplier[name, t] -
-                    (
-                        sum(
-                            turbined_out_flow_var[turbine_name, t] for
-                            turbine_name in turbine_names
-                        )
-                        +
-                        spillage_var[name, t]
-                    )
-                )
-            )
-        end
-    end
-    return
-end
-
 ##################################### Water/Energy Budget Constraint ############################
 # Level limits ride on the component as either a fixed min/max or a time series key. The
 # time-varying form has no constraint formulation yet, so refuse it here rather than
@@ -2082,96 +1864,6 @@ function add_constraints!(
                 ) * M3_TO_KM3
             )
         end
-    end
-    return
-end
-
-"""
-This function define the target level constraint for the reservoir.
-"""
-function add_constraints!(
-    container::OptimizationContainer,
-    ::Type{ReservoirLevelTargetConstraint},
-    devices::Vector{V},
-    model::DeviceModel{V, W},
-    ::NetworkModel{X},
-) where {
-    V <: PSY.HydroReservoir,
-    W <: AbstractHydroFormulation,
-    X <: AbstractNetworkModel,
-}
-    time_steps = get_time_steps(container)
-    names = PSY.get_name.(devices)
-    constraint =
-        add_constraints_container!(container, ReservoirLevelTargetConstraint,
-            V,
-            names,
-            [time_steps[end]],
-        )
-
-    for d in devices
-        name = PSY.get_name(d)
-        level_targets = PSY.get_level_targets(d) * PSY.get_storage_level_limits(d).max
-        if (PSY.get_level_data_type(d) == PSY.ReservoirDataType.USABLE_VOLUME) ||
-           (PSY.get_level_data_type(d) == PSY.ReservoirDataType.TOTAL_VOLUME)
-            var = get_variable(container, HydroReservoirVolumeVariable, V)
-        else
-            var = get_variable(container, HydroReservoirHeadVariable, V)
-        end
-
-        constraint[name, time_steps[end]] = JuMP.@constraint(
-            container.JuMPmodel,
-            var[name, time_steps[end]] >= level_targets
-        )
-    end
-    return
-end
-
-"""
-This function define the target level constraint for the reservoir.
-"""
-function add_constraints!(
-    container::OptimizationContainer,
-    ::Type{ReservoirLevelTargetConstraint},
-    devices::Vector{V},
-    model::DeviceModel{V, W},
-    ::NetworkModel{X},
-) where {
-    V <: PSY.HydroReservoir,
-    W <: HydroWaterFactorModel,
-    X <: AbstractNetworkModel,
-}
-    time_steps = get_time_steps(container)
-    names = PSY.get_name.(devices)
-    constraint =
-        add_constraints_container!(container, ReservoirLevelTargetConstraint,
-            V,
-            names,
-            [time_steps[end]],
-        )
-
-    for d in devices
-        name = PSY.get_name(d)
-        level_targets = PSY.get_level_targets(d) * PSY.get_storage_level_limits(d).max
-        h2v_factor = PSY.get_proportional_term(PSY.get_head_to_volume_factor(d))
-        if isa(h2v_factor, PSY.PiecewisePointCurve)
-            error(
-                "EnergyBlockOptimization does not support piecewise head to volume factor",
-            )
-        end
-        if (PSY.get_level_data_type(d) == PSY.ReservoirDataType.USABLE_VOLUME) ||
-           (PSY.get_level_data_type(d) == PSY.ReservoirDataType.TOTAL_VOLUME)
-            var = get_variable(container, HydroReservoirVolumeVariable, V)
-        else
-            var =
-                get_variable(container, HydroReservoirVolumeVariable, V) / h2v_factor
-        end
-
-        constraint[name, time_steps[end]] = JuMP.@constraint(
-            container.JuMPmodel,
-            level_targets <= var[name, time_steps[end]] <=
-            PSY.get_storage_level_limits(d).max
-        )
     end
     return
 end
