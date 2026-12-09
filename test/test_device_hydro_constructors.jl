@@ -1369,8 +1369,8 @@ end
         volume = IOM.get_variable(container, HydroReservoirVolumeVariable, HydroReservoir)
         flow = IOM.get_variable(container, HydroTurbineFlowRateVariable, HydroTurbine)
         @test axes(volume, 1) == [get_name(res)]
-        @test !isempty(flow.data)
-        @test all(k -> k[1:2] == (get_name(turb), get_name(res)), keys(flow.data))
+        @test !isempty(flow)
+        @test all(k -> k[1:2] == (get_name(turb), get_name(res)), eachindex(flow))
     end
 end
 
@@ -1984,11 +1984,11 @@ end
     time_steps = IOM.get_time_steps(container)
 
     # Flow variables exist only between a turbine and its head reservoirs.
-    @test Set(k[1:2] for k in keys(flow.data)) ==
+    @test Set(k[1:2] for k in eachindex(flow)) ==
           Set([(up, head), ("Water_Turbine_downstream", tail)])
     for t in time_steps
         @test JuMP.coefficient(incoming[tail, t], flow[up, head, t]) == 1.0
-        @test length(incoming[tail, t].terms) == 1
+        @test length(JuMP.linear_terms(incoming[tail, t])) == 1
     end
 
     # With the upstream turbine off, no turbine water reaches the tail reservoir.
@@ -2812,9 +2812,9 @@ end
         IOM.ComponentPairKey{HydroDispatch, typeof(reserve_up)},
     )
     hy, up = get_name(hydro), get_name(reserve_up)
-    @test !haskey(var.data, ("ReserveOff", hy, 1))
+    @test !haskey(var, ("ReserveOff", hy, 1))
     @test JuMP.coefficient(expr[hy, 1], var[(up, hy, 1)]) ≈ 0.5
-    @test length(expr[hy, 1].terms) == 1
+    @test length(JuMP.linear_terms(expr[hy, 1])) == 1
 end
 
 function _hydro_pwl_normalization_row(sys::PSY.System, ::Type{F}) where {F}
