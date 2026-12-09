@@ -1720,6 +1720,189 @@ end
     end
 end
 
+function _energy_pair_b(res_a, turb_a)
+    res_b = HydroReservoir(;
+        name = "Reservoir_B",
+        available = true,
+        initial_level = 0.5,
+        storage_level_limits = (min = 0.0, max = 5000.0),
+        spillage_limits = nothing,
+        inflow = 0.0,
+        outflow = 0.0,
+        level_targets = 1.0,
+        intake_elevation = 0.0,
+        head_to_volume_factor = LinearFunctionData(0.0),
+        level_data_type = PSY.ReservoirDataType.ENERGY,
+    )
+    turb_b = HydroTurbine(;
+        name = "Turbine_B",
+        available = true,
+        bus = get_bus(turb_a),
+        active_power = 0.0,
+        reactive_power = 0.0,
+        rating = 1.0,
+        active_power_limits = (min = 0.0, max = 1.0),
+        reactive_power_limits = (min = -1.0, max = 1.0),
+        base_power = 100.0,
+        input_basis = u"CU",
+    )
+    return res_b, turb_b
+end
+
+# A second head reservoir and water turbine with the data of the first pair.
+function _water_pair_b(res_a, turb_a)
+    res_b = HydroReservoir(;
+        name = "Reservoir_B",
+        available = true,
+        initial_level = get_initial_level(res_a),
+        storage_level_limits = get_storage_level_limits(res_a),
+        spillage_limits = get_spillage_limits(res_a),
+        inflow = get_inflow(res_a),
+        outflow = get_outflow(res_a),
+        level_targets = get_level_targets(res_a),
+        intake_elevation = get_intake_elevation(res_a),
+        head_to_volume_factor = get_head_to_volume_factor(res_a),
+        level_data_type = get_level_data_type(res_a),
+    )
+    turb_b = HydroTurbine(;
+        name = "Turbine_B",
+        available = true,
+        bus = get_bus(turb_a),
+        active_power = 0.0,
+        reactive_power = 0.0,
+        rating = get_rating(turb_a, u"CU"),
+        active_power_limits = get_active_power_limits(turb_a, u"CU"),
+        reactive_power_limits = get_reactive_power_limits(turb_a, u"CU"),
+        base_power = get_base_power(turb_a),
+        powerhouse_elevation = get_powerhouse_elevation(turb_a),
+        outflow_limits = get_outflow_limits(turb_a),
+        efficiency = get_efficiency(turb_a),
+        conversion_factor = get_conversion_factor(turb_a),
+        input_basis = u"CU",
+    )
+    return res_b, turb_b
+end
+
+# `fixture` plus a second, independent reservoir and turbine, each pair in its own subsystem.
+function _two_subsystem_hydro_sys(fixture, make_pair_b)
+    sys = PSB.build_system(PSITestSystems, fixture)
+    res_a = only(get_components(HydroReservoir, sys))
+    turb_a = only(get_components(HydroTurbine, sys))
+    res_b, turb_b = make_pair_b(res_a, turb_a)
+    add_component!(sys, res_b)
+    add_component!(sys, turb_b)
+    copy_time_series!(res_b, res_a)
+    copy_time_series!(turb_b, turb_a)
+    set_downstream_turbines!(res_b, [turb_b])
+    add_subsystem!(sys, "A")
+    add_subsystem!(sys, "B")
+    # Every other component sits in both subsystems.
+    for c in PSY.iterate_components(sys)
+        (c === res_b || c === turb_b) || add_component_to_subsystem!(sys, "A", c)
+        (c === res_a || c === turb_a) || add_component_to_subsystem!(sys, "B", c)
+    end
+    return sys, (A = (res_a, turb_a), B = (res_b, turb_b))
+end
+
+function _scoped_hydro_container(sys, scope, turbine_formulation, reservoir_formulation)
+    turbine_model = DeviceModel(HydroTurbine, turbine_formulation)
+    reservoir_model = DeviceModel(HydroReservoir, reservoir_formulation)
+    IOM.set_subsystem!(turbine_model, scope)
+    IOM.set_subsystem!(reservoir_model, scope)
+    model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+    mock_construct_devices!(model, (turbine_model, reservoir_model))
+    return IOM.get_optimization_container(model), turbine_model
+end
+
+@testset "Hydro reservoir and turbine models honor the model subsystem" begin
+    for scope in ("A", "B")
+        sys, pairs = _two_subsystem_hydro_sys("c_sys5_hy_turbine_energy", _energy_pair_b)
+        res, turb = pairs[Symbol(scope)]
+        container, turbine_model = _scoped_hydro_container(
+            sys, scope, HydroTurbineEnergyDispatch, HydroEnergyModelReservoir,
+        )
+        energy = IOM.get_variable(container, EnergyVariable, HydroReservoir)
+        power = IOM.get_variable(container, ActivePowerVariable, HydroTurbine)
+        @test axes(energy, 1) == [get_name(res)]
+        @test axes(power, 1) == [get_name(turb)]
+        @test POM.get_available_reservoirs(turbine_model, sys) == [res]
+    end
+    sys, pairs = _two_subsystem_hydro_sys("c_sys5_hy_turbine_energy", _energy_pair_b)
+    unscoped = DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch)
+    @test Set(POM.get_available_reservoirs(unscoped, sys)) ==
+          Set([first(pairs.A), first(pairs.B)])
+    # The level data type check reads only the reservoirs of the model subsystem.
+    PSY.set_level_data_type!(first(pairs.B), PSY.ReservoirDataType.HEAD)
+    reservoir_model = DeviceModel(HydroReservoir, HydroEnergyModelReservoir)
+    IOM.set_subsystem!(reservoir_model, "A")
+    @test isnothing(POM._check_reservoir_level_data_types(reservoir_model, sys))
+    IOM.set_subsystem!(reservoir_model, "B")
+    @test_throws IS.ConflictingInputsError POM._check_reservoir_level_data_types(
+        reservoir_model, sys,
+    )
+end
+
+@testset "Hydro water models honor the model subsystem" begin
+    for scope in ("A", "B")
+        sys, pairs = _two_subsystem_hydro_sys("c_sys5_hy_turbine_head", _water_pair_b)
+        res, turb = pairs[Symbol(scope)]
+        container, _ = _scoped_hydro_container(
+            sys, scope, HydroTurbineWaterLinearDispatch, HydroWaterModelReservoir,
+        )
+        volume = IOM.get_variable(container, HydroReservoirVolumeVariable, HydroReservoir)
+        flow = IOM.get_variable(container, HydroTurbineFlowRateVariable, HydroTurbine)
+        @test axes(volume, 1) == [get_name(res)]
+        @test !isempty(flow)
+        @test all(k -> k[1:2] == (get_name(turb), get_name(res)), eachindex(flow))
+    end
+end
+
+@testset "Hydro models reject turbine-reservoir links across subsystems" begin
+    function scoped_template(turbine_formulation, reservoir_formulation)
+        template = PowerOperationsProblemTemplate()
+        turbine_model = DeviceModel(HydroTurbine, turbine_formulation)
+        reservoir_model = DeviceModel(HydroReservoir, reservoir_formulation)
+        IOM.set_subsystem!(turbine_model, "A")
+        IOM.set_subsystem!(reservoir_model, "A")
+        set_device_model!(template, turbine_model)
+        set_device_model!(template, reservoir_model)
+        set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
+        set_device_model!(template, PowerLoad, StaticPowerLoad)
+        return template
+    end
+    for (fixture, make_pair_b, turbine_formulation, reservoir_formulation) in (
+        (
+            "c_sys5_hy_turbine_head",
+            _water_pair_b,
+            HydroTurbineWaterLinearDispatch,
+            HydroWaterModelReservoir,
+        ),
+        (
+            "c_sys5_hy_turbine_energy",
+            _energy_pair_b,
+            HydroTurbineEnergyDispatch,
+            HydroEnergyModelReservoir,
+        ),
+    )
+        template = scoped_template(turbine_formulation, reservoir_formulation)
+        sys, pairs = _two_subsystem_hydro_sys(fixture, make_pair_b)
+        model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+        @test isnothing(POM.validate_template(model))
+        # An in-scope reservoir feeds a turbine outside the subsystem.
+        sys, pairs = _two_subsystem_hydro_sys(fixture, make_pair_b)
+        set_downstream_turbines!(first(pairs.A), [last(pairs.A), last(pairs.B)])
+        template = scoped_template(turbine_formulation, reservoir_formulation)
+        model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+        @test_throws IS.ConflictingInputsError POM.validate_template(model)
+    end
+    # An in-scope water turbine draws from a reservoir outside the subsystem.
+    sys, pairs = _two_subsystem_hydro_sys("c_sys5_hy_turbine_head", _water_pair_b)
+    set_downstream_turbines!(first(pairs.B), [last(pairs.B), last(pairs.A)])
+    template = scoped_template(HydroTurbineWaterLinearDispatch, HydroWaterModelReservoir)
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test_throws IS.ConflictingInputsError POM.validate_template(model)
+end
+
 @testset "Hydro reservoir formulations reject unsupported level data types" begin
     energy_sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy"))
     head_sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"))
@@ -3091,11 +3274,11 @@ end
     time_steps = IOM.get_time_steps(container)
 
     # Flow variables exist only between a turbine and its head reservoirs.
-    @test Set(k[1:2] for k in keys(flow.data)) ==
+    @test Set(k[1:2] for k in eachindex(flow)) ==
           Set([(up, head), ("Water_Turbine_downstream", tail)])
     for t in time_steps
         @test JuMP.coefficient(incoming[tail, t], flow[up, head, t]) == 1.0
-        @test length(incoming[tail, t].terms) == 1
+        @test length(JuMP.linear_terms(incoming[tail, t])) == 1
     end
 
     # With the upstream turbine off, no turbine water reaches the tail reservoir.
@@ -3615,6 +3798,97 @@ end
     end
 end
 
+@testset "A hydro unit without reactive power limits builds on AC networks" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_pump_only_energy")
+    pump = only(get_components(HydroPumpTurbine, sys))
+    @test isnothing(get_reactive_power_limits(pump, u"SU"))
+    template = PowerOperationsProblemTemplate(NetworkModel(ACPNetworkModel))
+    set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    set_device_model!(template, Line, StaticBranch)
+    set_device_model!(
+        template,
+        DeviceModel(
+            HydroReservoir,
+            HydroEnergyModelReservoir;
+            use_slacks = true,
+            attributes = Dict{String, Any}(
+                "energy_target" => false,
+                "hydro_budget" => true,
+            ),
+        ),
+    )
+    set_device_model!(template, HydroPumpTurbine, HydroPumpEnergyDispatch)
+    model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    q = IOM.get_variable(container, ReactivePowerVariable, HydroPumpTurbine)
+    t1 = first(IOM.get_time_steps(container))
+    @test !JuMP.has_lower_bound(q[get_name(pump), t1])
+    @test !JuMP.has_upper_bound(q[get_name(pump), t1])
+    @test !IOM.has_container_key(
+        container,
+        POM.ReactivePowerVariableLimitsConstraint,
+        HydroPumpTurbine,
+        "lb",
+    )
+end
+
+@testset "Run-of-river units without reactive power limits on AC networks" begin
+    for formulation in (HydroDispatchRunOfRiver, HydroCommitmentRunOfRiver)
+        sys = PSB.build_system(PSITestSystems, "c_sys5_hy")
+        hydro = only(get_components(HydroDispatch, sys))
+        set_reactive_power_limits!(hydro, nothing)
+        model = DecisionModel(MockOperationProblem, ACPNetworkModel, sys)
+        mock_construct_device!(model, DeviceModel(HydroDispatch, formulation))
+        container = IOM.get_optimization_container(model)
+        q = IOM.get_variable(container, ReactivePowerVariable, HydroDispatch)
+        t1 = first(IOM.get_time_steps(container))
+        @test !JuMP.has_lower_bound(q[get_name(hydro), t1])
+        @test !JuMP.has_upper_bound(q[get_name(hydro), t1])
+        for meta in ("lb", "ub")
+            @test !IOM.has_container_key(
+                container,
+                POM.ReactivePowerVariableLimitsConstraint,
+                HydroDispatch,
+                meta,
+            )
+        end
+
+        # Mixed: only the unit with limits is on the row.
+        limited = HydroDispatch(;
+            name = "HydroLimited",
+            available = true,
+            bus = get_bus(hydro),
+            active_power = 0.0,
+            reactive_power = 0.0,
+            rating = 1.0,
+            prime_mover_type = PrimeMovers.HY,
+            active_power_limits = (min = 0.0, max = 1.0),
+            reactive_power_limits = (min = -0.5, max = 0.5),
+            ramp_limits = nothing,
+            time_limits = nothing,
+            base_power = 100.0,
+            input_basis = u"CU",
+        )
+        add_component!(sys, limited)
+        copy_time_series!(limited, hydro)
+        model = DecisionModel(MockOperationProblem, ACPNetworkModel, sys)
+        mock_construct_device!(model, DeviceModel(HydroDispatch, formulation))
+        container = IOM.get_optimization_container(model)
+        for meta in ("lb", "ub")
+            row = IOM.get_constraint(
+                container,
+                POM.ReactivePowerVariableLimitsConstraint,
+                HydroDispatch,
+                meta,
+            )
+            @test axes(row, 1) == [get_name(limited)]
+        end
+    end
+end
+
 @testset "Concrete pump formulations receive the pump default attributes" begin
     for formulation in (HydroPumpEnergyDispatch, HydroPumpEnergyCommitment)
         attributes = POM.get_default_attributes(PSY.HydroPumpTurbine, formulation)
@@ -3689,6 +3963,45 @@ end
         expr[hy_name, last(time_steps)],
         var[(up_name, hy_name, last(time_steps))],
     )
+end
+
+@testset "Hydro served-reserve expressions skip a service without awards" begin
+    sys = PSB.build_system(
+        PSITestSystems,
+        "c_sys5_hy";
+        add_single_time_series = true,
+        add_reserves = true,
+    )
+    hydro = only(get_components(HydroDispatch, sys))
+    reserve_up = only(get_components(OnlineReserve{ReserveUp}, sys))
+    set_deployed_fraction!(reserve_up, 0.5)
+    off = OnlineReserve{ReserveUp}("ReserveOff", false, 30.0, 100.0)
+    # Same concrete type as the modeled service, or dispatch skips it and proves nothing.
+    @test typeof(off) == typeof(reserve_up)
+    add_service!(sys, off, [hydro])
+    transform_single_time_series!(sys, Hour(4), Hour(4))
+
+    template = PowerOperationsProblemTemplate()
+    set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    set_device_model!(template, HydroDispatch, HydroDispatchRunOfRiver)
+    set_service_model!(template, OnlineReserve{ReserveUp}, RangeReserve)
+    set_service_model!(template, OnlineReserve{ReserveDown}, RangeReserve)
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          ModelBuildStatus.BUILT
+
+    container = IOM.get_optimization_container(model)
+    expr = IOM.get_expression(container, HydroServedReserveUpExpression, HydroDispatch)
+    var = IOM.get_variable(
+        container,
+        ActivePowerReserveVariable,
+        IOM.ComponentPairKey{HydroDispatch, typeof(reserve_up)},
+    )
+    hy, up = get_name(hydro), get_name(reserve_up)
+    @test !haskey(var, ("ReserveOff", hy, 1))
+    @test JuMP.coefficient(expr[hy, 1], var[(up, hy, 1)]) ≈ 0.5
+    @test length(JuMP.linear_terms(expr[hy, 1])) == 1
 end
 
 function _hydro_pwl_normalization_row(sys::PSY.System, ::Type{F}) where {F}

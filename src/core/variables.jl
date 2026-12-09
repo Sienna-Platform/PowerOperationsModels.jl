@@ -711,6 +711,8 @@ Struct to dispatch the creation of a variable for turbined flow rate (in m3/s).
 """
 struct HydroTurbineFlowRateVariable <: VariableType end
 IOM.fixed_when_inactive(::Type{HydroTurbineFlowRateVariable}) = true
+# Sparse entries are indexed (turbine, reservoir, t).
+IOM.component_axis(::Type{HydroTurbineFlowRateVariable}, ::SparseAxisArray) = 1
 
 """
 Struct to dispatch the creation of a variable for volume stored in a hydro reservoir, in km3 under `HydroWaterModelReservoir`.

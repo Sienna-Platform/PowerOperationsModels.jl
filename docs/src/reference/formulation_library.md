@@ -747,6 +747,8 @@ so every formulation in this section supports AC networks: `HydroCommitmentRunOf
 constraint on their `<:AbstractNetworkModel` path, and the turbine water-flow formulations
 (`HydroTurbineBilinearDispatch` and `HydroTurbineWaterLinearDispatch`) have their own
 `HydroTurbine`-specific methods for both stages, so they no longer fall through to the generic `HydroDispatchRunOfRiver` methods under an AC template.
+The `ReactivePowerVariableLimitsConstraint` row is the only reactive power limit of a hydro unit.
+A hydro unit with `reactive_power_limits = nothing` gets no row, so its reactive power is free.
 
 `"hydro_budget_interval"` splits `EnergyBudgetConstraint` and `WaterBudgetConstraint` into one
 row per window; it must be a fixed period and a multiple of the model resolution, and a last

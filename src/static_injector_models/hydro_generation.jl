@@ -116,8 +116,6 @@ get_variable_lower_bound(::Type{ActivePowerPumpVariable}, d::PSY.HydroPumpTurbin
 get_variable_upper_bound(::Type{ActivePowerPumpVariable}, d::PSY.HydroPumpTurbine, ::Type{<:AbstractHydroPumpFormulation}) = PSY.get_active_power_limits_pump(d, u"SU").max
 # ReactivePowerVariable
 get_variable_binary(::Type{ReactivePowerVariable}, ::Type{<:PSY.HydroPumpTurbine}, ::Type{<:AbstractHydroPumpFormulation}) = false
-get_variable_lower_bound(::Type{ReactivePowerVariable}, d::PSY.HydroPumpTurbine, ::Type{<:AbstractHydroPumpFormulation}) = PSY.get_reactive_power_limits(d, u"SU").min
-get_variable_upper_bound(::Type{ReactivePowerVariable}, d::PSY.HydroPumpTurbine, ::Type{<:AbstractHydroPumpFormulation}) = PSY.get_reactive_power_limits(d, u"SU").max
 
 
 ############## EnergyShortageVariable, HydroReservoir ####################
@@ -3004,7 +3002,7 @@ function _add_hydro_served_reserve!(
     ::Type{U},
     d::V,
     model::DeviceModel{V},
-    ::ServiceModel{S},
+    service_model::ServiceModel{S},
     ::Type{R},
 ) where {
     U <: ActivePowerReserveVariable,
@@ -3012,7 +3010,10 @@ function _add_hydro_served_reserve!(
     S <: PSY.Service,
     R <: PSY.ReserveDirection,
 }
+    modeled = get_contributing_devices_map(service_model)
     for service in PSY.get_services(d)
+        # The service model builds awards only for the services in its map.
+        haskey(modeled, PSY.get_name(service)) || continue
         _add_served_award!(container, expression, U, d, model, S, R, service)
     end
     return

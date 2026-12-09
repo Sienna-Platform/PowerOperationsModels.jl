@@ -64,3 +64,9 @@ struct GuardProbeData <: IOM.AbstractEvaluationData end
     @test_throws ErrorException POM.build_initial_conditions_model!(model)
     @test IOM.get_initial_conditions_model_container(IOM.get_internal(model)) === nothing
 end
+
+@testset "Reservoir initial conditions take part in the cross-model checks" begin
+    @test POM.requires_reconciliation(InitialEnergyLevel)
+    @test POM.requires_reconciliation(InitialReservoirVolume)
+    @test !POM.requires_reconciliation(POM.DeviceReservationStatus)
+end
