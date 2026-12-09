@@ -364,7 +364,13 @@ function _calculate_zip_load_consumption!(
         if iszero(total) # A load with no parts consumes nothing; avoid 0/0.
             total = 1.0
         end
-        bus = _zip_load_bus_name(network_model, d)
+        # A load without voltage-dependent parts reads no voltage, so its bus needs no
+        # voltage variables (a radial reduction may have removed it).
+        voltage_dependent = !iszero(impedance) || !iszero(current)
+        bus = ""
+        if voltage_dependent
+            bus = _zip_load_bus_name(network_model, d)
+        end
         for t in axes(consumption, 2)
             # Loads whose series is not in the parameter use their static value, as in
             # the balance.
@@ -373,8 +379,11 @@ function _calculate_zip_load_consumption!(
             else
                 -_unscheduled_load_multiplier(U, d, StaticPowerLoad)
             end
-            v = voltage[bus, t]
-            factor = (constant + impedance * v^2 + current * v) / total
+            factor = constant / total
+            if voltage_dependent
+                v = voltage[bus, t]
+                factor = (constant + impedance * v^2 + current * v) / total
+            end
             consumption[name, t] = p0 * factor
         end
     end
