@@ -715,7 +715,9 @@ end
         slack_penalty = penalty,
         attributes = Dict("hydro_budget" => true, "hydro_budget_interval" => Hour(24)))
 
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy"; add_single_time_series = true)
+    sys = deepcopy(
+        PSB.build_system(PSITestSystems, "c_sys5_hy"; add_single_time_series = true),
+    )
     hy = only(get_components(HydroDispatch, sys))
     resolution = Dates.Hour(1)
     tstamp = range(DateTime("2024-01-01T00:00:00"); step = resolution, length = 48)
@@ -747,7 +749,9 @@ end
 @testset "Hydro Dispatch Run Of River without budget omits budget constraint" begin
     device_model = DeviceModel(HydroDispatch, HydroDispatchRunOfRiver; use_slacks = true)
 
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy"; add_single_time_series = true)
+    sys = deepcopy(
+        PSB.build_system(PSITestSystems, "c_sys5_hy"; add_single_time_series = true),
+    )
     transform_single_time_series!(sys, Hour(24), Hour(24))
 
     model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
@@ -767,7 +771,9 @@ end
 @testset "Solve Hydro Dispatch Run Of River" begin
     output_dir = mktempdir(; cleanup = true)
 
-    c_sys5_hy = PSB.build_system(PSITestSystems, "c_sys5_hy"; add_single_time_series = true)
+    c_sys5_hy = deepcopy(
+        PSB.build_system(PSITestSystems, "c_sys5_hy"; add_single_time_series = true),
+    )
 
     hydro_budget = 24
     eps = 1e-6
@@ -1224,11 +1230,13 @@ end
 @testset "Make Hydro Dispatch Run Of River with Reserves" begin
     output_dir = mktempdir(; cleanup = true)
 
-    c_sys5_hy = PSB.build_system(
-        PSITestSystems,
-        "c_sys5_hy_small_reserves";
-        add_single_time_series = true,
-        add_reserves = true,
+    c_sys5_hy = deepcopy(
+        PSB.build_system(
+            PSITestSystems,
+            "c_sys5_hy_small_reserves";
+            add_single_time_series = true,
+            add_reserves = true,
+        ),
     )
 
     # Fix reserve parameters
@@ -1314,11 +1322,13 @@ end
     # TODO: true correctness test, checking the computed values of the aux variables.
     output_dir = mktempdir(; cleanup = true)
 
-    c_sys5_hy = PSB.build_system(
-        PSITestSystems,
-        "c_sys5_hy";
-        add_single_time_series = true,
-        add_reserves = true,
+    c_sys5_hy = deepcopy(
+        PSB.build_system(
+            PSITestSystems,
+            "c_sys5_hy";
+            add_single_time_series = true,
+            add_reserves = true,
+        ),
     )
 
     # The hydro unit is the sole contributing device for both reserves in this system, so
@@ -1406,11 +1416,13 @@ end
     )
 
     c_sys5_bat =
-        PSB.build_system(
-            PSITestSystems,
-            "c_sys5_hydro_pump_energy";
-            add_reserves = true,
-            add_single_time_series = true,
+        deepcopy(
+            PSB.build_system(
+                PSITestSystems,
+                "c_sys5_hydro_pump_energy";
+                add_reserves = true,
+                add_single_time_series = true,
+            ),
         )
 
     hy_pump = first(PSY.get_components(HydroPumpTurbine, c_sys5_bat))
@@ -1423,10 +1435,12 @@ end
 end
 
 @testset "Hydro Pump Energy Dispatch minimum limits" begin
-    sys = PSB.build_system(
-        PSITestSystems,
-        "c_sys5_hydro_pump_energy";
-        add_single_time_series = true,
+    sys = deepcopy(
+        PSB.build_system(
+            PSITestSystems,
+            "c_sys5_hydro_pump_energy";
+            add_single_time_series = true,
+        ),
     )
     transform_single_time_series!(sys, Hour(24), Hour(24))
     pump = first(PSY.get_components(HydroPumpTurbine, sys))
@@ -1479,11 +1493,13 @@ end
     output_dir = mktempdir(; cleanup = true)
 
     c_sys5_bat =
-        PSB.build_system(
-            PSITestSystems,
-            "c_sys5_hydro_pump_energy";
-            add_reserves = true,
-            add_single_time_series = true,
+        deepcopy(
+            PSB.build_system(
+                PSITestSystems,
+                "c_sys5_hydro_pump_energy";
+                add_reserves = true,
+                add_single_time_series = true,
+            ),
         )
 
     hy_pump = first(PSY.get_components(HydroPumpTurbine, c_sys5_bat))
@@ -1521,68 +1537,6 @@ end
           IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
 end
 
-#########################################
-######## HydroBlock model Tests #########
-#########################################
-
-@testset "Test Hydro Block Optimization Formulation" begin
-    output_dir = mktempdir(; cleanup = true)
-    modeling_horizon = 3 * 24 * 1
-
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
-    res = first(PSY.get_components(HydroReservoir, sys))
-
-    set_head_to_volume_factor!(res, LinearFunctionData(1.0))
-    set_storage_level_limits!(res, (min = 4000, max = 6000))
-    set_level_targets!(res, 0.9)
-    template_ed = PowerOperationsProblemTemplate(
-        NetworkModel(
-            CopperPlateNetworkModel;
-        ),
-    )
-
-    set_device_model!(template_ed, ThermalStandard, ThermalBasicDispatch)
-    set_device_model!(template_ed, PowerLoad, StaticPowerLoad)
-    set_device_model!(template_ed, HydroReservoir, HydroWaterFactorModel)
-    set_device_model!(template_ed, HydroTurbine, HydroWaterFactorModel)
-
-    model = DecisionModel(
-        template_ed,
-        sys;
-        name = "ED",
-        optimizer = ipopt_optimizer,
-        optimizer_solve_log_print = true,
-        store_variable_names = true,
-        horizon = Hour(24),
-    )
-
-    @test build!(model; output_dir = output_dir) ==
-          ModelBuildStatus.BUILT
-
-    @test solve!(model; optimizer = ipopt_optimizer, output_dir = output_dir) ==
-          IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
-
-    outputs = OptimizationProblemOutputs(model)
-    power_load = read_parameter(outputs, "ActivePowerTimeSeriesParameter__PowerLoad")
-    reservoir_inflow = read_parameter(outputs, "InflowTimeSeriesParameter__HydroReservoir")
-
-    water_spillage = read_variable(outputs, "WaterSpillageVariable__HydroReservoir")
-    thermal_power = read_variable(outputs, "ActivePowerVariable__ThermalStandard")
-    hydro_power = read_variable(outputs, "ActivePowerVariable__HydroTurbine")
-
-    turbine_output = read_aux_variable(outputs, "HydroEnergyOutput__HydroTurbine")
-    reservoir_volume =
-        read_variable(outputs, "HydroReservoirVolumeVariable__HydroReservoir")
-
-    var = read_variable(
-        outputs,
-        "HydroReservoirVolumeVariable__HydroReservoir";
-        table_format = TableFormat.WIDE,
-    )
-
-    # check the second step is equal to the first step + dispatch
-end
-
 ################################################
 ######## HydroWaterModelReservoir TEST #########
 ################################################
@@ -1610,13 +1564,18 @@ end
 
     @test build!(model; output_dir = output_dir) ==
           ModelBuildStatus.BUILT
+    # The turbine has outflow limits, so no warning.
+    @test !occursin(
+        "unbounded flow variables",
+        read(joinpath(output_dir, "operation_problem.log"), String),
+    )
 
     @test solve!(model; output_dir = output_dir) ==
           IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
 
     outputs = OptimizationProblemOutputs(model)
 
-    moi_tests(model, 288, 0, 168, 168, 72, false)
+    moi_tests(model, 288, 0, 192, 192, 72, false)
     psi_checkobjfun_test(model, AffExpr)
 
     df_outflow = read_expression(outputs, "TotalHydroFlowRateTurbineOutgoing__HydroTurbine")
@@ -1645,6 +1604,90 @@ end
         [MOI.OPTIMAL, MOI.ALMOST_OPTIMAL, MOI.LOCALLY_SOLVED],
         210949.49,
         1000,
+    )
+end
+
+# Builds the 5-bus head fixture under the bilinear turbine and the water reservoir.
+function _bilinear_water_model(initial_level::Float64)
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"))
+    set_initial_level!(only(PSY.get_components(HydroReservoir, sys)), initial_level)
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    set_device_model!(template, HydroTurbine, HydroTurbineBilinearDispatch)
+    set_device_model!(template, HydroReservoir, HydroWaterModelReservoir)
+    model = DecisionModel(
+        template,
+        sys;
+        optimizer = ipopt_optimizer,
+        store_variable_names = true,
+        horizon = Hour(24),
+    )
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          ModelBuildStatus.BUILT
+    return model, sys
+end
+
+@testset "Bilinear water turbine and reservoir: solved power, head and volume" begin
+    model, sys = _bilinear_water_model(0.9)
+    @test solve!(model) == IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
+    container = IOM.get_optimization_container(model)
+    res = only(PSY.get_components(HydroReservoir, sys))
+    turbine = only(PSY.get_components(HydroTurbine, sys))
+    rn, tn = PSY.get_name(res), PSY.get_name(turbine)
+    h2v = PSY.get_proportional_term(PSY.get_head_to_volume_factor(res))
+    z_ph = PSY.get_powerhouse_elevation(turbine)
+    base_power = PSY.get_base_power(sys)
+    p = IOM.get_variable(container, ActivePowerVariable, HydroTurbine)
+    q = IOM.get_variable(container, HydroTurbineFlowRateVariable, HydroTurbine)
+    h = IOM.get_variable(container, HydroReservoirHeadVariable, HydroReservoir)
+    v = IOM.get_variable(container, HydroReservoirVolumeVariable, HydroReservoir)
+    s = IOM.get_variable(container, WaterSpillageVariable, HydroReservoir)
+    steps = IOM.get_time_steps(container)
+    @test length(steps) == 24
+    flows = [JuMP.value(q[tn, rn, t]) for t in steps]
+    for t in steps
+        head = JuMP.value(h[rn, t])
+        # Water power in MW: density * gravity * flow * net head / 1e6.
+        @test isapprox(
+            JuMP.value(p[tn, t]) * base_power,
+            1000.0 * 9.81 * flows[t] * (head - z_ph) / 1e6;
+            atol = 1e-3,
+        )
+        @test isapprox(JuMP.value(v[rn, t]), h2v * head * 1e-9; atol = 1e-5)
+    end
+    # Free hydro energy displaces thermal, so the turbine runs.
+    @test maximum(flows) > 1.0
+    inflow = values(get_time_series_array(Deterministic, res, "inflow"))[1:24]
+    spill = sum(JuMP.value(s[rn, t]) for t in steps)
+    v0 = 0.9 * 555.5 * h2v * 1e-9
+    @test isapprox(
+        JuMP.value(v[rn, 24]),
+        v0 + 3600e-9 * (sum(inflow) - sum(flows) - spill);
+        atol = 3e-5,
+    )
+end
+
+@testset "Water reservoir inventory row starts from the initial level" begin
+    constants = map((0.9, 0.85)) do level
+        model, _ = _bilinear_water_model(level)
+        container = IOM.get_optimization_container(model)
+        ic = only(
+            IOM.get_initial_condition(
+                container,
+                POM.InitialReservoirVolume(),
+                HydroReservoir,
+            ),
+        )
+        @test IOM.get_value(ic) ≈ level * 555.5 * 302376.2 * POM.M3_TO_KM3
+        row =
+            IOM.get_constraint(container, ReservoirInventoryConstraint, HydroReservoir)
+        return JuMP.normalized_rhs(row["Water_Reservoir", 1])
+    end
+    @test isapprox(
+        abs(constants[1] - constants[2]),
+        0.05 * 555.5 * 302376.2 * POM.M3_TO_KM3;
+        rtol = 1e-9,
     )
 end
 
@@ -1678,8 +1721,8 @@ end
 end
 
 @testset "Hydro reservoir formulations reject unsupported level data types" begin
-    energy_sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")
-    head_sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
+    energy_sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy"))
+    head_sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"))
     for (sys, turbine_formulation, reservoir_formulation, data_type) in (
         (
             energy_sys,
@@ -1823,26 +1866,21 @@ end
     @test reservoir_max_head ≈ head_limits.max
 end
 
-@testset "Reservoir head/volume conversion rejects unusable head_to_volume_factor" begin
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
+@testset "Reservoir max head rejects unusable head_to_volume_factor" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"))
     res = only(get_components(HydroReservoir, sys))
-    @test POM._head_to_volume(IS.LinearFunctionData(2.0, -3.0), 5.0, res) ≈ 7.0
-    @test_throws ArgumentError POM._head_to_volume(
+    PSY.set_level_data_type!(res, PSY.ReservoirDataType.USABLE_VOLUME)
+    PSY.set_storage_level_limits!(res, (min = 0.0, max = 7.0))
+    PSY.set_head_to_volume_factor!(res, IS.LinearFunctionData(2.0, -3.0))
+    @test POM._max_head(res) ≈ 5.0
+    for f in (
+        IS.LinearFunctionData(-1.0),
         IS.PiecewiseLinearData([(0.0, 0.0), (1.0, 2.0)]),
-        1.0,
-        res,
-    )
-    @test_throws ArgumentError POM._volume_to_head(IS.LinearFunctionData(-1.0), 1.0, res)
-    @test_throws ArgumentError POM._volume_to_head(
-        IS.PiecewiseLinearData([(0.0, 0.0), (1.0, 2.0)]),
-        1.0,
-        res,
-    )
-    @test_throws ArgumentError POM._volume_to_head(
         IS.QuadraticFunctionData(1.0, 0.0, 0.0),
-        1.0,
-        res,
     )
+        PSY.set_head_to_volume_factor!(res, f)
+        @test_throws IS.InvalidValue POM._max_head(res)
+    end
 end
 
 @testset "HydroTurbineBilinearDispatch (MILP): variable-bound plumbing to IOM" begin
@@ -1895,9 +1933,10 @@ end
         outflow = PSY.get_outflow_limits(turbine)
         @test outflow !== nothing
         t_name = PSY.get_name(turbine)
+        # The turbine minimum bounds the total flow, so each pair flow starts at zero.
         for res in reservoirs, t in time_steps
             v = flow[t_name, PSY.get_name(res), t]
-            @test JuMP.lower_bound(v) == outflow.min
+            @test JuMP.lower_bound(v) == 0.0
             @test JuMP.upper_bound(v) == outflow.max
         end
     end
@@ -1906,7 +1945,8 @@ end
 @testset "HydroTurbineBilinearDispatch: TurbinePowerOutputConstraint unit conversion" begin
     output_dir = mktempdir(; cleanup = true)
 
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"))
+    set_efficiency!(only(get_components(HydroTurbine, sys)), 0.9)
     template = PowerOperationsProblemTemplate()
     set_device_model!(template, HydroTurbine, HydroTurbineBilinearDispatch)
     set_device_model!(template, HydroReservoir, HydroWaterModelReservoir)
@@ -1935,7 +1975,9 @@ end
         elev = PSY.get_powerhouse_elevation(turbine)
         reservoirs =
             filter(PSY.get_available, PSY.get_connected_head_reservoirs(sys, turbine))
-        scale = POM.GRAVITATIONAL_CONSTANT * POM.WATER_DENSITY * conv / (1e6 * base_power)
+        eff = PSY.get_efficiency(turbine)
+        @test eff == 0.9
+        scale = 9.81 * 1000.0 * eff * conv / (1e6 * base_power)
 
         # power = scale * Σ_res (head_res * flow - elev * flow)
         #   ⇒ rearranged: power - scale * Σ head*flow + scale*elev * Σ flow == 0
@@ -2023,20 +2065,371 @@ end
 
     @test isapprox(calculated_vf, hydro_vol_df[end, :value], atol = tol)
 
+    # The default 5 percent tolerance is on flow times net head.
+    container = IOM.get_optimization_container(model)
+    product = IOM.get_expression(
+        container,
+        IOM.BilinearProductExpression,
+        HydroTurbine,
+        "Water_Turbine_FlowHeadProduct",
+    )
+    flow = IOM.get_variable(container, HydroTurbineFlowRateVariable, HydroTurbine)
+    head = IOM.get_variable(container, HydroReservoirHeadVariable, HydroReservoir)
+    res_name = PSY.get_name(reservoir)
+    for t in IOM.get_time_steps(container)
+        @test abs(
+            JuMP.value(product[res_name, t]) -
+            JuMP.value(flow["Water_Turbine", res_name, t]) *
+            JuMP.value(head[res_name, t]),
+        ) <= 0.05 * 30.0 * (555.5 - 317.12) + 1e-6
+    end
+
     psi_checksolve_test(
         model,
         [MOI.OPTIMAL, MOI.ALMOST_OPTIMAL, MOI.LOCALLY_SOLVED],
-        211666.58,
+        210136.73,
         1000,
     )
 end
 
+# c_sys5_hy_turbine_head with the given turbine formulation, copper plate network.
+function _water_turbine_template(turbine_model)
+    template = PowerOperationsProblemTemplate()
+    set_device_model!(template, turbine_model)
+    set_device_model!(template, HydroReservoir, HydroWaterModelReservoir)
+    set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    return template
+end
+
+_water_turbine_template(formulation::Type) =
+    _water_turbine_template(DeviceModel(HydroTurbine, formulation))
+
+@testset "HydroTurbineBilinearDispatch exact product builds without outflow limits" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"))
+    turbine = only(get_components(HydroTurbine, sys))
+    res = only(get_components(HydroReservoir, sys))
+    set_outflow_limits!(turbine, nothing)
+    model = DecisionModel(
+        _water_turbine_template(HydroTurbineBilinearDispatch),
+        sys;
+        optimizer = ipopt_optimizer,
+    )
+    output_dir = mktempdir(; cleanup = true)
+    @test build!(model; console_level = Logging.AboveMaxLevel, output_dir = output_dir) ==
+          ModelBuildStatus.BUILT
+    log = read(joinpath(output_dir, "operation_problem.log"), String)
+    @test occursin(
+        POM._unbounded_bilinear_message(
+            HydroTurbine,
+            HydroTurbineBilinearDispatch,
+            [PSY.get_name(turbine)],
+        ),
+        log,
+    )
+    @test count("unbounded flow variables", log) == 1
+    @test solve!(model; output_dir = output_dir) ==
+          IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
+    container = IOM.get_optimization_container(model)
+    flow = IOM.get_variable(container, HydroTurbineFlowRateVariable, HydroTurbine)
+    for t in IOM.get_time_steps(container)
+        @test !JuMP.has_upper_bound(flow[PSY.get_name(turbine), PSY.get_name(res), t])
+    end
+end
+
+@testset "Unbounded bilinear message names the data and truncates long lists" begin
+    msg = POM._unbounded_bilinear_message(
+        HydroTurbine, HydroTurbineBilinearDispatch, ["T$(i)" for i in 1:12])
+    @test occursin("HydroTurbine model with HydroTurbineBilinearDispatch", msg)
+    @test occursin("`outflow_limits` on turbines: T1, T2", msg)
+    @test occursin("T10 and 2 more.", msg)
+    @test !occursin("T11", msg)
+    @test occursin("may be very slow or fail", msg)
+    msg = POM._unbounded_bilinear_message(
+        HydroTurbine, HydroTurbineBilinearDispatch, ["T1"])
+    @test occursin("on turbines: T1. ", msg)
+    @test !occursin("more", msg)
+end
+
+@testset "Bilinear head bounds of a volume reservoir come from its volume limits" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"))
+    res = only(get_components(HydroReservoir, sys))
+    @test POM._head_limits(res) == (min = 463.5, max = 555.5)
+    set_level_data_type!(res, PSY.ReservoirDataType.TOTAL_VOLUME)
+    set_head_to_volume_factor!(res, IS.LinearFunctionData(2.0e5, -1.0e6))
+    set_storage_level_limits!(res, (min = 1.0e7, max = 5.0e7))
+    # h = (V - constant) / slope
+    @test POM._head_limits(res).min ≈ 55.0
+    @test POM._head_limits(res).max ≈ 255.0
+end
+
+@testset "HydroTurbineBilinearDispatch exact product builds on a volume reservoir" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"))
+    res = only(get_components(HydroReservoir, sys))
+    set_level_data_type!(res, PSY.ReservoirDataType.USABLE_VOLUME)
+    set_storage_level_limits!(res, (min = 463.5 * 302376.2, max = 555.5 * 302376.2))
+    model = DecisionModel(
+        _water_turbine_template(HydroTurbineBilinearDispatch),
+        sys;
+        optimizer = ipopt_optimizer,
+    )
+    output_dir = mktempdir(; cleanup = true)
+    @test build!(model; console_level = Logging.AboveMaxLevel, output_dir = output_dir) ==
+          ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    head = IOM.get_variable(container, HydroReservoirHeadVariable, HydroReservoir)
+    for t in IOM.get_time_steps(container)
+        @test !JuMP.has_upper_bound(head[PSY.get_name(res), t])
+    end
+
+    # A linearizing scheme sizes from the head range the volume limits imply: the
+    # HEAD fixture's 463.5 m to 555.5 m, so the same config as for that fixture.
+    bin2 = DeviceModel(
+        HydroTurbine,
+        HydroTurbineBilinearDispatch;
+        attributes = Dict("bilinear_approximation" => "bin2"),
+    )
+    turbine = only(get_components(HydroTurbine, sys))
+    @test POM._turbine_bilinear_config(
+        bin2,
+        turbine,
+        [res],
+        [(min = 0.0, max = 30.0)],
+        [POM._head_limits(res)],
+    ) == POM._build_bilinear_config(
+        "bin2",
+        "solver_sos2",
+        0.05 * 30.0 * (555.5 - 317.12),
+        30.0,
+        92.0,
+    )
+    bin2_model =
+        DecisionModel(_water_turbine_template(bin2), sys; optimizer = HiGHS_optimizer)
+    @test build!(
+        bin2_model;
+        console_level = Logging.AboveMaxLevel,
+        output_dir = mktempdir(; cleanup = true),
+    ) == ModelBuildStatus.BUILT
+end
+
+@testset "HydroTurbineBilinearDispatch with a linearizing scheme needs outflow limits" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"))
+    set_outflow_limits!(only(get_components(HydroTurbine, sys)), nothing)
+    turbine_model = DeviceModel(
+        HydroTurbine,
+        HydroTurbineBilinearDispatch;
+        attributes = Dict("bilinear_approximation" => "bin2"),
+    )
+    model = DecisionModel(
+        _water_turbine_template(turbine_model),
+        sys;
+        optimizer = HiGHS_optimizer,
+    )
+    @test build!(
+        model;
+        console_level = Logging.AboveMaxLevel,
+        output_dir = mktempdir(; cleanup = true),
+    ) == ModelBuildStatus.FAILED
+end
+
+@testset "Water turbine power rows apply the turbine efficiency" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"))
+    turbine = only(get_components(HydroTurbine, sys))
+    res = only(get_components(HydroReservoir, sys))
+    set_efficiency!(turbine, 0.5)
+    model = DecisionModel(
+        _water_turbine_template(HydroTurbineWaterLinearDispatch),
+        sys;
+        optimizer = HiGHS_optimizer,
+    )
+    output_dir = mktempdir(; cleanup = true)
+    @test build!(model; output_dir = output_dir) == ModelBuildStatus.BUILT
+    @test solve!(model; output_dir = output_dir) ==
+          IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
+    container = IOM.get_optimization_container(model)
+    base_power = IOM.get_global_normalization_constant(container)
+    power = IOM.get_variable(container, ActivePowerVariable, HydroTurbine)
+    flow = IOM.get_variable(container, HydroTurbineFlowRateVariable, HydroTurbine)
+    name, res_name = PSY.get_name(turbine), PSY.get_name(res)
+    time_steps = IOM.get_time_steps(container)
+    for t in time_steps
+        @test JuMP.value(power[name, t]) ≈
+              0.5 * 9.81 * 1000 * (463.3 - 317.12) *
+              JuMP.value(flow[name, res_name, t]) / (1e6 * base_power)
+    end
+    @test sum(JuMP.value(flow[name, res_name, t]) for t in time_steps) > 0.0
+end
+
+@testset "Turbine outflow limits bound the total over head reservoirs" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"))
+    turbine = only(get_components(HydroTurbine, sys))
+    res = only(get_components(HydroReservoir, sys))
+    res2 = HydroReservoir(;
+        name = "Water_Reservoir_2",
+        available = true,
+        initial_level = 0.9,
+        storage_level_limits = (min = 463.5, max = 555.5),
+        spillage_limits = nothing,
+        inflow = 1.0,
+        outflow = 0.0,
+        level_targets = 1.0,
+        intake_elevation = 463.3,
+        head_to_volume_factor = LinearFunctionData(302376.2),
+        level_data_type = PSY.ReservoirDataType.HEAD,
+    )
+    add_component!(sys, res2)
+    set_downstream_turbines!(res2, [turbine])
+    copy_time_series!(res2, res)
+    set_outflow_limits!(turbine, (min = 5.0, max = 30.0))
+    model = DecisionModel(
+        _water_turbine_template(HydroTurbineWaterLinearDispatch),
+        sys;
+        optimizer = HiGHS_optimizer,
+    )
+    output_dir = mktempdir(; cleanup = true)
+    @test build!(model; output_dir = output_dir) == ModelBuildStatus.BUILT
+    @test solve!(model; output_dir = output_dir) ==
+          IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
+    outputs = OptimizationProblemOutputs(model)
+    total =
+        read_expression(outputs, "TotalHydroFlowRateTurbineOutgoing__HydroTurbine")[
+            !,
+            :value,
+        ]
+    @test maximum(total) <= 30.0 + 1e-6
+    @test minimum(total) >= 5.0 - 1e-6
+
+    container = IOM.get_optimization_container(model)
+    flow = IOM.get_variable(container, HydroTurbineFlowRateVariable, HydroTurbine)
+    lb = IOM.get_constraint(container, TurbineFlowLimitConstraint, HydroTurbine, "lb")
+    ub = IOM.get_constraint(container, TurbineFlowLimitConstraint, HydroTurbine, "ub")
+    name = PSY.get_name(turbine)
+    for t in IOM.get_time_steps(container)
+        for r in (res, res2)
+            pair_flow = flow[name, PSY.get_name(r), t]
+            @test JuMP.normalized_coefficient(lb[name, t], pair_flow) ≈ 1.0
+            @test JuMP.normalized_coefficient(ub[name, t], pair_flow) ≈ 1.0
+            @test JuMP.lower_bound(pair_flow) == 0.0
+            @test JuMP.upper_bound(pair_flow) == 30.0
+        end
+        @test JuMP.normalized_rhs(lb[name, t]) ≈ 5.0
+        @test JuMP.normalized_rhs(ub[name, t]) ≈ 30.0
+    end
+end
+
+@testset "HydroTurbineWaterLinearCommitment can shut down a unit with a minimum flow" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"))
+    turbine = only(get_components(HydroTurbine, sys))
+    res = only(get_components(HydroReservoir, sys))
+    set_outflow_limits!(turbine, (min = 5.0, max = 30.0))
+    model = DecisionModel(
+        _water_turbine_template(HydroTurbineWaterLinearCommitment),
+        sys;
+        optimizer = HiGHS_optimizer,
+    )
+    output_dir = mktempdir(; cleanup = true)
+    @test build!(model; output_dir = output_dir) == ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    time_steps = IOM.get_time_steps(container)
+    name = PSY.get_name(turbine)
+    on = IOM.get_variable(container, OnVariable, HydroTurbine)
+    flow = IOM.get_variable(container, HydroTurbineFlowRateVariable, HydroTurbine)
+    for t in time_steps
+        JuMP.fix(on[name, t], 0.0; force = true)
+    end
+    @test solve!(model; output_dir = output_dir) ==
+          IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
+    @test all(JuMP.value(flow[name, PSY.get_name(res), t]) < 1e-6 for t in time_steps)
+    lb = IOM.get_constraint(container, TurbineFlowLimitConstraint, HydroTurbine, "lb")
+    ub = IOM.get_constraint(container, TurbineFlowLimitConstraint, HydroTurbine, "ub")
+    for t in time_steps
+        @test JuMP.normalized_coefficient(lb[name, t], on[name, t]) ≈ -5.0
+        @test JuMP.normalized_coefficient(ub[name, t], on[name, t]) ≈ -30.0
+    end
+end
+
+@testset "Bilinear tolerance: net-head scale and absolute override" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"))
+    turbine_model = DeviceModel(
+        HydroTurbine,
+        HydroTurbineBilinearDispatch;
+        attributes = Dict(
+            "bilinear_approximation" => "bin2",
+            "bilinear_absolute_tolerance" => 300.0,
+        ),
+    )
+    model = DecisionModel(
+        _water_turbine_template(turbine_model),
+        sys;
+        optimizer = HiGHS_optimizer,
+    )
+    @test build!(
+        model;
+        console_level = Logging.AboveMaxLevel,
+        output_dir = mktempdir(; cleanup = true),
+    ) == ModelBuildStatus.BUILT
+
+    @test POM._resolve_tolerance(10.0, 0.05, 100.0) == 10.0
+    @test POM._resolve_tolerance(nothing, 0.05, 100.0) == 5.0
+    @test_throws ArgumentError POM._resolve_tolerance(nothing, nothing, 100.0)
+
+    # The relative tolerance scales by the flow times the net head.
+    turbine = only(get_components(HydroTurbine, sys))
+    res = only(get_components(HydroReservoir, sys))
+    config = POM._turbine_bilinear_config(
+        DeviceModel(
+            HydroTurbine,
+            HydroTurbineBilinearDispatch;
+            attributes = Dict("bilinear_approximation" => "bin2"),
+        ),
+        turbine,
+        [res],
+        [(min = 0.0, max = 30.0)],
+        [(min = 463.5, max = 555.5)],
+    )
+    @test config == POM._build_bilinear_config(
+        "bin2",
+        "solver_sos2",
+        0.05 * 30.0 * (555.5 - 317.12),
+        30.0,
+        92.0,
+    )
+    @test config == IOM.Bin2Config(IOM.SolverSOS2QuadConfig(; depth = 3))
+
+    # With the powerhouse at the top head there is no net head; an absolute tolerance
+    # still sizes the approximation, a relative one cannot.
+    set_powerhouse_elevation!(turbine, 500.0)
+    bin2_model(attributes...) = DeviceModel(
+        HydroTurbine,
+        HydroTurbineBilinearDispatch;
+        attributes = Dict{String, Any}("bilinear_approximation" => "bin2", attributes...),
+    )
+    flow_bounds = [(min = 0.0, max = 30.0)]
+    head_bounds = [(min = 400.0, max = 500.0)]
+    @test POM._turbine_bilinear_config(
+        bin2_model("bilinear_absolute_tolerance" => 300.0),
+        turbine,
+        [res],
+        flow_bounds,
+        head_bounds,
+    ) == POM._build_bilinear_config("bin2", "solver_sos2", 300.0, 30.0, 100.0)
+    @test_throws ErrorException POM._turbine_bilinear_config(
+        bin2_model(),
+        turbine,
+        [res],
+        flow_bounds,
+        head_bounds,
+    )
+end
+
 @testset "Solve HydroWaterModelReservoir with Budget" begin
-    sys = PSB.build_system(
-        PSITestSystems,
-        "c_sys5_hy_turbine_head";
-        force_build = true,
-        add_single_time_series = true,
+    sys = deepcopy(
+        PSB.build_system(
+            PSITestSystems,
+            "c_sys5_hy_turbine_head";
+            force_build = true,
+            add_single_time_series = true,
+        ),
     )
     res = only(get_components(HydroReservoir, sys))
     inflow_array = get_time_series_array(SingleTimeSeries, res, "inflow")
@@ -2116,11 +2509,13 @@ end
 end
 
 @testset "Solve HydroWaterModelReservoir with Target" begin
-    sys = PSB.build_system(
-        PSITestSystems,
-        "c_sys5_hy_turbine_head";
-        force_build = true,
-        add_single_time_series = true,
+    sys = deepcopy(
+        PSB.build_system(
+            PSITestSystems,
+            "c_sys5_hy_turbine_head";
+            force_build = true,
+            add_single_time_series = true,
+        ),
     )
     res = only(get_components(HydroReservoir, sys))
     hydro_cost = HydroReservoirCost(1e5, 0.0, 0.0)
@@ -2164,12 +2559,433 @@ end
     @test head[24] >= 490
 end
 
+# c_sys5_hy_turbine_head with its reservoir restated as a volume reservoir (m3).
+function _sys5_volume_reservoir(;
+    level_data_type = PSY.ReservoirDataType.USABLE_VOLUME,
+    kwargs...,
+)
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"; kwargs...))
+    res = only(get_components(HydroReservoir, sys))
+    set_level_data_type!(res, level_data_type)
+    set_storage_level_limits!(res, (min = 1.5e8, max = 1.6e8))
+    set_initial_level!(res, 0.94375)  # 1.51e8 m3
+    return sys, res
+end
+
+function _water_model_volume_template(; hydro_target = false)
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    set_device_model!(template, HydroTurbine, HydroTurbineWaterLinearDispatch)
+    set_device_model!(
+        template,
+        DeviceModel(
+            HydroReservoir,
+            HydroWaterModelReservoir;
+            attributes = Dict("hydro_target" => hydro_target, "hydro_budget" => false),
+        ),
+    )
+    return template
+end
+
+# A volume target of 1.508e8 m3 with a shortage cost of 1 $/m3.
+function _sys5_volume_reservoir_with_target()
+    sys, res = _sys5_volume_reservoir(; force_build = true, add_single_time_series = true)
+    set_operation_cost!(res, HydroReservoirCost(1.0, 0.0, 0.0))
+    tstamp = timestamp(get_time_series_array(SingleTimeSeries, res, "inflow"))
+    target_ts = SingleTimeSeries(
+        "hydro_target",
+        TimeArray(tstamp, 1.508e8 * ones(length(tstamp)));
+        PSB.natural_units("volume", "m^3")...,
+    )
+    add_time_series!(sys, res, target_ts)
+    transform_single_time_series!(sys, Hour(24), Hour(24))
+    return sys, res
+end
+
+@testset "HydroWaterModelReservoir on a volume reservoir: limits in km3" begin
+    for level_data_type in
+        (PSY.ReservoirDataType.USABLE_VOLUME, PSY.ReservoirDataType.TOTAL_VOLUME)
+        sys, res = _sys5_volume_reservoir(; level_data_type = level_data_type)
+        model = DecisionModel(
+            _water_model_volume_template(),
+            sys;
+            optimizer = HiGHS_optimizer,
+            store_variable_names = true,
+        )
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              ModelBuildStatus.BUILT
+        container = IOM.get_optimization_container(model)
+        name = PSY.get_name(res)
+        t1 = first(IOM.get_time_steps(container))
+        volume = IOM.get_variable(container, HydroReservoirVolumeVariable, HydroReservoir)
+        @test JuMP.lower_bound(volume[name, t1]) ≈ 0.15
+        @test JuMP.upper_bound(volume[name, t1]) ≈ 0.16
+        ub = IOM.get_constraint(container, POM.ReservoirLevelLimitConstraint,
+            HydroReservoir, "ub")
+        lb = IOM.get_constraint(container, POM.ReservoirLevelLimitConstraint,
+            HydroReservoir, "lb")
+        @test JuMP.normalized_rhs(ub[name, t1]) ≈ 0.16
+        @test JuMP.normalized_rhs(lb[name, t1]) ≈ 0.15
+        ic = only(
+            IOM.get_initial_condition(container, POM.InitialReservoirVolume(),
+                HydroReservoir),
+        )
+        @test IOM.get_value(ic) ≈ 0.151
+        level_data_type == PSY.ReservoirDataType.USABLE_VOLUME || continue
+
+        @test solve!(model) == IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
+        sol = OptimizationProblemOutputs(model)
+        V = read_variable(sol, "HydroReservoirVolumeVariable__HydroReservoir")[!, "value"]
+        flow = read_expression(sol, "TotalHydroFlowRateReservoirOutgoing__HydroReservoir")[
+            !,
+            "value",
+        ]
+        inflow = get_time_series_array(Deterministic, res, "inflow")
+        @test all(0.15 - 1e-6 .<= V .<= 0.16 + 1e-6)
+        # Water displaces thermal cost, so the minimum volume binds.
+        @test isapprox(V[end], 0.15; atol = 1e-6)
+        @test isapprox(
+            sum(flow) * POM.SECONDS_IN_HOUR,
+            1.0e6 + sum(values(inflow)) * POM.SECONDS_IN_HOUR;
+            rtol = 1e-3,
+        )
+    end
+end
+
+@testset "HydroWaterModelReservoir with a volume target" begin
+    sys, res = _sys5_volume_reservoir_with_target()
+    model = DecisionModel(
+        _water_model_volume_template(; hydro_target = true),
+        sys;
+        optimizer = HiGHS_optimizer,
+        store_variable_names = true,
+    )
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    name = PSY.get_name(res)
+    t_end = last(IOM.get_time_steps(container))
+    volume = IOM.get_variable(container, HydroReservoirVolumeVariable, HydroReservoir)
+    shortage = IOM.get_variable(container, HydroWaterShortageVariable, HydroReservoir)
+    surplus = IOM.get_variable(container, HydroWaterSurplusVariable, HydroReservoir)
+    row = IOM.get_constraint(container, POM.WaterTargetConstraint, HydroReservoir)[
+        name,
+        t_end,
+    ]
+    # The row of a volume reservoir is written in 1e6 m3.
+    @test JuMP.normalized_coefficient(row, volume[name, t_end]) ≈ 1.0e3
+    @test JuMP.normalized_rhs(row) ≈ 150.8
+    @test JuMP.upper_bound(shortage[name, t_end]) ≈ 0.16
+    @test JuMP.lower_bound(surplus[name, t_end]) ≈ -0.16
+    # 1 $/m3 is 1e9 $/km3.
+    obj = JuMP.objective_function(IOM.get_jump_model(container))
+    @test JuMP.coefficient(obj, shortage[name, t_end]) ≈
+          1.0 / POM.M3_TO_KM3 * IOM.get_global_normalization_constant(container)
+
+    @test solve!(model) == IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
+    sol = OptimizationProblemOutputs(model)
+    V = read_variable(sol, "HydroReservoirVolumeVariable__HydroReservoir")[!, "value"]
+    sh = read_variable(sol, "HydroWaterShortageVariable__HydroReservoir")[!, "value"]
+    su = read_variable(sol, "HydroWaterSurplusVariable__HydroReservoir")[!, "value"]
+    @test isapprox(V[24], 0.1508; atol = 1e-6)
+    @test V[24] + sh[24] + su[24] ≈ 0.1508
+end
+
+@testset "Water model reads slope and constant of head_to_volume_factor" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"))
+    res = only(get_components(HydroReservoir, sys))
+    set_head_to_volume_factor!(res, LinearFunctionData(302376.2, -1.0e8))
+    model = DecisionModel(
+        _water_model_volume_template(),
+        sys;
+        optimizer = HiGHS_optimizer,
+        store_variable_names = true,
+    )
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    name = PSY.get_name(res)
+    t1 = first(IOM.get_time_steps(container))
+    row = IOM.get_constraint(container, POM.ReservoirHeadToVolumeConstraint, HydroReservoir)
+    head = IOM.get_variable(container, HydroReservoirHeadVariable, HydroReservoir)
+    @test JuMP.normalized_coefficient(row[name, t1], head[name, t1]) ≈
+          -302376.2 * POM.M3_TO_KM3
+    @test JuMP.normalized_rhs(row[name, t1]) ≈ -1.0e8 * POM.M3_TO_KM3
+    ic = only(
+        IOM.get_initial_condition(container, POM.InitialReservoirVolume(), HydroReservoir),
+    )
+    @test IOM.get_value(ic) ≈ (302376.2 * 0.9 * 555.5 - 1.0e8) * POM.M3_TO_KM3
+
+    @test solve!(model) == IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
+    sol = OptimizationProblemOutputs(model)
+    V = read_variable(sol, "HydroReservoirVolumeVariable__HydroReservoir")[!, "value"]
+    h = read_variable(sol, "HydroReservoirHeadVariable__HydroReservoir")[!, "value"]
+    @test all(isapprox.(V, (302376.2 .* h .- 1.0e8) .* 1e-9; atol = 1e-8))
+end
+
+@testset "Water model rejects an unusable head_to_volume_factor" begin
+    head_sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"))
+    volume_sys, _ = _sys5_volume_reservoir()
+    for sys in (head_sys, volume_sys)
+        res = only(get_components(HydroReservoir, sys))
+        set_head_to_volume_factor!(res, LinearFunctionData(0.0))
+        model = DecisionModel(_water_model_volume_template(), sys;
+            optimizer = HiGHS_optimizer)
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              ModelBuildStatus.FAILED
+    end
+end
+
+# In a recurrent build each parameter is a fixed variable that later solves update.
+function _recurrent_hydro_build(template, sys)
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    IOM.get_optimization_container(model).built_for_recurrent_solves = true
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          ModelBuildStatus.BUILT
+    return IOM.get_optimization_container(model)
+end
+
+@testset "Volume target holds in a recurrent build" begin
+    sys, res = _sys5_volume_reservoir_with_target()
+    container =
+        _recurrent_hydro_build(_water_model_volume_template(; hydro_target = true), sys)
+    name = PSY.get_name(res)
+    t_end = last(IOM.get_time_steps(container))
+    volume = IOM.get_variable(container, HydroReservoirVolumeVariable, HydroReservoir)
+    row = IOM.get_constraint(container, POM.WaterTargetConstraint, HydroReservoir)[
+        name,
+        t_end,
+    ]
+    param_container =
+        IOM.get_parameter(container, POM.WaterTargetTimeSeriesParameter, HydroReservoir)
+    target_ref = IOM.get_parameter_column_refs(param_container, name)[t_end]
+    # The row is in 1e6 m3 and the target series in m3. HiGHS reads 1e-9 or less as zero.
+    @test JuMP.normalized_coefficient(row, volume[name, t_end]) ≈ 1.0e3
+    @test JuMP.normalized_coefficient(row, target_ref) ≈ -1.0e3 * POM.M3_TO_KM3
+    jump_model = IOM.get_jump_model(container)
+    JuMP.optimize!(jump_model)
+    @test JuMP.termination_status(jump_model) == MOI.OPTIMAL
+    @test isapprox(JuMP.value(volume[name, t_end]), 0.1508; atol = 1e-6)
+
+    # A recurrent update fixes the parameter to a new target; the row must follow it.
+    JuMP.fix(target_ref, JuMP.fix_value(target_ref) * 1.505 / 1.508)
+    JuMP.optimize!(jump_model)
+    @test JuMP.termination_status(jump_model) == MOI.OPTIMAL
+    @test isapprox(JuMP.value(volume[name, t_end]), 0.1505; atol = 1e-6)
+end
+
+# The row must hold the parameter variable of each step with the coefficient `expected`.
+function _test_row_reads_parameter(container, C, P, D, name, key, steps, expected)
+    row = IOM.get_constraint(container, C, D)[name, key]
+    refs = IOM.get_parameter_column_refs(IOM.get_parameter(container, P, D), name)
+    for t in steps
+        @test JuMP.normalized_coefficient(row, refs[t]) ≈ expected
+    end
+end
+
+function _energy_reservoir_template(energy_target::Bool, hydro_budget::Bool)
+    template = get_thermal_dispatch_template_network(DCPNetworkModel)
+    set_device_model!(template, HydroTurbine, HydroTurbineEnergyDispatch)
+    set_device_model!(
+        template,
+        DeviceModel(HydroReservoir, HydroEnergyModelReservoir;
+            attributes = Dict{String, Any}(
+                "energy_target" => energy_target,
+                "hydro_budget" => hydro_budget,
+            )),
+    )
+    return template
+end
+
+@testset "Energy reservoir rows read parameter references in a recurrent build" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")
+    name = get_name(only(get_components(HydroReservoir, sys)))
+    # The inflow series is MW and the target and budget series are MWh.
+    base_power = get_base_power(sys)
+    for (energy_target, hydro_budget) in ((true, false), (false, true))
+        model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
+        reservoir_model = DeviceModel(HydroReservoir, HydroEnergyModelReservoir;
+            attributes = Dict{String, Any}(
+                "energy_target" => energy_target,
+                "hydro_budget" => hydro_budget,
+            ))
+        mock_construct_devices!(
+            model,
+            (DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch), reservoir_model);
+            built_for_recurrent_solves = true,
+        )
+        container = IOM.get_optimization_container(model)
+        time_steps = IOM.get_time_steps(container)
+        dt = IOM.get_resolution_in_hours(container)
+        for t in time_steps
+            _test_row_reads_parameter(container, EnergyBalanceConstraint,
+                InflowTimeSeriesParameter, HydroReservoir, name, t, (t,),
+                -dt / base_power)
+        end
+        if energy_target
+            _test_row_reads_parameter(container, EnergyTargetConstraint,
+                EnergyTargetTimeSeriesParameter, HydroReservoir, name,
+                last(time_steps), (last(time_steps),), -1.0 / base_power)
+        end
+        if hydro_budget
+            _test_row_reads_parameter(container, EnergyBudgetConstraint,
+                EnergyBudgetTimeSeriesParameter, HydroReservoir, name, "horizon",
+                time_steps, -1.0 / base_power)
+        end
+    end
+end
+
+@testset "Energy target holds in a recurrent build" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")
+    name = get_name(only(get_components(HydroReservoir, sys)))
+    container = _recurrent_hydro_build(_energy_reservoir_template(true, false), sys)
+    t_end = last(IOM.get_time_steps(container))
+    level = sum(
+        IOM.get_variable(container, V, HydroReservoir)[name, t_end] for V in
+        (EnergyVariable, HydroEnergyShortageVariable, HydroEnergySurplusVariable)
+    )
+    param_container =
+        IOM.get_parameter(container, EnergyTargetTimeSeriesParameter, HydroReservoir)
+    multiplier = IOM.get_multiplier_array(param_container)[name, t_end]
+    target_ref = IOM.get_parameter_column_refs(param_container, name)[t_end]
+    jump_model = IOM.get_jump_model(container)
+    JuMP.optimize!(jump_model)
+    @test JuMP.termination_status(jump_model) == MOI.OPTIMAL
+    @test JuMP.value(level) ≈ multiplier * JuMP.fix_value(target_ref)
+
+    # A recurrent update fixes the parameter to a new target; the row must follow it.
+    new_target = 0.5 * JuMP.fix_value(target_ref)
+    @test !iszero(new_target)
+    JuMP.fix(target_ref, new_target)
+    JuMP.optimize!(jump_model)
+    @test JuMP.termination_status(jump_model) == MOI.OPTIMAL
+    @test JuMP.value(level) ≈ multiplier * new_target
+end
+
+@testset "Run-of-river energy budget holds in a recurrent build" begin
+    sys, hy = _hydro_budget_system(1.0)
+    name = get_name(hy)
+    template = PowerOperationsProblemTemplate()
+    set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
+    set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    set_device_model!(template, RenewableNonDispatch, FixedOutput)
+    set_device_model!(
+        template,
+        DeviceModel(HydroDispatch, HydroDispatchRunOfRiver;
+            attributes = Dict("hydro_budget" => true)),
+    )
+    container = _recurrent_hydro_build(template, sys)
+    time_steps = IOM.get_time_steps(container)
+    # The budget series is MWh.
+    _test_row_reads_parameter(container, EnergyBudgetConstraint,
+        EnergyBudgetTimeSeriesParameter, HydroDispatch, name, "horizon", time_steps,
+        -1.0 / get_base_power(sys))
+
+    power = IOM.get_variable(container, ActivePowerVariable, HydroDispatch)
+    jump_model = IOM.get_jump_model(container)
+    JuMP.optimize!(jump_model)
+    @test JuMP.termination_status(jump_model) == MOI.OPTIMAL
+    # The budget binds: 1 MWh per step over 24 steps.
+    base_power = IOM.get_global_normalization_constant(container)
+    @test sum(JuMP.value.(power[name, :])) * base_power ≈ 24.0 atol = 1e-6
+
+    # A recurrent update halves the budget; the dispatch must follow it.
+    param_container =
+        IOM.get_parameter(container, EnergyBudgetTimeSeriesParameter, HydroDispatch)
+    for ref in IOM.get_parameter_column_refs(param_container, name)
+        JuMP.fix(ref, 0.5 * JuMP.fix_value(ref))
+    end
+    JuMP.optimize!(jump_model)
+    @test JuMP.termination_status(jump_model) == MOI.OPTIMAL
+    @test sum(JuMP.value.(power[name, :])) * base_power ≈ 12.0 atol = 1e-6
+end
+
+@testset "Water budget row reads parameter references in a recurrent build" begin
+    sys = deepcopy(
+        PSB.build_system(
+            PSITestSystems,
+            "c_sys5_hy_turbine_head";
+            force_build = true,
+            add_single_time_series = true,
+        ),
+    )
+    res = only(get_components(HydroReservoir, sys))
+    inflow_array = get_time_series_array(SingleTimeSeries, res, "inflow")
+    budget_ts = SingleTimeSeries(
+        "hydro_budget",
+        TimeArray(timestamp(inflow_array), values(inflow_array) .* 0.5);
+        PSB.natural_units("volume_flow_rate", "m^3/s")...,
+    )
+    add_time_series!(sys, res, budget_ts)
+    transform_single_time_series!(sys, Hour(24), Hour(24))
+
+    model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+    mock_construct_devices!(
+        model,
+        (
+            DeviceModel(HydroTurbine, HydroTurbineWaterLinearDispatch),
+            DeviceModel(HydroReservoir, HydroWaterModelReservoir;
+                attributes = Dict{String, Any}(
+                    "hydro_target" => false,
+                    "hydro_budget" => true,
+                )),
+        );
+        built_for_recurrent_solves = true,
+    )
+    container = IOM.get_optimization_container(model)
+    # Flows and the budget series are both m3/s.
+    _test_row_reads_parameter(container, WaterBudgetConstraint,
+        WaterBudgetTimeSeriesParameter, HydroReservoir, get_name(res), "horizon",
+        IOM.get_time_steps(container), -1.0)
+end
+
+@testset "Positive head_to_volume constant keeps low volumes reachable" begin
+    # The minimum volume (1.5e8 m3) lies below the constant, so it needs a head below 0 m.
+    for constant in (1.55e8, 2.0e8)
+        sys, res = _sys5_volume_reservoir()
+        set_head_to_volume_factor!(res, LinearFunctionData(302376.2, constant))
+        model = DecisionModel(_water_model_volume_template(), sys;
+            optimizer = HiGHS_optimizer)
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              ModelBuildStatus.BUILT
+        @test solve!(model) == IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
+        sol = OptimizationProblemOutputs(model)
+        V = read_variable(sol, "HydroReservoirVolumeVariable__HydroReservoir")[!, "value"]
+        @test isapprox(V[end], 0.15; atol = 1e-6)
+    end
+end
+
+@testset "Head to volume reader" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"))
+    res = only(get_components(HydroReservoir, sys))
+    @test POM._head_to_volume_terms(res) == (slope = 302376.2, constant = 0.0)
+    @test POM._head_to_volume_terms(LinearFunctionData(2.0e5, -1.0e6), res) ==
+          (slope = 2.0e5, constant = -1.0e6)
+    for f in (
+        LinearFunctionData(0.0),
+        LinearFunctionData(-1.0),
+        QuadraticFunctionData(1.0, 0.0, 0.0),
+        PiecewiseLinearData([(0.0, 0.0), (1.0, 2.0)]),
+    )
+        @test_throws IS.InvalidValue POM._head_to_volume_terms(f, res)
+    end
+    @test POM._level_to_volume_km3(res, 500.0) ≈ 500.0 * 302376.2 * 1e-9
+    set_level_data_type!(res, PSY.ReservoirDataType.USABLE_VOLUME)
+    @test POM._level_to_volume_km3(res, 500.0) ≈ 5.0e-7
+    set_level_data_type!(res, PSY.ReservoirDataType.ENERGY)
+    @test_throws IS.ConflictingInputsError POM._level_to_volume_km3(res, 500.0)
+end
+
 @testset "Solve HydroWaterModelReservoir with Budget and Commitment" begin
-    sys = PSB.build_system(
-        PSITestSystems,
-        "c_sys5_hy_turbine_head";
-        force_build = true,
-        add_single_time_series = true,
+    sys = deepcopy(
+        PSB.build_system(
+            PSITestSystems,
+            "c_sys5_hy_turbine_head";
+            force_build = true,
+            add_single_time_series = true,
+        ),
     )
     res = only(get_components(HydroReservoir, sys))
     inflow_array = get_time_series_array(SingleTimeSeries, res, "inflow")
@@ -2251,7 +3067,7 @@ end
 
     outputs = OptimizationProblemOutputs(model)
 
-    moi_tests(model, 456, 0, 216, 216, 120, false)
+    moi_tests(model, 456, 0, 264, 264, 120, false)
     psi_checkobjfun_test(model, AffExpr)
 end
 
@@ -2327,11 +3143,13 @@ end
 ##################################################
 
 @testset "Hydro Pump Energy Commitment operating modes" begin
-    sys = PSB.build_system(
-        PSITestSystems,
-        "c_sys5_hydro_pump_energy";
-        add_reserves = false,
-        add_single_time_series = true,
+    sys = deepcopy(
+        PSB.build_system(
+            PSITestSystems,
+            "c_sys5_hydro_pump_energy";
+            add_reserves = false,
+            add_single_time_series = true,
+        ),
     )
     transform_single_time_series!(sys, Hour(24), Hour(24))
     pump = only(PSY.get_components(HydroPumpTurbine, sys))
@@ -2379,11 +3197,13 @@ end
 end
 
 @testset "Hydro Pump Energy Commitment without reservation" begin
-    sys = PSB.build_system(
-        PSITestSystems,
-        "c_sys5_hydro_pump_energy";
-        add_reserves = false,
-        add_single_time_series = true,
+    sys = deepcopy(
+        PSB.build_system(
+            PSITestSystems,
+            "c_sys5_hydro_pump_energy";
+            add_reserves = false,
+            add_single_time_series = true,
+        ),
     )
     transform_single_time_series!(sys, Hour(24), Hour(24))
     pump = only(PSY.get_components(HydroPumpTurbine, sys))
@@ -2549,11 +3369,6 @@ end
         demo_hydro,
         POM.HydroDispatchRunOfRiver,
     ) == 0.17
-    @test POM.get_variable_lower_bound(
-        POM.ActivePowerVariable,
-        demo_hydro,
-        POM.HydroWaterFactorModel,
-    ) == 0.17
 
     # Unit commitment: variable lb is 0.0 (the min moves into the semicontinuous
     # p >= min * On range constraint, so an OFF unit can sit at 0)
@@ -2696,117 +3511,6 @@ end
     end
 end
 
-@testset "HydroWaterFactorModel builds the real water model on AC networks" begin
-    ac_networks = (ACPNetworkModel, ACRNetworkModel, IVRNetworkModel, LPACCNetworkModel)
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
-    res = first(PSY.get_components(HydroReservoir, sys))
-    set_head_to_volume_factor!(res, LinearFunctionData(1.0))
-    set_storage_level_limits!(res, (min = 4000, max = 6000))
-    set_level_targets!(res, 0.9)
-
-    for network_formulation in (ac_networks..., DCPNetworkModel)
-        template = PowerOperationsProblemTemplate(NetworkModel(network_formulation))
-        set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
-        set_device_model!(template, PowerLoad, StaticPowerLoad)
-        set_device_model!(template, HydroReservoir, HydroWaterFactorModel)
-        set_device_model!(template, HydroTurbine, HydroWaterFactorModel)
-        set_device_model!(template, Line, StaticBranch)
-
-        model = DecisionModel(
-            template,
-            sys;
-            optimizer = ipopt_optimizer,
-            store_variable_names = true,
-            horizon = Hour(24),
-        )
-        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
-              ModelBuildStatus.BUILT
-
-        container = IOM.get_optimization_container(model)
-
-        flow = IOM.get_variable(container, HydroTurbineFlowRateVariable, HydroTurbine)
-        @test !isempty(flow)
-        hydro_power_constraint =
-            IOM.get_constraint(container, POM.HydroPowerConstraint, HydroTurbine)
-        @test !isempty(hydro_power_constraint)
-
-        if network_formulation in ac_networks
-            q = IOM.get_variable(container, ReactivePowerVariable, HydroTurbine)
-            balance = IOM.get_expression(container, POM.ReactivePowerBalance, PSY.ACBus)
-            t1 = first(IOM.get_time_steps(container))
-            for device in PSY.get_components(HydroTurbine, sys)
-                name = PSY.get_name(device)
-                bus_no = PSY.get_number(PSY.get_bus(device))
-                @test JuMP.coefficient(balance[bus_no, t1], q[name, t1]) == 1.0
-            end
-        end
-    end
-end
-
-# Builds the water model with every reservoir at `initial_level` and returns the terms that
-# read the initial volume: the inventory constant and the turbine flow coefficient.
-function _water_model_initial_volume_terms(initial_level::Float64)
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
-    for res in PSY.get_components(HydroReservoir, sys)
-        set_head_to_volume_factor!(res, LinearFunctionData(1.0))
-        set_storage_level_limits!(res, (min = 4000, max = 6000))
-        set_level_targets!(res, 0.9)
-        set_initial_level!(res, initial_level)
-    end
-    template = PowerOperationsProblemTemplate(NetworkModel(DCPNetworkModel))
-    set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
-    set_device_model!(template, PowerLoad, StaticPowerLoad)
-    set_device_model!(template, HydroReservoir, HydroWaterFactorModel)
-    set_device_model!(template, HydroTurbine, HydroWaterFactorModel)
-    set_device_model!(template, Line, StaticBranch)
-    model = DecisionModel(
-        template,
-        sys;
-        optimizer = ipopt_optimizer,
-        store_variable_names = true,
-        horizon = Hour(24),
-    )
-    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
-          ModelBuildStatus.BUILT
-    container = IOM.get_optimization_container(model)
-    t1 = first(IOM.get_time_steps(container))
-    turbine = first(PSY.get_components(HydroTurbine, sys))
-    reservoir = only(PSY.get_connected_head_reservoirs(sys, turbine))
-
-    inventory =
-        IOM.get_constraint(container, POM.ReservoirInventoryConstraint, HydroReservoir)
-    inventory_constant =
-        JuMP.constraint_object(inventory[PSY.get_name(reservoir), t1]).set.value
-
-    flow = IOM.get_variable(container, HydroTurbineFlowRateVariable, HydroTurbine)
-    power_constraint = IOM.get_constraint(container, POM.HydroPowerConstraint, HydroTurbine)
-    name = PSY.get_name(turbine)
-    flow_coefficient = JuMP.coefficient(
-        JuMP.constraint_object(power_constraint[name, t1]).func,
-        flow[name, t1],
-    )
-    scale =
-        Dates.value(Dates.Minute(IOM.get_resolution(container))) / 60.0 *
-        PSY.get_efficiency(turbine) * POM.WATER_DENSITY * POM.GRAVITATIONAL_CONSTANT /
-        IOM.get_global_normalization_constant(container)
-    return inventory_constant, flow_coefficient, scale
-end
-
-@testset "HydroWaterFactorModel reads the initial level as a fraction of the maximum level" begin
-    max_level = 6000.0
-    constant_a, coefficient_a, scale = _water_model_initial_volume_terms(0.5)
-    constant_b, coefficient_b, _ = _water_model_initial_volume_terms(0.25)
-    volume_step = (0.5 - 0.25) * max_level
-    # ReservoirInventoryConstraint: JuMP moves the initial volume into the EqualTo value.
-    @test isapprox(abs(constant_a - constant_b), volume_step; rtol = 1e-9)
-    # HydroPowerConstraint: the flow coefficient carries 0.5 * initial_volume * h2v (h2v = 1).
-    @test isapprox(
-        abs(coefficient_a - coefficient_b),
-        scale * 0.5 * volume_step;
-        rtol = 1e-9,
-    )
-end
-
 @testset "HydroCommitmentRunOfRiver builds the real model with reactive power on AC networks" begin
     c_sys5_hy = PSB.build_system(PSITestSystems, "c_sys5_hy")
     device_model = DeviceModel(HydroDispatch, HydroCommitmentRunOfRiver)
@@ -2856,10 +3560,12 @@ end
 end
 
 @testset "Hydro pump energy formulations build the real model with reactive power on AC networks" begin
-    c_sys5_pump = PSB.build_system(
-        PSITestSystems,
-        "c_sys5_hydro_pump_energy";
-        add_single_time_series = true,
+    c_sys5_pump = deepcopy(
+        PSB.build_system(
+            PSITestSystems,
+            "c_sys5_hydro_pump_energy";
+            add_single_time_series = true,
+        ),
     )
     transform_single_time_series!(c_sys5_pump, Hour(24), Hour(24))
 
@@ -2921,11 +3627,13 @@ end
     # The served-reserve expressions feed HydroEnergyOutput and the usage-limit feedforward.
     # With a profile attached the award coefficient must track the profile per time step.
     output_dir = mktempdir(; cleanup = true)
-    c_sys5_hy = PSB.build_system(
-        PSITestSystems,
-        "c_sys5_hy";
-        add_single_time_series = true,
-        add_reserves = true,
+    c_sys5_hy = deepcopy(
+        PSB.build_system(
+            PSITestSystems,
+            "c_sys5_hy";
+            add_single_time_series = true,
+            add_reserves = true,
+        ),
     )
     reserve_up = only(get_components(OnlineReserve{ReserveUp}, c_sys5_hy))
     reserve_down = only(get_components(OnlineReserve{ReserveDown}, c_sys5_hy))
@@ -2990,7 +3698,7 @@ function _hydro_pwl_normalization_row(sys::PSY.System, ::Type{F}) where {F}
 end
 
 @testset "Hydro PWL normalization row holds the on status under commitment" begin
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy")
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy"))
     hydro = only(get_components(HydroDispatch, sys))
     set_operation_cost!(
         hydro,
@@ -3027,7 +3735,7 @@ end
 end
 
 @testset "HydroGen FixedOutput mapped reactive series" begin
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy")
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy"))
     unit = first(PSY.get_components(HydroDispatch, sys))
     device_model = DeviceModel(
         HydroDispatch,

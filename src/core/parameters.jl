@@ -200,7 +200,7 @@ struct EnergyBudgetTimeSeriesParameter <: TimeSeriesParameter end
 
 """
 Parameter to define water storage target level time series for hydro reservoirs.
-It will depend on the ReservoirDataType specified for the reservoir, and can be head in meters or volume in cubic meters.
+The series is labelled `head` (m) for `HEAD` reservoirs and `volume` (m3 or any volume unit) for volume reservoirs.
 """
 struct WaterTargetTimeSeriesParameter <: TimeSeriesParameter end
 

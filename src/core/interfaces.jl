@@ -148,8 +148,8 @@ get_multiplier_value(
 
 The quantity that the series of time series parameter `P` holds on `component` under
 formulation `F`: `:ActivePower`, `:ReactivePower`, `:ApparentPower`, `:Energy`,
-`:VolumeFlowRate` or `:Head`, or `nothing` for a series of pure numbers. Every time series
-parameter declares it. [`time_series_unit_factor`](@ref) checks the series' units labels
+`:VolumeFlowRate`, `:Volume` or `:Head`, or `nothing` for a series of pure numbers. Every
+time series parameter declares it. [`time_series_unit_factor`](@ref) checks the series' units labels
 against it and converts the stored values to model units.
 """
 function time_series_quantity(
@@ -172,6 +172,7 @@ const _MODEL_UNITS = Dict(
     :ApparentPower => u"SU",
     :Energy => u"SU*hr",
     :VolumeFlowRate => u"m^3/s",
+    :Volume => u"km^3",
     :Head => u"m",
 )
 
