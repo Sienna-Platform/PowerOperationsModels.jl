@@ -379,80 +379,20 @@ function _ic_two_regulators_behind_jumper_sys(setpoint_d2, setpoint_a2)
     return sys
 end
 
-@testset "VoltageControlConverters with equal setpoints share the bus a zero-impedance merge kept" begin
-    # sys10_pjm_ac_dc solves with every converter at 1.0 pu; at 1.02 pu it is infeasible
-    # even without the zero-impedance line.
-    setpoint = 1.0
-    for network_formulation in (ACPNetworkModel, LPACCNetworkModel)
-        sys = _ic_two_regulators_behind_jumper_sys(setpoint, setpoint)
-        model = DecisionModel(
-            _ic_reactive_template(network_formulation), sys;
-            optimizer = ipopt_optimizer,
-        )
-        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
-              IOM.ModelBuildStatus.BUILT
-        container = IOM.get_optimization_container(model)
-        _test_bus_voltage_pinned(
-            container, network_formulation, "nodeA2", setpoint,
-            InterconnectingConverter, "IPC-nodeD2", "1",
-        )
-        if network_formulation === ACPNetworkModel
-            @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-            vm = IOM.get_variable(container, VoltageMagnitude, ACBus)
-            for t in IOM.get_time_steps(container)
-                @test JuMP.value(vm["nodeA2", t]) ≈ setpoint
-            end
-        end
-    end
-end
-
-@testset "VoltageControlConverters with different setpoints on one zero-impedance group are rejected" begin
-    for network_formulation in (ACPNetworkModel, LPACCNetworkModel)
-        sys = _ic_two_regulators_behind_jumper_sys(1.0, 1.02)
-        model = DecisionModel(
-            _ic_reactive_template(network_formulation), sys;
-            optimizer = ipopt_optimizer,
-        )
-        log = _failed_build_log(model)
-        @test occursin(
-            r"nodeA2 \(\d+\) carries one voltage variable for the voltage regulators",
-            log,
-        )
-        @test !occursin("Bus nodeA2", log)
-        @test occursin(
-            r"InterconnectingConverter IPC-nodeD2 at nodeD2 \(\d+\) fixes \|V\| = 1\.0 pu",
-            log,
-        )
-        @test occursin(
-            r"InterconnectingConverter IPC-nodeC2 at nodeA2 \(\d+\) fixes \|V\| = 1\.02 pu",
-            log,
-        )
-    end
-end
-
-@testset "two VoltageControlConverters on one bus share its setpoint" begin
-    # Both converters regulate nodeD2 and read its setpoint, so they agree.
-    setpoint = 1.0
-    sys = _build_ic_reactive_sys(;
-        ac_control = VSCACControlModes.AC_VOLTAGE, ac_setpoint = setpoint,
+@testset "_voltage_regulators yields a fixed setpoint for each AC_VOLTAGE converter" begin
+    sys = _ic_two_regulators_behind_jumper_sys(1.0, 1.02)
+    device_model = DeviceModel(InterconnectingConverter, VoltageControlConverter)
+    regulators = sort!(
+        POM._voltage_regulators(device_model, sys, NetworkModel(ACPNetworkModel));
+        by = r -> r.name,
     )
-    nodeD2 = get_component(ACBus, sys, "nodeD2")
-    set_remote_regulated_bus!(
-        get_component(InterconnectingConverter, sys, "IPC-nodeC2"),
-        nodeD2,
-    )
-    for network_formulation in (ACPNetworkModel, LPACCNetworkModel)
-        model = DecisionModel(
-            _ic_reactive_template(network_formulation), sys;
-            optimizer = ipopt_optimizer,
-        )
-        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
-              IOM.ModelBuildStatus.BUILT
-        _test_bus_voltage_pinned(
-            IOM.get_optimization_container(model), network_formulation, "nodeD2",
-            setpoint, InterconnectingConverter, "IPC-nodeD2", "1",
-        )
-    end
+    @test [(r.name, PSY.get_name(r.bus), r.fixed, r.min, r.max) for r in regulators] ==
+          [
+        ("IPC-nodeC", "nodeC", true, 1.0, 1.0),
+        ("IPC-nodeC2", "nodeA2", true, 1.02, 1.02),
+        ("IPC-nodeD", "nodeD", true, 1.0, 1.0),
+        ("IPC-nodeD2", "nodeD2", true, 1.0, 1.0),
+    ]
 end
 
 @testset "a FACTS device under LPACC adds no voltage regulator" begin

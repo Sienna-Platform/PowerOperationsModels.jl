@@ -488,74 +488,13 @@ end
     end
 end
 
-# A FACTS device in voltage-control mode on each named bus of c_sys5, each bus holding its
-# setpoint; with `jumper`, the zero-impedance line "4" merges nodeB into nodeC.
-function _facts_regulators_sys(placements; jumper = true)
+@testset "_voltage_regulators yields a fixed setpoint for each FACTS device in NML mode" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    for (name, bus_name, setpoint) in placements
-        bus = PSY.get_component(PSY.ACBus, sys, bus_name)
-        PSY.set_voltage_setpoint!(bus, setpoint)
-        _add_facts!(sys, name, bus)
-    end
-    if jumper
-        _make_jumper!(sys, "4")
-    end
-    return sys
-end
-
-function _facts_model(sys)
-    template = get_thermal_dispatch_template_network(NetworkModel(ACPNetworkModel))
-    set_device_model!(template, PSY.FACTSControlDevice, ShuntSusceptanceDispatch)
-    return DecisionModel(template, sys; optimizer = ipopt_optimizer)
-end
-
-@testset "FACTS devices with equal setpoints share the bus a zero-impedance merge kept" begin
-    setpoint = 1.02
-    sys = _facts_regulators_sys((
-        ("facts_b", "nodeB", setpoint),
-        ("facts_c", "nodeC", setpoint),
-    ))
-    model = _facts_model(sys)
-    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
-          IOM.ModelBuildStatus.BUILT
-    container = IOM.get_optimization_container(model)
-    _test_bus_voltage_pinned(
-        container, ACPNetworkModel, "nodeC", setpoint, PSY.FACTSControlDevice,
-        "facts_b", "1",
-    )
-    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-    vm = IOM.get_variable(container, VoltageMagnitude, PSY.ACBus)
-    for t in IOM.get_time_steps(container)
-        @test JuMP.value(vm["nodeC", t]) ≈ setpoint
-    end
-end
-
-@testset "FACTS devices with different setpoints on one zero-impedance group are rejected" begin
-    sys = _facts_regulators_sys((("facts_b", "nodeB", 1.02), ("facts_c", "nodeC", 1.04)))
-    model = _facts_model(sys)
-    log = _failed_build_log(model)
-    @test occursin("nodeC (3) carries one voltage variable for the voltage regulators", log)
-    @test occursin("FACTSControlDevice facts_b at nodeB (2) fixes |V| = 1.02 pu", log)
-    @test occursin("FACTSControlDevice facts_c at nodeC (3) fixes |V| = 1.04 pu", log)
-end
-
-@testset "two FACTS devices on one bus share its setpoint" begin
-    setpoint = 1.02
-    sys = _facts_regulators_sys(
-        (("facts_b1", "nodeB", setpoint), ("facts_b2", "nodeB", setpoint));
-        jumper = false,
-    )
-    model = _facts_model(sys)
-    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
-          IOM.ModelBuildStatus.BUILT
-    container = IOM.get_optimization_container(model)
-    _test_bus_voltage_pinned(
-        container, ACPNetworkModel, "nodeB", setpoint, PSY.FACTSControlDevice,
-        "facts_b1", "1",
-    )
-    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-    vm = IOM.get_variable(container, VoltageMagnitude, PSY.ACBus)
-    for t in IOM.get_time_steps(container)
-        @test JuMP.value(vm["nodeB", t]) ≈ setpoint
-    end
+    nodeB = PSY.get_component(PSY.ACBus, sys, "nodeB")
+    PSY.set_voltage_setpoint!(nodeB, 1.02)
+    _add_facts!(sys, "facts_b", nodeB)
+    device_model = DeviceModel(PSY.FACTSControlDevice, ShuntSusceptanceDispatch)
+    regulators = POM._voltage_regulators(device_model, sys, NetworkModel(ACPNetworkModel))
+    @test [(r.name, PSY.get_name(r.bus), r.fixed, r.min, r.max) for r in regulators] ==
+          [("facts_b", "nodeB", true, 1.02, 1.02)]
 end

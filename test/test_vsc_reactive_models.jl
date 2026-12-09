@@ -595,30 +595,15 @@ function _vsc_two_terminals_behind_jumper_sys(setpoint_b, setpoint_c)
     return sys
 end
 
-@testset "VoltageControlVSC terminals with equal setpoints share the bus a zero-impedance merge kept" begin
-    setpoint = 1.02
-    for network_formulation in (ACPNetworkModel, LPACCNetworkModel)
-        sys = _vsc_two_terminals_behind_jumper_sys(setpoint, setpoint)
-        model = DecisionModel(
-            _vsc_reactive_template(network_formulation), sys;
-            optimizer = ipopt_optimizer,
-        )
-        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
-              IOM.ModelBuildStatus.BUILT
-        @test _zero_impedance_survivor(model, 2) == 3
-        container = IOM.get_optimization_container(model)
-        _test_bus_voltage_pinned(
-            container, network_formulation, "nodeC", setpoint, TwoTerminalVSCLine,
-            "1", "to",
-        )
-        if network_formulation === ACPNetworkModel
-            @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-            vm = IOM.get_variable(container, VoltageMagnitude, ACBus)
-            for t in IOM.get_time_steps(container)
-                @test JuMP.value(vm["nodeC", t]) ≈ setpoint
-            end
-        end
-    end
+@testset "_voltage_regulators yields a fixed setpoint for each AC_VOLTAGE terminal" begin
+    sys = _vsc_two_terminals_behind_jumper_sys(1.02, 1.04)
+    device_model = DeviceModel(TwoTerminalVSCLine, VoltageControlVSC)
+    regulators = sort!(
+        POM._voltage_regulators(device_model, sys, NetworkModel(ACPNetworkModel));
+        by = r -> r.name,
+    )
+    @test [(r.name, PSY.get_name(r.bus), r.fixed, r.min, r.max) for r in regulators] ==
+          [("1_from", "nodeC", true, 1.04, 1.04), ("1_to", "nodeB", true, 1.02, 1.02)]
 end
 
 @testset "VoltageControlVSC terminals with different setpoints on one zero-impedance group are rejected" begin

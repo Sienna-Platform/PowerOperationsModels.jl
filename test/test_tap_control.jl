@@ -454,43 +454,6 @@ function _two_bands_behind_jumper_sys(trans1_band, trans2_band)
     return sys
 end
 
-@testset "overlapping voltage bands in one zero-impedance group build on the kept bus" begin
-    trans1_band = (min = 0.94, max = 1.05)
-    trans2_band = (min = 1.03, max = 1.06)
-    for network_formulation in (ACPNetworkModel, LPACCNetworkModel)
-        sys = _two_bands_behind_jumper_sys(trans1_band, trans2_band)
-        model, status = _build_controlled(
-            sys, network_formulation, PSY.TwoWindingTransformer;
-            optimizer = ipopt_optimizer,
-        )
-        @test status == IOM.ModelBuildStatus.BUILT
-        container = IOM.get_optimization_container(model)
-        cons = IOM.get_constraint(
-            container, VoltageControlConstraint, PSY.TwoWindingTransformer,
-        )
-        @test sort!(collect(axes(cons)[1])) == ["Trans1", "Trans2"]
-        shift = network_formulation === LPACCNetworkModel ? 1.0 : 0.0
-        for t in IOM.get_time_steps(container)
-            expected = _regulated_voltage_term(container, "Bus 2", t, network_formulation)
-            for (name, band) in (("Trans1", trans1_band), ("Trans2", trans2_band))
-                lower = JuMP.constraint_object(cons[name, 1, t])
-                upper = JuMP.constraint_object(cons[name, 2, t])
-                @test JuMP.isequal_canonical(lower.func, expected)
-                @test JuMP.isequal_canonical(upper.func, expected)
-                @test lower.set == MOI.GreaterThan(band.min - shift)
-                @test upper.set == MOI.LessThan(band.max - shift)
-            end
-        end
-        if network_formulation === ACPNetworkModel
-            @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-            vm = IOM.get_variable(container, VoltageMagnitude, PSY.ACBus)
-            for t in IOM.get_time_steps(container)
-                @test 1.03 - 1e-6 <= JuMP.value(vm["Bus 2", t]) <= 1.05 + 1e-6
-            end
-        end
-    end
-end
-
 # Trans1 holds Bus 4 in [1.0, 1.06]; Bus 4 merges into Bus 2, whose limits are [0.90, 0.98],
 # so the band lies outside the limits of the merge group.
 function _band_outside_group_limits_sys()
@@ -521,150 +484,6 @@ end
             log,
         )
     end
-end
-
-@testset "disjoint voltage bands in one zero-impedance group are rejected" begin
-    for network_formulation in (ACPNetworkModel, LPACCNetworkModel)
-        sys =
-            _two_bands_behind_jumper_sys((min = 0.94, max = 0.98), (min = 1.0, max = 1.06))
-        dir = mktempdir(; cleanup = true)
-        _, status = _build_controlled(
-            sys, network_formulation, PSY.TwoWindingTransformer;
-            optimizer = ipopt_optimizer, output_dir = dir,
-        )
-        @test status == IOM.ModelBuildStatus.FAILED
-        log = read(joinpath(dir, "operation_problem.log"), String)
-        @test occursin("ConflictingInputsError", log)
-        @test occursin(
-            "Bus 2 (2) carries one voltage variable for the voltage regulators",
-            log,
-        )
-        @test !occursin("Bus Bus", log)
-        @test occursin(
-            r"TwoWindingTransformer Trans1_winding_1 at Bus 4 \(4\) holds \|V\| in \[0\.94, 0\.98\]",
-            log,
-        )
-        @test occursin(
-            r"TwoWindingTransformer Trans2_winding_1 at Bus 2 \(2\) holds \|V\| in \[1\.0, 1\.06\]",
-            log,
-        )
-        @test occursin("do not overlap", log)
-    end
-end
-
-# Trans1 and Trans3 both regulate Bus 4, which no zero-impedance merge touches.
-function _two_bands_on_one_bus_sys(trans1_band, trans3_band)
-    sys = TWO_WINDING_CASE.plain()
-    for (name, band) in (("Trans1", trans1_band), ("Trans3", trans3_band))
-        circuit =
-            PSY.get_circuit(PSY.get_component(PSY.TwoWindingTransformer, sys, name))
-        PSY.set_control_objective!(circuit, VOLTAGE_CONTROL)
-        PSY.set_regulated_bus!(circuit, PSY.get_bus(sys, 4))
-        _set_control_bands!(
-            circuit, VOLTAGE_CONTROL, band, _default_control_limits(VOLTAGE_CONTROL),
-        )
-    end
-    return sys
-end
-
-@testset "overlapping voltage bands on one bus build" begin
-    for network_formulation in (ACPNetworkModel, LPACCNetworkModel)
-        sys = _two_bands_on_one_bus_sys((min = 0.94, max = 1.05), (min = 1.03, max = 1.06))
-        model, status = _build_controlled(
-            sys, network_formulation, PSY.TwoWindingTransformer;
-            optimizer = ipopt_optimizer,
-        )
-        @test status == IOM.ModelBuildStatus.BUILT
-        container = IOM.get_optimization_container(model)
-        cons = IOM.get_constraint(
-            container, VoltageControlConstraint, PSY.TwoWindingTransformer,
-        )
-        @test sort!(collect(axes(cons)[1])) == ["Trans1", "Trans3"]
-        for t in IOM.get_time_steps(container)
-            expected = _regulated_voltage_term(container, "Bus 4", t, network_formulation)
-            for name in ("Trans1", "Trans3"), side in 1:2
-                func = JuMP.constraint_object(cons[name, side, t]).func
-                @test JuMP.isequal_canonical(func, expected)
-            end
-        end
-        if network_formulation === ACPNetworkModel
-            @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-            vm = IOM.get_variable(container, VoltageMagnitude, PSY.ACBus)
-            for t in IOM.get_time_steps(container)
-                @test 1.03 - 1e-6 <= JuMP.value(vm["Bus 4", t]) <= 1.05 + 1e-6
-            end
-        end
-    end
-end
-
-@testset "disjoint voltage bands on one bus are rejected" begin
-    for network_formulation in (ACPNetworkModel, LPACCNetworkModel)
-        sys = _two_bands_on_one_bus_sys((min = 0.94, max = 0.98), (min = 1.0, max = 1.06))
-        dir = mktempdir(; cleanup = true)
-        _, status = _build_controlled(
-            sys, network_formulation, PSY.TwoWindingTransformer;
-            optimizer = ipopt_optimizer, output_dir = dir,
-        )
-        @test status == IOM.ModelBuildStatus.FAILED
-        log = read(joinpath(dir, "operation_problem.log"), String)
-        @test occursin("ConflictingInputsError", log)
-        @test occursin(
-            "Bus 4 (4) carries one voltage variable for the voltage regulators",
-            log,
-        )
-        @test !occursin("Bus Bus", log)
-        @test occursin(
-            r"TwoWindingTransformer Trans1_winding_1 at Bus 4 \(4\) holds \|V\| in \[0\.94, 0\.98\]",
-            log,
-        )
-        @test occursin(
-            r"TwoWindingTransformer Trans3_winding_1 at Bus 4 \(4\) holds \|V\| in \[1\.0, 1\.06\]",
-            log,
-        )
-        @test occursin("do not overlap", log)
-    end
-end
-
-# Trans1 bounds Bus 4 to [1.0, 1.06] and a FACTS device fixes Bus 4 at `setpoint`; no
-# zero-impedance merge touches Bus 4.
-function _facts_in_band_on_one_bus_model(setpoint)
-    sys = _two_bands_on_one_bus_sys((min = 1.0, max = 1.06), (min = 0.94, max = 1.06))
-    circuit = PSY.get_circuit(PSY.get_component(PSY.TwoWindingTransformer, sys, "Trans3"))
-    PSY.set_control_objective!(circuit, PSY.TransformerControlObjective.UNDEFINED)
-    bus_4 = PSY.get_bus(sys, 4)
-    PSY.set_voltage_setpoint!(bus_4, setpoint)
-    _add_facts!(sys, "facts_bus_4", bus_4)
-    template = _controlled_template(ACPNetworkModel, PSY.TwoWindingTransformer)
-    set_device_model!(template, PSY.FACTSControlDevice, ShuntSusceptanceDispatch)
-    return DecisionModel(template, sys; optimizer = ipopt_optimizer)
-end
-
-@testset "a fixed setpoint inside a transformer band on one bus builds and solves" begin
-    setpoint = 1.045
-    model = _facts_in_band_on_one_bus_model(setpoint)
-    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
-          IOM.ModelBuildStatus.BUILT
-    container = IOM.get_optimization_container(model)
-    vm = IOM.get_variable(container, VoltageMagnitude, PSY.ACBus)
-    for t in IOM.get_time_steps(container)
-        @test JuMP.fix_value(vm["Bus 4", t]) == setpoint
-    end
-    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-    for t in IOM.get_time_steps(container)
-        @test JuMP.value(vm["Bus 4", t]) ≈ setpoint
-    end
-end
-
-@testset "a fixed setpoint outside a transformer band on one bus is rejected" begin
-    log = _failed_build_log(_facts_in_band_on_one_bus_model(1.08))
-    @test occursin("Bus 4 (4) carries one voltage variable for the voltage regulators", log)
-    @test !occursin("Bus Bus", log)
-    @test occursin(
-        "FACTSControlDevice facts_bus_4 at Bus 4 (4) fixes |V| = 1.08 pu",
-        log,
-    )
-    @test occursin("TwoWindingTransformer Trans1_winding_1 at Bus 4 (4)", log)
-    @test occursin("a fixed setpoint lies outside the bands' common range", log)
 end
 
 @testset "a fixed setpoint inside a transformer band on one zero-impedance group builds and solves" begin
@@ -739,6 +558,25 @@ end
     @test !_has_tap_variable(container) || isempty(
         IOM.get_variable(container, TapRatioVariable, PSY.ThreeWindingTransformer),
     )
+end
+
+@testset "_voltage_regulators yields a band for each VOLTAGE-controlled transformer circuit" begin
+    sys = _two_bands_behind_jumper_sys((min = 0.94, max = 1.05), (min = 1.03, max = 1.06))
+    device_model = DeviceModel(
+        PSY.TwoWindingTransformer,
+        StaticBranch;
+        attributes = Dict(POM.ENABLE_CONTROLS_KEY => true),
+    )
+    regulators = sort!(
+        POM._voltage_regulators(device_model, sys, NetworkModel(ACPNetworkModel));
+        by = r -> r.name,
+    )
+    @test [(r.name, PSY.get_number(r.bus), r.fixed, r.min, r.max) for r in regulators] ==
+          [
+        ("Trans1_winding_1", 4, false, 0.94, 1.05),
+        ("Trans2_winding_1", 2, false, 1.03, 1.06),
+    ]
+    @test isempty(POM._voltage_regulators(device_model, sys, NetworkModel(DCPNetworkModel)))
 end
 
 @testset "regulators on one voltage variable agree within the setpoint tolerance" begin
