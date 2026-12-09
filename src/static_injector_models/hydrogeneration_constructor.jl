@@ -103,7 +103,7 @@ function construct_device!(
     return
 end
 
-# The `"hydro_budget"` series of a run-of-river unit, and its shortage slack under `use_slacks`.
+# The `"hydro_budget"` series of a run-of-river unit, and its budget slack under `use_slacks`.
 function _add_hydro_budget_arguments!(
     container::OptimizationContainer,
     devices,
@@ -112,7 +112,7 @@ function _add_hydro_budget_arguments!(
     get_attribute(model, "hydro_budget") === true || return
     _add_hydro_budget_parameter!(container, EnergyBudgetTimeSeriesParameter, devices, model)
     get_use_slacks(model) || return
-    add_variables!(container, HydroEnergyShortageVariable, devices, model)
+    add_variables!(container, HydroBudgetSlackVariable, devices, model)
     return
 end
 

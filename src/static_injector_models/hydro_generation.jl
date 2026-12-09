@@ -85,10 +85,9 @@ end
 ############## ReservationVariable, HydroGen ####################
 get_variable_binary(::Type{ReservationVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroFormulation}) = true
 
-############## EnergyShortageVariable, HydroGen ####################
+############## Run-of-river budget formulations ####################
 # The run-of-river formulations that take the `"hydro_budget"` attribute.
 const RunOfRiverBudgetFormulation = Union{HydroDispatchRunOfRiver, HydroCommitmentRunOfRiver}
-get_variable_binary(::Type{HydroEnergyShortageVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroFormulation}) = false
 
 # HydroEnergySurplusVariable is modeled on HydroReservoir (below), never HydroGen:
 # same PSY6 reservoir-state move; get_storage_capacity on a HydroGen no longer exists.
@@ -1778,53 +1777,29 @@ function _hydro_budget_window_names(model::DeviceModel, windows)
     return collect(eachindex(windows))
 end
 
-# One energy slack per device and budget window, indexed by the last step of the window.
-function _add_hydro_budget_slack!(
-    container::OptimizationContainer,
-    ::Type{U},
-    devices::Vector{V},
-    model::DeviceModel{V},
-) where {U <: VariableType, V <: PSY.Component}
-    window_ends = last.(_hydro_budget_windows(container, model))
-    names = [PSY.get_name(d) for d in devices]
-    variable = add_variable_container!(container, U, V, names, window_ends; sparse = true)
-    jump_model = get_jump_model(container)
-    for name in names, t in window_ends
-        variable[(name, t)] = JuMP.@variable(
-            jump_model,
-            base_name = "$(nameof(U))_$(nameof(V))_{$(name), $(t)}",
-            lower_bound = 0.0
-        )
-    end
-    return
-end
-
 """
-Add the slack of the run-of-river energy budget: one energy value per budget window,
-indexed by the last time step of the window. The container is sparse, so each value is
-reported on that step.
-"""
-function add_variables!(
-    container::OptimizationContainer,
-    ::Type{HydroEnergyShortageVariable},
-    devices::Vector{V},
-    model::DeviceModel{V, W},
-) where {V <: PSY.HydroGen, W <: RunOfRiverBudgetFormulation}
-    _add_hydro_budget_slack!(container, HydroEnergyShortageVariable, devices, model)
-    return
-end
-
-"""
-Add the slack of the energy reservoir budget: one energy value per budget window, indexed
-by the last time step of the window, as for the run-of-river budget.
+Add the slack of a run-of-river or energy reservoir budget: one energy value per device and
+budget window, indexed by the last time step of the window. The container is sparse, so
+each value is reported on that step.
 """
 function add_variables!(
     container::OptimizationContainer,
     ::Type{HydroBudgetSlackVariable},
     devices::Vector{V},
-    model::DeviceModel{V, HydroEnergyModelReservoir},
-) where {V <: PSY.HydroReservoir}
-    _add_hydro_budget_slack!(container, HydroBudgetSlackVariable, devices, model)
+    model::DeviceModel{V},
+) where {V <: PSY.Component}
+    window_ends = last.(_hydro_budget_windows(container, model))
+    names = [PSY.get_name(d) for d in devices]
+    variable = add_variable_container!(
+        container, HydroBudgetSlackVariable, V, names, window_ends; sparse = true)
+    jump_model = get_jump_model(container)
+    for name in names, t in window_ends
+        variable[(name, t)] = JuMP.@variable(
+            jump_model,
+            base_name = "HydroBudgetSlackVariable_$(nameof(V))_{$(name), $(t)}",
+            lower_bound = 0.0
+        )
+    end
     return
 end
 
@@ -1880,7 +1855,7 @@ function add_constraints!(
     X <: AbstractNetworkModel,
 }
     slack = if get_use_slacks(model)
-        get_variable(container, HydroEnergyShortageVariable, V)
+        get_variable(container, HydroBudgetSlackVariable, V)
     else
         nothing
     end
@@ -2904,7 +2879,7 @@ function add_to_objective_function!(
     add_variable_cost!(container, ActivePowerVariable, devices, U)
     add_proportional_cost!(container, OnVariable, devices, U)
     if get_attribute(model, "hydro_budget") === true && get_use_slacks(model)
-        add_proportional_cost!(container, HydroEnergyShortageVariable, devices, model)
+        add_proportional_cost!(container, HydroBudgetSlackVariable, devices, model)
     end
     return
 end
@@ -2950,7 +2925,7 @@ function add_to_objective_function!(
 ) where {T <: PSY.HydroGen, U <: AbstractHydroDispatchFormulation}
     add_variable_cost!(container, ActivePowerVariable, devices, U)
     if get_attribute(model, "hydro_budget") === true && get_use_slacks(model)
-        add_proportional_cost!(container, HydroEnergyShortageVariable, devices, model)
+        add_proportional_cost!(container, HydroBudgetSlackVariable, devices, model)
     end
     return
 end
@@ -3062,32 +3037,12 @@ end
 # the penalty is per MWh and is not scaled by the step length.
 function add_proportional_cost!(
     container::OptimizationContainer,
-    ::Type{HydroEnergyShortageVariable},
-    devices::Vector{T},
-    model::DeviceModel{T, <:RunOfRiverBudgetFormulation},
-) where {T <: PSY.HydroGen}
-    _add_hydro_budget_slack_cost!(container, HydroEnergyShortageVariable, devices, model)
-    return
-end
-
-function add_proportional_cost!(
-    container::OptimizationContainer,
     ::Type{HydroBudgetSlackVariable},
     devices::Vector{T},
-    model::DeviceModel{T, HydroEnergyModelReservoir},
-) where {T <: PSY.HydroReservoir}
-    _add_hydro_budget_slack_cost!(container, HydroBudgetSlackVariable, devices, model)
-    return
-end
-
-function _add_hydro_budget_slack_cost!(
-    container::OptimizationContainer,
-    ::Type{U},
-    devices::Vector{T},
     model::DeviceModel{T},
-) where {U <: VariableType, T <: PSY.Component}
+) where {T <: PSY.Component}
     rate = get_slack_penalty(model) * get_global_normalization_constant(container)
-    variable = get_variable(container, U, T)
+    variable = get_variable(container, HydroBudgetSlackVariable, T)
     window_ends = last.(_hydro_budget_windows(container, model))
     for d in devices
         name = PSY.get_name(d)

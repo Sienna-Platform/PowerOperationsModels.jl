@@ -740,7 +740,7 @@ end
     base_power = IOM.get_global_normalization_constant(container)
     name = get_name(hy)
     # One slack for the single 24-hour window, indexed by its last step.
-    coef = obj_coef(container, HydroEnergyShortageVariable, HydroDispatch, name, 24)
+    coef = obj_coef(container, HydroBudgetSlackVariable, HydroDispatch, name, 24)
     @test coef == penalty * base_power
 end
 
@@ -760,7 +760,7 @@ end
     )
     @test !haskey(
         IOM.get_variables(container),
-        IOM.VariableKey(HydroEnergyShortageVariable, HydroDispatch),
+        IOM.VariableKey(HydroBudgetSlackVariable, HydroDispatch),
     )
 end
 
@@ -846,18 +846,18 @@ end
         mock_construct_device!(model, device_model)
         container = IOM.get_optimization_container(model)
         budget_key = IOM.ConstraintKey(EnergyBudgetConstraint, HydroDispatch)
-        slack_key = IOM.VariableKey(HydroEnergyShortageVariable, HydroDispatch)
+        slack_key = IOM.VariableKey(HydroBudgetSlackVariable, HydroDispatch)
         @test haskey(IOM.get_constraints(container), budget_key) == has_budget
         @test haskey(IOM.get_variables(container), slack_key) == has_budget
         has_budget || continue
         @test size(IOM.get_constraint(container, EnergyBudgetConstraint, HydroDispatch)) ==
               (1, 2)
         base_power = IOM.get_global_normalization_constant(container)
-        slack = IOM.get_variable(container, HydroEnergyShortageVariable, HydroDispatch)
+        slack = IOM.get_variable(container, HydroBudgetSlackVariable, HydroDispatch)
         @test Set(eachindex(slack)) == Set([(get_name(hy), 12), (get_name(hy), 24)])
         for t in (12, 24)
             coef = obj_coef(
-                container, HydroEnergyShortageVariable, HydroDispatch, get_name(hy), t)
+                container, HydroBudgetSlackVariable, HydroDispatch, get_name(hy), t)
             @test coef == penalty * base_power
         end
     end
@@ -918,7 +918,7 @@ end
     base_power = IOM.get_global_normalization_constant(container)
     name = get_name(hy)
     power = IOM.get_variable(container, ActivePowerVariable, HydroDispatch)
-    slack = IOM.get_variable(container, HydroEnergyShortageVariable, HydroDispatch)
+    slack = IOM.get_variable(container, HydroBudgetSlackVariable, HydroDispatch)
     budget = IOM.get_constraint(container, EnergyBudgetConstraint, HydroDispatch)
 
     steps_per_window = 144
@@ -1047,7 +1047,7 @@ end
 
     outputs = OptimizationProblemOutputs(model)
     power = read_variable(outputs, "ActivePowerVariable__HydroDispatch")
-    slack = read_variable(outputs, "HydroEnergyShortageVariable__HydroDispatch")
+    slack = read_variable(outputs, "HydroBudgetSlackVariable__HydroDispatch")
     @test slack[!, :DateTime] == power[!, :DateTime]
     window_ends = [12, 24]
     @test findall(!isnan, slack[!, :value]) == window_ends
@@ -1099,7 +1099,7 @@ end
                 use_slacks = true, attributes = Dict("hydro_budget" => true)),
         )
         container = IOM.get_optimization_container(model)
-        slack = IOM.get_variable(container, HydroEnergyShortageVariable, HydroTurbine)
+        slack = IOM.get_variable(container, HydroBudgetSlackVariable, HydroTurbine)
         @test all(JuMP.has_lower_bound, slack)
         @test JuMP.lower_bound(slack[name, 24]) == 0.0
     end
