@@ -890,19 +890,33 @@ struct WaterTargetConstraint <: ConstraintType end
 struct EnergyShortageVariableLimitsConstraint <: ConstraintType end
 
 """
-Struct to create the constraint that limits the budget for reservoir formulations.
+Struct to create the constraint that limits the energy a hydro generator or an energy
+reservoir releases. The budget series is energy per time step.
 
 For more information check [HydroPowerSimulations Formulations](@ref HydroPowerSimulations-Formulations).
 
-The specified constraint is formulated as:
+On a hydro generator, which has no reservoir and no efficiency, the budget caps the
+generation:
 
 ```math
-\\sum_{t \\in w} p^\\text{hy}_t \\le \\sum_{t \\in w} \\text{EnergyBudgetTimeSeriesParameter}_t + \\sum_{t \\in w} e^\\text{budget}_t,
+\\sum_{t \\in w} p^\\text{hy}_t \\Delta t \\le \\sum_{t \\in w} \\text{EnergyBudgetTimeSeriesParameter}_t + e^\\text{budget}_w,
 ```
+
+On an energy reservoir the budget caps the water energy drawn from it, not the energy
+delivered. A turbine or pump-turbine ``u`` generating ``p_{u,t}`` at turbine efficiency
+``\\eta_u`` draws ``p_{u,t} / \\eta_u``, and a pump-turbine ``k`` pumping ``p^\\text{pump}_{k,t}``
+out of the reservoir at pump efficiency ``\\eta^\\text{pump}_k`` draws ``\\eta^\\text{pump}_k p^\\text{pump}_{k,t}``:
+
+```math
+\\sum_{t \\in w} \\Delta t \\left( \\sum_{u} \\frac{p_{u,t}}{\\eta_u} + \\sum_{k} \\eta^\\text{pump}_k p^\\text{pump}_{k,t} \\right) \\le \\sum_{t \\in w} \\text{EnergyBudgetTimeSeriesParameter}_t + e^\\text{budget}_w
+```
+
+With an efficiency below 1 the reservoir budget is used up faster than the energy delivered.
 
 The row is built once per window ``w``: the whole horizon, or each block of `"hydro_budget_interval"` steps, which must be a multiple of the model resolution.
 Windows start at the first step of each solve, not at calendar boundaries, and a last window shorter than the interval is kept.
-With `use_slacks`, the slack ``e^\\text{budget}`` is [`HydroEnergyShortageVariable`](@ref) on a run-of-river unit and [`HydroBudgetSlackVariable`](@ref) on a reservoir; it costs `slack_penalty`.
+With `use_slacks`, each window gets one energy slack ``e^\\text{budget}_w`` (MWh): [`HydroEnergyShortageVariable`](@ref) on a run-of-river unit and [`HydroBudgetSlackVariable`](@ref) on a reservoir.
+Its cost is `slack_penalty` per MWh, whatever the model resolution.
 
 In a one-step model (an `EmulationModel`, or `horizon == resolution`) the row applies at every step.
 """
