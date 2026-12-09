@@ -713,9 +713,8 @@ struct HydroTurbineFlowRateVariable <: VariableType end
 
 """
 Struct to dispatch the creation of the common loading of a unit group of a
-`PSY.HydroPowerPlant`: the output or flow every committed unit of the group carries. One
-variable per group, named `"<plant>__g<N>"`, keyed on `PSY.HydroGen`, in the unit of the
-group's loading variable: system base for output, m3/s for flow.
+`PSY.HydroPowerPlant`: the output every committed unit of the group carries. One variable
+per group, named `"<plant>__g<N>"`, keyed on `PSY.HydroTurbine`.
 
 See [`EqualUnitLoading`](@ref).
 """
@@ -958,6 +957,7 @@ should_write_resulting_value(::Type{HydroTurbineFlowRateVariable}) = false
 
 convert_output_to_natural_units(::Type{ActivePowerVariable}) = true
 convert_output_to_natural_units(::Type{PowerAboveMinimumVariable}) = true
+convert_output_to_natural_units(::Type{UnitGroupLoadingVariable}) = true
 convert_output_to_natural_units(::Type{ActivePowerInVariable}) = true
 convert_output_to_natural_units(::Type{ActivePowerOutVariable}) = true
 convert_output_to_natural_units(::Type{EnergyVariable}) = true

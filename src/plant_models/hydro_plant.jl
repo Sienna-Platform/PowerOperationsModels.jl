@@ -1,94 +1,18 @@
-const UNIT_LOADING_VARIABLE_ATTRIBUTE = "loading_variable"
 const COMMITMENT_ORDER_ATTRIBUTE = "commitment_order"
 
 get_default_attributes(::Type{PSY.HydroPowerPlant}, ::Type{EqualUnitLoading}) =
-    Dict{String, Any}(
-        UNIT_LOADING_VARIABLE_ATTRIBUTE => "auto",
-        COMMITMENT_ORDER_ATTRIBUTE => false,
-    )
-
-abstract type UnitLoading end
-struct AutoLoading <: UnitLoading end
-struct PowerLoading <: UnitLoading end
-struct FlowLoading <: UnitLoading end
-
-const UNIT_LOADINGS = Dict{String, UnitLoading}(
-    "auto" => AutoLoading(),
-    "power" => PowerLoading(),
-    "flow" => FlowLoading(),
-)
-
-function unit_loading(model::PlantModel{PSY.HydroPowerPlant, EqualUnitLoading})
-    value = IOM.get_attribute(model, UNIT_LOADING_VARIABLE_ATTRIBUTE)
-    if !haskey(UNIT_LOADINGS, value)
-        throw(
-            IS.ConflictingInputsError(
-                "EqualUnitLoading attribute \"$(UNIT_LOADING_VARIABLE_ATTRIBUTE)\" is " *
-                "$(repr(value)); it must be one of " *
-                "$(join(repr.(sort!(collect(keys(UNIT_LOADINGS)))), ", ")).",
-            ),
-        )
-    end
-    return UNIT_LOADINGS[value]
-end
-
-loading_variable_type(
-    ::PowerLoading,
-    ::OptimizationContainer,
-    ::Type{<:PSY.HydroTurbine},
-) = ActivePowerVariable
-
-function loading_variable_type(
-    ::FlowLoading,
-    container::OptimizationContainer,
-    ::Type{D},
-) where {D <: PSY.HydroTurbine}
-    if !has_container_key(container, HydroTurbineFlowRateVariable, D)
-        throw(
-            IS.ConflictingInputsError(
-                "EqualUnitLoading attribute \"$(UNIT_LOADING_VARIABLE_ATTRIBUTE)\" is " *
-                "\"flow\", but the device model of $(nameof(D)) builds no " *
-                "HydroTurbineFlowRateVariable. Use a water formulation, or set the " *
-                "attribute to \"power\" or \"auto\".",
-            ),
-        )
-    end
-    return HydroTurbineFlowRateVariable
-end
-
-function loading_variable_type(
-    ::AutoLoading,
-    container::OptimizationContainer,
-    ::Type{D},
-) where {D <: PSY.HydroTurbine}
-    if has_container_key(container, HydroTurbineFlowRateVariable, D)
-        return HydroTurbineFlowRateVariable
-    else
-        return ActivePowerVariable
-    end
-end
+    Dict{String, Any}(COMMITMENT_ORDER_ATTRIBUTE => false)
 
 ##################################### Unit groups ##########################################
 
 """
 One unit group of a `PSY.HydroPowerPlant`: its identical members in commitment priority
-order, and the variable `V` the formulation holds equal across them.
+order.
 """
-struct UnitGroup{D <: PSY.HydroTurbine, V <: VariableType}
+struct UnitGroup
     plant_name::String
     number::Int
-    members::Vector{D}
-end
-
-function UnitGroup(
-    loading::UnitLoading,
-    container::OptimizationContainer,
-    plant_name::String,
-    number::Int,
-    members::Vector{D},
-) where {D <: PSY.HydroTurbine}
-    V = loading_variable_type(loading, container, D)
-    return UnitGroup{D, V}(plant_name, number, members)
+    members::Vector{PSY.HydroTurbine}
 end
 
 unit_group_name(group::UnitGroup) = "$(group.plant_name)__g$(group.number)"
@@ -116,19 +40,11 @@ end
 The unit groups of every `PSY.HydroPowerPlant` in `sys`, ordered by plant name and group
 number, with members in the priority order of the plant's `unit_group_map`.
 """
-function resolve_unit_groups(
-    container::OptimizationContainer,
-    sys::PSY.System,
-    model::PlantModel{PSY.HydroPowerPlant, EqualUnitLoading},
-)
-    loading = unit_loading(model)
+function resolve_unit_groups(sys::PSY.System)
     groups = UnitGroup[]
     for plant in sorted_hydro_plants(sys), number in sorted_unit_group_numbers(plant)
         members = PSY.get_components_in_unit_group(sys, plant, number)
-        push!(
-            groups,
-            UnitGroup(loading, container, PSY.get_name(plant), number, members),
-        )
+        push!(groups, UnitGroup(PSY.get_name(plant), number, members))
     end
     return groups
 end
@@ -265,6 +181,31 @@ check_unit_group_member(::DevicesModelContainer, label::String, member::PSY.Comp
         ),
     )
 
+# The device model builds variables only for the units its filter and subsystem select.
+function check_selected_units(
+    devices_template::DevicesModelContainer,
+    sys::PSY.System,
+    label::String,
+    members::Vector{D},
+) where {D <: PSY.HydroTurbine}
+    model = devices_template[nameof(D)]
+    selected = Set{String}(PSY.get_name(d) for d in get_available_components(model, sys))
+    for member in members
+        name = PSY.get_name(member)
+        if !(name in selected)
+            throw(
+                IS.ConflictingInputsError(
+                    "Unit $(name) of $(label) is not selected by the $(nameof(D)) " *
+                    "device model (its device filter or subsystem excludes it), so it " *
+                    "has no variables to load equally. Select every unit of the group, " *
+                    "or remove the unit from the group.",
+                ),
+            )
+        end
+    end
+    return
+end
+
 function check_identical_units(label::String, members::Vector{<:PSY.HydroTurbine})
     reference = first(members)
     for member in members[2:end], (field, getter) in UNIT_IDENTITY_FIELDS
@@ -312,7 +253,6 @@ function validate_plant_model(
     sys::PSY.System,
     devices_template::DevicesModelContainer,
 )
-    unit_loading(model)
     commitment_order(model)
     owners = Dict{Int, String}()
     for plant in sorted_hydro_plants(sys)
@@ -327,9 +267,15 @@ function validate_plant_model(
                     devices_template, label, resolve_unit(units, id, label))
             end
             members = PSY.get_components_in_unit_group(sys, plant, number)
+            check_selected_units(devices_template, sys, label, members)
             check_identical_units(label, members)
             check_shared_reservoirs(sys, label, members)
         end
+    end
+    if !isempty(owners) && commitment_order(model) &&
+       !has_commitment_variables(devices_template)
+        @warn "The HydroPowerPlant plant model sets \"$(COMMITMENT_ORDER_ATTRIBUTE)\" but the HydroTurbine device model has no commitment variable, so no commitment order rows are built. Use a commitment formulation for HydroTurbine to order the units." _group =
+            IOM.LOG_GROUP_MODELS_VALIDATION
     end
     if isempty(owners) && !isempty(get_duals(model))
         throw(
@@ -382,37 +328,13 @@ function commitment_term(
     )
 end
 
-# Whether the group's on status is the component status, with no commitment variable or
-# feedforward parameter: the precedence of `IOM.get_on_status`.
-function has_constant_commitment(
-    container::OptimizationContainer,
-    devices_template::DevicesModelContainer,
-    ::UnitGroup{D},
-) where {D <: PSY.HydroTurbine}
+# Whether the turbine device model decides the on status itself. A status it only receives,
+# as a feedforward parameter or the component status, cannot be ordered.
+function has_commitment_variables(devices_template::DevicesModelContainer)
+    D = PSY.HydroTurbine
     formulation = get_formulation(devices_template[nameof(D)])
-    commits =
-        IOM.uses_commitment_variables(D) && IOM.uses_commitment_formulation(formulation)
-    return !commits && !has_container_key(container, OnStatusParameter, D)
+    return IOM.uses_commitment_variables(D) && IOM.uses_commitment_formulation(formulation)
 end
-
-"""
-Upper limit of the loading variable of `device`: its maximum output in system base, or its
-maximum outflow in m3/s, the unit of `HydroTurbineFlowRateVariable`.
-"""
-loading_upper_limit(::Type{ActivePowerVariable}, device::PSY.HydroTurbine) =
-    PSY.get_active_power_limits(device, u"SU").max
-
-loading_upper_limit(::Type{HydroTurbineFlowRateVariable}, device::PSY.HydroTurbine) =
-    outflow_upper_limit(device, PSY.get_outflow_limits(device))
-
-outflow_upper_limit(::PSY.HydroTurbine, limits::PSY.MinMax) = limits.max
-outflow_upper_limit(device::PSY.HydroTurbine, ::Nothing) = throw(
-    IS.ConflictingInputsError(
-        "Unit $(PSY.get_name(device)) has no outflow_limits, which EqualUnitLoading " *
-        "needs to load a unit group on flow. Set them, or set the " *
-        "\"$(UNIT_LOADING_VARIABLE_ATTRIBUTE)\" attribute to \"power\".",
-    ),
-)
 
 ################################## Variables ###############################################
 
@@ -422,31 +344,22 @@ function add_variables!(
     groups::Vector{UnitGroup},
 )
     time_steps = get_time_steps(container)
+    jump_model = get_jump_model(container)
     names = String[unit_group_name(group) for group in groups]
     variable = add_variable_container!(
-        container, UnitGroupLoadingVariable, PSY.HydroGen, names, time_steps)
+        container, UnitGroupLoadingVariable, PSY.HydroTurbine, names, time_steps)
     for group in groups
-        add_group_loading_variables!(container, variable, group)
-    end
-    return
-end
-
-# Members are identical, so the first one's limit bounds the group's common loading.
-function add_group_loading_variables!(
-    container::OptimizationContainer,
-    variable,
-    group::UnitGroup{D, V},
-) where {D <: PSY.HydroTurbine, V <: VariableType}
-    jump_model = get_jump_model(container)
-    name = unit_group_name(group)
-    x_max = loading_upper_limit(V, first(group.members))
-    for t in get_time_steps(container)
-        variable[name, t] = JuMP.@variable(
-            jump_model,
-            base_name = "UnitGroupLoadingVariable_HydroGen_{$(name), $(t)}",
-            lower_bound = 0.0,
-            upper_bound = x_max,
-        )
+        name = unit_group_name(group)
+        # Members are identical, so the first one's limit bounds the common loading.
+        p_max = PSY.get_active_power_limits(first(group.members), u"SU").max
+        for t in time_steps
+            variable[name, t] = JuMP.@variable(
+                jump_model,
+                base_name = "UnitGroupLoadingVariable_HydroTurbine_{$(name), $(t)}",
+                lower_bound = 0.0,
+                upper_bound = p_max,
+            )
+        end
     end
     return
 end
@@ -460,69 +373,48 @@ function add_constraints!(
     devices_template::DevicesModelContainer,
 )
     time_steps = get_time_steps(container)
+    jump_model = get_jump_model(container)
     names = String[name for group in groups for name in unit_row_names(group)]
     upper = add_constraints_container!(
-        container, EqualUnitLoadingConstraint, PSY.HydroGen, names, time_steps;
+        container, EqualUnitLoadingConstraint, PSY.HydroTurbine, names, time_steps;
         meta = "ub")
     lower = add_constraints_container!(
-        container, EqualUnitLoadingConstraint, PSY.HydroGen, names, time_steps;
+        container, EqualUnitLoadingConstraint, PSY.HydroTurbine, names, time_steps;
         meta = "lb")
-    for group in groups
-        add_equal_loading_rows!(container, upper, lower, group, devices_template)
-    end
-    return
-end
-
-# Function barrier: the group's device and loading variable types are concrete here.
-function add_equal_loading_rows!(
-    container::OptimizationContainer,
-    upper,
-    lower,
-    group::UnitGroup{D, V},
-    devices_template::DevicesModelContainer,
-) where {D <: PSY.HydroTurbine, V <: VariableType}
-    time_steps = get_time_steps(container)
-    jump_model = get_jump_model(container)
-    loading = get_variable(container, V, D)
-    group_loading = get_variable(container, UnitGroupLoadingVariable, PSY.HydroGen)
-    group_name = unit_group_name(group)
-    for unit in group.members
+    power = get_variable(container, ActivePowerVariable, PSY.HydroTurbine)
+    group_loading = get_variable(container, UnitGroupLoadingVariable, PSY.HydroTurbine)
+    for group in groups, unit in group.members
+        group_name = unit_group_name(group)
         row = unit_row_name(group, unit)
         unit_name = PSY.get_name(unit)
-        x_max = loading_upper_limit(V, unit)
+        p_max = PSY.get_active_power_limits(unit, u"SU").max
         for t in time_steps
             unit_on = commitment_term(container, devices_template, unit, t)
             upper[row, t] = JuMP.@constraint(
                 jump_model,
-                loading[unit_name, t] <= group_loading[group_name, t]
+                power[unit_name, t] <= group_loading[group_name, t]
             )
             lower[row, t] = JuMP.@constraint(
                 jump_model,
-                group_loading[group_name, t] - loading[unit_name, t] <=
-                x_max * (1.0 - unit_on)
+                group_loading[group_name, t] - power[unit_name, t] <=
+                p_max * (1.0 - unit_on)
             )
         end
     end
     return
 end
 
-# Groups whose on status is constant have nothing to order and get no rows.
 function add_constraints!(
     container::OptimizationContainer,
     ::Type{UnitCommitmentOrderConstraint},
     groups::Vector{UnitGroup},
     devices_template::DevicesModelContainer,
 )
-    ordered =
-        filter(g -> !has_constant_commitment(container, devices_template, g), groups)
-    if isempty(ordered)
-        return
-    end
     time_steps = get_time_steps(container)
-    names = String[name for group in ordered for name in unit_pair_names(group)]
+    names = String[name for group in groups for name in unit_pair_names(group)]
     constraint = add_constraints_container!(
-        container, UnitCommitmentOrderConstraint, PSY.HydroGen, names, time_steps)
-    for group in ordered
+        container, UnitCommitmentOrderConstraint, PSY.HydroTurbine, names, time_steps)
+    for group in groups
         add_commitment_order_rows!(container, constraint, group, devices_template)
     end
     return
@@ -556,20 +448,20 @@ function add_constraint_dual!(
         constraint_keys = filter(
             k ->
                 get_entry_type(k) === constraint_type &&
-                    get_component_type(k) === PSY.HydroGen,
+                    get_component_type(k) === PSY.HydroTurbine,
             IOM.get_constraint_keys(container),
         )
         if isempty(constraint_keys)
             throw(
                 IS.InvalidValue(
                     "No constraint of type $(nameof(constraint_type)) is stored for " *
-                    "HydroGen; cannot assign a dual variable.",
+                    "HydroTurbine; cannot assign a dual variable.",
                 ),
             )
         end
         for key in constraint_keys
             add_dual_container!(
-                container, constraint_type, PSY.HydroGen,
+                container, constraint_type, PSY.HydroTurbine,
                 axes(get_constraint(container, key))[1], get_time_steps(container);
                 meta = key.meta,
             )

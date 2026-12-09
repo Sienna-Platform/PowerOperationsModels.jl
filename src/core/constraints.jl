@@ -1547,7 +1547,8 @@ struct PostContingencyDeploymentConstraint <: ConstraintType end
 Commitment order of a unit group of a `PSY.HydroPowerPlant`: a unit can only be on when the
 unit before it in the group's priority order is on, so the committed units are a prefix of
 that order. One row per adjacent pair, named `"<plant>__g<N>__<unit i>"`, keyed on
-`PSY.HydroGen`.
+`PSY.HydroTurbine`. Built only when the `HydroTurbine` device model has a commitment
+variable.
 
 ```math
 u_{i,t} \\ge u_{i+1,t}
@@ -1559,13 +1560,12 @@ struct UnitCommitmentOrderConstraint <: ConstraintType end
 
 """
 Equal loading of a unit group of a `PSY.HydroPowerPlant`: every unit that is on carries the
-group's common loading ``y`` ([`UnitGroupLoadingVariable`](@ref)) on its loading ``x``
-(output or flow). Rows `"ub"` and `"lb"`, one of each per unit, named
-`"<plant>__g<N>__<unit>"`, keyed on `PSY.HydroGen`. ``X^\\text{max}_i`` is the upper limit
-of the loading of unit ``i``.
+group's common loading ``y`` ([`UnitGroupLoadingVariable`](@ref)) on its output ``p``. Rows
+`"ub"` and `"lb"`, one of each per unit, named `"<plant>__g<N>__<unit>"`, keyed on
+`PSY.HydroTurbine`. ``P^\\text{max}_i`` is the maximum output of unit ``i``.
 
 ```math
-x_{i,t} \\le y_t, \\qquad y_t - x_{i,t} \\le X^\\text{max}_i (1 - u_{i,t})
+p_{i,t} \\le y_t, \\qquad y_t - p_{i,t} \\le P^\\text{max}_i (1 - u_{i,t})
 ```
 
 A unit that is off is released from the group. Under a dispatch formulation ``u`` is the

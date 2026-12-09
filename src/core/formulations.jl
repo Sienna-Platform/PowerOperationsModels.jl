@@ -970,13 +970,15 @@ the same loading: each one carries the group's [`UnitGroupLoadingVariable`](@ref
 unit starts first and stops last ([`UnitCommitmentOrderConstraint`](@ref)). The device
 models are left as built. Members are `PSY.HydroTurbine` units.
 
+Validation requires the members of a group to be identical and to share their reservoirs,
+so equal output is also equal flow under the water formulations.
+
 # Attributes
 
-  - `"loading_variable"` (default `"auto"`): the variable held equal. `"power"` is
-    `ActivePowerVariable`, `"flow"` is [`HydroTurbineFlowRateVariable`](@ref), and `"auto"`
-    is flow when the device formulation builds it and power otherwise.
   - `"commitment_order"` (default `false`): `true` builds the commitment order rows, so the
-    members of a group commit in the order the group lists them.
+    members of a group commit in the order the group lists them. The rows need a
+    `HydroTurbine` device model with a commitment variable; without one the attribute is
+    ignored with a warning.
 
 # Example
 

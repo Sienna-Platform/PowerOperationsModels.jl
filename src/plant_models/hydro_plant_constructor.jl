@@ -2,11 +2,11 @@ function construct_plant!(
     container::OptimizationContainer,
     sys::PSY.System,
     ::ArgumentConstructStage,
-    model::PlantModel{PSY.HydroPowerPlant, EqualUnitLoading},
+    ::PlantModel{PSY.HydroPowerPlant, EqualUnitLoading},
     ::DevicesModelContainer,
     ::NetworkModel{<:AbstractNetworkModel},
 )
-    groups = resolve_unit_groups(container, sys, model)
+    groups = resolve_unit_groups(sys)
     if isempty(groups)
         return
     end
@@ -22,12 +22,12 @@ function construct_plant!(
     devices_template::DevicesModelContainer,
     ::NetworkModel{<:AbstractNetworkModel},
 )
-    groups = resolve_unit_groups(container, sys, model)
+    groups = resolve_unit_groups(sys)
     if isempty(groups)
         return
     end
     add_constraints!(container, EqualUnitLoadingConstraint, groups, devices_template)
-    if commitment_order(model)
+    if commitment_order(model) && has_commitment_variables(devices_template)
         add_constraints!(
             container, UnitCommitmentOrderConstraint, groups, devices_template)
     end
