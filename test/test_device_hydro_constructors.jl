@@ -1374,6 +1374,52 @@ end
     end
 end
 
+@testset "Hydro models reject turbine-reservoir links across subsystems" begin
+    function scoped_template(turbine_formulation, reservoir_formulation)
+        template = PowerOperationsProblemTemplate()
+        turbine_model = DeviceModel(HydroTurbine, turbine_formulation)
+        reservoir_model = DeviceModel(HydroReservoir, reservoir_formulation)
+        IOM.set_subsystem!(turbine_model, "A")
+        IOM.set_subsystem!(reservoir_model, "A")
+        set_device_model!(template, turbine_model)
+        set_device_model!(template, reservoir_model)
+        set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
+        set_device_model!(template, PowerLoad, StaticPowerLoad)
+        return template
+    end
+    for (fixture, make_pair_b, turbine_formulation, reservoir_formulation) in (
+        (
+            "c_sys5_hy_turbine_head",
+            _water_pair_b,
+            HydroTurbineWaterLinearDispatch,
+            HydroWaterModelReservoir,
+        ),
+        (
+            "c_sys5_hy_turbine_energy",
+            _energy_pair_b,
+            HydroTurbineEnergyDispatch,
+            HydroEnergyModelReservoir,
+        ),
+    )
+        template = scoped_template(turbine_formulation, reservoir_formulation)
+        sys, pairs = _two_subsystem_hydro_sys(fixture, make_pair_b)
+        model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+        @test isnothing(POM.validate_template(model))
+        # An in-scope reservoir feeds a turbine outside the subsystem.
+        sys, pairs = _two_subsystem_hydro_sys(fixture, make_pair_b)
+        set_downstream_turbines!(first(pairs.A), [last(pairs.A), last(pairs.B)])
+        template = scoped_template(turbine_formulation, reservoir_formulation)
+        model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+        @test_throws IS.ConflictingInputsError POM.validate_template(model)
+    end
+    # An in-scope water turbine draws from a reservoir outside the subsystem.
+    sys, pairs = _two_subsystem_hydro_sys("c_sys5_hy_turbine_head", _water_pair_b)
+    set_downstream_turbines!(first(pairs.B), [last(pairs.B), last(pairs.A)])
+    template = scoped_template(HydroTurbineWaterLinearDispatch, HydroWaterModelReservoir)
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test_throws IS.ConflictingInputsError POM.validate_template(model)
+end
+
 @testset "Hydro reservoir formulations reject unsupported level data types" begin
     energy_sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")
     head_sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
