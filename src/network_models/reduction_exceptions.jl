@@ -3,7 +3,7 @@ Buses that must survive PNM network reductions because something the template mo
 is pinned to them. One rule per method.
 
 This set is the sole authority on reduction exceptions: the buses of the components that the
-`irreducible_buses` selector of the `NetworkModel` selects, plus the buses these rules derive. PNM's own `_collect_protected_buses`
+`irreducible_components` selector of the `NetworkModel` selects, plus the buses these rules derive. PNM's own `_collect_protected_buses`
 protects every system Outage; this protects only what the template actually models, so a
 contingency the model never enforces cannot block a reduction.
 =#
@@ -62,7 +62,7 @@ function _collect_reduction_exceptions(
     @debug "Collecting reduction exceptions" _group =
         IOM.LOG_GROUP_NETWORK_CONSTRUCTION
     # Seeded with the caller's own selection; the template's rules add to them.
-    buses = PNM.get_irreducible_bus_numbers(sys, get_irreducible_buses(network_model))
+    buses = PNM.get_irreducible_bus_numbers(sys, get_irreducible_components(network_model))
     _pin_dc_converter_buses!(buses, sys)
     _pin_regulated_buses!(buses, sys)
     _pin_distribution_factor_buses!(buses, network_model, sys)

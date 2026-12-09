@@ -868,6 +868,8 @@ The specified constraint is formulated as:
 ```math
 e_t + e^\\text{shortage} + e^\\text{surplus} = \\text{EnergyTargetTimeSeriesParameter}_t, \\quad \\forall t \\in \\{1,\\dots, T\\}
 ```
+
+In a one-step model (an `EmulationModel`, or `horizon == resolution`) the row applies at every step.
 """
 struct EnergyTargetConstraint <: ConstraintType end
 
@@ -881,6 +883,8 @@ The specified constraint is formulated as:
 ```math
 l_t + l^\\text{shortage} + l^\\text{surplus} = \\text{WaterTargetTimeSeriesParameter}_t, \\quad \\forall t \\in \\{1,\\dots, T\\}
 ```
+
+In a one-step model (an `EmulationModel`, or `horizon == resolution`) the row applies at every step.
 """
 struct WaterTargetConstraint <: ConstraintType end
 struct EnergyShortageVariableLimitsConstraint <: ConstraintType end
@@ -895,7 +899,7 @@ On a hydro generator, which has no reservoir and no efficiency, the budget caps 
 generation:
 
 ```math
-\\sum_{t=1}^T p^\\text{hy}_t \\Delta t \\le \\sum_{t=1}^T \\text{EnergyBudgetTimeSeriesParameter}_t,
+\\sum_{t \\in w} p^\\text{hy}_t \\Delta t \\le \\sum_{t \\in w} \\text{EnergyBudgetTimeSeriesParameter}_t + e^\\text{budget}_w,
 ```
 
 On an energy reservoir the budget caps the water energy drawn from it, not the energy
@@ -904,10 +908,17 @@ delivered. A turbine or pump-turbine ``u`` generating ``p_{u,t}`` at turbine eff
 out of the reservoir at pump efficiency ``\\eta^\\text{pump}_k`` draws ``\\eta^\\text{pump}_k p^\\text{pump}_{k,t}``:
 
 ```math
-\\sum_{t=1}^T \\Delta t \\left( \\sum_{u} \\frac{p_{u,t}}{\\eta_u} + \\sum_{k} \\eta^\\text{pump}_k p^\\text{pump}_{k,t} \\right) \\le \\sum_{t=1}^T \\text{EnergyBudgetTimeSeriesParameter}_t
+\\sum_{t \\in w} \\Delta t \\left( \\sum_{u} \\frac{p_{u,t}}{\\eta_u} + \\sum_{k} \\eta^\\text{pump}_k p^\\text{pump}_{k,t} \\right) \\le \\sum_{t \\in w} \\text{EnergyBudgetTimeSeriesParameter}_t + e^\\text{budget}_w
 ```
 
 With an efficiency below 1 the reservoir budget is used up faster than the energy delivered.
+
+The row is built once per window ``w``: the whole horizon, or each consecutive window of length `"hydro_budget_interval"`, a fixed period such as `Hour(4)` that is a whole multiple of the model resolution.
+Windows start at the first step of each solve, not at calendar boundaries, and a last window shorter than the interval is kept.
+With `use_slacks`, each window gets one energy slack ``e^\\text{budget}_w`` (MWh), [`HydroBudgetSlackVariable`](@ref).
+Its cost is `slack_penalty` per MWh, whatever the model resolution.
+
+In a one-step model (an `EmulationModel`, or `horizon == resolution`) the row applies at every step.
 """
 struct EnergyBudgetConstraint <: ConstraintType end
 """
@@ -918,8 +929,14 @@ For more information check [HydroPowerSimulations Formulations](@ref HydroPowerS
 The specified constraint is formulated as:
 
 ```math
-\\sum_{t=1}^T f^\\text{hy}_t \\le \\sum_{t=1}^T \\text{WaterBudgetTimeSeriesParameter}_t,
+\\sum_{t \\in w} f^\\text{hy}_t \\le \\sum_{t \\in w} \\text{WaterBudgetTimeSeriesParameter}_t,
 ```
+
+The row is built once per window ``w``: the whole horizon, or each consecutive window of length `"hydro_budget_interval"`, a fixed period such as `Hour(4)` that is a whole multiple of the model resolution.
+Windows start at the first step of each solve, not at calendar boundaries, and a last window shorter than the interval is kept.
+The row has no slack.
+
+In a one-step model (an `EmulationModel`, or `horizon == resolution`) the row applies at every step.
 """
 struct WaterBudgetConstraint <: ConstraintType end
 struct EnergyCapacityConstraint <: ConstraintType end

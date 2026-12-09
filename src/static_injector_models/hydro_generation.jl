@@ -85,10 +85,9 @@ end
 ############## ReservationVariable, HydroGen ####################
 get_variable_binary(::Type{ReservationVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroFormulation}) = true
 
-############## EnergyShortageVariable, HydroGen ####################
+############## Run-of-river budget formulations ####################
 # The run-of-river formulations that take the `"hydro_budget"` attribute.
 const RunOfRiverBudgetFormulation = Union{HydroDispatchRunOfRiver, HydroCommitmentRunOfRiver}
-get_variable_binary(::Type{HydroEnergyShortageVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroFormulation}) = false
 
 # HydroEnergySurplusVariable is modeled on HydroReservoir (below), never HydroGen:
 # same PSY6 reservoir-state move; get_storage_capacity on a HydroGen no longer exists.
@@ -202,6 +201,75 @@ function get_variable_lower_bound(::Type{HydroReservoirVolumeVariable}, d::PSY.H
         end
     end
     return 0.0
+end
+
+############## Supported reservoir level data types ####################
+supported_level_data_types(::Type{HydroEnergyModelReservoir}) =
+    (PSY.ReservoirDataType.ENERGY,)
+supported_level_data_types(::Type{HydroWaterModelReservoir}) = (
+    PSY.ReservoirDataType.HEAD,
+    PSY.ReservoirDataType.USABLE_VOLUME,
+    PSY.ReservoirDataType.TOTAL_VOLUME,
+)
+supported_level_data_types(
+    ::Type{<:Union{HydroTurbineWaterLinearDispatch, HydroTurbineWaterLinearCommitment}},
+) = (
+    PSY.ReservoirDataType.HEAD,
+    PSY.ReservoirDataType.USABLE_VOLUME,
+    PSY.ReservoirDataType.TOTAL_VOLUME,
+)
+
+############## Maximum head of a reservoir ####################
+_max_head(res::PSY.HydroReservoir) = _max_head(res, Val(PSY.get_level_data_type(res)))
+_max_head(res::PSY.HydroReservoir, ::Val{PSY.ReservoirDataType.HEAD}) =
+    PSY.get_storage_level_limits(res).max
+function _max_head(
+    res::PSY.HydroReservoir,
+    ::Union{
+        Val{PSY.ReservoirDataType.USABLE_VOLUME},
+        Val{PSY.ReservoirDataType.TOTAL_VOLUME},
+    },
+)
+    return _volume_to_head(
+        PSY.get_head_to_volume_factor(res),
+        PSY.get_storage_level_limits(res).max,
+        res,
+    )
+end
+
+function _volume_to_head(f::IS.LinearFunctionData, volume::Float64, res::PSY.HydroReservoir)
+    slope = IS.get_proportional_term(f)
+    slope > 0.0 || throw(
+        ArgumentError(
+            "HydroReservoir $(PSY.get_name(res)) has a non-increasing \
+            head_to_volume_factor (slope $(slope)); cannot convert its volume level \
+            limits to head.",
+        ),
+    )
+    return (volume - IS.get_constant_term(f)) / slope
+end
+
+function _volume_to_head(f::IS.FunctionData, ::Float64, res::PSY.HydroReservoir)
+    throw(
+        ArgumentError(
+            "HydroReservoir $(PSY.get_name(res)) has a head_to_volume_factor of type \
+            $(nameof(typeof(f))); only LinearFunctionData can convert its volume level \
+            limits to head.",
+        ),
+    )
+end
+
+function _head_to_volume(f::IS.LinearFunctionData, head, ::PSY.HydroReservoir)
+    return IS.get_proportional_term(f) * head + IS.get_constant_term(f)
+end
+
+function _head_to_volume(f::IS.FunctionData, head, res::PSY.HydroReservoir)
+    throw(
+        ArgumentError(
+            "HydroReservoir $(PSY.get_name(res)) has a head_to_volume_factor of type \
+            $(nameof(typeof(f))); only LinearFunctionData can convert its head to volume.",
+        ),
+    )
 end
 
 ########################### Parameter related set functions ################################
@@ -324,7 +392,7 @@ function initial_condition_default(
     if (PSY.get_level_data_type(d) == PSY.ReservoirDataType.USABLE_VOLUME) || (PSY.get_level_data_type(d) == PSY.ReservoirDataType.TOTAL_VOLUME)
         return PSY.get_initial_level(d) * PSY.get_storage_level_limits(d).max * M3_TO_KM3
     else
-        return PSY.get_initial_level(d) * PSY.get_storage_level_limits(d).max * PSY.get_proportional_term(PSY.get_head_to_volume_factor(d)) * M3_TO_KM3
+        return _head_to_volume(PSY.get_head_to_volume_factor(d), PSY.get_initial_level(d) * PSY.get_storage_level_limits(d).max, d) * M3_TO_KM3
     end
 end
 initial_condition_variable(::InitialReservoirVolume, d::PSY.HydroReservoir, ::AbstractHydroFormulation) = HydroReservoirVolumeVariable()
@@ -491,6 +559,7 @@ for D in (HydroDispatchRunOfRiver, HydroCommitmentRunOfRiver)
         return Dict{String, Any}(
             "reservation" => false,
             "hydro_budget" => false,
+            "hydro_budget_interval" => nothing,
             RELAX_BINARIES_ATTRIBUTE => false,
         )
     end
@@ -554,6 +623,7 @@ function get_default_attributes(
     return Dict{String, Any}(
         "energy_target" => false,
         "hydro_budget" => false,
+        "hydro_budget_interval" => nothing,
         RELAX_BINARIES_ATTRIBUTE => false,
     )
 end
@@ -565,6 +635,7 @@ function get_default_attributes(
     return Dict{String, Any}(
         "hydro_target" => false,
         "hydro_budget" => false,
+        "hydro_budget_interval" => nothing,
         RELAX_BINARIES_ATTRIBUTE => false,
     )
 end
@@ -1659,21 +1730,27 @@ _fixed_level_limits(limits) = limits
 _fixed_level_limits(::IS.TimeSeriesKey) =
     error("Level limits are not supported with timeseries yet")
 
-# The windows a run-of-river budget is enforced over: one per `"hydro_budget_interval"`, or
-# the whole horizon without one.
+# The windows a budget row is enforced over: one per `"hydro_budget_interval"` from the first
+# step of the model, or the whole horizon. A last window shorter than the interval is kept.
+function _hydro_budget_windows(container::OptimizationContainer, model::DeviceModel)
+    return _hydro_budget_windows(
+        get_time_steps(container),
+        get_attribute(model, "hydro_budget_interval"),
+        get_resolution(container),
+        model,
+    )
+end
+
+_hydro_budget_windows(time_steps, ::Nothing, ::Dates.Period, ::DeviceModel) = [time_steps]
+
 function _hydro_budget_windows(
-    container::OptimizationContainer,
-    model::DeviceModel{V, W},
-) where {V <: PSY.HydroGen, W <: RunOfRiverBudgetFormulation}
-    time_steps = get_time_steps(container)
-    interval = get_attribute(model, "hydro_budget_interval")
-    if isnothing(interval)
-        return [time_steps]
-    end
-    resolution = get_resolution(container)
-    interval_ms = Dates.Millisecond(interval).value
-    resolution_ms = Dates.Millisecond(resolution).value
-    if interval_ms < resolution_ms || !iszero(interval_ms % resolution_ms)
+    time_steps,
+    interval,
+    resolution::Dates.Period,
+    ::DeviceModel{V, W},
+) where {V, W}
+    steps, remainder = _budget_interval_steps(interval, resolution)
+    if steps < 1 || !iszero(remainder)
         throw(
             IS.ConflictingInputsError(
                 "The \"hydro_budget_interval\" attribute of the DeviceModel{$(nameof(V)), " *
@@ -1683,8 +1760,14 @@ function _hydro_budget_windows(
             ),
         )
     end
-    return collect(Iterators.partition(time_steps, interval_ms ÷ resolution_ms))
+    return collect(Iterators.partition(time_steps, steps))
 end
+
+# A calendar period (Month, Year) or a value that is not a period has no fixed length.
+# Nanoseconds convert every fixed period exactly.
+_budget_interval_steps(::Any, ::Dates.Period) = (0, 0)
+_budget_interval_steps(interval::Dates.FixedPeriod, resolution::Dates.Period) =
+    divrem(Dates.Nanosecond(interval).value, Dates.Nanosecond(resolution).value)
 
 # The second axis of the budget constraint: `"horizon"`, or the window number.
 function _hydro_budget_window_names(model::DeviceModel, windows)
@@ -1695,27 +1778,62 @@ function _hydro_budget_window_names(model::DeviceModel, windows)
 end
 
 """
-Add the slack of the run-of-river energy budget: one energy value per budget window,
-indexed by the last time step of the window. The container is sparse, so each value is
-reported on that step.
+Add the slack of a run-of-river or energy reservoir budget: one energy value per device and
+budget window, indexed by the last time step of the window. The container is sparse, so
+each value is reported on that step.
 """
 function add_variables!(
     container::OptimizationContainer,
-    ::Type{HydroEnergyShortageVariable},
+    ::Type{HydroBudgetSlackVariable},
     devices::Vector{V},
-    model::DeviceModel{V, W},
-) where {V <: PSY.HydroGen, W <: RunOfRiverBudgetFormulation}
+    model::DeviceModel{V},
+) where {V <: PSY.Component}
     window_ends = last.(_hydro_budget_windows(container, model))
     names = [PSY.get_name(d) for d in devices]
     variable = add_variable_container!(
-        container, HydroEnergyShortageVariable, V, names, window_ends; sparse = true)
+        container, HydroBudgetSlackVariable, V, names, window_ends; sparse = true)
     jump_model = get_jump_model(container)
     for name in names, t in window_ends
         variable[(name, t)] = JuMP.@variable(
             jump_model,
-            base_name = "HydroEnergyShortageVariable_$(nameof(V))_{$(name), $(t)}",
+            base_name = "HydroBudgetSlackVariable_$(nameof(V))_{$(name), $(t)}",
             lower_bound = 0.0
         )
+    end
+    return
+end
+
+_budget_slack_term(::Nothing, ::String, window) = 0.0
+_budget_slack_term(slack, name::String, window) = slack[name, last(window)]
+
+# One row per device and window: scale * sum(use) <= sum(budget) + slack.
+function _add_hydro_budget_rows!(
+    container::OptimizationContainer,
+    ::Type{C},
+    devices::Vector{V},
+    model::DeviceModel,
+    use,
+    scale::Float64,
+    param_container,
+    slack,
+) where {C <: ConstraintType, V <: PSY.Component}
+    windows = _hydro_budget_windows(container, model)
+    window_names = _hydro_budget_window_names(model, windows)
+    names = [PSY.get_name(d) for d in devices]
+    constraint = add_constraints_container!(container, C, V, names, window_names)
+    multiplier = get_multiplier_array(param_container)
+    jump_model = get_jump_model(container)
+    for name in names
+        # References, not values: a recurrent build updates the parameter between solves.
+        param = get_parameter_column_refs(param_container, name)
+        for (w, window) in zip(window_names, windows)
+            constraint[name, w] = JuMP.@constraint(
+                jump_model,
+                scale * sum(use[name, t] for t in window) <=
+                sum(multiplier[name, t] * param[t] for t in window) +
+                _budget_slack_term(slack, name, window)
+            )
+        end
     end
     return
 end
@@ -1737,36 +1855,21 @@ function add_constraints!(
     W <: RunOfRiverBudgetFormulation,
     X <: AbstractNetworkModel,
 }
-    set_name = [PSY.get_name(d) for d in devices]
-    variable_out = get_variable(container, ActivePowerVariable, V)
-    param_container = get_parameter(container, EnergyBudgetTimeSeriesParameter, V)
-    multiplier = get_multiplier_array(param_container)
-    jump_model = get_jump_model(container)
-    fraction_of_hour = IOM.get_resolution_in_hours(container)
-
-    slacks = if get_use_slacks(model)
-        get_variable(container, HydroEnergyShortageVariable, V)
+    slack = if get_use_slacks(model)
+        get_variable(container, HydroBudgetSlackVariable, V)
     else
         nothing
     end
-    slack_term(name, window) = isnothing(slacks) ? 0.0 : slacks[name, last(window)]
-
-    windows = _hydro_budget_windows(container, model)
-    window_names = _hydro_budget_window_names(model, windows)
-    constraint = add_constraints_container!(
-        container, EnergyBudgetConstraint, V, set_name, window_names)
-    for d in devices
-        name = PSY.get_name(d)
-        param = get_parameter_column_values(param_container, name)
-        for (w, window) in zip(window_names, windows)
-            constraint[name, w] = JuMP.@constraint(
-                jump_model,
-                fraction_of_hour * sum(variable_out[name, t] for t in window) <=
-                sum(multiplier[name, t] * param[t] for t in window) +
-                slack_term(name, window)
-            )
-        end
-    end
+    _add_hydro_budget_rows!(
+        container,
+        EnergyBudgetConstraint,
+        devices,
+        model,
+        get_variable(container, ActivePowerVariable, V),
+        IOM.get_resolution_in_hours(container),
+        get_parameter(container, EnergyBudgetTimeSeriesParameter, V),
+        slack,
+    )
     return
 end
 
@@ -1775,8 +1878,8 @@ This function define the budget constraint for the
 reservoir energy budget formulation. The budget series is energy per time step, and it
 caps the water energy drawn from the reservoir (`TotalHydroPowerReservoirOutgoing`): each
 downstream turbine and pump-turbine draws `P / η`, and each pump-turbine pumping out of the
-reservoir draws `η_pump * P_pump`.
-`` sum(Δt * (sum(P[u, t] / η[u]) + sum(η_pump[k] * P_pump[k, t]))) <= sum(Budget[t]) ``
+reservoir draws `η_pump * P_pump`. The slack is energy per budget window.
+`` sum(Δt * (sum(P[u, t] / η[u]) + sum(η_pump[k] * P_pump[k, t]))) <= sum(Budget[t]) + slack ``
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -1790,39 +1893,28 @@ function add_constraints!(
     W <: HydroEnergyModelReservoir,
     X <: AbstractNetworkModel,
 }
-    time_steps = get_time_steps(container)
-    set_name = [PSY.get_name(d) for d in devices]
-    constraint =
-        add_constraints_container!(
-            container, EnergyBudgetConstraint, V, set_name, ["horizon"])
-
-    total_power_out = get_expression(container, TotalHydroPowerReservoirOutgoing, V)
-    param_container = get_parameter(container, EnergyBudgetTimeSeriesParameter, V)
-    multiplier = get_multiplier_array(param_container)
-    fraction_of_hour = IOM.get_resolution_in_hours(container)
-
-    for d in devices
-        name = PSY.get_name(d)
-        if get_use_slacks(model)
-            slack_var =
-                sum(get_variable(container, HydroEnergyShortageVariable, V)[name, :])
-        else
-            slack_var = 0.0
-        end
-        param = get_parameter_column_values(param_container, name)
-        constraint[name, "horizon"] = JuMP.@constraint(
-            container.JuMPmodel,
-            sum([total_power_out[name, t] for t in time_steps]) * fraction_of_hour <=
-            sum([multiplier[name, t] * param[t] for t in time_steps]) + slack_var
-        )
+    slack = if get_use_slacks(model)
+        get_variable(container, HydroBudgetSlackVariable, V)
+    else
+        nothing
     end
+    _add_hydro_budget_rows!(
+        container,
+        EnergyBudgetConstraint,
+        devices,
+        model,
+        get_expression(container, TotalHydroPowerReservoirOutgoing, V),
+        IOM.get_resolution_in_hours(container),
+        get_parameter(container, EnergyBudgetTimeSeriesParameter, V),
+        slack,
+    )
     return
 end
 
 """
 This function define the budget constraint for the
 active power budget formulation.
-`` sum(f[t]) <= Budget ``
+`` sum(f[t]) <= Budget ``, per `hydro_budget_interval` window.
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -1836,25 +1928,16 @@ function add_constraints!(
     W <: HydroWaterModelReservoir,
     X <: AbstractNetworkModel,
 }
-    time_steps = get_time_steps(container)
-    set_name = [PSY.get_name(d) for d in devices]
-    constraint =
-        add_constraints_container!(
-            container, WaterBudgetConstraint, V, set_name, ["horizon"])
-
-    total_flow_out = get_expression(container, TotalHydroFlowRateReservoirOutgoing, V)
-    param_container = get_parameter(container, WaterBudgetTimeSeriesParameter, V)
-    multiplier = get_multiplier_array(param_container)
-
-    for d in devices
-        name = PSY.get_name(d)
-        param = get_parameter_column_values(param_container, name)
-        constraint[name, "horizon"] = JuMP.@constraint(
-            container.JuMPmodel,
-            sum([total_flow_out[name, t] for t in time_steps]) <=
-            sum([multiplier[name, t] * param[t] for t in time_steps])
-        )
-    end
+    _add_hydro_budget_rows!(
+        container,
+        WaterBudgetConstraint,
+        devices,
+        model,
+        get_expression(container, TotalHydroFlowRateReservoirOutgoing, V),
+        1.0,
+        get_parameter(container, WaterBudgetTimeSeriesParameter, V),
+        nothing,
+    )
     return
 end
 
@@ -2137,11 +2220,12 @@ function add_constraints!(
 
     for d in devices
         name = PSY.get_name(d)
-        h2v_factor = PSY.get_proportional_term(PSY.get_head_to_volume_factor(d))
+        h2v_factor = PSY.get_head_to_volume_factor(d)
         for t in time_steps
             constraint[name, t] = JuMP.@constraint(
                 container.JuMPmodel,
-                volume[name, t] == h2v_factor * head[name, t] * M3_TO_KM3
+                volume[name, t] ==
+                _head_to_volume(h2v_factor, head[name, t], d) * M3_TO_KM3
             )
         end
     end
@@ -2188,7 +2272,7 @@ function add_constraints!(
                 sum(
                     (
                         fraction_max_head * (
-                            PSY.get_storage_level_limits(res).max -
+                            _max_head(res) -
                             PSY.get_intake_elevation(res)
                         ) +
                         PSY.get_intake_elevation(res) -
@@ -2796,7 +2880,7 @@ function add_to_objective_function!(
     add_variable_cost!(container, ActivePowerVariable, devices, U)
     add_proportional_cost!(container, OnVariable, devices, U)
     if get_attribute(model, "hydro_budget") === true && get_use_slacks(model)
-        add_proportional_cost!(container, HydroEnergyShortageVariable, devices, model)
+        add_proportional_cost!(container, HydroBudgetSlackVariable, devices, model)
     end
     return
 end
@@ -2842,7 +2926,7 @@ function add_to_objective_function!(
 ) where {T <: PSY.HydroGen, U <: AbstractHydroDispatchFormulation}
     add_variable_cost!(container, ActivePowerVariable, devices, U)
     if get_attribute(model, "hydro_budget") === true && get_use_slacks(model)
-        add_proportional_cost!(container, HydroEnergyShortageVariable, devices, model)
+        add_proportional_cost!(container, HydroBudgetSlackVariable, devices, model)
     end
     return
 end
@@ -2860,6 +2944,9 @@ function add_to_objective_function!(
     if get_use_slacks(model)
         add_proportional_cost!(container, HydroBalanceShortageVariable, devices, model)
         add_proportional_cost!(container, HydroBalanceSurplusVariable, devices, model)
+        if get_attribute(model, "hydro_budget")
+            add_proportional_cost!(container, HydroBudgetSlackVariable, devices, model)
+        end
     end
     return
 end
@@ -2947,16 +3034,16 @@ function add_proportional_cost!(
     return
 end
 
-# The run-of-river budget slack costs the `slack_penalty` at the last step of each window.
-# It is energy, so the penalty is per MWh and is not scaled by the step length.
+# A budget slack costs the `slack_penalty` at the last step of each window. It is energy, so
+# the penalty is per MWh and is not scaled by the step length.
 function add_proportional_cost!(
     container::OptimizationContainer,
-    ::Type{HydroEnergyShortageVariable},
+    ::Type{HydroBudgetSlackVariable},
     devices::Vector{T},
-    model::DeviceModel{T, <:RunOfRiverBudgetFormulation},
-) where {T <: PSY.HydroGen}
+    model::DeviceModel{T},
+) where {T <: PSY.Component}
     rate = get_slack_penalty(model) * get_global_normalization_constant(container)
-    variable = get_variable(container, HydroEnergyShortageVariable, T)
+    variable = get_variable(container, HydroBudgetSlackVariable, T)
     window_ends = last.(_hydro_budget_windows(container, model))
     for d in devices
         name = PSY.get_name(d)

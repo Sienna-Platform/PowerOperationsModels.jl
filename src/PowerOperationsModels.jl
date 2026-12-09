@@ -739,6 +739,7 @@ export HydroReservoirVolumeVariable
 export HydroTurbineFlowRateVariable
 export HydroBalanceShortageVariable
 export HydroBalanceSurplusVariable
+export HydroBudgetSlackVariable
 export ActivePowerPumpVariable
 
 ######## Hydro Aux Variables ########

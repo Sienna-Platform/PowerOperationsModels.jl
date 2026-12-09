@@ -283,7 +283,7 @@ function _scheduled_ybus(
     return PNM.Ybus(
         sys;
         closed_switches = closed_switches,
-        irreducible_buses = POM._scheduled_branch_selector(scheduled),
+        irreducible_components = POM._scheduled_branch_selector(scheduled),
     )
 end
 

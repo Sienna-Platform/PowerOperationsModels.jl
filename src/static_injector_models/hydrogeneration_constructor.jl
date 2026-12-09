@@ -103,16 +103,32 @@ function construct_device!(
     return
 end
 
-# The `"hydro_budget"` series of a run-of-river unit, and its shortage slack under `use_slacks`.
+# The `"hydro_budget"` series of a run-of-river unit, and its budget slack under `use_slacks`.
 function _add_hydro_budget_arguments!(
     container::OptimizationContainer,
     devices,
     model::DeviceModel{H, D},
 ) where {H <: PSY.HydroGen, D <: AbstractHydroFormulation}
     get_attribute(model, "hydro_budget") === true || return
-    add_parameters!(container, EnergyBudgetTimeSeriesParameter, devices, model)
+    _add_hydro_budget_parameter!(container, EnergyBudgetTimeSeriesParameter, devices, model)
     get_use_slacks(model) || return
-    add_variables!(container, HydroEnergyShortageVariable, devices, model)
+    add_variables!(container, HydroBudgetSlackVariable, devices, model)
+    return
+end
+
+# Adds the budget series `U` of every device, after checking that none lacks it.
+function _add_hydro_budget_parameter!(
+    container::OptimizationContainer,
+    ::Type{U},
+    devices,
+    model::DeviceModel{V, W},
+) where {U <: TimeSeriesParameter, V <: PSY.Component, W}
+    ts_name = get_time_series_names(model)[U]
+    ts_type = get_default_time_series_type(container)
+    with_series =
+        [PSY.get_name(d) for d in devices if PSY.has_time_series(d, ts_type, ts_name)]
+    _check_series_on_devices(U, devices, W, ts_name, with_series)
+    add_parameters!(container, U, devices, model)
     return
 end
 
@@ -661,7 +677,11 @@ function construct_device!(
         add_parameters!(container, EnergyTargetTimeSeriesParameter, devices, model)
     end
     if get_attribute(model, "hydro_budget")
-        add_parameters!(container, EnergyBudgetTimeSeriesParameter, devices, model)
+        _add_hydro_budget_parameter!(
+            container, EnergyBudgetTimeSeriesParameter, devices, model)
+        if get_use_slacks(model)
+            add_variables!(container, HydroBudgetSlackVariable, devices, model)
+        end
     end
 
     if get_use_slacks(model)
@@ -1557,7 +1577,8 @@ function construct_device!(
         add_parameters!(container, WaterTargetTimeSeriesParameter, devices, model)
     end
     if get_attribute(model, "hydro_budget")
-        add_parameters!(container, WaterBudgetTimeSeriesParameter, devices, model)
+        _add_hydro_budget_parameter!(
+            container, WaterBudgetTimeSeriesParameter, devices, model)
     end
     add_feedforward_arguments!(container, sys, model, devices)
     return
