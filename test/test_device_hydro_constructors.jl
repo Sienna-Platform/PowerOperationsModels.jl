@@ -715,7 +715,9 @@ end
         slack_penalty = penalty,
         attributes = Dict("hydro_budget" => true, "hydro_budget_interval" => Hour(24)))
 
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy"; add_single_time_series = true)
+    sys = deepcopy(
+        PSB.build_system(PSITestSystems, "c_sys5_hy"; add_single_time_series = true),
+    )
     hy = only(get_components(HydroDispatch, sys))
     resolution = Dates.Hour(1)
     tstamp = range(DateTime("2024-01-01T00:00:00"); step = resolution, length = 48)
@@ -747,7 +749,9 @@ end
 @testset "Hydro Dispatch Run Of River without budget omits budget constraint" begin
     device_model = DeviceModel(HydroDispatch, HydroDispatchRunOfRiver; use_slacks = true)
 
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy"; add_single_time_series = true)
+    sys = deepcopy(
+        PSB.build_system(PSITestSystems, "c_sys5_hy"; add_single_time_series = true),
+    )
     transform_single_time_series!(sys, Hour(24), Hour(24))
 
     model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
@@ -767,7 +771,9 @@ end
 @testset "Solve Hydro Dispatch Run Of River" begin
     output_dir = mktempdir(; cleanup = true)
 
-    c_sys5_hy = PSB.build_system(PSITestSystems, "c_sys5_hy"; add_single_time_series = true)
+    c_sys5_hy = deepcopy(
+        PSB.build_system(PSITestSystems, "c_sys5_hy"; add_single_time_series = true),
+    )
 
     hydro_budget = 24
     eps = 1e-6
@@ -1224,11 +1230,13 @@ end
 @testset "Make Hydro Dispatch Run Of River with Reserves" begin
     output_dir = mktempdir(; cleanup = true)
 
-    c_sys5_hy = PSB.build_system(
-        PSITestSystems,
-        "c_sys5_hy_small_reserves";
-        add_single_time_series = true,
-        add_reserves = true,
+    c_sys5_hy = deepcopy(
+        PSB.build_system(
+            PSITestSystems,
+            "c_sys5_hy_small_reserves";
+            add_single_time_series = true,
+            add_reserves = true,
+        ),
     )
 
     # Fix reserve parameters
@@ -1314,11 +1322,13 @@ end
     # TODO: true correctness test, checking the computed values of the aux variables.
     output_dir = mktempdir(; cleanup = true)
 
-    c_sys5_hy = PSB.build_system(
-        PSITestSystems,
-        "c_sys5_hy";
-        add_single_time_series = true,
-        add_reserves = true,
+    c_sys5_hy = deepcopy(
+        PSB.build_system(
+            PSITestSystems,
+            "c_sys5_hy";
+            add_single_time_series = true,
+            add_reserves = true,
+        ),
     )
 
     # The hydro unit is the sole contributing device for both reserves in this system, so
@@ -1406,11 +1416,13 @@ end
     )
 
     c_sys5_bat =
-        PSB.build_system(
-            PSITestSystems,
-            "c_sys5_hydro_pump_energy";
-            add_reserves = true,
-            add_single_time_series = true,
+        deepcopy(
+            PSB.build_system(
+                PSITestSystems,
+                "c_sys5_hydro_pump_energy";
+                add_reserves = true,
+                add_single_time_series = true,
+            ),
         )
 
     hy_pump = first(PSY.get_components(HydroPumpTurbine, c_sys5_bat))
@@ -1423,10 +1435,12 @@ end
 end
 
 @testset "Hydro Pump Energy Dispatch minimum limits" begin
-    sys = PSB.build_system(
-        PSITestSystems,
-        "c_sys5_hydro_pump_energy";
-        add_single_time_series = true,
+    sys = deepcopy(
+        PSB.build_system(
+            PSITestSystems,
+            "c_sys5_hydro_pump_energy";
+            add_single_time_series = true,
+        ),
     )
     transform_single_time_series!(sys, Hour(24), Hour(24))
     pump = first(PSY.get_components(HydroPumpTurbine, sys))
@@ -1479,11 +1493,13 @@ end
     output_dir = mktempdir(; cleanup = true)
 
     c_sys5_bat =
-        PSB.build_system(
-            PSITestSystems,
-            "c_sys5_hydro_pump_energy";
-            add_reserves = true,
-            add_single_time_series = true,
+        deepcopy(
+            PSB.build_system(
+                PSITestSystems,
+                "c_sys5_hydro_pump_energy";
+                add_reserves = true,
+                add_single_time_series = true,
+            ),
         )
 
     hy_pump = first(PSY.get_components(HydroPumpTurbine, c_sys5_bat))
@@ -1700,8 +1716,8 @@ end
 end
 
 @testset "Hydro reservoir formulations reject unsupported level data types" begin
-    energy_sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")
-    head_sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
+    energy_sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy"))
+    head_sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"))
     for (sys, turbine_formulation, reservoir_formulation, data_type) in (
         (
             energy_sys,
@@ -2314,11 +2330,13 @@ end
 end
 
 @testset "Solve HydroWaterModelReservoir with Budget" begin
-    sys = PSB.build_system(
-        PSITestSystems,
-        "c_sys5_hy_turbine_head";
-        force_build = true,
-        add_single_time_series = true,
+    sys = deepcopy(
+        PSB.build_system(
+            PSITestSystems,
+            "c_sys5_hy_turbine_head";
+            force_build = true,
+            add_single_time_series = true,
+        ),
     )
     res = only(get_components(HydroReservoir, sys))
     inflow_array = get_time_series_array(SingleTimeSeries, res, "inflow")
@@ -2398,11 +2416,13 @@ end
 end
 
 @testset "Solve HydroWaterModelReservoir with Target" begin
-    sys = PSB.build_system(
-        PSITestSystems,
-        "c_sys5_hy_turbine_head";
-        force_build = true,
-        add_single_time_series = true,
+    sys = deepcopy(
+        PSB.build_system(
+            PSITestSystems,
+            "c_sys5_hy_turbine_head";
+            force_build = true,
+            add_single_time_series = true,
+        ),
     )
     res = only(get_components(HydroReservoir, sys))
     hydro_cost = HydroReservoirCost(1e5, 0.0, 0.0)
@@ -2852,11 +2872,13 @@ end
 end
 
 @testset "Solve HydroWaterModelReservoir with Budget and Commitment" begin
-    sys = PSB.build_system(
-        PSITestSystems,
-        "c_sys5_hy_turbine_head";
-        force_build = true,
-        add_single_time_series = true,
+    sys = deepcopy(
+        PSB.build_system(
+            PSITestSystems,
+            "c_sys5_hy_turbine_head";
+            force_build = true,
+            add_single_time_series = true,
+        ),
     )
     res = only(get_components(HydroReservoir, sys))
     inflow_array = get_time_series_array(SingleTimeSeries, res, "inflow")
@@ -3014,11 +3036,13 @@ end
 ##################################################
 
 @testset "Hydro Pump Energy Commitment operating modes" begin
-    sys = PSB.build_system(
-        PSITestSystems,
-        "c_sys5_hydro_pump_energy";
-        add_reserves = false,
-        add_single_time_series = true,
+    sys = deepcopy(
+        PSB.build_system(
+            PSITestSystems,
+            "c_sys5_hydro_pump_energy";
+            add_reserves = false,
+            add_single_time_series = true,
+        ),
     )
     transform_single_time_series!(sys, Hour(24), Hour(24))
     pump = only(PSY.get_components(HydroPumpTurbine, sys))
@@ -3066,11 +3090,13 @@ end
 end
 
 @testset "Hydro Pump Energy Commitment without reservation" begin
-    sys = PSB.build_system(
-        PSITestSystems,
-        "c_sys5_hydro_pump_energy";
-        add_reserves = false,
-        add_single_time_series = true,
+    sys = deepcopy(
+        PSB.build_system(
+            PSITestSystems,
+            "c_sys5_hydro_pump_energy";
+            add_reserves = false,
+            add_single_time_series = true,
+        ),
     )
     transform_single_time_series!(sys, Hour(24), Hour(24))
     pump = only(PSY.get_components(HydroPumpTurbine, sys))
@@ -3427,10 +3453,12 @@ end
 end
 
 @testset "Hydro pump energy formulations build the real model with reactive power on AC networks" begin
-    c_sys5_pump = PSB.build_system(
-        PSITestSystems,
-        "c_sys5_hydro_pump_energy";
-        add_single_time_series = true,
+    c_sys5_pump = deepcopy(
+        PSB.build_system(
+            PSITestSystems,
+            "c_sys5_hydro_pump_energy";
+            add_single_time_series = true,
+        ),
     )
     transform_single_time_series!(c_sys5_pump, Hour(24), Hour(24))
 
@@ -3492,11 +3520,13 @@ end
     # The served-reserve expressions feed HydroEnergyOutput and the usage-limit feedforward.
     # With a profile attached the award coefficient must track the profile per time step.
     output_dir = mktempdir(; cleanup = true)
-    c_sys5_hy = PSB.build_system(
-        PSITestSystems,
-        "c_sys5_hy";
-        add_single_time_series = true,
-        add_reserves = true,
+    c_sys5_hy = deepcopy(
+        PSB.build_system(
+            PSITestSystems,
+            "c_sys5_hy";
+            add_single_time_series = true,
+            add_reserves = true,
+        ),
     )
     reserve_up = only(get_components(OnlineReserve{ReserveUp}, c_sys5_hy))
     reserve_down = only(get_components(OnlineReserve{ReserveDown}, c_sys5_hy))
@@ -3561,7 +3591,7 @@ function _hydro_pwl_normalization_row(sys::PSY.System, ::Type{F}) where {F}
 end
 
 @testset "Hydro PWL normalization row holds the on status under commitment" begin
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy")
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy"))
     hydro = only(get_components(HydroDispatch, sys))
     set_operation_cost!(
         hydro,
@@ -3598,7 +3628,7 @@ end
 end
 
 @testset "HydroGen FixedOutput mapped reactive series" begin
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy")
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy"))
     unit = first(PSY.get_components(HydroDispatch, sys))
     device_model = DeviceModel(
         HydroDispatch,
