@@ -889,15 +889,28 @@ struct WaterTargetConstraint <: ConstraintType end
 struct EnergyShortageVariableLimitsConstraint <: ConstraintType end
 
 """
-Struct to create the constraint that limits the budget for reservoir formulations.
+Struct to create the constraint that limits the energy a hydro generator or an energy
+reservoir releases. The budget series is energy per time step.
 
 For more information check [HydroPowerSimulations Formulations](@ref HydroPowerSimulations-Formulations).
 
-The specified constraint is formulated as:
+On a hydro generator, which has no reservoir and no efficiency, the budget caps the
+generation:
 
 ```math
-\\sum_{t=1}^T p^\\text{hy}_t \\le \\sum_{t=1}^T \\text{EnergyBudgetTimeSeriesParameter}_t,
+\\sum_{t=1}^T p^\\text{hy}_t \\Delta t \\le \\sum_{t=1}^T \\text{EnergyBudgetTimeSeriesParameter}_t,
 ```
+
+On an energy reservoir the budget caps the water energy drawn from it, not the energy
+delivered. A turbine or pump-turbine ``u`` generating ``p_{u,t}`` at turbine efficiency
+``\\eta_u`` draws ``p_{u,t} / \\eta_u``, and a pump-turbine ``k`` pumping ``p^\\text{pump}_{k,t}``
+out of the reservoir at pump efficiency ``\\eta^\\text{pump}_k`` draws ``\\eta^\\text{pump}_k p^\\text{pump}_{k,t}``:
+
+```math
+\\sum_{t=1}^T \\Delta t \\left( \\sum_{u} \\frac{p_{u,t}}{\\eta_u} + \\sum_{k} \\eta^\\text{pump}_k p^\\text{pump}_{k,t} \\right) \\le \\sum_{t=1}^T \\text{EnergyBudgetTimeSeriesParameter}_t
+```
+
+With an efficiency below 1 the reservoir budget is used up faster than the energy delivered.
 """
 struct EnergyBudgetConstraint <: ConstraintType end
 """

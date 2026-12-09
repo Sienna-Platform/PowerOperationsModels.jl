@@ -68,13 +68,15 @@ struct HydroServedReserveDownExpression <: ExpressionType end
 
 """
 Expression for [`PowerSystems.HydroReservoir](@extref) that keep track
-of total power into a reservoir, from all the upstream turbines connected to it
+of total power into a reservoir, from all the upstream turbines connected to it. A
+turbine's output is divided by its efficiency, so the reservoir receives the water its head gave up.
 """
 struct TotalHydroPowerReservoirIncoming <: ExpressionType end
 
 """
 Expression for [`PowerSystems.HydroReservoir](@extref) that keep track
-of total power out of a reservoir, from all the downstream turbines connected to it
+of total power out of a reservoir, from all the downstream turbines connected to it. A
+turbine's output is divided by its efficiency, so the reservoir gives up more than is delivered.
 """
 struct TotalHydroPowerReservoirOutgoing <: ExpressionType end
 
