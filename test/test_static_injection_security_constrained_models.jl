@@ -449,7 +449,7 @@ end
     ybus = PNM.Ybus(
         sys;
         network_reductions = PNM.NetworkReduction[reduction],
-        irreducible_buses = make_selector(b -> PSY.get_number(b) in (103, 109), ACBus),
+        irreducible_components = make_selector(b -> PSY.get_number(b) in (103, 109), ACBus),
     )
     reduction_data = PNM.get_network_reduction_data(ybus)
     mapped_bus(component) =

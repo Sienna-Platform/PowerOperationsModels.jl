@@ -152,11 +152,6 @@ _has_operational_flow_limit(rep::RepresentativeBranch) =
 
 _applies_operational_flow_limits(entry::PSY.ACTransmission, model::DeviceModel) =
     _operational_flow_limits_enabled(model) && _has_device_operational_flow_limit(entry)
-_applies_operational_flow_limits(rep::RepresentativeBranch, model::DeviceModel) =
-    _applies_operational_flow_limits(rep.branch, model)
-
-_operational_flow_limits(rep::RepresentativeBranch, model::DeviceModel) =
-    _operational_flow_limits(rep, rep.branch, model)
 
 """
 Operational limit of the arc of `rep` per direction while `entry` conducts on it, system
@@ -336,7 +331,7 @@ function _check_operational_time_series_entry(
         IS.ConflictingInputsError(
             "Branch $(name) carries an operational_flow_limit time series and is merged \
              into a parallel or series group. An operational limit time series is not \
-             supported on a merged branch. `irreducible_buses` on the NetworkModel only \
+             supported on a merged branch. `irreducible_components` on the NetworkModel only \
              prevents series and radial merging, not parallel grouping.",
         ),
     )
