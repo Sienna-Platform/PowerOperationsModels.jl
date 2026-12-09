@@ -1838,6 +1838,13 @@ function _add_hydro_turbine_water_constraints!(
         devices,
         model,
     )
+    add_constraints!(
+        container,
+        TurbineFlowLimitConstraint,
+        devices,
+        model,
+        network_model,
+    )
 
     if has_service_model(model)
         error("$D does not support service models yet")
