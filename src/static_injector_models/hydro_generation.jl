@@ -2208,7 +2208,8 @@ function add_constraints!(
         for t in time_steps
             constraint[name, t] = JuMP.@constraint(
                 container.JuMPmodel,
-                volume[name, t] == _head_to_volume(h2v_factor, head[name, t], d) * M3_TO_KM3
+                volume[name, t] ==
+                _head_to_volume(h2v_factor, head[name, t], d) * M3_TO_KM3
             )
         end
     end
