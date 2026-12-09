@@ -71,30 +71,6 @@ _source_reductions(source::PrebuiltMatrixSource) =
 _source_reductions(source::PrebuiltCoreSource) =
     PNM.get_applied_reductions(PNM.get_network_reduction_data(get_core(source)))
 
-"The buses an already-applied reduction kept: its irreducible buses, which include the buses of its closed switches and scheduled branches."
-_source_irreducible_buses(reduction::PNM.NetworkReductionData) =
-    copy(PNM.get_reduction_exempt_buses(PNM.get_reductions(reduction)))
-
-"The AC branches whose arcs an already-applied reduction was built to keep."
-function _source_kept_branches(reduction::PNM.NetworkReductionData, sys::PSY.System)
-    ids = PNM.get_user_kept_branches(PNM.get_reductions(reduction))
-    branches = Set{PSY.ACTransmission}()
-    for branch in PSY.get_components(PSY.ACTransmission, sys)
-        IS.get_id(branch) in ids && push!(branches, branch)
-    end
-    return branches
-end
-
-"The HVDC lines whose terminals an already-applied reduction was built to keep apart."
-function _source_kept_hvdc_lines(reduction::PNM.NetworkReductionData, sys::PSY.System)
-    terminals = PNM.get_user_kept_hvdc_terminals(PNM.get_reductions(reduction))
-    lines = Set{PSY.TwoTerminalHVDC}()
-    for line in PSY.get_available_components(PSY.TwoTerminalHVDC, sys)
-        _hvdc_terminals(line) in terminals && push!(lines, line)
-    end
-    return lines
-end
-
 function _hvdc_terminals(line::PSY.TwoTerminalHVDC)
     arc = PSY.get_arc(line)
     return (PSY.get_number(PSY.get_from(arc)), PSY.get_number(PSY.get_to(arc)))

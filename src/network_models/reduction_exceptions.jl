@@ -8,8 +8,8 @@ two-terminal HVDC lines these rules derive. A pinned AC branch in the base netwo
 arc: the reduction never merges its two ends. An unavailable branch, or an open switch that is
 not scheduled, is not in the network and pins its buses only. A pinned two-terminal HVDC line
 keeps its two terminals apart the same way; PNM throws when a zero-impedance path joins the
-terminals of an HVDC line nobody pinned. PNM's own `_collect_protected_set` protects the buses
-and arcs of every system Outage; this protects only what the template actually models, so a
+terminals of an HVDC line nobody pinned. PNM's own `VirtualMODF(sys)` protects the buses and
+arcs of every system Outage; this protects only what the template actually models, so a
 contingency the model never enforces cannot block a reduction.
 =#
 
@@ -32,7 +32,8 @@ Base.isempty(exc::_ReductionExceptions) =
 
 # Whether PNM stamps `branch` in the base network, which is where a kept branch keeps its arc:
 # available, and for a switch closed by its status. A scheduled switch is closed through
-# `closed_switches`, which keeps its arc in PNM on its own.
+# `closed_switches`, which keeps its arc in PNM on its own. The prebuilt checks use it; the
+# build hands every pinned branch to PNM, which applies the same rule.
 _in_base_network(branch::PSY.ACTransmission) = PSY.get_available(branch)
 
 function _in_base_network(switch::PSY.DiscreteControlledACBranch)
@@ -40,10 +41,10 @@ function _in_base_network(switch::PSY.DiscreteControlledACBranch)
            PSY.get_branch_status(switch) == PSY.DiscreteControlledBranchStatus.CLOSED
 end
 
-# An AC branch in the base network keeps its arc, and an available two-terminal HVDC line
-# keeps its terminals apart; every other component pins buses only.
+# An AC branch keeps its arc when PNM stamps it, and an available two-terminal HVDC line keeps
+# its terminals apart; every other component pins buses only.
 function _push_kept_components!(exc::_ReductionExceptions, branch::PSY.ACTransmission)
-    _in_base_network(branch) && push!(exc.branches, branch)
+    push!(exc.branches, branch)
     return
 end
 

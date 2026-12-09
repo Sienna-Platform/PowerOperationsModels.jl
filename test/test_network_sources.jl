@@ -209,7 +209,7 @@ end
         )
         message = sprint(showerror, result.value)
         @test occursin("restored from a factor file", message)
-        @test occursin("kept branches", message)
+        @test occursin("kept arcs", message)
     end
     template = get_thermal_dispatch_template_network(
         NetworkModel(
@@ -648,9 +648,6 @@ _vsc_exceptions(vsc) = POM._ReductionExceptions(
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     @test _zero_impedance_survivor(model, 1) != _zero_impedance_survivor(model, 2)
-    reduction = POM.get_network_reduction(POM.get_network_model(IOM.get_template(model)))
-    @test POM.PNM.get_user_kept_hvdc_terminals(POM.PNM.get_reductions(reduction)) ==
-          Set([POM._hvdc_terminals(vsc)])
 end
 
 @testset "A prebuilt source that selected the VSC line rebuilds its Ybus" begin
@@ -661,8 +658,6 @@ end
     )
     core = POM.PNM.VirtualFactorCore(ybus; system_uuid = PSY.get_system_uuid(sys))
     source = POM.PrebuiltCoreSource(core)
-    @test POM._source_kept_hvdc_lines(POM.PNM.get_network_reduction_data(core), sys) ==
-          Set{PSY.TwoTerminalHVDC}([vsc])
     rebuilt = POM._source_ybus(source, sys, _vsc_exceptions(vsc), POM.ScheduledComponents())
     @test _bus_map(rebuilt) == _bus_map(core)
 end
@@ -768,9 +763,6 @@ end
     terminals = POM._hvdc_terminals(hvdc)
     @test _zero_impedance_survivor(model, terminals[1]) !=
           _zero_impedance_survivor(model, terminals[2])
-    reduction = POM.get_network_reduction(POM.get_network_model(IOM.get_template(model)))
-    @test POM.PNM.get_user_kept_hvdc_terminals(POM.PNM.get_reductions(reduction)) ==
-          Set([terminals])
 end
 
 @testset "An outaged HVDC line reaches the irreducible selector" begin

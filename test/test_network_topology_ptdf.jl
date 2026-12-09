@@ -1220,7 +1220,7 @@ end
         nm = _network_model(model)
         reduction = IOM.get_network_reduction(nm)
         @test PNM.get_zero_impedance_merge_map(reduction) == Dict(2 => 3)
-        @test IS.get_id(line) in PNM.get_user_kept_branches(PNM.get_reductions(reduction))
+        @test POM._keeps_arcs(line, reduction)
         @test PNM.get_name_to_arc_map(POM.get_branch_catalog(nm), PSY.Line)["1"] == (1, 3)
         out = _out_by_step(_n_steps(model), _OUT_STEPS, [(PSY.Line, "1")])
         _check_against_rebuild(network, model, builder, out; template = template)
