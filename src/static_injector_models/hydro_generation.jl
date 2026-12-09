@@ -1328,64 +1328,6 @@ function add_constraints!(
 end
 
 """
-Add energy target constraints for [`PowerSystems.HydroGen`](@extref)
-"""
-function add_constraints!(
-    container::OptimizationContainer,
-    ::Type{EnergyTargetConstraint},
-    devices::Vector{V},
-    model::DeviceModel{V, W},
-    ::NetworkModel{X},
-) where {
-    V <: PSY.HydroGen,
-    W <: AbstractHydroReservoirFormulation,
-    X <: AbstractNetworkModel,
-}
-    time_steps = get_time_steps(container)
-    set_name = [PSY.get_name(d) for d in devices]
-    constraint = add_constraints_container!(container, EnergyTargetConstraint,
-        V,
-        set_name,
-        time_steps,
-    )
-
-    e_var = get_variable(container, EnergyVariable, V)
-    shortage_var = get_variable(container, HydroEnergyShortageVariable, V)
-    surplus_var = get_variable(container, HydroEnergySurplusVariable, V)
-    param_container = get_parameter(container, EnergyTargetTimeSeriesParameter, V)
-    multiplier =
-        get_parameter_multiplier_array(container, EnergyTargetTimeSeriesParameter, V)
-
-    for d in devices
-        name = PSY.get_name(d)
-        cost_data = PSY.get_operation_cost(d)
-        if isa(cost_data, PSY.StorageCost)
-            shortage_cost = PSY.get_energy_shortage_cost(cost_data)
-        else
-            @debug "Data for device $name doesn't contain shortage costs"
-            shortage_cost = 0.0
-        end
-
-        if shortage_cost == 0.0
-            @warn(
-                "Device $name has energy shortage cost set to 0.0, as a result the model will turnoff the EnergyShortageVariable to avoid infeasible/unbounded problem."
-            )
-            JuMP.delete_upper_bound.(shortage_var[name, :])
-            JuMP.set_upper_bound.(shortage_var[name, :], 0.0)
-        end
-        param = get_parameter_column_refs(param_container, name)
-        for t in time_steps
-            constraint[name, t] = JuMP.@constraint(
-                container.JuMPmodel,
-                e_var[name, t] + shortage_var[name, t] + surplus_var[name, t] ==
-                multiplier[name, t] * param[t]
-            )
-        end
-    end
-    return
-end
-
-"""
 Add energy target constraints for [`PowerSystems.HydroReservoir`](@extref)
 """
 function add_constraints!(
