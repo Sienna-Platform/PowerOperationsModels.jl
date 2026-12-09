@@ -1044,8 +1044,7 @@ function _describe(r::_VoltageRegulator)
     if r.fixed
         regulation = "fixes |V| = $(r.min) pu"
     end
-    return "$(r.device_type) $(r.name) at bus $(PSY.get_name(r.bus)) " *
-           "($(PSY.get_number(r.bus))) $(regulation)"
+    return "$(r.device_type) $(r.name) at $(_bus_label(r.bus)) $(regulation)"
 end
 
 # The voltage regulators this model creates. Default: none (DeviceModelForBranches is a
@@ -1184,9 +1183,9 @@ function _regulation_conflicts(regulators::Vector{_VoltageRegulator})
 end
 
 # Regulators that act on one voltage variable must agree on it: those on one bus of the
-# system, and those on buses a zero-impedance merge joined into `kept_bus`.
+# system, and those on buses a zero-impedance merge joined into `kept`.
 function _check_regulators_agree(
-    kept_bus::String,
+    kept::PSY.ACBus,
     regulators::Vector{_VoltageRegulator},
 )
     length(regulators) > 1 || return
@@ -1194,7 +1193,7 @@ function _check_regulators_agree(
     isempty(reasons) && return
     throw(
         IS.ConflictingInputsError(
-            "Bus $(kept_bus) carries one voltage variable for the voltage regulators on " *
+            "$(_bus_label(kept)) carries one voltage variable for the voltage regulators on " *
             "it and on any bus a zero-impedance merge joined to it, and they conflict: " *
             "$(join(_describe.(regulators), "; ")). Conflict: $(join(reasons, "; ")) " *
             "(tolerance $(_VOLTAGE_SETPOINT_TOLERANCE) pu). Align the setpoints or bands, " *
@@ -1203,8 +1202,35 @@ function _check_regulators_agree(
     )
 end
 
+# A fixed setpoint pins the voltage variable of `kept` with `JuMP.fix(force = true)`, which
+# drops its bounds, and a band outside the bounds is infeasible. So every regulator must hold
+# that voltage within `limits`, the voltage limits of `kept`'s zero-impedance merge group.
+function _check_regulators_within_limits(
+    kept::PSY.ACBus,
+    limits::PSY.MinMax,
+    regulators::Vector{_VoltageRegulator},
+)
+    tol = _VOLTAGE_SETPOINT_TOLERANCE
+    for r in regulators
+        if r.min < limits.min - tol || r.max > limits.max + tol
+            throw(
+                IS.ConflictingInputsError(
+                    "$(_describe(r)), outside the voltage limits " *
+                    "[$(limits.min), $(limits.max)] pu of $(_bus_label(kept)): the " *
+                    "intersection of the limits of that bus and of every bus a " *
+                    "zero-impedance merge joined to it (tolerance " *
+                    "$(_VOLTAGE_SETPOINT_TOLERANCE) pu). Align the setpoint or band with " *
+                    "those limits.",
+                ),
+            )
+        end
+    end
+    return
+end
+
 # Validate the voltage regulators of a template under ACP or LPACC, once the network is
-# reduced: those acting on one voltage variable must agree on it. Setpoints are static
+# reduced: those acting on one voltage variable must agree on it and stay within its
+# limits. Setpoints are static
 # bus and device fields, so one check covers every time step.
 function _check_voltage_regulation_conflicts!(
     template::IOM.AbstractProblemTemplate,
@@ -1223,7 +1249,14 @@ function _check_voltage_regulation_conflicts!(
         push!(get!(Vector{_VoltageRegulator}, by_kept_bus, kept_bus), r)
     end
     for kept_bus in sort!(collect(keys(by_kept_bus)))
-        _check_regulators_agree(kept_bus, by_kept_bus[kept_bus])
+        kept = PSY.get_component(PSY.ACBus, sys, kept_bus)
+        regulators_on_kept = by_kept_bus[kept_bus]
+        _check_regulators_agree(kept, regulators_on_kept)
+        _check_regulators_within_limits(
+            kept,
+            _bus_voltage_limits(sys, network_model, kept_bus),
+            regulators_on_kept,
+        )
     end
     return
 end

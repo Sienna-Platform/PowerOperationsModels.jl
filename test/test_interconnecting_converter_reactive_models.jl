@@ -415,15 +415,16 @@ end
         )
         log = _failed_build_log(model)
         @test occursin(
-            "Bus nodeA2 carries one voltage variable for the voltage regulators",
+            r"nodeA2 \(\d+\) carries one voltage variable for the voltage regulators",
+            log,
+        )
+        @test !occursin("Bus nodeA2", log)
+        @test occursin(
+            r"InterconnectingConverter IPC-nodeD2 at nodeD2 \(\d+\) fixes \|V\| = 1\.0 pu",
             log,
         )
         @test occursin(
-            r"InterconnectingConverter IPC-nodeD2 at bus nodeD2 \(\d+\) fixes \|V\| = 1\.0 pu",
-            log,
-        )
-        @test occursin(
-            r"InterconnectingConverter IPC-nodeC2 at bus nodeA2 \(\d+\) fixes \|V\| = 1\.02 pu",
+            r"InterconnectingConverter IPC-nodeC2 at nodeA2 \(\d+\) fixes \|V\| = 1\.02 pu",
             log,
         )
     end

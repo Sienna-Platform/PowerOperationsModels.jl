@@ -1921,6 +1921,31 @@ _voltage_limits(limits, ::NetworkModel{<:Union{ACRNetworkModel, IVRNetworkModel}
 _voltage_limits(limits, ::NetworkModel{LPACCNetworkModel}) =
     (min = limits.min - 1, max = limits.max - 1)
 
+# The band must lie within the limits the voltage variable of the regulated bus carries:
+# those of the bus `kept_name` that a zero-impedance merge kept for `bus`, intersected over
+# its merge group.
+function _check_band_within_voltage_limits(
+    circuit_name::String,
+    band,
+    bus::PSY.ACBus,
+    kept_name::String,
+    limits::PSY.MinMax,
+)
+    tol = _VOLTAGE_SETPOINT_TOLERANCE
+    if band.min < limits.min - tol || band.max > limits.max + tol || band.min > band.max
+        throw(
+            IS.ConflictingInputsError(
+                "The voltage control band [$(band.min), $(band.max)] pu of circuit " *
+                "$(circuit_name), regulating $(_bus_label(bus)), is not within " *
+                "[$(limits.min), $(limits.max)] pu, the voltage limits shared by " *
+                "$(kept_name) and every bus a zero-impedance merge joined to it. Align " *
+                "the band with those limits.",
+            ),
+        )
+    end
+    return
+end
+
 function _add_voltage_control_constraints!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -1945,18 +1970,15 @@ function _add_voltage_control_constraints!(
     _foreach_branch(branches) do rep
         cont_lims = _quantity_limits(rep)
         bus = _regulated_bus(rep)
-        bus_name = PSY.get_name(bus)
-        bus_lims = PSY.get_voltage_limits(bus, u"CU")
-        (bus_lims.min <= cont_lims.min <= cont_lims.max <= bus_lims.max) || error(
-            "Bus voltage limits for $bus_name disagree with control limits for circuit $(rep.name).",
+        kept_name =
+            _voltage_bus_name(network_model, bus, "regulated bus of circuit $(rep.name)")
+        _check_band_within_voltage_limits(
+            rep.name, cont_lims, bus, kept_name,
+            _bus_voltage_limits(sys, network_model, kept_name),
         )
 
         lims = _voltage_limits(cont_lims, network_model)
-        vm = _voltage_magnitude(
-            container,
-            _voltage_bus_name(network_model, bus, "regulated bus of circuit $(rep.name)"),
-            network_model,
-        )
+        vm = _voltage_magnitude(container, kept_name, network_model)
         for t in time_steps
             cons[rep.name, 1, t] = JuMP.@constraint(jump_model, vm[t] >= lims.min)
             cons[rep.name, 2, t] = JuMP.@constraint(jump_model, vm[t] <= lims.max)

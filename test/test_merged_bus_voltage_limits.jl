@@ -42,7 +42,12 @@ function _test_merged_bus_bounds(container, ::Type{LPACCNetworkModel}, name, lim
     return
 end
 
-function _test_merged_bus_bounds(container, ::Type{ACRNetworkModel}, name, limits)
+function _test_merged_bus_bounds(
+    container,
+    ::Type{<:Union{ACRNetworkModel, IVRNetworkModel}},
+    name,
+    limits,
+)
     time_steps = IOM.get_time_steps(container)
     for variable_type in (VoltageReal, VoltageImaginary)
         variable = IOM.get_variable(container, variable_type, PSY.ACBus)
@@ -58,7 +63,8 @@ function _test_merged_bus_bounds(container, ::Type{ACRNetworkModel}, name, limit
 end
 
 @testset "the kept bus of a zero-impedance merge carries the intersection of its group's voltage limits" begin
-    for network_formulation in (ACPNetworkModel, LPACCNetworkModel, ACRNetworkModel)
+    for network_formulation in
+        (ACPNetworkModel, LPACCNetworkModel, ACRNetworkModel, IVRNetworkModel)
         sys = _merged_limits_sys((min = 0.95, max = 1.08), (min = 0.92, max = 1.05))
         model = _merged_limits_model(sys, network_formulation)
         @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -84,11 +90,11 @@ end
         log = _failed_build_log(_merged_limits_model(sys, network_formulation))
         @test occursin("ConflictingInputsError", log)
         @test occursin(
-            r"Bus nodeC \(\d+\) carries the voltage of the buses a zero-impedance merge joined, and their voltage limits do not overlap",
+            r"nodeC \(\d+\) carries the voltage of the buses a zero-impedance merge joined, and their voltage limits do not overlap",
             log,
         )
-        @test occursin(r"Bus nodeB \(\d+\) \[1\.06, 1\.1\] pu", log)
-        @test occursin(r"Bus nodeC \(\d+\) \[0\.92, 1\.05\] pu", log)
+        @test occursin(r"nodeB \(\d+\) \[1\.06, 1\.1\] pu", log)
+        @test occursin(r"nodeC \(\d+\) \[0\.92, 1\.05\] pu", log)
     end
 end
 
@@ -101,4 +107,25 @@ end
     )
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
+end
+
+# A FACTS device on nodeB, merged into nodeC, regulating nodeB to `setpoint`.
+function _facts_on_merged_bus_model(network_formulation, setpoint)
+    sys = _merged_limits_sys((min = 0.95, max = 1.08), (min = 0.92, max = 1.05))
+    nodeB = PSY.get_component(PSY.ACBus, sys, "nodeB")
+    PSY.set_voltage_setpoint!(nodeB, setpoint)
+    _add_facts!(sys, "facts_b", nodeB)
+    template = get_thermal_dispatch_template_network(NetworkModel(network_formulation))
+    set_device_model!(template, PSY.FACTSControlDevice, ShuntSusceptanceDispatch)
+    return DecisionModel(template, sys; optimizer = ipopt_optimizer)
+end
+
+@testset "a fixed setpoint outside the merge group's voltage limits is rejected" begin
+    # 1.07 lies within nodeB's own limits but above nodeC's 1.05.
+    log = _failed_build_log(_facts_on_merged_bus_model(ACPNetworkModel, 1.07))
+    @test occursin("ConflictingInputsError", log)
+    @test occursin(
+        r"FACTSControlDevice facts_b at nodeB \(2\) fixes \|V\| = 1\.07 pu, outside the voltage limits \[0\.95, 1\.05\] pu of nodeC \(3\)",
+        log,
+    )
 end

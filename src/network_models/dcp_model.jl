@@ -77,6 +77,9 @@ function _set_voltage_bus_names!(
     return
 end
 
+# A bus as messages name it: its name, which usually reads "Bus ..." already, and number.
+_bus_label(bus::PSY.ACBus) = "$(PSY.get_name(bus)) ($(PSY.get_number(bus)))"
+
 # The name of the retained bus whose voltage variables carry the voltage of `bus`; `role`
 # names what reads that voltage, for the error.
 function _voltage_bus_name(network_model::NetworkModel, bus::PSY.ACBus, role::String)
@@ -84,7 +87,7 @@ function _voltage_bus_name(network_model::NetworkModel, bus::PSY.ACBus, role::St
     number = PSY.get_number(bus)
     if !haskey(names, number)
         error(
-            "Bus $(PSY.get_name(bus)) ($(number)), the $(role), has no voltage \
+            "$(_bus_label(bus)), the $(role), has no voltage \
              variables: it is unavailable, or it was absorbed by a network reduction \
              (radial, degree-two or Ward) rather than merged by a zero-impedance branch. \
              Select the bus with the NetworkModel's `irreducible_components` selector or \
@@ -141,19 +144,17 @@ function _intersect_voltage_limits(group::Vector{PSY.ACBus})
         members = sort(group; by = PSY.get_number)
         described = join(
             (
-                "Bus $(PSY.get_name(b)) ($(PSY.get_number(b))) " *
-                "[$(PSY.get_voltage_limits(b, u"CU").min), " *
+                "$(_bus_label(b)) [$(PSY.get_voltage_limits(b, u"CU").min), " *
                 "$(PSY.get_voltage_limits(b, u"CU").max)] pu" for b in members
             ),
             "; ",
         )
         throw(
             IS.ConflictingInputsError(
-                "Bus $(PSY.get_name(kept)) ($(PSY.get_number(kept))) carries the voltage " *
-                "of the buses a zero-impedance merge joined, and their voltage limits do " *
-                "not overlap: $(described). Align the voltage limits, or keep the " *
-                "zero-impedance branch with the NetworkModel's `irreducible_components` " *
-                "selector.",
+                "$(_bus_label(kept)) carries the voltage of the buses a zero-impedance " *
+                "merge joined, and their voltage limits do not overlap: $(described). " *
+                "Align the voltage limits, or keep the zero-impedance branch with the " *
+                "NetworkModel's `irreducible_components` selector.",
             ),
         )
     end
@@ -309,9 +310,10 @@ function _assert_reference_voltage_within_limits(bus::PSY.ACBus, vlim::PSY.MinMa
     v_set = PSY.get_magnitude(bus, u"CU")
     if !(vlim.min <= v_set <= vlim.max)
         error(
-            "Reference bus $(PSY.get_name(bus)) voltage setpoint $(v_set) pu is outside its ",
-            "voltage limits ($(vlim.min), $(vlim.max)); the reference-bus pin would be ",
-            "infeasible.",
+            "The voltage setpoint $(v_set) pu of reference bus $(_bus_label(bus)) is ",
+            "outside the voltage limits ($(vlim.min), $(vlim.max)) of its zero-impedance ",
+            "merge group (the bus and every bus merged into it); the reference-bus pin ",
+            "would be infeasible.",
         )
     end
     return

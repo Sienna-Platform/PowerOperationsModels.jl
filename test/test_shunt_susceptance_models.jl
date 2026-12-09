@@ -534,9 +534,9 @@ end
     sys = _facts_regulators_sys((("facts_b", "nodeB", 1.02), ("facts_c", "nodeC", 1.04)))
     model = _facts_model(sys)
     log = _failed_build_log(model)
-    @test occursin("Bus nodeC carries one voltage variable for the voltage regulators", log)
-    @test occursin("FACTSControlDevice facts_b at bus nodeB (2) fixes |V| = 1.02 pu", log)
-    @test occursin("FACTSControlDevice facts_c at bus nodeC (3) fixes |V| = 1.04 pu", log)
+    @test occursin("nodeC (3) carries one voltage variable for the voltage regulators", log)
+    @test occursin("FACTSControlDevice facts_b at nodeB (2) fixes |V| = 1.02 pu", log)
+    @test occursin("FACTSControlDevice facts_c at nodeC (3) fixes |V| = 1.04 pu", log)
 end
 
 @testset "two FACTS devices on one bus share its setpoint" begin

@@ -491,6 +491,46 @@ end
     end
 end
 
+# Trans1 holds Bus 4 in [1.0, 1.06]; Bus 4 merges into Bus 2, whose limits are [0.90, 0.98],
+# so the band lies outside the limits of the merge group.
+function _band_outside_group_limits_sys()
+    sys = _regulated_bus_behind_jumper_sys()
+    PSY.set_voltage_limits!(PSY.get_bus(sys, 2), (min = 0.90 * u"CU", max = 0.98 * u"CU"))
+    circuit = PSY.get_circuit(PSY.get_component(PSY.TwoWindingTransformer, sys, "Trans1"))
+    _set_control_bands!(
+        circuit, VOLTAGE_CONTROL, (min = 1.0, max = 1.06),
+        _default_control_limits(VOLTAGE_CONTROL),
+    )
+    return sys
+end
+
+@testset "a voltage band outside its merge group's voltage limits is rejected" begin
+    for network_formulation in VOLTAGE_NETWORKS
+        dir = mktempdir(; cleanup = true)
+        _, status = _build_controlled(
+            _band_outside_group_limits_sys(), network_formulation,
+            PSY.TwoWindingTransformer;
+            optimizer = ipopt_optimizer, output_dir = dir,
+        )
+        @test status == IOM.ModelBuildStatus.FAILED
+        log = read(joinpath(dir, "operation_problem.log"), String)
+        @test occursin("ConflictingInputsError", log)
+        @test !occursin("Bus Bus", log)
+        if network_formulation === ACRNetworkModel
+            # ACR skips the regulator validation; the constraint builder checks the band.
+            @test occursin(
+                r"The voltage control band \[1\.0, 1\.06\] pu of circuit Trans1, regulating Bus 4 \(4\), is not within \[[\d.]+, 0\.98\] pu, the voltage limits shared by Bus 2 and every bus a zero-impedance merge joined to it",
+                log,
+            )
+        else
+            @test occursin(
+                r"TwoWindingTransformer Trans1_winding_1 at Bus 4 \(4\) holds \|V\| in \[1\.0, 1\.06\] pu, outside the voltage limits \[[\d.]+, 0\.98\] pu of Bus 2 \(2\)",
+                log,
+            )
+        end
+    end
+end
+
 @testset "disjoint voltage bands in one zero-impedance group are rejected" begin
     for network_formulation in (ACPNetworkModel, LPACCNetworkModel)
         sys =
@@ -503,13 +543,17 @@ end
         @test status == IOM.ModelBuildStatus.FAILED
         log = read(joinpath(dir, "operation_problem.log"), String)
         @test occursin("ConflictingInputsError", log)
-        @test occursin("Bus 2 carries one voltage variable for the voltage regulators", log)
         @test occursin(
-            r"TwoWindingTransformer Trans1_winding_1 at bus Bus 4 \(4\) holds \|V\| in \[0\.94, 0\.98\]",
+            "Bus 2 (2) carries one voltage variable for the voltage regulators",
+            log,
+        )
+        @test !occursin("Bus Bus", log)
+        @test occursin(
+            r"TwoWindingTransformer Trans1_winding_1 at Bus 4 \(4\) holds \|V\| in \[0\.94, 0\.98\]",
             log,
         )
         @test occursin(
-            r"TwoWindingTransformer Trans2_winding_1 at bus Bus 2 \(2\) holds \|V\| in \[1\.0, 1\.06\]",
+            r"TwoWindingTransformer Trans2_winding_1 at Bus 2 \(2\) holds \|V\| in \[1\.0, 1\.06\]",
             log,
         )
         @test occursin("do not overlap", log)
@@ -572,13 +616,17 @@ end
         @test status == IOM.ModelBuildStatus.FAILED
         log = read(joinpath(dir, "operation_problem.log"), String)
         @test occursin("ConflictingInputsError", log)
-        @test occursin("Bus 4 carries one voltage variable for the voltage regulators", log)
         @test occursin(
-            r"TwoWindingTransformer Trans1_winding_1 at bus Bus 4 \(4\) holds \|V\| in \[0\.94, 0\.98\]",
+            "Bus 4 (4) carries one voltage variable for the voltage regulators",
+            log,
+        )
+        @test !occursin("Bus Bus", log)
+        @test occursin(
+            r"TwoWindingTransformer Trans1_winding_1 at Bus 4 \(4\) holds \|V\| in \[0\.94, 0\.98\]",
             log,
         )
         @test occursin(
-            r"TwoWindingTransformer Trans3_winding_1 at bus Bus 4 \(4\) holds \|V\| in \[1\.0, 1\.06\]",
+            r"TwoWindingTransformer Trans3_winding_1 at Bus 4 \(4\) holds \|V\| in \[1\.0, 1\.06\]",
             log,
         )
         @test occursin("do not overlap", log)
@@ -617,12 +665,13 @@ end
 
 @testset "a fixed setpoint outside a transformer band on one bus is rejected" begin
     log = _failed_build_log(_facts_in_band_on_one_bus_model(1.08))
-    @test occursin("Bus 4 carries one voltage variable for the voltage regulators", log)
+    @test occursin("Bus 4 (4) carries one voltage variable for the voltage regulators", log)
+    @test !occursin("Bus Bus", log)
     @test occursin(
-        "FACTSControlDevice facts_bus_4 at bus Bus 4 (4) fixes |V| = 1.08 pu",
+        "FACTSControlDevice facts_bus_4 at Bus 4 (4) fixes |V| = 1.08 pu",
         log,
     )
-    @test occursin("TwoWindingTransformer Trans1_winding_1 at bus Bus 4 (4)", log)
+    @test occursin("TwoWindingTransformer Trans1_winding_1 at Bus 4 (4)", log)
     @test occursin("a fixed setpoint lies outside the bands' common range", log)
 end
 
@@ -706,7 +755,7 @@ end
     tol = POM._VOLTAGE_SETPOINT_TOLERANCE
     fixed(name, bus, v) = POM._VoltageRegulator(:Device, name, bus, true, v, v)
     band(name, bus, lo, hi) = POM._VoltageRegulator(:Device, name, bus, false, lo, hi)
-    agree(regulators...) = POM._check_regulators_agree("Bus 2", collect(regulators))
+    agree(regulators...) = POM._check_regulators_agree(bus_2, collect(regulators))
     conflict_message(regulators...) =
         sprint(
             showerror,
@@ -715,13 +764,13 @@ end
 
     @test isnothing(agree(fixed("a", bus_2, 1.02), fixed("b", bus_4, 1.02 + tol / 2)))
     message = conflict_message(fixed("a", bus_2, 1.02), fixed("b", bus_4, 1.02 + 2 * tol))
-    @test occursin("Device a at bus Bus 2 (2) fixes |V| = 1.02 pu", message)
-    @test occursin("Device b at bus Bus 4 (4) fixes |V|", message)
+    @test occursin("Device a at Bus 2 (2) fixes |V| = 1.02 pu", message)
+    @test occursin("Device b at Bus 4 (4) fixes |V|", message)
 
     @test isnothing(agree(fixed("a", bus_2, 1.02), band("b", bus_4, 1.0, 1.05)))
     @test isnothing(agree(fixed("a", bus_2, 1.05 + tol / 2), band("b", bus_4, 1.0, 1.05)))
     message = conflict_message(fixed("a", bus_2, 1.07), band("b", bus_4, 1.0, 1.05))
-    @test occursin("Device b at bus Bus 4 (4) holds |V| in [1.0, 1.05] pu", message)
+    @test occursin("Device b at Bus 4 (4) holds |V| in [1.0, 1.05] pu", message)
     @test occursin("a fixed setpoint lies outside the bands' common range", message)
     message = conflict_message(
         fixed("a", bus_2, 1.06), band("b", bus_4, 1.0, 1.05),
