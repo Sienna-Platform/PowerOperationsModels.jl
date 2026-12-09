@@ -420,7 +420,7 @@ export get_expression_multiplier
 export get_multiplier_value
 export add_power_flow_data!
 export power_flow_evaluations
-export get_initial_conditions_device_model
+export initialization_formulation
 export add_reserve_variables!
 
 #################################################################################
@@ -711,7 +711,6 @@ export PostGeneratorContingencyFlowSlackLowerBound
 ######## Hydro Formulations ########
 export HydroDispatchRunOfRiver
 export HydroCommitmentRunOfRiver
-export HydroWaterFactorModel
 export HydroWaterModelReservoir
 export HydroTurbineBilinearDispatch
 export HydroTurbineWaterLinearDispatch
@@ -765,8 +764,8 @@ export EnergyCapacityTimeSeriesLimitsConstraint
 export EnergyBudgetConstraint
 export WaterBudgetConstraint
 export ReservoirLevelLimitConstraint
-export ReservoirLevelTargetConstraint
 export TurbinePowerOutputConstraint
+export TurbineFlowLimitConstraint
 export ReservoirHeadToVolumeConstraint
 export ReservoirInventoryConstraint
 export FeedForwardWaterLevelBudgetConstraint

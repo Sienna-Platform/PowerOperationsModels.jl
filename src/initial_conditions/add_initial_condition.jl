@@ -128,6 +128,25 @@ function get_initial_conditions_value(
     return _ic_value(ini_conds, component, container, val)
 end
 
+# A stored level is data. Step 1 of the initialization model is the level after one step
+# of inflow and release, so it is never read. `initialization_file` and
+# `deserialize_initial_conditions` hold that same solution, so they are not read either.
+function get_initial_conditions_value(
+    ini_conds::InitialConditionVector{U},
+    component::PSY.Component,
+    ::U,
+    ::V,
+    container::OptimizationContainer,
+) where {
+    U <: Union{InitialEnergyLevel, InitialReservoirVolume},
+    V <: Union{AbstractDeviceFormulation, AbstractServiceFormulation},
+}
+    val = initial_condition_default(U(), component, V(), container)
+    @debug "Device $(PSY.get_name(component)) initialized $U as $val" _group =
+        LOG_GROUP_BUILD_INITIAL_CONDITIONS
+    return _ic_value(ini_conds, component, container, val)
+end
+
 #################################################################################
 # Generic add_initial_condition! implementation
 # Device-specific overloads should be defined in POM

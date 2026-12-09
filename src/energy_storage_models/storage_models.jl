@@ -150,10 +150,11 @@ function get_default_attributes(
 end
 
 ######################## Make initial Conditions for a Model ####################
-get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{<:PSY.Storage},
+    ::Type{F},
     ::IOM.AbstractOptimizationModel,
-    model::DeviceModel{T, <:AbstractStorageFormulation},
-) where {T <: PSY.Storage} = model
+) where {F <: AbstractStorageFormulation} = F
 
 initial_condition_default(
     ::InitialEnergyLevel,
@@ -163,11 +164,6 @@ initial_condition_default(
     PSY.get_initial_storage_capacity_level(d) *
     PSY.get_storage_capacity(d, u"SU") *
     PSY.get_conversion_factor(d)
-initial_condition_variable(
-    ::InitialEnergyLevel,
-    d::PSY.Storage,
-    ::AbstractStorageFormulation,
-) = EnergyVariable()
 
 function initial_conditions!(
     container::OptimizationContainer,

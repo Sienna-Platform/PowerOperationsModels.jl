@@ -492,10 +492,11 @@ end
 # Initial conditions
 #################################################################################
 
-get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{<:PSY.HybridSystem},
+    ::Type{F},
     ::IOM.AbstractOptimizationModel,
-    model::DeviceModel{T, <:AbstractHybridFormulation},
-) where {T <: PSY.HybridSystem} = model
+) where {F <: AbstractHybridFormulation} = F
 
 initial_condition_default(
     ::InitialEnergyLevel,
@@ -505,12 +506,6 @@ initial_condition_default(
     PSY.get_initial_storage_capacity_level(PSY.get_storage(d)) *
     PSY.get_storage_capacity(PSY.get_storage(d), u"SU") *
     PSY.get_conversion_factor(PSY.get_storage(d))
-
-initial_condition_variable(
-    ::InitialEnergyLevel,
-    d::PSY.HybridSystem,
-    ::AbstractHybridFormulation,
-) = EnergyVariable()
 
 function initial_conditions!(
     container::OptimizationContainer,

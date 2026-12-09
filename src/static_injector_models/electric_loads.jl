@@ -175,10 +175,11 @@ function get_default_attributes(
     return Dict{String, Any}(RELAX_BINARIES_ATTRIBUTE => false)
 end
 
-get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{<:PSY.ElectricLoad},
+    ::Type{<:AbstractLoadFormulation},
     ::IOM.AbstractOptimizationModel,
-    ::DeviceModel{T, <:AbstractLoadFormulation},
-) where {T <: PSY.ElectricLoad} = DeviceModel(T, StaticPowerLoad)
+) = StaticPowerLoad
 
 function get_default_time_series_names(
     ::Type{<:PSY.MotorLoad},

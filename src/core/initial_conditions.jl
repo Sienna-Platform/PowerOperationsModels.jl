@@ -1,5 +1,7 @@
 """
-Initial condition for volume in reservoir in [`PowerSystems.HydroReservoir`](@extref) formulations
+Initial condition for volume in reservoir in [`PowerSystems.HydroReservoir`](@extref) formulations.
+The model build takes the volume from the reservoir data. The simulation update reads
+`HydroReservoirVolumeVariable`.
 """
 struct InitialReservoirVolume <: InitialConditionType end
 
@@ -33,7 +35,8 @@ The simulation update reads `TimeDurationOff`.
 struct InitialTimeDurationOff <: InitialConditionType end
 """
 Initial condition for the energy level of a storage device, a hybrid system, or a hydro
-reservoir. Reads `EnergyVariable`.
+reservoir. The model build takes the level from the component data. The simulation update
+reads `EnergyVariable`.
 """
 struct InitialEnergyLevel <: InitialConditionType end
 """
