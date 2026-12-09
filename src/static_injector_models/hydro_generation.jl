@@ -2010,13 +2010,16 @@ function _turbine_bilinear_config(
     end
     powerhouse_elevation = PSY.get_powerhouse_elevation(d)
     net_head_max = maximum(b.max for b in head_bounds) - powerhouse_elevation
-    net_head_max > 0.0 || error(
+    absolute_tolerance = get_attribute(model, "bilinear_absolute_tolerance")
+    # Only a relative tolerance scales by the net head.
+    (!isnothing(absolute_tolerance) || net_head_max > 0.0) || error(
         "HydroTurbineBilinearDispatch turbine \"$(name)\" has its powerhouse " *
         "elevation $(powerhouse_elevation) m at or above the maximum head of its " *
-        "reservoirs; cannot size the bilinear approximation.",
+        "reservoirs; cannot size the bilinear approximation from a relative " *
+        "tolerance. Set `bilinear_absolute_tolerance`.",
     )
     tolerance = _resolve_tolerance(
-        get_attribute(model, "bilinear_absolute_tolerance"),
+        absolute_tolerance,
         get_attribute(model, "bilinear_relative_tolerance"),
         flow.max * net_head_max,
     )

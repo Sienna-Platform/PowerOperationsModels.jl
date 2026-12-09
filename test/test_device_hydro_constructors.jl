@@ -2281,7 +2281,7 @@ end
 end
 
 @testset "Bilinear tolerance: net-head scale and absolute override" begin
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"))
     turbine_model = DeviceModel(
         HydroTurbine,
         HydroTurbineBilinearDispatch;
@@ -2326,7 +2326,32 @@ end
         30.0,
         92.0,
     )
-    @test config.quad_config.depth == 3
+    @test config == IOM.Bin2Config(IOM.SolverSOS2QuadConfig(; depth = 3))
+
+    # With the powerhouse at the top head there is no net head; an absolute tolerance
+    # still sizes the approximation, a relative one cannot.
+    set_powerhouse_elevation!(turbine, 500.0)
+    bin2_model(attributes...) = DeviceModel(
+        HydroTurbine,
+        HydroTurbineBilinearDispatch;
+        attributes = Dict{String, Any}("bilinear_approximation" => "bin2", attributes...),
+    )
+    flow_bounds = [(min = 0.0, max = 30.0)]
+    head_bounds = [(min = 400.0, max = 500.0)]
+    @test POM._turbine_bilinear_config(
+        bin2_model("bilinear_absolute_tolerance" => 300.0),
+        turbine,
+        [res],
+        flow_bounds,
+        head_bounds,
+    ) == POM._build_bilinear_config("bin2", "solver_sos2", 300.0, 30.0, 100.0)
+    @test_throws ErrorException POM._turbine_bilinear_config(
+        bin2_model(),
+        turbine,
+        [res],
+        flow_bounds,
+        head_bounds,
+    )
 end
 
 @testset "Solve HydroWaterModelReservoir with Budget" begin
