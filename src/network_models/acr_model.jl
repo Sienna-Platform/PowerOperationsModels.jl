@@ -123,7 +123,7 @@ function add_zip_voltage_magnitude!(
     sys::PSY.System,
     network_model::NetworkModel{<:_RectangularVoltageNetworks},
 )
-    current_buses = zip_current_bus_numbers(network_model)
+    current_buses = zip_current_bus_names(network_model)
     isempty(current_buses) && return
     time_steps = get_time_steps(container)
     vr = get_variable(container, VoltageReal, PSY.ACBus)
@@ -131,8 +131,8 @@ function add_zip_voltage_magnitude!(
     bus_by_name = _bus_by_name(sys)
     names = [
         name for
-        (name, number) in _bus_name_number_pairs(sys, network_model) if
-        number in current_buses
+        (name, _) in _bus_name_number_pairs(sys, network_model) if
+        name in current_buses
     ]
     vm = add_variable_container!(
         container, ZipVoltageMagnitude, PSY.ACBus, names, time_steps)

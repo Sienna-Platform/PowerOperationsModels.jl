@@ -276,3 +276,60 @@ end
           IOM.ModelBuildStatus.BUILT
     @test !occursin("stay constant power", _build_log(model))
 end
+
+@testset "A ZIP load on a bus a zero-impedance merge joined uses the kept bus voltage" begin
+    # Line "4" (nodeB-nodeC) made a jumper merges nodeB, the bus of load "Bus2", into nodeC.
+    sys = _zip_load_system()
+    _make_jumper!(sys, "4")
+    model = _solve_zip_model(sys, ACPNetworkModel)
+    nodeB = PSY.get_number(PSY.get_component(ACBus, sys, "nodeB"))
+    nodeC = PSY.get_number(PSY.get_component(ACBus, sys, "nodeC"))
+    @test _zero_impedance_survivor(model, nodeB) == nodeC
+    res = IOM.OptimizationProblemOutputs(model)
+    magnitudes, _ = _bus_voltages(res, ACPNetworkModel)
+    @test !haskey(magnitudes, "nodeB")
+    magnitudes["nodeB"] = magnitudes["nodeC"]
+    @test any(l -> get_name(PSY.get_bus(l)) == "nodeB", get_components(StandardLoad, sys))
+    _test_zip_load_outputs(sys, res, magnitudes, ZIP_SPLIT)
+end
+
+@testset "A ZIP load on a radially eliminated bus is rejected" begin
+    # Bus 8 of c_sys14 hangs off bus 7 through one transformer, so the radial reduction
+    # removes it.
+    sys = build_system(PSITestSystems, "c_sys14")
+    @test 8 ∉ keys(
+        PNM.get_bus_reduction_map(
+            PNM.get_network_reduction_data(
+                PNM.Ybus(
+                    sys;
+                    network_reductions = PNM.NetworkReduction[PNM.RadialReduction()],
+                ),
+            ),
+        ),
+    )
+    source = first(get_components(PowerLoad, sys))
+    zip_load = StandardLoad(;
+        name = "zip_bus_8",
+        available = true,
+        bus = PSY.get_bus(sys, 8),
+        base_power = PSY.get_base_power(source),
+        max_constant_active_power = 0.05,
+        max_impedance_active_power = 0.05,
+        max_constant_reactive_power = 0.01,
+        max_impedance_reactive_power = 0.01,
+        input_basis = u"CU",
+    )
+    add_component!(sys, zip_load)
+    copy_time_series!(zip_load, source)
+    template = get_thermal_dispatch_template_network(
+        NetworkModel(
+            ACPNetworkModel;
+            network_source = SystemNetworkSource(PNM.RadialReduction()),
+        ),
+    )
+    set_device_model!(template, StandardLoad, StaticPowerLoad)
+    model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
+    log = _failed_build_log(model)
+    @test occursin(r"Bus Bus 8 \(8\), the bus of load zip_bus_8, has no voltage", log)
+    @test occursin("radial, degree-two or Ward", log)
+end

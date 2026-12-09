@@ -100,13 +100,13 @@ zip_current_fraction(term::ZipLoadTerm) = term.current_fraction
 const ZIP_LOAD_TERMS_ATTRIBUTE = "zip_load_terms"
 const ZIP_UNMODELED_ATTRIBUTE = "zip_unmodeled_loads"
 
-# Terms per parameter type, then per bus number.
+# Terms per parameter type, then per name of the retained bus whose voltage the loads see.
 function _zip_load_terms(network_model::NetworkModel)
     return get!(
         get_attributes(network_model),
         ZIP_LOAD_TERMS_ATTRIBUTE,
-        Dict{DataType, Dict{Int, Vector{ZipLoadTerm}}}(),
-    )::Dict{DataType, Dict{Int, Vector{ZipLoadTerm}}}
+        Dict{DataType, Dict{String, Vector{ZipLoadTerm}}}(),
+    )::Dict{DataType, Dict{String, Vector{ZipLoadTerm}}}
 end
 
 function _zip_unmodeled_loads(network_model::NetworkModel)
@@ -137,8 +137,8 @@ end
 const NO_ZIP_LOAD_TERMS = ZipLoadTerm[]
 
 # Buses with a constant-current part in their active or reactive ZIP terms.
-function zip_current_bus_numbers(network_model::NetworkModel)
-    buses = Set{Int}()
+function zip_current_bus_names(network_model::NetworkModel)
+    buses = Set{String}()
     for by_bus in values(_zip_load_terms(network_model)), (bus, terms) in by_bus
         if any(term -> !iszero(zip_current_fraction(term)), terms)
             push!(buses, bus)
@@ -151,7 +151,7 @@ function zip_load_terms_by_bus(
     network_model::NetworkModel,
     ::Type{U},
 ) where {U <: TimeSeriesParameter}
-    return get(Dict{Int, Vector{ZipLoadTerm}}, _zip_load_terms(network_model), U)
+    return get(Dict{String, Vector{ZipLoadTerm}}, _zip_load_terms(network_model), U)
 end
 
 # Networks without a voltage variable have no variables to fetch.
@@ -212,6 +212,10 @@ function _record_zip_load_term!(
     return
 end
 
+# The retained bus whose voltage the load sees, following zero-impedance merges only.
+_zip_load_bus_name(network_model::NetworkModel, d::ZipLoad) =
+    _voltage_bus_name(network_model, PSY.get_bus(d), "bus of load $(PSY.get_name(d))")
+
 function _record_zip_load_term!(
     ::VoltageDependentZip,
     network_model::NetworkModel,
@@ -224,13 +228,10 @@ function _record_zip_load_term!(
         return
     end
     fractions = zip_fractions(U, d)
-    bus_number = PNM.get_mapped_bus_number(
-        get_network_reduction(network_model),
-        PSY.get_bus(d),
-    )
-    by_bus = get!(Dict{Int, Vector{ZipLoadTerm}}, _zip_load_terms(network_model), U)
+    bus_name = _zip_load_bus_name(network_model, d)
+    by_bus = get!(Dict{String, Vector{ZipLoadTerm}}, _zip_load_terms(network_model), U)
     push!(
-        get!(Vector{ZipLoadTerm}, by_bus, bus_number),
+        get!(Vector{ZipLoadTerm}, by_bus, bus_name),
         ZipLoadTerm(
             fractions.constant_impedance,
             fractions.constant_current,
@@ -324,8 +325,6 @@ function calculate_aux_variable_value!(
 ) where {T <: Union{ZipLoadActivePower, ZipLoadReactivePower}, D <: ZipLoad}
     network_model = get_network_model(context)
     U = _zip_parameter(T)
-    pairs = _bus_name_number_pairs(system, network_model)
-    bus_names = Dict{Int, String}(n => name for (name, n) in pairs)
     # No parameter exists when every load uses its static value instead of the series.
     injection = if has_container_key(container, U, D)
         IOM.calculate_parameter_values(get_parameter(container, U, D))
@@ -337,8 +336,7 @@ function calculate_aux_variable_value!(
         U,
         injection,
         _solved_voltage_magnitude(container, network_model),
-        bus_names,
-        get_network_reduction(network_model),
+        network_model,
         system,
         D,
     )
@@ -354,8 +352,7 @@ function _calculate_zip_load_consumption!(
     ::Type{U},
     injection::Union{Nothing, DenseAxisArray{Float64, 2}},
     voltage::DenseAxisArray{Float64, 2},
-    bus_names::Dict{Int, String},
-    reduction::PNM.NetworkReductionData,
+    network_model::NetworkModel,
     system::PSY.System,
     ::Type{D},
 ) where {U <: TimeSeriesParameter, D <: ZipLoad}
@@ -367,7 +364,7 @@ function _calculate_zip_load_consumption!(
         if iszero(total) # A load with no parts consumes nothing; avoid 0/0.
             total = 1.0
         end
-        bus = bus_names[PNM.get_mapped_bus_number(reduction, PSY.get_bus(d))]
+        bus = _zip_load_bus_name(network_model, d)
         for t in axes(consumption, 2)
             # Loads whose series is not in the parameter use their static value, as in
             # the balance.

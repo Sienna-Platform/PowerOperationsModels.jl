@@ -420,12 +420,12 @@ function _add_nodal_balance_constraints!(
     cons,
     expressions,
     pairs,
-    zip_terms::Dict{Int, Vector{ZipLoadTerm}},
+    zip_terms::Dict{String, Vector{ZipLoadTerm}},
     network_model::NetworkModel,
 )
     variables = _zip_voltage_variables(container, network_model)
     for (name, bus_no) in pairs
-        terms = get(zip_terms, bus_no, NO_ZIP_LOAD_TERMS)
+        terms = get(zip_terms, name, NO_ZIP_LOAD_TERMS)
         for t in get_time_steps(container)
             cons[name, t] = _add_nodal_balance_constraint!(
                 container,
