@@ -1899,19 +1899,9 @@ function _branches_for_cons(
     return members
 end
 
-function _voltage_magnitude(
-    container,
-    bus::PSY.ACBus,
-    role::String,
-    network_model::NetworkModel,
-)
-    name = _voltage_bus_name(network_model, bus, role)
-    return _voltage_magnitude_at(container, name, network_model)
-end
-
-_voltage_magnitude_at(container, name, ::NetworkModel{ACPNetworkModel}) =
+_voltage_magnitude(container, name, ::NetworkModel{ACPNetworkModel}) =
     get_variable(container, VoltageMagnitude, PSY.ACBus)[name, :]
-_voltage_magnitude_at(
+_voltage_magnitude(
     container,
     name,
     ::NetworkModel{<:Union{ACRNetworkModel, IVRNetworkModel}},
@@ -1922,7 +1912,7 @@ _voltage_magnitude_at(
         get_variable(container, VoltageReal, PSY.ACBus)[name, t]^2 +
         get_variable(container, VoltageImaginary, PSY.ACBus)[name, t]^2
     )
-_voltage_magnitude_at(container, name, ::NetworkModel{LPACCNetworkModel}) =
+_voltage_magnitude(container, name, ::NetworkModel{LPACCNetworkModel}) =
     get_variable(container, VoltageDeviation, PSY.ACBus)[name, :]
 
 _voltage_limits(limits, ::NetworkModel{ACPNetworkModel}) = limits
@@ -1963,7 +1953,9 @@ function _add_voltage_control_constraints!(
 
         lims = _voltage_limits(cont_lims, network_model)
         vm = _voltage_magnitude(
-            container, bus, "regulated bus of circuit $(rep.name)", network_model,
+            container,
+            _voltage_bus_name(network_model, bus, "regulated bus of circuit $(rep.name)"),
+            network_model,
         )
         for t in time_steps
             cons[rep.name, 1, t] = JuMP.@constraint(jump_model, vm[t] >= lims.min)

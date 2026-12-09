@@ -326,22 +326,16 @@ function _validate_prebuilt_exceptions(
         "$(nameof(typeof(line))) \"$(PSY.get_name(line))\"" for
         line in exceptions.hvdc_lines if _joins_terminals(merges, line)
     ])
-    isempty(dropped_buses) && isempty(dropped_branches) && isempty(joined_hvdc_lines) &&
-        return
     dropped = String[]
-    isempty(dropped_buses) ||
-        push!(dropped, "Eliminated buses: $(join(dropped_buses, ", ")).")
-    isempty(dropped_branches) ||
-        push!(
-            dropped,
-            "Branches with no arc of their own in the matrix: $(join(dropped_branches, ", ")).",
-        )
-    isempty(joined_hvdc_lines) ||
-        push!(
-            dropped,
-            "Two-terminal HVDC lines whose terminals the matrix merges into one bus: \
-            $(join(joined_hvdc_lines, ", ")).",
-        )
+    for (label, items) in (
+        ("Eliminated buses", dropped_buses),
+        ("Branches with no arc of their own in the matrix", dropped_branches),
+        ("Two-terminal HVDC lines whose terminals the matrix merges into one bus",
+            joined_hvdc_lines),
+    )
+        isempty(items) || push!(dropped, "$(label): $(join(items, ", ")).")
+    end
+    isempty(dropped) && return
     throw(
         IS.ConflictingInputsError(
             "The prebuilt network source does not keep what the model pins as reduction \

@@ -970,44 +970,31 @@ _voltage_regulation_can_collide(::NetworkModel{LPACCNetworkModel}) = true
 # so the comparison holds unchanged there.
 const _VOLTAGE_SETPOINT_TOLERANCE = 1e-6
 
-# What a voltage regulator asks of |V| at its regulated bus.
-abstract type _VoltageRegulation end
-
-# A regulator that fixes |V| at its regulated bus to `value`.
-struct _FixedVoltageSetpoint <: _VoltageRegulation
-    value::Float64
-end
-
-# A regulator that holds |V| at its regulated bus within [min, max].
-struct _VoltageBand <: _VoltageRegulation
+# A device (or one terminal or winding of it) in a voltage-control mode, with the bus it
+# regulates as the system defines it, before any network reduction. It fixes |V| there to
+# `min == max` when `fixed`, and holds |V| within [min, max] otherwise.
+struct _VoltageRegulator
+    device_type::Symbol
+    name::String
+    bus::PSY.ACBus
+    fixed::Bool
     min::Float64
     max::Float64
 end
 
-_describe(r::_FixedVoltageSetpoint) = "fixes |V| = $(r.value) pu"
-_describe(r::_VoltageBand) = "holds |V| in [$(r.min), $(r.max)] pu"
+_fixed_regulator(d::PSY.Component, name::String, bus::PSY.ACBus, value) =
+    _VoltageRegulator(nameof(typeof(d)), name, bus, true, value, value)
+_band_regulator(d::PSY.Component, name::String, bus::PSY.ACBus, band) =
+    _VoltageRegulator(nameof(typeof(d)), name, bus, false, band.min, band.max)
 
-# A device (or one terminal or winding of it) in a voltage-control mode, with the bus it
-# regulates as the system defines it, before any network reduction.
-struct _VoltageRegulator{R <: _VoltageRegulation}
-    device_type::Symbol
-    name::String
-    bus::PSY.ACBus
-    regulation::R
+function _describe(r::_VoltageRegulator)
+    regulation = "holds |V| in [$(r.min), $(r.max)] pu"
+    if r.fixed
+        regulation = "fixes |V| = $(r.min) pu"
+    end
+    return "$(r.device_type) $(r.name) at bus $(PSY.get_name(r.bus)) " *
+           "($(PSY.get_number(r.bus))) $(regulation)"
 end
-
-function _VoltageRegulator(
-    d::PSY.Component,
-    name::String,
-    bus::PSY.ACBus,
-    regulation::_VoltageRegulation,
-)
-    return _VoltageRegulator(nameof(typeof(d)), name, bus, regulation)
-end
-
-_describe(r::_VoltageRegulator) =
-    "$(r.device_type) $(r.name) at bus $(PSY.get_name(r.bus)) " *
-    "($(PSY.get_number(r.bus))) $(_describe(r.regulation))"
 
 # The voltage regulators this model creates. Default: none (DeviceModelForBranches is a
 # DeviceModel alias, so this one default covers both device and branch models). One
@@ -1030,12 +1017,14 @@ function _voltage_regulators(
         for (i, circuit) in enumerate(PSY.get_circuits(d))
             PSY.get_available(circuit) || continue
             PSY.get_control_objective(circuit) === _VOLTAGE_CONTROL || continue
-            band = _quantity_limits(circuit)
+            name = "$(PSY.get_name(d))_winding_$i"
             push!(
                 regulators,
-                _VoltageRegulator(
-                    d, "$(PSY.get_name(d))_winding_$i", _regulated_bus(circuit),
-                    _VoltageBand(band.min, band.max),
+                _band_regulator(
+                    d,
+                    name,
+                    _regulated_bus(circuit),
+                    _quantity_limits(circuit),
                 ),
             )
         end
@@ -1056,10 +1045,7 @@ function _voltage_regulators(
             bus = _facts_regulated_bus(d)
             push!(
                 regulators,
-                _VoltageRegulator(
-                    d, PSY.get_name(d), bus,
-                    _FixedVoltageSetpoint(_bus_voltage_setpoint(bus, d)),
-                ),
+                _fixed_regulator(d, PSY.get_name(d), bus, _bus_voltage_setpoint(bus, d)),
             )
         end
     end
@@ -1076,9 +1062,8 @@ function _voltage_regulators(
         if PSY.get_ac_control(d) == PSY.VSCACControlModes.AC_VOLTAGE
             push!(
                 regulators,
-                _VoltageRegulator(
-                    d, PSY.get_name(d), _ic_regulated_bus(d),
-                    _FixedVoltageSetpoint(_ic_ac_voltage_setpoint(d)),
+                _fixed_regulator(
+                    d, PSY.get_name(d), _ic_regulated_bus(d), _ic_ac_voltage_setpoint(d),
                 ),
             )
         end
@@ -1092,24 +1077,18 @@ function _voltage_regulators(
     ::NetworkModel,
 ) where {T <: PSY.TwoTerminalVSCLine}
     regulators = _VoltageRegulator[]
+    terminals = (
+        (PSY.get_ac_control_from, _vsc_regulated_bus_from, "_from"),
+        (PSY.get_ac_control_to, _vsc_regulated_bus_to, "_to"),
+    )
     for d in get_available_components(device_model, sys)
-        if PSY.get_ac_control_from(d) == PSY.VSCACControlModes.AC_VOLTAGE
-            bus = _vsc_regulated_bus_from(d)
+        for (ac_control, regulated_bus, suffix) in terminals
+            ac_control(d) == PSY.VSCACControlModes.AC_VOLTAGE || continue
+            bus = regulated_bus(d)
             push!(
                 regulators,
-                _VoltageRegulator(
-                    d, "$(PSY.get_name(d))_from", bus,
-                    _FixedVoltageSetpoint(_bus_voltage_setpoint(bus, d)),
-                ),
-            )
-        end
-        if PSY.get_ac_control_to(d) == PSY.VSCACControlModes.AC_VOLTAGE
-            bus = _vsc_regulated_bus_to(d)
-            push!(
-                regulators,
-                _VoltageRegulator(
-                    d, "$(PSY.get_name(d))_to", bus,
-                    _FixedVoltageSetpoint(_bus_voltage_setpoint(bus, d)),
+                _fixed_regulator(
+                    d, "$(PSY.get_name(d))$(suffix)", bus, _bus_voltage_setpoint(bus, d),
                 ),
             )
         end
@@ -1117,50 +1096,36 @@ function _voltage_regulators(
     return regulators
 end
 
-# What every regulator on one voltage variable asks of it together: the range of the
-# fixed setpoints and the intersection of the bands. The empty envelope fixes nothing
-# and bounds nothing.
-struct _VoltageEnvelope
-    fixed_min::Float64
-    fixed_max::Float64
-    band_min::Float64
-    band_max::Float64
-end
-
-_VoltageEnvelope() = _VoltageEnvelope(Inf, -Inf, -Inf, Inf)
-
-_absorb(e::_VoltageEnvelope, r::_FixedVoltageSetpoint) = _VoltageEnvelope(
-    min(e.fixed_min, r.value), max(e.fixed_max, r.value), e.band_min, e.band_max,
-)
-_absorb(e::_VoltageEnvelope, r::_VoltageBand) = _VoltageEnvelope(
-    e.fixed_min, e.fixed_max, max(e.band_min, r.min), min(e.band_max, r.max),
-)
-
-_has_fixed_setpoint(e::_VoltageEnvelope) = e.fixed_min <= e.fixed_max
-
-# Why the regulators behind `e` cannot hold together; empty when they can.
-function _envelope_conflicts(e::_VoltageEnvelope)
+# Why `regulators` cannot hold one voltage variable together; empty when they can. They
+# agree when their fixed setpoints coincide, their bands overlap, and every fixed setpoint
+# lies in the bands' common range.
+function _regulation_conflicts(regulators::Vector{_VoltageRegulator})
+    fixed = [r.min for r in regulators if r.fixed]
+    bands = [r for r in regulators if !r.fixed]
+    fixed_min = minimum(fixed; init = Inf)
+    fixed_max = maximum(fixed; init = -Inf)
+    band_min = maximum((r.min for r in bands); init = -Inf)
+    band_max = minimum((r.max for r in bands); init = Inf)
     reasons = String[]
     tol = _VOLTAGE_SETPOINT_TOLERANCE
-    if _has_fixed_setpoint(e) && e.fixed_max - e.fixed_min > tol
+    if !isempty(fixed) && fixed_max - fixed_min > tol
         push!(
             reasons,
-            "the fixed setpoints range from $(e.fixed_min) to $(e.fixed_max) pu, " *
+            "the fixed setpoints range from $(fixed_min) to $(fixed_max) pu, " *
             "while one voltage variable can hold only one",
         )
     end
-    if e.band_min - e.band_max > tol
+    if band_min - band_max > tol
         push!(
             reasons,
             "the voltage bands do not overlap (the tightest lower edge " *
-            "$(e.band_min) pu is above the tightest upper edge $(e.band_max) pu)",
+            "$(band_min) pu is above the tightest upper edge $(band_max) pu)",
         )
-    elseif _has_fixed_setpoint(e) &&
-           (e.fixed_min < e.band_min - tol || e.fixed_max > e.band_max + tol)
+    elseif !isempty(fixed) && (fixed_min < band_min - tol || fixed_max > band_max + tol)
         push!(
             reasons,
             "a fixed setpoint lies outside the bands' common range " *
-            "[$(e.band_min), $(e.band_max)] pu",
+            "[$(band_min), $(band_max)] pu",
         )
     end
     return reasons
@@ -1168,7 +1133,7 @@ end
 
 # More than one regulator on one bus of the system is rejected, whatever the setpoints:
 # the template must name one device per regulated bus.
-function _check_one_regulator_per_bus(regulators::Vector{<:_VoltageRegulator})
+function _check_one_regulator_per_bus(regulators::Vector{_VoltageRegulator})
     by_bus = Dict{Int, Vector{_VoltageRegulator}}()
     for r in regulators
         push!(get!(Vector{_VoltageRegulator}, by_bus, PSY.get_number(r.bus)), r)
@@ -1192,11 +1157,10 @@ end
 # variable of the bus the merge kept, so they must agree on it.
 function _check_merged_regulators_agree(
     kept_bus::String,
-    regulators::Vector{<:_VoltageRegulator},
+    regulators::Vector{_VoltageRegulator},
 )
     length(regulators) > 1 || return
-    envelope = foldl(_absorb, (r.regulation for r in regulators); init = _VoltageEnvelope())
-    reasons = _envelope_conflicts(envelope)
+    reasons = _regulation_conflicts(regulators)
     isempty(reasons) && return
     throw(
         IS.ConflictingInputsError(

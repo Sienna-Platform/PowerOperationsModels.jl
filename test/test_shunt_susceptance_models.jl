@@ -470,15 +470,7 @@ end
         sys = PSB.build_system(PSITestSystems, "c_sys5")
         bus = PSY.get_component(PSY.ACBus, sys, "nodeB")
         PSY.set_voltage_setpoint!(bus, setpoint)
-        facts = PSY.FACTSControlDevice(;
-            name = "facts_behind_jumper",
-            available = true,
-            bus = bus,
-            control_mode = PSY.FACTSOperationModes.NML,
-            max_shunt_current = 100.0,
-            input_basis = u"CU",
-        )
-        PSY.add_component!(sys, facts)
+        _add_facts!(sys, "facts_behind_jumper", bus)
         _make_jumper!(sys, "4")
 
         template = get_thermal_dispatch_template_network(NetworkModel(network_formulation))
@@ -503,17 +495,7 @@ function _facts_regulators_sys(placements)
     for (name, bus_name, setpoint) in placements
         bus = PSY.get_component(PSY.ACBus, sys, bus_name)
         PSY.set_voltage_setpoint!(bus, setpoint)
-        PSY.add_component!(
-            sys,
-            PSY.FACTSControlDevice(;
-                name = name,
-                available = true,
-                bus = bus,
-                control_mode = PSY.FACTSOperationModes.NML,
-                max_shunt_current = 100.0,
-                input_basis = u"CU",
-            ),
-        )
+        _add_facts!(sys, name, bus)
     end
     _make_jumper!(sys, "4")
     return sys
@@ -549,9 +531,7 @@ end
 @testset "FACTS devices with different setpoints on one zero-impedance group are rejected" begin
     sys = _facts_regulators_sys((("facts_b", "nodeB", 1.02), ("facts_c", "nodeC", 1.04)))
     model = _facts_model(sys)
-    dir = mktempdir(; cleanup = true)
-    @test build!(model; output_dir = dir) == IOM.ModelBuildStatus.FAILED
-    log = read(joinpath(dir, "operation_problem.log"), String)
+    log = _failed_build_log(model)
     @test occursin("Bus nodeC carries the voltage of buses a zero-impedance merge", log)
     @test occursin("FACTSControlDevice facts_b at bus nodeB (2) fixes |V| = 1.02 pu", log)
     @test occursin("FACTSControlDevice facts_c at bus nodeC (3) fixes |V| = 1.04 pu", log)
@@ -560,9 +540,7 @@ end
 @testset "two FACTS devices on one bus are rejected" begin
     sys = _facts_regulators_sys((("facts_b1", "nodeB", 1.02), ("facts_b2", "nodeB", 1.02)))
     model = _facts_model(sys)
-    dir = mktempdir(; cleanup = true)
-    @test build!(model; output_dir = dir) == IOM.ModelBuildStatus.FAILED
-    log = read(joinpath(dir, "operation_problem.log"), String)
+    log = _failed_build_log(model)
     @test occursin("Bus nodeB (2) is voltage-regulated by multiple devices", log)
     @test occursin("facts_b1", log)
     @test occursin("facts_b2", log)

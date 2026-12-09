@@ -6,12 +6,11 @@ This set is the sole authority on reduction exceptions: the components that the
 `irreducible_buses` selector of the `NetworkModel` selects, plus the buses, branches and
 two-terminal HVDC lines these rules derive. A pinned AC branch in the base network keeps its
 arc: the reduction never merges its two ends. An unavailable branch, or an open switch that is
-not scheduled, is not in the network and pins its buses only. A pinned two-terminal HVDC line keeps its two terminals apart the
-same way; PNM throws when a zero-impedance path joins the terminals of an HVDC line nobody
-pinned. PNM's
-own `_collect_protected_set` protects the buses and arcs of every system Outage; this protects
-only what the template actually models, so a contingency the model never enforces cannot block
-a reduction.
+not scheduled, is not in the network and pins its buses only. A pinned two-terminal HVDC line
+keeps its two terminals apart the same way; PNM throws when a zero-impedance path joins the
+terminals of an HVDC line nobody pinned. PNM's own `_collect_protected_set` protects the buses
+and arcs of every system Outage; this protects only what the template actually models, so a
+contingency the model never enforces cannot block a reduction.
 =#
 
 struct _ReductionExceptions
@@ -20,9 +19,9 @@ struct _ReductionExceptions
     hvdc_lines::Set{PSY.TwoTerminalHVDC}
 end
 
-function _ReductionExceptions()
+function _ReductionExceptions(buses::Set{Int} = Set{Int}())
     return _ReductionExceptions(
-        Set{Int}(),
+        buses,
         Set{PSY.ACTransmission}(),
         Set{PSY.TwoTerminalHVDC}(),
     )
@@ -41,31 +40,19 @@ function _in_base_network(switch::PSY.DiscreteControlledACBranch)
            PSY.get_branch_status(switch) == PSY.DiscreteControlledBranchStatus.CLOSED
 end
 
-# An AC branch in the base network keeps its arc; every other component pins buses only. A
-# two-terminal HVDC line keeps its terminals apart (`_push_kept_hvdc_line!`).
-function _push_kept_branch!(branches::Set{PSY.ACTransmission}, branch::PSY.ACTransmission)
-    _in_base_network(branch) && push!(branches, branch)
+# An AC branch in the base network keeps its arc, and an available two-terminal HVDC line
+# keeps its terminals apart; every other component pins buses only.
+function _push_kept_components!(exc::_ReductionExceptions, branch::PSY.ACTransmission)
+    _in_base_network(branch) && push!(exc.branches, branch)
     return
 end
 
-_push_kept_branch!(::Set{PSY.ACTransmission}, ::PSY.Component) = nothing
-
-# An available two-terminal HVDC line keeps its terminals apart.
-function _push_kept_hvdc_line!(
-    lines::Set{PSY.TwoTerminalHVDC},
-    line::PSY.TwoTerminalHVDC,
-)
-    PSY.get_available(line) && push!(lines, line)
+function _push_kept_components!(exc::_ReductionExceptions, line::PSY.TwoTerminalHVDC)
+    PSY.get_available(line) && push!(exc.hvdc_lines, line)
     return
 end
 
-_push_kept_hvdc_line!(::Set{PSY.TwoTerminalHVDC}, ::PSY.Component) = nothing
-
-function _push_kept_components!(exc::_ReductionExceptions, component::PSY.Component)
-    _push_kept_branch!(exc.branches, component)
-    _push_kept_hvdc_line!(exc.hvdc_lines, component)
-    return
-end
+_push_kept_components!(::_ReductionExceptions, ::PSY.Component) = nothing
 
 function _push_component_buses!(exc::_ReductionExceptions, component::PSY.Component)
     _push_component_buses!(exc.buses, component)
@@ -128,11 +115,7 @@ function _collect_reduction_exceptions(
         IOM.LOG_GROUP_NETWORK_CONSTRUCTION
     # Seeded with the caller's own selection; the template's rules add to them.
     selector = get_irreducible_buses(network_model)
-    exc = _ReductionExceptions(
-        PNM.get_irreducible_bus_numbers(sys, selector),
-        Set{PSY.ACTransmission}(),
-        Set{PSY.TwoTerminalHVDC}(),
-    )
+    exc = _ReductionExceptions(PNM.get_irreducible_bus_numbers(sys, selector))
     for component in PSY.get_available_components(selector, sys)
         _push_kept_components!(exc, component)
     end
@@ -383,7 +366,7 @@ function _pin_transformer_controls!(
                 continue
             end
             _push_component_buses!(exc.buses, circuit)
-            _push_kept_branch!(exc.branches, transformer)
+            _push_kept_components!(exc, transformer)
             if PSY.get_control_objective(circuit) === _VOLTAGE_CONTROL
                 push!(exc.buses, PSY.get_number(_regulated_bus(circuit)))
             end

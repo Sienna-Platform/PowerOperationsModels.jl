@@ -552,17 +552,7 @@ end
     PSY.set_control_objective!(circuit, PSY.TransformerControlObjective.UNDEFINED)
     bus_2 = PSY.get_bus(sys, 2)
     PSY.set_voltage_setpoint!(bus_2, setpoint)
-    PSY.add_component!(
-        sys,
-        PSY.FACTSControlDevice(;
-            name = "facts_bus_2",
-            available = true,
-            bus = bus_2,
-            control_mode = PSY.FACTSOperationModes.NML,
-            max_shunt_current = 100.0,
-            input_basis = u"CU",
-        ),
-    )
+    _add_facts!(sys, "facts_bus_2", bus_2)
     template = _controlled_template(ACPNetworkModel, PSY.TwoWindingTransformer)
     set_device_model!(template, PSY.FACTSControlDevice, ShuntSusceptanceDispatch)
     model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
@@ -631,10 +621,8 @@ end
     sys = PSB.build_system(PSITestSystems, "c_sys14")
     bus_2, bus_4 = PSY.get_bus(sys, 2), PSY.get_bus(sys, 4)
     tol = POM._VOLTAGE_SETPOINT_TOLERANCE
-    fixed(name, bus, v) =
-        POM._VoltageRegulator(:Device, name, bus, POM._FixedVoltageSetpoint(v))
-    band(name, bus, lo, hi) =
-        POM._VoltageRegulator(:Device, name, bus, POM._VoltageBand(lo, hi))
+    fixed(name, bus, v) = POM._VoltageRegulator(:Device, name, bus, true, v, v)
+    band(name, bus, lo, hi) = POM._VoltageRegulator(:Device, name, bus, false, lo, hi)
     agree(regulators...) = POM._check_merged_regulators_agree("Bus 2", collect(regulators))
     conflict_message(regulators...) =
         sprint(

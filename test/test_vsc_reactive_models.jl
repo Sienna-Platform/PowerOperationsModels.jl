@@ -628,9 +628,7 @@ end
             _vsc_reactive_template(network_formulation), sys;
             optimizer = ipopt_optimizer,
         )
-        dir = mktempdir(; cleanup = true)
-        @test build!(model; output_dir = dir) == IOM.ModelBuildStatus.FAILED
-        log = read(joinpath(dir, "operation_problem.log"), String)
+        log = _failed_build_log(model)
         @test occursin("ConflictingInputsError", log)
         @test occursin("Bus nodeC carries the voltage of buses a zero-impedance merge", log)
         @test occursin(

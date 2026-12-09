@@ -474,6 +474,27 @@ function _make_jumper!(sys::PSY.System, line_name::AbstractString)
     return line
 end
 
+# Add an available FACTS device named `name` on `bus`, in voltage-control (NML) mode.
+function _add_facts!(sys::PSY.System, name::String, bus::PSY.ACBus)
+    facts = PSY.FACTSControlDevice(;
+        name = name,
+        available = true,
+        bus = bus,
+        control_mode = PSY.FACTSOperationModes.NML,
+        max_shunt_current = 100.0,
+        input_basis = u"CU",
+    )
+    PSY.add_component!(sys, facts)
+    return facts
+end
+
+# Build `model`, assert that the build fails, and return the build log.
+function _failed_build_log(model)
+    dir = mktempdir(; cleanup = true)
+    @test build!(model; output_dir = dir) == IOM.ModelBuildStatus.FAILED
+    return read(joinpath(dir, "operation_problem.log"), String)
+end
+
 # The bus number a built model's zero-impedance merge kept for `bus_number`.
 function _zero_impedance_survivor(model, bus_number::Int)
     network_model = POM.get_network_model(IOM.get_template(model))

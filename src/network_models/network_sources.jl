@@ -125,17 +125,11 @@ end
 
 (f::_BusNumberFilter)(bus::PSY.ACBus) = PSY.get_number(bus) in f.numbers
 
-struct _BranchFilter <: Function
-    branches::Set{PSY.ACTransmission}
+struct _ComponentFilter{T <: PSY.Component} <: Function
+    components::Set{T}
 end
 
-(f::_BranchFilter)(branch::PSY.ACTransmission) = branch in f.branches
-
-struct _HVDCLineFilter <: Function
-    lines::Set{PSY.TwoTerminalHVDC}
-end
-
-(f::_HVDCLineFilter)(line::PSY.TwoTerminalHVDC) = line in f.lines
+(f::_ComponentFilter)(component::PSY.Component) = component in f.components
 
 # The build's reduction exceptions plus the scheduled branches, pinned like any other branch:
 # each available one keeps its arc through every reduction. PNM keeps the buses its ends merge
@@ -143,11 +137,11 @@ end
 # end into a neighbouring bus.
 function _with_scheduled_branches(exc::_ReductionExceptions, scheduled::ScheduledComponents)
     _has_scheduled_branches(scheduled) || return exc
-    branches = copy(exc.branches)
+    with_scheduled = _ReductionExceptions(exc.buses, copy(exc.branches), exc.hvdc_lines)
     for branch in get_scheduled_branches(scheduled)
-        _push_kept_branch!(branches, branch)
+        _push_kept_components!(with_scheduled, branch)
     end
-    return _ReductionExceptions(exc.buses, branches, exc.hvdc_lines)
+    return with_scheduled
 end
 
 # The selector drops an unknown bus number without a message, so check the numbers first.
@@ -168,12 +162,12 @@ function _irreducible_selector(sys::PSY.System, exc::_ReductionExceptions)
             name = "irreducible_bus_numbers",
         ),
         PSY.make_selector(
-            _BranchFilter(copy(exc.branches)),
+            _ComponentFilter(copy(exc.branches)),
             PSY.ACTransmission;
             name = "irreducible_branches",
         ),
         PSY.make_selector(
-            _HVDCLineFilter(copy(exc.hvdc_lines)),
+            _ComponentFilter(copy(exc.hvdc_lines)),
             PSY.TwoTerminalHVDC;
             name = "irreducible_hvdc_lines",
         );

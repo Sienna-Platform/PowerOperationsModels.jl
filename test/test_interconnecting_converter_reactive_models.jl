@@ -413,9 +413,7 @@ end
             _ic_reactive_template(network_formulation), sys;
             optimizer = ipopt_optimizer,
         )
-        dir = mktempdir(; cleanup = true)
-        @test build!(model; output_dir = dir) == IOM.ModelBuildStatus.FAILED
-        log = read(joinpath(dir, "operation_problem.log"), String)
+        log = _failed_build_log(model)
         @test occursin(
             "Bus nodeA2 carries the voltage of buses a zero-impedance merge",
             log,
@@ -443,9 +441,7 @@ end
             _ic_reactive_template(network_formulation), sys;
             optimizer = ipopt_optimizer,
         )
-        dir = mktempdir(; cleanup = true)
-        @test build!(model; output_dir = dir) == IOM.ModelBuildStatus.FAILED
-        log = read(joinpath(dir, "operation_problem.log"), String)
+        log = _failed_build_log(model)
         @test occursin(r"Bus nodeD2 \(\d+\) is voltage-regulated by multiple devices", log)
         @test occursin("IPC-nodeD2", log)
         @test occursin("IPC-nodeC2", log)
@@ -459,17 +455,7 @@ end
     sys = _build_ic_reactive_sys(; ac_control = VSCACControlModes.AC_VOLTAGE)
     nodeA2 = get_component(ACBus, sys, "nodeA2")
     set_voltage_setpoint!(nodeA2, nothing)
-    add_component!(
-        sys,
-        FACTSControlDevice(;
-            name = "facts_nodeA2",
-            available = true,
-            bus = nodeA2,
-            control_mode = FACTSOperationModes.NML,
-            max_shunt_current = 100.0,
-            input_basis = u"CU",
-        ),
-    )
+    _add_facts!(sys, "facts_nodeA2", nodeA2)
     _make_jumper!(sys, "nodeA2-nodeD2")
     facts_model = DeviceModel(FACTSControlDevice, ShuntSusceptanceDispatch)
     @test isempty(
@@ -482,9 +468,7 @@ end
     template = _ic_reactive_template(LPACCNetworkModel)
     set_device_model!(template, facts_model)
     model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
-    dir = mktempdir(; cleanup = true)
-    @test build!(model; output_dir = dir) == IOM.ModelBuildStatus.FAILED
-    log = read(joinpath(dir, "operation_problem.log"), String)
+    log = _failed_build_log(model)
     @test occursin(r"has no construct path for network model \S*LPACCNetworkModel", log)
     @test !occursin("carries the voltage of buses a zero-impedance merge", log)
     @test !occursin("needs voltage_setpoint", log)
