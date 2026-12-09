@@ -258,6 +258,32 @@ function check_shared_reservoirs(
     return
 end
 
+function check_unique_names(kind::String, names::Vector{String})
+    duplicates = unique(name for name in names if count(==(name), names) > 1)
+    if !isempty(duplicates)
+        throw(
+            IS.ConflictingInputsError(
+                "EqualUnitLoading names its $(kind) after the plant, the group and the " *
+                "units, and $(join(duplicates, ", ")) is not unique. Rename the " *
+                "HydroPowerPlant or its units so that every name is unique.",
+            ),
+        )
+    end
+    return
+end
+
+# The names key the variable and the rows, so a repeated one would merge two entries.
+function check_unique_names(groups::Vector{UnitGroup})
+    check_unique_names("unit groups", String[unit_group_name(g) for g in groups])
+    check_unique_names(
+        "loading rows", String[name for g in groups for name in unit_row_names(g)])
+    check_unique_names(
+        "commitment order rows",
+        String[name for g in groups for name in unit_pair_names(g)],
+    )
+    return
+end
+
 function validate_plant_model(
     model::PlantModel{PSY.HydroPowerPlant, EqualUnitLoading},
     sys::PSY.System,
@@ -282,6 +308,7 @@ function validate_plant_model(
             check_shared_reservoirs(sys, label, members)
         end
     end
+    check_unique_names(resolve_unit_groups(sys))
     if !isempty(owners) && commitment_order(model) &&
        !has_commitment_variables(devices_template)
         @warn "The HydroPowerPlant plant model sets \"$(COMMITMENT_ORDER_ATTRIBUTE)\" but the HydroTurbine device model has no commitment variable, so no commitment order rows are built. Use a commitment formulation for HydroTurbine to order the units." _group =

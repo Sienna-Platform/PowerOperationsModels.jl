@@ -392,6 +392,26 @@ end
         _validation_throws(commitment(), sys, "differ in conversion_factor")
     end
 
+    @testset "plants need distinct names" begin
+        sys, units = _equal_loading_system(; n = 4)
+        plant = only(get_supplemental_attributes(HydroPowerPlant, sys))
+        twin_plant = HydroPowerPlant(; name = get_name(plant))
+        for unit in units[3:4]
+            remove_supplemental_attribute!(sys, unit, plant)
+            add_supplemental_attribute!(sys, unit, twin_plant, 1)
+            set_unit_group!(sys, unit, twin_plant, 1)
+        end
+        _validation_throws(commitment(), sys, "dam__g1 is not unique")
+    end
+
+    @testset "row names must be unique" begin
+        sys, units = _equal_loading_system(; n = 4)
+        for (unit, name) in zip(units, ["a", "b__c", "a__b", "c"])
+            set_name!(sys, unit, name)
+        end
+        _validation_throws(commitment(), sys, "dam__g1__a__b__c is not unique")
+    end
+
     @testset "members must be available" begin
         sys, units = _equal_loading_system()
         set_available!(units[2], false)
