@@ -693,37 +693,40 @@ Hydro is the largest family. It splits by *which PSY device* the formulation att
 | Formulation                                             | Variables                                                                 | Constraints                                                                                              |
 |:------------------------------------------------------- |:------------------------------------------------------------------------- |:-------------------------------------------------------------------------------------------------------- |
 | `HydroDispatchRunOfRiver`                               | `ActivePowerVariable`, `ReactivePowerVariable`, `HydroEnergyOutput` (aux) | range limits + `ActivePowerVariableTimeSeriesLimitsConstraint`                                           |
-| `HydroDispatchRunOfRiver` with `"hydro_budget" => true` | as above, **+ `HydroEnergyShortageVariable`** when `use_slacks`           | as above **+ `EnergyBudgetConstraint`**, one per `"hydro_budget_interval"` window or one for the horizon |
+| `HydroDispatchRunOfRiver` with `"hydro_budget" => true` | as above, **+ `HydroBudgetSlackVariable`** when `use_slacks`              | as above **+ `EnergyBudgetConstraint`**, one per `"hydro_budget_interval"` window or one for the horizon |
 | `HydroCommitmentRunOfRiver`                             | as above **+ `OnVariable`**                                               | semicontinuous range limits + TS limits, **+ `EnergyBudgetConstraint`** with `"hydro_budget" => true`    |
 
 The run-of-river budget is energy: the `"hydro_budget"` series holds MWh per time step, and the
 constraint is ``\sum_t p_t \Delta t \le \sum_t \text{budget}_t`` over each window.
 `"hydro_budget_interval"` must be a whole multiple of the model resolution. The
-`HydroEnergyShortageVariable` slack is energy too: one value per window, in MWh. Outputs report
+`HydroBudgetSlackVariable` slack is energy too: one value per window, in MWh. Outputs report
 it on the last time step of the window and hold `NaN` on the other steps. Its `slack_penalty` is
 per MWh, whatever the model resolution.
 
 ### On `PSY.HydroReservoir`
 
-| Formulation                 | Variables                                                                                                     | Constraints                                                                                                                                                                   |
-|:--------------------------- |:------------------------------------------------------------------------------------------------------------- |:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `HydroEnergyModelReservoir` | `EnergyVariable`, `WaterSpillageVariable`, `HydroEnergyShortage`/`SurplusVariable`                            | `EnergyBalanceConstraint`; optional `EnergyTargetConstraint`, `EnergyBudgetConstraint`                                                                                        |
-| `HydroWaterModelReservoir`  | `HydroReservoirHeadVariable`, `HydroReservoirVolumeVariable`, `WaterSpillageVariable`, water shortage/surplus | `ReservoirInventoryConstraint`, `ReservoirLevelLimitConstraint` (`"ub"`/`"lb"`), `ReservoirHeadToVolumeConstraint`; optional `WaterTargetConstraint`, `WaterBudgetConstraint` |
-| `HydroWaterFactorModel`     | `WaterSpillageVariable`, `HydroReservoirVolumeVariable`                                                       | `ReservoirInventoryConstraint`, `ReservoirLevelTargetConstraint`. Contributes nothing to the objective                                                                        |
+| Formulation                 | Variables                                                                                                                                               | Constraints                                                                                                                                                                   |
+|:--------------------------- |:------------------------------------------------------------------------------------------------------------------------------------------------------- |:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `HydroEnergyModelReservoir` | `EnergyVariable`, `WaterSpillageVariable`, `HydroEnergyShortage`/`SurplusVariable`, `HydroBudgetSlackVariable` (when `use_slacks` and `"hydro_budget"`) | `EnergyBalanceConstraint`; optional `EnergyTargetConstraint`, `EnergyBudgetConstraint`                                                                                        |
+| `HydroWaterModelReservoir`  | `HydroReservoirHeadVariable`, `HydroReservoirVolumeVariable`, `WaterSpillageVariable`, water shortage/surplus                                           | `ReservoirInventoryConstraint`, `ReservoirLevelLimitConstraint` (`"ub"`/`"lb"`), `ReservoirHeadToVolumeConstraint`; optional `WaterTargetConstraint`, `WaterBudgetConstraint` |
+
+Under `HydroWaterModelReservoir` the volume variable is in km3, level data is in m3 (volume reservoirs) or m (`HEAD` reservoirs), and flows are in m3/s.
+`WaterTargetConstraint` targets the volume of `USABLE_VOLUME` and `TOTAL_VOLUME` reservoirs and the head of `HEAD` reservoirs.
 
 ### On `PSY.HydroTurbine` / `PSY.HydroPumpTurbine`
 
-| Formulation                                       | Variables                                                                            | Constraints                                                                                                                                                    |
-|:------------------------------------------------- |:------------------------------------------------------------------------------------ |:-------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `HydroTurbineEnergyDispatch` / `…Commitment`      | `ActivePowerVariable` (+ `OnVariable` for commitment)                                | range limits (semicontinuous for commitment)                                                                                                                   |
-| `HydroTurbineWaterLinearDispatch` / `…Commitment` | `HydroTurbineFlowRateVariable` (turbine × head reservoir × t), `ActivePowerVariable` | range limits + `TurbinePowerOutputConstraint` (linear, shallow-reservoir head model)                                                                           |
-| `HydroTurbineBilinearDispatch`                    | as above                                                                             | as above, with the flow × head product handled by the bilinear approximation API — exact NLP by default, MILP under a linearizing scheme                       |
-| `HydroWaterFactorModel` (turbine side)            | `HydroTurbineFlowRateVariable` (turbine × t), `ActivePowerVariable`                  | range limits + `HydroPowerConstraint`                                                                                                                          |
-| `HydroPumpEnergyDispatch` / `…Commitment`         | `ActivePowerVariable`, `ActivePowerPumpVariable`, optional `ReservationVariable`     | range limits; Dispatch adds `InputActivePowerVariableLimitsConstraint`; Commitment adds it too, plus `HydroPumpReservationCommitmentConstraint` when reserving |
+| Formulation                                       | Variables                                                                            | Constraints                                                                                                                                                                                                     |
+|:------------------------------------------------- |:------------------------------------------------------------------------------------ |:--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `HydroTurbineEnergyDispatch` / `…Commitment`      | `ActivePowerVariable` (+ `OnVariable` for commitment)                                | range limits (semicontinuous for commitment)                                                                                                                                                                    |
+| `HydroTurbineWaterLinearDispatch` / `…Commitment` | `HydroTurbineFlowRateVariable` (turbine × head reservoir × t), `ActivePowerVariable` | range limits + `TurbinePowerOutputConstraint` (linear, shallow-reservoir head model) + `TurbineFlowLimitConstraint` (`"lb"`/`"ub"` on the total flow over head reservoirs, gated by `OnVariable` in Commitment) |
+| `HydroTurbineBilinearDispatch`                    | as above                                                                             | range limits + `TurbineFlowLimitConstraint` + `TurbinePowerOutputConstraint`, with the flow × head product handled by the bilinear approximation API: exact NLP by default, MILP under a linearizing scheme     |
+| `HydroPumpEnergyDispatch` / `…Commitment`         | `ActivePowerVariable`, `ActivePowerPumpVariable`, optional `ReservationVariable`     | range limits; Dispatch adds `InputActivePowerVariableLimitsConstraint`; Commitment adds it too, plus `HydroPumpReservationCommitmentConstraint` when reserving                                                  |
 
 `ActivePowerPumpVariable` enters `ActivePowerBalance` with multiplier `-1.0` — pumping is a
 withdrawal. The three water-flow turbine formulations are collected by the union alias
 `HydroTurbineWaterFormulation`.
+`TurbineFlowLimitConstraint` rows exist only for turbines with `outflow_limits`, so a dual on it needs at least one such turbine.
+Under `HydroTurbineBilinearDispatch`, a turbine without `outflow_limits` builds with unbounded flow variables in the bilinear power rows, which can make the solve slow or fail; the build log warns once per device model, so provide the limits. The reservoir level limits bound the head (for a volume reservoir, through the head-to-volume row).
 
 `HydroDispatchRunOfRiver`, `HydroTurbineEnergyDispatch` and `HydroPumpEnergyDispatch` add
 `RampConstraint` rows for a unit with ramp limits. With `"reservation" => true`,
@@ -742,9 +745,22 @@ All hydro constructors are bound `<:AbstractNetworkModel` as well as `<:Abstract
 so every formulation in this section supports AC networks: `HydroCommitmentRunOfRiver`,
 `HydroPumpEnergyDispatch`, and `HydroPumpEnergyCommitment` add the reactive-power variable and
 constraint on their `<:AbstractNetworkModel` path, and the turbine water-flow formulations
-(`HydroTurbineBilinearDispatch`, `HydroTurbineWaterLinearDispatch`, and `HydroWaterFactorModel` on
-a turbine) have their own `HydroTurbine`-specific methods for both stages, so they no longer fall
-through to the generic `HydroDispatchRunOfRiver` methods under an AC template.
+(`HydroTurbineBilinearDispatch` and `HydroTurbineWaterLinearDispatch`) have their own
+`HydroTurbine`-specific methods for both stages, so they no longer fall through to the generic `HydroDispatchRunOfRiver` methods under an AC template.
+
+`"hydro_budget_interval"` splits `EnergyBudgetConstraint` and `WaterBudgetConstraint` into one
+row per window; it must be a fixed period and a multiple of the model resolution, and a last
+window shorter than the interval is kept. With `use_slacks`, the reservoir energy budget and
+the run-of-river budget are relaxed by `HydroBudgetSlackVariable`: one MWh value per window,
+reported on the window's last step, costing `slack_penalty` per MWh. The water budget has no
+slack.
+
+In a one-step model (an `EmulationModel`, or `horizon == resolution`) the end-of-horizon
+target rows (`"energy_target"`, `"hydro_target"`) and the budget rows (`"hydro_budget"`) are
+kept as per-step limits, and `"hydro_budget_interval"` has no effect. Template validation logs
+one warning per device model that sets these attributes. A target with zero shortage cost is
+hard and can make a step infeasible: give the reservoir a nonzero `level_shortage_cost`, set
+the attribute to `false`, or pass the limit with a feedforward.
 
 ## Storage and Hybrid Formulations
 

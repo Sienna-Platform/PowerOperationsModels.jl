@@ -74,6 +74,7 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
         delete!(template.devices, k)
     end
     foreach(_check_converter_ac_control, values(template.devices))
+    foreach(m -> _check_reservoir_level_data_types(m, system), values(template.devices))
 
     # Runs before branch models are dropped, so a dropped model is rejected too.
     model_has_branch_filters = false
@@ -124,6 +125,7 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
     _check_lhs_time_series_types(model)
     scheduled = _check_topology_schedules(model)
     _resolve_lhs_rebuild!(model, scheduled)
+    _warn_one_step_hydro_rows(template, settings)
     validate_network_model(network_model, unmodeled_branch_types, model_has_branch_filters)
     _build_device_model_outages!(template, system)
     # Must follow `_build_device_model_outages!`: that call is what fills the per-type
@@ -138,6 +140,57 @@ end
 #################################################################################
 
 _check_converter_ac_control(::DeviceModel) = nothing
+
+#################################################################################
+# HydroReservoir level data type
+#################################################################################
+
+_check_reservoir_level_data_types(::DeviceModel, ::PSY.System) = nothing
+
+function _check_reservoir_level_data_types(
+    ::DeviceModel{<:PSY.HydroReservoir, F},
+    sys::PSY.System,
+) where {F <: Union{HydroEnergyModelReservoir, HydroWaterModelReservoir}}
+    for d in get_available_reservoirs(sys)
+        _check_level_data_type(d, F, "")
+    end
+    return
+end
+
+function _check_reservoir_level_data_types(
+    model::DeviceModel{<:PSY.HydroTurbine, F},
+    sys::PSY.System,
+) where {F <: Union{HydroTurbineWaterLinearDispatch, HydroTurbineWaterLinearCommitment}}
+    for turbine in get_available_components(model, sys)
+        for reservoir in PSY.get_connected_head_reservoirs(sys, turbine)
+            PSY.get_available(reservoir) || continue
+            _check_level_data_type(
+                reservoir,
+                F,
+                " (connected to HydroTurbine $(PSY.get_name(turbine)))",
+            )
+        end
+    end
+    return
+end
+
+function _check_level_data_type(
+    reservoir::PSY.HydroReservoir,
+    ::Type{F},
+    context::String,
+) where {F <: AbstractHydroFormulation}
+    supported = supported_level_data_types(F)
+    data_type = PSY.get_level_data_type(reservoir)
+    data_type in supported && return
+    throw(
+        IS.ConflictingInputsError(
+            "HydroReservoir $(PSY.get_name(reservoir))$(context) has level_data_type \
+            $(data_type), but $(nameof(F)) supports only $(join(supported, ", ")). \
+            Change the reservoir's level_data_type (and its level data to match) or use \
+            a formulation that supports $(data_type).",
+        ),
+    )
+end
 
 # Reject an unusable power factor before build. See `_ic_reactive_to_active_ratio`.
 function _check_converter_ac_control(
@@ -339,6 +392,38 @@ function _interface_branch_problems!(
             Change the device_filter to select every branch in the interface, or remove \
             the TransmissionInterface service model from the template.",
         )
+    end
+    return
+end
+
+#################################################################################
+# Hydro target and budget rows in a one-step model
+#################################################################################
+
+# Attributes of `model` that build an end-of-horizon target or a budget row.
+_horizon_row_attributes(::DeviceModel) = String[]
+
+function _horizon_row_attributes(
+    model::DeviceModel{<:Union{PSY.HydroGen, PSY.HydroReservoir}},
+)
+    candidates = ("energy_target", "hydro_target", "hydro_budget")
+    return [k for k in candidates if get_attribute(model, k) === true]
+end
+
+# One warning per device model; the rows are built as in a multi-step model.
+function _warn_one_step_hydro_rows(template::PowerOperationsProblemTemplate, settings)
+    resolution = get_resolution(settings)
+    if iszero(resolution) || get_horizon(settings) ÷ resolution != 1
+        return
+    end
+    for (key, model) in template.devices
+        attributes = _horizon_row_attributes(model)
+        isempty(attributes) && continue
+        @warn "Model $(key) with $(nameof(get_formulation(model))) sets \
+               $(join(attributes, ", ")) in a one-step model (horizon == resolution). \
+               The end-of-horizon target and the budget apply at every step, and a hard \
+               target (zero shortage cost) can then make a step infeasible." _group =
+            IOM.LOG_GROUP_MODELS_VALIDATION
     end
     return
 end

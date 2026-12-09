@@ -163,7 +163,7 @@ end
     ybus = PNM.Ybus(
         sys;
         network_reductions = PNM.NetworkReduction[PNM.RadialReduction()],
-        irreducible_buses = POM._scheduled_branch_selector(scheduled),
+        irreducible_components = POM._scheduled_branch_selector(scheduled),
     )
     reduction = PNM.get_network_reduction_data(ybus)
     @test 103 ∉ keys(PNM.get_bus_reduction_map(reduction))

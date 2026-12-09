@@ -868,19 +868,27 @@ The specified constraint is formulated as:
 ```math
 e_t + e^\\text{shortage} + e^\\text{surplus} = \\text{EnergyTargetTimeSeriesParameter}_t, \\quad \\forall t \\in \\{1,\\dots, T\\}
 ```
+
+In a one-step model (an `EmulationModel`, or `horizon == resolution`) the row applies at every step.
 """
 struct EnergyTargetConstraint <: ConstraintType end
 
 """
-Struct to create the constraint that set-up the target for reservoir formulations. It can use head or volume as the storage variable.
+Struct to create the constraint that set-up the target for reservoir formulations.
+The level ``l_t`` is the volume for `USABLE_VOLUME` and `TOTAL_VOLUME` reservoirs and the head for `HEAD` reservoirs.
 
 For more information check [HydroPowerSimulations Formulations](@ref HydroPowerSimulations-Formulations).
 
-The specified constraint is formulated as:
+The specified constraint is formulated at the last step ``T`` only:
 
 ```math
-l_t + l^\\text{shortage} + l^\\text{surplus} = \\text{WaterTargetTimeSeriesParameter}_t, \\quad \\forall t \\in \\{1,\\dots, T\\}
+l_T + l^\\text{shortage}_T + l^\\text{surplus}_T = m \\cdot \\text{WaterTargetTimeSeriesParameter}_T
 ```
+
+with ``m`` the factor from the units of the target series to those of ``l_T``: km3 for a volume, m for a head.
+The row of a volume reservoir is scaled by ``10^3``, so its dual is per ``10^6`` m3.
+
+In a one-step model (an `EmulationModel`, or `horizon == resolution`) the row applies at every step.
 """
 struct WaterTargetConstraint <: ConstraintType end
 struct EnergyShortageVariableLimitsConstraint <: ConstraintType end
@@ -895,7 +903,7 @@ On a hydro generator, which has no reservoir and no efficiency, the budget caps 
 generation:
 
 ```math
-\\sum_{t=1}^T p^\\text{hy}_t \\Delta t \\le \\sum_{t=1}^T \\text{EnergyBudgetTimeSeriesParameter}_t,
+\\sum_{t \\in w} p^\\text{hy}_t \\Delta t \\le \\sum_{t \\in w} \\text{EnergyBudgetTimeSeriesParameter}_t + e^\\text{budget}_w,
 ```
 
 On an energy reservoir the budget caps the water energy drawn from it, not the energy
@@ -904,10 +912,17 @@ delivered. A turbine or pump-turbine ``u`` generating ``p_{u,t}`` at turbine eff
 out of the reservoir at pump efficiency ``\\eta^\\text{pump}_k`` draws ``\\eta^\\text{pump}_k p^\\text{pump}_{k,t}``:
 
 ```math
-\\sum_{t=1}^T \\Delta t \\left( \\sum_{u} \\frac{p_{u,t}}{\\eta_u} + \\sum_{k} \\eta^\\text{pump}_k p^\\text{pump}_{k,t} \\right) \\le \\sum_{t=1}^T \\text{EnergyBudgetTimeSeriesParameter}_t
+\\sum_{t \\in w} \\Delta t \\left( \\sum_{u} \\frac{p_{u,t}}{\\eta_u} + \\sum_{k} \\eta^\\text{pump}_k p^\\text{pump}_{k,t} \\right) \\le \\sum_{t \\in w} \\text{EnergyBudgetTimeSeriesParameter}_t + e^\\text{budget}_w
 ```
 
 With an efficiency below 1 the reservoir budget is used up faster than the energy delivered.
+
+The row is built once per window ``w``: the whole horizon, or each consecutive window of length `"hydro_budget_interval"`, a fixed period such as `Hour(4)` that is a whole multiple of the model resolution.
+Windows start at the first step of each solve, not at calendar boundaries, and a last window shorter than the interval is kept.
+With `use_slacks`, each window gets one energy slack ``e^\\text{budget}_w`` (MWh), [`HydroBudgetSlackVariable`](@ref).
+Its cost is `slack_penalty` per MWh, whatever the model resolution.
+
+In a one-step model (an `EmulationModel`, or `horizon == resolution`) the row applies at every step.
 """
 struct EnergyBudgetConstraint <: ConstraintType end
 """
@@ -918,8 +933,14 @@ For more information check [HydroPowerSimulations Formulations](@ref HydroPowerS
 The specified constraint is formulated as:
 
 ```math
-\\sum_{t=1}^T f^\\text{hy}_t \\le \\sum_{t=1}^T \\text{WaterBudgetTimeSeriesParameter}_t,
+\\sum_{t \\in w} f^\\text{hy}_t \\le \\sum_{t \\in w} \\text{WaterBudgetTimeSeriesParameter}_t,
 ```
+
+The row is built once per window ``w``: the whole horizon, or each consecutive window of length `"hydro_budget_interval"`, a fixed period such as `Hour(4)` that is a whole multiple of the model resolution.
+Windows start at the first step of each solve, not at calendar boundaries, and a last window shorter than the interval is kept.
+The row has no slack.
+
+In a one-step model (an `EmulationModel`, or `horizon == resolution`) the row applies at every step.
 """
 struct WaterBudgetConstraint <: ConstraintType end
 struct EnergyCapacityConstraint <: ConstraintType end
@@ -984,19 +1005,6 @@ The specified constraint is formulated as:
 struct FeedForwardHydroUsageLimitConstraint <: ConstraintType end
 
 """
-Struct to model turbine outflow limits
-
-For more information check [HydroPowerSimulations Formulations](@ref HydroPowerSimulations-Formulations).
-
-The specified constraint is formulated as:
-
-```math
-\\ p_{t} = \\Delta t (f^{Tu}_{t-1}(0.5 K_1 (v_{t} + v_{t-1}) + K_2))
-```
-"""
-struct HydroPowerConstraint <: ConstraintType end
-
-"""
 Struct to create the constraint for hydro reservoir storage
 
 For more information check [HydroPowerSimulations Formulations](@ref HydroPowerSimulations-Formulations).
@@ -1010,11 +1018,14 @@ The specified constraint is formulated as:
 struct ReservoirInventoryConstraint <: ConstraintType end
 
 """
-Struct to limit the turbine flow
+Struct to limit the total flow of a turbine over its head reservoirs ``J(i)``
 
 ```math
-QW^{min} \\le \\sum_{j \\in J(i)}^T wq_{jt} \\le  QW^{max},
+QW^{min} \\le \\sum_{j \\in J(i)} wq_{jt} \\le QW^{max}, \\quad \\forall t \\in \\{1,\\dots, T\\}
 ```
+
+Built for the three water turbine formulations when `outflow_limits` is set, with metas
+`"lb"` and `"ub"`. `HydroTurbineWaterLinearCommitment` multiplies both limits by the `OnVariable`.
 """
 struct TurbineFlowLimitConstraint <: ConstraintType end
 
@@ -1022,8 +1033,12 @@ struct TurbineFlowLimitConstraint <: ConstraintType end
 Struct to model turbine power output as a function of head
 
 ```math
-p_{t} = \\eta \\rho g h_{t} f^{Tu}_{t},
+p_{t} = \\frac{\\eta c \\rho g}{10^6 S_\\text{base}} \\sum_{j \\in J(i)} h_{jt} f^{Tu}_{jt},
 ```
+
+with ``\\eta`` = `HydroTurbine.efficiency`, ``c`` its `conversion_factor`, ``h_{jt}`` the head
+of head reservoir ``j`` minus `powerhouse_elevation`, ``f^{Tu}_{jt}`` the flow (m3/s) from ``j``,
+``S_\\text{base}`` the system base power (MW) and ``p_t`` per unit on the system base.
 """
 struct TurbinePowerOutputConstraint <: ConstraintType end
 
@@ -1033,24 +1048,20 @@ Struct to model reservoir stored volume/head limits
 ```math
 h_{t}^{min} \\le h_{t} \\le h_{t}^{max},
 ```
+
+The limits are `storage_level_limits`, converted from m3 to km3 for volume reservoirs.
 """
 struct ReservoirLevelLimitConstraint <: ConstraintType end
-
-"""
-Struct to model the final (target) volume/head storage constraint
-
-```math
-v_{T} = V^\\text{target},
-```
-"""
-struct ReservoirLevelTargetConstraint <: ConstraintType end
 
 """
 Struct to model the transformation from head to volume constraint
 
 ```math
-v_{t} = h_{t} \\text{head_to_volume},
+v_{t} = (a h_{t} + b) 10^{-9},
 ```
+
+with ``a`` and ``b`` the proportional and constant terms of a `LinearFunctionData`
+`head_to_volume_factor`, in m3 per m and m3. Other curve types and ``a \\le 0`` are rejected.
 """
 struct ReservoirHeadToVolumeConstraint <: ConstraintType end
 

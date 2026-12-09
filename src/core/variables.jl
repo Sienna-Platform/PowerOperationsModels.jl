@@ -652,10 +652,6 @@ struct WaterSpillageVariable <: VariableType end
 """
 Struct to dispatch the creation of a slack variable for energy storage levels < target storage levels
 
-On a run-of-river hydro generator it relaxes the energy budget instead: one value per budget
-window, in MWh. Outputs report it on the last time step of the window and hold `NaN` on the
-other steps.
-
 Docs abbreviation: ``e^\\text{shortage}``
 """
 struct HydroEnergyShortageVariable <: VariableType end
@@ -682,14 +678,29 @@ Docs abbreviation: ``e^\\text{b,surplus}``
 struct HydroBalanceSurplusVariable <: VariableType end
 
 """
-Struct to dispatch the creation of a slack variable for water storage levels < target storage levels
+Struct to dispatch the creation of a slack variable for energy used above the hydro budget
+of a run-of-river unit or an energy reservoir
+
+One value per budget window, in MWh. Outputs report it on the last time step of the window
+and hold `NaN` on the other steps.
+
+Docs abbreviation: ``e^\\text{budget}``
+"""
+struct HydroBudgetSlackVariable <: VariableType end
+
+"""
+Struct to dispatch the creation of a slack variable for water storage levels < target storage levels.
+The slack is in the unit of the reservoir's level variable: m for `HEAD` reservoirs, km3 for volume reservoirs.
+`level_shortage_cost` is per m or per m3 of level data.
 
 Docs abbreviation: ``l^\\text{shortage}``
 """
 struct HydroWaterShortageVariable <: VariableType end
 
 """
-Struct to dispatch the creation of a slack variable for water storage levels > target storage levels
+Struct to dispatch the creation of a slack variable for water storage levels > target storage levels.
+The slack is in the unit of the reservoir's level variable: m for `HEAD` reservoirs, km3 for volume reservoirs.
+`level_surplus_cost` is per m or per m3 of level data.
 
 Docs abbreviation: ``l^\\text{surplus}``
 """
@@ -702,7 +713,7 @@ struct HydroTurbineFlowRateVariable <: VariableType end
 IOM.fixed_when_inactive(::Type{HydroTurbineFlowRateVariable}) = true
 
 """
-Struct to dispatch the creation of a variable for volume stored in a hydro reservoir (in m3).
+Struct to dispatch the creation of a variable for volume stored in a hydro reservoir, in km3 under `HydroWaterModelReservoir`.
 """
 struct HydroReservoirVolumeVariable <: VariableType end
 
@@ -940,11 +951,8 @@ convert_output_to_natural_units(::Type{PowerAboveMinimumVariable}) = true
 convert_output_to_natural_units(::Type{ActivePowerInVariable}) = true
 convert_output_to_natural_units(::Type{ActivePowerOutVariable}) = true
 convert_output_to_natural_units(::Type{EnergyVariable}) = true
-# A run-of-river budget slack is energy on the system base. A reservoir's is in the units
-# of its level, which may be head or volume.
-convert_output_to_natural_units(
-    ::IOM.VariableKey{HydroEnergyShortageVariable, <:PSY.HydroGen},
-) = true
+# A budget slack is energy on the system base.
+convert_output_to_natural_units(::Type{HydroBudgetSlackVariable}) = true
 convert_output_to_natural_units(::Type{ReactivePowerVariable}) = true
 convert_output_to_natural_units(::Type{ActivePowerReserveVariable}) = true
 convert_output_to_natural_units(::Type{ServiceRequirementVariable}) = true
