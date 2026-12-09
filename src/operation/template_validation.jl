@@ -147,10 +147,10 @@ _check_converter_ac_control(::DeviceModel) = nothing
 _check_reservoir_level_data_types(::DeviceModel, ::PSY.System) = nothing
 
 function _check_reservoir_level_data_types(
-    ::DeviceModel{<:PSY.HydroReservoir, F},
+    model::DeviceModel{<:PSY.HydroReservoir, F},
     sys::PSY.System,
 ) where {F <: Union{HydroEnergyModelReservoir, HydroWaterModelReservoir}}
-    for d in get_available_reservoirs(sys)
+    for d in get_available_components(model, sys)
         _check_level_data_type(d, F, "")
     end
     return

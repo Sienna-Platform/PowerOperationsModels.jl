@@ -1348,6 +1348,15 @@ end
     unscoped = DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch)
     @test Set(POM.get_available_reservoirs(unscoped, sys)) ==
           Set([first(pairs.A), first(pairs.B)])
+    # The level data type check reads only the reservoirs of the model subsystem.
+    PSY.set_level_data_type!(first(pairs.B), PSY.ReservoirDataType.HEAD)
+    reservoir_model = DeviceModel(HydroReservoir, HydroEnergyModelReservoir)
+    IOM.set_subsystem!(reservoir_model, "A")
+    @test isnothing(POM._check_reservoir_level_data_types(reservoir_model, sys))
+    IOM.set_subsystem!(reservoir_model, "B")
+    @test_throws IS.ConflictingInputsError POM._check_reservoir_level_data_types(
+        reservoir_model, sys,
+    )
 end
 
 @testset "Hydro water models honor the model subsystem" begin
