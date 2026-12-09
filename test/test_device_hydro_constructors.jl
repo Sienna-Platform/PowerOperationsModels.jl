@@ -1677,7 +1677,7 @@ end
         @test IOM.get_value(ic) ≈ level * 555.5 * 302376.2 * POM.M3_TO_KM3
         row =
             IOM.get_constraint(container, ReservoirInventoryConstraint, HydroReservoir)
-        return JuMP.constraint_object(row["Water_Reservoir", 1]).set.value
+        return JuMP.normalized_rhs(row["Water_Reservoir", 1])
     end
     @test isapprox(
         abs(constants[1] - constants[2]),
@@ -2557,8 +2557,8 @@ end
             HydroReservoir, "ub")
         lb = IOM.get_constraint(container, POM.ReservoirLevelLimitConstraint,
             HydroReservoir, "lb")
-        @test JuMP.constraint_object(ub[name, t1]).set.upper ≈ 0.16
-        @test JuMP.constraint_object(lb[name, t1]).set.lower ≈ 0.15
+        @test JuMP.normalized_rhs(ub[name, t1]) ≈ 0.16
+        @test JuMP.normalized_rhs(lb[name, t1]) ≈ 0.15
         ic = only(
             IOM.get_initial_condition(container, POM.InitialReservoirVolume(),
                 HydroReservoir),
@@ -2669,41 +2669,6 @@ end
     end
 end
 
-@testset "Volume target holds in a recurrent build" begin
-    sys, res = _sys5_volume_reservoir_with_target()
-    model = DecisionModel(
-        _water_model_volume_template(; hydro_target = true),
-        sys;
-        optimizer = HiGHS_optimizer,
-    )
-    IOM.get_optimization_container(model).built_for_recurrent_solves = true
-    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
-          ModelBuildStatus.BUILT
-    container = IOM.get_optimization_container(model)
-    name = PSY.get_name(res)
-    t_end = last(IOM.get_time_steps(container))
-    volume = IOM.get_variable(container, HydroReservoirVolumeVariable, HydroReservoir)
-    row = IOM.get_constraint(container, POM.WaterTargetConstraint, HydroReservoir)[
-        name,
-        t_end,
-    ]
-    jump_model = IOM.get_jump_model(container)
-    JuMP.optimize!(jump_model)
-    @test JuMP.termination_status(jump_model) == MOI.OPTIMAL
-    # HiGHS reads a matrix entry at or below 1e-9 as zero.
-    @test all(abs(c) > 1e-8 for c in values(JuMP.constraint_object(row).func.terms))
-    @test isapprox(JuMP.value(volume[name, t_end]), 0.1508; atol = 1e-6)
-
-    # A recurrent update fixes the parameter to a new target; the row must follow it.
-    param_container =
-        IOM.get_parameter(container, POM.WaterTargetTimeSeriesParameter, HydroReservoir)
-    target_ref = IOM.get_parameter_column_refs(param_container, name)[t_end]
-    JuMP.fix(target_ref, JuMP.fix_value(target_ref) * 1.505 / 1.508)
-    JuMP.optimize!(jump_model)
-    @test JuMP.termination_status(jump_model) == MOI.OPTIMAL
-    @test isapprox(JuMP.value(volume[name, t_end]), 0.1505; atol = 1e-6)
-end
-
 # In a recurrent build each parameter is a fixed variable that later solves update.
 function _recurrent_hydro_build(template, sys)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
@@ -2713,11 +2678,42 @@ function _recurrent_hydro_build(template, sys)
     return IOM.get_optimization_container(model)
 end
 
-# The row must hold the parameter variable of each step, not the value it had at build.
-function _test_row_reads_parameter(container, C, P, D, name, key, steps)
+@testset "Volume target holds in a recurrent build" begin
+    sys, res = _sys5_volume_reservoir_with_target()
+    container =
+        _recurrent_hydro_build(_water_model_volume_template(; hydro_target = true), sys)
+    name = PSY.get_name(res)
+    t_end = last(IOM.get_time_steps(container))
+    volume = IOM.get_variable(container, HydroReservoirVolumeVariable, HydroReservoir)
+    row = IOM.get_constraint(container, POM.WaterTargetConstraint, HydroReservoir)[
+        name,
+        t_end,
+    ]
+    param_container =
+        IOM.get_parameter(container, POM.WaterTargetTimeSeriesParameter, HydroReservoir)
+    target_ref = IOM.get_parameter_column_refs(param_container, name)[t_end]
+    # The row is in 1e6 m3 and the target series in m3. HiGHS reads 1e-9 or less as zero.
+    @test JuMP.normalized_coefficient(row, volume[name, t_end]) ≈ 1.0e3
+    @test JuMP.normalized_coefficient(row, target_ref) ≈ -1.0e3 * POM.M3_TO_KM3
+    jump_model = IOM.get_jump_model(container)
+    JuMP.optimize!(jump_model)
+    @test JuMP.termination_status(jump_model) == MOI.OPTIMAL
+    @test isapprox(JuMP.value(volume[name, t_end]), 0.1508; atol = 1e-6)
+
+    # A recurrent update fixes the parameter to a new target; the row must follow it.
+    JuMP.fix(target_ref, JuMP.fix_value(target_ref) * 1.505 / 1.508)
+    JuMP.optimize!(jump_model)
+    @test JuMP.termination_status(jump_model) == MOI.OPTIMAL
+    @test isapprox(JuMP.value(volume[name, t_end]), 0.1505; atol = 1e-6)
+end
+
+# The row must hold the parameter variable of each step with the coefficient `expected`.
+function _test_row_reads_parameter(container, C, P, D, name, key, steps, expected)
     row = IOM.get_constraint(container, C, D)[name, key]
     refs = IOM.get_parameter_column_refs(IOM.get_parameter(container, P, D), name)
-    @test all(!iszero(JuMP.normalized_coefficient(row, refs[t])) for t in steps)
+    for t in steps
+        @test JuMP.normalized_coefficient(row, refs[t]) ≈ expected
+    end
 end
 
 function _energy_reservoir_template(energy_target::Bool, hydro_budget::Bool)
@@ -2737,26 +2733,37 @@ end
 @testset "Energy reservoir rows read parameter references in a recurrent build" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")
     name = get_name(only(get_components(HydroReservoir, sys)))
+    # The inflow series is MW and the target and budget series are MWh.
+    base_power = get_base_power(sys)
     for (energy_target, hydro_budget) in ((true, false), (false, true))
-        container =
-            _recurrent_hydro_build(
-                _energy_reservoir_template(energy_target, hydro_budget),
-                sys,
-            )
+        model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
+        reservoir_model = DeviceModel(HydroReservoir, HydroEnergyModelReservoir;
+            attributes = Dict{String, Any}(
+                "energy_target" => energy_target,
+                "hydro_budget" => hydro_budget,
+            ))
+        mock_construct_devices!(
+            model,
+            (DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch), reservoir_model);
+            built_for_recurrent_solves = true,
+        )
+        container = IOM.get_optimization_container(model)
         time_steps = IOM.get_time_steps(container)
+        dt = IOM.get_resolution_in_hours(container)
         for t in time_steps
             _test_row_reads_parameter(container, EnergyBalanceConstraint,
-                InflowTimeSeriesParameter, HydroReservoir, name, t, (t,))
+                InflowTimeSeriesParameter, HydroReservoir, name, t, (t,),
+                -dt / base_power)
         end
         if energy_target
             _test_row_reads_parameter(container, EnergyTargetConstraint,
                 EnergyTargetTimeSeriesParameter, HydroReservoir, name,
-                last(time_steps), (last(time_steps),))
+                last(time_steps), (last(time_steps),), -1.0 / base_power)
         end
         if hydro_budget
             _test_row_reads_parameter(container, EnergyBudgetConstraint,
                 EnergyBudgetTimeSeriesParameter, HydroReservoir, name, "horizon",
-                time_steps)
+                time_steps, -1.0 / base_power)
         end
     end
 end
@@ -2803,8 +2810,10 @@ end
     )
     container = _recurrent_hydro_build(template, sys)
     time_steps = IOM.get_time_steps(container)
+    # The budget series is MWh.
     _test_row_reads_parameter(container, EnergyBudgetConstraint,
-        EnergyBudgetTimeSeriesParameter, HydroDispatch, name, "horizon", time_steps)
+        EnergyBudgetTimeSeriesParameter, HydroDispatch, name, "horizon", time_steps,
+        -1.0 / get_base_power(sys))
 
     power = IOM.get_variable(container, ActivePowerVariable, HydroDispatch)
     jump_model = IOM.get_jump_model(container)
@@ -2844,19 +2853,24 @@ end
     add_time_series!(sys, res, budget_ts)
     transform_single_time_series!(sys, Hour(24), Hour(24))
 
-    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
-    set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
-    set_device_model!(template, PowerLoad, StaticPowerLoad)
-    set_device_model!(template, HydroTurbine, HydroTurbineWaterLinearDispatch)
-    set_device_model!(
-        template,
-        DeviceModel(HydroReservoir, HydroWaterModelReservoir;
-            attributes = Dict("hydro_target" => false, "hydro_budget" => true)),
+    model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+    mock_construct_devices!(
+        model,
+        (
+            DeviceModel(HydroTurbine, HydroTurbineWaterLinearDispatch),
+            DeviceModel(HydroReservoir, HydroWaterModelReservoir;
+                attributes = Dict{String, Any}(
+                    "hydro_target" => false,
+                    "hydro_budget" => true,
+                )),
+        );
+        built_for_recurrent_solves = true,
     )
-    container = _recurrent_hydro_build(template, sys)
+    container = IOM.get_optimization_container(model)
+    # Flows and the budget series are both m3/s.
     _test_row_reads_parameter(container, WaterBudgetConstraint,
         WaterBudgetTimeSeriesParameter, HydroReservoir, get_name(res), "horizon",
-        IOM.get_time_steps(container))
+        IOM.get_time_steps(container), -1.0)
 end
 
 @testset "Positive head_to_volume constant keeps low volumes reachable" begin
