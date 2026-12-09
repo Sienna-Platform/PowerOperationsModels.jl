@@ -1588,7 +1588,7 @@ end
 
 # Builds the 5-bus head fixture under the bilinear turbine and the water reservoir.
 function _bilinear_water_model(initial_level::Float64)
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"))
     set_initial_level!(only(PSY.get_components(HydroReservoir, sys)), initial_level)
     template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
@@ -1924,7 +1924,7 @@ end
 @testset "HydroTurbineBilinearDispatch: TurbinePowerOutputConstraint unit conversion" begin
     output_dir = mktempdir(; cleanup = true)
 
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"))
     set_efficiency!(only(get_components(HydroTurbine, sys)), 0.9)
     template = PowerOperationsProblemTemplate()
     set_device_model!(template, HydroTurbine, HydroTurbineBilinearDispatch)
@@ -2085,7 +2085,7 @@ _water_turbine_template(formulation::Type) =
     _water_turbine_template(DeviceModel(HydroTurbine, formulation))
 
 @testset "HydroTurbineBilinearDispatch exact product builds without outflow limits" begin
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"))
     turbine = only(get_components(HydroTurbine, sys))
     res = only(get_components(HydroReservoir, sys))
     set_outflow_limits!(turbine, nothing)
@@ -2107,7 +2107,7 @@ _water_turbine_template(formulation::Type) =
 end
 
 @testset "HydroTurbineBilinearDispatch exact product builds on a volume reservoir" begin
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"))
     res = only(get_components(HydroReservoir, sys))
     set_level_data_type!(res, PSY.ReservoirDataType.USABLE_VOLUME)
     set_storage_level_limits!(res, (min = 463.5 * 302376.2, max = 555.5 * 302376.2))
@@ -2129,7 +2129,7 @@ end
 end
 
 @testset "HydroTurbineBilinearDispatch with a linearizing scheme needs outflow limits" begin
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"))
     set_outflow_limits!(only(get_components(HydroTurbine, sys)), nothing)
     turbine_model = DeviceModel(
         HydroTurbine,
@@ -2149,7 +2149,7 @@ end
 end
 
 @testset "Water turbine power rows apply the turbine efficiency" begin
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"))
     turbine = only(get_components(HydroTurbine, sys))
     res = only(get_components(HydroReservoir, sys))
     set_efficiency!(turbine, 0.5)
@@ -2177,7 +2177,7 @@ end
 end
 
 @testset "Turbine outflow limits bound the total over head reservoirs" begin
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"))
     turbine = only(get_components(HydroTurbine, sys))
     res = only(get_components(HydroReservoir, sys))
     res2 = HydroReservoir(;
@@ -2234,7 +2234,7 @@ end
 end
 
 @testset "HydroTurbineWaterLinearCommitment can shut down a unit with a minimum flow" begin
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"))
     turbine = only(get_components(HydroTurbine, sys))
     res = only(get_components(HydroReservoir, sys))
     set_outflow_limits!(turbine, (min = 5.0, max = 30.0))

@@ -725,6 +725,7 @@ Under `HydroWaterModelReservoir` the volume variable is in km3, level data is in
 `ActivePowerPumpVariable` enters `ActivePowerBalance` with multiplier `-1.0` — pumping is a
 withdrawal. The three water-flow turbine formulations are collected by the union alias
 `HydroTurbineWaterFormulation`.
+`TurbineFlowLimitConstraint` rows exist only for turbines with `outflow_limits`, so a dual on it needs at least one such turbine.
 
 `HydroDispatchRunOfRiver`, `HydroTurbineEnergyDispatch` and `HydroPumpEnergyDispatch` add
 `RampConstraint` rows for a unit with ramp limits. With `"reservation" => true`,

@@ -882,9 +882,10 @@ For more information check [HydroPowerSimulations Formulations](@ref HydroPowerS
 The specified constraint is formulated at the last step ``T`` only:
 
 ```math
-l_T + l^\\text{shortage}_T + l^\\text{surplus}_T = \\text{WaterTargetTimeSeriesParameter}_T
+l_T + l^\\text{shortage}_T + l^\\text{surplus}_T = m \\cdot \\text{WaterTargetTimeSeriesParameter}_T
 ```
 
+with ``m`` the factor from the units of the target series to those of ``l_T``: km3 for a volume, m for a head.
 The row of a volume reservoir is scaled by ``10^3``, so its dual is per ``10^6`` m3.
 
 In a one-step model (an `EmulationModel`, or `horizon == resolution`) the row applies at every step.
@@ -1032,11 +1033,12 @@ struct TurbineFlowLimitConstraint <: ConstraintType end
 Struct to model turbine power output as a function of head
 
 ```math
-p_{t} = \\eta \\rho g h_{t} f^{Tu}_{t},
+p_{t} = \\frac{\\eta c \\rho g}{10^6 S_\\text{base}} \\sum_{j \\in J(i)} h_{jt} f^{Tu}_{jt},
 ```
 
-with ``\\eta`` = `HydroTurbine.efficiency`, ``h_t`` the head minus `powerhouse_elevation`,
-and ``p_t`` per unit on the system base.
+with ``\\eta`` = `HydroTurbine.efficiency`, ``c`` its `conversion_factor`, ``h_{jt}`` the head
+of head reservoir ``j`` minus `powerhouse_elevation`, ``f^{Tu}_{jt}`` the flow (m3/s) from ``j``,
+``S_\\text{base}`` the system base power (MW) and ``p_t`` per unit on the system base.
 """
 struct TurbinePowerOutputConstraint <: ConstraintType end
 

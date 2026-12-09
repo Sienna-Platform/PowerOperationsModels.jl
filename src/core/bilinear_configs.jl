@@ -20,8 +20,8 @@ it into their `get_default_attributes` (adding only formulation-specific extras)
   absolute (product) units.
 
 The absolute tolerance, when set, takes precedence over the relative one (see
-[`_resolve_tolerance`](@ref)); at least one must be set, and the one used must be
-finite and `> 0`.
+[`_resolve_tolerance`](@ref)). A linearizing scheme needs at least one set, and the
+one used must be finite and `> 0`. The exact product (`"none"`) reads neither.
 """
 const BILINEAR_APPROX_DEFAULT_ATTRIBUTES = Dict{String, Any}(
     "bilinear_approximation" => "none",
