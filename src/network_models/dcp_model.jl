@@ -51,7 +51,9 @@ end
 
 # Every retained bus carries its own voltage. A zero-impedance merge joins buses at one
 # voltage, so a bus it merged away is carried by the retained bus its group kept. A bus that
-# a radial, degree-two or Ward reduction removed, or an unavailable bus, has no entry.
+# a radial, degree-two or Ward reduction removed, or an unavailable bus, has no entry. On a
+# network with voltage variables, each retained bus also records the voltage limits its
+# variables carry: the intersection of the limits of every bus in its merge group.
 function _set_voltage_bus_names!(sys::PSY.System, network_model::NetworkModel{N}) where {N}
     _set_voltage_bus_names!(nodal_active_balance_style(N), sys, network_model)
     return
@@ -64,14 +66,25 @@ function _set_voltage_bus_names!(
     sys::PSY.System,
     network_model::NetworkModel,
 )
-    names = get_voltage_bus_names(get_reduced_branch_tracker(network_model))
+    tracker = get_reduced_branch_tracker(network_model)
+    names = get_voltage_bus_names(tracker)
+    bus_by_number = _bus_by_number(sys)
+    groups = Dict{Int, Vector{PSY.ACBus}}()
     for (name, number) in _bus_name_number_pairs(sys, network_model)
         names[number] = name
+        groups[number] = [bus_by_number[number]]
     end
     merge_map = PNM.get_zero_impedance_merge_map(get_network_reduction(network_model))
     for (merged, kept) in merge_map
-        if haskey(names, kept)
+        if merged != kept && haskey(names, kept)
             names[merged] = names[kept]
+            push!(groups[kept], bus_by_number[merged])
+        end
+    end
+    if _has_voltage_variables(network_model)
+        limits = get_bus_voltage_limits(tracker)
+        for group in values(groups)
+            limits[PSY.get_name(first(group))] = _intersect_voltage_limits(group)
         end
     end
     return
@@ -98,41 +111,9 @@ function _voltage_bus_name(network_model::NetworkModel, bus::PSY.ACBus, role::St
 end
 
 # The voltage-magnitude limits, in per unit, that the voltage variables of the retained bus
-# `bus_name` carry. A zero-impedance merge joins buses at one voltage and leaves only the
-# kept bus with voltage variables, so the kept bus carries the intersection of the limits of
-# every bus in its merge group. Computed once per build, on first use.
-function _bus_voltage_limits(
-    sys::PSY.System,
-    network_model::NetworkModel,
-    bus_name::String,
-)
-    limits = get_bus_voltage_limits(get_reduced_branch_tracker(network_model))
-    if isempty(limits)
-        _set_bus_voltage_limits!(limits, sys, network_model)
-    end
-    return limits[bus_name]
-end
-
-function _set_bus_voltage_limits!(
-    limits::Dict{String, PSY.MinMax},
-    sys::PSY.System,
-    network_model::NetworkModel,
-)
-    bus_by_number = _bus_by_number(sys)
-    groups = Dict{Int, Vector{PSY.ACBus}}(
-        number => [bus_by_number[number]] for
-        (_, number) in _bus_name_number_pairs(sys, network_model)
-    )
-    merge_map = PNM.get_zero_impedance_merge_map(get_network_reduction(network_model))
-    for (merged, kept) in merge_map
-        if merged != kept && haskey(groups, kept)
-            push!(groups[kept], bus_by_number[merged])
-        end
-    end
-    for group in values(groups)
-        limits[PSY.get_name(first(group))] = _intersect_voltage_limits(group)
-    end
-    return
+# `bus_name` carry, recorded by `_set_voltage_bus_names!`.
+function _bus_voltage_limits(network_model::NetworkModel, bus_name::String)
+    return get_bus_voltage_limits(get_reduced_branch_tracker(network_model))[bus_name]
 end
 
 # `group` starts with the kept bus; the others are the buses merged into it.
@@ -182,7 +163,7 @@ function _add_bus_voltage_variables!(
     jump_model = get_jump_model(container)
     for bus in buses
         name = PSY.get_name(bus)
-        lower, upper = bounds(_bus_voltage_limits(sys, network_model, name))
+        lower, upper = bounds(_bus_voltage_limits(network_model, name))
         start = get_variable_warm_start_value(T, bus, N)
         for t in time_steps
             var[name, t] = JuMP.@variable(

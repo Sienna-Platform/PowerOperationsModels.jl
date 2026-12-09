@@ -71,7 +71,7 @@ function add_constraints!(
         ref_bus = PSY.get_component(PSY.ACBus, sys, ref_name)
         _assert_reference_voltage_within_limits(
             ref_bus,
-            _bus_voltage_limits(sys, network_model, ref_name),
+            _bus_voltage_limits(network_model, ref_name),
         )
         v_set = PSY.get_magnitude(ref_bus, u"CU")
         for t in time_steps
@@ -105,7 +105,7 @@ function add_constraints!(
     )
 
     for name in bus_names
-        vlim = _bus_voltage_limits(sys, network_model, name)
+        vlim = _bus_voltage_limits(network_model, name)
         for t in time_steps
             cons[name, t] = JuMP.@constraint(
                 get_jump_model(container),
@@ -143,7 +143,7 @@ function add_zip_voltage_magnitude!(
     jump_model = get_jump_model(container)
     for name in names
         bus = bus_by_name[name]
-        vlim = _bus_voltage_limits(sys, network_model, name)
+        vlim = _bus_voltage_limits(network_model, name)
         for t in time_steps
             vm[name, t] = JuMP.@variable(
                 jump_model,

@@ -39,8 +39,7 @@ mutable struct BranchReductionOptimizationTracker <: IOM.AbstractBranchReduction
     # of every build. Read through `_voltage_bus_name`.
     voltage_bus_names::Dict{Int, String}
     # Build-scoped map from a retained bus name to the voltage-magnitude limits its voltage
-    # variables carry, filled on first use by `_bus_voltage_limits`. Empty means "not yet
-    # computed".
+    # variables carry, filled by `_set_voltage_bus_names!` on networks with voltage variables.
     bus_voltage_limits::Dict{String, PSY.MinMax}
 end
 

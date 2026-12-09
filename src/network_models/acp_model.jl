@@ -66,7 +66,7 @@ function add_constraints!(
         ref_bus = PSY.get_component(PSY.ACBus, sys, ref_name)
         _assert_reference_voltage_within_limits(
             ref_bus,
-            _bus_voltage_limits(sys, network_model, ref_name),
+            _bus_voltage_limits(network_model, ref_name),
         )
         v_set = PSY.get_magnitude(ref_bus, u"CU")
         for t in time_steps

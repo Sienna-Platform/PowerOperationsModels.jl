@@ -72,7 +72,7 @@ function add_regulated_voltage_magnitude!(
             bus_name = _voltage_bus_name(
                 network_model, bus, "regulated bus of $(T) $(name)",
             )
-            vlim = _bus_voltage_limits(sys, network_model, bus_name)
+            vlim = _bus_voltage_limits(network_model, bus_name)
             lo = vlim.min
             hi = vlim.max
             if !(isfinite(lo) && isfinite(hi))

@@ -1271,7 +1271,7 @@ function _check_voltage_regulation_conflicts!(
         end
         _check_regulators_within_limits(
             kept,
-            _bus_voltage_limits(sys, network_model, kept_bus),
+            _bus_voltage_limits(network_model, kept_bus),
             regulators_on_kept,
         )
     end
