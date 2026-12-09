@@ -129,7 +129,8 @@ function get_initial_conditions_value(
 end
 
 # A stored level is data. Step 1 of the initialization model is the level after one step
-# of inflow and release, so it is never read.
+# of inflow and release, so it is never read. `initialization_file` and
+# `deserialize_initial_conditions` hold that same solution, so they are not read either.
 function get_initial_conditions_value(
     ini_conds::InitialConditionVector{U},
     component::PSY.Component,

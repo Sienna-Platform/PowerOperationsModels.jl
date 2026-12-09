@@ -357,40 +357,35 @@ variable_cost(cost::PSY.StorageCost, ::Type{ActivePowerVariable}, ::Type{<:PSY.H
 #! format: on
 
 # These methods are defined in PowerSimulations
-function get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{<:PSY.HydroGen},
+    ::Type{F},
     ::IOM.AbstractOptimizationModel,
-    model::DeviceModel{T, <:AbstractHydroDispatchFormulation},
-) where {T <: PSY.HydroGen}
-    return model
-end
+) where {F <: AbstractHydroDispatchFormulation} = F
 
-function get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{<:PSY.HydroReservoir},
+    ::Type{F},
     ::IOM.AbstractOptimizationModel,
-    model::DeviceModel{T, <:AbstractHydroReservoirFormulation},
-) where {T <: PSY.HydroReservoir}
-    return model
-end
+) where {F <: AbstractHydroReservoirFormulation} = F
 
-function get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{<:PSY.HydroDispatch},
+    ::Type{<:AbstractHydroReservoirFormulation},
     ::IOM.AbstractOptimizationModel,
-    ::DeviceModel{T, <:AbstractHydroReservoirFormulation},
-) where {T <: PSY.HydroDispatch}
-    return DeviceModel(PSY.HydroDispatch, HydroDispatchRunOfRiver)
-end
+) = HydroDispatchRunOfRiver
 
-function get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{<:PSY.HydroGen},
+    ::Type{F},
     ::IOM.AbstractOptimizationModel,
-    model::DeviceModel{T, <:AbstractHydroUnitCommitment},
-) where {T <: PSY.HydroGen}
-    return model
-end
+) where {F <: AbstractHydroUnitCommitment} = F
 
-function get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{<:PSY.HydroPumpTurbine},
+    ::Type{F},
     ::IOM.AbstractOptimizationModel,
-    model::DeviceModel{T, <:AbstractHydroPumpFormulation},
-) where {T <: PSY.HydroPumpTurbine}
-    return model
-end
+) where {F <: AbstractHydroPumpFormulation} = F
 
 function get_default_time_series_names(
     ::Type{<:PSY.HydroGen},

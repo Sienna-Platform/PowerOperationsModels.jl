@@ -114,12 +114,11 @@ get_multiplier_value(::Type{<:AbstractPiecewiseLinearSlopeParameter}, ::PSY.Abst
 _reserve_offer_direction(::PSY.AbstractReserve) = DecrementalOffer()
 #! format: on
 
-function get_initial_conditions_service_model(
+initialization_formulation(
+    ::Type{<:PSY.AbstractReserve},
+    ::Type{F},
     ::IOM.AbstractOptimizationModel,
-    ::ServiceModel{T, D},
-) where {T <: PSY.AbstractReserve, D <: AbstractReservesFormulation}
-    return ServiceModel(T, D)
-end
+) where {F <: AbstractReservesFormulation} = F
 
 function get_default_time_series_names(
     ::Type{<:PSY.Reserve},

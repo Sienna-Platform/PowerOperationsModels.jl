@@ -492,10 +492,11 @@ end
 # Initial conditions
 #################################################################################
 
-get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{<:PSY.HybridSystem},
+    ::Type{F},
     ::IOM.AbstractOptimizationModel,
-    model::DeviceModel{T, <:AbstractHybridFormulation},
-) where {T <: PSY.HybridSystem} = model
+) where {F <: AbstractHybridFormulation} = F
 
 initial_condition_default(
     ::InitialEnergyLevel,

@@ -435,3 +435,33 @@ end
     @test IOM.has_initial_condition_value(ic_data, EnergyVariable, EnergyReservoirStorage)
     check_energy_initial_conditions_values(model, EnergyReservoirStorage)
 end
+
+@testset "Initialization model: service models are copies" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
+    template = get_thermal_standard_uc_template()
+    set_service_model!(
+        template,
+        ServiceModel(
+            OnlineReserve{ReserveUp},
+            RangeReserve;
+            use_slacks = true,
+            slack_penalty = 321.0,
+        ),
+    )
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    main_reserve = only(values(POM.get_service_models(IOM.get_template(model))))
+    ic_template = POM.get_initial_conditions_template(model)
+    ic_reserve = only(values(POM.get_service_models(ic_template)))
+    @test ic_reserve !== main_reserve
+    @test IOM.get_attributes(ic_reserve) !== IOM.get_attributes(main_reserve)
+    @test IOM.get_attributes(ic_reserve) == IOM.get_attributes(main_reserve)
+    @test IOM.get_time_series_names(ic_reserve) !==
+          IOM.get_time_series_names(main_reserve)
+    @test IOM.get_time_series_names(ic_reserve) ==
+          IOM.get_time_series_names(main_reserve)
+    @test IOM.get_use_slacks(ic_reserve)
+    @test IOM.get_slack_penalty(ic_reserve) == 321.0
+    @test !isempty(IOM.get_contributing_devices_map(ic_reserve))
+end

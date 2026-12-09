@@ -150,10 +150,11 @@ function get_default_attributes(
 end
 
 ######################## Make initial Conditions for a Model ####################
-get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{<:PSY.Storage},
+    ::Type{F},
     ::IOM.AbstractOptimizationModel,
-    model::DeviceModel{T, <:AbstractStorageFormulation},
-) where {T <: PSY.Storage} = model
+) where {F <: AbstractStorageFormulation} = F
 
 initial_condition_default(
     ::InitialEnergyLevel,
