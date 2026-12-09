@@ -1,11 +1,11 @@
 # POM dispatches key types and formulations on `::Type{T}`. A method that takes an
 # instance where callers pass a type never runs.
 const _KEY_ROOTS = (
-    IS.Optimization.VariableType,
-    IS.Optimization.ConstraintType,
-    IS.Optimization.ExpressionType,
-    IS.Optimization.ParameterType,
-    IS.Optimization.AuxVariableType,
+    IOM.VariableType,
+    IOM.ConstraintType,
+    IOM.ExpressionType,
+    IOM.ParameterType,
+    IOM.AuxVariableType,
     IOM.AbstractDeviceFormulation,
     IOM.AbstractServiceFormulation,
 )

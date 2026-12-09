@@ -678,6 +678,17 @@ Docs abbreviation: ``e^\\text{b,surplus}``
 struct HydroBalanceSurplusVariable <: VariableType end
 
 """
+Struct to dispatch the creation of a slack variable for energy used above the hydro budget
+of a run-of-river unit or an energy reservoir
+
+One value per budget window, in MWh. Outputs report it on the last time step of the window
+and hold `NaN` on the other steps.
+
+Docs abbreviation: ``e^\\text{budget}``
+"""
+struct HydroBudgetSlackVariable <: VariableType end
+
+"""
 Struct to dispatch the creation of a slack variable for water storage levels < target storage levels
 
 Docs abbreviation: ``l^\\text{shortage}``
@@ -921,7 +932,6 @@ struct PostGeneratorContingencyFlowSlackLowerBound <: VariableType end
 
 const MULTI_START_VARIABLES = (HotStartVariable, WarmStartVariable, ColdStartVariable)
 
-should_write_resulting_value(::Type{PiecewiseLinearCostVariable}) = false
 should_write_resulting_value(::Type{PiecewiseLinearBlockIncrementalOffer}) = false
 should_write_resulting_value(::Type{PiecewiseLinearBlockDecrementalOffer}) = false
 should_write_resulting_value(::Type{PiecewiseLinearBlockCostCurve}) = false
@@ -937,6 +947,8 @@ convert_output_to_natural_units(::Type{PowerAboveMinimumVariable}) = true
 convert_output_to_natural_units(::Type{ActivePowerInVariable}) = true
 convert_output_to_natural_units(::Type{ActivePowerOutVariable}) = true
 convert_output_to_natural_units(::Type{EnergyVariable}) = true
+# A budget slack is energy on the system base.
+convert_output_to_natural_units(::Type{HydroBudgetSlackVariable}) = true
 convert_output_to_natural_units(::Type{ReactivePowerVariable}) = true
 convert_output_to_natural_units(::Type{ActivePowerReserveVariable}) = true
 convert_output_to_natural_units(::Type{ServiceRequirementVariable}) = true

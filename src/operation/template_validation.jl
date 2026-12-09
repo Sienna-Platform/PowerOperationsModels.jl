@@ -74,6 +74,7 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
         delete!(template.devices, k)
     end
     foreach(_check_converter_ac_control, values(template.devices))
+    foreach(m -> _check_reservoir_level_data_types(m, system), values(template.devices))
 
     # Runs before branch models are dropped, so a dropped model is rejected too.
     model_has_branch_filters = false
@@ -124,6 +125,7 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
     _check_lhs_time_series_types(model)
     scheduled = _check_topology_schedules(model)
     _resolve_lhs_rebuild!(model, scheduled)
+    _warn_one_step_hydro_rows(template, settings)
     validate_network_model(network_model, unmodeled_branch_types, model_has_branch_filters)
     _build_device_model_outages!(template, system)
     # Must follow `_build_device_model_outages!`: that call is what fills the per-type
@@ -138,6 +140,57 @@ end
 #################################################################################
 
 _check_converter_ac_control(::DeviceModel) = nothing
+
+#################################################################################
+# HydroReservoir level data type
+#################################################################################
+
+_check_reservoir_level_data_types(::DeviceModel, ::PSY.System) = nothing
+
+function _check_reservoir_level_data_types(
+    ::DeviceModel{<:PSY.HydroReservoir, F},
+    sys::PSY.System,
+) where {F <: Union{HydroEnergyModelReservoir, HydroWaterModelReservoir}}
+    for d in get_available_reservoirs(sys)
+        _check_level_data_type(d, F, "")
+    end
+    return
+end
+
+function _check_reservoir_level_data_types(
+    model::DeviceModel{<:PSY.HydroTurbine, F},
+    sys::PSY.System,
+) where {F <: Union{HydroTurbineWaterLinearDispatch, HydroTurbineWaterLinearCommitment}}
+    for turbine in get_available_components(model, sys)
+        for reservoir in PSY.get_connected_head_reservoirs(sys, turbine)
+            PSY.get_available(reservoir) || continue
+            _check_level_data_type(
+                reservoir,
+                F,
+                " (connected to HydroTurbine $(PSY.get_name(turbine)))",
+            )
+        end
+    end
+    return
+end
+
+function _check_level_data_type(
+    reservoir::PSY.HydroReservoir,
+    ::Type{F},
+    context::String,
+) where {F <: AbstractHydroFormulation}
+    supported = supported_level_data_types(F)
+    data_type = PSY.get_level_data_type(reservoir)
+    data_type in supported && return
+    throw(
+        IS.ConflictingInputsError(
+            "HydroReservoir $(PSY.get_name(reservoir))$(context) has level_data_type \
+            $(data_type), but $(nameof(F)) supports only $(join(supported, ", ")). \
+            Change the reservoir's level_data_type (and its level data to match) or use \
+            a formulation that supports $(data_type).",
+        ),
+    )
+end
 
 # Reject an unusable power factor before build. See `_ic_reactive_to_active_ratio`.
 function _check_converter_ac_control(
@@ -344,6 +397,38 @@ function _interface_branch_problems!(
 end
 
 #################################################################################
+# Hydro target and budget rows in a one-step model
+#################################################################################
+
+# Attributes of `model` that build an end-of-horizon target or a budget row.
+_horizon_row_attributes(::DeviceModel) = String[]
+
+function _horizon_row_attributes(
+    model::DeviceModel{<:Union{PSY.HydroGen, PSY.HydroReservoir}},
+)
+    candidates = ("energy_target", "hydro_target", "hydro_budget")
+    return [k for k in candidates if get_attribute(model, k) === true]
+end
+
+# One warning per device model; the rows are built as in a multi-step model.
+function _warn_one_step_hydro_rows(template::PowerOperationsProblemTemplate, settings)
+    resolution = get_resolution(settings)
+    if iszero(resolution) || get_horizon(settings) ÷ resolution != 1
+        return
+    end
+    for (key, model) in template.devices
+        attributes = _horizon_row_attributes(model)
+        isempty(attributes) && continue
+        @warn "Model $(key) with $(nameof(get_formulation(model))) sets \
+               $(join(attributes, ", ")) in a one-step model (horizon == resolution). \
+               The end-of-horizon target and the budget apply at every step, and a hard \
+               target (zero shortage cost) can then make a step infeasible." _group =
+            IOM.LOG_GROUP_MODELS_VALIDATION
+    end
+    return
+end
+
+#################################################################################
 # Security-constrained branch validation and outage population
 #################################################################################
 
@@ -439,7 +524,10 @@ end
 # under recurrent solves the model must be rebuilt every step to read the refreshed values.
 # Their parameter types declare `IOM.requires_rebuild`, which IOM enforces when the containers
 # are allocated, so `rebuild_model` is switched on here, before any allocation.
-function _resolve_lhs_rebuild!(model::IOM.AbstractOptimizationModel, scheduled::NamedTuple)
+function _resolve_lhs_rebuild!(
+    model::IOM.AbstractOptimizationModel,
+    scheduled::ScheduledComponents,
+)
     built_for_recurrent_solves(get_optimization_container(model)) || return
     settings = get_settings(model)
     get_rebuild_model(settings) && return
@@ -469,7 +557,7 @@ function _check_topology_schedules(model::IOM.AbstractOptimizationModel)
     _check_topology_schedule_formulation(
         template,
         get_network_model(template),
-        scheduled.components,
+        get_scheduled_components(scheduled),
     )
     return scheduled
 end
@@ -489,12 +577,12 @@ end
 
 function _warn_unmodeled_scheduled_injectors(
     template::PowerOperationsProblemTemplate,
-    available::NamedTuple,
+    available::ScheduledComponents,
 )
     types = sort!(
         unique(
             string(nameof(typeof(c))) for
-            c in available.components if !_reads_schedule(template, c)
+            c in get_scheduled_components(available) if !_reads_schedule(template, c)
         ),
     )
     isempty(types) && return
@@ -544,22 +632,10 @@ function _check_power_flow_evaluations(
     )
 end
 
-# Scheduled HVDC lines are modeled through their statuses; scheduled AC branches would change
-# the network these formulations compute flows on, which they do not follow.
-function _check_topology_schedule_formulation(
-    ::Type{T},
-    branches::Vector,
-) where {T <: Union{AbstractPTDFNetworkModel, DCPNetworkModel}}
-    ac_branches = filter(_is_ac_transmission, branches)
-    isempty(ac_branches) && return
-    throw(
-        IS.ConflictingInputsError(
-            "$(T) does not model scheduled AC branch outages and switching; only injector \
-             and HVDC line schedules are supported. Scheduled AC branches: \
-             $(join(PSY.get_name.(ac_branches), ", "))",
-        ),
-    )
-end
+_check_topology_schedule_formulation(
+    ::Type{<:Union{AbstractPTDFNetworkModel, DCPNetworkModel}},
+    ::Vector,
+) = nothing
 
 function _check_topology_schedule_formulation(
     ::Type{<:Union{CopperPlateNetworkModel, AreaBalanceNetworkModel}},
@@ -578,17 +654,18 @@ function _check_topology_schedule_formulation(::Type{T}, branches::Vector) where
     isempty(ac_branches) && return
     throw(
         IS.ConflictingInputsError(
-            "Scheduled AC branch outages and switching are not supported by $(T), which \
-             cannot model them; only injector and HVDC line schedules are supported. \
-             Scheduled AC branches: $(join(PSY.get_name.(ac_branches), ", "))",
+            "Scheduled AC branch outages and switching are supported by PTDFNetworkModel, \
+             AreaPTDFNetworkModel and DCPNetworkModel; $(T) cannot model them, only \
+             injector and HVDC line schedules. Scheduled AC branches: \
+             $(join(PSY.get_name.(ac_branches), ", "))",
         ),
     )
 end
 
 # `found` is the result of `_first_lhs_parameter_component`: a component and the
 # left-hand-side parameter whose series it carries, or `nothing`.
-_needs_rebuild(found, scheduled::NamedTuple) =
-    !isnothing(found) || _has_topology_schedules(scheduled)
+_needs_rebuild(found, scheduled::ScheduledComponents) =
+    !isnothing(found) || _has_status_components(scheduled)
 
 # Why the model needs a rebuild every step; called where `_needs_rebuild` is true.
 _rebuild_message(::Nothing) =

@@ -18,7 +18,7 @@
     @test get_network_data(ic) === get_network_data(main)
     @test get_network_reduction(ic) === get_network_reduction(main)
     @test get_subnetworks(ic) == get_subnetworks(main)
-    @test get_irreducible_buses(ic) == get_irreducible_buses(main)
+    @test get_irreducible_components(ic) == get_irreducible_components(main)
 end
 
 @testset "IC build shares the network data and holds no evaluation data" begin

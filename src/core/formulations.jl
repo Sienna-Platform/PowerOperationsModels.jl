@@ -11,7 +11,6 @@ struct MyCustomDeviceFormulation <: IOM.AbstractDeviceFormulation end
 """
 
 ########################### Thermal Generation Formulations ################################
-# AbstractThermalFormulation: in IS
 
 "Supertype of the thermal formulations that have no commitment variables."
 abstract type AbstractThermalDispatchFormulation <: AbstractThermalFormulation end
@@ -59,7 +58,6 @@ Formulation type to enable thermal compact dispatch
 struct ThermalCompactDispatch <: AbstractThermalDispatchFormulation end
 
 ############################# Electric Load Formulations ###################################
-# AbstractLoadFormulation is imported from IS.Optimization via IOM
 abstract type AbstractControllablePowerLoadFormulation <: AbstractLoadFormulation end
 
 """
@@ -88,7 +86,6 @@ struct ReserveLimitedRegulation <: AbstractRegulationFormulation end
 struct DeviceLimitedRegulation <: AbstractRegulationFormulation end
 
 ########################### Renewable Generation Formulations ##############################
-# AbstractRenewableFormulation is imported from IS.Optimization via IOM
 abstract type AbstractRenewableDispatchFormulation <: AbstractRenewableFormulation end
 
 """
@@ -235,7 +232,7 @@ Outage modeling notes:
 - Only `PSY.UnplannedOutage`s are contingencies. Planned outages are not
   contingencies; they are ignored.
 - Both the monitored AND the outaged component endpoints are pinned in the
-  network reduction (added to `irreducible_buses`). This prevents radial /
+  network reduction (added to `irreducible_components`). This prevents radial /
   degree-two reductions from collapsing the contingency arc out of the
   reduced topology, which would otherwise leave PNM's MODF column without a
   matching arc to apply.
@@ -415,7 +412,6 @@ DC Voltage HVDC network model, where currents are solved based on DC voltage dif
 struct VoltageDispatchHVDCNetworkModel <: AbstractHVDCNetworkModel end
 
 ########################### Service Formulations ###########################################
-# AbstractServiceFormulation and AbstractReservesFormulation are imported from IS.Optimization via IOM
 
 abstract type AbstractAGCFormulation <: AbstractServiceFormulation end
 
@@ -493,7 +489,9 @@ abstract type AbstractHydroReservoirFormulation <: AbstractHydroDispatchFormulat
 abstract type AbstractHydroUnitCommitment <: AbstractHydroFormulation end
 
 """
-Formulation type to add injection variables constrained by a maximum injection time series for [`PowerSystems.HydroGen`](@extref). Set the `"hydro_budget"` device-model attribute to `true` to additionally enforce an energy budget over the horizon.
+Formulation type to add injection variables constrained by a maximum injection time series for [`PowerSystems.HydroGen`](@extref). Set the `"hydro_budget"` device-model attribute to `true` to additionally enforce an energy budget over the horizon. The `"hydro_budget"` series is energy per time step (MWh).
+
+Set the `"hydro_budget_interval"` attribute to a period to enforce the budget over consecutive windows of that length instead. It must be a whole multiple of the model resolution. With `use_slacks = true` each window gets an energy slack, [`HydroBudgetSlackVariable`](@ref), and the `slack_penalty` of the `DeviceModel` is its cost per MWh, whatever the model resolution. In a one-step model the budget applies at every step.
 
 A unit with ramp limits gets `RampConstraint` rows. When the maximum injection time series falls faster than the ramp-down limit, a unit above the falling cap cannot ramp down to it, and the model is infeasible. Set `use_slacks = true` on the `DeviceModel` to relax the rows.
 """
@@ -505,17 +503,23 @@ Formulation type to constrain hydropower production with an energy block optimiz
 struct HydroWaterFactorModel <: AbstractHydroReservoirFormulation end
 
 """
-Formulation type to add commitment and injection variables constrained by a maximum injection time series for [`PowerSystems.HydroGen`](@extref)
+Formulation type to add commitment and injection variables constrained by a maximum injection time series for [`PowerSystems.HydroGen`](@extref). Set the `"hydro_budget"` device-model attribute to `true` to additionally enforce an energy budget, as in [`HydroDispatchRunOfRiver`](@ref).
 """
 struct HydroCommitmentRunOfRiver <: AbstractHydroUnitCommitment end
 
 """
 Formulation type to add reservoir methods with hydro turbines using water flow variables for [`PowerSystems.HydroReservoir`](@extref)
+
+The `"hydro_budget"` attribute limits the outflow over the horizon, or over each window of length `"hydro_budget_interval"`. In a one-step model `"hydro_target"` and `"hydro_budget"` apply at every step.
 """
 struct HydroWaterModelReservoir <: AbstractHydroReservoirFormulation end
 
 """
 Formulation type to add reservoir methods with hydro turbines using only energy inflow/outflow variables (no water flow variables) for [`PowerSystems.HydroReservoir`](@extref)
+
+The reservoir's energy is the energy of its water, as the volume is in [`HydroWaterModelReservoir`](@ref). A turbine or pump-turbine delivering `P` at turbine efficiency `η` moves `P / η` from its head reservoir to its tail reservoir, and pumping `P_pump` at pump efficiency `η_pump` moves `η_pump * P_pump` back. With an efficiency below 1, give the reservoir's `storage_level_limits` and `"hydro_budget"` series in water energy (MWh) and its inflow in water-energy power (MW), not in delivered energy.
+
+The `"hydro_budget"` attribute limits the water energy drawn over the horizon, or over each window of length `"hydro_budget_interval"`. With `use_slacks = true` each window gets an energy slack, [`HydroBudgetSlackVariable`](@ref), whose cost is the `slack_penalty` of the `DeviceModel` per MWh. In a one-step model `"energy_target"` and `"hydro_budget"` apply at every step.
 """
 struct HydroEnergyModelReservoir <: AbstractHydroReservoirFormulation end
 
@@ -531,12 +535,16 @@ struct HydroTurbineBilinearDispatch <: AbstractHydroDispatchFormulation end
 """
 Formulation type to add injection variables for a HydroTurbine connected to reservoirs using a linear model [`PowerSystems.HydroGen`](@extref).
 The model assumes a shallow reservoir. The head for the conversion between water flow and power can be approximated as a linear function of the water flow on which the head elevation is always the intake elevation.
+The `head_fraction_usage` attribute is dimensionless in [0, 1] (default 0) and sets the head between the reservoir's intake elevation (0) and its maximum level (1): `intake_elevation + head_fraction_usage * (max_level - intake_elevation)`.
+For a `USABLE_VOLUME` or `TOTAL_VOLUME` reservoir, `max_level` is the head at the reservoir's maximum volume. `head_to_volume_factor` must be `LinearFunctionData`.
 """
 struct HydroTurbineWaterLinearDispatch <: AbstractHydroDispatchFormulation end
 
 """
 Formulation type to add injection and commitment variables for a [`PowerSystems.HydroTurbine`](@extref) connected to reservoirs using a linear model with a binary [`PowerSimulations.OnVariable`](@extref) to decide if the turbine is on or not.
 The model assumes a shallow reservoir. The head for the conversion between water flow and power can be approximated as a linear function of the water flow on which the head elevation is always the intake elevation.
+The `head_fraction_usage` attribute is dimensionless in [0, 1] (default 0) and sets the head between the reservoir's intake elevation (0) and its maximum level (1): `intake_elevation + head_fraction_usage * (max_level - intake_elevation)`.
+For a `USABLE_VOLUME` or `TOTAL_VOLUME` reservoir, `max_level` is the head at the reservoir's maximum volume. `head_to_volume_factor` must be `LinearFunctionData`.
 """
 struct HydroTurbineWaterLinearCommitment <: AbstractHydroUnitCommitment end
 
@@ -599,7 +607,7 @@ The formulation supports the following attributes when used in a [`PowerSimulati
 
 # Attributes
 
-  - `"reservation"`: Forces the storage to operate exclusively on charge or discharge mode through the entire operation interval. We recommend setting this to `false` for models with relatively longer time resolutions (e.g., 1-Hr) since the storage can take simultaneous charge or discharge positions on average over the period.
+  - `"reservation"`: Forces the storage to operate exclusively on charge or discharge mode through the entire operation interval. We recommend setting this to `false` for models with relatively longer time resolutions (e.g., 1-Hr) since the storage can take simultaneous charge or discharge positions on average over the period. Without the binary, stopping charging also provides up reserve and stopping discharging provides down reserve, so [`ReserveCoverageConstraint`](@ref) covers both awards of a product against the planned state of charge over the product's whole deployment.
   - `"cycling_limits"`: This limits the storage's energy cycling. A single charging (discharging) cycle is fully charging (discharging) the storage once. The calculation uses the total energy charge/discharge and the number of cycles. Currently, the formulation only supports a fixed value per operation period. Additional variables for [`StorageChargeCyclingSlackVariable`](@ref) and [`StorageDischargeCyclingSlackVariable`](@ref) are included when `cycling_limits` is `true`. The objective charges each unit of slack at the `slack_penalty` of the `DeviceModel`, without step-length scaling.
   - `"energy_target"`: Set a target at the end of the model horizon for the storage's state of charge. A device with a `storage_target` time series ([`EnergyTargetTimeSeriesParameter`](@ref)) reads its target from the series value at the last time step, as a fraction of storage capacity. A device without the series uses its static `storage_target` field. Additional variables for [`StorageEnergyShortageVariable`](@ref) and [`StorageEnergySurplusVariable`](@ref) are included when `energy_target` is `true`. The objective charges each unit of slack once at the horizon end, without step-length scaling, at the `energy_shortage_cost` and `energy_surplus_cost` of a `StorageCost`. With any other cost type, both slacks take the `slack_penalty` of the `DeviceModel`.
 
@@ -609,7 +617,7 @@ The formulation supports the following attributes when used in a [`PowerSimulati
     attributes impose constraints on energy. There is no guarantee that the constraints can be satisfied simultaneously.
 
   - `"reserve_coverage"`: Couples ancillary-service awards to the physical energy schedule. When `true` (default), the storage's state of charge must cover each service's sustained deployment (`ReserveCoverageConstraint` at both period endpoints) and the reserve band is limited by the reservation binary's dispatch side. Set `false` to DECOUPLE energy and AS, mirroring day-ahead market clearing (e.g., ERCOT DAM): AS awards are bounded by offer quantity and power capability only - no SOC feasibility, no reservation-binary coupling (the binary still governs energy charge/discharge exclusivity), no expected reserve-deployment energy in the SOC balance (deployment is a real-time settlement concept), and `complete_coverage` is ignored (with a warning).
-  - `"complete_coverage"`: This attribute implements constraints that require the battery to cover the sum of all the ancillary services it participates in simultaneously. It is equivalent to holding energy in case all the services get deployed simultaneously. This constraint is added to the constraints that cover each service independently and corresponds to a more conservative operation regime.
+  - `"complete_coverage"`: This attribute implements constraints that require the battery to cover the sum of all the ancillary services it participates in simultaneously. It is equivalent to holding energy in case all the services get deployed simultaneously. This constraint is added to the constraints that cover each service independently and corresponds to a more conservative operation regime. With `reservation = false`, [`ReserveCompleteCoverageConstraint`](@ref) covers both awards of every product of a direction deployed together, each over its own sustained time.
   - `"regularization"`: This attribute smooths the charge/discharge profiles to avoid bang-bang solutions via a penalty on the absolute value of the intra-temporal variations of the charge and discharge power. Solving for optimal storage dispatch can stall in models with large amounts of curtailment or long periods with negative or zero prices due to numerical degeneracy. The regularization term is scaled by the storage device's power limits to normalize the term and avoid additional penalties to larger storage units.
 
 !!! danger
@@ -926,6 +934,10 @@ Monitored components must be modeled (including by the `device_filter` of the br
 template validation fails. With `use_slacks = true` the flow limits are relaxed by
 [`PostGeneratorContingencyFlowSlackUpperBound`](@ref) and
 [`PostGeneratorContingencyFlowSlackLowerBound`](@ref).
+
+**Schedules.** Under availability or switch status schedules on branches, the PTDF row and the
+emergency rating of each monitored entry at step ``t`` are those of the network in service at
+``t``. A contributor out of service at ``t`` deploys nothing at ``t``.
 
 See also [`SecurityConstrainedRampReserve`](@ref).
 """

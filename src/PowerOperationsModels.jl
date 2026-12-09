@@ -59,13 +59,11 @@ abstract type AbstractDCPLLNetworkModel <: AbstractDCPNetworkModel end
 # Type Aliases
 #################################################################################
 const IS = InfrastructureSystems
-const ISOPT = InfrastructureSystems.Optimization
 
 const PSY = PowerSystems
 const PNM = PowerNetworkMatrices
 
-# Import abstract types from InfrastructureSystems.Optimization
-import InfrastructureSystems.Optimization:
+import InfrastructureOptimizationModels:
     VariableType,
     ConstraintType,
     AuxVariableType,
@@ -75,17 +73,19 @@ import InfrastructureSystems.Optimization:
     TimeSeriesParameter,
     ObjectiveFunctionParameter
 
-# Import formulation abstract types from InfrastructureSystems.Optimization
-# Note: AbstractPTDFNetworkModel is defined in this package (network_formulations.jl)
-# as a subtype of AbstractDCPNetworkModel.
-import InfrastructureSystems.Optimization:
+import InfrastructureOptimizationModels:
     AbstractDeviceFormulation,
-    AbstractThermalFormulation,
-    AbstractLoadFormulation,
-    AbstractRenewableFormulation,
     AbstractServiceFormulation,
-    AbstractReservesFormulation,
     AbstractHVDCNetworkModel
+
+"Supertype of the thermal generator formulations."
+abstract type AbstractThermalFormulation <: AbstractDeviceFormulation end
+"Supertype of the renewable generator formulations."
+abstract type AbstractRenewableFormulation <: AbstractDeviceFormulation end
+"Supertype of the load formulations."
+abstract type AbstractLoadFormulation <: AbstractDeviceFormulation end
+"Supertype of the reserve service formulations."
+abstract type AbstractReservesFormulation <: AbstractServiceFormulation end
 
 #################################################################################
 # Import InfrastructureOptimizationModels early for base functions
@@ -254,6 +254,7 @@ include("core/parameters.jl")
 include("core/formulations.jl")
 include("core/bilinear_configs.jl")
 include("core/network_formulations.jl")
+include("core/topology_schedule.jl")
 include("core/branch_slack_specs.jl")
 include("core/problem_template.jl")
 include("core/feedforward_interface.jl")
@@ -277,6 +278,7 @@ include("common_models/add_parameters.jl")
 include("common_models/lhs_parameters.jl")
 include("common_models/min_active_power.jl")
 include("common_models/component_statuses.jl")
+include("common_models/topology.jl")
 include("common_models/out_of_service.jl")
 include("feedforward/feedforward_arguments.jl")
 include("feedforward/feedforward_constraints.jl")
@@ -521,9 +523,6 @@ export TimeDurationOff
 export ZipLoadActivePower
 export ZipLoadReactivePower
 
-# Alias for InfrastructureSystems.Optimization needed by tests
-export ISOPT
-
 # Re-export TableFormat from InfrastructureSystems (via IOM)
 export TableFormat
 
@@ -734,6 +733,7 @@ export HydroReservoirVolumeVariable
 export HydroTurbineFlowRateVariable
 export HydroBalanceShortageVariable
 export HydroBalanceSurplusVariable
+export HydroBudgetSlackVariable
 export ActivePowerPumpVariable
 
 ######## Hydro Aux Variables ########
@@ -814,6 +814,8 @@ export ReserveCoverageConstraint
 export ReserveCoverageConstraintEndOfPeriod
 export ReserveCompleteCoverageConstraint
 export ReserveCompleteCoverageConstraintEndOfPeriod
+export ReserveDeploymentPowerConstraint
+export ReserveCompleteDeploymentPowerConstraint
 export StorageTotalReserveConstraint
 export ReserveDischargeConstraint
 export ReserveChargeConstraint
@@ -1088,7 +1090,6 @@ export SecurityConstrainedRampReserve
 #################################################################################
 # Exports - Network Formulation Types (defined in core/network_formulations.jl)
 #################################################################################
-# Power Model Abstract Type (from IS.Optimization)
 export AbstractNetworkModel
 
 # Concrete Network Formulations
@@ -1102,7 +1103,7 @@ export AreaPTDFNetworkModel
 export optimizer_with_attributes
 
 # Network formulation types (DCPNetworkModel/ACPNetworkModel/ACRNetworkModel/NFANetworkModel
-# defined in core/network_formulations.jl; abstract roots come from IS.Optimization or POM)
+# defined in core/network_formulations.jl; abstract roots come from IOM or POM)
 export DCPNetworkModel
 export ACPNetworkModel
 export ACRNetworkModel
