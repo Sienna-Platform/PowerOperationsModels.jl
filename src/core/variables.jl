@@ -714,7 +714,7 @@ struct HydroTurbineFlowRateVariable <: VariableType end
 """
 Struct to dispatch the creation of the common loading of a unit group of a
 `PSY.HydroPowerPlant`: the output every committed unit of the group carries. One variable
-per group, named `"<plant>__g<N>"`, keyed on `PSY.HydroTurbine`.
+per group, named `"<plant>__g<N>"`, keyed on `PSY.HydroPowerPlant`.
 
 See [`EqualUnitLoading`](@ref).
 """

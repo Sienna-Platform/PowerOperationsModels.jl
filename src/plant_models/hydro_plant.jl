@@ -70,6 +70,8 @@ const UNIT_IDENTITY_FIELDS = (
     "time_limits" => PSY.get_time_limits,
     "outflow_limits" => PSY.get_outflow_limits,
     "efficiency" => PSY.get_efficiency,
+    "powerhouse_elevation" => PSY.get_powerhouse_elevation,
+    "conversion_factor" => PSY.get_conversion_factor,
     "turbine_type" => PSY.get_turbine_type,
 )
 
@@ -386,7 +388,7 @@ function add_variables!(
     jump_model = get_jump_model(container)
     names = String[unit_group_name(group) for group in groups]
     variable = add_variable_container!(
-        container, UnitGroupLoadingVariable, PSY.HydroTurbine, names, time_steps)
+        container, UnitGroupLoadingVariable, PSY.HydroPowerPlant, names, time_steps)
     for group in groups
         name = unit_group_name(group)
         # Members are identical, so the first one's limit bounds the common loading.
@@ -394,7 +396,7 @@ function add_variables!(
         for t in time_steps
             variable[name, t] = JuMP.@variable(
                 jump_model,
-                base_name = "UnitGroupLoadingVariable_HydroTurbine_{$(name), $(t)}",
+                base_name = "UnitGroupLoadingVariable_HydroPowerPlant_{$(name), $(t)}",
                 lower_bound = 0.0,
                 upper_bound = p_max,
             )
@@ -415,13 +417,13 @@ function add_constraints!(
     jump_model = get_jump_model(container)
     names = String[name for group in groups for name in unit_row_names(group)]
     upper = add_constraints_container!(
-        container, EqualUnitLoadingConstraint, PSY.HydroTurbine, names, time_steps;
+        container, EqualUnitLoadingConstraint, PSY.HydroPowerPlant, names, time_steps;
         meta = "ub")
     lower = add_constraints_container!(
-        container, EqualUnitLoadingConstraint, PSY.HydroTurbine, names, time_steps;
+        container, EqualUnitLoadingConstraint, PSY.HydroPowerPlant, names, time_steps;
         meta = "lb")
     power = get_variable(container, ActivePowerVariable, PSY.HydroTurbine)
-    group_loading = get_variable(container, UnitGroupLoadingVariable, PSY.HydroTurbine)
+    group_loading = get_variable(container, UnitGroupLoadingVariable, PSY.HydroPowerPlant)
     for group in groups, unit in group.members
         group_name = unit_group_name(group)
         row = unit_row_name(group, unit)
@@ -453,7 +455,8 @@ function add_constraints!(
     time_steps = get_time_steps(container)
     names = String[name for group in groups for name in unit_pair_names(group)]
     constraint = add_constraints_container!(
-        container, UnitCommitmentOrderConstraint, PSY.HydroTurbine, names, time_steps)
+        container, UnitCommitmentOrderConstraint, PSY.HydroPowerPlant, names, time_steps,
+    )
     for group in groups
         add_commitment_order_rows!(container, constraint, group, devices_template)
     end
@@ -491,20 +494,20 @@ function add_constraint_dual!(
         constraint_keys = filter(
             k ->
                 get_entry_type(k) === constraint_type &&
-                    get_component_type(k) === PSY.HydroTurbine,
+                    get_component_type(k) === PSY.HydroPowerPlant,
             IOM.get_constraint_keys(container),
         )
         if isempty(constraint_keys)
             throw(
                 IS.InvalidValue(
                     "No constraint of type $(nameof(constraint_type)) is stored for " *
-                    "HydroTurbine; cannot assign a dual variable.",
+                    "HydroPowerPlant; cannot assign a dual variable.",
                 ),
             )
         end
         for key in constraint_keys
             add_dual_container!(
-                container, constraint_type, PSY.HydroTurbine,
+                container, constraint_type, PSY.HydroPowerPlant,
                 axes(get_constraint(container, key))[1], get_time_steps(container);
                 meta = key.meta,
             )

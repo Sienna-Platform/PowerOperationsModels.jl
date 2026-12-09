@@ -1547,7 +1547,7 @@ struct PostContingencyDeploymentConstraint <: ConstraintType end
 Commitment order of a unit group of a `PSY.HydroPowerPlant`: a unit can only be on when
 every available unit before it in the group's priority order is on, so the committed units
 are a prefix of the available ones. One row per pair ``i < j`` of that order, named
-`"<plant>__g<N>__<unit i>__<unit j>"`, keyed on `PSY.HydroTurbine`. ``a_i`` is the
+`"<plant>__g<N>__<unit i>__<unit j>"`, keyed on `PSY.HydroPowerPlant`. ``a_i`` is the
 availability of unit ``i``: 0 while it is out of service or on an event outage. Built only
 when the `HydroTurbine` device model has a commitment variable.
 
@@ -1563,7 +1563,7 @@ struct UnitCommitmentOrderConstraint <: ConstraintType end
 Equal loading of a unit group of a `PSY.HydroPowerPlant`: every unit that is on carries the
 group's common loading ``y`` ([`UnitGroupLoadingVariable`](@ref)) on its output ``p``. Rows
 `"ub"` and `"lb"`, one of each per unit, named `"<plant>__g<N>__<unit>"`, keyed on
-`PSY.HydroTurbine`. ``P^\\text{max}_i`` is the maximum output of unit ``i``.
+`PSY.HydroPowerPlant`. ``P^\\text{max}_i`` is the maximum output of unit ``i``.
 
 ```math
 p_{i,t} \\le y_t, \\qquad

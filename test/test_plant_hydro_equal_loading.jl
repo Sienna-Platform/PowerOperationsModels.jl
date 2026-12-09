@@ -57,7 +57,7 @@ end
 
 function _group_loading(model, name)
     container = IOM.get_optimization_container(model)
-    loading = IOM.get_variable(container, UnitGroupLoadingVariable, HydroTurbine)
+    loading = IOM.get_variable(container, UnitGroupLoadingVariable, HydroPowerPlant)
     return [JuMP.value(loading[name, t]) for t in IOM.get_time_steps(container)]
 end
 
@@ -68,13 +68,13 @@ end
     container = IOM.get_optimization_container(model)
     power = IOM.get_variable(container, ActivePowerVariable, HydroTurbine)
     on = IOM.get_variable(container, OnVariable, HydroTurbine)
-    loading = IOM.get_variable(container, UnitGroupLoadingVariable, HydroTurbine)
-    upper = IOM.get_constraint(container, EqualUnitLoadingConstraint, HydroTurbine, "ub")
-    lower = IOM.get_constraint(container, EqualUnitLoadingConstraint, HydroTurbine, "lb")
+    loading = IOM.get_variable(container, UnitGroupLoadingVariable, HydroPowerPlant)
+    upper = IOM.get_constraint(container, EqualUnitLoadingConstraint, HydroPowerPlant, "ub")
+    lower = IOM.get_constraint(container, EqualUnitLoadingConstraint, HydroPowerPlant, "lb")
 
     @test axes(loading)[1] == ["dam__g1"]
     @test axes(upper)[1] == ["dam__g1__$(get_name(u))" for u in units]
-    @test !IOM.has_container_key(container, UnitCommitmentOrderConstraint, HydroTurbine)
+    @test !IOM.has_container_key(container, UnitCommitmentOrderConstraint, HydroPowerPlant)
     for unit in units, t in IOM.get_time_steps(container)
         name = get_name(unit)
         row = "dam__g1__$(name)"
@@ -111,7 +111,7 @@ end
         unit_mw = read_variable(
             res, "ActivePowerVariable__HydroTurbine"; table_format = TableFormat.WIDE)
         group_mw = read_variable(
-            res, "UnitGroupLoadingVariable__HydroTurbine";
+            res, "UnitGroupLoadingVariable__HydroPowerPlant";
             table_format = TableFormat.WIDE)
         base_power = PSY.get_base_power(sys)
         @test group_mw[!, "dam__g1"] ≈ unit_mw[!, get_name(units[1])] atol =
@@ -140,7 +140,7 @@ end
     template = _equal_loading_template(HydroTurbineEnergyDispatch)
     model, _ = _build_equal_loading_model(template, sys)
     container = IOM.get_optimization_container(model)
-    @test !IOM.has_container_key(container, UnitCommitmentOrderConstraint, HydroTurbine)
+    @test !IOM.has_container_key(container, UnitCommitmentOrderConstraint, HydroPowerPlant)
     @test solve!(model) == IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
     outputs = _unit_outputs.(Ref(model), units)
     @test maximum(outputs[1]) > EQUAL_LOADING_ATOL
@@ -160,7 +160,7 @@ end
     model, _ = _build_equal_loading_model(template, sys)
     container = IOM.get_optimization_container(model)
     on = IOM.get_variable(container, OnVariable, HydroTurbine)
-    order = IOM.get_constraint(container, UnitCommitmentOrderConstraint, HydroTurbine)
+    order = IOM.get_constraint(container, UnitCommitmentOrderConstraint, HydroPowerPlant)
     first_name, second_name = get_name.(units)
     pair = "dam__g1__$(first_name)__$(second_name)"
     @test axes(order)[1] == [pair]
@@ -196,7 +196,7 @@ end
     template = _equal_loading_template(HydroTurbineEnergyDispatch; plant_model = ordered)
     model, output_dir = _build_equal_loading_model(template, sys)
     container = IOM.get_optimization_container(model)
-    @test !IOM.has_container_key(container, UnitCommitmentOrderConstraint, HydroTurbine)
+    @test !IOM.has_container_key(container, UnitCommitmentOrderConstraint, HydroPowerPlant)
     log = read(joinpath(output_dir, "operation_problem.log"), String)
     @test occursin("no commitment order rows are built", log)
     @test solve!(model) == IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
@@ -248,7 +248,7 @@ _ordered_template() = _equal_loading_template(
         status =
             IOM.get_parameter_array(container, AvailableStatusParameter(), HydroTurbine)
         lower =
-            IOM.get_constraint(container, EqualUnitLoadingConstraint, HydroTurbine, "lb")
+            IOM.get_constraint(container, EqualUnitLoadingConstraint, HydroPowerPlant, "lb")
         name = get_name(units[1])
         p_max = get_active_power_limits(units[1], u"SU").max
         for t in IOM.get_time_steps(container)
@@ -274,7 +274,7 @@ end
 
     model = _build_with_event_outage(template, sys, units[2])
     container = IOM.get_optimization_container(model)
-    order = IOM.get_constraint(container, UnitCommitmentOrderConstraint, HydroTurbine)
+    order = IOM.get_constraint(container, UnitCommitmentOrderConstraint, HydroPowerPlant)
     status = IOM.get_parameter_array(container, AvailableStatusParameter(), HydroTurbine)
     on = IOM.get_variable(container, OnVariable, HydroTurbine)
     @test axes(order)[1] == [
@@ -327,7 +327,7 @@ end
     template = _ordered_template()
     model, _ = _build_equal_loading_model(template, sys)
     container = IOM.get_optimization_container(model)
-    order = IOM.get_constraint(container, UnitCommitmentOrderConstraint, HydroTurbine)
+    order = IOM.get_constraint(container, UnitCommitmentOrderConstraint, HydroPowerPlant)
     pair = "dam__g1__$(get_name(units[1]))__$(get_name(units[2]))"
     for t in IOM.get_time_steps(container)
         # u_1 - u_2 >= -(1 - a_1), with a_1 the scheduled status
@@ -352,8 +352,8 @@ end
     container = IOM.get_optimization_container(model)
     for meta in ("ub", "lb")
         @test IOM.has_container_key(
-            container, EqualUnitLoadingConstraint, HydroTurbine, meta)
-        key = IOM.ConstraintKey(EqualUnitLoadingConstraint, HydroTurbine, meta)
+            container, EqualUnitLoadingConstraint, HydroPowerPlant, meta)
+        key = IOM.ConstraintKey(EqualUnitLoadingConstraint, HydroPowerPlant, meta)
         @test haskey(IOM.get_duals(container), key)
     end
     @test solve!(model) == IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
@@ -378,6 +378,18 @@ end
         sys, units = _equal_loading_system()
         set_active_power_limits!(units[2], (min = 0.0 * u"SU", max = 5.0 * u"SU"))
         _validation_throws(commitment(), sys, "differ in active_power_limits")
+    end
+
+    @testset "members must share the powerhouse elevation" begin
+        sys, units = _equal_loading_system()
+        set_powerhouse_elevation!(units[2], get_powerhouse_elevation(units[1]) + 10.0)
+        _validation_throws(commitment(), sys, "differ in powerhouse_elevation")
+    end
+
+    @testset "members must share the conversion factor" begin
+        sys, units = _equal_loading_system()
+        set_conversion_factor!(units[2], 2.0 * get_conversion_factor(units[1]))
+        _validation_throws(commitment(), sys, "differ in conversion_factor")
     end
 
     @testset "members must be available" begin
@@ -441,7 +453,7 @@ end
     template = _equal_loading_template(HydroTurbineEnergyDispatch; plant_model = nothing)
     model, output_dir = _build_equal_loading_model(template, sys)
     container = IOM.get_optimization_container(model)
-    @test !IOM.has_container_key(container, UnitGroupLoadingVariable, HydroTurbine)
+    @test !IOM.has_container_key(container, UnitGroupLoadingVariable, HydroPowerPlant)
     log = read(joinpath(output_dir, "operation_problem.log"), String)
     @test occursin("HydroPowerPlant dam has unit groups", log)
 end

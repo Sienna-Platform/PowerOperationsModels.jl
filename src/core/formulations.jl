@@ -970,8 +970,8 @@ the same loading: each one carries the group's [`UnitGroupLoadingVariable`](@ref
 unit starts first and stops last ([`UnitCommitmentOrderConstraint`](@ref)). The device
 models are left as built. Members are `PSY.HydroTurbine` units.
 
-Validation requires the members of a group to be identical and to share their reservoirs,
-so equal output is also equal flow under the water formulations.
+Validation requires the members of a group to be identical and to share their reservoirs.
+The formulation equalizes output only; the turbines' device formulation sets their flow.
 
 # Attributes
 
