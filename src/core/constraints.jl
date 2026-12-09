@@ -987,19 +987,6 @@ The specified constraint is formulated as:
 struct FeedForwardHydroUsageLimitConstraint <: ConstraintType end
 
 """
-Struct to model turbine outflow limits
-
-For more information check [HydroPowerSimulations Formulations](@ref HydroPowerSimulations-Formulations).
-
-The specified constraint is formulated as:
-
-```math
-\\ p_{t} = \\Delta t (f^{Tu}_{t-1}(0.5 K_1 (v_{t} + v_{t-1}) + K_2))
-```
-"""
-struct HydroPowerConstraint <: ConstraintType end
-
-"""
 Struct to create the constraint for hydro reservoir storage
 
 For more information check [HydroPowerSimulations Formulations](@ref HydroPowerSimulations-Formulations).
@@ -1046,15 +1033,6 @@ h_{t}^{min} \\le h_{t} \\le h_{t}^{max},
 The limits are `storage_level_limits`, converted from m3 to km3 for volume reservoirs.
 """
 struct ReservoirLevelLimitConstraint <: ConstraintType end
-
-"""
-Struct to model the final (target) volume/head storage constraint
-
-```math
-v_{T} = V^\\text{target},
-```
-"""
-struct ReservoirLevelTargetConstraint <: ConstraintType end
 
 """
 Struct to model the transformation from head to volume constraint

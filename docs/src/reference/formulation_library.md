@@ -709,7 +709,6 @@ per MWh, whatever the model resolution.
 |:--------------------------- |:------------------------------------------------------------------------------------------------------------- |:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `HydroEnergyModelReservoir` | `EnergyVariable`, `WaterSpillageVariable`, `HydroEnergyShortage`/`SurplusVariable`                            | `EnergyBalanceConstraint`; optional `EnergyTargetConstraint`, `EnergyBudgetConstraint`                                                                                        |
 | `HydroWaterModelReservoir`  | `HydroReservoirHeadVariable`, `HydroReservoirVolumeVariable`, `WaterSpillageVariable`, water shortage/surplus | `ReservoirInventoryConstraint`, `ReservoirLevelLimitConstraint` (`"ub"`/`"lb"`), `ReservoirHeadToVolumeConstraint`; optional `WaterTargetConstraint`, `WaterBudgetConstraint` |
-| `HydroWaterFactorModel`     | `WaterSpillageVariable`, `HydroReservoirVolumeVariable`                                                       | `ReservoirInventoryConstraint`, `ReservoirLevelTargetConstraint`. Contributes nothing to the objective                                                                        |
 
 Under `HydroWaterModelReservoir` the volume variable is in km3, level data is in m3 (volume reservoirs) or m (`HEAD` reservoirs), and flows are in m3/s.
 `WaterTargetConstraint` targets the volume of `USABLE_VOLUME` and `TOTAL_VOLUME` reservoirs and the head of `HEAD` reservoirs.
@@ -721,7 +720,6 @@ Under `HydroWaterModelReservoir` the volume variable is in km3, level data is in
 | `HydroTurbineEnergyDispatch` / `…Commitment`      | `ActivePowerVariable` (+ `OnVariable` for commitment)                                | range limits (semicontinuous for commitment)                                                                                                                                                                    |
 | `HydroTurbineWaterLinearDispatch` / `…Commitment` | `HydroTurbineFlowRateVariable` (turbine × head reservoir × t), `ActivePowerVariable` | range limits + `TurbinePowerOutputConstraint` (linear, shallow-reservoir head model) + `TurbineFlowLimitConstraint` (`"lb"`/`"ub"` on the total flow over head reservoirs, gated by `OnVariable` in Commitment) |
 | `HydroTurbineBilinearDispatch`                    | as above                                                                             | range limits + `TurbineFlowLimitConstraint` + `TurbinePowerOutputConstraint`, with the flow × head product handled by the bilinear approximation API: exact NLP by default, MILP under a linearizing scheme     |
-| `HydroWaterFactorModel` (turbine side)            | `HydroTurbineFlowRateVariable` (turbine × t), `ActivePowerVariable`                  | range limits + `HydroPowerConstraint`                                                                                                                                                                           |
 | `HydroPumpEnergyDispatch` / `…Commitment`         | `ActivePowerVariable`, `ActivePowerPumpVariable`, optional `ReservationVariable`     | range limits; Dispatch adds `InputActivePowerVariableLimitsConstraint`; Commitment adds it too, plus `HydroPumpReservationCommitmentConstraint` when reserving                                                  |
 
 `ActivePowerPumpVariable` enters `ActivePowerBalance` with multiplier `-1.0` — pumping is a
@@ -740,9 +738,8 @@ All hydro constructors are bound `<:AbstractNetworkModel` as well as `<:Abstract
 so every formulation in this section supports AC networks: `HydroCommitmentRunOfRiver`,
 `HydroPumpEnergyDispatch`, and `HydroPumpEnergyCommitment` add the reactive-power variable and
 constraint on their `<:AbstractNetworkModel` path, and the turbine water-flow formulations
-(`HydroTurbineBilinearDispatch`, `HydroTurbineWaterLinearDispatch`, and `HydroWaterFactorModel` on
-a turbine) have their own `HydroTurbine`-specific methods for both stages, so they no longer fall
-through to the generic `HydroDispatchRunOfRiver` methods under an AC template.
+(`HydroTurbineBilinearDispatch` and `HydroTurbineWaterLinearDispatch`) have their own
+`HydroTurbine`-specific methods for both stages, so they no longer fall through to the generic `HydroDispatchRunOfRiver` methods under an AC template.
 
 ## Storage and Hybrid Formulations
 

@@ -711,7 +711,6 @@ export PostGeneratorContingencyFlowSlackLowerBound
 ######## Hydro Formulations ########
 export HydroDispatchRunOfRiver
 export HydroCommitmentRunOfRiver
-export HydroWaterFactorModel
 export HydroWaterModelReservoir
 export HydroTurbineBilinearDispatch
 export HydroTurbineWaterLinearDispatch
@@ -764,7 +763,6 @@ export EnergyCapacityTimeSeriesLimitsConstraint
 export EnergyBudgetConstraint
 export WaterBudgetConstraint
 export ReservoirLevelLimitConstraint
-export ReservoirLevelTargetConstraint
 export TurbinePowerOutputConstraint
 export TurbineFlowLimitConstraint
 export ReservoirHeadToVolumeConstraint
