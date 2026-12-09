@@ -1183,31 +1183,9 @@ function _regulation_conflicts(regulators::Vector{_VoltageRegulator})
     return reasons
 end
 
-# More than one regulator on one bus of the system is rejected, whatever the setpoints:
-# the template must name one device per regulated bus.
-function _check_one_regulator_per_bus(regulators::Vector{_VoltageRegulator})
-    by_bus = Dict{Int, Vector{_VoltageRegulator}}()
-    for r in regulators
-        push!(get!(Vector{_VoltageRegulator}, by_bus, PSY.get_number(r.bus)), r)
-    end
-    for bus_number in sort!(collect(keys(by_bus)))
-        on_bus = by_bus[bus_number]
-        length(on_bus) > 1 || continue
-        throw(
-            IS.ConflictingInputsError(
-                "Bus $(PSY.get_name(first(on_bus).bus)) ($(bus_number)) is voltage-" *
-                "regulated by multiple devices ($(join(_describe.(on_bus), "; "))) " *
-                "under a network with a shared per-bus voltage variable (ACP/LPACC). " *
-                "Keep at most one voltage regulator per bus.",
-            ),
-        )
-    end
-    return
-end
-
-# Regulators on different buses that a zero-impedance merge joined act on the voltage
-# variable of the bus the merge kept, so they must agree on it.
-function _check_merged_regulators_agree(
+# Regulators that act on one voltage variable must agree on it: those on one bus of the
+# system, and those on buses a zero-impedance merge joined into `kept_bus`.
+function _check_regulators_agree(
     kept_bus::String,
     regulators::Vector{_VoltageRegulator},
 )
@@ -1216,8 +1194,8 @@ function _check_merged_regulators_agree(
     isempty(reasons) && return
     throw(
         IS.ConflictingInputsError(
-            "Bus $(kept_bus) carries the voltage of buses a zero-impedance merge " *
-            "joined, and their voltage regulators conflict: " *
+            "Bus $(kept_bus) carries one voltage variable for the voltage regulators on " *
+            "it and on any bus a zero-impedance merge joined to it, and they conflict: " *
             "$(join(_describe.(regulators), "; ")). Conflict: $(join(reasons, "; ")) " *
             "(tolerance $(_VOLTAGE_SETPOINT_TOLERANCE) pu). Align the setpoints or bands, " *
             "or keep one of these regulators.",
@@ -1226,9 +1204,8 @@ function _check_merged_regulators_agree(
 end
 
 # Validate the voltage regulators of a template under ACP or LPACC, once the network is
-# reduced: at most one per bus of the system, and those that a zero-impedance merge put
-# on one voltage variable must agree on it. Setpoints are static bus and device fields,
-# so one check covers every time step.
+# reduced: those acting on one voltage variable must agree on it. Setpoints are static
+# bus and device fields, so one check covers every time step.
 function _check_voltage_regulation_conflicts!(
     template::IOM.AbstractProblemTemplate,
     sys::PSY.System,
@@ -1240,14 +1217,13 @@ function _check_voltage_regulation_conflicts!(
         Iterators.flatten((values(template.devices), values(template.branches)))
         append!(regulators, _voltage_regulators(device_model, sys, network_model))
     end
-    _check_one_regulator_per_bus(regulators)
     by_kept_bus = Dict{String, Vector{_VoltageRegulator}}()
     for r in regulators
         kept_bus = _voltage_bus_name(network_model, r.bus, "bus regulated by $(r.name)")
         push!(get!(Vector{_VoltageRegulator}, by_kept_bus, kept_bus), r)
     end
     for kept_bus in sort!(collect(keys(by_kept_bus)))
-        _check_merged_regulators_agree(kept_bus, by_kept_bus[kept_bus])
+        _check_regulators_agree(kept_bus, by_kept_bus[kept_bus])
     end
     return
 end

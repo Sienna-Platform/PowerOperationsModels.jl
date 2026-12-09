@@ -630,7 +630,10 @@ end
         )
         log = _failed_build_log(model)
         @test occursin("ConflictingInputsError", log)
-        @test occursin("Bus nodeC carries the voltage of buses a zero-impedance merge", log)
+        @test occursin(
+            "Bus nodeC carries one voltage variable for the voltage regulators",
+            log,
+        )
         @test occursin(
             "TwoTerminalVSCLine 1_from at bus nodeC (3) fixes |V| = 1.04 pu",
             log,

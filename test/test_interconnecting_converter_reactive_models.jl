@@ -415,7 +415,7 @@ end
         )
         log = _failed_build_log(model)
         @test occursin(
-            "Bus nodeA2 carries the voltage of buses a zero-impedance merge",
+            "Bus nodeA2 carries one voltage variable for the voltage regulators",
             log,
         )
         @test occursin(
@@ -429,8 +429,12 @@ end
     end
 end
 
-@testset "two VoltageControlConverters on one bus are rejected" begin
-    sys = _build_ic_reactive_sys(; ac_control = VSCACControlModes.AC_VOLTAGE)
+@testset "two VoltageControlConverters on one bus share its setpoint" begin
+    # Both converters regulate nodeD2 and read its setpoint, so they agree.
+    setpoint = 1.0
+    sys = _build_ic_reactive_sys(;
+        ac_control = VSCACControlModes.AC_VOLTAGE, ac_setpoint = setpoint,
+    )
     nodeD2 = get_component(ACBus, sys, "nodeD2")
     set_remote_regulated_bus!(
         get_component(InterconnectingConverter, sys, "IPC-nodeC2"),
@@ -441,10 +445,12 @@ end
             _ic_reactive_template(network_formulation), sys;
             optimizer = ipopt_optimizer,
         )
-        log = _failed_build_log(model)
-        @test occursin(r"Bus nodeD2 \(\d+\) is voltage-regulated by multiple devices", log)
-        @test occursin("IPC-nodeD2", log)
-        @test occursin("IPC-nodeC2", log)
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+        _test_bus_voltage_pinned(
+            IOM.get_optimization_container(model), network_formulation, "nodeD2",
+            setpoint, InterconnectingConverter, "IPC-nodeD2", "1",
+        )
     end
 end
 
@@ -470,6 +476,6 @@ end
     model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
     log = _failed_build_log(model)
     @test occursin(r"has no construct path for network model \S*LPACCNetworkModel", log)
-    @test !occursin("carries the voltage of buses a zero-impedance merge", log)
+    @test !occursin("carries one voltage variable for the voltage regulators", log)
     @test !occursin("needs voltage_setpoint", log)
 end
