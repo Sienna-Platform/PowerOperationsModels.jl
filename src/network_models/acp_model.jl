@@ -13,21 +13,17 @@ function add_variables!(
     sys::PSY.System,
     network_model::NetworkModel{ACPNetworkModel},
 )
-    add_variables!(
+    _add_bus_voltage_variables!(
         container,
         VoltageMagnitude,
-        _network_buses(sys, network_model),
-        ACPNetworkModel,
-        false,
+        sys,
+        network_model,
+        limits -> (limits.min, limits.max),
     )
     return
 end
 
 #! format: off
-# bus voltage limits are already per-unit
-get_variable_binary(::Type{VoltageMagnitude}, ::Type{PSY.ACBus}, ::Type{ACPNetworkModel}) = false
-get_variable_lower_bound(::Type{VoltageMagnitude}, bus::PSY.ACBus, ::Type{ACPNetworkModel}) = PSY.get_voltage_limits(bus, u"CU").min
-get_variable_upper_bound(::Type{VoltageMagnitude}, bus::PSY.ACBus, ::Type{ACPNetworkModel}) = PSY.get_voltage_limits(bus, u"CU").max
 get_variable_warm_start_value(::Type{VoltageMagnitude}, bus::PSY.ACBus, ::Type{ACPNetworkModel}) = PSY.get_magnitude(bus, u"CU")
 #! format: on
 
@@ -68,7 +64,10 @@ function add_constraints!(
         # whole-system number→bus map.
         ref_name = number_to_name[k]
         ref_bus = PSY.get_component(PSY.ACBus, sys, ref_name)
-        _assert_reference_voltage_within_limits(ref_bus)
+        _assert_reference_voltage_within_limits(
+            ref_bus,
+            _bus_voltage_limits(sys, network_model, ref_name),
+        )
         v_set = PSY.get_magnitude(ref_bus, u"CU")
         for t in time_steps
             cons_va[k, t] =

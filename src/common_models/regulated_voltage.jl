@@ -49,7 +49,7 @@ function add_regulated_voltage_magnitude!(
     container::OptimizationContainer,
     components::Vector{T},
     sys::PSY.System,
-    ::NetworkModel{<:Union{ACRNetworkModel, IVRNetworkModel}},
+    network_model::NetworkModel{<:Union{ACRNetworkModel, IVRNetworkModel}},
 ) where {T <: PSY.Component}
     time_steps = get_time_steps(container)
     names = [PSY.get_name(d) for d in components]
@@ -69,13 +69,15 @@ function add_regulated_voltage_magnitude!(
         )
         for (name, tag_buses) in rows
             bus = _reg_bus_for_tag(tag_buses, tag)
-            # bus voltage limits are already per-unit
-            vlim = PSY.get_voltage_limits(bus, u"CU")
+            bus_name = _voltage_bus_name(
+                network_model, bus, "regulated bus of $(T) $(name)",
+            )
+            vlim = _bus_voltage_limits(sys, network_model, bus_name)
             lo = vlim.min
             hi = vlim.max
             if !(isfinite(lo) && isfinite(hi))
                 error(
-                    "Regulated bus $(PSY.get_name(bus)) for $(T) $(name) has non-finite ",
+                    "Regulated bus $(bus_name) for $(T) $(name) has non-finite ",
                     "voltage_limits ($(lo), $(hi)); cannot bound RegulatedVoltageMagnitude",
                 )
             end

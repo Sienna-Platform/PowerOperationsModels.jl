@@ -38,6 +38,10 @@ mutable struct BranchReductionOptimizationTracker <: IOM.AbstractBranchReduction
     # variables carry that bus's voltage, filled by `_set_voltage_bus_names!` at the start
     # of every build. Read through `_voltage_bus_name`.
     voltage_bus_names::Dict{Int, String}
+    # Build-scoped map from a retained bus name to the voltage-magnitude limits its voltage
+    # variables carry, filled on first use by `_bus_voltage_limits`. Empty means "not yet
+    # computed".
+    bus_voltage_limits::Dict{String, PSY.MinMax}
 end
 
 get_variable_dict(reduction_tracker::BranchReductionOptimizationTracker) =
@@ -52,6 +56,8 @@ get_constraint_map_by_type(reduction_tracker::BranchReductionOptimizationTracker
     reduction_tracker.constraint_map_by_type
 get_voltage_bus_names(reduction_tracker::BranchReductionOptimizationTracker) =
     reduction_tracker.voltage_bus_names
+get_bus_voltage_limits(reduction_tracker::BranchReductionOptimizationTracker) =
+    reduction_tracker.bus_voltage_limits
 
 get_number_of_steps(reduction_tracker::BranchReductionOptimizationTracker) =
     reduction_tracker.number_of_steps
@@ -77,12 +83,13 @@ Base.empty!(
     empty!(reduction_tracker.constraint_map_by_type)
     empty!(reduction_tracker.bus_name_number_pairs)
     empty!(reduction_tracker.voltage_bus_names)
+    empty!(reduction_tracker.bus_voltage_limits)
 end
 
 function BranchReductionOptimizationTracker()
     return BranchReductionOptimizationTracker(
         Dict(), Dict(), Dict(), Dict(), Dict(), 0, Tuple{String, Int}[],
-        Dict{Int, String}(),
+        Dict{Int, String}(), Dict{String, PSY.MinMax}(),
     )
 end
 
