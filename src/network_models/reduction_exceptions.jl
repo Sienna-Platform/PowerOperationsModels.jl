@@ -8,8 +8,8 @@ two-terminal HVDC lines these rules derive. A pinned AC branch in the base netwo
 arc: the reduction never merges its two ends. An unavailable branch, or an open switch that is
 not scheduled, is not in the network and pins its buses only. A pinned two-terminal HVDC line
 keeps its two terminals apart the same way; PNM throws when a zero-impedance path joins the
-terminals of an HVDC line nobody pinned. PNM's own `_collect_protected_set` protects the buses
-and arcs of every system Outage; this protects only what the template actually models, so a
+terminals of an HVDC line nobody pinned. PNM's own `VirtualMODF(sys)` protects the buses and
+arcs of every system Outage; this protects only what the template actually models, so a
 contingency the model never enforces cannot block a reduction.
 =#
 
