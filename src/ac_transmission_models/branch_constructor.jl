@@ -1008,7 +1008,7 @@ ArgumentConstructStage for StaticBranchBounds under NFANetworkModel.
 
 Creates the FlowActivePowerVariable and registers its contribution to the per-bus
 ActivePowerBalance expression. The rating is enforced as variable bounds at creation
-(`_branch_variable_bounds`), so slacks cannot be priced and are rejected.
+(`_step_branch_variable_bounds`), so slacks cannot be priced and are rejected.
 """
 function construct_device!(
     container::OptimizationContainer,
@@ -1183,8 +1183,8 @@ ModelConstructStage for StaticBranchBounds under DCPLLNetworkModel.
 
 Applies the DC Ohm's law on p_fr (NetworkFlowConstraint), the quadratic line-loss
 coupling (NetworkLossConstraint), and angle-difference limits. The rating is a
-FlowRateConstraint row here rather than a variable bound, so `_branch_variable_bounds`
-opts DCPLL out of the StaticBranchBounds rating.
+FlowRateConstraint row here rather than a variable bound, so
+`_step_branch_variable_bounds` opts DCPLL out of the StaticBranchBounds rating.
 """
 function construct_device!(
     container::OptimizationContainer,

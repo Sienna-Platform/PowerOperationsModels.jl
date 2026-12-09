@@ -80,14 +80,20 @@ end
 # Called `build_impl!(model)` in PSI (lived in emulation_model.jl).
 function build_model!(model::EmulationModel{<:AbstractPowerEmulationProblem})
     build_pre_step!(model)
+    scheduled = scheduled_components(model)
     @info "Instantiating Network Model"
-    IOM.instantiate_network_model!(model)
+    _instantiate_network_model!(model, scheduled)
     handle_initial_conditions!(model)
     build_problem!(
         get_optimization_container(model),
         get_template(model),
         get_system(model),
-        scheduled_components(model),
+        scheduled,
+    )
+    _log_post_contingency_islands(
+        get_optimization_container(model),
+        get_template(model),
+        get_system(model),
     )
     IOM.serialize_metadata!(get_optimization_container(model), IOM.get_output_dir(model))
     log_values(get_settings(model))

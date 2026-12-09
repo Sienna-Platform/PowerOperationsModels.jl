@@ -275,6 +275,46 @@ An outage of a `ThreeWindingTransformer` trips all of its in-service windings to
 | `ACPNetworkModel`, `ACRNetworkModel`, `IVRNetworkModel`, `LPACCNetworkModel`, `DCPLLNetworkModel` | **Blocked** at template validation with an `IS.ConflictingInputsError`: the MODF post-contingency formulation is a lossless linear DC construct and is not available on AC or lossy network models                                                                                                                                      |
 | `NFANetworkModel`, `CopperPlateNetworkModel`, `AreaBalanceNetworkModel`                           | Deliberate no-op — a `@warn` states the security constraints are inert                                                                                                                                                                                                                                                                  |
 
+!!! note "Post-contingency flows under scheduled topology"
+    
+    With availability or switch status schedules on branches, each step's post-contingency
+    flow is computed on the network in effect at that step with the contingency's components
+    removed.
+    Every `(outage, monitored branch, step)` entry exists, but no post-contingency limit applies
+    at a step where every component of the contingency is already out, or where the monitored
+    branch is out or lies on an island without a reference bus in the step's network before the
+    contingency.
+    There the `PostContingencyBranchFlow` entry is the zero expression and its
+    `PostContingencyFlowRateConstraint` rows bind nothing.
+    A zero in the outputs at such a step therefore means "no post-contingency limit", not "no
+    post-contingency flow": the monitored branch carries its pre-contingency flow, reported by
+    `PTDFBranchFlow` or `FlowActivePowerVariable`.
+    A monitored branch that the contingency itself cuts off from every reference bus also has a
+    zero entry, but there it means the branch is de-energized after the contingency; see the
+    next note.
+
+!!! note "Islands without a reference bus"
+    
+    A contingency can cut buses off from every reference bus, alone or together with the
+    components a schedule takes out.
+    PowerNetworkMatrices gives such buses zero rows, so the model treats their island as
+    de-energized after the contingency.
+    A monitored branch on the island has a zero `PostContingencyBranchFlow`, and injections on
+    the island do not enter the post-contingency flow of any other branch.
+    Nothing makes up the lost injections elsewhere: post-contingency flows on the rest of the
+    network use the pre-contingency injections of the buses still connected.
+    The build logs each contingency that leaves an in-service injector of a modeled device type,
+    or a terminal of an in-service HVDC line, on such an island, and names the injectors and
+    their steps.
+    A model built once logs one `@info` line per contingency.
+    A model built for recurrent solves logs the number of such contingencies at `@info` and
+    the per-contingency lines at `@debug`.
+    With a schedule, the model is rebuilt, and logs again, every window.
+    The log does not stop the build.
+    An island that a schedule makes without a contingency is an error instead: a step that
+    leaves an in-service injector of a modeled device type on a bus cut off from every
+    reference bus raises an `IS.ConflictingInputsError` when the model is built.
+
 #### Transformer tap control
 
 Tap control is **not** a separate formulation. It is an opt-in attribute on the ordinary
@@ -650,11 +690,18 @@ Hydro is the largest family. It splits by *which PSY device* the formulation att
 
 ### On `PSY.HydroGen`
 
-| Formulation                     | Variables                                                                 | Constraints                                                                    |
-|:------------------------------- |:------------------------------------------------------------------------- |:------------------------------------------------------------------------------ |
-| `HydroDispatchRunOfRiver`       | `ActivePowerVariable`, `ReactivePowerVariable`, `HydroEnergyOutput` (aux) | range limits + `ActivePowerVariableTimeSeriesLimitsConstraint`                 |
-| `HydroDispatchRunOfRiverBudget` | as above, **+ `HydroEnergyShortageVariable`** when `use_slacks`           | as above **+ `EnergyBudgetConstraint`** (optional `"interval"` meta container) |
-| `HydroCommitmentRunOfRiver`     | as above **+ `OnVariable`**                                               | semicontinuous range limits + TS limits                                        |
+| Formulation                                             | Variables                                                                 | Constraints                                                                                              |
+|:------------------------------------------------------- |:------------------------------------------------------------------------- |:-------------------------------------------------------------------------------------------------------- |
+| `HydroDispatchRunOfRiver`                               | `ActivePowerVariable`, `ReactivePowerVariable`, `HydroEnergyOutput` (aux) | range limits + `ActivePowerVariableTimeSeriesLimitsConstraint`                                           |
+| `HydroDispatchRunOfRiver` with `"hydro_budget" => true` | as above, **+ `HydroEnergyShortageVariable`** when `use_slacks`           | as above **+ `EnergyBudgetConstraint`**, one per `"hydro_budget_interval"` window or one for the horizon |
+| `HydroCommitmentRunOfRiver`                             | as above **+ `OnVariable`**                                               | semicontinuous range limits + TS limits, **+ `EnergyBudgetConstraint`** with `"hydro_budget" => true`    |
+
+The run-of-river budget is energy: the `"hydro_budget"` series holds MWh per time step, and the
+constraint is ``\sum_t p_t \Delta t \le \sum_t \text{budget}_t`` over each window.
+`"hydro_budget_interval"` must be a whole multiple of the model resolution. The
+`HydroEnergyShortageVariable` slack is energy too: one value per window, in MWh. Outputs report
+it on the last time step of the window and hold `NaN` on the other steps. Its `slack_penalty` is
+per MWh, whatever the model resolution.
 
 ### On `PSY.HydroReservoir`
 

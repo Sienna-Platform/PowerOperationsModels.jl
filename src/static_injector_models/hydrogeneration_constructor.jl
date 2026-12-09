@@ -103,6 +103,19 @@ function construct_device!(
     return
 end
 
+# The `"hydro_budget"` series of a run-of-river unit, and its shortage slack under `use_slacks`.
+function _add_hydro_budget_arguments!(
+    container::OptimizationContainer,
+    devices,
+    model::DeviceModel{H, D},
+) where {H <: PSY.HydroGen, D <: AbstractHydroFormulation}
+    get_attribute(model, "hydro_budget") === true || return
+    add_parameters!(container, EnergyBudgetTimeSeriesParameter, devices, model)
+    get_use_slacks(model) || return
+    add_variables!(container, HydroEnergyShortageVariable, devices, model)
+    return
+end
+
 ####################################################################################################
 ############################### HydroDispatchRunOfRiver ############################################
 ####################################################################################################
@@ -157,18 +170,7 @@ function construct_device!(
 
     add_parameters!(container, ActivePowerTimeSeriesParameter, devices, model)
     _handle_common_hydro_parameters!(container, devices, model)
-    if get_attribute(model, "hydro_budget") === true
-        add_parameters!(container, EnergyBudgetTimeSeriesParameter, devices, model)
-        if get_use_slacks(model)
-            add_variables!(
-                container,
-                HydroEnergyShortageVariable,
-                devices,
-                D,
-                get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
-            )
-        end
-    end
+    _add_hydro_budget_arguments!(container, devices, model)
     process_cost_parameters!(container, devices, model)
 
     add_expressions!(container, ProductionCostExpression, devices, model)
@@ -309,18 +311,7 @@ function construct_device!(
 
     add_parameters!(container, ActivePowerTimeSeriesParameter, devices, model)
     _handle_common_hydro_parameters!(container, devices, model)
-    if get_attribute(model, "hydro_budget") === true
-        add_parameters!(container, EnergyBudgetTimeSeriesParameter, devices, model)
-        if get_use_slacks(model)
-            add_variables!(
-                container,
-                HydroEnergyShortageVariable,
-                devices,
-                D,
-                get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
-            )
-        end
-    end
+    _add_hydro_budget_arguments!(container, devices, model)
     process_cost_parameters!(container, devices, model)
 
     add_to_expression!(
@@ -415,6 +406,7 @@ function construct_device!(
 
     add_parameters!(container, ActivePowerTimeSeriesParameter, devices, model)
     _handle_common_hydro_parameters!(container, devices, model)
+    _add_hydro_budget_arguments!(container, devices, model)
     process_cost_parameters!(container, devices, model)
 
     add_expressions!(container, ProductionCostExpression, devices, model)
@@ -491,6 +483,7 @@ function construct_device!(
 
     add_parameters!(container, ActivePowerTimeSeriesParameter, devices, model)
     _handle_common_hydro_parameters!(container, devices, model)
+    _add_hydro_budget_arguments!(container, devices, model)
     process_cost_parameters!(container, devices, model)
 
     add_expressions!(container, ProductionCostExpression, devices, model)
@@ -571,6 +564,9 @@ function _add_hydro_commitment_run_of_river_constraints!(
             model,
             network_model,
         )
+    end
+    if get_attribute(model, "hydro_budget") === true
+        add_constraints!(container, EnergyBudgetConstraint, devices, model, network_model)
     end
 
     add_feedforward_constraints!(container, sys, model, devices)
