@@ -126,6 +126,7 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
     _check_lhs_time_series_types(model)
     scheduled = _check_topology_schedules(model)
     _resolve_lhs_rebuild!(model, scheduled)
+    _warn_one_step_hydro_rows(template, settings)
     validate_network_model(network_model, unmodeled_branch_types, model_has_branch_filters)
     _build_device_model_outages!(template, system)
     # Must follow `_build_device_model_outages!`: that call is what fills the per-type
@@ -451,6 +452,38 @@ function _interface_branch_problems!(
             Change the device_filter to select every branch in the interface, or remove \
             the TransmissionInterface service model from the template.",
         )
+    end
+    return
+end
+
+#################################################################################
+# Hydro target and budget rows in a one-step model
+#################################################################################
+
+# Attributes of `model` that build an end-of-horizon target or a budget row.
+_horizon_row_attributes(::DeviceModel) = String[]
+
+function _horizon_row_attributes(
+    model::DeviceModel{<:Union{PSY.HydroGen, PSY.HydroReservoir}},
+)
+    candidates = ("energy_target", "hydro_target", "hydro_budget")
+    return [k for k in candidates if get_attribute(model, k) === true]
+end
+
+# One warning per device model; the rows are built as in a multi-step model.
+function _warn_one_step_hydro_rows(template::PowerOperationsProblemTemplate, settings)
+    resolution = get_resolution(settings)
+    if iszero(resolution) || get_horizon(settings) ÷ resolution != 1
+        return
+    end
+    for (key, model) in template.devices
+        attributes = _horizon_row_attributes(model)
+        isempty(attributes) && continue
+        @warn "Model $(key) with $(nameof(get_formulation(model))) sets \
+               $(join(attributes, ", ")) in a one-step model (horizon == resolution). \
+               The end-of-horizon target and the budget apply at every step, and a hard \
+               target (zero shortage cost) can then make a step infeasible." _group =
+            IOM.LOG_GROUP_MODELS_VALIDATION
     end
     return
 end
