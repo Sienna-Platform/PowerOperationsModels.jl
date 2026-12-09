@@ -1765,9 +1765,10 @@ function _hydro_budget_windows(
 end
 
 # A calendar period (Month, Year) or a value that is not a period has no fixed length.
+# Nanoseconds convert every fixed period exactly.
 _budget_interval_steps(::Any, ::Dates.Period) = (0, 0)
 _budget_interval_steps(interval::Dates.FixedPeriod, resolution::Dates.Period) =
-    divrem(Dates.Millisecond(interval).value, Dates.Millisecond(resolution).value)
+    divrem(Dates.Nanosecond(interval).value, Dates.Nanosecond(resolution).value)
 
 # The second axis of the budget constraint: `"horizon"`, or the window number.
 function _hydro_budget_window_names(model::DeviceModel, windows)

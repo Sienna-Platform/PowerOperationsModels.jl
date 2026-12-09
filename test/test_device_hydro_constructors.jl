@@ -523,7 +523,8 @@ end
         slack_penalty = 1e-3,
         attributes = Dict{String, Any}("hydro_budget_interval" => Hour(12)),
     )
-    base_power = IOM.get_global_normalization_constant(IOM.get_optimization_container(model))
+    base_power =
+        IOM.get_global_normalization_constant(IOM.get_optimization_container(model))
     slack = read_variable(
         OptimizationProblemOutputs(model),
         "HydroBudgetSlackVariable__HydroReservoir",
@@ -988,7 +989,7 @@ end
 @testset "Hydro Run Of River budget interval must be whole time steps" begin
     sys, _ = _hydro_budget_system(1.0)
     for formulation in (HydroDispatchRunOfRiver, HydroCommitmentRunOfRiver),
-        interval in (Minute(90), Minute(30), Month(1))
+        interval in (Minute(90), Minute(30), Month(1), Microsecond(1))
 
         device_model = DeviceModel(HydroDispatch, formulation;
             attributes = Dict("hydro_budget" => true, "hydro_budget_interval" => interval))
@@ -1005,6 +1006,18 @@ end
         @test occursin("HydroDispatch", msg)
         @test occursin(string(nameof(formulation)), msg)
     end
+
+    # An interval below a millisecond is exact when it is a whole number of steps.
+    device_model = DeviceModel(HydroDispatch, HydroDispatchRunOfRiver;
+        attributes = Dict(
+            "hydro_budget" => true,
+            "hydro_budget_interval" => Microsecond(Hour(12)),
+        ))
+    model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+    mock_construct_device!(model, device_model)
+    container = IOM.get_optimization_container(model)
+    @test size(IOM.get_constraint(container, EnergyBudgetConstraint, HydroDispatch)) ==
+          (1, 2)
 end
 
 # A cheap slack lets the unit run past its budget. The slack is the energy over budget in
@@ -1139,6 +1152,73 @@ end
         @test err isa IS.ConflictingInputsError
         @test occursin("[\"HydroDispatchNoBudget\"]", err.msg)
     end
+end
+
+# A reservoir with "hydro_budget" => true and no budget series gets an error naming it.
+@testset "Reservoir budget without the series names the reservoir" begin
+    for (sys_name, turbine_model, F, U) in (
+        (
+            "c_sys5_hy_turbine_energy",
+            DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch),
+            HydroEnergyModelReservoir,
+            EnergyBudgetTimeSeriesParameter,
+        ),
+        (
+            "c_sys5_hy_turbine_head",
+            DeviceModel(HydroTurbine, HydroTurbineWaterLinearDispatch),
+            HydroWaterModelReservoir,
+            WaterBudgetTimeSeriesParameter,
+        ),
+    )
+        sys = PSB.build_system(PSITestSystems, sys_name)
+        ts_names = copy(IOM.get_default_time_series_names(HydroReservoir, F))
+        ts_names[U] = "no_such_budget"
+        reservoir_model = DeviceModel(HydroReservoir, F;
+            time_series_names = ts_names,
+            attributes = Dict{String, Any}("hydro_budget" => true))
+        model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+        err = try
+            mock_construct_devices!(model, (turbine_model, reservoir_model))
+            nothing
+        catch e
+            e
+        end
+        @test err isa IS.ConflictingInputsError
+        res_name = get_name(only(get_components(HydroReservoir, sys)))
+        @test occursin("[\"$(res_name)\"]", err.msg)
+        @test occursin("no_such_budget", err.msg)
+    end
+
+    # Only the reservoir without the series is named.
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy"))
+    turbine = first(get_components(HydroTurbine, sys))
+    head_reservoir = only(get_connected_head_reservoirs(sys, turbine))
+    tail_reservoir = HydroReservoir(nothing)
+    set_name!(tail_reservoir, "tail")
+    set_available!(tail_reservoir, true)
+    set_storage_level_limits!(tail_reservoir, (min = 0.0, max = 1.0e9))
+    set_level_data_type!(tail_reservoir, ReservoirDataType.ENERGY)
+    add_component!(sys, tail_reservoir)
+    set_upstream_turbines!(tail_reservoir, [turbine])
+    add_time_series!(
+        sys,
+        tail_reservoir,
+        get_time_series(Deterministic, head_reservoir, "inflow"),
+    )
+    model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+    reservoir_model = DeviceModel(HydroReservoir, HydroEnergyModelReservoir;
+        attributes = Dict{String, Any}("hydro_budget" => true))
+    err = try
+        mock_construct_devices!(
+            model,
+            (DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch), reservoir_model),
+        )
+        nothing
+    catch e
+        e
+    end
+    @test err isa IS.ConflictingInputsError
+    @test occursin("[\"tail\"]", err.msg)
 end
 
 @testset "Make Hydro Dispatch Run Of River with Reserves" begin

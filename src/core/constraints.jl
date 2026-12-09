@@ -913,7 +913,7 @@ out of the reservoir at pump efficiency ``\\eta^\\text{pump}_k`` draws ``\\eta^\
 
 With an efficiency below 1 the reservoir budget is used up faster than the energy delivered.
 
-The row is built once per window ``w``: the whole horizon, or each block of `"hydro_budget_interval"` steps, which must be a multiple of the model resolution.
+The row is built once per window ``w``: the whole horizon, or each consecutive window of length `"hydro_budget_interval"`, a fixed period such as `Hour(4)` that is a whole multiple of the model resolution.
 Windows start at the first step of each solve, not at calendar boundaries, and a last window shorter than the interval is kept.
 With `use_slacks`, each window gets one energy slack ``e^\\text{budget}_w`` (MWh): [`HydroEnergyShortageVariable`](@ref) on a run-of-river unit and [`HydroBudgetSlackVariable`](@ref) on a reservoir.
 Its cost is `slack_penalty` per MWh, whatever the model resolution.
@@ -932,7 +932,7 @@ The specified constraint is formulated as:
 \\sum_{t \\in w} f^\\text{hy}_t \\le \\sum_{t \\in w} \\text{WaterBudgetTimeSeriesParameter}_t,
 ```
 
-The row is built once per window ``w``: the whole horizon, or each block of `"hydro_budget_interval"` steps, which must be a multiple of the model resolution.
+The row is built once per window ``w``: the whole horizon, or each consecutive window of length `"hydro_budget_interval"`, a fixed period such as `Hour(4)` that is a whole multiple of the model resolution.
 Windows start at the first step of each solve, not at calendar boundaries, and a last window shorter than the interval is kept.
 The row has no slack.
 
