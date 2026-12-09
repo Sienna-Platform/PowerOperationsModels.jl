@@ -3,7 +3,7 @@ Buses and branches that must survive PNM network reductions because something th
 models is pinned to them. One rule per method.
 
 This set is the sole authority on reduction exceptions: the components that the
-`irreducible_buses` selector of the `NetworkModel` selects, plus the buses, branches and
+`irreducible_components` selector of the `NetworkModel` selects, plus the buses, branches and
 two-terminal HVDC lines these rules derive. A pinned AC branch in the base network keeps its
 arc: the reduction never merges its two ends. An unavailable branch, or an open switch that is
 not scheduled, is not in the network and pins its buses only. A pinned two-terminal HVDC line
@@ -114,7 +114,7 @@ function _collect_reduction_exceptions(
     @debug "Collecting reduction exceptions" _group =
         IOM.LOG_GROUP_NETWORK_CONSTRUCTION
     # Seeded with the caller's own selection; the template's rules add to them.
-    selector = get_irreducible_buses(network_model)
+    selector = get_irreducible_components(network_model)
     exc = _ReductionExceptions(PNM.get_irreducible_bus_numbers(sys, selector))
     for component in PSY.get_available_components(selector, sys)
         _push_kept_components!(exc, component)

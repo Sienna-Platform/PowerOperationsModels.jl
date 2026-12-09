@@ -57,7 +57,7 @@ end
         Set{PSY.TwoTerminalHVDC}(),
     )
     selector = POM._irreducible_selector(sys, exceptions)
-    @test IS.get_name(selector) == "irreducible_buses"
+    @test IS.get_name(selector) == "irreducible_components"
     @test Set(IS.get_name.(IS.get_groups(selector, sys))) ==
           Set(["irreducible_bus_numbers", "irreducible_branches", "irreducible_hvdc_lines"])
 end
@@ -655,7 +655,10 @@ end
 
 @testset "A prebuilt source that selected the VSC line rebuilds its Ybus" begin
     sys, vsc = _vsc_sys_with_parallel_jumper()
-    ybus = POM.PNM.Ybus(sys; irreducible_buses = PSY.make_selector(PSY.TwoTerminalVSCLine))
+    ybus = POM.PNM.Ybus(
+        sys;
+        irreducible_components = PSY.make_selector(PSY.TwoTerminalVSCLine),
+    )
     core = POM.PNM.VirtualFactorCore(ybus; system_uuid = PSY.get_system_uuid(sys))
     source = POM.PrebuiltCoreSource(core)
     @test POM._source_kept_hvdc_lines(POM.PNM.get_network_reduction_data(core), sys) ==
@@ -742,7 +745,10 @@ end
     sys, hvdc = _c_sys5_with_hvdc_beside_jumper()
     network_model = NetworkModel(
         DCPNetworkModel;
-        irreducible_buses = PSY.make_selector(PSY.TwoTerminalGenericHVDCLine, "hvdc_tie"),
+        irreducible_components = PSY.make_selector(
+            PSY.TwoTerminalGenericHVDCLine,
+            "hvdc_tie",
+        ),
     )
     template = get_thermal_dispatch_template_network(network_model)
     set_device_model!(template, PSY.TwoTerminalGenericHVDCLine, HVDCTwoTerminalLossless)

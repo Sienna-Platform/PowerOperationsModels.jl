@@ -232,7 +232,7 @@ Outage modeling notes:
 - Only `PSY.UnplannedOutage`s are contingencies. Planned outages are not
   contingencies; they are ignored.
 - Both the monitored AND the outaged component endpoints are pinned in the
-  network reduction (added to `irreducible_buses`), so the radial and
+  network reduction (added to `irreducible_components`), so the radial and
   degree-two reductions keep them. The outaged and monitored AC branches in
   the base network also keep their own arcs, so the zero-impedance merge never
   joins their two ends. Without both, a reduction could collapse the
@@ -533,12 +533,16 @@ struct HydroTurbineBilinearDispatch <: AbstractHydroDispatchFormulation end
 """
 Formulation type to add injection variables for a HydroTurbine connected to reservoirs using a linear model [`PowerSystems.HydroGen`](@extref).
 The model assumes a shallow reservoir. The head for the conversion between water flow and power can be approximated as a linear function of the water flow on which the head elevation is always the intake elevation.
+The `head_fraction_usage` attribute is dimensionless in [0, 1] (default 0) and sets the head between the reservoir's intake elevation (0) and its maximum level (1): `intake_elevation + head_fraction_usage * (max_level - intake_elevation)`.
+For a `USABLE_VOLUME` or `TOTAL_VOLUME` reservoir, `max_level` is the head at the reservoir's maximum volume. `head_to_volume_factor` must be `LinearFunctionData`.
 """
 struct HydroTurbineWaterLinearDispatch <: AbstractHydroDispatchFormulation end
 
 """
 Formulation type to add injection and commitment variables for a [`PowerSystems.HydroTurbine`](@extref) connected to reservoirs using a linear model with a binary [`PowerSimulations.OnVariable`](@extref) to decide if the turbine is on or not.
 The model assumes a shallow reservoir. The head for the conversion between water flow and power can be approximated as a linear function of the water flow on which the head elevation is always the intake elevation.
+The `head_fraction_usage` attribute is dimensionless in [0, 1] (default 0) and sets the head between the reservoir's intake elevation (0) and its maximum level (1): `intake_elevation + head_fraction_usage * (max_level - intake_elevation)`.
+For a `USABLE_VOLUME` or `TOTAL_VOLUME` reservoir, `max_level` is the head at the reservoir's maximum volume. `head_to_volume_factor` must be `LinearFunctionData`.
 """
 struct HydroTurbineWaterLinearCommitment <: AbstractHydroUnitCommitment end
 

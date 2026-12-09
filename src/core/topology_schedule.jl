@@ -8,7 +8,7 @@ The available components that carry an [`AVAILABLE_SCHEDULE`](@ref) or a
 
 PNM never reads these series. Only the DCP and PTDF network formulations read the two
 network fields: `scheduled_switches` are the `closed_switches` input of `PNM.Ybus`, and
-`irreducible_buses` selects each of `scheduled_branches`. Both keep their arcs through every
+`irreducible_components` selects each of `scheduled_branches`. Both keep their arcs through every
 reduction, while the zero-impedance merge can still join their buses into neighbouring buses.
 Every other formulation gets the empty `ScheduledComponents()`. PNM records what it built:
 `PNM.get_closed_switches(PNM.get_reductions(reduction))` lists the switches it closed.

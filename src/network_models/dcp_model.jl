@@ -87,7 +87,7 @@ function _voltage_bus_name(network_model::NetworkModel, bus::PSY.ACBus, role::St
             "Bus $(PSY.get_name(bus)) ($(number)), the $(role), has no voltage \
              variables: it is unavailable, or it was absorbed by a network reduction \
              (radial, degree-two or Ward) rather than merged by a zero-impedance branch. \
-             Select the bus with the NetworkModel's `irreducible_buses` selector or \
+             Select the bus with the NetworkModel's `irreducible_components` selector or \
              remove the voltage-coupled model.",
         )
     end

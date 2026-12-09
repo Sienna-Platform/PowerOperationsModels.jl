@@ -69,9 +69,9 @@ _assign_subnetworks_to_buses(
 ) where {T <: AbstractNetworkModel} = nothing
 
 function _reduction_hint(branch_type::Type{<:PSY.Component}, names::Vector{String})
-    return "To keep them, select them with the `irreducible_buses` keyword of the \
+    return "To keep them, select them with the `irreducible_components` keyword of the \
             NetworkModel, for example \
-            `irreducible_buses = make_selector($(nameof(branch_type)), \"$(first(names))\")`."
+            `irreducible_components = make_selector($(nameof(branch_type)), \"$(first(names))\")`."
 end
 
 # Drop (and warn about) any branch type whose components were all merged away by the
@@ -79,7 +79,7 @@ end
 # arc in `name_to_arc_maps`, so building its flow vars/constraints would fail. Absence
 # from the map alone is not enough: types that never use it (e.g. HVDC) are also
 # absent, so we prune only when an endpoint bus was actually removed by the reduction.
-# Uncommon; the `irreducible_buses` selector of the NetworkModel keeps such lines instead.
+# Uncommon; the `irreducible_components` selector of the NetworkModel keeps such lines instead.
 function _prune_fully_reduced_branch_models!(
     network_model::NetworkModel,
     branch_models::BranchModelContainer,
@@ -340,11 +340,11 @@ function _validate_prebuilt_exceptions(
         IS.ConflictingInputsError(
             "The prebuilt network source does not keep what the model pins as reduction \
             exceptions. $(join(dropped, " ")) The model pins the components that the \
-            NetworkModel's `irreducible_buses` selector selects, plus DC converter \
+            NetworkModel's `irreducible_components` selector selects, plus DC converter \
             terminals and VSC lines, branches with rating time series, outaged and \
             monitored components, controlled transformers and their regulated buses, and \
             transmission interface branches. Rebuild the matrix with these components \
-            selected by `irreducible_buses`, or pass a `SystemNetworkSource` so the build \
+            selected by `irreducible_components`, or pass a `SystemNetworkSource` so the build \
             derives the reduction itself.",
         ),
     )
@@ -411,15 +411,15 @@ function _validate_prebuilt_topology(
              [$(join(extra_switches, ", "))]; \
              scheduled branches with no arc of their own in the matrix: \
              [$(join(missing_arcs, ", "))]). Build its Ybus with \
-             `PNM.Ybus(sys; closed_switches, irreducible_buses)` from \
+             `PNM.Ybus(sys; closed_switches, irreducible_components)` from \
              `topology_schedule_components(sys)`: close its scheduled switches, select its \
-             scheduled branches with `irreducible_buses` so each keeps its arc, and close \
+             scheduled branches with `irreducible_components` so each keeps its arc, and close \
              no other switch.",
         ),
     )
 end
 
-# The scheduled branches the build keeps as arcs through `irreducible_buses`: those in the
+# The scheduled branches the build keeps as arcs through `irreducible_components`: those in the
 # base network. The scheduled switches keep theirs through `closed_switches`, which the switch
 # check covers, and an open switch that is not scheduled is not in the network.
 function _arc_kept_scheduled_branches(scheduled::ScheduledComponents)

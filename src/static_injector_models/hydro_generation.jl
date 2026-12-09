@@ -204,6 +204,75 @@ function get_variable_lower_bound(::Type{HydroReservoirVolumeVariable}, d::PSY.H
     return 0.0
 end
 
+############## Supported reservoir level data types ####################
+supported_level_data_types(::Type{HydroEnergyModelReservoir}) =
+    (PSY.ReservoirDataType.ENERGY,)
+supported_level_data_types(::Type{HydroWaterModelReservoir}) = (
+    PSY.ReservoirDataType.HEAD,
+    PSY.ReservoirDataType.USABLE_VOLUME,
+    PSY.ReservoirDataType.TOTAL_VOLUME,
+)
+supported_level_data_types(
+    ::Type{<:Union{HydroTurbineWaterLinearDispatch, HydroTurbineWaterLinearCommitment}},
+) = (
+    PSY.ReservoirDataType.HEAD,
+    PSY.ReservoirDataType.USABLE_VOLUME,
+    PSY.ReservoirDataType.TOTAL_VOLUME,
+)
+
+############## Maximum head of a reservoir ####################
+_max_head(res::PSY.HydroReservoir) = _max_head(res, Val(PSY.get_level_data_type(res)))
+_max_head(res::PSY.HydroReservoir, ::Val{PSY.ReservoirDataType.HEAD}) =
+    PSY.get_storage_level_limits(res).max
+function _max_head(
+    res::PSY.HydroReservoir,
+    ::Union{
+        Val{PSY.ReservoirDataType.USABLE_VOLUME},
+        Val{PSY.ReservoirDataType.TOTAL_VOLUME},
+    },
+)
+    return _volume_to_head(
+        PSY.get_head_to_volume_factor(res),
+        PSY.get_storage_level_limits(res).max,
+        res,
+    )
+end
+
+function _volume_to_head(f::IS.LinearFunctionData, volume::Float64, res::PSY.HydroReservoir)
+    slope = IS.get_proportional_term(f)
+    slope > 0.0 || throw(
+        ArgumentError(
+            "HydroReservoir $(PSY.get_name(res)) has a non-increasing \
+            head_to_volume_factor (slope $(slope)); cannot convert its volume level \
+            limits to head.",
+        ),
+    )
+    return (volume - IS.get_constant_term(f)) / slope
+end
+
+function _volume_to_head(f::IS.FunctionData, ::Float64, res::PSY.HydroReservoir)
+    throw(
+        ArgumentError(
+            "HydroReservoir $(PSY.get_name(res)) has a head_to_volume_factor of type \
+            $(nameof(typeof(f))); only LinearFunctionData can convert its volume level \
+            limits to head.",
+        ),
+    )
+end
+
+function _head_to_volume(f::IS.LinearFunctionData, head, ::PSY.HydroReservoir)
+    return IS.get_proportional_term(f) * head + IS.get_constant_term(f)
+end
+
+function _head_to_volume(f::IS.FunctionData, head, res::PSY.HydroReservoir)
+    throw(
+        ArgumentError(
+            "HydroReservoir $(PSY.get_name(res)) has a head_to_volume_factor of type \
+            $(nameof(typeof(f))); only LinearFunctionData can convert its head to volume.",
+        ),
+    )
+end
+
 ########################### Parameter related set functions ################################
 # A hydro generator's series are power, including the minimum power and the pump minimum.
 # Its budget is energy per step, as a reservoir's is (see the `EnergyBudgetConstraint` methods).
@@ -324,7 +393,7 @@ function initial_condition_default(
     if (PSY.get_level_data_type(d) == PSY.ReservoirDataType.USABLE_VOLUME) || (PSY.get_level_data_type(d) == PSY.ReservoirDataType.TOTAL_VOLUME)
         return PSY.get_initial_level(d) * PSY.get_storage_level_limits(d).max * M3_TO_KM3
     else
-        return PSY.get_initial_level(d) * PSY.get_storage_level_limits(d).max * PSY.get_proportional_term(PSY.get_head_to_volume_factor(d)) * M3_TO_KM3
+        return _head_to_volume(PSY.get_head_to_volume_factor(d), PSY.get_initial_level(d) * PSY.get_storage_level_limits(d).max, d) * M3_TO_KM3
     end
 end
 initial_condition_variable(::InitialReservoirVolume, d::PSY.HydroReservoir, ::AbstractHydroFormulation) = HydroReservoirVolumeVariable()
@@ -2137,11 +2206,11 @@ function add_constraints!(
 
     for d in devices
         name = PSY.get_name(d)
-        h2v_factor = PSY.get_proportional_term(PSY.get_head_to_volume_factor(d))
+        h2v_factor = PSY.get_head_to_volume_factor(d)
         for t in time_steps
             constraint[name, t] = JuMP.@constraint(
                 container.JuMPmodel,
-                volume[name, t] == h2v_factor * head[name, t] * M3_TO_KM3
+                volume[name, t] == _head_to_volume(h2v_factor, head[name, t], d) * M3_TO_KM3
             )
         end
     end
@@ -2188,7 +2257,7 @@ function add_constraints!(
                 sum(
                     (
                         fraction_max_head * (
-                            PSY.get_storage_level_limits(res).max -
+                            _max_head(res) -
                             PSY.get_intake_elevation(res)
                         ) +
                         PSY.get_intake_elevation(res) -

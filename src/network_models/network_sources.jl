@@ -171,7 +171,7 @@ function _irreducible_selector(sys::PSY.System, exc::_ReductionExceptions)
             PSY.TwoTerminalHVDC;
             name = "irreducible_hvdc_lines",
         );
-        name = "irreducible_buses",
+        name = "irreducible_components",
     )
 end
 
@@ -197,7 +197,7 @@ function _build_ybus(
     return PNM.Ybus(
         sys;
         network_reductions = source.reductions,
-        irreducible_buses = _irreducible_selector(
+        irreducible_components = _irreducible_selector(
             sys,
             _with_scheduled_branches(exc, scheduled),
         ),
@@ -213,7 +213,7 @@ function _build_ybus(
 )
     return PNM.Ybus(
         sys;
-        irreducible_buses = _irreducible_selector(
+        irreducible_components = _irreducible_selector(
             sys,
             _with_scheduled_branches(exc, scheduled),
         ),

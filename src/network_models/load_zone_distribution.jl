@@ -477,7 +477,7 @@ function _check_zone_bus_retained(network_model::NetworkModel, bus::PSY.ACBus, n
             "Load zone $(name) puts load on bus $(bus_no), a distribution-factor bus or " *
             "the zone's sole member, but the network reduction removed that bus without " *
             "mapping it to a retained bus. Keep the bus out of the reduction: pass it in " *
-            "`irreducible_buses` when building a prebuilt matrix, or use a " *
+            "`irreducible_components` when building a prebuilt matrix, or use a " *
             "`SystemNetworkSource`.",
         ),
     )

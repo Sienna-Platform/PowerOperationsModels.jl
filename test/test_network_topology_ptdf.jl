@@ -627,7 +627,7 @@ _ward_ptdf(study) =
         NetworkModel(
             PTDFNetworkModel;
             network_source = _ward_source([1, 2, 3, 4, 5]),
-            irreducible_buses = make_selector(PSY.ACBus, PSY.get_name(pinned)),
+            irreducible_components = make_selector(PSY.ACBus, PSY.get_name(pinned)),
         ),
     )
     _, status, log = _build_ptdf(sys; template = template)
