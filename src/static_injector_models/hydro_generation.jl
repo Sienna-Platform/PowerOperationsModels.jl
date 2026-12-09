@@ -1261,7 +1261,7 @@ function add_constraints!(
     for ic in initial_conditions
         device = IOM.get_component(ic)
         name = PSY.get_name(device)
-        param = get_parameter_column_values(param_container, name)
+        param = get_parameter_column_refs(param_container, name)
         if get_use_slacks(model)
             surplus_var =
                 get_variable(container, HydroBalanceSurplusVariable, V)[name, 1]
@@ -1373,7 +1373,7 @@ function add_constraints!(
             JuMP.delete_upper_bound.(shortage_var[name, :])
             JuMP.set_upper_bound.(shortage_var[name, :], 0.0)
         end
-        param = get_parameter_column_values(param_container, name)
+        param = get_parameter_column_refs(param_container, name)
         for t in time_steps
             constraint[name, t] = JuMP.@constraint(
                 container.JuMPmodel,
@@ -1426,7 +1426,7 @@ function add_constraints!(
             JuMP.delete_upper_bound.(shortage_var[name, :])
             JuMP.set_upper_bound.(shortage_var[name, :], 0.0)
         end
-        param = get_parameter_column_values(param_container, name)
+        param = get_parameter_column_refs(param_container, name)
         t_end = time_steps[end]
         constraint[name, t_end] = JuMP.@constraint(
             container.JuMPmodel,
@@ -1605,7 +1605,7 @@ function add_constraints!(
         container, EnergyBudgetConstraint, V, set_name, window_names)
     for d in devices
         name = PSY.get_name(d)
-        param = get_parameter_column_values(param_container, name)
+        param = get_parameter_column_refs(param_container, name)
         for (w, window) in zip(window_names, windows)
             constraint[name, w] = JuMP.@constraint(
                 jump_model,
@@ -1657,7 +1657,7 @@ function add_constraints!(
         else
             slack_var = 0.0
         end
-        param = get_parameter_column_values(param_container, name)
+        param = get_parameter_column_refs(param_container, name)
         constraint[name, "horizon"] = JuMP.@constraint(
             container.JuMPmodel,
             sum([total_power_out[name, t] for t in time_steps]) * fraction_of_hour <=
@@ -1696,7 +1696,7 @@ function add_constraints!(
 
     for d in devices
         name = PSY.get_name(d)
-        param = get_parameter_column_values(param_container, name)
+        param = get_parameter_column_refs(param_container, name)
         constraint[name, "horizon"] = JuMP.@constraint(
             container.JuMPmodel,
             sum([total_flow_out[name, t] for t in time_steps]) <=
