@@ -162,9 +162,10 @@ end
     on = IOM.get_variable(container, OnVariable, HydroTurbine)
     order = IOM.get_constraint(container, UnitCommitmentOrderConstraint, HydroTurbine)
     first_name, second_name = get_name.(units)
-    @test axes(order)[1] == ["dam__g1__$(first_name)"]
+    pair = "dam__g1__$(first_name)__$(second_name)"
+    @test axes(order)[1] == [pair]
     for t in IOM.get_time_steps(container)
-        row = order["dam__g1__$(first_name)", t]
+        row = order[pair, t]
         # u_1 - u_2 >= 0
         @test JuMP.normalized_coefficient(row, on[first_name, t]) ≈ 1.0
         @test JuMP.normalized_coefficient(row, on[second_name, t]) ≈ -1.0
@@ -201,6 +202,145 @@ end
     @test solve!(model) == IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
     first_output, second_output = _unit_outputs.(Ref(model), units)
     @test first_output ≈ second_output atol = EQUAL_LOADING_ATOL
+end
+
+# Builds with a forced-outage event on `outaged`, whose availability is then set to 0.
+function _build_with_event_outage(template, sys, outaged)
+    attach_fixed_forced_outage!(sys, outaged)
+    event = fixed_outage_event()
+    set_event_model!(template, event)
+    fill_event_model!(event, sys)
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    # Event parameters are JuMP parameters, and so fixable, only in recurrent-solve mode.
+    IOM.get_optimization_container(model).built_for_recurrent_solves = true
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    status = IOM.get_parameter_array(container, AvailableStatusParameter(), HydroTurbine)
+    for t in IOM.get_time_steps(container)
+        JuMP.fix(status[get_name(outaged), t], 0.0; force = true)
+    end
+    return model
+end
+
+function _optimize!(model)
+    jump_model = IOM.get_jump_model(IOM.get_optimization_container(model))
+    JuMP.optimize!(jump_model)
+    return JuMP.termination_status(jump_model)
+end
+
+_ordered_plant_model() = PlantModel(
+    HydroPowerPlant,
+    EqualUnitLoading;
+    attributes = Dict{String, Any}("commitment_order" => true),
+)
+
+_ordered_template() = _equal_loading_template(
+    HydroTurbineEnergyCommitment; plant_model = _ordered_plant_model())
+
+@testset "A unit on an event outage is released from its group" begin
+    @testset "$(formulation)" for formulation in
+                                  (HydroTurbineEnergyDispatch, HydroTurbineEnergyCommitment)
+        sys, units = _equal_loading_system()
+        model =
+            _build_with_event_outage(_equal_loading_template(formulation), sys, units[1])
+        container = IOM.get_optimization_container(model)
+        status =
+            IOM.get_parameter_array(container, AvailableStatusParameter(), HydroTurbine)
+        lower =
+            IOM.get_constraint(container, EqualUnitLoadingConstraint, HydroTurbine, "lb")
+        name = get_name(units[1])
+        p_max = get_active_power_limits(units[1], u"SU").max
+        for t in IOM.get_time_steps(container)
+            # y - p + Pmax u + Pmax a <= 2 Pmax, with u a constant under dispatch
+            @test JuMP.normalized_coefficient(
+                lower["dam__g1__$(name)", t],
+                status[name, t],
+            ) ≈
+                  p_max
+        end
+        @test _optimize!(model) == MOI.OPTIMAL
+        @test maximum(abs, _unit_outputs(model, units[1])) <= EQUAL_LOADING_ATOL
+        healthy = _unit_outputs(model, units[2])
+        @test maximum(healthy) > EQUAL_LOADING_ATOL
+        @test _group_loading(model, "dam__g1") ≈ healthy atol = EQUAL_LOADING_ATOL
+    end
+end
+
+@testset "The commitment order skips a unit on an event outage" begin
+    sys, units = _equal_loading_system(; n = 3)
+    template = _ordered_template()
+    names = get_name.(units)
+
+    model = _build_with_event_outage(template, sys, units[2])
+    container = IOM.get_optimization_container(model)
+    order = IOM.get_constraint(container, UnitCommitmentOrderConstraint, HydroTurbine)
+    status = IOM.get_parameter_array(container, AvailableStatusParameter(), HydroTurbine)
+    on = IOM.get_variable(container, OnVariable, HydroTurbine)
+    @test axes(order)[1] == [
+        "dam__g1__$(names[1])__$(names[2])",
+        "dam__g1__$(names[1])__$(names[3])",
+        "dam__g1__$(names[2])__$(names[3])",
+    ]
+    for t in IOM.get_time_steps(container)
+        # u_2 - u_3 - a_2 >= -1: the outaged unit's row carries its availability
+        row = order["dam__g1__$(names[2])__$(names[3])", t]
+        @test JuMP.normalized_coefficient(row, on[names[2], t]) ≈ 1.0
+        @test JuMP.normalized_coefficient(row, on[names[3], t]) ≈ -1.0
+        @test JuMP.normalized_coefficient(row, status[names[2], t]) ≈ -1.0
+        @test JuMP.normalized_rhs(row) ≈ -1.0
+        # u_1 - u_3 >= 0: a unit with no outage has a constant availability of 1
+        @test JuMP.normalized_rhs(order["dam__g1__$(names[1])__$(names[3])", t]) ≈ 0.0 atol =
+            EQUAL_LOADING_ATOL
+    end
+
+    @testset "the unit behind the outage runs once the first unit is on" begin
+        _fix_commitment!(model, units[1], 1.0)
+        _fix_commitment!(model, units[3], 1.0)
+        @test _optimize!(model) == MOI.OPTIMAL
+        @test maximum(_unit_outputs(model, units[3])) > EQUAL_LOADING_ATOL
+        @test maximum(abs, _unit_outputs(model, units[2])) <= EQUAL_LOADING_ATOL
+    end
+
+    @testset "it still waits for the first unit" begin
+        sys, units = _equal_loading_system(; n = 3)
+        blocked = _build_with_event_outage(_ordered_template(), sys, units[2])
+        _fix_commitment!(blocked, units[1], 0.0)
+        _fix_commitment!(blocked, units[3], 1.0)
+        @test _optimize!(blocked) in (MOI.INFEASIBLE, MOI.INFEASIBLE_OR_UNBOUNDED)
+    end
+
+    @testset "the first unit out lets the second lead" begin
+        sys, units = _equal_loading_system(; n = 3)
+        led = _build_with_event_outage(_ordered_template(), sys, units[1])
+        _fix_commitment!(led, units[2], 1.0)
+        _fix_commitment!(led, units[3], 0.0)
+        @test _optimize!(led) == MOI.OPTIMAL
+        @test maximum(_unit_outputs(led, units[2])) > EQUAL_LOADING_ATOL
+    end
+end
+
+@testset "The commitment order skips a unit on a scheduled outage" begin
+    sys, units = _equal_loading_system()
+    out_steps = 5:8
+    _schedule_outage!(sys, units[1], _out_at(out_steps))
+    template = _ordered_template()
+    model, _ = _build_equal_loading_model(template, sys)
+    container = IOM.get_optimization_container(model)
+    order = IOM.get_constraint(container, UnitCommitmentOrderConstraint, HydroTurbine)
+    pair = "dam__g1__$(get_name(units[1]))__$(get_name(units[2]))"
+    for t in IOM.get_time_steps(container)
+        # u_1 - u_2 >= -(1 - a_1), with a_1 the scheduled status
+        if t in out_steps
+            @test JuMP.normalized_rhs(order[pair, t]) ≈ -1.0
+        else
+            @test JuMP.normalized_rhs(order[pair, t]) ≈ 0.0 atol = EQUAL_LOADING_ATOL
+        end
+    end
+    _fix_commitment!(model, units[2], 1.0)
+    @test _optimize!(model) == MOI.OPTIMAL
+    first_output = _unit_outputs(model, units[1])
+    @test maximum(abs, first_output[out_steps]) <= EQUAL_LOADING_ATOL
 end
 
 @testset "EqualUnitLoading duals" begin

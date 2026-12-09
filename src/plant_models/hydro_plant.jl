@@ -23,10 +23,18 @@ unit_row_name(group::UnitGroup, unit::PSY.HydroTurbine) =
 unit_row_names(group::UnitGroup) =
     String[unit_row_name(group, unit) for unit in group.members]
 
-# One row per adjacent pair, named after the pair's first unit.
-unit_pair_names(group::UnitGroup) = String[
-    unit_row_name(group, group.members[i]) for i in 1:(length(group.members) - 1)
-]
+unit_pair_name(group::UnitGroup, earlier::PSY.HydroTurbine, later::PSY.HydroTurbine) =
+    "$(unit_row_name(group, earlier))__$(PSY.get_name(later))"
+
+# Every (earlier, later) pair of the priority order.
+function unit_pairs(group::UnitGroup)
+    members = group.members
+    n = length(members)
+    return [(members[i], members[j]) for i in 1:(n - 1) for j in (i + 1):n]
+end
+
+unit_pair_names(group::UnitGroup) =
+    String[unit_pair_name(group, earlier, later) for (earlier, later) in unit_pairs(group)]
 
 sorted_unit_group_numbers(plant::PSY.HydroPowerPlant) =
     sort!(collect(keys(PSY.get_unit_group_map(plant))))
@@ -336,6 +344,37 @@ function has_commitment_variables(devices_template::DevicesModelContainer)
     return IOM.uses_commitment_variables(D) && IOM.uses_commitment_formulation(formulation)
 end
 
+"""
+The unit's availability at `t`: its component status times its `AvailableStatusParameter`,
+which a runtime sets to 0 during an event outage. A unit under no event model has no such
+parameter and is available whenever its component status is 1.
+"""
+function availability_term(
+    container::OptimizationContainer,
+    device::D,
+    t::Int,
+) where {D <: PSY.HydroTurbine}
+    name = PSY.get_name(device)
+    status = IOM.get_component_status(container, D, name, t)
+    return status * event_availability(container, D, name, t)
+end
+
+function event_availability(
+    container::OptimizationContainer,
+    ::Type{D},
+    name::String,
+    t::Int,
+) where {D <: PSY.HydroTurbine}
+    if !has_container_key(container, AvailableStatusParameter, D)
+        return 1.0
+    end
+    status = get_parameter_array(container, AvailableStatusParameter(), D)
+    if !(name in axes(status)[1])
+        return 1.0
+    end
+    return status[name, t]
+end
+
 ################################## Variables ###############################################
 
 function add_variables!(
@@ -390,6 +429,7 @@ function add_constraints!(
         p_max = PSY.get_active_power_limits(unit, u"SU").max
         for t in time_steps
             unit_on = commitment_term(container, devices_template, unit, t)
+            available = availability_term(container, unit, t)
             upper[row, t] = JuMP.@constraint(
                 jump_model,
                 power[unit_name, t] <= group_loading[group_name, t]
@@ -397,7 +437,7 @@ function add_constraints!(
             lower[row, t] = JuMP.@constraint(
                 jump_model,
                 group_loading[group_name, t] - power[unit_name, t] <=
-                p_max * (1.0 - unit_on)
+                p_max * (1.0 - unit_on) + p_max * (1.0 - available)
             )
         end
     end
@@ -427,12 +467,15 @@ function add_commitment_order_rows!(
     devices_template::DevicesModelContainer,
 )
     jump_model = get_jump_model(container)
-    members = group.members
-    for i in 1:(length(members) - 1), t in get_time_steps(container)
-        unit_on = commitment_term(container, devices_template, members[i], t)
-        next_on = commitment_term(container, devices_template, members[i + 1], t)
-        constraint[unit_row_name(group, members[i]), t] =
-            JuMP.@constraint(jump_model, unit_on - next_on >= 0.0)
+    for (earlier, later) in unit_pairs(group), t in get_time_steps(container)
+        earlier_on = commitment_term(container, devices_template, earlier, t)
+        later_on = commitment_term(container, devices_template, later, t)
+        available = availability_term(container, earlier, t)
+        # An unavailable earlier unit is skipped, so the next available one leads.
+        constraint[unit_pair_name(group, earlier, later), t] = JuMP.@constraint(
+            jump_model,
+            earlier_on - later_on + (1.0 - available) >= 0.0
+        )
     end
     return
 end

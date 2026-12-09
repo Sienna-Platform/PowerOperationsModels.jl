@@ -1544,14 +1544,15 @@ See [`SecurityConstrainedContingencyReserve`](@ref).
 struct PostContingencyDeploymentConstraint <: ConstraintType end
 
 """
-Commitment order of a unit group of a `PSY.HydroPowerPlant`: a unit can only be on when the
-unit before it in the group's priority order is on, so the committed units are a prefix of
-that order. One row per adjacent pair, named `"<plant>__g<N>__<unit i>"`, keyed on
-`PSY.HydroTurbine`. Built only when the `HydroTurbine` device model has a commitment
-variable.
+Commitment order of a unit group of a `PSY.HydroPowerPlant`: a unit can only be on when
+every available unit before it in the group's priority order is on, so the committed units
+are a prefix of the available ones. One row per pair ``i < j`` of that order, named
+`"<plant>__g<N>__<unit i>__<unit j>"`, keyed on `PSY.HydroTurbine`. ``a_i`` is the
+availability of unit ``i``: 0 while it is out of service or on an event outage. Built only
+when the `HydroTurbine` device model has a commitment variable.
 
 ```math
-u_{i,t} \\ge u_{i+1,t}
+u_{i,t} + (1 - a_{i,t}) \\ge u_{j,t}
 ```
 
 See [`EqualUnitLoading`](@ref).
@@ -1565,11 +1566,14 @@ group's common loading ``y`` ([`UnitGroupLoadingVariable`](@ref)) on its output 
 `PSY.HydroTurbine`. ``P^\\text{max}_i`` is the maximum output of unit ``i``.
 
 ```math
-p_{i,t} \\le y_t, \\qquad y_t - p_{i,t} \\le P^\\text{max}_i (1 - u_{i,t})
+p_{i,t} \\le y_t, \\qquad
+y_t - p_{i,t} \\le P^\\text{max}_i (1 - u_{i,t}) + P^\\text{max}_i (1 - a_{i,t})
 ```
 
-A unit that is off is released from the group. Under a dispatch formulation ``u`` is the
-component status, so every unit in service carries ``y``.
+A unit that is off is released from the group, and so is a unit that is unavailable:
+``a_i`` is its component status times its `AvailableStatusParameter`, 0 during an outage.
+Under a dispatch formulation ``u`` is the component status, so every available unit in
+service carries ``y``.
 
 See [`EqualUnitLoading`](@ref).
 """
