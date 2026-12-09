@@ -420,7 +420,7 @@ export get_expression_multiplier
 export get_multiplier_value
 export add_power_flow_data!
 export power_flow_evaluations
-export get_initial_conditions_device_model
+export initialization_formulation
 export add_reserve_variables!
 
 #################################################################################

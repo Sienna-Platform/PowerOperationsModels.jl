@@ -736,6 +736,11 @@ active power series. When the series falls faster than the ramp-down limit, a un
 falling cap cannot ramp down to it, and the model is infeasible. A unit that starts low can
 stay under the cap. Set `use_slacks = true` on that `DeviceModel` to relax the rows.
 
+When another formulation in the template requires initialization, POM first solves a short
+initialization model. Hydro formulations never request it. In that model `"energy_target"`,
+`"hydro_target"` and `"hydro_budget"` are off and feedforwards do not apply. A reservoir starts
+the main problem from the `initial_level` in its data, not from the initialization solution.
+
 All hydro constructors are bound `<:AbstractNetworkModel` as well as `<:AbstractActivePowerModel`,
 so every formulation in this section supports AC networks: `HydroCommitmentRunOfRiver`,
 `HydroPumpEnergyDispatch`, and `HydroPumpEnergyCommitment` add the reactive-power variable and
@@ -769,6 +774,8 @@ reserve bands bounded by capability instead of the reservation binary's dispatch
 `complete_coverage` ignored with a warning - the binary still governs energy exclusivity),
 `"cycling_limits"`, `"energy_target"`, `"complete_coverage"`, `"regularization"`
 (all default `false`).
+`"energy_target"` does not apply in the initialization model, and the device starts the main
+problem from the initial storage level in its data.
 
 | Stage    | Emits                                                                                                                                                                                                                                                                                                                                               |
 |:-------- |:--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

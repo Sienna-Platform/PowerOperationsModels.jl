@@ -317,15 +317,23 @@ function power_flow_evaluations(ev::T) where {T}
 end
 
 """
-Get the device model to use for initialization.
-"""
-get_initial_conditions_device_model(
-    ::IOM.AbstractOptimizationModel,
-    model::IOM.DeviceModel{T, IOM.FixedOutput},
-) where {T <: PSY.Device} = model
+    initialization_formulation(::Type{D}, ::Type{F}, model) -> Type
 
-get_initial_conditions_device_model(
+Formulation of component type `D` in the initialization model when `model` uses formulation
+`F`. POM builds the initialization `DeviceModel` or `ServiceModel` from it. That model keeps
+the slacks, slack penalty, time series names, attributes and subsystem of the user's model,
+carries no feedforwards, duals, events or outages, and switches off the device attributes in
+`INITIALIZATION_DISABLED_ATTRIBUTES` (`"energy_target"`, `"hydro_target"`, `"hydro_budget"`).
+"""
+initialization_formulation(
+    ::Type{<:PSY.Device},
+    ::Type{IOM.FixedOutput},
     ::IOM.AbstractOptimizationModel,
-    ::IOM.DeviceModel{T, D},
-) where {T <: PSY.Device, D <: IOM.AbstractDeviceFormulation} =
-    error("`get_initial_conditions_device_model` must be implemented for $T and $D")
+) = IOM.FixedOutput
+
+initialization_formulation(
+    ::Type{D},
+    ::Type{F},
+    ::IOM.AbstractOptimizationModel,
+) where {D <: PSY.Device, F <: IOM.AbstractDeviceFormulation} =
+    error("`initialization_formulation` must be implemented for $D and $F")

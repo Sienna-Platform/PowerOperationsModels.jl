@@ -10,12 +10,11 @@ get_variable_lower_bound(::Type{ReactivePowerVariable}, d::PSY.SynchronousConden
 get_variable_upper_bound(::Type{ReactivePowerVariable}, d::PSY.SynchronousCondenser, ::Type{<:AbstractReactivePowerDeviceFormulation}) = isnothing(PSY.get_reactive_power_limits(d, u"SU")) ? nothing : PSY.get_reactive_power_limits(d, u"SU").max
 
 #! format: on
-function get_initial_conditions_device_model(
-    model::IOM.AbstractOptimizationModel,
-    ::DeviceModel{T, D},
-) where {T <: PSY.SynchronousCondenser, D <: AbstractReactivePowerDeviceFormulation}
-    return DeviceModel(T, SynchronousCondenserBasicDispatch)
-end
+initialization_formulation(
+    ::Type{<:PSY.SynchronousCondenser},
+    ::Type{<:AbstractReactivePowerDeviceFormulation},
+    ::IOM.AbstractOptimizationModel,
+) = SynchronousCondenserBasicDispatch
 
 function get_default_attributes(
     ::Type{U},

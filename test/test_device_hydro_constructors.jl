@@ -673,7 +673,7 @@ end
         ),
     ]
     test_outputs = Dict{Any, Float64}(
-        (DCPNetworkModel, HydroEnergyModelReservoir, true) => 150759.0,
+        (DCPNetworkModel, HydroEnergyModelReservoir, true) => 135405.0,
         (DCPNetworkModel, HydroEnergyModelReservoir, false) => 171884.0,
     )
 
@@ -699,7 +699,7 @@ end
                 ED,
                 [MOI.OPTIMAL, MOI.LOCALLY_SOLVED],
                 test_outputs[(net, formulation, energy_target)],
-                10000, #update to 10k to handle the difference in Mac and Ubuntu. Likely a HiGHS issue.
+                1000,
             )
         end
     end
@@ -3391,10 +3391,15 @@ end
         POM.HydroDispatchRunOfRiver,
     ) isa POM.ConstantPWLOffset
 
-    # HydroCommitmentRunOfRiver has no duration/ramp constraints and never consumes
-    # initial conditions, so it must not force an initialization sub-model (mirrors
-    # ThermalBasicUnitCommitment).
-    @test !POM.requires_initialization(POM.HydroCommitmentRunOfRiver())
+    # Hydro initial conditions have data defaults, so no hydro formulation asks for the
+    # initialization solve.
+    for F in (
+        HydroTurbineEnergyCommitment,
+        HydroTurbineWaterLinearCommitment,
+        HydroCommitmentRunOfRiver,
+    )
+        @test !POM.requires_initialization(F())
+    end
 
     # The hydro OnVariable proportional cost must route through the market-bid-aware
     # maybe-time-variant path (like thermal UC), not IOM's static path whose

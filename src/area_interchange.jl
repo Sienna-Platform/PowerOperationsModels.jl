@@ -6,10 +6,11 @@ get_parameter_multiplier(::Type{FixValueParameter}, ::PSY.AreaInterchange, ::Typ
 get_parameter_multiplier(::Type{LowerBoundValueParameter}, ::PSY.AreaInterchange, ::Type{<:AbstractBranchFormulation}) = 1.0
 get_parameter_multiplier(::Type{UpperBoundValueParameter}, ::PSY.AreaInterchange, ::Type{<:AbstractBranchFormulation}) = 1.0
 
-get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{PSY.AreaInterchange},
+    ::Type{T},
     ::IOM.AbstractOptimizationModel,
-    model::DeviceModel{PSY.AreaInterchange, T},
-) where {T <: AbstractBranchFormulation} = DeviceModel(PSY.AreaInterchange, T)
+) where {T <: AbstractBranchFormulation} = T
 
 #! format: on
 
