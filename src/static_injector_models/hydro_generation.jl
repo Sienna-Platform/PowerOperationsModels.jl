@@ -205,6 +205,9 @@ function get_variable_upper_bound(::Type{HydroReservoirHeadVariable}, d::PSY.Hyd
     return nothing
 end
 function get_variable_lower_bound(::Type{HydroReservoirHeadVariable}, d::PSY.HydroReservoir, ::Type{<:AbstractHydroFormulation})
+    # The head-to-volume row fixes the head of a volume reservoir; a positive constant
+    # needs heads below 0 m to reach the minimum volume.
+    _is_volume_level(d) && return nothing
     if PSY.get_level_data_type(d) == PSY.ReservoirDataType.HEAD
         head_limits = PSY.get_storage_level_limits(d)
         if typeof(head_limits) <: PSY.MinMax
@@ -1510,7 +1513,7 @@ function add_constraints!(
             JuMP.delete_upper_bound.(shortage_var[name, :])
             JuMP.set_upper_bound.(shortage_var[name, :], 0.0)
         end
-        param = get_parameter_column_values(param_container, name)
+        param = get_parameter_column_refs(param_container, name)
         t_end = time_steps[end]
         if _is_volume_level(d)
             level_var = v_var

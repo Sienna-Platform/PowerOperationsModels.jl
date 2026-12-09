@@ -1690,7 +1690,7 @@ function _sys5_volume_reservoir(;
     level_data_type = PSY.ReservoirDataType.USABLE_VOLUME,
     kwargs...,
 )
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"; kwargs...)
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"; kwargs...))
     res = only(get_components(HydroReservoir, sys))
     set_level_data_type!(res, level_data_type)
     set_storage_level_limits!(res, (min = 1.5e8, max = 1.6e8))
@@ -1819,7 +1819,7 @@ end
 end
 
 @testset "Water model reads slope and constant of head_to_volume_factor" begin
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"))
     res = only(get_components(HydroReservoir, sys))
     set_head_to_volume_factor!(res, LinearFunctionData(302376.2, -1.0e8))
     model = DecisionModel(
@@ -1851,7 +1851,7 @@ end
 end
 
 @testset "Water model rejects an unusable head_to_volume_factor" begin
-    head_sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
+    head_sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"))
     volume_sys, _ = _sys5_volume_reservoir()
     for sys in (head_sys, volume_sys)
         res = only(get_components(HydroReservoir, sys))
@@ -1887,10 +1887,35 @@ end
     # HiGHS reads a matrix entry at or below 1e-9 as zero.
     @test all(abs(c) > 1e-8 for c in values(JuMP.constraint_object(row).func.terms))
     @test isapprox(JuMP.value(volume[name, t_end]), 0.1508; atol = 1e-6)
+
+    # A recurrent update fixes the parameter to a new target; the row must follow it.
+    param_container =
+        IOM.get_parameter(container, POM.WaterTargetTimeSeriesParameter, HydroReservoir)
+    target_ref = IOM.get_parameter_column_refs(param_container, name)[t_end]
+    JuMP.fix(target_ref, JuMP.fix_value(target_ref) * 1.505 / 1.508)
+    JuMP.optimize!(jump_model)
+    @test JuMP.termination_status(jump_model) == MOI.OPTIMAL
+    @test isapprox(JuMP.value(volume[name, t_end]), 0.1505; atol = 1e-6)
+end
+
+@testset "Positive head_to_volume constant keeps low volumes reachable" begin
+    # The minimum volume (1.5e8 m3) lies below the constant, so it needs a head below 0 m.
+    for constant in (1.55e8, 2.0e8)
+        sys, res = _sys5_volume_reservoir()
+        set_head_to_volume_factor!(res, LinearFunctionData(302376.2, constant))
+        model = DecisionModel(_water_model_volume_template(), sys;
+            optimizer = HiGHS_optimizer)
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              ModelBuildStatus.BUILT
+        @test solve!(model) == IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
+        sol = OptimizationProblemOutputs(model)
+        V = read_variable(sol, "HydroReservoirVolumeVariable__HydroReservoir")[!, "value"]
+        @test isapprox(V[end], 0.15; atol = 1e-6)
+    end
 end
 
 @testset "Head to volume reader" begin
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"))
     res = only(get_components(HydroReservoir, sys))
     @test POM._head_to_volume_terms(res) == (slope = 302376.2, constant = 0.0)
     @test POM._head_to_volume_terms(LinearFunctionData(2.0e5, -1.0e6), res) ==
