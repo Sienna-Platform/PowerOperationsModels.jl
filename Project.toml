@@ -18,6 +18,7 @@ Logging = "56ddb016-857b-54e1-b83d-db4d58db5568"
 OrderedCollections = "bac558e1-5e72-5ebc-8fee-abe8a469f55d"
 PowerMatricesCore = "d468fdeb-a9d8-47d1-a5e6-1c14dd2e267b"
 PowerNetworkMatrices = "bed98974-b02a-5e2f-9fe0-a103f5c450dd"
+PowerOutputSchemas = "7500e09f-30c4-43c4-8caa-f20255187fa3"
 PowerSystems = "bcd98974-b02a-5e2f-9ee0-a103f5c450dd"
 PrettyTables = "08abe8d2-0d0c-5749-adfa-8a2ac140af0d"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
@@ -25,6 +26,10 @@ ProgressMeter = "92933f4c-e287-5a05-a399-4b506db050ca"
 Serialization = "9e88b42a-f829-5b0c-bbe9-9e923198166b"
 SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
 TimerOutputs = "a759f4b9-e2f1-59dc-863e-4aeb61b1ea8f"
+
+# Transitive dependency only; listed so `[sources]` can pin it.
+[extras]
+InfrastructureOutputSchemas = "4c5cfe00-742f-4387-a1ed-0db451bc13e6"
 
 [weakdeps]
 PowerFlows = "94fada2c-fd9a-4e89-8d82-81405f5cb4f6"
@@ -35,6 +40,8 @@ InfrastructureOptimizationModels = {rev = "jd/outputs-network-factors", url = "h
 PowerSystems = {url = "https://github.com/Sienna-Platform/PowerSystems.jl.git", rev = "jd/outputs-network-factors"}
 PowerNetworkMatrices = {rev = "jd/outputs-network-factors", url = "https://github.com/Sienna-Platform/PowerNetworkMatrices.jl", subdir = "PowerNetworkMatrices.jl"}
 PowerMatricesCore = {rev = "jd/outputs-network-factors", url = "https://github.com/Sienna-Platform/PowerNetworkMatrices.jl", subdir = "PowerMatricesCore.jl"}
+PowerOutputSchemas = {url = "https://github.com/Sienna-Platform/PowerAnalytics.jl", rev = "jd/outputs-network-factors", subdir = "PowerOutputSchemas.jl"}
+InfrastructureOutputSchemas = {url = "https://github.com/Sienna-Platform/PowerAnalytics.jl", rev = "jd/outputs-network-factors", subdir = "InfrastructureOutputSchemas.jl"}
 
 [extensions]
 PowerFlowsExt = "PowerFlows"

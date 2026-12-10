@@ -147,10 +147,11 @@ end
 @output_kind HybridThermalActivePower "ActivePower"
 @output_kind HydroBalanceShortageVariable "ElectricalEnergy"
 @output_kind HydroBalanceSurplusVariable "ElectricalEnergy"
+@output_kind HydroBudgetSlackVariable "ElectricalEnergy"
 @output_kind HydroEnergyShortageVariable "ElectricalEnergy"
 @output_kind HydroEnergySurplusVariable "ElectricalEnergy"
 @output_kind HydroReservoirHeadVariable "Elevation"
-@output_kind HydroReservoirVolumeVariable "Volume" "m3"
+@output_kind HydroReservoirVolumeVariable "Volume" "km3"
 @output_kind HydroTurbineFlowRateVariable "VolumeFlowRate"
 @output_kind HydroWaterShortageVariable "Elevation"
 @output_kind HydroWaterSurplusVariable "Elevation"
@@ -191,7 +192,9 @@ end
 @output_kind VoltageMagnitude "Voltage"
 @output_kind ZipVoltageMagnitude "Voltage"
 @output_kind VoltageReal "Voltage"
-@output_kind WaterSpillageVariable "VolumeFlowRate"
+# Energy-model labels for callers with no model. A HydroReservoir under HydroWaterModelReservoir
+# is a flow rate: the 3-argument traits in outputs_hooks.jl choose by formulation.
+@output_kind WaterSpillageVariable "ActivePower"
 
 ################################################################################
 # Auxiliary variables
@@ -233,7 +236,7 @@ end
 @output_kind <:AbstractBranchRatingTimeSeriesParameter "ActivePower"
 @output_kind CostFunctionParameter "Money"
 @output_kind DeployedFractionParameter "Fraction"
-@output_kind EnergyBudgetTimeSeriesParameter "ActivePower"
+@output_kind EnergyBudgetTimeSeriesParameter "ElectricalEnergy"
 @output_kind EnergyCapacityTimeSeriesParameter "ElectricalEnergy"
 @output_kind EnergyLimitParameter "ElectricalEnergy"
 @output_kind EnergyTargetParameter "ElectricalEnergy"
@@ -242,6 +245,7 @@ end
 @output_kind HybridElectricLoadTimeSeriesParameter "ActivePower"
 @output_kind HybridRenewableActivePowerTimeSeriesParameter "ActivePower"
 @output_kind HydroUsageLimitParameter "ElectricalEnergy"
+# Energy-model label; see WaterSpillageVariable.
 @output_kind InflowTimeSeriesParameter "ActivePower"
 @output_kind LevelTargetParameter "Volume" "m3"
 @output_kind LowerBoundValueParameter "ActivePower"
@@ -437,8 +441,8 @@ end
 @output_kind OperationalStatusConstraint "Money"
 @output_kind ReferenceBusConstraint "Dimensionless"
 @output_kind RegulatedVoltageMagnitudeConstraint "Dimensionless"
-@output_kind ReservoirHeadToVolumeConstraint "CostPerVolume"
-@output_kind ReservoirInventoryConstraint "CostPerVolume"
+@output_kind ReservoirHeadToVolumeConstraint "CostPerVolume" "USD/km3"
+@output_kind ReservoirInventoryConstraint "CostPerVolume" "USD/km3"
 @output_kind ReservoirLevelLimitConstraint "CostPerLevel"
 @output_kind StartTypeConstraint "Money"
 @output_kind StartupInitialConditionConstraint "Money"

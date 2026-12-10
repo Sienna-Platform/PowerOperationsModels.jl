@@ -1132,3 +1132,49 @@ end
     # The fixture must share a slack between names, or a double price cannot show.
     @test !allunique(priced)
 end
+
+@testset "outputs: parallel groups go to the groups dataset, real branches keep ids" begin
+    model, status = _solve_case11_native(DCPNetworkModel, HiGHS_optimizer; reduce = true)
+    @test status == IOM.ModelBuildStatus.BUILT
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+
+    groups = Set(["1_4_double_circuit", "2_10_double_circuit"])
+    # The set covers every group of the type, also the ones this key has no row for.
+    @test issubset(
+        groups,
+        IOM.non_component_labels(model, IOM.ExpressionKey(BThetaBranchFlow, Line)),
+    )
+    @test isempty(
+        IOM.non_component_labels(
+            model,
+            IOM.VariableKey(ActivePowerVariable, ThermalStandard),
+        ),
+    )
+
+    reader = IS.open_outputs_reader(
+        IOM.get_output_dir(model);
+        check = IOM.output_document_check(model),
+    )
+    name = string(IOM.get_name(model))
+    entry = IS.get_model(reader, name)
+    line_datasets = filter(
+        d ->
+            IS.get_component_type(d) == "Line" &&
+                IS.get_entry_type(d) == "BThetaBranchFlow",
+        IS.get_datasets(entry),
+    )
+    group_sets = filter(d -> endswith(IS.get_meta(d), "groups"), line_datasets)
+    component_sets = filter(d -> !endswith(IS.get_meta(d), "groups"), line_datasets)
+    @test length(group_sets) == 1
+    @test length(component_sets) == 1
+
+    group_data = IS.read_axis_data(reader, name, IS.get_axis_names(only(group_sets))[2])
+    @test "1_4_double_circuit" in vec(IS.get_labels(group_data))
+    @test all(endswith("_double_circuit"), vec(IS.get_labels(group_data)))
+    @test isempty(IS.get_ids(group_data))
+
+    line_data =
+        IS.read_axis_data(reader, name, IS.get_axis_names(only(component_sets))[2])
+    @test !any(endswith("_double_circuit"), vec(IS.get_labels(line_data)))
+    @test length(IS.get_ids(line_data)) == length(IS.get_labels(line_data)) > 0
+end

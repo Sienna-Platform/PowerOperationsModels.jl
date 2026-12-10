@@ -56,7 +56,8 @@ end
         @test IOM.quantity_kind(T) == "CostPerEnergy"
     end
     for (T, kind, units) in ((POM.DurationConstraint, "Money", "USD"),
-        (POM.ReservoirInventoryConstraint, "CostPerVolume", "USD/m3"),
+        (POM.ReservoirInventoryConstraint, "CostPerVolume", "USD/km3"),
+        (POM.ReservoirHeadToVolumeConstraint, "CostPerVolume", "USD/km3"),
         (POM.ReservoirLevelLimitConstraint, "CostPerLevel", "USD/m"),
         (POM.AngleDifferenceConstraint, "Dimensionless", "1"))
         @test IOM.output_unit_system(T) === IS.NU
@@ -73,7 +74,7 @@ end
     end
     @test IOM.output_unit_system(POM.VoltageAngle) === IS.NU
     @test IOM.natural_units(POM.VoltageAngle) == "rad"
-    @test IOM.natural_units(POM.HydroReservoirVolumeVariable) == "m3"
+    @test IOM.natural_units(POM.HydroReservoirVolumeVariable) == "km3"
     @test IOM.quantity_kind(POM.BranchStatusParameter) == "Dimensionless"
 end
 

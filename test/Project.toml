@@ -25,6 +25,7 @@ PowerFlows = "94fada2c-fd9a-4e89-8d82-81405f5cb4f6"
 # Unregistered core of PowerNetworkMatrices; PNM loads it, so it needs its own source.
 PowerMatricesCore = "d468fdeb-a9d8-47d1-a5e6-1c14dd2e267b"
 PowerNetworkMatrices = "bed98974-b02a-5e2f-9fe0-a103f5c450dd"
+PowerOutputSchemas = "7500e09f-30c4-43c4-8caa-f20255187fa3"
 PowerOperationsModels = "c9281074-0ec2-4761-850d-1a24107ea5e8"
 PowerSystemCaseBuilder = "f00506e0-b84f-492a-93c2-c0a9afc4364e"
 PowerSystems = "bcd98974-b02a-5e2f-9ee0-a103f5c450dd"
@@ -48,6 +49,7 @@ PowerFlows = {rev = "psy6", url = "https://github.com/Sienna-Platform/PowerFlows
 PowerMatricesCore = {rev = "jd/outputs-network-factors", subdir = "PowerMatricesCore.jl", url = "https://github.com/Sienna-Platform/PowerNetworkMatrices.jl"}
 PowerNetworkMatrices = {rev = "jd/outputs-network-factors", subdir = "PowerNetworkMatrices.jl", url = "https://github.com/Sienna-Platform/PowerNetworkMatrices.jl"}
 PowerOperationsModels = {path = ".."}
+PowerOutputSchemas = {url = "https://github.com/Sienna-Platform/PowerAnalytics.jl", rev = "jd/outputs-network-factors", subdir = "PowerOutputSchemas.jl"}
 PowerSystemCaseBuilder = {rev = "psy6", url = "https://github.com/Sienna-Platform/PowerSystemCaseBuilder.jl.git"}
 PowerSystems = {rev = "jd/outputs-network-factors", url = "https://github.com/Sienna-Platform/PowerSystems.jl.git"}
 PowerTableDataParser = {rev = "psy6", url = "https://github.com/NLR-Sienna/PowerTableDataParser.jl.git"}

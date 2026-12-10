@@ -62,7 +62,7 @@ end
 
 @testset "test_write_output_attachment_rejects_unknown_name" begin
     model = _ptdf_model(_c_sys5_uc())
-    other = IS.OutputsAttachment(; name = "other", format = "power_network_factors",
+    other = IS.OutputAttachment(; name = "other", format = "power_network_factors",
         format_version = 1)
     file = HDF5.h5open(joinpath(mktempdir(; cleanup = true), "x.h5"), "w")
     try
@@ -72,4 +72,63 @@ end
     finally
         close(file)
     end
+end
+
+import PowerOutputSchemas
+
+@testset "test_output_document_check_is_the_power_convention" begin
+    model = _ptdf_model(_c_sys5_uc())
+    @test IOM.output_document_check(model) === PowerOutputSchemas.check_power_convention
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    reader = IS.open_outputs_reader(
+        IOM.get_output_dir(model);
+        check = IOM.output_document_check(model),
+    )
+    @test !isnothing(IS.get_model(reader, string(IOM.get_name(model))))
+end
+
+function _reservoir_model(system_name, turbine_formulation, reservoir_formulation)
+    template = PowerOperationsProblemTemplate()
+    set_device_model!(template, HydroTurbine, turbine_formulation)
+    set_device_model!(template, HydroReservoir, reservoir_formulation)
+    return DecisionModel(template, PSB.build_system(PSITestSystems, system_name))
+end
+
+@testset "test_reservoir_flow_traits_follow_the_formulation" begin
+    energy = _reservoir_model(
+        "c_sys5_hy_turbine_energy", HydroTurbineEnergyDispatch,
+        HydroEnergyModelReservoir,
+    )
+    water = _reservoir_model(
+        "c_sys5_hy_turbine_head", HydroTurbineBilinearDispatch, HydroWaterModelReservoir,
+    )
+    for T in (POM.WaterSpillageVariable, POM.InflowTimeSeriesParameter)
+        @test IOM.quantity_kind(T, PSY.HydroReservoir, energy) == "ActivePower"
+        @test IOM.output_unit_system(T, PSY.HydroReservoir, energy) === IS.SU
+        @test IOM.quantity_kind(T, PSY.HydroReservoir, water) == "VolumeFlowRate"
+        @test IOM.output_unit_system(T, PSY.HydroReservoir, water) === IS.NU
+        @test IOM.natural_units(T, PSY.HydroReservoir, water) == "m3/s"
+        # The 1-argument traits are the energy-model labels.
+        @test IOM.quantity_kind(T) == "ActivePower"
+    end
+    # Other component types keep the 1-argument traits.
+    @test IOM.quantity_kind(POM.InflowTimeSeriesParameter, PSY.HydroTurbine, water) ==
+          "ActivePower"
+end
+
+@testset "test_reservoir_flow_traits_reject_unknown_formulation" begin
+    template = PowerOperationsProblemTemplate()
+    model = DecisionModel(
+        template,
+        PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy"),
+    )
+    err = @test_throws ArgumentError IOM.quantity_kind(
+        POM.WaterSpillageVariable, PSY.HydroReservoir, model,
+    )
+    @test occursin("HydroReservoir", sprint(showerror, err.value))
+    err = @test_throws ArgumentError POM._reservoir_flow_kind(
+        POM.WaterSpillageVariable, HydroDispatchRunOfRiver,
+    )
+    @test occursin("WaterSpillageVariable", sprint(showerror, err.value))
+    @test occursin("HydroDispatchRunOfRiver", sprint(showerror, err.value))
 end

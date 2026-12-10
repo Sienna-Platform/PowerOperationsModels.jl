@@ -18,6 +18,7 @@ import PowerNetworkMatrices: PTDF, VirtualPTDF
 # after `using PowerOperationsModels` (re-export to POM users)
 import PowerNetworkMatrices:
     RadialReduction, DegreeTwoReduction, WardReduction, ZeroImpedanceBranchReduction
+import PowerOutputSchemas
 import PowerSystems
 import PowerSystems: get_component, @u_str, PerUnit
 import PrettyTables

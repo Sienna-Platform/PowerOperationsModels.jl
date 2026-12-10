@@ -25,10 +25,105 @@ function IOM.output_settings(model::_PowerOperationModel)
     )
 end
 
+IOM.output_document_check(::_PowerOperationModel) =
+    PowerOutputSchemas.check_power_convention
+
+# `WaterSpillageVariable` and `InflowTimeSeriesParameter` of a `HydroReservoir` are power in
+# `HydroEnergyModelReservoir` and a flow rate in `HydroWaterModelReservoir`. The 1-argument
+# traits give the energy-model labels for callers that have no model.
+const _ReservoirFlowKey = Union{WaterSpillageVariable, InflowTimeSeriesParameter}
+
+_reservoir_formulation(::Nothing) =
+    throw(ArgumentError("The template has no device model for HydroReservoir."))
+_reservoir_formulation(m::DeviceModel) = get_formulation(m)
+
+_reservoir_flow_kind(::Type, ::Type{HydroEnergyModelReservoir}) = "ActivePower"
+_reservoir_flow_kind(::Type, ::Type{HydroWaterModelReservoir}) = "VolumeFlowRate"
+function _reservoir_flow_kind(::Type{T}, ::Type{F}) where {T, F}
+    throw(
+        ArgumentError(
+            "No output units of $T for PSY.HydroReservoir with formulation $F. It supports HydroEnergyModelReservoir and HydroWaterModelReservoir.",
+        ),
+    )
+end
+
+function _reservoir_flow_kind(::Type{T}, model::_PowerOperationModel) where {T}
+    return _reservoir_flow_kind(
+        T,
+        _reservoir_formulation(get_model(get_template(model), PSY.HydroReservoir)),
+    )
+end
+
+function IOM.quantity_kind(
+    ::Type{T},
+    ::Type{PSY.HydroReservoir},
+    model::_PowerOperationModel,
+) where {T <: _ReservoirFlowKey}
+    return _reservoir_flow_kind(T, model)
+end
+
+function IOM.output_unit_system(
+    ::Type{T},
+    ::Type{PSY.HydroReservoir},
+    model::_PowerOperationModel,
+) where {T <: _ReservoirFlowKey}
+    return OUTPUT_KIND_UNIT_SYSTEM[_reservoir_flow_kind(T, model)]
+end
+
+function IOM.natural_units(
+    ::Type{T},
+    ::Type{PSY.HydroReservoir},
+    model::_PowerOperationModel,
+) where {T <: _ReservoirFlowKey}
+    return _output_natural_units(T, _reservoir_flow_kind(T, model), ())
+end
+
+# A parallel group is one row of a branch key. It is no component, so the outputs artifact
+# stores it in the "groups" dataset. A series chain reports one row per real segment, except
+# a parallel segment, which reports under the group name.
+_add_group_label!(::Set{String}, ::String, ::PSY.ACTransmission) = nothing
+_add_group_label!(labels::Set{String}, name::String, ::PNM.AbstractBranchesParallel) =
+    push!(labels, name)
+
+_add_segment_group_label!(::Set{String}, ::PSY.ACTransmission) = nothing
+_add_segment_group_label!(labels::Set{String}, segment::PNM.AbstractBranchesParallel) =
+    push!(labels, PNM.get_name(segment))
+
+function _add_group_label!(labels::Set{String}, ::String, chain::PNM.BranchesSeries)
+    for segment in chain
+        _add_segment_group_label!(labels, segment)
+    end
+    return
+end
+
+function _group_labels(
+    network_model::NetworkModel,
+    ::Type{T},
+) where {T <: PSY.ACTransmission}
+    catalog = get_branch_catalog(network_model)
+    labels = Set{String}()
+    for (name, arc) in PNM.get_name_to_arc_map(catalog, T)
+        _add_group_label!(labels, name, PNM.get_reduction_entry(catalog, arc))
+    end
+    return labels
+end
+
+_group_labels(::NetworkModel, ::Type) = Set{String}()
+
+function IOM.non_component_labels(
+    model::_PowerOperationModel,
+    key::IOM.OptimizationContainerKey,
+)
+    return _group_labels(
+        get_network_model(get_template(model)),
+        IOM.get_component_type(key),
+    )
+end
+
 const NETWORK_FACTORS_ATTACHMENT = "network_factors"
 
 function network_factors_attachment()
-    return IS.OutputsAttachment(;
+    return IS.OutputAttachment(;
         name = NETWORK_FACTORS_ATTACHMENT,
         format = "power_network_factors",
         format_version = 1,
@@ -37,11 +132,11 @@ end
 
 # The formulation level comes first: CopperPlate and DCP never declare the attachment,
 # whatever network data they hold. DCP computes its own flows.
-_factor_attachments(::NetworkModel{<:IOM.AbstractNetworkModel}) = IS.OutputsAttachment[]
+_factor_attachments(::NetworkModel{<:IOM.AbstractNetworkModel}) = IS.OutputAttachment[]
 function _factor_attachments(m::NetworkModel{<:AbstractPTDFNetworkModel})
     return _factor_attachments(get_network_data(m))
 end
-_factor_attachments(::IOM.AbstractNetworkData) = IS.OutputsAttachment[]
+_factor_attachments(::IOM.AbstractNetworkData) = IS.OutputAttachment[]
 function _factor_attachments(::PTDFNetworkData{<:Any, <:Any, NoTopologySchedule})
     return [network_factors_attachment()]
 end
@@ -66,7 +161,7 @@ end
 function IOM.write_output_attachment!(
     group::HDF5.Group,
     model::_PowerOperationModel,
-    attachment::IS.OutputsAttachment,
+    attachment::IS.OutputAttachment,
 )
     if IS.get_name(attachment) != NETWORK_FACTORS_ATTACHMENT
         throw(

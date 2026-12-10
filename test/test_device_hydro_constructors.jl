@@ -2253,7 +2253,7 @@ end
     product = IOM.get_expression(
         container,
         IOM.BilinearProductExpression,
-        HydroTurbine,
+        HydroReservoir,
         "Water_Turbine_FlowHeadProduct",
     )
     flow = IOM.get_variable(container, HydroTurbineFlowRateVariable, HydroTurbine)

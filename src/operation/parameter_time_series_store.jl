@@ -629,6 +629,8 @@ function _write_outputs_bundle!(model, sys::PSY.System, sys_dir::AbstractString)
         mv(staging, sys_dir)
     catch
         if ispath(old)
+            # A failed `mv` can fall back to a copy and leave a partial `sys_dir`.
+            rm(sys_dir; recursive = true, force = true)
             mv(old, sys_dir)
         end
         rethrow()
