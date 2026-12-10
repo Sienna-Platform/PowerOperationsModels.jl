@@ -1093,15 +1093,17 @@ function _add_post_contingency_generation_constraints!(
             )
         end
         formulation = get_formulation(model)
-        limits = Dict{String, Vector{Float64}}()
+        limits = Dict{String, Vector{JuMP.AffExpr}}()
         outputs = Dict{String, Vector{JuMP.AffExpr}}()
         for name in keys(by_device)
             device = PSY.get_component(device_type, sys, name)
-            limits[name] = _offline_hourly_limit(
-                container,
-                model,
-                device,
-                _post_contingency_limit(device),
+            limits[name] = _as_affexpr_limits(
+                _offline_hourly_limit(
+                    container,
+                    model,
+                    device,
+                    _post_contingency_limit(device),
+                ),
             )
             outputs[name] = _post_contingency_output(container, formulation, device)
         end
@@ -1117,12 +1119,40 @@ function _add_post_contingency_generation_constraints!(
     return
 end
 
+_as_affexpr_limits(limits::Vector{JuMP.AffExpr}) = limits
+
+function _as_affexpr_limits(limits::Vector{Float64})
+    return JuMP.AffExpr[JuMP.AffExpr(limit) for limit in limits]
+end
+
+function _gated_limit(
+    limit::JuMP.AffExpr,
+    on::JuMP.VariableRef,
+    ::Type{D},
+    name::String,
+) where {D <: PSY.Component}
+    if !isempty(limit.terms)
+        error(
+            "G-1 generation row of $(nameof(D)) $name: a limit read from a time series parameter " *
+            "cannot be gated by the commitment variable in a model built for recurrent solves.",
+        )
+    end
+    return JuMP.constant(limit) * on
+end
+
+function _gated_limit(limit, on, ::Type{D}, name::String) where {D <: PSY.Component}
+    return error(
+        "G-1 generation row of $(nameof(D)) $name: unsupported limit of type $(typeof(limit)) " *
+        "and commitment term of type $(typeof(on)).",
+    )
+end
+
 function _add_device_generation_rows!(
     container::OptimizationContainer,
     ::Val{false},
     ::Type{D},
     by_device::Dict{String, Vector{Tuple{Int, Int, JuMP.AffExpr}}},
-    limits::Dict{String, Vector{Float64}},
+    limits::Dict{String, Vector{JuMP.AffExpr}},
     outputs::Dict{String, Vector{JuMP.AffExpr}},
 ) where {D <: PSY.Component}
     jump_model = get_jump_model(container)
@@ -1148,7 +1178,7 @@ function _add_device_generation_rows!(
     ::Val{true},
     ::Type{D},
     by_device::Dict{String, Vector{Tuple{Int, Int, JuMP.AffExpr}}},
-    limits::Dict{String, Vector{Float64}},
+    limits::Dict{String, Vector{JuMP.AffExpr}},
     outputs::Dict{String, Vector{JuMP.AffExpr}},
 ) where {D <: PSY.Component}
     jump_model = get_jump_model(container)
@@ -1165,7 +1195,10 @@ function _add_device_generation_rows!(
     for (name, entries) in by_device, (outage_id, t, deployed) in entries
         output = outputs[name][t]
         cons[name, outage_id, t] =
-            JuMP.@constraint(jump_model, output + deployed <= limits[name][t] * on[name, t])
+            JuMP.@constraint(
+                jump_model,
+                output + deployed <= _gated_limit(limits[name][t], on[name, t], D, name),
+            )
     end
     return
 end

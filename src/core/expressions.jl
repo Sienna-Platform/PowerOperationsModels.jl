@@ -81,12 +81,6 @@ turbine's output is divided by its efficiency, so the reservoir gives up more th
 struct TotalHydroPowerReservoirOutgoing <: ExpressionType end
 
 """
-Expression for [`PowerSystems.HydroReservoir](@extref) that keep track
-of total spillage power into a reservoir, from all the upstream reservoirs connected to it
-"""
-struct TotalSpillagePowerReservoirIncoming <: ExpressionType end
-
-"""
 Expression for [`PowerSystems.HydroReservoir`](@extref) that keep track
 of total water flow turbined into a reservoir, from all the upstream turbines connected to it
 """

@@ -40,6 +40,9 @@ function get_feedforward_meta(ff::AbstractAffectFeedforward)
     return get_optimization_container_key(ff).meta
 end
 
+_source_type(ff::AbstractAffectFeedforward) =
+    get_entry_type(get_optimization_container_key(ff))
+
 # Whether a feedforward is of concrete type `FF`, as dispatch rather than an `isa`/`<:`
 # check -- shared by `has_semicontinuous_feedforward` and `has_waterbudget_feedforward`
 # instead of each keeping its own "default false, true for my type" trait pair.
@@ -306,7 +309,8 @@ struct NoSourceConflictCheck <: SourceConflictTrait end
 
 _checks_source_conflict(::Type{<:AbstractAffectFeedforward}) = NoSourceConflictCheck()
 
-# `ReservoirTargetParameter`, `ReservoirLimitParameter`, `HydroUsageLimitParameter`,
+# `ReservoirTargetParameter`, `ReservoirLimitParameter`, `ReservoirVolumeTargetParameter`,
+# `ReservoirVolumeLimitParameter`, `HydroUsageLimitParameter`,
 # `EnergyTargetParameter`, `EnergyLimitParameter`, and `WaterLevelBudgetParameter` containers
 # are keyed only by parameter type and component type, not by source or meta, so two
 # differing feedforwards of the same concrete type would collide on one container deep
@@ -766,9 +770,18 @@ end
     ) where {T}
 
 Holds a reservoir variable to a minimum target read from the system state at a single time
-step. The bound is relaxed by a `HydroEnergyShortageVariable` slack, penalized in the
-objective at `penalty_cost`, so the model stays feasible when the state's target cannot be
-reached exactly.
+step. The bound is relaxed by a slack, penalized in the objective at `penalty_cost`, so the
+model stays feasible when the state's target cannot be reached exactly.
+
+The source sets the unit of the parameter, the slack, and the row:
+
+  - `EnergyVariable`: `ReservoirTargetParameter`, `ReservoirEnergyTargetShortageVariable`,
+    and `FeedforwardEnergyTargetConstraint`, in system base energy.
+  - `HydroReservoirVolumeVariable`: `ReservoirVolumeTargetParameter`,
+    `ReservoirVolumeTargetShortageVariable`, and `FeedforwardVolumeTargetConstraint`, in km3.
+
+Any other source raises an error at build. Each affected value must be the source variable,
+or the build raises an error.
 
 # Arguments:
 
@@ -802,7 +815,87 @@ struct ReservoirTargetFeedforward <: AbstractAffectFeedforward
     end
 end
 
-get_default_parameter_type(::ReservoirTargetFeedforward, _) = ReservoirTargetParameter
+function _unsupported_reservoir_source(
+    feedforward::Type,
+    source::Type,
+    component::Type,
+)
+    throw(
+        IS.ConflictingInputsError(
+            "$(nameof(feedforward)) on $(nameof(component)) reads the source \
+             $(nameof(source)). The source must be EnergyVariable or \
+             HydroReservoirVolumeVariable.",
+        ),
+    )
+end
+
+_same_variable(::Type{V}, ::Type{V}) where {V} = true
+_same_variable(::Type, ::Type) = false
+
+# The parameter and the slack have the unit of the source. Each supported unit has one
+# variable type, so every affected value must be the source variable.
+function _check_reservoir_affected_units(
+    ff::AbstractAffectFeedforward,
+    ::Type{T},
+) where {T}
+    source = _source_type(ff)
+    for key in get_affected_values(ff)
+        affected = get_entry_type(key)
+        if !_same_variable(source, affected)
+            throw(
+                IS.ConflictingInputsError(
+                    "$(nameof(typeof(ff))) on $(nameof(T)) reads the source \
+                     $(nameof(source)) and affects $(nameof(affected)). The affected \
+                     values must be the source variable, so that the row has one unit.",
+                ),
+            )
+        end
+    end
+    return
+end
+
+# The source sets the unit of the parameter, the slack, and the row: one key type, one unit.
+_reservoir_target_parameter(::Type{EnergyVariable}, ::Type) = ReservoirTargetParameter
+_reservoir_target_parameter(::Type{HydroReservoirVolumeVariable}, ::Type) =
+    ReservoirVolumeTargetParameter
+_reservoir_target_parameter(source::Type, component::Type) =
+    _unsupported_reservoir_source(ReservoirTargetFeedforward, source, component)
+_reservoir_target_slack(::Type{EnergyVariable}, ::Type) =
+    ReservoirEnergyTargetShortageVariable
+_reservoir_target_slack(::Type{HydroReservoirVolumeVariable}, ::Type) =
+    ReservoirVolumeTargetShortageVariable
+_reservoir_target_slack(source::Type, component::Type) =
+    _unsupported_reservoir_source(ReservoirTargetFeedforward, source, component)
+_reservoir_target_constraint(::Type{EnergyVariable}, ::Type) =
+    FeedforwardEnergyTargetConstraint
+_reservoir_target_constraint(::Type{HydroReservoirVolumeVariable}, ::Type) =
+    FeedforwardVolumeTargetConstraint
+_reservoir_target_constraint(source::Type, component::Type) =
+    _unsupported_reservoir_source(ReservoirTargetFeedforward, source, component)
+
+# Each reservoir formulation has the slack bounds of one source only.
+_reservoir_target_source(::Type{HydroEnergyModelReservoir}) = EnergyVariable
+_reservoir_target_source(::Type{HydroWaterModelReservoir}) = HydroReservoirVolumeVariable
+
+function _check_reservoir_target_source(
+    ff::ReservoirTargetFeedforward,
+    ::Type{T},
+    ::Type{U},
+) where {T <: PSY.Component, U <: AbstractDeviceFormulation}
+    source = _source_type(ff)
+    expected = _reservoir_target_source(U)
+    _same_variable(source, expected) && return
+    throw(
+        IS.ConflictingInputsError(
+            "ReservoirTargetFeedforward on $(nameof(T)) with formulation $(nameof(U)) \
+             reads the source $(nameof(source)). Under $(nameof(U)), the source must be \
+             $(nameof(expected)).",
+        ),
+    )
+end
+
+get_default_parameter_type(ff::ReservoirTargetFeedforward, ::Type{T}) where {T} =
+    _reservoir_target_parameter(_source_type(ff), T)
 get_target_period(ff::ReservoirTargetFeedforward) = ff.target_period
 get_penalty_cost(ff::ReservoirTargetFeedforward) = ff.penalty_cost
 _checks_source_conflict(::Type{ReservoirTargetFeedforward}) = ChecksSourceConflict()
@@ -873,6 +966,12 @@ per-block limit read from the system state. For example, in a 24-step model,
 `number_of_periods = 12` builds two constraints, one per 12-step block.
 `number_of_periods` must divide the horizon length evenly.
 
+The source sets the unit of the parameter and the rows: `EnergyVariable` builds
+`ReservoirLimitParameter` and `FeedforwardIntegralLimitConstraint` in system base energy;
+`HydroReservoirVolumeVariable` builds `ReservoirVolumeLimitParameter` and
+`FeedforwardVolumeLimitConstraint` in km3. Any other source raises an error at build. Each
+affected value must be the source variable, or the build raises an error.
+
 # Arguments:
 
   - `component_type::Type{<:PSY.Component}` : Specify the type of component on which the Feedforward will be applied
@@ -902,7 +1001,20 @@ struct ReservoirLimitFeedforward <: AbstractAffectFeedforward
     end
 end
 
-get_default_parameter_type(::ReservoirLimitFeedforward, _) = ReservoirLimitParameter
+_reservoir_limit_parameter(::Type{EnergyVariable}, ::Type) = ReservoirLimitParameter
+_reservoir_limit_parameter(::Type{HydroReservoirVolumeVariable}, ::Type) =
+    ReservoirVolumeLimitParameter
+_reservoir_limit_parameter(source::Type, component::Type) =
+    _unsupported_reservoir_source(ReservoirLimitFeedforward, source, component)
+_reservoir_limit_constraint(::Type{EnergyVariable}, ::Type) =
+    FeedforwardIntegralLimitConstraint
+_reservoir_limit_constraint(::Type{HydroReservoirVolumeVariable}, ::Type) =
+    FeedforwardVolumeLimitConstraint
+_reservoir_limit_constraint(source::Type, component::Type) =
+    _unsupported_reservoir_source(ReservoirLimitFeedforward, source, component)
+
+get_default_parameter_type(ff::ReservoirLimitFeedforward, ::Type{T}) where {T} =
+    _reservoir_limit_parameter(_source_type(ff), T)
 get_number_of_periods(ff::ReservoirLimitFeedforward) = ff.number_of_periods
 _checks_source_conflict(::Type{ReservoirLimitFeedforward}) = ChecksSourceConflict()
 

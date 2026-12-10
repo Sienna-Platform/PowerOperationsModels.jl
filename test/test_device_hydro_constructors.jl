@@ -218,6 +218,171 @@ end
           (1, 2)
 end
 
+function _sys5_volume_reservoir(;
+    level_data_type = PSY.ReservoirDataType.USABLE_VOLUME,
+    kwargs...,
+)
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"; kwargs...))
+    res = only(get_components(HydroReservoir, sys))
+    set_level_data_type!(res, level_data_type)
+    set_storage_level_limits!(res, (min = 1.5e8, max = 1.6e8))
+    set_initial_level!(res, 0.94375)  # 1.51e8 m3
+    return sys, res
+end
+
+# A volume target of 1.508e8 m3 with a shortage cost of 1 $/m3.
+function _sys5_volume_reservoir_with_target()
+    sys, res = _sys5_volume_reservoir(; force_build = true, add_single_time_series = true)
+    set_operation_cost!(res, HydroReservoirCost(1.0, 0.0, 0.0))
+    tstamp = timestamp(get_time_series_array(SingleTimeSeries, res, "inflow"))
+    target_ts = SingleTimeSeries(
+        "hydro_target",
+        TimeArray(tstamp, 1.508e8 * ones(length(tstamp)));
+        PSB.natural_units("volume", "m^3")...,
+    )
+    add_time_series!(sys, res, target_ts)
+    transform_single_time_series!(sys, Hour(24), Hour(24))
+    return sys, res
+end
+
+function _reservoir_cost_container(sys, reservoir_model, turbine_formulation, network)
+    model = DecisionModel(MockOperationProblem, network, sys)
+    mock_construct_devices!(
+        model,
+        (DeviceModel(HydroTurbine, turbine_formulation), reservoir_model),
+    )
+    return IOM.get_optimization_container(model)
+end
+
+# The cost terms are added again at a 15-minute step: the new term is a quarter of the
+# hourly coefficient.
+function _test_spillage_at_15_minutes(
+    container,
+    sys,
+    ::Type{S},
+    ::Type{V},
+) where {S, V}
+    devices = collect(get_components(HydroReservoir, sys))
+    name = get_name(only(devices))
+    hourly = obj_coef(container, S, HydroReservoir, name, 1)
+    IOM.set_resolution!(IOM.get_settings(container), Minute(15))
+    POM.add_proportional_cost!(container, S, devices, V)
+    added = obj_coef(container, S, HydroReservoir, name, 1) - hourly
+    @test added ≈ 0.25 * hourly
+    return
+end
+
+@testset "Reservoir slack and spillage costs use the variable units" begin
+    shortage, surplus, spillage = 3.0, 5.0, 7.0
+    cost = HydroReservoirCost(shortage, surplus, spillage)
+
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy"))
+    res = only(get_components(HydroReservoir, sys))
+    set_operation_cost!(res, cost)
+    name = get_name(res)
+    container = _reservoir_cost_container(
+        sys,
+        DeviceModel(
+            HydroReservoir,
+            HydroEnergyModelReservoir;
+            attributes = Dict{String, Any}("energy_target" => true),
+        ),
+        HydroTurbineEnergyDispatch,
+        DCPNetworkModel,
+    )
+    base_power = IOM.get_global_normalization_constant(container)
+    hours = IOM.get_resolution_in_hours(container)
+    @test obj_coef(container, HydroEnergyShortageVariable, HydroReservoir, name, 1) ≈
+          shortage * base_power
+    @test obj_coef(container, HydroEnergySurplusVariable, HydroReservoir, name, 1) ≈
+          -surplus * base_power
+    @test obj_coef(container, HydroEnergySpillageVariable, HydroReservoir, name, 1) ≈
+          spillage * base_power * hours
+    _test_spillage_at_15_minutes(
+        container,
+        sys,
+        HydroEnergySpillageVariable,
+        HydroEnergyModelReservoir,
+    )
+
+    sys, res = _sys5_volume_reservoir_with_target()
+    set_operation_cost!(res, cost)
+    name = get_name(res)
+    container = _reservoir_cost_container(
+        sys,
+        DeviceModel(HydroReservoir, HydroWaterModelReservoir;
+            attributes = Dict{String, Any}("hydro_target" => true, "hydro_budget" => false)),
+        HydroTurbineWaterLinearDispatch,
+        CopperPlateNetworkModel,
+    )
+    scale = POM.M3_TO_KM3
+    hours = IOM.get_resolution_in_hours(container)
+    t_end = last(IOM.get_time_steps(container))
+    @test obj_coef(
+        container, HydroWaterVolumeShortageVariable, HydroReservoir, name, t_end) ≈
+          shortage / scale
+    @test obj_coef(
+        container, HydroWaterVolumeSurplusVariable, HydroReservoir, name, t_end) ≈
+          -surplus / scale
+    @test obj_coef(container, WaterSpillageVariable, HydroReservoir, name, 1) ≈
+          spillage * hours
+
+    _test_spillage_at_15_minutes(
+        container,
+        sys,
+        WaterSpillageVariable,
+        HydroWaterModelReservoir,
+    )
+end
+
+function _energy_slack_bounds_container(sys)
+    return _reservoir_cost_container(
+        sys,
+        DeviceModel(
+            HydroReservoir,
+            HydroEnergyModelReservoir;
+            use_slacks = true,
+            attributes = Dict{String, Any}("energy_target" => true),
+        ),
+        HydroTurbineEnergyDispatch,
+        DCPNetworkModel,
+    )
+end
+
+@testset "HydroEnergyModelReservoir slack and spillage bounds are in system base" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy"))
+    res = only(get_components(HydroReservoir, sys))
+    set_storage_level_limits!(res, (min = 10.0, max = 400.0))
+    set_spillage_limits!(res, (min = 2.0, max = 30.0))
+    set_operation_cost!(res, HydroReservoirCost(3.0, 5.0, 7.0))
+    name = get_name(res)
+    container = _energy_slack_bounds_container(sys)
+    base_power = PSY._get_system_base_power(res)
+
+    spillage = IOM.get_variable(container, HydroEnergySpillageVariable, HydroReservoir)
+    t = first(axes(spillage, 2))
+    @test JuMP.lower_bound(spillage[name, t]) ≈ 2.0 / base_power
+    @test JuMP.upper_bound(spillage[name, t]) ≈ 30.0 / base_power
+
+    max_level = 400.0 / base_power
+    shortage = IOM.get_variable(container, HydroEnergyShortageVariable, HydroReservoir)
+    @test JuMP.upper_bound(shortage[name, t]) ≈ max_level
+    surplus = IOM.get_variable(container, HydroEnergySurplusVariable, HydroReservoir)
+    @test JuMP.lower_bound(surplus[name, t]) ≈ -max_level
+    balance_shortage =
+        IOM.get_variable(container, HydroBalanceShortageVariable, HydroReservoir)
+    @test JuMP.upper_bound(balance_shortage[name, t]) ≈ max_level
+    balance_surplus =
+        IOM.get_variable(container, HydroBalanceSurplusVariable, HydroReservoir)
+    @test JuMP.upper_bound(balance_surplus[name, t]) ≈ max_level
+
+    set_spillage_limits!(res, nothing)
+    container = _energy_slack_bounds_container(sys)
+    spillage = IOM.get_variable(container, HydroEnergySpillageVariable, HydroReservoir)
+    @test !JuMP.has_upper_bound(spillage[name, t])
+    @test JuMP.lower_bound(spillage[name, t]) == 0.0
+end
+
 # A turbine at efficiency η draws P / η from its head reservoir to deliver P.
 @testset "HydroEnergyModelReservoir drains a HydroTurbine's output over its efficiency" begin
     efficiency = 0.8
@@ -259,8 +424,8 @@ end
     end
 end
 
-# The tail reservoir gains the water energy the head gives up, so a round trip conserves it.
-@testset "HydroEnergyModelReservoir tail mirrors the head" begin
+# Inside a cascade the head keeps the link's term and the tail drops it.
+@testset "HydroEnergyModelReservoir tail drops the head's term inside a cascade" begin
     function net_coefficient(container, reservoir, variable)
         incoming =
             IOM.get_expression(container, TotalHydroPowerReservoirIncoming, HydroReservoir)
@@ -300,7 +465,7 @@ end
         (pumping[get_name(pump), 1], efficiency.pump),
     )
         @test net_coefficient(container, head, variable) ≈ head_net
-        @test net_coefficient(container, tail, variable) ≈ -head_net
+        @test iszero(net_coefficient(container, tail, variable))
     end
 
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy"))
@@ -324,7 +489,259 @@ end
     power =
         IOM.get_variable(container, ActivePowerVariable, HydroTurbine)[get_name(turbine), 1]
     @test net_coefficient(container, head, power) ≈ -1 / 0.8
-    @test net_coefficient(container, "tail", power) ≈ 1 / 0.8
+    @test iszero(net_coefficient(container, "tail", power))
+end
+
+# The cascading fixture: turbine T1 takes water from H to L, turbine T2 takes water from L,
+# and H spills into L.
+const _CASCADE_HEAD = "HydroEnergyReservoir__reservoir_head"
+const _CASCADE_TAIL = "HydroEnergyReservoir__reservoir_tail"
+const _CASCADE_UPSTREAM_TURBINE = "HydroEnergyReservoir_turbine_upstream"
+
+function _energy_cascade_container(sys, models; built_for_recurrent_solves = false)
+    model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+    mock_construct_devices!(
+        model, models; built_for_recurrent_solves = built_for_recurrent_solves)
+    return IOM.get_optimization_container(model)
+end
+
+# The inflow of the reservoir at step t, in system base.
+function _energy_inflow(container, name, t)
+    param =
+        IOM.get_parameter(container, HydroEnergyInflowTimeSeriesParameter, HydroReservoir)
+    multiplier = IOM.get_parameter_multiplier_array(
+        container, HydroEnergyInflowTimeSeriesParameter, HydroReservoir)
+    return IOM.get_parameter_column_values(param, name)[t] * multiplier[name, t]
+end
+
+function _initial_energy(container, name)
+    for ic in IOM.get_initial_condition(container, InitialEnergyLevel(), HydroReservoir)
+        if get_name(IOM.get_component(ic)) == name
+            return IOM.get_value(ic)
+        end
+    end
+    error("No InitialEnergyLevel for $name")
+end
+
+@testset "Chained energy reservoirs share one composite balance" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_cascading_turbine_energy"))
+    solo = HydroReservoir(nothing)
+    set_name!(solo, "solo")
+    set_available!(solo, true)
+    set_storage_level_limits!(solo, (min = 0.0, max = 1.0e4))
+    set_initial_level!(solo, 0.5)
+    set_level_data_type!(solo, ReservoirDataType.ENERGY)
+    add_component!(sys, solo)
+    PSY.copy_time_series!(solo, get_component(HydroReservoir, sys, _CASCADE_HEAD))
+
+    container = _energy_cascade_container(sys,
+        (
+            DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch),
+            DeviceModel(HydroReservoir, HydroEnergyModelReservoir),
+        ))
+    time_steps = IOM.get_time_steps(container)
+    dt = IOM.get_resolution_in_hours(container)
+    id = "$(_CASCADE_HEAD)+$(_CASCADE_TAIL)"
+    balance = IOM.get_constraint(container, EnergyBalanceConstraint, HydroReservoir)
+    cascade =
+        IOM.get_constraint(container, HydroCascadeEnergyBalanceConstraint, HydroReservoir)
+    @test axes(balance)[1] == ["solo"]
+    @test axes(cascade)[1] == [id]
+    @test axes(cascade)[2] == time_steps
+
+    energy = IOM.get_variable(container, EnergyVariable, HydroReservoir)
+    spillage = IOM.get_variable(container, HydroEnergySpillageVariable, HydroReservoir)
+    power = IOM.get_variable(container, ActivePowerVariable, HydroTurbine)
+    incoming =
+        IOM.get_expression(container, TotalHydroPowerReservoirIncoming, HydroReservoir)
+    for t in time_steps
+        row = cascade[id, t]
+        for name in (_CASCADE_HEAD, _CASCADE_TAIL)
+            @test JuMP.normalized_coefficient(row, energy[name, t]) ≈ 1.0
+            @test JuMP.normalized_coefficient(row, spillage[name, t]) ≈ dt
+        end
+        for turbine in get_components(HydroTurbine, sys)
+            @test JuMP.normalized_coefficient(row, power[get_name(turbine), t]) ≈
+                  dt / get_efficiency(turbine)
+        end
+        @test iszero(
+            JuMP.coefficient(
+                incoming[_CASCADE_TAIL, t], power[_CASCADE_UPSTREAM_TURBINE, t]),
+        )
+    end
+    @test JuMP.normalized_rhs(cascade[id, 1]) ≈
+          _initial_energy(container, _CASCADE_HEAD) +
+          _initial_energy(container, _CASCADE_TAIL) +
+          dt * (
+              _energy_inflow(container, _CASCADE_HEAD, 1) +
+              _energy_inflow(container, _CASCADE_TAIL, 1)
+          )
+    @test JuMP.normalized_rhs(balance["solo", 1]) ≈
+          _initial_energy(container, "solo") + dt * _energy_inflow(container, "solo", 1)
+    for t in time_steps[2:end]
+        row = cascade[id, t]
+        for name in (_CASCADE_HEAD, _CASCADE_TAIL)
+            @test JuMP.normalized_coefficient(row, energy[name, t - 1]) ≈ -1.0
+        end
+        @test JuMP.normalized_rhs(row) ≈
+              dt * (
+            _energy_inflow(container, _CASCADE_HEAD, t) +
+            _energy_inflow(container, _CASCADE_TAIL, t)
+        )
+        solo_row = balance["solo", t]
+        @test JuMP.normalized_coefficient(solo_row, energy["solo", t]) ≈ 1.0
+        @test JuMP.normalized_coefficient(solo_row, energy["solo", t - 1]) ≈ -1.0
+        @test JuMP.normalized_rhs(solo_row) ≈ dt * _energy_inflow(container, "solo", t)
+    end
+end
+
+@testset "A pump-turbine inside a cascade enters the composite balance once" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_pump_turbine_energy")
+    container = _energy_cascade_container(sys,
+        (
+            DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch),
+            DeviceModel(HydroPumpTurbine, HydroPumpEnergyDispatch),
+            DeviceModel(HydroReservoir, HydroEnergyModelReservoir),
+        ))
+    pump = only(get_components(HydroPumpTurbine, sys))
+    name = get_name(pump)
+    efficiency = get_efficiency(pump)
+    dt = IOM.get_resolution_in_hours(container)
+    balance = IOM.get_constraint(container, EnergyBalanceConstraint, HydroReservoir)
+    cascade =
+        IOM.get_constraint(container, HydroCascadeEnergyBalanceConstraint, HydroReservoir)
+    @test isempty(axes(balance)[1])
+    @test axes(cascade)[1] == ["HydroEnergyReservoir__reservoir+Reservoir_tail"]
+    generation = IOM.get_variable(container, ActivePowerVariable, HydroPumpTurbine)
+    pumping = IOM.get_variable(container, ActivePowerPumpVariable, HydroPumpTurbine)
+    for t in IOM.get_time_steps(container)
+        row = cascade["HydroEnergyReservoir__reservoir+Reservoir_tail", t]
+        @test JuMP.normalized_coefficient(row, pumping[name, t]) ≈ -dt * efficiency.pump
+        @test JuMP.normalized_coefficient(row, generation[name, t]) ≈
+              dt / efficiency.turbine
+    end
+end
+
+@testset "A cascade member name with a plus sign errors at build" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_cascading_turbine_energy"))
+    set_name!(sys, get_component(HydroReservoir, sys, _CASCADE_TAIL), "tail+1")
+    @test_throws r"\"tail\+1\" is in an energy cascade and its name contains \"\+\"" _energy_cascade_container(
+        sys,
+        (
+            DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch),
+            DeviceModel(HydroReservoir, HydroEnergyModelReservoir),
+        ))
+end
+
+# The tail starts empty and gets no inflow: its turbine can only use the head's water.
+@testset "Chained energy reservoirs carry head water to the tail turbine" begin
+    sys = deepcopy(
+        PSB.build_system(PSITestSystems, "c_sys5_hy_cascading_turbine_energy";
+            add_single_time_series = true),
+    )
+    tail = get_component(HydroReservoir, sys, _CASCADE_TAIL)
+    set_initial_level!(tail, 0.0)
+    tstamp = timestamp(get_time_series_array(SingleTimeSeries, tail, "inflow"))
+    remove_time_series!(sys, SingleTimeSeries, tail, "inflow")
+    add_time_series!(sys, tail,
+        SingleTimeSeries("inflow", TimeArray(tstamp, zeros(length(tstamp)));
+            PSB.natural_units("active_power", "MW")...))
+    transform_single_time_series!(sys, Hour(24), Hour(24))
+
+    template = PowerOperationsProblemTemplate()
+    set_device_model!(template, HydroTurbine, HydroTurbineEnergyDispatch)
+    set_device_model!(template, HydroReservoir, HydroEnergyModelReservoir)
+    set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          ModelBuildStatus.BUILT
+    @test solve!(model) == IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
+
+    container = IOM.get_optimization_container(model)
+    dt = IOM.get_resolution_in_hours(container)
+    time_steps = IOM.get_time_steps(container)
+    power = IOM.get_variable(container, ActivePowerVariable, HydroTurbine)
+    energy = IOM.get_variable(container, EnergyVariable, HydroReservoir)
+    spillage = IOM.get_variable(container, HydroEnergySpillageVariable, HydroReservoir)
+    tail_generated = 0.0
+    expected_final_energy =
+        _initial_energy(container, _CASCADE_HEAD) +
+        _initial_energy(container, _CASCADE_TAIL)
+    for t in time_steps
+        @test iszero(_energy_inflow(container, _CASCADE_TAIL, t))
+        expected_final_energy += dt * _energy_inflow(container, _CASCADE_HEAD, t)
+        tail_generated +=
+            dt * JuMP.value(power["HydroEnergyReservoir_turbine_downstream", t])
+        for turbine in get_components(HydroTurbine, sys)
+            expected_final_energy -=
+                dt * JuMP.value(power[get_name(turbine), t]) / get_efficiency(turbine)
+        end
+        for name in (_CASCADE_HEAD, _CASCADE_TAIL)
+            expected_final_energy -= dt * JuMP.value(spillage[name, t])
+        end
+    end
+    final_energy =
+        JuMP.value(energy[_CASCADE_HEAD, last(time_steps)]) +
+        JuMP.value(energy[_CASCADE_TAIL, last(time_steps)])
+    @test tail_generated > 1e-6
+    @test isapprox(final_energy, expected_final_energy; atol = 1e-6, rtol = 1e-6)
+end
+
+# A reservoir budget caps the pumping out of a standalone tail. Inside a cascade the pumping
+# is a transfer in the cascade, so the tail's budget row has no pumping term.
+@testset "A cascade tail's budget does not count pumping in the cascade" begin
+    models = (
+        DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch),
+        DeviceModel(HydroPumpTurbine, HydroPumpEnergyDispatch),
+        DeviceModel(HydroReservoir, HydroEnergyModelReservoir;
+            attributes = Dict{String, Any}(
+                "energy_target" => false,
+                "hydro_budget" => true,
+            )),
+    )
+    cascade_sys = PSB.build_system(PSITestSystems, "c_sys5_hy_pump_turbine_energy")
+    standalone_sys = deepcopy(cascade_sys)
+    head = get_component(HydroReservoir, standalone_sys, "HydroEnergyReservoir__reservoir")
+    set_downstream_turbines!(head, [only(get_components(HydroTurbine, standalone_sys))])
+    pump = only(get_components(HydroPumpTurbine, cascade_sys))
+    name = get_name(pump)
+    efficiency = get_efficiency(pump)
+    for (sys, tail_pumping) in ((cascade_sys, 0.0), (standalone_sys, efficiency.pump))
+        container = _energy_cascade_container(sys, models)
+        dt = IOM.get_resolution_in_hours(container)
+        budget = IOM.get_constraint(container, EnergyBudgetConstraint, HydroReservoir)
+        pumping = IOM.get_variable(container, ActivePowerPumpVariable, HydroPumpTurbine)
+        for t in IOM.get_time_steps(container)
+            @test JuMP.normalized_coefficient(
+                budget["Reservoir_tail", "horizon"], pumping[name, t]) ≈ dt * tail_pumping
+        end
+    end
+end
+
+@testset "A cascade row reads parameter references in a recurrent build" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_cascading_turbine_energy")
+    container = _energy_cascade_container(sys,
+        (
+            DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch),
+            DeviceModel(HydroReservoir, HydroEnergyModelReservoir),
+        ); built_for_recurrent_solves = true)
+    dt = IOM.get_resolution_in_hours(container)
+    base_power = get_base_power(sys)
+    id = "$(_CASCADE_HEAD)+$(_CASCADE_TAIL)"
+    cascade =
+        IOM.get_constraint(container, HydroCascadeEnergyBalanceConstraint, HydroReservoir)
+    param =
+        IOM.get_parameter(container, HydroEnergyInflowTimeSeriesParameter, HydroReservoir)
+    head_refs = IOM.get_parameter_column_refs(param, _CASCADE_HEAD)
+    tail_refs = IOM.get_parameter_column_refs(param, _CASCADE_TAIL)
+    # Both members carry the same inflow series, so they share one parameter reference and
+    # its coefficient is the sum of the two members' coefficients.
+    for t in IOM.get_time_steps(container)
+        @test head_refs[t] == tail_refs[t]
+        @test JuMP.normalized_coefficient(cascade[id, t], head_refs[t]) ≈
+              -2 * dt / base_power
+    end
 end
 
 #########################################
@@ -1575,7 +1992,7 @@ end
 
     outputs = OptimizationProblemOutputs(model)
 
-    moi_tests(model, 288, 0, 192, 192, 72, false)
+    moi_tests(model, 240, 0, 192, 192, 72, false)
     psi_checkobjfun_test(model, AffExpr)
 
     df_outflow = read_expression(outputs, "TotalHydroFlowRateTurbineOutgoing__HydroTurbine")
@@ -1666,6 +2083,211 @@ end
         v0 + 3600e-9 * (sum(inflow) - sum(flows) - spill);
         atol = 3e-5,
     )
+end
+
+@testset "ReservoirInventoryConstraint subtracts the outflow series" begin
+    sys = deepcopy(
+        PSB.build_system(
+            PSITestSystems,
+            "c_sys5_hy_turbine_head";
+            add_single_time_series = true,
+        ),
+    )
+    res = only(get_components(HydroReservoir, sys))
+    inflow_array = get_time_series_array(SingleTimeSeries, res, "inflow")
+    add_time_series!(
+        sys,
+        res,
+        SingleTimeSeries(
+            "outflow_half",
+            TimeArray(timestamp(inflow_array), values(inflow_array) .* 0.5);
+            PSB.natural_units("volume_flow_rate", "m^3/s")...,
+        ),
+    )
+    transform_single_time_series!(sys, Hour(24), Hour(24))
+    ts_names = copy(
+        IOM.get_default_time_series_names(HydroReservoir, HydroWaterModelReservoir),
+    )
+    ts_names[OutflowTimeSeriesParameter] = "outflow_half"
+    model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+    mock_construct_devices!(
+        model,
+        (
+            DeviceModel(HydroTurbine, HydroTurbineWaterLinearDispatch),
+            DeviceModel(
+                HydroReservoir,
+                HydroWaterModelReservoir;
+                time_series_names = ts_names,
+            ),
+        ),
+    )
+    container = IOM.get_optimization_container(model)
+    row = IOM.get_constraint(container, ReservoirInventoryConstraint, HydroReservoir)
+    inflow = IOM.get_parameter(container, InflowTimeSeriesParameter, HydroReservoir)
+    outflow = IOM.get_parameter(container, OutflowTimeSeriesParameter, HydroReservoir)
+    name = get_name(res)
+    inflow_values = IOM.get_parameter_column_values(inflow, name)
+    outflow_values = IOM.get_parameter_column_values(outflow, name)
+    inflow_mult = IOM.get_multiplier_array(inflow)
+    outflow_mult = IOM.get_multiplier_array(outflow)
+    scale = POM.SECONDS_IN_HOUR * POM.M3_TO_KM3
+    v0 = IOM.get_value(
+        only(
+            IOM.get_initial_condition(
+                container,
+                POM.InitialReservoirVolume(),
+                HydroReservoir,
+            ),
+        ),
+    )
+    @test any(!iszero, outflow_values)
+    for t in (1, 2, 5)
+        net =
+            inflow_values[t] * inflow_mult[name, t] -
+            outflow_values[t] * outflow_mult[name, t]
+        rhs = JuMP.normalized_rhs(row[name, t])
+        if isone(t)
+            rhs -= v0
+        end
+        @test rhs ≈ scale * net
+    end
+end
+
+@testset "Inflow and outflow parameters reject a HydroGen" begin
+    dispatch =
+        first(get_components(HydroDispatch, PSB.build_system(PSITestSystems, "c_sys5_hy")))
+    for U in (InflowTimeSeriesParameter, OutflowTimeSeriesParameter)
+        @test_throws ErrorException POM.get_multiplier_value(
+            U, dispatch, HydroDispatchRunOfRiver)
+        @test_throws [get_name(dispatch), "HydroReservoir"] POM.get_multiplier_value(
+            U, dispatch, HydroDispatchRunOfRiver)
+    end
+end
+
+# Builds the reservoir model `F` of `sys_name` with the series of `U` renamed to `ts_name`.
+function _construct_reservoir_with_series_name(
+    sys_name,
+    turbine_formulation,
+    F,
+    U,
+    ts_name,
+)
+    sys = PSB.build_system(PSITestSystems, sys_name)
+    ts_names = copy(IOM.get_default_time_series_names(HydroReservoir, F))
+    ts_names[U] = ts_name
+    reservoir_model = DeviceModel(HydroReservoir, F; time_series_names = ts_names)
+    model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+    mock_construct_devices!(
+        model,
+        (DeviceModel(HydroTurbine, turbine_formulation), reservoir_model),
+    )
+    return
+end
+
+@testset "Water reservoir without the inflow or outflow series names the reservoir" begin
+    for (U, ts_name) in (
+        (InflowTimeSeriesParameter, "no_such_inflow"),
+        (OutflowTimeSeriesParameter, "no_such_outflow"),
+    )
+        args = (
+            "c_sys5_hy_turbine_head",
+            HydroTurbineBilinearDispatch,
+            HydroWaterModelReservoir,
+            U,
+            ts_name,
+        )
+        @test_throws IS.ConflictingInputsError _construct_reservoir_with_series_name(
+            args...)
+        @test_throws ["Water_Reservoir", ts_name] _construct_reservoir_with_series_name(
+            args...)
+    end
+end
+
+@testset "Energy reservoir without the inflow series names the reservoir" begin
+    args = (
+        "c_sys5_hy_turbine_energy",
+        HydroTurbineEnergyDispatch,
+        HydroEnergyModelReservoir,
+        HydroEnergyInflowTimeSeriesParameter,
+        "no_such_inflow",
+    )
+    res_name = get_name(
+        only(get_components(HydroReservoir, PSB.build_system(PSITestSystems, first(args)))),
+    )
+    @test_throws IS.ConflictingInputsError _construct_reservoir_with_series_name(args...)
+    @test_throws [res_name, "no_such_inflow"] _construct_reservoir_with_series_name(
+        args...)
+end
+
+@testset "Energy reservoir slack outputs are in natural units" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    set_device_model!(template, HydroTurbine, HydroTurbineEnergyDispatch)
+    set_device_model!(
+        template,
+        DeviceModel(
+            HydroReservoir,
+            HydroEnergyModelReservoir;
+            use_slacks = true,
+            attributes = Dict{String, Any}("energy_target" => true),
+        ),
+    )
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          ModelBuildStatus.BUILT
+    @test solve!(model) == IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
+    container = IOM.get_optimization_container(model)
+    name = get_name(only(get_components(HydroReservoir, sys)))
+    base_power = PSY.get_base_power(sys)
+    res = OptimizationProblemOutputs(model)
+    for U in (
+        HydroEnergyShortageVariable,
+        HydroEnergySurplusVariable,
+        HydroBalanceShortageVariable,
+        HydroBalanceSurplusVariable,
+    )
+        var = IOM.get_variable(container, U, HydroReservoir)
+        out = sort(read_variable(res, U, HydroReservoir), :DateTime)
+        @test nrow(out) == length(axes(var)[2])
+        for (i, t) in enumerate(axes(var)[2])
+            @test out.value[i] ≈ JuMP.value(var[name, t]) * base_power
+        end
+    end
+    # The surplus slack is nonzero here, so the check detects a missing conversion.
+    surplus = IOM.get_variable(container, HydroEnergySurplusVariable, HydroReservoir)
+    @test any(!iszero, JuMP.value.(surplus[name, :]))
+end
+
+@testset "HydroWaterModelReservoir reports a requested constraint dual" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    set_device_model!(template, HydroTurbine, HydroTurbineWaterLinearDispatch)
+    set_device_model!(
+        template,
+        DeviceModel(
+            HydroReservoir,
+            HydroWaterModelReservoir;
+            duals = [ReservoirInventoryConstraint],
+        ),
+    )
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          ModelBuildStatus.BUILT
+    @test solve!(model) == IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
+    container = IOM.get_optimization_container(model)
+    time_steps = IOM.get_time_steps(container)
+    name = get_name(only(get_components(HydroReservoir, sys)))
+    con = IOM.get_constraint(container, ReservoirInventoryConstraint, HydroReservoir)
+    res = OptimizationProblemOutputs(model)
+    duals = sort(read_dual(res, ReservoirInventoryConstraint, HydroReservoir), :DateTime)
+    @test nrow(duals) == length(time_steps)
+    for t in time_steps
+        @test duals.value[t] ≈ JuMP.dual(con[name, t])
+    end
 end
 
 @testset "Water reservoir inventory row starts from the initial level" begin
@@ -1812,6 +2434,18 @@ function _scoped_hydro_container(sys, scope, turbine_formulation, reservoir_form
     model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
     mock_construct_devices!(model, (turbine_model, reservoir_model))
     return IOM.get_optimization_container(model), turbine_model
+end
+
+@testset "Energy reservoir rejects spillage from an upstream reservoir outside the model" begin
+    sys, pairs = _two_subsystem_hydro_sys("c_sys5_hy_turbine_energy", _energy_pair_b)
+    res_a, res_b = first(pairs.A), first(pairs.B)
+    set_upstream_reservoirs!(res_a, [res_b])
+    @test_throws IS.ConflictingInputsError _scoped_hydro_container(
+        sys, "A", HydroTurbineEnergyDispatch, HydroEnergyModelReservoir)
+    pattern = Regex(
+        "$(get_name(res_a)).*$(get_name(res_b)).*HydroEnergyModelReservoir", "s")
+    @test_throws pattern _scoped_hydro_container(
+        sys, "A", HydroTurbineEnergyDispatch, HydroEnergyModelReservoir)
 end
 
 @testset "Hydro reservoir and turbine models honor the model subsystem" begin
@@ -2743,18 +3377,6 @@ end
 end
 
 # c_sys5_hy_turbine_head with its reservoir restated as a volume reservoir (m3).
-function _sys5_volume_reservoir(;
-    level_data_type = PSY.ReservoirDataType.USABLE_VOLUME,
-    kwargs...,
-)
-    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"; kwargs...))
-    res = only(get_components(HydroReservoir, sys))
-    set_level_data_type!(res, level_data_type)
-    set_storage_level_limits!(res, (min = 1.5e8, max = 1.6e8))
-    set_initial_level!(res, 0.94375)  # 1.51e8 m3
-    return sys, res
-end
-
 function _water_model_volume_template(; hydro_target = false)
     template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
@@ -2769,21 +3391,6 @@ function _water_model_volume_template(; hydro_target = false)
         ),
     )
     return template
-end
-
-# A volume target of 1.508e8 m3 with a shortage cost of 1 $/m3.
-function _sys5_volume_reservoir_with_target()
-    sys, res = _sys5_volume_reservoir(; force_build = true, add_single_time_series = true)
-    set_operation_cost!(res, HydroReservoirCost(1.0, 0.0, 0.0))
-    tstamp = timestamp(get_time_series_array(SingleTimeSeries, res, "inflow"))
-    target_ts = SingleTimeSeries(
-        "hydro_target",
-        TimeArray(tstamp, 1.508e8 * ones(length(tstamp)));
-        PSB.natural_units("volume", "m^3")...,
-    )
-    add_time_series!(sys, res, target_ts)
-    transform_single_time_series!(sys, Hour(24), Hour(24))
-    return sys, res
 end
 
 @testset "HydroWaterModelReservoir on a volume reservoir: limits in km3" begin
@@ -2804,10 +3411,13 @@ end
         volume = IOM.get_variable(container, HydroReservoirVolumeVariable, HydroReservoir)
         @test JuMP.lower_bound(volume[name, t1]) ≈ 0.15
         @test JuMP.upper_bound(volume[name, t1]) ≈ 0.16
-        ub = IOM.get_constraint(container, POM.ReservoirLevelLimitConstraint,
+        ub = IOM.get_constraint(container, POM.ReservoirVolumeLimitConstraint,
             HydroReservoir, "ub")
-        lb = IOM.get_constraint(container, POM.ReservoirLevelLimitConstraint,
+        lb = IOM.get_constraint(container, POM.ReservoirVolumeLimitConstraint,
             HydroReservoir, "lb")
+        # A model with no head reservoir has no head limit rows.
+        @test !IOM.has_container_key(container, POM.ReservoirLevelLimitConstraint,
+            HydroReservoir, "ub")
         @test JuMP.normalized_rhs(ub[name, t1]) ≈ 0.16
         @test JuMP.normalized_rhs(lb[name, t1]) ≈ 0.15
         ic = only(
@@ -2850,9 +3460,10 @@ end
     name = PSY.get_name(res)
     t_end = last(IOM.get_time_steps(container))
     volume = IOM.get_variable(container, HydroReservoirVolumeVariable, HydroReservoir)
-    shortage = IOM.get_variable(container, HydroWaterShortageVariable, HydroReservoir)
-    surplus = IOM.get_variable(container, HydroWaterSurplusVariable, HydroReservoir)
-    row = IOM.get_constraint(container, POM.WaterTargetConstraint, HydroReservoir)[
+    shortage =
+        IOM.get_variable(container, HydroWaterVolumeShortageVariable, HydroReservoir)
+    surplus = IOM.get_variable(container, HydroWaterVolumeSurplusVariable, HydroReservoir)
+    row = IOM.get_constraint(container, POM.WaterVolumeTargetConstraint, HydroReservoir)[
         name,
         t_end,
     ]
@@ -2863,16 +3474,312 @@ end
     @test JuMP.lower_bound(surplus[name, t_end]) ≈ -0.16
     # 1 $/m3 is 1e9 $/km3.
     obj = JuMP.objective_function(IOM.get_jump_model(container))
-    @test JuMP.coefficient(obj, shortage[name, t_end]) ≈
-          1.0 / POM.M3_TO_KM3 * IOM.get_global_normalization_constant(container)
+    @test JuMP.coefficient(obj, shortage[name, t_end]) ≈ 1.0 / POM.M3_TO_KM3
 
     @test solve!(model) == IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
     sol = OptimizationProblemOutputs(model)
     V = read_variable(sol, "HydroReservoirVolumeVariable__HydroReservoir")[!, "value"]
-    sh = read_variable(sol, "HydroWaterShortageVariable__HydroReservoir")[!, "value"]
-    su = read_variable(sol, "HydroWaterSurplusVariable__HydroReservoir")[!, "value"]
+    sh = read_variable(sol, "HydroWaterVolumeShortageVariable__HydroReservoir")[
+        !,
+        "value",
+    ]
+    su = read_variable(sol, "HydroWaterVolumeSurplusVariable__HydroReservoir")[
+        !,
+        "value",
+    ]
     @test isapprox(V[24], 0.1508; atol = 1e-6)
-    @test V[24] + sh[24] + su[24] ≈ 0.1508
+    @test V[24] + only(sh) + only(su) ≈ 0.1508
+end
+
+function _build_water_target_container(sys; hydro_target)
+    model = DecisionModel(
+        _water_model_volume_template(; hydro_target = hydro_target),
+        sys;
+        optimizer = HiGHS_optimizer,
+        store_variable_names = true,
+    )
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          ModelBuildStatus.BUILT
+    return model, IOM.get_optimization_container(model)
+end
+
+@testset "Water target slacks exist only at the last step with hydro_target" begin
+    sys, res = _sys5_volume_reservoir_with_target()
+    set_operation_cost!(res, HydroReservoirCost(1.0, 2.0, 0.0))
+    name = PSY.get_name(res)
+    _, container = _build_water_target_container(sys; hydro_target = true)
+    t_end = last(IOM.get_time_steps(container))
+    obj = JuMP.objective_function(IOM.get_jump_model(container))
+    for U in (HydroWaterVolumeShortageVariable, HydroWaterVolumeSurplusVariable)
+        var = IOM.get_variable(container, U, HydroReservoir)
+        @test collect(axes(var)[2]) == [t_end]
+        @test length(var[name, :]) == 1
+        @test !iszero(JuMP.coefficient(obj, var[name, t_end]))
+    end
+    # A model with no head reservoir has no head slacks.
+    for U in (HydroWaterShortageVariable, HydroWaterSurplusVariable)
+        @test !IOM.has_container_key(container, U, HydroReservoir)
+    end
+
+    model, container = _build_water_target_container(sys; hydro_target = false)
+    for U in (
+        HydroWaterShortageVariable,
+        HydroWaterSurplusVariable,
+        HydroWaterVolumeShortageVariable,
+        HydroWaterVolumeSurplusVariable,
+    )
+        @test !IOM.has_container_key(container, U, HydroReservoir)
+    end
+    @test solve!(model) == IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
+
+    sys, res = _sys5_volume_reservoir_with_target()
+    set_operation_cost!(res, HydroReservoirCost(0.0, 0.0, 0.0))
+    _, container = _build_water_target_container(sys; hydro_target = true)
+    shortage =
+        IOM.get_variable(container, HydroWaterVolumeShortageVariable, HydroReservoir)
+    @test JuMP.upper_bound(shortage[name, t_end]) == 0.0
+end
+
+@testset "Reservoir flow types follow the formulation" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")
+    container = _reservoir_cost_container(
+        sys,
+        DeviceModel(HydroReservoir, HydroEnergyModelReservoir),
+        HydroTurbineEnergyDispatch,
+        DCPNetworkModel,
+    )
+    @test IOM.has_container_key(
+        container, HydroEnergyInflowTimeSeriesParameter, HydroReservoir)
+    @test IOM.has_container_key(container, HydroEnergySpillageVariable, HydroReservoir)
+    @test !IOM.has_container_key(container, InflowTimeSeriesParameter, HydroReservoir)
+    @test !IOM.has_container_key(container, WaterSpillageVariable, HydroReservoir)
+
+    sys, _ = _sys5_volume_reservoir_with_target()
+    container = _reservoir_cost_container(
+        sys,
+        DeviceModel(HydroReservoir, HydroWaterModelReservoir),
+        HydroTurbineWaterLinearDispatch,
+        CopperPlateNetworkModel,
+    )
+    @test IOM.has_container_key(container, InflowTimeSeriesParameter, HydroReservoir)
+    @test IOM.has_container_key(container, WaterSpillageVariable, HydroReservoir)
+    @test !IOM.has_container_key(
+        container, HydroEnergyInflowTimeSeriesParameter, HydroReservoir)
+    @test !IOM.has_container_key(container, HydroEnergySpillageVariable, HydroReservoir)
+end
+
+# Builds the energy reservoir model on the hourly data, then rebuilds its rows at a 15-minute
+# step. The rebuild keeps the parameter containers, so it reads no time series.
+function _energy_reservoir_container_at_15_minutes(sys)
+    models = (
+        DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch),
+        DeviceModel(HydroReservoir, HydroEnergyModelReservoir),
+    )
+    model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
+    mock_construct_devices!(model, models)
+    container = IOM.get_optimization_container(model)
+    IOM.set_resolution!(IOM.get_settings(container), Minute(15))
+    mock_rebuild_devices!(model, models)
+    return container
+end
+
+# Energy and spillage are both on the system base, so the base power cancels. The spillage
+# coefficient of a balance row is the step length: 15 min = 0.25 h.
+const _QUARTER_HOUR = 0.25
+
+@testset "HydroEnergySpillageVariable enters a standalone EnergyBalanceConstraint row times the step length" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")
+    container = _energy_reservoir_container_at_15_minutes(sys)
+    name = get_name(only(get_components(HydroReservoir, sys)))
+    balance = IOM.get_constraint(container, EnergyBalanceConstraint, HydroReservoir)
+    energy = IOM.get_variable(container, EnergyVariable, HydroReservoir)
+    spillage = IOM.get_variable(container, HydroEnergySpillageVariable, HydroReservoir)
+    for t in IOM.get_time_steps(container)
+        @test JuMP.normalized_coefficient(balance[name, t], energy[name, t]) ≈ 1.0
+        @test JuMP.normalized_coefficient(balance[name, t], spillage[name, t]) ≈
+              _QUARTER_HOUR
+    end
+end
+
+@testset "Energy reservoir spillage leaves the cascade times the step length" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_cascading_turbine_energy")
+    container = _energy_reservoir_container_at_15_minutes(sys)
+    spillage = IOM.get_variable(container, HydroEnergySpillageVariable, HydroReservoir)
+    tail = get_component(HydroReservoir, sys, "HydroEnergyReservoir__reservoir_tail")
+    head = only(PSY.get_upstream_reservoirs(tail))
+    cascade =
+        IOM.get_constraint(container, HydroCascadeEnergyBalanceConstraint, HydroReservoir)
+    id = "$(get_name(head))+$(get_name(tail))"
+    for t in IOM.get_time_steps(container)
+        @test JuMP.normalized_coefficient(cascade[id, t], spillage[get_name(head), t]) ≈
+              _QUARTER_HOUR
+    end
+end
+
+# The cascading system with its tail reservoir restated as a volume reservoir (m3). Both
+# reservoirs carry a "hydro_target" series, a shortage cost of 3 and a surplus cost of 5.
+function _cascading_head_and_volume_reservoirs()
+    sys = deepcopy(
+        PSB.build_system(
+            PSITestSystems,
+            "c_sys5_hy_cascading_turbine_head";
+            force_build = true,
+            add_single_time_series = true,
+        ),
+    )
+    head = get_component(HydroReservoir, sys, "Water_Reservoir_head")
+    tail = get_component(HydroReservoir, sys, "Water_Reservoir_tail")
+    set_level_data_type!(tail, PSY.ReservoirDataType.USABLE_VOLUME)
+    set_storage_level_limits!(tail, (min = 1.5e8, max = 1.6e8))
+    set_initial_level!(tail, 0.94375)
+    set_operation_cost!(head, HydroReservoirCost(3.0, 5.0, 0.0))
+    set_operation_cost!(tail, HydroReservoirCost(3.0, 5.0, 0.0))
+    tstamp = timestamp(get_time_series_array(SingleTimeSeries, head, "inflow"))
+    head_target = get_storage_level_limits(head).max * ones(length(tstamp))
+    add_time_series!(
+        sys,
+        head,
+        SingleTimeSeries(
+            "hydro_target",
+            TimeArray(tstamp, head_target);
+            PSB.natural_units("head", "m")...,
+        ),
+    )
+    add_time_series!(
+        sys,
+        tail,
+        SingleTimeSeries(
+            "hydro_target",
+            TimeArray(tstamp, 1.508e8 * ones(length(tstamp)));
+            PSB.natural_units("volume", "m^3")...,
+        ),
+    )
+    transform_single_time_series!(sys, Hour(24), Hour(24))
+    return sys, head, tail
+end
+
+function _head_and_volume_container(sys; hydro_target)
+    model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+    reservoir_model = DeviceModel(
+        HydroReservoir,
+        HydroWaterModelReservoir;
+        attributes = Dict{String, Any}(
+            "hydro_target" => hydro_target,
+            "hydro_budget" => false,
+        ),
+    )
+    mock_construct_devices!(
+        model,
+        (DeviceModel(HydroTurbine, HydroTurbineWaterLinearDispatch), reservoir_model);
+        built_for_recurrent_solves = true,
+    )
+    return IOM.get_optimization_container(model)
+end
+
+@testset "Head and volume reservoirs get their own water target types" begin
+    sys, head, tail = _cascading_head_and_volume_reservoirs()
+    h = get_name(head)
+    v = get_name(tail)
+    head_max = get_storage_level_limits(head).max
+    volume_max = get_storage_level_limits(tail).max
+    container = _head_and_volume_container(sys; hydro_target = true)
+    t1 = first(IOM.get_time_steps(container))
+    t_end = last(IOM.get_time_steps(container))
+    head_var = IOM.get_variable(container, HydroReservoirHeadVariable, HydroReservoir)
+    volume_var = IOM.get_variable(container, HydroReservoirVolumeVariable, HydroReservoir)
+
+    # Each slack family holds only the reservoirs of its level type, at the last step.
+    for U in (HydroWaterShortageVariable, HydroWaterSurplusVariable)
+        var = IOM.get_variable(container, U, HydroReservoir)
+        @test collect(axes(var)[1]) == [h]
+        @test collect(axes(var)[2]) == [t_end]
+    end
+    for U in (HydroWaterVolumeShortageVariable, HydroWaterVolumeSurplusVariable)
+        var = IOM.get_variable(container, U, HydroReservoir)
+        @test collect(axes(var)[1]) == [v]
+        @test collect(axes(var)[2]) == [t_end]
+    end
+    head_shortage = IOM.get_variable(container, HydroWaterShortageVariable, HydroReservoir)
+    head_surplus = IOM.get_variable(container, HydroWaterSurplusVariable, HydroReservoir)
+    volume_shortage =
+        IOM.get_variable(container, HydroWaterVolumeShortageVariable, HydroReservoir)
+    volume_surplus =
+        IOM.get_variable(container, HydroWaterVolumeSurplusVariable, HydroReservoir)
+    # Head slacks are in m and volume slacks in km3.
+    @test JuMP.upper_bound(head_shortage[h, t_end]) ≈ head_max
+    @test JuMP.lower_bound(head_surplus[h, t_end]) ≈ -head_max
+    @test JuMP.upper_bound(volume_shortage[v, t_end]) ≈ volume_max * POM.M3_TO_KM3
+    @test JuMP.lower_bound(volume_surplus[v, t_end]) ≈ -volume_max * POM.M3_TO_KM3
+    # Cost data is per m or per m3 of level data.
+    @test obj_coef(container, HydroWaterShortageVariable, HydroReservoir, h, t_end) ≈ 3.0
+    @test obj_coef(container, HydroWaterSurplusVariable, HydroReservoir, h, t_end) ≈ -5.0
+    @test obj_coef(
+        container, HydroWaterVolumeShortageVariable, HydroReservoir, v, t_end) ≈
+          3.0 / POM.M3_TO_KM3
+    @test obj_coef(container, HydroWaterVolumeSurplusVariable, HydroReservoir, v, t_end) ≈
+          -5.0 / POM.M3_TO_KM3
+
+    # Each target series and row holds only its own level type and reads its own level.
+    head_param =
+        IOM.get_parameter(container, WaterTargetTimeSeriesParameter, HydroReservoir)
+    volume_param =
+        IOM.get_parameter(container, WaterVolumeTargetTimeSeriesParameter, HydroReservoir)
+    @test collect(IOM.get_component_names(IOM.get_attributes(head_param))) == [h]
+    @test collect(IOM.get_component_names(IOM.get_attributes(volume_param))) == [v]
+    head_rows = IOM.get_constraint(container, WaterTargetConstraint, HydroReservoir)
+    volume_rows =
+        IOM.get_constraint(container, WaterVolumeTargetConstraint, HydroReservoir)
+    @test collect(axes(head_rows)[1]) == [h]
+    @test collect(axes(volume_rows)[1]) == [v]
+
+    row = head_rows[h, t_end]
+    head_ref = IOM.get_parameter_column_refs(head_param, h)[t_end]
+    @test JuMP.normalized_coefficient(row, head_var[h, t_end]) ≈ 1.0
+    @test JuMP.normalized_coefficient(row, volume_var[h, t_end]) == 0.0
+    @test JuMP.normalized_coefficient(row, head_shortage[h, t_end]) ≈ 1.0
+    @test JuMP.normalized_coefficient(row, head_surplus[h, t_end]) ≈ 1.0
+    @test JuMP.normalized_coefficient(row, head_ref) ≈ -1.0
+
+    # The row of a volume reservoir is written in 1e6 m3.
+    row = volume_rows[v, t_end]
+    volume_ref = IOM.get_parameter_column_refs(volume_param, v)[t_end]
+    @test JuMP.normalized_coefficient(row, volume_var[v, t_end]) ≈ 1.0e3
+    @test JuMP.normalized_coefficient(row, head_var[v, t_end]) == 0.0
+    @test JuMP.normalized_coefficient(row, volume_shortage[v, t_end]) ≈ 1.0e3
+    @test JuMP.normalized_coefficient(row, volume_surplus[v, t_end]) ≈ 1.0e3
+    @test JuMP.normalized_coefficient(row, volume_ref) ≈ -1.0e3 * POM.M3_TO_KM3
+
+    # The level limit rows split the same way: m for heads, km3 for volumes.
+    head_ub = IOM.get_constraint(
+        container, ReservoirLevelLimitConstraint, HydroReservoir, "ub")
+    head_lb = IOM.get_constraint(
+        container, ReservoirLevelLimitConstraint, HydroReservoir, "lb")
+    volume_ub = IOM.get_constraint(
+        container, ReservoirVolumeLimitConstraint, HydroReservoir, "ub")
+    volume_lb = IOM.get_constraint(
+        container, ReservoirVolumeLimitConstraint, HydroReservoir, "lb")
+    @test collect(axes(head_ub)[1]) == [h]
+    @test collect(axes(volume_ub)[1]) == [v]
+    @test JuMP.normalized_coefficient(head_ub[h, t1], head_var[h, t1]) == 1.0
+    @test JuMP.normalized_rhs(head_ub[h, t1]) ≈ head_max
+    @test JuMP.normalized_rhs(head_lb[h, t1]) ≈ get_storage_level_limits(head).min
+    @test JuMP.normalized_coefficient(volume_ub[v, t1], volume_var[v, t1]) == 1.0
+    @test JuMP.normalized_rhs(volume_ub[v, t1]) ≈ volume_max * POM.M3_TO_KM3
+    @test JuMP.normalized_rhs(volume_lb[v, t1]) ≈ 1.5e8 * POM.M3_TO_KM3
+
+    container = _head_and_volume_container(sys; hydro_target = false)
+    for U in (
+        HydroWaterShortageVariable,
+        HydroWaterSurplusVariable,
+        HydroWaterVolumeShortageVariable,
+        HydroWaterVolumeSurplusVariable,
+        WaterTargetTimeSeriesParameter,
+        WaterVolumeTargetTimeSeriesParameter,
+        WaterTargetConstraint,
+        WaterVolumeTargetConstraint,
+    )
+        @test !IOM.has_container_key(container, U, HydroReservoir)
+    end
 end
 
 @testset "Water model reads slope and constant of head_to_volume_factor" begin
@@ -2936,12 +3843,15 @@ end
     name = PSY.get_name(res)
     t_end = last(IOM.get_time_steps(container))
     volume = IOM.get_variable(container, HydroReservoirVolumeVariable, HydroReservoir)
-    row = IOM.get_constraint(container, POM.WaterTargetConstraint, HydroReservoir)[
+    row = IOM.get_constraint(container, POM.WaterVolumeTargetConstraint, HydroReservoir)[
         name,
         t_end,
     ]
-    param_container =
-        IOM.get_parameter(container, POM.WaterTargetTimeSeriesParameter, HydroReservoir)
+    param_container = IOM.get_parameter(
+        container,
+        POM.WaterVolumeTargetTimeSeriesParameter,
+        HydroReservoir,
+    )
     target_ref = IOM.get_parameter_column_refs(param_container, name)[t_end]
     # The row is in 1e6 m3 and the target series in m3. HiGHS reads 1e-9 or less as zero.
     @test JuMP.normalized_coefficient(row, volume[name, t_end]) ≈ 1.0e3
@@ -3003,7 +3913,7 @@ end
         dt = IOM.get_resolution_in_hours(container)
         for t in time_steps
             _test_row_reads_parameter(container, EnergyBalanceConstraint,
-                InflowTimeSeriesParameter, HydroReservoir, name, t, (t,),
+                HydroEnergyInflowTimeSeriesParameter, HydroReservoir, name, t, (t,),
                 -dt / base_power)
         end
         if energy_target
@@ -3250,7 +4160,7 @@ end
 
     outputs = OptimizationProblemOutputs(model)
 
-    moi_tests(model, 456, 0, 264, 264, 120, false)
+    moi_tests(model, 360, 0, 264, 264, 120, false)
     psi_checkobjfun_test(model, AffExpr)
 end
 
@@ -3317,7 +4227,7 @@ end
 
     outputs = OptimizationProblemOutputs(model)
 
-    moi_tests(model, 360, 0, 168, 168, 72, false)
+    moi_tests(model, 360, 0, 168, 168, 48, false)
     psi_checkobjfun_test(model, AffExpr)
 end
 

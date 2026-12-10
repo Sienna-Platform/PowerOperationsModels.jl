@@ -614,6 +614,95 @@ end
     @test rhs[false] - rhs[true] ≈ 2 * p_max
 end
 
+function _gated_hydro_ramp_model(online::Bool)
+    sys = deepcopy(
+        PSB.build_system(PSITestSystems, "c_sys5_hy"; add_single_time_series = true),
+    )
+    transform_single_time_series!(sys, Hour(24), Hour(24))
+    unit = first(PSY.get_components(PSY.HydroDispatch, sys))
+    PSY.set_active_power_limits!(unit, (min = 0.2 * u"SU", max = 1.5 * u"SU"))
+    PSY.set_ramp_limits!(unit, (up = 0.001 * u"SU/minute", down = 0.001 * u"SU/minute"))
+    PSY.set_active_power!(unit, 0.0 * u"SU")
+    if online
+        PSY.set_status!(unit, PSY.OperationalStates.ONLINE)
+    else
+        PSY.set_status!(unit, PSY.OperationalStates.OFFLINE)
+    end
+    device_model = DeviceModel(PSY.HydroDispatch, HydroDispatchRunOfRiver)
+    attach_feedforward!(
+        device_model,
+        SemiContinuousFeedforward(;
+            component_type = PSY.HydroDispatch,
+            source = OnVariable,
+            affected_values = [ActivePowerVariable],
+        ),
+    )
+    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    set_device_model!(template, device_model)
+    model = DecisionModel(
+        template,
+        sys;
+        optimizer = HiGHS_optimizer,
+        initialize_model = false,
+    )
+    IOM.get_optimization_container(model).built_for_recurrent_solves = true
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    return model, PSY.get_name(unit)
+end
+
+# A recurrent build holds the OnStatusParameter as JuMP parameters, at 0 until a simulation step
+# writes them. This writes y_t = 1.
+function _fix_on_status!(model, name::String)
+    container = IOM.get_optimization_container(model)
+    param = IOM.get_parameter_array(container, OnStatusParameter, PSY.HydroDispatch)
+    for t in JuMP.axes(param)[2]
+        IOM.fix_parameter_value(param[name, t], 1.0)
+    end
+    return
+end
+
+@testset "SemiContinuousFeedforward on a hydro dispatch unit: ramp rows at t = 1 read the initial status" begin
+    p_min = 0.2
+    p_max = 1.5
+    ramp_step = 0.001 * 60
+    @test p_min > ramp_step
+    p_1 = Dict{Bool, Float64}()
+    for online in (true, false)
+        model, name = _gated_hydro_ramp_model(online)
+        container = IOM.get_optimization_container(model)
+        status = IOM.get_initial_condition(container, DeviceStatus(), PSY.HydroDispatch)
+        y_0 = IOM.get_value(only(status))
+        @test IOM.jump_fixed_value(y_0) == Float64(online)
+        # The data power is 0.0, below Pmin. The build clamps the initial power to Pmin.
+        power = IOM.get_initial_condition(container, DevicePower(), PSY.HydroDispatch)
+        @test IOM.jump_fixed_value(IOM.get_value(only(power))) ≈ p_min
+        con_up = IOM.get_constraint(
+            container,
+            IOM.ConstraintKey(RampConstraint, PSY.HydroDispatch, "up"),
+        )
+        con_down = IOM.get_constraint(
+            container,
+            IOM.ConstraintKey(RampConstraint, PSY.HydroDispatch, "dn"),
+        )
+        # The t = 1 big-M is p_max * (2 - y_0 - y_1), so y_0 has the coefficient p_max.
+        @test JuMP.normalized_coefficient(con_up[name, 1], y_0) ≈ p_max
+        @test JuMP.normalized_coefficient(con_down[name, 1], y_0) ≈ p_max
+        _fix_on_status!(model, name)
+        @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+        @test JuMP.termination_status(IOM.get_jump_model(container)) == JuMP.OPTIMAL
+        var = IOM.get_variable(container, ActivePowerVariable, PSY.HydroDispatch)
+        p_1[online] = JuMP.value(var[name, 1])
+        if online
+            @test JuMP.value(con_up[name, 1]) ≈ JuMP.normalized_rhs(con_up[name, 1])
+        end
+    end
+    # On before t = 1: p_1 is the clamped initial power (Pmin) plus one ramp step.
+    @test p_1[true] ≈ p_min + ramp_step
+    # Off before t = 1: the start-up is not ramp limited and p_1 reaches Pmin or more.
+    @test p_1[false] > p_min + ramp_step
+end
+
 @testset "must-run unit under SemiContinuousFeedforward keeps its ActivePowerBalance contribution (ThermalCompactDispatch)" begin
     # `ThermalCompactDispatch`'s `ArgumentConstructStage` unconditionally routes
     # `OnStatusParameter` into `ActivePowerBalance` via
@@ -1442,7 +1531,7 @@ end
     @test_throws ArgumentError attach_feedforward!(device_model, ff2)
 end
 
-@testset "ReservoirTargetFeedforward builds the target constraint and penalizes the shortage slack" begin
+@testset "ReservoirTargetFeedforward with a volume source builds the volume target row" begin
     c_sys5_hy = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
     reservoir_model = DeviceModel(HydroReservoir, HydroWaterModelReservoir)
     penalty_cost = 5e4
@@ -1469,14 +1558,18 @@ end
     con = IOM.get_constraint(
         container,
         IOM.ConstraintKey(
-            FeedforwardEnergyTargetConstraint,
+            FeedforwardVolumeTargetConstraint,
             HydroReservoir,
             "$(nameof(HydroReservoirVolumeVariable))target",
         ),
     )
     var = IOM.get_variable(container, HydroReservoirVolumeVariable, HydroReservoir)
-    slack = IOM.get_variable(container, HydroEnergyShortageVariable, HydroReservoir)
-    param = IOM.get_parameter_array(container, ReservoirTargetParameter, HydroReservoir)
+    slack =
+        IOM.get_variable(container, ReservoirVolumeTargetShortageVariable, HydroReservoir)
+    param =
+        IOM.get_parameter_array(container, ReservoirVolumeTargetParameter, HydroReservoir)
+    @test !IOM.has_container_key(container, HydroEnergyShortageVariable, HydroReservoir)
+    @test !IOM.has_container_key(container, ReservoirTargetParameter, HydroReservoir)
 
     names = JuMP.axes(con)[1]
     @test !isempty(names)
@@ -1491,6 +1584,55 @@ end
         @test JuMP.normalized_coefficient(con[name, "horizon"], param[name, 1]) == -1.0
         # An unpenalized slack would make the target vacuous.
         @test get(obj.terms, slack[name, 1], 0.0) == penalty_cost
+    end
+end
+
+@testset "ReservoirTargetFeedforward rejects a source the reservoir formulation lacks" begin
+    for (sys_name, reservoir_formulation, turbine_model, source) in (
+        (
+            "c_sys5_hy_turbine_head",
+            HydroWaterModelReservoir,
+            DeviceModel(HydroTurbine, HydroTurbineWaterLinearCommitment),
+            EnergyVariable,
+        ),
+        (
+            "c_sys5_hy_turbine_energy",
+            HydroEnergyModelReservoir,
+            DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch),
+            HydroReservoirVolumeVariable,
+        ),
+    )
+        sys = PSB.build_system(PSITestSystems, sys_name)
+        reservoir_model = DeviceModel(HydroReservoir, reservoir_formulation)
+        attach_feedforward!(
+            reservoir_model,
+            ReservoirTargetFeedforward(;
+                component_type = HydroReservoir,
+                source = source,
+                affected_values = [source],
+                target_period = 1,
+                penalty_cost = 5e4,
+            ),
+        )
+        model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
+        @test_throws IS.ConflictingInputsError mock_construct_devices!(
+            model,
+            (reservoir_model, turbine_model);
+            built_for_recurrent_solves = true,
+        )
+        model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
+        err = try
+            mock_construct_devices!(
+                model,
+                (reservoir_model, turbine_model);
+                built_for_recurrent_solves = true,
+            )
+            nothing
+        catch e
+            e
+        end
+        @test occursin(string(nameof(source)), err.msg)
+        @test occursin(string(nameof(reservoir_formulation)), err.msg)
     end
 end
 
@@ -1626,7 +1768,7 @@ end
     )
 end
 
-@testset "ReservoirLimitFeedforward builds the integral limit constraint" begin
+@testset "ReservoirLimitFeedforward with a volume source builds the volume limit rows" begin
     c_sys5_hy = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
     reservoir_model = DeviceModel(HydroReservoir, HydroWaterModelReservoir)
     attach_feedforward!(
@@ -1651,13 +1793,15 @@ end
     con = IOM.get_constraint(
         container,
         IOM.ConstraintKey(
-            FeedforwardIntegralLimitConstraint,
+            FeedforwardVolumeLimitConstraint,
             HydroReservoir,
             "$(nameof(HydroReservoirVolumeVariable))integral",
         ),
     )
     var = IOM.get_variable(container, HydroReservoirVolumeVariable, HydroReservoir)
-    param = IOM.get_parameter_array(container, ReservoirLimitParameter, HydroReservoir)
+    param =
+        IOM.get_parameter_array(container, ReservoirVolumeLimitParameter, HydroReservoir)
+    @test !IOM.has_container_key(container, ReservoirLimitParameter, HydroReservoir)
 
     names, trenches = JuMP.axes(con)
     @test !isempty(names)
@@ -1671,6 +1815,297 @@ end
         @test JuMP.normalized_coefficient(con[name, i], var[name, t]) == 1.0
         @test JuMP.normalized_coefficient(con[name, i], param[name, t]) == -1.0
     end
+end
+
+function _reservoir_feedforward_container(sys, reservoir_model, turbine_model, network)
+    model = DecisionModel(MockOperationProblem, network, sys)
+    mock_construct_devices!(
+        model,
+        (reservoir_model, turbine_model);
+        built_for_recurrent_solves = true,
+    )
+    return IOM.get_optimization_container(model)
+end
+
+@testset "Reservoir feedforwards on a volume reservoir are in km3" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"))
+    res = only(get_components(HydroReservoir, sys))
+    set_level_data_type!(res, PSY.ReservoirDataType.USABLE_VOLUME)
+    set_storage_level_limits!(res, (min = 1.5e8, max = 1.6e8))
+    set_initial_level!(res, 0.94375)
+    name = get_name(res)
+    penalty_cost = 5e4
+    target_period = 12
+    reservoir_model = DeviceModel(HydroReservoir, HydroWaterModelReservoir)
+    attach_feedforward!(
+        reservoir_model,
+        ReservoirTargetFeedforward(;
+            component_type = HydroReservoir,
+            source = HydroReservoirVolumeVariable,
+            affected_values = [HydroReservoirVolumeVariable],
+            target_period = target_period,
+            penalty_cost = penalty_cost,
+        ),
+    )
+    attach_feedforward!(
+        reservoir_model,
+        ReservoirLimitFeedforward(;
+            component_type = HydroReservoir,
+            source = HydroReservoirVolumeVariable,
+            affected_values = [HydroReservoirVolumeVariable],
+            number_of_periods = 24,
+        ),
+    )
+    container = _reservoir_feedforward_container(
+        sys,
+        reservoir_model,
+        DeviceModel(HydroTurbine, HydroTurbineWaterLinearDispatch),
+        CopperPlateNetworkModel,
+    )
+
+    var = IOM.get_variable(container, HydroReservoirVolumeVariable, HydroReservoir)
+    slack =
+        IOM.get_variable(container, ReservoirVolumeTargetShortageVariable, HydroReservoir)
+    # The slack, the volume, and the parameter share one unit: km3.
+    @test JuMP.upper_bound(slack[name, target_period]) ≈ 1.6e8 * POM.M3_TO_KM3
+    @test JuMP.upper_bound(var[name, target_period]) ≈ 1.6e8 * POM.M3_TO_KM3
+    @test JuMP.lower_bound(slack[name, target_period]) == 0.0
+
+    target = IOM.get_constraint(
+        container,
+        FeedforwardVolumeTargetConstraint(),
+        HydroReservoir,
+        "$(nameof(HydroReservoirVolumeVariable))target",
+    )
+    target_param =
+        IOM.get_parameter_array(container, ReservoirVolumeTargetParameter, HydroReservoir)
+    row = target[name, "horizon"]
+    @test JuMP.normalized_coefficient(row, var[name, target_period]) == 1.0
+    @test JuMP.normalized_coefficient(row, slack[name, target_period]) == 1.0
+    @test JuMP.normalized_coefficient(row, target_param[name, target_period]) == -1.0
+    @test obj_coef(
+        container, ReservoirVolumeTargetShortageVariable, HydroReservoir, name,
+        target_period) ≈ penalty_cost
+
+    limit = IOM.get_constraint(
+        container,
+        FeedforwardVolumeLimitConstraint(),
+        HydroReservoir,
+        "$(nameof(HydroReservoirVolumeVariable))integral",
+    )
+    limit_param =
+        IOM.get_parameter_array(container, ReservoirVolumeLimitParameter, HydroReservoir)
+    @test size(limit) == (1, 1)
+    for t in 1:24
+        @test JuMP.normalized_coefficient(limit[name, 1], var[name, t]) == 1.0
+        @test JuMP.normalized_coefficient(limit[name, 1], limit_param[name, t]) == -1.0
+    end
+    @test !IOM.has_container_key(container, HydroEnergyShortageVariable, HydroReservoir)
+end
+
+@testset "Reservoir feedforwards on HydroEnergyModelReservoir read EnergyVariable" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")
+    name = get_name(only(get_components(HydroReservoir, sys)))
+    penalty_cost = 5e4
+    target_period = 12
+    reservoir_model = DeviceModel(HydroReservoir, HydroEnergyModelReservoir)
+    attach_feedforward!(
+        reservoir_model,
+        ReservoirTargetFeedforward(;
+            component_type = HydroReservoir,
+            source = EnergyVariable,
+            affected_values = [EnergyVariable],
+            target_period = target_period,
+            penalty_cost = penalty_cost,
+        ),
+    )
+    attach_feedforward!(
+        reservoir_model,
+        ReservoirLimitFeedforward(;
+            component_type = HydroReservoir,
+            source = EnergyVariable,
+            affected_values = [EnergyVariable],
+            number_of_periods = 24,
+        ),
+    )
+    container = _reservoir_feedforward_container(
+        sys,
+        reservoir_model,
+        DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch),
+        DCPNetworkModel,
+    )
+
+    energy = IOM.get_variable(container, EnergyVariable, HydroReservoir)
+    slack =
+        IOM.get_variable(container, ReservoirEnergyTargetShortageVariable, HydroReservoir)
+    own_slack = IOM.get_variable(container, HydroEnergyShortageVariable, HydroReservoir)
+    target = IOM.get_constraint(
+        container,
+        FeedforwardEnergyTargetConstraint(),
+        HydroReservoir,
+        "$(nameof(EnergyVariable))target",
+    )
+    target_param =
+        IOM.get_parameter_array(container, ReservoirTargetParameter, HydroReservoir)
+    row = target[name, "horizon"]
+    @test JuMP.normalized_coefficient(row, energy[name, target_period]) == 1.0
+    @test JuMP.normalized_coefficient(row, slack[name, target_period]) == 1.0
+    @test JuMP.normalized_coefficient(row, target_param[name, target_period]) == -1.0
+    @test JuMP.normalized_coefficient(row, own_slack[name, target_period]) == 0.0
+    @test obj_coef(container, ReservoirEnergyTargetShortageVariable, HydroReservoir, name,
+        target_period) ≈ penalty_cost
+
+    limit = IOM.get_constraint(
+        container,
+        FeedforwardIntegralLimitConstraint(),
+        HydroReservoir,
+        "$(nameof(EnergyVariable))integral",
+    )
+    limit_param =
+        IOM.get_parameter_array(container, ReservoirLimitParameter, HydroReservoir)
+    for t in 1:24
+        @test JuMP.normalized_coefficient(limit[name, 1], energy[name, t]) == 1.0
+        @test JuMP.normalized_coefficient(limit[name, 1], limit_param[name, t]) == -1.0
+    end
+    @test !IOM.has_container_key(
+        container, ReservoirVolumeTargetShortageVariable, HydroReservoir)
+    @test !IOM.has_container_key(container, ReservoirVolumeTargetParameter, HydroReservoir)
+end
+
+_reservoir_feedforward(::Type{ReservoirTargetFeedforward}, source, affected) =
+    ReservoirTargetFeedforward(;
+        component_type = HydroReservoir,
+        source = source,
+        affected_values = [affected],
+        target_period = 24,
+        penalty_cost = 1e5,
+    )
+_reservoir_feedforward(::Type{ReservoirLimitFeedforward}, source, affected) =
+    ReservoirLimitFeedforward(;
+        component_type = HydroReservoir,
+        source = source,
+        affected_values = [affected],
+        number_of_periods = 24,
+    )
+
+@testset "Reservoir feedforwards reject a head source at build" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
+    for ff_type in (ReservoirTargetFeedforward, ReservoirLimitFeedforward)
+        reservoir_model = DeviceModel(HydroReservoir, HydroWaterModelReservoir)
+        attach_feedforward!(
+            reservoir_model,
+            _reservoir_feedforward(
+                ff_type, HydroReservoirHeadVariable, HydroReservoirHeadVariable),
+        )
+        @test_throws [
+            string(nameof(ff_type)),
+            "HydroReservoirHeadVariable",
+            "HydroReservoir",
+        ] _reservoir_feedforward_container(
+            sys, reservoir_model,
+            DeviceModel(HydroTurbine, HydroTurbineWaterLinearDispatch),
+            CopperPlateNetworkModel)
+    end
+end
+
+@testset "Reservoir feedforwards reject a source and an affected value of different units" begin
+    cases = (
+        (
+            "c_sys5_hy_turbine_head", HydroWaterModelReservoir,
+            HydroTurbineWaterLinearDispatch, CopperPlateNetworkModel,
+            EnergyVariable, HydroReservoirVolumeVariable,
+        ),
+        (
+            "c_sys5_hy_turbine_energy", HydroEnergyModelReservoir,
+            HydroTurbineEnergyDispatch, DCPNetworkModel,
+            HydroReservoirVolumeVariable, EnergyVariable,
+        ),
+    )
+    for (sys_name, reservoir_formulation, turbine_formulation, network, source, affected) in
+        cases,
+        ff_type in (ReservoirTargetFeedforward, ReservoirLimitFeedforward)
+
+        sys = PSB.build_system(PSITestSystems, sys_name)
+        reservoir_model = DeviceModel(HydroReservoir, reservoir_formulation)
+        attach_feedforward!(
+            reservoir_model,
+            _reservoir_feedforward(ff_type, source, affected),
+        )
+        @test_throws [
+            string(nameof(ff_type)),
+            string(nameof(source)),
+            string(nameof(affected)),
+            "HydroReservoir",
+        ] _reservoir_feedforward_container(
+            sys, reservoir_model, DeviceModel(HydroTurbine, turbine_formulation), network)
+    end
+end
+
+# `level_shortage_cost = 0` makes `EnergyTargetConstraint` set the upper bound of the
+# formulation's `HydroEnergyShortageVariable` to 0. The feedforward slack must stay free.
+@testset "ReservoirTargetFeedforward on HydroEnergyModelReservoir has its own slack" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy"))
+    res = only(get_components(HydroReservoir, sys))
+    cost = get_operation_cost(res)
+    set_operation_cost!(
+        res,
+        HydroReservoirCost(0.0, get_level_surplus_cost(cost), get_spillage_cost(cost)),
+    )
+    name = get_name(res)
+    penalty_cost = 5e4
+    target_period = 24
+    reservoir_model = DeviceModel(
+        HydroReservoir,
+        HydroEnergyModelReservoir;
+        attributes = Dict{String, Any}("energy_target" => true, "hydro_budget" => false),
+    )
+    attach_feedforward!(
+        reservoir_model,
+        ReservoirTargetFeedforward(;
+            component_type = HydroReservoir,
+            source = EnergyVariable,
+            affected_values = [EnergyVariable],
+            target_period = target_period,
+            penalty_cost = penalty_cost,
+        ),
+    )
+    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetworkModel))
+    set_device_model!(template, HydroTurbine, HydroTurbineEnergyDispatch)
+    set_device_model!(template, reservoir_model)
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+
+    ff_slack =
+        IOM.get_variable(container, ReservoirEnergyTargetShortageVariable, HydroReservoir)
+    own_slack = IOM.get_variable(container, HydroEnergyShortageVariable, HydroReservoir)
+    ff_row = IOM.get_constraint(
+        container,
+        FeedforwardEnergyTargetConstraint(),
+        HydroReservoir,
+        "$(nameof(EnergyVariable))target",
+    )[
+        name,
+        "horizon",
+    ]
+    own_row =
+        IOM.get_constraint(container, EnergyTargetConstraint, HydroReservoir)[
+            name,
+            target_period,
+        ]
+    @test JuMP.normalized_coefficient(ff_row, ff_slack[name, target_period]) == 1.0
+    @test JuMP.normalized_coefficient(ff_row, own_slack[name, target_period]) == 0.0
+    @test JuMP.normalized_coefficient(own_row, own_slack[name, target_period]) == 1.0
+    @test JuMP.normalized_coefficient(own_row, ff_slack[name, target_period]) == 0.0
+    @test obj_coef(
+        container, ReservoirEnergyTargetShortageVariable, HydroReservoir, name,
+        target_period) ≈ penalty_cost
+    @test JuMP.upper_bound(own_slack[name, target_period]) == 0.0
+    base_power = IOM.get_global_normalization_constant(container)
+    @test JuMP.upper_bound(ff_slack[name, target_period]) ≈
+          PSY.get_storage_level_limits(res).max / base_power
+    @test solve!(model) == IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
 end
 
 @testset "HydroUsageLimitFeedforward rejects a VariableType affected value" begin

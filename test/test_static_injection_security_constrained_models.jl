@@ -1104,3 +1104,150 @@ end
     @test IS.get_id(forced) in outage_ids
     @test !(IS.get_id(planned) in outage_ids)
 end
+
+function _g1_hydro_run_of_river_model(
+    ;
+    recurrent::Bool,
+    formulation = HydroDispatchRunOfRiver,
+    expected_status = IOM.ModelBuildStatus.BUILT,
+    output_dir = mktempdir(; cleanup = true),
+)
+    sys = PSB.build_system(
+        PSITestSystems,
+        "c_sys5_hy";
+        add_single_time_series = true,
+        add_reserves = true,
+    )
+    reserve = only(get_components(OnlineReserve{ReserveUp}, sys))
+    set_requirement!(reserve, 0.0 * u"SU")
+    outaged = first(sort(collect(get_components(ThermalStandard, sys)); by = get_name))
+    outage = PSY.FixedForcedOutage(; outage_status = 1.0)
+    add_supplemental_attribute!(sys, outaged, outage)
+    add_supplemental_attribute!(sys, reserve, outage)
+    transform_single_time_series!(sys, Hour(4), Hour(4))
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    set_device_model!(template, HydroDispatch, formulation)
+    set_service_model!(
+        template,
+        ServiceModel(
+            OnlineReserve{ReserveUp},
+            SecurityConstrainedContingencyReserve;
+            use_slacks = true,
+        ),
+    )
+    set_service_model!(template, OnlineReserve{ReserveDown}, RangeReserve)
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    IOM.get_optimization_container(model).built_for_recurrent_solves = recurrent
+    @test build!(model; output_dir) == expected_status
+    return model, sys
+end
+
+@testset "G-1 headroom of a run-of-river hydro follows its available power per step" begin
+    for recurrent in (false, true)
+        model, sys = _g1_hydro_run_of_river_model(; recurrent)
+        container = IOM.get_optimization_container(model)
+        hydro = only(get_components(HydroDispatch, sys))
+        name = get_name(hydro)
+        rows = IOM.get_constraint(
+            container,
+            PostContingencyGenerationConstraint,
+            HydroDispatch,
+        )
+        param = IOM.get_parameter(container, ActivePowerTimeSeriesParameter, HydroDispatch)
+        mult = IOM.get_multiplier_array(param)
+        param_values = IOM.get_parameter_column_values(param, name)
+        param_refs = IOM.get_parameter_column_refs(param, name)
+        p = IOM.get_variable(container, ActivePowerVariable, HydroDispatch)
+        pmax = get_max_active_power(hydro, u"SU")
+        below = false
+        @test !isempty(rows.data)
+        for ((n, _, t), row) in rows.data
+            n == name || continue
+            expected = mult[name, t] * param_values[t]
+            below |= expected < pmax - 1e-6
+            func = JuMP.constraint_object(row).func
+            @test JuMP.coefficient(func, p[name, t]) ≈ 1.0
+            if recurrent
+                @test JuMP.coefficient(func, param_refs[t]) ≈ -mult[name, t]
+                @test iszero(JuMP.normalized_rhs(row))
+            else
+                @test JuMP.normalized_rhs(row) ≈ expected
+            end
+        end
+        @test below
+    end
+end
+
+@testset "G-1 rows reject a time series limit gated by commitment in a recurrent build" begin
+    output_dir = mktempdir(; cleanup = true)
+    _g1_hydro_run_of_river_model(;
+        recurrent = true,
+        formulation = HydroCommitmentRunOfRiver,
+        expected_status = IOM.ModelBuildStatus.FAILED,
+        output_dir,
+    )
+    log = read(joinpath(output_dir, "operation_problem.log"), String)
+    @test occursin("G-1 generation row of HydroDispatch", log)
+    @test occursin("cannot be gated by the commitment variable", log)
+    model, _ = _g1_hydro_run_of_river_model(;
+        recurrent = false,
+        formulation = HydroCommitmentRunOfRiver,
+    )
+    rows = IOM.get_constraint(
+        IOM.get_optimization_container(model),
+        PostContingencyGenerationConstraint,
+        HydroDispatch,
+    )
+    @test !isempty(rows.data)
+end
+
+function _g1_hydro_turbine_model(turbine_formulation, reservoir_formulation)
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy"; add_reserves = true)
+    turbines = collect(get_components(HydroTurbine, sys))
+    for turbine in turbines
+        @assert IS.has_time_series(turbine, PSY.Deterministic, "max_active_power")
+    end
+    reserve = only(get_components(OnlineReserve{ReserveUp}, sys))
+    set_requirement!(reserve, 0.01 * u"SU")
+    for turbine in turbines
+        @assert reserve in PSY.get_services(turbine)
+    end
+    outaged = first(sort(collect(get_components(ThermalStandard, sys)); by = get_name))
+    outage = PSY.FixedForcedOutage(; outage_status = 1.0)
+    add_supplemental_attribute!(sys, outaged, outage)
+    add_supplemental_attribute!(sys, reserve, outage)
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    set_device_model!(template, HydroTurbine, turbine_formulation)
+    set_device_model!(template, HydroReservoir, reservoir_formulation)
+    set_service_model!(
+        template,
+        ServiceModel(
+            OnlineReserve{ReserveUp},
+            SecurityConstrainedContingencyReserve;
+            use_slacks = true,
+        ),
+    )
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    return model, sys
+end
+
+@testset "G-1 headroom of a reservoir turbine is its nameplate maximum" begin
+    for turbine_formulation in (HydroTurbineEnergyDispatch,)
+        model, sys =
+            _g1_hydro_turbine_model(turbine_formulation, HydroEnergyModelReservoir)
+        container = IOM.get_optimization_container(model)
+        rows =
+            IOM.get_constraint(container, PostContingencyGenerationConstraint, HydroTurbine)
+        @test !isempty(rows.data)
+        for ((name, _, _), row) in rows.data
+            turbine = get_component(HydroTurbine, sys, name)
+            @test JuMP.normalized_rhs(row) ≈ get_max_active_power(turbine, u"SU")
+        end
+    end
+end

@@ -489,7 +489,7 @@ abstract type AbstractHydroReservoirFormulation <: AbstractHydroDispatchFormulat
 abstract type AbstractHydroUnitCommitment <: AbstractHydroFormulation end
 
 """
-Formulation type to add injection variables constrained by a maximum injection time series for [`PowerSystems.HydroGen`](@extref). Set the `"hydro_budget"` device-model attribute to `true` to additionally enforce an energy budget over the horizon. The `"hydro_budget"` series is energy per time step (MWh).
+Formulation type to add injection variables constrained by a maximum injection time series for [`PowerSystems.HydroGen`](@extref). In a G-1 security-constrained contingency reserve ([`SecurityConstrainedContingencyReserve`](@ref)), the headroom of the unit at each step is its maximum injection time series, not its nameplate maximum. Set the `"hydro_budget"` device-model attribute to `true` to additionally enforce an energy budget over the horizon. The `"hydro_budget"` series is energy per time step (MWh).
 
 Set the `"hydro_budget_interval"` attribute to a period to enforce the budget over consecutive windows of that length instead. It must be a whole multiple of the model resolution. With `use_slacks = true` each window gets an energy slack, [`HydroBudgetSlackVariable`](@ref), and the `slack_penalty` of the `DeviceModel` is its cost per MWh, whatever the model resolution. In a one-step model the budget applies at every step.
 
@@ -499,6 +499,8 @@ struct HydroDispatchRunOfRiver <: AbstractHydroDispatchFormulation end
 
 """
 Formulation type to add commitment and injection variables constrained by a maximum injection time series for [`PowerSystems.HydroGen`](@extref). Set the `"hydro_budget"` device-model attribute to `true` to additionally enforce an energy budget, as in [`HydroDispatchRunOfRiver`](@ref).
+
+In a G-1 security-constrained contingency reserve ([`SecurityConstrainedContingencyReserve`](@ref)), the headroom of the unit at each step is its maximum injection time series, as in [`HydroDispatchRunOfRiver`](@ref). The commitment variable multiplies this limit. In a model built for recurrent solves the limit is a parameter, and a parameter times a binary variable is not linear, so the build raises an error.
 """
 struct HydroCommitmentRunOfRiver <: AbstractHydroUnitCommitment end
 
@@ -515,7 +517,11 @@ struct HydroWaterModelReservoir <: AbstractHydroReservoirFormulation end
 """
 Formulation type to add reservoir methods with hydro turbines using only energy inflow/outflow variables (no water flow variables) for [`PowerSystems.HydroReservoir`](@extref)
 
-The reservoir's energy is the energy of its water, as the volume is in [`HydroWaterModelReservoir`](@ref). A turbine or pump-turbine delivering `P` at turbine efficiency `η` moves `P / η` from its head reservoir to its tail reservoir, and pumping `P_pump` at pump efficiency `η_pump` moves `η_pump * P_pump` back. With an efficiency below 1, give the reservoir's `storage_level_limits` and `"hydro_budget"` series in water energy (MWh) and its inflow in water-energy power (MW), not in delivered energy.
+The reservoir's energy is the energy of its water, as the volume is in [`HydroWaterModelReservoir`](@ref). A turbine or pump-turbine delivering `P` at turbine efficiency `η` takes `P / η` from its head reservoir, and pumping `P_pump` at pump efficiency `η_pump` adds `η_pump * P_pump` to it. With an efficiency below 1, give the reservoir's `storage_level_limits` and `"hydro_budget"` series in water energy (MWh) and its inflow in water-energy power (MW), not in delivered energy.
+
+Reservoirs that turbines, pump-turbines, or spillage connect make a cascade. The formulation models a cascade as one composite reservoir. Give the energy data of each cascade member as accumulated energy: the energy of its water at every turbine from that member to the end of the cascade. With this convention a link in the cascade needs no conversion: the head reservoir keeps the link's term and the tail reservoir drops it. One [`HydroCascadeEnergyBalanceConstraint`](@ref) row for each cascade and time step replaces the `EnergyBalanceConstraint` rows of the members. The initial conditions, targets, and budgets stay per reservoir. A cascade member's `TotalHydroPowerReservoirOutgoing` holds `P / η` of each turbine and pump-turbine that has the member as its head. It does not hold the pumping draw `η_pump * P_pump` of a pump-turbine whose head is in the cascade: that pumping is a transfer in the cascade and does not count against the member's `"hydro_budget"`. A standalone reservoir's outgoing expression also holds `η_pump * P_pump` of each pump-turbine that pumps out of it. Known limit: a turbine can use the water of any reservoir in its cascade. A turbine link to a reservoir that is not in the model is not a cascade link: the tail reservoir gets `P / η` and gives `η_pump * P_pump`. A spillage link is different: the upstream reservoir must be in the same `HydroEnergyModelReservoir` device model, because its spillage variable exists only there. Otherwise the build raises an error.
+
+Spillage does not count against the `"hydro_budget"`: the budget row holds only the turbine and pump draws.
 
 The `"hydro_budget"` attribute limits the water energy drawn over the horizon, or over each window of length `"hydro_budget_interval"`. With `use_slacks = true` each window gets an energy slack, [`HydroBudgetSlackVariable`](@ref), whose cost is the `slack_penalty` of the `DeviceModel` per MWh. In a one-step model `"energy_target"` and `"hydro_budget"` apply at every step.
 """
@@ -530,6 +536,8 @@ need finite `outflow_limits`; the exact default builds without them, with unboun
 variables that can make the solve slow or fail, so provide them. Reservoir level limits
 bound the head, through the volume limits for a volume reservoir. See
 [`BILINEAR_APPROX_DEFAULT_ATTRIBUTES`](@ref) for the approximation attributes.
+
+A reserve award of the unit is a capacity product: it counts against the power limits of the unit, and the reservoir does not supply its deployment.
 """
 struct HydroTurbineBilinearDispatch <: AbstractHydroDispatchFormulation end
 
@@ -538,6 +546,8 @@ Formulation type to add injection variables for a HydroTurbine connected to rese
 The model assumes a shallow reservoir. The head for the conversion between water flow and power can be approximated as a linear function of the water flow on which the head elevation is always the intake elevation.
 The `head_fraction_usage` attribute is dimensionless in [0, 1] (default 0) and sets the head between the reservoir's intake elevation (0) and its maximum level (1): `intake_elevation + head_fraction_usage * (max_level - intake_elevation)`.
 For a `USABLE_VOLUME` or `TOTAL_VOLUME` reservoir, `max_level` is the head at the reservoir's maximum volume. `head_to_volume_factor` must be `LinearFunctionData`.
+
+A reserve award of the unit is a capacity product: it counts against the power limits of the unit, and the reservoir does not supply its deployment.
 """
 struct HydroTurbineWaterLinearDispatch <: AbstractHydroDispatchFormulation end
 
@@ -546,16 +556,22 @@ Formulation type to add injection and commitment variables for a [`PowerSystems.
 The model assumes a shallow reservoir. The head for the conversion between water flow and power can be approximated as a linear function of the water flow on which the head elevation is always the intake elevation.
 The `head_fraction_usage` attribute is dimensionless in [0, 1] (default 0) and sets the head between the reservoir's intake elevation (0) and its maximum level (1): `intake_elevation + head_fraction_usage * (max_level - intake_elevation)`.
 For a `USABLE_VOLUME` or `TOTAL_VOLUME` reservoir, `max_level` is the head at the reservoir's maximum volume. `head_to_volume_factor` must be `LinearFunctionData`.
+
+A reserve award of the unit is a capacity product: it counts against the power limits of the unit, and the reservoir does not supply its deployment.
 """
 struct HydroTurbineWaterLinearCommitment <: AbstractHydroUnitCommitment end
 
 """
-Formulation type to add injection variables for a [`PowerSystems.HydroTurbine`](@extref) only using energy variables (no water flow variables)
+Formulation type to add injection variables for a [`PowerSystems.HydroTurbine`](@extref) only using energy variables (no water flow variables).
+
+A reserve award of the unit is a capacity product: it counts against the power limits of the unit, and the reservoir does not supply its deployment.
 """
 struct HydroTurbineEnergyDispatch <: AbstractHydroDispatchFormulation end
 
 """
-Formulation type to add injection variables for a [`PowerSystems.HydroTurbine`](@extref) only using energy variables (no water flow variables) and commitment variables
+Formulation type to add injection variables for a [`PowerSystems.HydroTurbine`](@extref) only using energy variables (no water flow variables) and commitment variables.
+
+A reserve award of the unit is a capacity product: it counts against the power limits of the unit, and the reservoir does not supply its deployment.
 """
 struct HydroTurbineEnergyCommitment <: AbstractHydroUnitCommitment end
 
