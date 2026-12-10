@@ -175,7 +175,10 @@ The terms for each member ``r`` are:
 At ``t = 1``, ``e_{r,0}`` is the initial energy of the member. With `use_slacks`, the balance
 slacks of the members add to the first and the last row.
 
-Known limit: a turbine can use the water of any reservoir in its cascade.
+Limits of the composite: each turbine is bounded only by the cascade total, so a turbine can
+use the water of any reservoir in its cascade. An outage of an upstream turbine does not
+reduce what the downstream turbines can produce. The split of `EnergyVariable` between the
+members is not physical, so a per-member target or budget constrains only that split.
 """
 struct HydroCascadeEnergyBalanceConstraint <: ConstraintType end
 
@@ -1622,8 +1625,12 @@ See [`SecurityConstrainedContingencyReserve`](@ref).
 struct PostContingencyBalanceConstraint <: ConstraintType end
 
 """
-A contributing device's post-contingency output stays within its maximum:
-``p_{d,t} + \\Delta_{d,o,t} \\le P^{max}_d``.
+A contributing device's post-contingency output stays within its available maximum:
+``p_{d,t} + \\Delta_{d,o,t} \\le P^{max}_{d,t}``. Under commitment the row is
+``p_{d,t} + \\Delta_{d,o,t} \\le P^{max}_{d,t} u_{d,t}``. Under commitment in a model built
+for recurrent solves, when ``P^{max}_{d,t}`` reads a parameter, the row uses the static
+``P^{max}_d`` instead, and the container with
+`meta = "limit"` holds ``p_{d,t} + \\Delta_{d,o,t} \\le P^{max}_{d,t}``.
 
 See [`SecurityConstrainedContingencyReserve`](@ref).
 """

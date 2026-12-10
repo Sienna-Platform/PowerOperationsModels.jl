@@ -297,8 +297,10 @@ function get_multiplier_value(
     return _reject_hydro_gen_flow(d)
 end
 function _reject_hydro_gen_flow(d::PSY.HydroGen)
-    error(
-        "$(typeof(d)) \"$(PSY.get_name(d))\": only a PSY.HydroReservoir carries inflow and outflow.",
+    throw(
+        IS.ConflictingInputsError(
+            "$(typeof(d)) \"$(PSY.get_name(d))\": only a PSY.HydroReservoir carries inflow and outflow.",
+        ),
     )
 end
 time_series_quantity(::Type{EnergyBudgetTimeSeriesParameter}, ::PSY.HydroReservoir, ::Type{HydroEnergyModelReservoir}) = :Energy
@@ -2572,10 +2574,9 @@ function add_expressions!(
     )
 
     variable = get_variable(container, WaterSpillageVariable, PSY.HydroReservoir)
-    model_names = Set(PSY.get_name(d) for d in devices)
 
     for d in devices
-        upstream_reservoir_names = _spillage_source_names(d, model_names, W)
+        upstream_reservoir_names = _spillage_source_names(d, W)
         isempty(upstream_reservoir_names) && continue
         reservoir_name = PSY.get_name(d)
         for t in time_steps
@@ -2588,7 +2589,6 @@ end
 
 function _spillage_source_names(
     d::PSY.HydroReservoir,
-    ::Set{String},
     ::Type{<:AbstractHydroReservoirFormulation},
 )
     return PSY.get_name.(filter(PSY.get_available, PSY.get_upstream_reservoirs(d)))
@@ -2694,9 +2694,12 @@ end
 function _cascade_id(members::Vector{PSY.HydroReservoir})
     names = PSY.get_name.(members)
     for name in names
-        occursin('+', name) && error(
-            "HydroReservoir \"$name\" is in an energy cascade and its name contains \"+\". " *
-            "The cascade id joins the member names with \"+\". Rename the reservoir.",
+        occursin('+', name) || continue
+        throw(
+            IS.ConflictingInputsError(
+                "HydroReservoir \"$name\" is in an energy cascade and its name contains \"+\". " *
+                "The cascade id joins the member names with \"+\". Rename the reservoir.",
+            ),
         )
     end
     return join(names, "+")
@@ -2918,8 +2921,10 @@ function add_to_objective_function!(
     model::DeviceModel{T, U},
     ::Type{<:AbstractNetworkModel},
 ) where {T <: PSY.HydroReservoir, U <: HydroEnergyModelReservoir}
-    add_proportional_cost!(container, HydroEnergySurplusVariable, devices, U)
-    add_proportional_cost!(container, HydroEnergyShortageVariable, devices, U)
+    if get_attribute(model, "energy_target")
+        add_proportional_cost!(container, HydroEnergySurplusVariable, devices, U)
+        add_proportional_cost!(container, HydroEnergyShortageVariable, devices, U)
+    end
     add_proportional_cost!(container, HydroEnergySpillageVariable, devices, U)
     if get_use_slacks(model)
         add_proportional_cost!(container, HydroBalanceShortageVariable, devices, model)

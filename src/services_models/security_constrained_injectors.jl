@@ -1093,17 +1093,14 @@ function _add_post_contingency_generation_constraints!(
             )
         end
         formulation = get_formulation(model)
+        pmax = Dict{String, Float64}()
         limits = Dict{String, Vector{JuMP.AffExpr}}()
         outputs = Dict{String, Vector{JuMP.AffExpr}}()
         for name in keys(by_device)
             device = PSY.get_component(device_type, sys, name)
+            pmax[name] = _post_contingency_limit(device)
             limits[name] = _as_affexpr_limits(
-                _offline_hourly_limit(
-                    container,
-                    model,
-                    device,
-                    _post_contingency_limit(device),
-                ),
+                _offline_hourly_limit(container, model, device, pmax[name]),
             )
             outputs[name] = _post_contingency_output(container, formulation, device)
         end
@@ -1113,6 +1110,7 @@ function _add_post_contingency_generation_constraints!(
             device_type,
             by_device,
             limits,
+            pmax,
             outputs,
         )
     end
@@ -1125,27 +1123,7 @@ function _as_affexpr_limits(limits::Vector{Float64})
     return JuMP.AffExpr[JuMP.AffExpr(limit) for limit in limits]
 end
 
-function _gated_limit(
-    limit::JuMP.AffExpr,
-    on::JuMP.VariableRef,
-    ::Type{D},
-    name::String,
-) where {D <: PSY.Component}
-    if !isempty(limit.terms)
-        error(
-            "G-1 generation row of $(nameof(D)) $name: a limit read from a time series parameter " *
-            "cannot be gated by the commitment variable in a model built for recurrent solves.",
-        )
-    end
-    return JuMP.constant(limit) * on
-end
-
-function _gated_limit(limit, on, ::Type{D}, name::String) where {D <: PSY.Component}
-    return error(
-        "G-1 generation row of $(nameof(D)) $name: unsupported limit of type $(typeof(limit)) " *
-        "and commitment term of type $(typeof(on)).",
-    )
-end
+_is_constant_limit(limit::JuMP.AffExpr) = isempty(JuMP.linear_terms(limit))
 
 function _add_device_generation_rows!(
     container::OptimizationContainer,
@@ -1153,6 +1131,7 @@ function _add_device_generation_rows!(
     ::Type{D},
     by_device::Dict{String, Vector{Tuple{Int, Int, JuMP.AffExpr}}},
     limits::Dict{String, Vector{JuMP.AffExpr}},
+    ::Dict{String, Float64},
     outputs::Dict{String, Vector{JuMP.AffExpr}},
 ) where {D <: PSY.Component}
     jump_model = get_jump_model(container)
@@ -1173,12 +1152,17 @@ function _add_device_generation_rows!(
     return
 end
 
+# A constant limit `c` gives `output + deployed <= c * on`. A limit that reads a parameter
+# times `on` is not linear: the unit gets `output + deployed <= pmax * on` and, in the
+# `"limit"` container, `output + deployed <= limit`. For `0 <= limit <= pmax` the two rows
+# equal `limit * on`.
 function _add_device_generation_rows!(
     container::OptimizationContainer,
     ::Val{true},
     ::Type{D},
     by_device::Dict{String, Vector{Tuple{Int, Int, JuMP.AffExpr}}},
     limits::Dict{String, Vector{JuMP.AffExpr}},
+    pmax::Dict{String, Float64},
     outputs::Dict{String, Vector{JuMP.AffExpr}},
 ) where {D <: PSY.Component}
     jump_model = get_jump_model(container)
@@ -1192,13 +1176,35 @@ function _add_device_generation_rows!(
         Int[];
         sparse = true,
     )
+    series_limited = Set{String}()
+    for name in keys(by_device)
+        all(_is_constant_limit, limits[name]) || push!(series_limited, name)
+    end
     for (name, entries) in by_device, (outage_id, t, deployed) in entries
         output = outputs[name][t]
+        cap = if name in series_limited
+            pmax[name]
+        else
+            JuMP.constant(limits[name][t])
+        end
         cons[name, outage_id, t] =
-            JuMP.@constraint(
-                jump_model,
-                output + deployed <= _gated_limit(limits[name][t], on[name, t], D, name),
-            )
+            JuMP.@constraint(jump_model, output + deployed <= cap * on[name, t])
+    end
+    isempty(series_limited) && return
+    limit_cons = add_constraints_container!(
+        container,
+        PostContingencyGenerationConstraint,
+        D,
+        String[],
+        Int[],
+        Int[];
+        sparse = true,
+        meta = "limit",
+    )
+    for name in series_limited, (outage_id, t, deployed) in by_device[name]
+        output = outputs[name][t]
+        limit_cons[name, outage_id, t] =
+            JuMP.@constraint(jump_model, output + deployed <= limits[name][t])
     end
     return
 end

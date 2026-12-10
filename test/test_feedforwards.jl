@@ -1938,7 +1938,7 @@ end
     energy = IOM.get_variable(container, EnergyVariable, HydroReservoir)
     slack =
         IOM.get_variable(container, ReservoirEnergyTargetShortageVariable, HydroReservoir)
-    own_slack = IOM.get_variable(container, HydroEnergyShortageVariable, HydroReservoir)
+    @test !IOM.has_container_key(container, HydroEnergyShortageVariable, HydroReservoir)
     target = IOM.get_constraint(
         container,
         FeedforwardEnergyTargetConstraint(),
@@ -1951,7 +1951,6 @@ end
     @test JuMP.normalized_coefficient(row, energy[name, target_period]) == 1.0
     @test JuMP.normalized_coefficient(row, slack[name, target_period]) == 1.0
     @test JuMP.normalized_coefficient(row, target_param[name, target_period]) == -1.0
-    @test JuMP.normalized_coefficient(row, own_slack[name, target_period]) == 0.0
     @test obj_coef(container, ReservoirEnergyTargetShortageVariable, HydroReservoir, name,
         target_period) ≈ penalty_cost
 

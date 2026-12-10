@@ -18,7 +18,7 @@
     model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_hyd)
     mock_construct_device!(model, turbine_model)
     mock_construct_device!(model, reservoir_model)
-    moi_tests(model, 120, 0, 25, 24, 24, false)
+    moi_tests(model, 72, 0, 25, 24, 24, false)
     psi_checkobjfun_test(model, GAEVF)
 end
 
@@ -40,7 +40,7 @@ end
     model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_hyd)
     mock_construct_device!(model, turbine_model)
     mock_construct_device!(model, reservoir_model)
-    moi_tests(model, 193, 0, 49, 48, 24, false)
+    moi_tests(model, 145, 0, 49, 48, 24, false)
     psi_checkobjfun_test(model, GAEVF)
 end
 
@@ -65,7 +65,7 @@ end
     model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_hyd)
     mock_construct_device!(model, turbine_model)
     mock_construct_device!(model, reservoir_model)
-    moi_tests(model, 144, 0, 25, 24, 24, true)
+    moi_tests(model, 96, 0, 25, 24, 24, true)
     psi_checkobjfun_test(model, GAEVF)
 end
 
@@ -86,7 +86,7 @@ end
     model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_hyd)
     mock_construct_device!(model, turbine_model)
     mock_construct_device!(model, reservoir_model)
-    moi_tests(model, 168, 0, 49, 48, 24, true)
+    moi_tests(model, 120, 0, 49, 48, 24, true)
     psi_checkobjfun_test(model, GAEVF)
 end
 
@@ -625,12 +625,13 @@ end
 @testset "A cascade member name with a plus sign errors at build" begin
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_cascading_turbine_energy"))
     set_name!(sys, get_component(HydroReservoir, sys, _CASCADE_TAIL), "tail+1")
-    @test_throws r"\"tail\+1\" is in an energy cascade and its name contains \"\+\"" _energy_cascade_container(
-        sys,
-        (
-            DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch),
-            DeviceModel(HydroReservoir, HydroEnergyModelReservoir),
-        ))
+    models = (
+        DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch),
+        DeviceModel(HydroReservoir, HydroEnergyModelReservoir),
+    )
+    @test_throws IS.ConflictingInputsError _energy_cascade_container(sys, models)
+    @test_throws r"tail\+1.* is in an energy cascade and its name contains" _energy_cascade_container(
+        sys, models)
 end
 
 # The tail starts empty and gets no inflow: its turbine can only use the head's water.
@@ -2157,7 +2158,7 @@ end
     dispatch =
         first(get_components(HydroDispatch, PSB.build_system(PSITestSystems, "c_sys5_hy")))
     for U in (InflowTimeSeriesParameter, OutflowTimeSeriesParameter)
-        @test_throws ErrorException POM.get_multiplier_value(
+        @test_throws IS.ConflictingInputsError POM.get_multiplier_value(
             U, dispatch, HydroDispatchRunOfRiver)
         @test_throws [get_name(dispatch), "HydroReservoir"] POM.get_multiplier_value(
             U, dispatch, HydroDispatchRunOfRiver)
@@ -2170,12 +2171,14 @@ function _construct_reservoir_with_series_name(
     turbine_formulation,
     F,
     U,
-    ts_name,
+    ts_name;
+    attributes = Dict{String, Any}(),
 )
     sys = PSB.build_system(PSITestSystems, sys_name)
     ts_names = copy(IOM.get_default_time_series_names(HydroReservoir, F))
     ts_names[U] = ts_name
-    reservoir_model = DeviceModel(HydroReservoir, F; time_series_names = ts_names)
+    reservoir_model =
+        DeviceModel(HydroReservoir, F; time_series_names = ts_names, attributes)
     model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
     mock_construct_devices!(
         model,
@@ -2217,6 +2220,61 @@ end
     @test_throws IS.ConflictingInputsError _construct_reservoir_with_series_name(args...)
     @test_throws [res_name, "no_such_inflow"] _construct_reservoir_with_series_name(
         args...)
+end
+
+# Builds the reservoir model `F` of `sys_name` with a `time_series_names` dict that lacks `U`.
+function _construct_reservoir_without_series_key(sys_name, turbine_formulation, F, U)
+    sys = PSB.build_system(PSITestSystems, sys_name)
+    ts_names = copy(IOM.get_default_time_series_names(HydroReservoir, F))
+    delete!(ts_names, U)
+    reservoir_model = DeviceModel(HydroReservoir, F; time_series_names = ts_names)
+    model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+    mock_construct_devices!(
+        model,
+        (DeviceModel(HydroTurbine, turbine_formulation), reservoir_model),
+    )
+    return
+end
+
+@testset "Energy reservoir with energy_target and without the target series names the reservoir" begin
+    args = (
+        "c_sys5_hy_turbine_energy",
+        HydroTurbineEnergyDispatch,
+        HydroEnergyModelReservoir,
+        EnergyTargetTimeSeriesParameter,
+        "no_such_target",
+    )
+    attributes = Dict{String, Any}("energy_target" => true)
+    res_name = get_name(
+        only(get_components(HydroReservoir, PSB.build_system(PSITestSystems, first(args)))),
+    )
+    @test_throws IS.ConflictingInputsError _construct_reservoir_with_series_name(
+        args...; attributes)
+    @test_throws [res_name, "no_such_target", "EnergyTargetTimeSeriesParameter"] _construct_reservoir_with_series_name(
+        args...; attributes)
+end
+
+@testset "A time_series_names dict without a required key names the parameter type" begin
+    for args in (
+        (
+            "c_sys5_hy_turbine_energy",
+            HydroTurbineEnergyDispatch,
+            HydroEnergyModelReservoir,
+            HydroEnergyInflowTimeSeriesParameter,
+        ),
+        (
+            "c_sys5_hy_turbine_head",
+            HydroTurbineBilinearDispatch,
+            HydroWaterModelReservoir,
+            OutflowTimeSeriesParameter,
+        ),
+    )
+        _, _, F, U = args
+        @test_throws IS.ConflictingInputsError _construct_reservoir_without_series_key(
+            args...)
+        @test_throws [string(nameof(U)), "HydroReservoir", string(nameof(F))] _construct_reservoir_without_series_key(
+            args...)
+    end
 end
 
 @testset "Energy reservoir slack outputs are in natural units" begin
@@ -3891,6 +3949,22 @@ function _energy_reservoir_template(energy_target::Bool, hydro_budget::Bool)
     return template
 end
 
+@testset "Energy reservoir without energy_target has no target slacks" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")
+    model = DecisionModel(
+        _energy_reservoir_template(false, false),
+        sys;
+        optimizer = HiGHS_optimizer,
+    )
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    for V in (HydroEnergyShortageVariable, HydroEnergySurplusVariable)
+        @test !IOM.has_container_key(container, V, HydroReservoir)
+    end
+    @test solve!(model) == IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
+end
+
 @testset "Energy reservoir rows read parameter references in a recurrent build" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")
     name = get_name(only(get_components(HydroReservoir, sys)))
@@ -4227,7 +4301,7 @@ end
 
     outputs = OptimizationProblemOutputs(model)
 
-    moi_tests(model, 360, 0, 168, 168, 48, false)
+    moi_tests(model, 264, 0, 168, 168, 48, false)
     psi_checkobjfun_test(model, AffExpr)
 end
 

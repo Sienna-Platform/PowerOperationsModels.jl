@@ -128,10 +128,21 @@ function _add_required_time_series_parameter!(
     devices,
     model::DeviceModel{V, W},
 ) where {U <: TimeSeriesParameter, V <: PSY.Component, W}
-    ts_name = get_time_series_names(model)[U]
+    ts_names = get_time_series_names(model)
+    if !haskey(ts_names, U)
+        throw(
+            IS.ConflictingInputsError(
+                "The time_series_names of the $(nameof(V)) device model have no \
+                 $(nameof(U)) entry. Under $(nameof(W)), every $(nameof(V)) reads \
+                 $(nameof(U)). Add the entry with the name of the series.",
+            ),
+        )
+    end
+    ts_name = ts_names[U]
     ts_type = get_default_time_series_type(container)
-    with_series =
-        [PSY.get_name(d) for d in devices if PSY.has_time_series(d, ts_type, ts_name)]
+    with_series = Set{String}(
+        PSY.get_name(d) for d in devices if PSY.has_time_series(d, ts_type, ts_name)
+    )
     _check_series_on_devices(U, devices, W, ts_name, with_series)
     add_parameters!(container, U, devices, model)
     return
@@ -647,6 +658,7 @@ function construct_device!(
     S <: AbstractNetworkModel,
 }
     devices = get_device_cache(model)
+    _check_spillage_sources(devices, model)
     T = HydroEnergyModelReservoir
     add_variables!(
         container,
@@ -662,25 +674,26 @@ function construct_device!(
         T,
         get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
     )
-    add_variables!(
-        container,
-        HydroEnergyShortageVariable,
-        devices,
-        T,
-        get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
-    )
-    add_variables!(
-        container,
-        HydroEnergySurplusVariable,
-        devices,
-        T,
-        get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
-    )
 
     _add_required_time_series_parameter!(
         container, HydroEnergyInflowTimeSeriesParameter, devices, model)
     if get_attribute(model, "energy_target")
-        add_parameters!(container, EnergyTargetTimeSeriesParameter, devices, model)
+        add_variables!(
+            container,
+            HydroEnergyShortageVariable,
+            devices,
+            T,
+            get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
+        )
+        add_variables!(
+            container,
+            HydroEnergySurplusVariable,
+            devices,
+            T,
+            get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
+        )
+        _add_required_time_series_parameter!(
+            container, EnergyTargetTimeSeriesParameter, devices, model)
     end
     if get_attribute(model, "hydro_budget")
         _add_required_time_series_parameter!(
@@ -744,8 +757,6 @@ function construct_device!(
         devices,
         model,
     )
-
-    _check_spillage_sources(devices, model)
 
     # Energy Balance Constraint
     add_constraints!(
@@ -1248,7 +1259,12 @@ function _add_water_target_arguments!(
     shortage, surplus = _water_target_slacks(kind)
     add_variables!(container, shortage, level_devices, model)
     add_variables!(container, surplus, level_devices, model)
-    add_parameters!(container, _water_target_parameter(kind), level_devices, model)
+    _add_required_time_series_parameter!(
+        container,
+        _water_target_parameter(kind),
+        level_devices,
+        model,
+    )
     return
 end
 

@@ -1046,7 +1046,16 @@ end
     )
     p_above = IOM.get_variable(container, PowerAboveMinimumVariable, ThermalMultiStart)
     on = IOM.get_variable(container, OnVariable, ThermalMultiStart)
-    @test !isempty(rows.data)
+    # One row for each contributor, outage, and step; a constant limit adds no second row.
+    n_outages = length(PSY.get_supplemental_attributes(PSY.UnplannedOutage, reserve))
+    @test length(rows.data) ==
+          length(contributors) * n_outages * length(IOM.get_time_steps(container))
+    @test !IOM.has_container_key(
+        container,
+        PostContingencyGenerationConstraint,
+        ThermalMultiStart,
+        "limit",
+    )
     for ((name, _, t), row) in rows.data
         unit = get_component(ThermalMultiStart, sys, name)
         p_min = get_active_power_limits(unit, u"SU").min
@@ -1054,6 +1063,7 @@ end
         func = JuMP.constraint_object(row).func
         @test JuMP.coefficient(func, p_above[name, t]) ≈ 1.0
         @test JuMP.coefficient(func, on[name, t]) ≈ p_min - p_max
+        @test iszero(JuMP.normalized_rhs(row))
     end
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 end
@@ -1109,8 +1119,6 @@ function _g1_hydro_run_of_river_model(
     ;
     recurrent::Bool,
     formulation = HydroDispatchRunOfRiver,
-    expected_status = IOM.ModelBuildStatus.BUILT,
-    output_dir = mktempdir(; cleanup = true),
 )
     sys = PSB.build_system(
         PSITestSystems,
@@ -1140,7 +1148,8 @@ function _g1_hydro_run_of_river_model(
     set_service_model!(template, OnlineReserve{ReserveDown}, RangeReserve)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     IOM.get_optimization_container(model).built_for_recurrent_solves = recurrent
-    @test build!(model; output_dir) == expected_status
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
     return model, sys
 end
 
@@ -1180,27 +1189,81 @@ end
     end
 end
 
-@testset "G-1 rows reject a time series limit gated by commitment in a recurrent build" begin
-    output_dir = mktempdir(; cleanup = true)
-    _g1_hydro_run_of_river_model(;
-        recurrent = true,
-        formulation = HydroCommitmentRunOfRiver,
-        expected_status = IOM.ModelBuildStatus.FAILED,
-        output_dir,
-    )
-    log = read(joinpath(output_dir, "operation_problem.log"), String)
-    @test occursin("G-1 generation row of HydroDispatch", log)
-    @test occursin("cannot be gated by the commitment variable", log)
-    model, _ = _g1_hydro_run_of_river_model(;
-        recurrent = false,
-        formulation = HydroCommitmentRunOfRiver,
-    )
-    rows = IOM.get_constraint(
-        IOM.get_optimization_container(model),
-        PostContingencyGenerationConstraint,
-        HydroDispatch,
-    )
-    @test !isempty(rows.data)
+# A constant limit c gives the row `p + deployed <= c * on`. A parameter limit times `on` is
+# not linear, so the recurrent build gates `pmax` and adds `p + deployed <= limit` apart.
+@testset "G-1 commitment rows gate the limit by on and add a parameter limit row apart" begin
+    objectives = Dict{Bool, Float64}()
+    for recurrent in (false, true)
+        model, sys = _g1_hydro_run_of_river_model(;
+            recurrent,
+            formulation = HydroCommitmentRunOfRiver,
+        )
+        container = IOM.get_optimization_container(model)
+        hydro = only(get_components(HydroDispatch, sys))
+        name = get_name(hydro)
+        rows = IOM.get_constraint(
+            container,
+            PostContingencyGenerationConstraint,
+            HydroDispatch,
+        )
+        param = IOM.get_parameter(container, ActivePowerTimeSeriesParameter, HydroDispatch)
+        mult = IOM.get_multiplier_array(param)
+        param_values = IOM.get_parameter_column_values(param, name)
+        param_refs = IOM.get_parameter_column_refs(param, name)
+        p = IOM.get_variable(container, ActivePowerVariable, HydroDispatch)
+        on = IOM.get_variable(container, OnVariable, HydroDispatch)
+        pmax = get_max_active_power(hydro, u"SU")
+        @test !isempty(rows.data)
+        for ((n, _, t), row) in rows.data
+            n == name || continue
+            func = JuMP.constraint_object(row).func
+            @test JuMP.coefficient(func, p[name, t]) ≈ 1.0
+            @test iszero(JuMP.normalized_rhs(row))
+            if recurrent
+                @test JuMP.coefficient(func, on[name, t]) ≈ -pmax
+                @test iszero(JuMP.coefficient(func, param_refs[t]))
+            else
+                @test JuMP.coefficient(func, on[name, t]) ≈ -mult[name, t] * param_values[t]
+            end
+        end
+        has_limit_rows = IOM.has_container_key(
+            container,
+            PostContingencyGenerationConstraint,
+            HydroDispatch,
+            "limit",
+        )
+        @test has_limit_rows == recurrent
+        if recurrent
+            limit_rows = IOM.get_constraint(
+                container,
+                PostContingencyGenerationConstraint,
+                HydroDispatch,
+                "limit",
+            )
+            @test Set(keys(limit_rows.data)) == Set(keys(rows.data))
+            for ((n, _, t), row) in limit_rows.data
+                n == name || continue
+                func = JuMP.constraint_object(row).func
+                @test JuMP.coefficient(func, p[name, t]) ≈ 1.0
+                @test iszero(JuMP.coefficient(func, on[name, t]))
+                @test JuMP.coefficient(func, param_refs[t]) ≈ -mult[name, t]
+                @test iszero(JuMP.normalized_rhs(row))
+            end
+            n_deployments = 0
+            for ((D, _, _, d, outage_id, t), var) in _deployments(container)
+                D === HydroDispatch || continue
+                n_deployments += 1
+                for row in (rows[d, outage_id, t], limit_rows[d, outage_id, t])
+                    func = JuMP.constraint_object(row).func
+                    @test JuMP.coefficient(func, var) ≈ 1.0
+                end
+            end
+            @test n_deployments > 0
+        end
+        @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+        objectives[recurrent] = JuMP.objective_value(IOM.get_jump_model(container))
+    end
+    @test objectives[true] ≈ objectives[false]
 end
 
 function _g1_hydro_turbine_model(turbine_formulation, reservoir_formulation)

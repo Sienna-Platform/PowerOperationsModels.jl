@@ -660,6 +660,9 @@ Struct to dispatch the creation of the water spillage variable of a reservoir un
 through a turbine, in m3/s. See [`HydroEnergySpillageVariable`](@ref) for
 [`HydroEnergyModelReservoir`](@ref).
 
+Its cost is the `spillage_cost` of the `PowerSystems.HydroReservoirCost`, per (m3/s)·h: the
+cost of a spillage of 1 m3/s for one hour, not the cost per m3.
+
 Docs abbreviation: ``s``
 """
 struct WaterSpillageVariable <: HydroReservoirCostVariable end
@@ -670,12 +673,16 @@ Struct to dispatch the creation of the spillage variable of a reservoir under
 through a turbine, as power on the system base. See [`WaterSpillageVariable`](@ref) for
 [`HydroWaterModelReservoir`](@ref).
 
+Its cost is the `spillage_cost` of the `PowerSystems.HydroReservoirCost`, per MWh.
+
 Docs abbreviation: ``s``
 """
 struct HydroEnergySpillageVariable <: HydroReservoirCostVariable end
 
 """
 Struct to dispatch the creation of a slack variable for energy storage levels < target storage levels
+of a [`HydroEnergyModelReservoir`](@ref). The model adds it only when the `"energy_target"`
+attribute is `true`.
 
 Docs abbreviation: ``e^\\text{shortage}``
 """
@@ -683,6 +690,8 @@ struct HydroEnergyShortageVariable <: HydroReservoirCostVariable end
 
 """
 Struct to dispatch the creation of a slack variable for energy storage levels > target storage levels
+of a [`HydroEnergyModelReservoir`](@ref). The model adds it only when the `"energy_target"`
+attribute is `true`.
 
 Docs abbreviation: ``e^\\text{surplus}``
 """
