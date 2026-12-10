@@ -641,7 +641,7 @@ function construct_device!(
     D <: HydroEnergyModelReservoir,
     S <: AbstractNetworkModel,
 }
-    devices = get_available_reservoirs(sys)
+    devices = get_device_cache(model)
     T = HydroEnergyModelReservoir
     add_variables!(
         container,
@@ -716,7 +716,7 @@ function construct_device!(
     D <: HydroEnergyModelReservoir,
     S <: AbstractNetworkModel,
 }
-    devices = get_available_reservoirs(sys)
+    devices = get_device_cache(model)
 
     add_initial_condition!(
         container,
@@ -1241,7 +1241,7 @@ function construct_device!(
     model::DeviceModel{H, R},
     network_model::NetworkModel{S},
 ) where {H <: PSY.HydroReservoir, R <: HydroWaterModelReservoir, S <: AbstractNetworkModel}
-    devices = get_available_reservoirs(sys)
+    devices = get_device_cache(model)
 
     add_variables!(
         container,
@@ -1299,7 +1299,7 @@ function construct_device!(
     model::DeviceModel{H, R},
     network_model::NetworkModel{S},
 ) where {H <: PSY.HydroReservoir, R <: HydroWaterModelReservoir, S <: AbstractNetworkModel}
-    devices = get_available_reservoirs(sys)
+    devices = get_device_cache(model)
 
     add_expressions!(
         container,
@@ -1484,7 +1484,7 @@ function construct_device!(
     S <: AbstractActivePowerModel,
 }
     devices = get_device_cache(model)
-    reservoirs = get_available_reservoirs(sys)
+    reservoirs = get_available_reservoirs(model, sys)
     _add_hydro_turbine_water_arguments!(
         container,
         sys,
@@ -1508,7 +1508,7 @@ function construct_device!(
     S <: AbstractNetworkModel,
 }
     devices = get_device_cache(model)
-    reservoirs = get_available_reservoirs(sys)
+    reservoirs = get_available_reservoirs(model, sys)
     _add_hydro_turbine_water_arguments!(
         container,
         sys,

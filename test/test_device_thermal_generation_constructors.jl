@@ -2348,3 +2348,30 @@ end
         ThermalBasicUnitCommitment,
     )
 end
+
+@testset "Thermal dispatch registers requested device duals on every network" begin
+    for network in (CopperPlateNetworkModel, ACPNetworkModel)
+        sys = PSB.build_system(PSITestSystems, "c_sys5")
+        template = get_thermal_dispatch_template_network(network)
+        set_device_model!(
+            template,
+            DeviceModel(
+                ThermalStandard,
+                ThermalBasicDispatch;
+                duals = [ActivePowerVariableLimitsConstraint],
+            ),
+        )
+        model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+        duals = IOM.get_duals(IOM.get_optimization_container(model))
+        for meta in ("lb", "ub")
+            key = IOM.ConstraintKey(
+                ActivePowerVariableLimitsConstraint,
+                ThermalStandard,
+                meta,
+            )
+            @test haskey(duals, key)
+        end
+    end
+end

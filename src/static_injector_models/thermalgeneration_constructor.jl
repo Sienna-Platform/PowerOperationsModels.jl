@@ -1102,6 +1102,7 @@ function construct_device!(
         device_model,
         get_network_formulation(network_model),
     )
+    add_constraint_dual!(container, sys, device_model)
     return
 end
 

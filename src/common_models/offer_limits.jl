@@ -393,6 +393,7 @@ function add_energy_offer_cap_constraints!(
     range_ub = get_expression(container, ActivePowerRangeExpressionUB, D)
     _add_energy_offer_cap_rows!(
         rows, container, F, get_available_components(model, sys), range_ub,
+        has_semicontinuous_feedforward(model),
     )
     return
 end
@@ -404,11 +405,14 @@ function _add_energy_offer_cap_rows!(
     ::Type{F},
     devices::IS.FlattenIteratorWrapper{D},
     range_ub::DenseAxisArray{JuMP.AffExpr, 2},
+    has_feedforward::Bool,
 ) where {D <: PSY.ThermalGen, F <: AbstractThermalFormulation}
     for d in devices
         _has_market_bid_cost(d) || continue
         _add_energy_offer_cap_rows!(
-            rows, container, F, d, get_pwl_cost_curve(IncrementalOffer(), d), range_ub)
+            rows, container, F, d, get_pwl_cost_curve(IncrementalOffer(), d), range_ub,
+            has_feedforward,
+        )
     end
     return
 end
@@ -423,19 +427,42 @@ function _add_energy_offer_cap_rows!(
     d::PSY.ThermalGen,
     curve::IS.CostCurve,
     range_ub::DenseAxisArray{JuMP.AffExpr, 2},
+    has_feedforward::Bool,
 ) where {F <: AbstractThermalFormulation}
     jump_model = get_jump_model(container)
     name = PSY.get_name(d)
     pmax = PSY.get_active_power_limits(d, u"SU").max
     min_power = _min_power_series(container, F, d)
+    on_term = _semicontinuous_on_term(container, F, d, has_feedforward)
     for t in get_time_steps(container)
         breakpoints, _ = _get_pwl_data(IncrementalOffer(), container, d, curve, t)
         top = last(breakpoints)
         (top <= first(breakpoints) || top >= pmax) && continue
-        rows[(name, t)] =
-            JuMP.@constraint(jump_model, range_ub[name, t] + min_power[t] <= top)
+        rows[(name, t)] = JuMP.@constraint(
+            jump_model, range_ub[name, t] + min_power[t] + on_term[t] <= top
+        )
     end
     return
+end
+
+# A SemiContinuousFeedforward enters the commitment in `range_ub` as `-mult * u`
+# (`add_to_expression!` for `OnStatusParameter`, which skips must-run units). Adding it back
+# keeps the cap on output plus up awards instead of loosening it by `mult * u`.
+function _semicontinuous_on_term(
+    container::OptimizationContainer,
+    ::Type{F},
+    d::D,
+    has_feedforward::Bool,
+) where {F <: AbstractThermalFormulation, D <: PSY.ThermalGen}
+    time_steps = get_time_steps(container)
+    if !has_feedforward || is_must_run(d)
+        return zeros(length(time_steps))
+    end
+    name = PSY.get_name(d)
+    param = get_parameter_array(container, OnStatusParameter, D)
+    status_row = _status_row(get_component_statuses(container, D), name, time_steps)
+    mult = _on_status_multipliers(container, ActivePowerRangeExpressionUB, d, F)
+    return Float64[mult[t] * status_row[t] * param[name, t] for t in time_steps]
 end
 
 function add_energy_offer_cap_constraints!(
