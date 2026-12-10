@@ -589,7 +589,7 @@ function add_variable_cost_per_device!(
     d::PSY.Component,
     ::Type{V},
 ) where {U <: VariableType, V <: AbstractDeviceFormulation}
-    op_cost = PSY.get_operation_cost(d)
+    op_cost = get_operation_cost(d)
     add_variable_cost_to_objective!(container, U, d, op_cost, V)
     add_vom_cost_to_objective!(container, U, d, op_cost, V)
     return

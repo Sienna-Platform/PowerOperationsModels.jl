@@ -5,7 +5,7 @@
 bound (electric_loads.jl), applied to the parameter-anchored range expressions instead of the
 energy variable -- see the formulation docstring in `core/formulations.jl`.
 """
-get_min_max_limits(
+get_min_max_bounds(
     d::PSY.ControllableLoad,
     ::Type{ActivePowerVariableLimitsConstraint},
     ::Type{MarketLoadBid},
@@ -127,7 +127,7 @@ end
 
 """
 Model stage for `MarketLoadBid`: bounds the reserve range expressions within
-`[0, max_active_power]` (`get_min_max_limits`, above) and prices priced devices' energy
+`[0, max_active_power]` (`get_min_max_bounds`, above) and prices priced devices' energy
 variable through the standard decremental `MarketBidCost` path (`add_variable_cost!`);
 costless devices contribute no objective terms (their variable is fixed to zero).
 """

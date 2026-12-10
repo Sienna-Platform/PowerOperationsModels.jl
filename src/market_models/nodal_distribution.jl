@@ -87,7 +87,12 @@ end
 _get_time_series_name(::Type{DistributionFactorParameter}, ::PSY.Component, ::DeviceModel) =
     DISTRIBUTION_FACTOR_TS_NAME
 
-# Factors are fractions of a cleared position, so they take no capacity multiplier.
+# Factors are fractions of a cleared position: pure numbers, with no capacity multiplier.
+time_series_quantity(
+    ::Type{DistributionFactorParameter},
+    ::Union{PSY.LoadZone, PSY.TradingHub},
+    ::Type{NodalRedistribution},
+) = nothing
 get_multiplier_value(
     ::Type{DistributionFactorParameter},
     ::Union{PSY.LoadZone, PSY.TradingHub},

@@ -440,7 +440,7 @@ function _process_occ_parameters_helper(
     container::OptimizationContainer,
     model::DeviceModel{D},
     devices::Vector{D},
-) where {P <: ParameterType, D <: PSY.StaticInjection}
+) where {P <: ParameterType, D <: OFFER_CURVE_COMPONENTS}
     if IOM._consider_parameter(P, container, model)
         ts_devices = [d for d in devices if _has_parameter_time_series(d)]
         (length(ts_devices) > 0) && add_parameters!(container, P, ts_devices, model)
