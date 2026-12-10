@@ -221,11 +221,14 @@ end
     @test isfile(joinpath(sys_dir, PSY.TIME_SERIES_FILE))
     @test isfile(joinpath(sys_dir, PSY.TIME_SERIES_FILE * ".sqlite"))
 
-    # Re-solving into an existing directory must not rewrite the bundle.
+    # Re-solving into an existing directory rewrites the bundle.
+    stale = joinpath(sys_dir, "stale.txt")
+    write(stale, "x")
     mtime_before = mtime(sys_document)
     sleep(1)
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-    @test mtime(sys_document) == mtime_before
+    @test mtime(sys_document) > mtime_before
+    @test !isfile(stale)
 
     # Parameters are in the sidecar, as InfraStore rows.
     store = POM.open_parameter_store(joinpath(sys_dir, PSY.TIME_SERIES_FILE))
@@ -288,7 +291,7 @@ end
         output_dir_no_write,
         IOM.make_system_dirname(PSY.get_system_uuid(IOM.get_system(model_no_write))),
     )
-    @test !ispath(sys_dir_no_write)
+    @test ispath(sys_dir_no_write)
 end
 
 @testset "Test optimization debugging functions" begin
@@ -561,6 +564,162 @@ end
     exported = readdir(IOM.export_realized_outputs(outputs1))
     @test length(exported) >= 12
     @test any(contains.(exported, "ProductionCostExpression"))
+end
+
+_reshape_column(raw) = reshape(vec(raw), :, 1)
+
+function _artifact_matches(
+    a,
+    store,
+    model_name,
+    key,
+    entry_type,
+    component_type,
+    initial_time;
+    shape = permutedims,
+)
+    (values, _) = IS.read_dataset(a, model_name, entry_type, component_type; execution = 1)
+    raw = IOM.read_outputs(store, key; index = initial_time).data
+    return values ≈ shape(raw)
+end
+
+function _dataset_entry(a, model_name, entry_type, component_type)
+    entry = IS.get_model(a, model_name)
+    entries = IS.OutputDataset[]
+    for d in IS.get_datasets(entry)
+        if IS.get_entry_type(d) == entry_type && IS.get_component_type(d) == component_type
+            push!(entries, d)
+        end
+    end
+    @test length(entries) == 1
+    return only(entries)
+end
+
+function _test_dataset_units(
+    a, model_name, entry_type, component_type, unit_system, quantity_kind, units,
+)
+    d = _dataset_entry(a, model_name, entry_type, component_type)
+    @test IS.get_unit_system(d) === unit_system
+    @test IS.get_quantity_kind(d) == quantity_kind
+    @test IS.get_units(d) == units
+    return
+end
+
+@testset "Outputs artifact round trip" begin
+    path = mktempdir(; cleanup = true)
+    sys = PSB.build_system(PSITestSystems, "c_sys5_re")
+    template = get_template_dispatch_with_network(
+        NetworkModel(CopperPlateNetworkModel; duals = [CopperPlateBalanceConstraint]),
+    )
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = path) == IOM.ModelBuildStatus.BUILT
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    name = string(IOM.get_name(model))
+    store = IOM.get_store(model)
+    initial_time = IOM.get_initial_time(model)
+    power_key = IOM.VariableKey(ActivePowerVariable, ThermalStandard)
+
+    a = IS.open_outputs_reader(IOM.get_output_dir(model))
+    @test IS.list_models(a) == [name]
+    entry = IS.get_model(a, name)
+    @test IS.get_model_type(entry) == "decision"
+    @test IS.get_source_data_uuid(entry) == string(PSY.get_system_uuid(sys))
+    @test IS.get_settings(entry)["base_power"] == PSY.get_base_power(sys, u"NU")
+    @test IS.get_settings(entry)["network_resolution"] == "aggregate"
+    @test isempty(IS.get_attachments(entry))
+    @test _artifact_matches(
+        a, store, name, power_key, "ActivePowerVariable", "ThermalStandard", initial_time,
+    )
+    @test _artifact_matches(
+        a, store, name,
+        IOM.ConstraintKey(CopperPlateBalanceConstraint, PSY.System),
+        "CopperPlateBalanceConstraint", "System", initial_time;
+        shape = _reshape_column,
+    )
+    @test _artifact_matches(
+        a, store, name,
+        IOM.ParameterKey(ActivePowerTimeSeriesParameter, PowerLoad),
+        "ActivePowerTimeSeriesParameter", "PowerLoad", initial_time,
+    )
+    @test _artifact_matches(
+        a, store, name,
+        IOM.ExpressionKey(ProductionCostExpression, ThermalStandard),
+        "ProductionCostExpression", "ThermalStandard", initial_time,
+    )
+    _test_dataset_units(
+        a, name, "ActivePowerVariable", "ThermalStandard",
+        IS.SU, "ActivePower", "pu",
+    )
+    _test_dataset_units(
+        a, name, "CopperPlateBalanceConstraint", "System",
+        IS.SU, "CostPerEnergy", "pu",
+    )
+    _test_dataset_units(
+        a, name, "ActivePowerTimeSeriesParameter", "PowerLoad",
+        IS.SU, "ActivePower", "pu",
+    )
+    _test_dataset_units(
+        a, name, "ProductionCostExpression", "ThermalStandard",
+        IS.NU, "Money", "USD",
+    )
+    @test IS.validate_components(a, name, sys.data) === nothing
+    @test IS.read_table(a, name, "optimizer_stats").execution == [1]
+
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    a2 = IS.open_outputs_reader(IOM.get_output_dir(model))
+    @test IS.list_models(a2) == [name]
+    @test _artifact_matches(
+        a2, IOM.get_store(model), name, power_key,
+        "ActivePowerVariable", "ThermalStandard", initial_time,
+    )
+    @test IS.read_table(a2, name, "optimizer_stats").execution == [1]
+end
+
+@testset "Outputs write failure fails the run" begin
+    output_dir = mktempdir(; cleanup = true)
+    model = DecisionModel(
+        get_thermal_dispatch_template_network(),
+        PSB.build_system(PSITestSystems, "c_sys5");
+        optimizer = HiGHS_optimizer,
+    )
+    @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.BUILT
+    mkpath(joinpath(output_dir, "outputs.h5", "blocker"))
+    @test solve!(model) == IOM.RunStatus.FAILED
+    log = read(joinpath(output_dir, IOM.PROBLEM_LOG_FILENAME), String)
+    @test occursin("Decision Problem solve failed", log)
+    @test occursin(joinpath(output_dir, "outputs.h5"), log)
+end
+
+@testset "Failed bundle build keeps the previous bundle" begin
+    output_dir = mktempdir(; cleanup = true)
+    sys = PSB.build_system(PSITestSystems, "c_sys5")
+    model = DecisionModel(
+        get_thermal_dispatch_template_network(),
+        sys;
+        optimizer = HiGHS_optimizer,
+    )
+    @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.BUILT
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    sys_dir = joinpath(output_dir, IOM.make_system_dirname(PSY.get_system_uuid(sys)))
+    document = joinpath(sys_dir, PSY.SYSTEM_DOCUMENT_FILE)
+    before = read(document)
+    # A read-only output directory makes the staging build fail.
+    chmod(output_dir, 0o555)
+    try
+        @test_throws Exception POM._write_outputs_bundle!(model, sys, sys_dir)
+    finally
+        chmod(output_dir, 0o755)
+    end
+    @test read(document) == before
+    @test !ispath(sys_dir * ".staging")
+    @test !ispath(sys_dir * ".old")
+
+    # A killed swap leaves the old bundle as the only copy. `nothing` is not a model, so the
+    # next write fails before it builds anything.
+    mv(sys_dir, sys_dir * ".old")
+    @test_throws Exception POM._write_outputs_bundle!(nothing, sys, sys_dir)
+    @test read(document) == before
+    @test !ispath(sys_dir * ".old")
 end
 
 @testset "Test Numerical Stability of Constraints" begin
@@ -1130,6 +1289,17 @@ end
     # (no unresolved labels), so there is no "not components of the System" warning to assert
     # on; this checks the plain solve succeeds instead.
     @test solve!(model_nr) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    name_nr = string(IOM.get_name(model_nr))
+    reader_nr = IS.open_outputs_reader(output_dir_nr)
+    @test IS.list_models(reader_nr) == [name_nr]
+    bus_axis = IS.get_axis(reader_nr, name_nr, "ACBus")
+    @test IS.get_has_ids(only(IS.get_columns(bus_axis)))
+    reduction_nr =
+        POM.get_network_reduction(POM.get_network_model(POM.get_template(model_nr)))
+    retained = sort(collect(keys(PNM.get_bus_reduction_map(reduction_nr))))
+    bus_data = IS.read_axis_data(reader_nr, name_nr, "ACBus")
+    @test !isempty(IS.get_ids(bus_data))
+    @test vec(IS.get_labels(bus_data)) == _bus_names(sys, retained)
     restored_nr = PSY.from_file(
         joinpath(output_dir_nr, IOM.make_system_dirname(PSY.get_system_uuid(sys)));
         time_series_read_only = true,

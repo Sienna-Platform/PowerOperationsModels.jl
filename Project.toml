@@ -6,6 +6,7 @@ authors = ["Sienna-Platform"]
 [deps]
 Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
 DocStringExtensions = "ffbed154-4ef7-542d-bbb7-c09d3a79fcae"
+HDF5 = "f67ccb44-e63f-5c2f-98bd-6dc0ccc4ba2f"
 InfraStore = "6aee0376-896a-4a59-96ff-12f221c99746"
 InfrastructureOptimizationModels = "bed98974-b02a-5e2f-9ee0-a103f5c45069"
 InfrastructureSystems = "2cd47ed4-ca9b-11e9-27f2-ab636a7671f1"
@@ -29,11 +30,11 @@ TimerOutputs = "a759f4b9-e2f1-59dc-863e-4aeb61b1ea8f"
 PowerFlows = "94fada2c-fd9a-4e89-8d82-81405f5cb4f6"
 
 [sources]
-InfrastructureSystems = {url = "https://github.com/Sienna-Platform/InfrastructureSystems.jl.git", rev = "IS4"}
-InfrastructureOptimizationModels = {rev = "jd/market_models5", url = "https://github.com/Sienna-Platform/InfrastructureOptimizationModels.jl"}
-PowerSystems = {url = "https://github.com/Sienna-Platform/PowerSystems.jl.git", rev = "psy6"}
-PowerNetworkMatrices = {rev = "psy6", url = "https://github.com/Sienna-Platform/PowerNetworkMatrices.jl", subdir = "PowerNetworkMatrices.jl"}
-PowerMatricesCore = {rev = "psy6", url = "https://github.com/Sienna-Platform/PowerNetworkMatrices.jl", subdir = "PowerMatricesCore.jl"}
+InfrastructureSystems = {url = "https://github.com/Sienna-Platform/InfrastructureSystems.jl.git", rev = "jd/outputs-network-factors"}
+InfrastructureOptimizationModels = {rev = "mb/market_models5-outputs", url = "https://github.com/Sienna-Platform/InfrastructureOptimizationModels.jl"}
+PowerSystems = {url = "https://github.com/Sienna-Platform/PowerSystems.jl.git", rev = "jd/outputs-network-factors"}
+PowerNetworkMatrices = {rev = "jd/outputs-network-factors", url = "https://github.com/Sienna-Platform/PowerNetworkMatrices.jl", subdir = "PowerNetworkMatrices.jl"}
+PowerMatricesCore = {rev = "jd/outputs-network-factors", url = "https://github.com/Sienna-Platform/PowerNetworkMatrices.jl", subdir = "PowerMatricesCore.jl"}
 
 [extensions]
 PowerFlowsExt = "PowerFlows"
@@ -41,6 +42,7 @@ PowerFlowsExt = "PowerFlows"
 [compat]
 Dates = "1"
 DocStringExtensions = "~0.8, ~0.9"
+HDF5 = "~0.17"
 InfrastructureSystems = "3"
 InteractiveUtils = "1.11.0"
 JSON = "1"
