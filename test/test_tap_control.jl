@@ -386,6 +386,269 @@ end
     end
 end
 
+# The bus voltage term a VOLTAGE control constraint bounds, built from the network
+# variables of `bus_name` at step `t`.
+_regulated_voltage_term(c, bus_name, t, ::Type{ACPNetworkModel}) =
+    1.0 * IOM.get_variable(c, VoltageMagnitude, PSY.ACBus)[bus_name, t]
+_regulated_voltage_term(c, bus_name, t, ::Type{ACRNetworkModel}) =
+    IOM.get_variable(c, VoltageReal, PSY.ACBus)[bus_name, t]^2 +
+    IOM.get_variable(c, VoltageImaginary, PSY.ACBus)[bus_name, t]^2
+_regulated_voltage_term(c, bus_name, t, ::Type{LPACCNetworkModel}) =
+    1.0 * IOM.get_variable(c, VoltageDeviation, PSY.ACBus)[bus_name, t]
+
+# Bus 4 (PQ) is regulated by Trans1; Line4 ties it to Bus 2 (PV) with zero impedance, so
+# the merge keeps Bus 2 and the control constraint must bound Bus 2's voltage.
+function _regulated_bus_behind_jumper_sys()
+    raw = TWO_WINDING_CASE.plain()
+    fixture = TWO_WINDING_CASE.make(
+        VOLTAGE_CONTROL;
+        circuit_index = 1,
+        regulated = 4,
+        quantity_limits = PSY.get_voltage_limits(PSY.get_bus(raw, 4), u"CU"),
+    )
+    _make_jumper!(fixture.sys, "Line4")
+    return fixture.sys
+end
+
+# The right-hand sides of a VOLTAGE control's lower and upper constraint for the band
+# `band` in pu: |V| on ACP, |V|^2 on ACR and the deviation from 1.0 pu on LPACC.
+_voltage_control_rhs(band, ::Type{ACPNetworkModel}) = (band.min, band.max)
+_voltage_control_rhs(band, ::Type{ACRNetworkModel}) = (band.min^2, band.max^2)
+_voltage_control_rhs(band, ::Type{LPACCNetworkModel}) = (band.min - 1.0, band.max - 1.0)
+
+@testset "a VOLTAGE control reads the bus a zero-impedance merge kept for its regulated bus" begin
+    for network_formulation in VOLTAGE_NETWORKS
+        sys = _regulated_bus_behind_jumper_sys()
+        band = PSY.get_controlled_voltage_limits(
+            PSY.get_circuit(PSY.get_component(PSY.TwoWindingTransformer, sys, "Trans1")),
+        )
+        @test 0.0 < band.min < band.max < 2.0
+        @test 1.0 ∉ (band.min, band.max)
+        lower_rhs, upper_rhs = _voltage_control_rhs(band, network_formulation)
+        model, status = _build_controlled(
+            sys, network_formulation, PSY.TwoWindingTransformer;
+            optimizer = ipopt_optimizer,
+        )
+        @test status == IOM.ModelBuildStatus.BUILT
+        @test _zero_impedance_survivor(model, 4) == 2
+
+        container = IOM.get_optimization_container(model)
+        cons = IOM.get_constraint(
+            container, VoltageControlConstraint, PSY.TwoWindingTransformer,
+        )
+        @test collect(axes(cons)[1]) == ["Trans1"]
+        for t in IOM.get_time_steps(container)
+            expected = _regulated_voltage_term(container, "Bus 2", t, network_formulation)
+            lower = JuMP.constraint_object(cons["Trans1", 1, t])
+            upper = JuMP.constraint_object(cons["Trans1", 2, t])
+            @test JuMP.isequal_canonical(lower.func, expected)
+            @test JuMP.isequal_canonical(upper.func, expected)
+            @test lower.set isa MOI.GreaterThan{Float64}
+            @test upper.set isa MOI.LessThan{Float64}
+            @test isapprox(MOI.constant(lower.set), lower_rhs; atol = 1e-12)
+            @test isapprox(MOI.constant(upper.set), upper_rhs; atol = 1e-12)
+        end
+        if network_formulation === ACPNetworkModel
+            @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+        end
+    end
+end
+
+# Trans1 regulates Bus 4 and Trans2 regulates Bus 2, which Bus 4 merges into, so both
+# bands act on Bus 2's voltage.
+function _two_bands_behind_jumper_sys(trans1_band, trans2_band)
+    sys = _regulated_bus_behind_jumper_sys()
+    for (name, bus, band) in (("Trans1", 4, trans1_band), ("Trans2", 2, trans2_band))
+        circuit =
+            PSY.get_circuit(PSY.get_component(PSY.TwoWindingTransformer, sys, name))
+        PSY.set_control_objective!(circuit, VOLTAGE_CONTROL)
+        PSY.set_regulated_bus!(circuit, PSY.get_bus(sys, bus))
+        _set_control_bands!(
+            circuit, VOLTAGE_CONTROL, band, _default_control_limits(VOLTAGE_CONTROL),
+        )
+    end
+    return sys
+end
+
+# Trans1 holds Bus 4 in [1.0, 1.06]; Bus 4 merges into Bus 2, whose limits are [0.90, 0.98],
+# so the band lies outside the limits of the merge group.
+function _band_outside_group_limits_sys()
+    sys = _regulated_bus_behind_jumper_sys()
+    PSY.set_voltage_limits!(PSY.get_bus(sys, 2), (min = 0.90 * u"CU", max = 0.98 * u"CU"))
+    circuit = PSY.get_circuit(PSY.get_component(PSY.TwoWindingTransformer, sys, "Trans1"))
+    _set_control_bands!(
+        circuit, VOLTAGE_CONTROL, (min = 1.0, max = 1.06),
+        _default_control_limits(VOLTAGE_CONTROL),
+    )
+    return sys
+end
+
+@testset "a voltage band outside its merge group's voltage limits is rejected" begin
+    for network_formulation in VOLTAGE_NETWORKS
+        dir = mktempdir(; cleanup = true)
+        _, status = _build_controlled(
+            _band_outside_group_limits_sys(), network_formulation,
+            PSY.TwoWindingTransformer;
+            optimizer = ipopt_optimizer, output_dir = dir,
+        )
+        @test status == IOM.ModelBuildStatus.FAILED
+        log = read(joinpath(dir, "operation_problem.log"), String)
+        @test occursin("ConflictingInputsError", log)
+        @test !occursin("Bus Bus", log)
+        @test occursin(
+            r"TwoWindingTransformer Trans1_winding_1 at Bus 4 \(4\) holds \|V\| in \[1\.0, 1\.06\] pu, outside the voltage limits \[[\d.]+, 0\.98\] pu of Bus 2 \(2\)",
+            log,
+        )
+    end
+end
+
+@testset "a fixed setpoint inside a transformer band on one zero-impedance group builds and solves" begin
+    # Trans1 bounds Bus 4 to [1.0, 1.06]; a FACTS device fixes Bus 2, which Bus 4 merges
+    # into, at 1.045. Both act on Bus 2's VoltageMagnitude.
+    setpoint = 1.045
+    sys = _two_bands_behind_jumper_sys((min = 1.0, max = 1.06), (min = 0.94, max = 1.06))
+    circuit = PSY.get_circuit(PSY.get_component(PSY.TwoWindingTransformer, sys, "Trans2"))
+    PSY.set_control_objective!(circuit, PSY.TransformerControlObjective.UNDEFINED)
+    bus_2 = PSY.get_bus(sys, 2)
+    PSY.set_voltage_setpoint!(bus_2, setpoint)
+    _add_facts!(sys, "facts_bus_2", bus_2)
+    template = _controlled_template(ACPNetworkModel, PSY.TwoWindingTransformer)
+    set_device_model!(template, PSY.FACTSControlDevice, ShuntSusceptanceDispatch)
+    model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    cons =
+        IOM.get_constraint(container, VoltageControlConstraint, PSY.TwoWindingTransformer)
+    @test collect(axes(cons)[1]) == ["Trans1"]
+    vm = IOM.get_variable(container, VoltageMagnitude, PSY.ACBus)
+    for t in IOM.get_time_steps(container)
+        @test JuMP.is_fixed(vm["Bus 2", t])
+        @test JuMP.fix_value(vm["Bus 2", t]) == setpoint
+        expected = _regulated_voltage_term(container, "Bus 2", t, ACPNetworkModel)
+        @test JuMP.isequal_canonical(
+            JuMP.constraint_object(cons["Trans1", 1, t]).func,
+            expected,
+        )
+    end
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    for t in IOM.get_time_steps(container)
+        @test JuMP.value(vm["Bus 2", t]) ≈ setpoint
+    end
+end
+
+@testset "an out-of-service winding with a VOLTAGE objective regulates nothing" begin
+    # Winding 2 is out and its terminal bus, the bus it regulates, is isolated, so the
+    # network holds no voltage variable for that bus.
+    fixture = _controlled_sys3w(VOLTAGE_CONTROL; circuit_index = 2)
+    sys = fixture.sys
+    PSY.set_available!(fixture.circuit, false)
+    terminal = PSY.get_bus(sys, T3W_TERMINALS[1])
+    PSY.set_bustype!(terminal, PSY.ACBusTypes.ISOLATED)
+    for name in ("Load_Bus3WT", "Gen_Bus3WT_1")
+        PSY.set_available!(PSY.get_component(PSY.StaticInjection, sys, name), false)
+    end
+    @test T3W_TERMINALS[1] ∉
+          keys(PNM.get_bus_reduction_map(PNM.get_network_reduction_data(PNM.Ybus(sys))))
+
+    device_model = DeviceModel(
+        PSY.ThreeWindingTransformer,
+        StaticBranch;
+        attributes = Dict(POM.ENABLE_CONTROLS_KEY => true),
+    )
+    @test isempty(
+        POM._voltage_regulators(device_model, sys, NetworkModel(ACPNetworkModel)),
+    )
+    model, status = _build_controlled(
+        sys, ACPNetworkModel, PSY.ThreeWindingTransformer;
+        optimizer = ipopt_optimizer,
+    )
+    @test status == IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    cons = _control_constraints(
+        container,
+        VoltageControlConstraint,
+        PSY.ThreeWindingTransformer,
+    )
+    cons === nothing || @test _has_no_rows(cons)
+    @test !_has_tap_variable(container) || isempty(
+        IOM.get_variable(container, TapRatioVariable, PSY.ThreeWindingTransformer),
+    )
+end
+
+@testset "_voltage_regulators yields a band for each VOLTAGE-controlled transformer circuit" begin
+    sys = _two_bands_behind_jumper_sys((min = 0.94, max = 1.05), (min = 1.03, max = 1.06))
+    device_model = DeviceModel(
+        PSY.TwoWindingTransformer,
+        StaticBranch;
+        attributes = Dict(POM.ENABLE_CONTROLS_KEY => true),
+    )
+    regulators = sort!(
+        POM._voltage_regulators(device_model, sys, NetworkModel(ACPNetworkModel));
+        by = r -> r.name,
+    )
+    @test [(r.name, PSY.get_number(r.bus), r.fixed, r.min, r.max) for r in regulators] ==
+          [
+        ("Trans1_winding_1", 4, false, 0.94, 1.05),
+        ("Trans2_winding_1", 2, false, 1.03, 1.06),
+    ]
+    @test isempty(POM._voltage_regulators(device_model, sys, NetworkModel(DCPNetworkModel)))
+end
+
+@testset "regulators on one voltage variable agree within the setpoint tolerance" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys14")
+    bus_2, bus_4 = PSY.get_bus(sys, 2), PSY.get_bus(sys, 4)
+    tol = POM._VOLTAGE_SETPOINT_TOLERANCE
+    fixed(name, bus, v) = POM._VoltageRegulator(:Device, name, bus, true, v, v)
+    band(name, bus, lo, hi) = POM._VoltageRegulator(:Device, name, bus, false, lo, hi)
+    agree(regulators...) = POM._check_regulators_agree(bus_2, collect(regulators))
+    conflict_message(regulators...) =
+        sprint(
+            showerror,
+            (@test_throws IS.ConflictingInputsError agree(regulators...)).value,
+        )
+
+    @test isnothing(agree(fixed("a", bus_2, 1.02), fixed("b", bus_4, 1.02 + tol / 2)))
+    message = conflict_message(fixed("a", bus_2, 1.02), fixed("b", bus_4, 1.02 + 2 * tol))
+    @test occursin("Device a at Bus 2 (2) fixes |V| = 1.02 pu", message)
+    @test occursin("Device b at Bus 4 (4) fixes |V|", message)
+
+    @test isnothing(agree(fixed("a", bus_2, 1.02), band("b", bus_4, 1.0, 1.05)))
+    @test isnothing(agree(fixed("a", bus_2, 1.05 + tol / 2), band("b", bus_4, 1.0, 1.05)))
+    message = conflict_message(fixed("a", bus_2, 1.07), band("b", bus_4, 1.0, 1.05))
+    @test occursin("Device b at Bus 4 (4) holds |V| in [1.0, 1.05] pu", message)
+    @test occursin("a fixed setpoint lies outside the bands' common range", message)
+    message = conflict_message(
+        fixed("a", bus_2, 1.06), band("b", bus_4, 1.0, 1.05),
+        band("c", bus_4, 1.04, 1.1),
+    )
+    @test occursin("[1.04, 1.05]", message)
+
+    @test isnothing(agree(band("a", bus_2, 0.95, 1.0), band("b", bus_4, 1.0, 1.05)))
+    message = conflict_message(band("a", bus_2, 0.95, 0.99), band("b", bus_4, 1.0, 1.05))
+    @test occursin("the voltage bands do not overlap", message)
+end
+
+@testset "a regulator must stay within its voltage variable's limits" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys14")
+    bus_2 = PSY.get_bus(sys, 2)
+    tol = POM._VOLTAGE_SETPOINT_TOLERANCE
+    limits = (min = 0.95, max = 1.05)
+    fixed(v) = POM._VoltageRegulator(:Device, "a", bus_2, true, v, v)
+    band(lo, hi) = POM._VoltageRegulator(:Device, "a", bus_2, false, lo, hi)
+    check(r) = POM._check_regulators_within_limits(bus_2, limits, [r])
+    message(r) = sprint(showerror, (@test_throws IS.ConflictingInputsError check(r)).value)
+
+    @test isnothing(check(fixed(1.05 + tol / 2)))
+    @test isnothing(check(band(0.95, 1.05)))
+    @test occursin(
+        "outside the voltage limits [0.95, 1.05] pu of Bus 2 (2)",
+        message(fixed(1.07)),
+    )
+    @test occursin("outside the voltage limits", message(band(0.9, 1.0)))
+    @test occursin("holds |V| in [1.02, 1.0] pu, an empty band", message(band(1.02, 1.0)))
+end
+
 ################################ static tap ############################################
 
 function _solved_dcp_model(sys, device_type, branch_formulation)

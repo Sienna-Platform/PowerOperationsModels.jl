@@ -847,14 +847,24 @@ function _lcc_terminal_voltage(
     container::OptimizationContainer,
     d::T,
     tag::String,
-    ::NetworkModel{ACPNetworkModel},
+    network_model::NetworkModel{ACPNetworkModel},
 ) where {T <: PSY.TwoTerminalLCCLine}
     vm = get_variable(container, VoltageMagnitude, PSY.ACBus)
+    return vm[_lcc_terminal_bus_name(network_model, d, tag), :]
+end
+
+# The bus carrying the voltage of the LCC terminal that `tag` names.
+function _lcc_terminal_bus_name(
+    network_model::NetworkModel,
+    d::PSY.TwoTerminalLCCLine,
+    tag::String,
+)
     arc = PSY.get_arc(d)
+    role = "$(tag) terminal of LCC line $(PSY.get_name(d))"
     if tag == "from"
-        return vm[PSY.get_name(PSY.get_from(arc)), :]
+        return _voltage_bus_name(network_model, PSY.get_from(arc), role)
     end
-    return vm[PSY.get_name(PSY.get_to(arc)), :]
+    return _voltage_bus_name(network_model, PSY.get_to(arc), role)
 end
 
 function _lcc_terminal_voltage(
@@ -1785,8 +1795,13 @@ function add_constraints!(
     for d in devices
         name = PSY.get_name(d)
         status_row = _status_row(status, name, time_steps)
-        from_bus = PSY.get_name(PSY.get_from(PSY.get_arc(d)))
-        to_bus = PSY.get_name(PSY.get_to(PSY.get_arc(d)))
+        from_bus = _voltage_bus_name(
+            network_model, PSY.get_from(PSY.get_arc(d)),
+            "from terminal of VSC line $(name)",
+        )
+        to_bus = _voltage_bus_name(
+            network_model, PSY.get_to(PSY.get_arc(d)), "to terminal of VSC line $(name)",
+        )
         loss_from = _loss_curve_value(PSY.get_converter_loss_from(d), d)
         loss_to = _loss_curve_value(PSY.get_converter_loss_to(d), d)
         a_f = _get_quadratic_term(loss_from)

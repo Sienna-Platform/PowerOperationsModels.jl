@@ -232,10 +232,12 @@ Outage modeling notes:
 - Only `PSY.UnplannedOutage`s are contingencies. Planned outages are not
   contingencies; they are ignored.
 - Both the monitored AND the outaged component endpoints are pinned in the
-  network reduction (added to `irreducible_components`). This prevents radial /
-  degree-two reductions from collapsing the contingency arc out of the
-  reduced topology, which would otherwise leave PNM's MODF column without a
-  matching arc to apply.
+  network reduction (added to `irreducible_components`), so the radial and
+  degree-two reductions keep them. The outaged and monitored AC branches in
+  the base network also keep their own arcs, so the zero-impedance merge never
+  joins their two ends. Without both, a reduction could collapse the
+  contingency arc out of the reduced topology and leave PNM's MODF column
+  without a matching arc to apply.
 """
 struct SecurityConstrainedStaticBranch <: AbstractSecurityConstrainedStaticBranch end
 

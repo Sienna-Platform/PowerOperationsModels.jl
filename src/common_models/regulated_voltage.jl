@@ -49,7 +49,7 @@ function add_regulated_voltage_magnitude!(
     container::OptimizationContainer,
     components::Vector{T},
     sys::PSY.System,
-    ::NetworkModel{<:Union{ACRNetworkModel, IVRNetworkModel}},
+    network_model::NetworkModel{<:Union{ACRNetworkModel, IVRNetworkModel}},
 ) where {T <: PSY.Component}
     time_steps = get_time_steps(container)
     names = [PSY.get_name(d) for d in components]
@@ -69,13 +69,15 @@ function add_regulated_voltage_magnitude!(
         )
         for (name, tag_buses) in rows
             bus = _reg_bus_for_tag(tag_buses, tag)
-            # bus voltage limits are already per-unit
-            vlim = PSY.get_voltage_limits(bus, u"CU")
+            bus_name = _voltage_bus_name(
+                network_model, bus, "regulated bus of $(T) $(name)",
+            )
+            vlim = _bus_voltage_limits(network_model, bus_name)
             lo = vlim.min
             hi = vlim.max
             if !(isfinite(lo) && isfinite(hi))
                 error(
-                    "Regulated bus $(PSY.get_name(bus)) for $(T) $(name) has non-finite ",
+                    "Regulated bus $(bus_name) for $(T) $(name) has non-finite ",
                     "voltage_limits ($(lo), $(hi)); cannot bound RegulatedVoltageMagnitude",
                 )
             end
@@ -109,7 +111,7 @@ function add_regulated_voltage_magnitude_constraints!(
     container::OptimizationContainer,
     components::Vector{T},
     sys::PSY.System,
-    ::NetworkModel{<:Union{ACRNetworkModel, IVRNetworkModel}},
+    network_model::NetworkModel{<:Union{ACRNetworkModel, IVRNetworkModel}},
 ) where {T <: PSY.Component}
     time_steps = get_time_steps(container)
     vr = get_variable(container, VoltageReal, PSY.ACBus)
@@ -130,8 +132,10 @@ function add_regulated_voltage_magnitude_constraints!(
             meta = tag,
         )
         for (name, tag_buses) in rows
-            bus_name = PSY.get_name(_reg_bus_for_tag(tag_buses, tag))
-            _assert_bus_has_voltage_variables(vr, bus_name, "regulated bus of $(name)")
+            bus_name = _voltage_bus_name(
+                network_model, _reg_bus_for_tag(tag_buses, tag),
+                "regulated bus of $(name)",
+            )
             for t in time_steps
                 cons[name, t] = JuMP.@constraint(
                     jm,
@@ -155,37 +159,18 @@ end
 # --- Pin the regulated magnitude to its setpoint (VOLTAGE objective only) ---
 
 # ACP: pin the network VoltageMagnitude at the regulated bus. The tag is unused.
-# Guard for indexing the retained-bus voltage containers by bus name: a bus absorbed by
-# a network reduction has no voltage variables, so a device that controls or measures
-# voltage there is a modeling conflict the user must resolve — not a silent remap.
-function _assert_bus_has_voltage_variables(
-    voltage_container,
-    bus_name::String,
-    context::String,
-)
-    if !(bus_name in axes(voltage_container)[1])
-        error(
-            "Bus $(bus_name), the $(context), has no voltage variables — it was \
-             absorbed by a network reduction. Exclude the bus from the reduction with \
-             a PNM reduction filter or remove the voltage-coupled model.",
-        )
-    end
-    return
-end
-
 function fix_regulated_voltage!(
     container::OptimizationContainer,
     component::T,
     ::String,
     reg_bus::PSY.ACBus,
     setpoint::Float64,
-    ::NetworkModel{ACPNetworkModel},
+    network_model::NetworkModel{ACPNetworkModel},
 ) where {T <: PSY.Component}
     time_steps = get_time_steps(container)
     vm = get_variable(container, VoltageMagnitude, PSY.ACBus)
-    bus_name = PSY.get_name(reg_bus)
-    _assert_bus_has_voltage_variables(
-        vm, bus_name, "regulated bus of $(PSY.get_name(component))",
+    bus_name = _voltage_bus_name(
+        network_model, reg_bus, "regulated bus of $(PSY.get_name(component))",
     )
     for t in time_steps
         JuMP.fix(vm[bus_name, t], setpoint; force = true)

@@ -103,6 +103,8 @@ function build_problem!(
     # The tracker holds this build's reduced-arc variables and wiring, so every build starts
     # a fresh one: a rebuild's previous refs point into the emptied JuMP model.
     _reset_reduced_branch_tracker!(transmission_model, last(get_time_steps(container)))
+    _set_voltage_bus_names!(sys, transmission_model)
+    _check_voltage_regulation_conflicts!(template, sys, transmission_model)
     # Until `construct_topology_sequence!` sets this build's sequence, reading it errors
     # instead of returning the previous build's.
     reset_topology_sequence!(get_topology(transmission_model))

@@ -273,8 +273,16 @@ function _build_ptdf(
     return model, status, log
 end
 
-# The Ybus of `sys` with `closed_switches` closed and the buses of the scheduled branches kept,
-# as a prebuilt source built with the schedules has them.
+# Selects each scheduled branch by type and name.
+_scheduled_branch_selector(scheduled) = PSY.make_selector(
+    (
+        PSY.make_selector(typeof(branch), PSY.get_name(branch)) for
+        branch in POM.get_scheduled_branches(scheduled)
+    )...,
+)
+
+# The Ybus of `sys` with `closed_switches` closed and each scheduled branch selected, so it
+# keeps its arc, as a prebuilt source built with the schedules has them.
 function _scheduled_ybus(
     sys,
     scheduled = POM.topology_schedule_components(sys);
@@ -283,7 +291,7 @@ function _scheduled_ybus(
     return PNM.Ybus(
         sys;
         closed_switches = closed_switches,
-        irreducible_components = POM._scheduled_branch_selector(scheduled),
+        irreducible_components = _scheduled_branch_selector(scheduled),
     )
 end
 
@@ -499,25 +507,41 @@ function _rebuild_flow(solution, T, arc, t)
 end
 
 # The DCP rebuild oracle: solve `model`, and for every distinct entry of `out_by_step` solve
-# `make_model` on `builder()` with those components unavailable. At each step the dispatch,
-# the angle difference across every arc of `model`, and the flow of every arc agree with that
-# step's rebuild, as `_rebuild_flow` reads it.
+# `make_model` on `builder()` with those components unavailable, as
+# `_check_dcp_solution_against_references` compares them.
+function _check_dcp_solution_against_rebuild(model, make_model, builder, out_by_step)
+    make_reference = function (out)
+        ref_sys = builder()
+        for (T, n) in out
+            PSY.set_available!(PSY.get_component(T, ref_sys, n), false)
+        end
+        return ref_sys
+    end
+    _check_dcp_solution_against_references(model, make_model, out_by_step, make_reference)
+    return
+end
+
+# Solve `model`, and for every distinct entry of `key_by_step` solve `make_model` on
+# `make_reference(key)`. At each step the dispatch, the angle difference across every arc of
+# `model`, and the flow of every arc agree with that step's reference, as `_rebuild_flow`
+# reads it.
 # The comparison of solved values assumes each LP has a unique optimum, which holds on the
 # fixtures used here (generators with distinct costs, no ties). On a fixture with degenerate
 # optima the two solves could return different optimal points, so compare flows and objective
 # terms there instead.
-function _check_dcp_solution_against_rebuild(model, make_model, builder, out_by_step)
+function _check_dcp_solution_against_references(
+    model,
+    make_model,
+    key_by_step,
+    make_reference,
+)
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     solution = _dcp_solution(model)
-    for key in unique(out_by_step)
-        ref_sys = builder()
-        for (T, n) in key
-            PSY.set_available!(PSY.get_component(T, ref_sys, n), false)
-        end
-        ref = make_model(ref_sys)
+    for key in unique(key_by_step)
+        ref = make_model(make_reference(key))
         @test solve!(ref) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
         expected = _dcp_solution(ref)
-        for t in findall(==(key), out_by_step)
+        for t in findall(==(key), key_by_step)
             for (g, values) in expected.dispatch
                 @test isapprox(solution.dispatch[g][t], values[t]; atol = 1e-5)
             end
@@ -818,4 +842,36 @@ function _c_sys14_with_resistive_line_beside_trans4()
     )
     PSY.add_component!(sys, line; skip_validation = true)
     return sys, trans4, line
+end
+
+# c_sys5_uc with line "4" (2-3) made a jumper: the zero-impedance merge joins bus 2, a PQ bus,
+# into bus 3, a PV bus, so line "1" (1-2) lands on the arc (1, 3).
+function _c_sys5_uc_with_jumper()
+    sys = _c_sys5_uc()
+    _make_jumper!(sys, "4")
+    return sys
+end
+
+# `_sys_with_scheduled_switch(pattern)` with line "4" (2-3) made a jumper, which merges bus 2,
+# the bus of load "Bus2", into bus 3, and a copy "7" of line "1" filed from bus 3 to bus 1.
+# The switch "tie" (1-2) keeps its arc, which the merge renumbers to (1, 3): it shares a
+# parallel group with lines "1" and "7", whose members are filed in both orientations.
+# `status` is the data status of "tie".
+function _sys_with_switch_on_merged_bus(
+    pattern = h -> 1.0;
+    status = PSY.DiscreteControlledBranchStatus.OPEN,
+)
+    sys, switch = _sys_with_scheduled_switch(pattern)
+    PSY.set_branch_status!(switch, status)
+    _make_jumper!(sys, "4")
+    line = get_copied_line(PSY.get_component(PSY.Line, sys, "1"))
+    PSY.set_name!(line, "7")
+    arc = PSY.Arc(;
+        from = PSY.get_component(PSY.ACBus, sys, "nodeC"),
+        to = PSY.get_component(PSY.ACBus, sys, "nodeA"),
+    )
+    PSY.add_component!(sys, arc)
+    PSY.set_arc!(line, arc)
+    PSY.add_component!(sys, line)
+    return sys, switch
 end

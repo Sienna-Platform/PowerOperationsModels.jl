@@ -1,16 +1,14 @@
+_bus_exceptions(buses = Int[]) = POM._ReductionExceptions(Set{Int}(buses))
+_ybus(source, sys, buses = Int[]) =
+    POM._build_ybus(source, sys, _bus_exceptions(buses), POM.ScheduledComponents())
+
 @testset "SystemNetworkSource builds a Ybus with the requested reductions" begin
     sys = PSB.build_system(PSITestSystems, "case11_network_reductions")
 
-    plain =
-        POM._build_ybus(POM.SystemNetworkSource(), sys, Int[], POM.ScheduledComponents())
+    plain = _ybus(POM.SystemNetworkSource(), sys)
     @test isempty(POM.PNM.get_reductions(POM.PNM.get_network_reduction_data(plain)))
 
-    radial = POM._build_ybus(
-        POM.SystemNetworkSource(POM.PNM.RadialReduction()),
-        sys,
-        Int[],
-        POM.ScheduledComponents(),
-    )
+    radial = _ybus(POM.SystemNetworkSource(POM.PNM.RadialReduction()), sys)
     @test POM.PNM.has_radial_reduction(
         POM.PNM.get_reductions(POM.PNM.get_network_reduction_data(radial)),
     )
@@ -18,26 +16,15 @@ end
 
 @testset "DefaultNetworkSource applies no reductions" begin
     sys = PSB.build_system(PSITestSystems, "case11_network_reductions")
-    ybus =
-        POM._build_ybus(IOM.DefaultNetworkSource(), sys, Int[], POM.ScheduledComponents())
+    ybus = _ybus(IOM.DefaultNetworkSource(), sys)
     @test isempty(POM.PNM.get_reductions(POM.PNM.get_network_reduction_data(ybus)))
 end
 
 @testset "Reduction exceptions reach the Ybus" begin
     sys = PSB.build_system(PSITestSystems, "case11_network_reductions")
     # Bus 8 is absorbed by the radial reduction when nothing pins it.
-    unpinned = POM._build_ybus(
-        POM.SystemNetworkSource(POM.PNM.RadialReduction()),
-        sys,
-        Int[],
-        POM.ScheduledComponents(),
-    )
-    pinned = POM._build_ybus(
-        POM.SystemNetworkSource(POM.PNM.RadialReduction()),
-        sys,
-        [8],
-        POM.ScheduledComponents(),
-    )
+    unpinned = _ybus(POM.SystemNetworkSource(POM.PNM.RadialReduction()), sys)
+    pinned = _ybus(POM.SystemNetworkSource(POM.PNM.RadialReduction()), sys, [8])
     retained(y) = Set(
         keys(POM.PNM.get_bus_reduction_map(POM.PNM.get_network_reduction_data(y))),
     )
@@ -45,10 +32,39 @@ end
     @test !(8 in retained(unpinned))
 end
 
+@testset "A prebuilt radial core rejects a pinned leaf bus" begin
+    sys = PSB.build_system(PSITestSystems, "case11_network_reductions")
+    # Bus 8 is a radial leaf: the radial reduction maps it to its parent, which survives.
+    ybus = _ybus(POM.SystemNetworkSource(POM.PNM.RadialReduction()), sys)
+    reduction = POM.PNM.get_network_reduction_data(ybus)
+    @test !(8 in keys(POM.PNM.get_bus_reduction_map(reduction)))
+    @test POM.PNM.get_mapped_bus_number(reduction, 8) in
+          keys(POM.PNM.get_bus_reduction_map(reduction))
+    err = try
+        POM._validate_prebuilt_exceptions(reduction, _bus_exceptions([8]))
+    catch e
+        e
+    end
+    @test err isa IS.ConflictingInputsError
+    @test occursin("Eliminated buses: 8.", err.msg)
+end
+
+@testset "The irreducible selector and its parts carry fixed names" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5")
+    exceptions = POM._ReductionExceptions(
+        Set([1, 2]),
+        Set{PSY.ACTransmission}(PSY.get_components(PSY.Line, sys)),
+        Set{PSY.TwoTerminalHVDC}(),
+    )
+    selector = POM._irreducible_selector(sys, exceptions)
+    @test IS.get_name(selector) == "irreducible_components"
+    @test Set(IS.get_name.(IS.get_groups(selector, sys))) ==
+          Set(["irreducible_bus_numbers", "irreducible_branches", "irreducible_hvdc_lines"])
+end
+
 @testset "PTDFNetworkData shares one reduction between PTDF and MODF" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    ybus =
-        POM._build_ybus(POM.SystemNetworkSource(), sys, Int[], POM.ScheduledComponents())
+    ybus = _ybus(POM.SystemNetworkSource(), sys)
     core = POM.PNM.VirtualFactorCore(
         ybus;
         system_uuid = PSY.get_system_uuid(sys),
@@ -78,8 +94,7 @@ end
 
 @testset "get_network_data_contingency_matrix errors without a contingency matrix" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    ybus =
-        POM._build_ybus(POM.SystemNetworkSource(), sys, Int[], POM.ScheduledComponents())
+    ybus = _ybus(POM.SystemNetworkSource(), sys)
 
     dcp_without = POM.DCPNetworkData(
         ybus,
@@ -102,12 +117,7 @@ end
 
 @testset "PrebuiltMatrixSource forwards its VirtualPTDF's own reduction" begin
     sys = PSB.build_system(PSITestSystems, "case11_network_reductions")
-    ybus = POM._build_ybus(
-        POM.SystemNetworkSource(POM.PNM.RadialReduction()),
-        sys,
-        Int[],
-        POM.ScheduledComponents(),
-    )
+    ybus = _ybus(POM.SystemNetworkSource(POM.PNM.RadialReduction()), sys)
     core = POM.PNM.VirtualFactorCore(
         ybus;
         system_uuid = PSY.get_system_uuid(sys),
@@ -117,7 +127,13 @@ end
 
     @test POM.get_matrix(source) === ptdf
     @test POM.PNM.RadialReduction() in POM._source_reductions(source)
-    @test !applicable(POM._build_ybus, source, sys, Int[], POM.ScheduledComponents())
+    @test !applicable(
+        POM._build_ybus,
+        source,
+        sys,
+        _bus_exceptions(),
+        POM.ScheduledComponents(),
+    )
 
     dense = POM.PNM.PTDF(ybus)
     @test_throws MethodError POM.PrebuiltMatrixSource(dense)
@@ -125,12 +141,7 @@ end
 
 @testset "PrebuiltCoreSource forwards the wrapped core's own reduction" begin
     sys = PSB.build_system(PSITestSystems, "case11_network_reductions")
-    ybus = POM._build_ybus(
-        POM.SystemNetworkSource(POM.PNM.RadialReduction()),
-        sys,
-        Int[],
-        POM.ScheduledComponents(),
-    )
+    ybus = _ybus(POM.SystemNetworkSource(POM.PNM.RadialReduction()), sys)
     core = POM.PNM.VirtualFactorCore(
         ybus;
         system_uuid = PSY.get_system_uuid(sys),
@@ -141,7 +152,13 @@ end
     @test POM._source_reductions(source) ==
           POM.PNM.get_applied_reductions(POM.PNM.get_network_reduction_data(core))
     @test POM.PNM.RadialReduction() in POM._source_reductions(source)
-    @test !applicable(POM._build_ybus, source, sys, Int[], POM.ScheduledComponents())
+    @test !applicable(
+        POM._build_ybus,
+        source,
+        sys,
+        _bus_exceptions(),
+        POM.ScheduledComponents(),
+    )
 end
 
 @testset "PTDF and MODF share one reduction after a real build" begin
@@ -173,6 +190,37 @@ end
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     @test IOM.get_network_matrix(get_network_model(get_template(model))) === vptdf
+end
+
+@testset "A prebuilt source restored from a factor file is rejected, naming what it lacks" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5")
+    path = joinpath(mktempdir(; cleanup = true), "factors.h5")
+    POM.PNM.to_hdf5(POM.PNM.VirtualPTDF(sys), path)
+    restored = POM.PNM.from_hdf5(POM.PNM.VirtualPTDF, path)
+    for source in (
+        POM.PrebuiltMatrixSource(restored),
+        POM.PrebuiltCoreSource(POM.PNM.get_core(restored)),
+    )
+        result = @test_throws IS.ConflictingInputsError POM._source_ybus(
+            source,
+            sys,
+            POM._ReductionExceptions(),
+            POM.ScheduledComponents(),
+        )
+        message = sprint(showerror, result.value)
+        @test occursin("restored from a factor file", message)
+        @test occursin("kept branches", message)
+    end
+    template = get_thermal_dispatch_template_network(
+        NetworkModel(
+            POM.PTDFNetworkModel;
+            network_source = POM.PrebuiltMatrixSource(restored),
+        ),
+    )
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.FAILED
+    @test occursin("restored from a factor file", read(IOM.get_log_file(model), String))
 end
 
 @testset "subnetworks is not a constructor keyword" begin
@@ -303,12 +351,7 @@ _bus_map(y) = POM.PNM.get_bus_reduction_map(POM.PNM.get_network_reduction_data(y
 @testset "ZeroImpedanceBranchReduction is accepted in the spec and reaches the Ybus" begin
     sys = PSB.build_system(PSITestSystems, "case11_network_reductions")
     zibr = _zibr(0.002)
-    ybus = POM._build_ybus(
-        POM.SystemNetworkSource(zibr),
-        sys,
-        Int[],
-        POM.ScheduledComponents(),
-    )
+    ybus = _ybus(POM.SystemNetworkSource(zibr), sys)
     @test POM.PNM.get_zero_impedance_reduction(_reductions(ybus)) == zibr
 end
 
@@ -317,12 +360,7 @@ end
     n(rt) =
         length(
             _bus_map(
-                POM._build_ybus(
-                    POM.SystemNetworkSource(_zibr(rt)),
-                    sys,
-                    Int[],
-                    POM.ScheduledComponents(),
-                ),
+                _ybus(POM.SystemNetworkSource(_zibr(rt)), sys),
             ),
         )
 
@@ -330,12 +368,7 @@ end
     # the default and 0.0005 must both merge nothing while 0.002 merges only some.
     @test length(
         _bus_map(
-            POM._build_ybus(
-                POM.SystemNetworkSource(),
-                sys,
-                Int[],
-                POM.ScheduledComponents(),
-            ),
+            _ybus(POM.SystemNetworkSource(), sys),
         ),
     ) == 11
     @test n(0.0005) == 11
@@ -345,30 +378,17 @@ end
 @testset "More than one ZeroImpedanceBranchReduction is rejected" begin
     sys = PSB.build_system(PSITestSystems, "case11_network_reductions")
     spec = POM.SystemNetworkSource(_zibr(0.001), _zibr(0.002))
-    @test_throws IS.ConflictingInputsError POM._build_ybus(
-        spec,
-        sys,
-        Int[],
-        POM.ScheduledComponents(),
-    )
+    @test_throws IS.ConflictingInputsError _ybus(spec, sys)
 end
 
 @testset "The zero-impedance entry composes with other reductions, in either order" begin
     sys = PSB.build_system(PSITestSystems, "case11_network_reductions")
     zibr = _zibr(0.001)
     radial = POM.PNM.RadialReduction()
-    first_ybus = POM._build_ybus(
-        POM.SystemNetworkSource(zibr, radial),
-        sys,
-        Int[],
-        POM.ScheduledComponents(),
-    )
-    last_ybus = POM._build_ybus(
-        POM.SystemNetworkSource(radial, zibr),
-        sys,
-        Int[],
-        POM.ScheduledComponents(),
-    )
+    first_ybus =
+        _ybus(POM.SystemNetworkSource(zibr, radial), sys)
+    last_ybus =
+        _ybus(POM.SystemNetworkSource(radial, zibr), sys)
 
     for y in (first_ybus, last_ybus)
         @test POM.PNM.has_radial_reduction(_reductions(y))
@@ -380,12 +400,7 @@ end
 @testset "A non-default zero-impedance setting round-trips through a prebuilt source" begin
     sys = PSB.build_system(PSITestSystems, "case11_network_reductions")
     zibr = _zibr(0.002)
-    ybus = POM._build_ybus(
-        POM.SystemNetworkSource(zibr),
-        sys,
-        Int[],
-        POM.ScheduledComponents(),
-    )
+    ybus = _ybus(POM.SystemNetworkSource(zibr), sys)
     core = POM.PNM.VirtualFactorCore(
         ybus;
         system_uuid = PSY.get_system_uuid(sys),
@@ -394,7 +409,7 @@ end
 
     @test zibr in POM._source_reductions(source)
 
-    rebuilt = POM._source_ybus(source, sys, Int[], POM.ScheduledComponents())
+    rebuilt = POM._source_ybus(source, sys, _bus_exceptions(), POM.ScheduledComponents())
     @test _bus_map(rebuilt) == _bus_map(core)
 end
 
@@ -496,8 +511,9 @@ end
     # Non-vacuity: the assertions below prove nothing on a system with no converters.
     @test !isempty(converters)
 
-    buses = Set{Int}()
-    POM._pin_dc_converter_buses!(buses, sys)
+    exceptions = _bus_exceptions()
+    POM._pin_dc_converter_buses!(exceptions, sys)
+    buses = exceptions.buses
     for converter in converters
         @test PSY.get_number(PSY.get_bus(converter)) in buses
     end
@@ -542,8 +558,7 @@ end
 
 @testset "Source tolerance reaches the factorization core" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    ybus =
-        POM._build_ybus(POM.SystemNetworkSource(), sys, Int[], POM.ScheduledComponents())
+    ybus = _ybus(POM.SystemNetworkSource(), sys)
 
     absolute = POM._factor_core(ybus, sys, 1e-4)
     @test POM.PNM.get_cutoff(absolute) == POM.PNM.AbsoluteCutoff(1e-4)
@@ -607,4 +622,167 @@ end
     nm = get_network_model(get_template(model))
     modf = IOM.get_contingency_matrix(nm)
     @test POM.PNM.get_cutoff(POM.PNM.get_core(modf)) == POM.PNM.AbsoluteCutoff(1e-4)
+end
+
+# The test VSC system, whose VSC line "1" joins buses 1 and 2, with a zero-impedance line
+# beside it on the same arc.
+function _vsc_sys_with_parallel_jumper()
+    sys = _generate_test_vsc_sys()
+    vsc = PSY.get_component(PSY.TwoTerminalVSCLine, sys, "1")
+    jumper = get_copied_line(PSY.get_component(PSY.Line, sys, "2"))
+    PSY.set_arc!(jumper, PSY.get_arc(vsc))
+    PSY.add_component!(sys, jumper)
+    _make_jumper!(sys, PSY.get_name(jumper))
+    return sys, vsc
+end
+
+_vsc_exceptions(vsc) = POM._ReductionExceptions(
+    Set(POM._hvdc_terminals(vsc)),
+    Set{PSY.ACTransmission}(),
+    Set{PSY.TwoTerminalHVDC}([vsc]),
+)
+
+@testset "A VSC line keeps a parallel zero-impedance branch from joining its terminals" begin
+    sys, vsc = _vsc_sys_with_parallel_jumper()
+    model = _build_vsc_model(_vsc_milp(), DCPNetworkModel, HiGHS_optimizer; sys = sys)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    @test _zero_impedance_survivor(model, 1) != _zero_impedance_survivor(model, 2)
+    reduction = POM.get_network_reduction(POM.get_network_model(IOM.get_template(model)))
+    @test POM.PNM.get_user_kept_hvdc_terminals(POM.PNM.get_reductions(reduction)) ==
+          Set([POM._hvdc_terminals(vsc)])
+end
+
+@testset "A prebuilt source that selected the VSC line rebuilds its Ybus" begin
+    sys, vsc = _vsc_sys_with_parallel_jumper()
+    ybus = POM.PNM.Ybus(
+        sys;
+        irreducible_components = PSY.make_selector(PSY.TwoTerminalVSCLine),
+    )
+    core = POM.PNM.VirtualFactorCore(ybus; system_uuid = PSY.get_system_uuid(sys))
+    source = POM.PrebuiltCoreSource(core)
+    @test POM._source_kept_hvdc_lines(POM.PNM.get_network_reduction_data(core), sys) ==
+          Set{PSY.TwoTerminalHVDC}([vsc])
+    rebuilt = POM._source_ybus(source, sys, _vsc_exceptions(vsc), POM.ScheduledComponents())
+    @test _bus_map(rebuilt) == _bus_map(core)
+end
+
+@testset "A prebuilt source that merged a VSC line's terminals names the line" begin
+    sys, vsc = _vsc_sys_with_parallel_jumper()
+    # Unavailable at the source's build, the line plays no part in its merge.
+    PSY.set_available!(vsc, false)
+    core = POM.PNM.VirtualFactorCore(
+        POM.PNM.Ybus(sys);
+        system_uuid = PSY.get_system_uuid(sys),
+    )
+    PSY.set_available!(vsc, true)
+    err = try
+        POM._validate_prebuilt_exceptions(
+            POM.PNM.get_network_reduction_data(core),
+            _vsc_exceptions(vsc),
+        )
+    catch e
+        e
+    end
+    @test err isa IS.ConflictingInputsError
+    @test occursin(
+        "Two-terminal HVDC lines whose terminals the matrix merges into one bus: \
+        TwoTerminalVSCLine \"1\".",
+        err.msg,
+    )
+end
+
+@testset "A prebuilt source that left a VSC line unselected passes when nothing joins its terminals" begin
+    sys = _generate_test_vsc_sys()
+    vsc = PSY.get_component(PSY.TwoTerminalVSCLine, sys, "1")
+    core = POM.PNM.VirtualFactorCore(
+        POM.PNM.Ybus(sys);
+        system_uuid = PSY.get_system_uuid(sys),
+    )
+    @test isnothing(
+        POM._validate_prebuilt_exceptions(
+            POM.PNM.get_network_reduction_data(core),
+            _vsc_exceptions(vsc),
+        ),
+    )
+end
+
+# c_sys5 with a generic HVDC line beside Line "1", which is made a zero-impedance jumper.
+function _c_sys5_with_hvdc_beside_jumper()
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"))
+    line = PSY.get_component(PSY.Line, sys, "1")
+    hvdc = PSY.TwoTerminalGenericHVDCLine(;
+        name = "hvdc_tie",
+        available = true,
+        active_power_flow = 0.0,
+        rating = 2.0,
+        rating_from = 2.0,
+        rating_to = 2.0,
+        reactive_power_limits_from = (min = -1.0, max = 1.0),
+        reactive_power_limits_to = (min = -1.0, max = 1.0),
+        arc = PSY.get_arc(line),
+        loss = PSY.LossCurve(PSY.LinearCurve(0.0), PSY.CU),
+        input_basis = u"CU",
+    )
+    PSY.add_component!(sys, hvdc)
+    _make_jumper!(sys, "1")
+    return sys, hvdc
+end
+
+# The components that the `irreducible_hvdc_lines` part of the irreducible selector selects.
+function _selected_hvdc_lines(sys, exceptions)
+    selector = POM._irreducible_selector(sys, exceptions)
+    group = only(
+        filter(
+            g -> IS.get_name(g) == "irreducible_hvdc_lines",
+            collect(IS.get_groups(selector, sys)),
+        ),
+    )
+    return Set{PSY.TwoTerminalHVDC}(PSY.get_components(group, sys))
+end
+
+@testset "An HVDC line in the NetworkModel selector builds beside a jumper" begin
+    sys, hvdc = _c_sys5_with_hvdc_beside_jumper()
+    network_model = NetworkModel(
+        DCPNetworkModel;
+        irreducible_components = PSY.make_selector(
+            PSY.TwoTerminalGenericHVDCLine,
+            "hvdc_tie",
+        ),
+    )
+    template = get_thermal_dispatch_template_network(network_model)
+    set_device_model!(template, PSY.TwoTerminalGenericHVDCLine, HVDCTwoTerminalLossless)
+
+    exceptions = POM._collect_reduction_exceptions(
+        sys,
+        network_model,
+        IOM.get_branch_models(template),
+        IOM.get_service_models(template),
+    )
+    @test exceptions.hvdc_lines == Set{PSY.TwoTerminalHVDC}([hvdc])
+    @test _selected_hvdc_lines(sys, exceptions) == Set{PSY.TwoTerminalHVDC}([hvdc])
+
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    terminals = POM._hvdc_terminals(hvdc)
+    @test _zero_impedance_survivor(model, terminals[1]) !=
+          _zero_impedance_survivor(model, terminals[2])
+    reduction = POM.get_network_reduction(POM.get_network_model(IOM.get_template(model)))
+    @test POM.PNM.get_user_kept_hvdc_terminals(POM.PNM.get_reductions(reduction)) ==
+          Set([terminals])
+end
+
+@testset "An outaged HVDC line reaches the irreducible selector" begin
+    sys, hvdc = _c_sys5_with_hvdc_beside_jumper()
+    outage = PSY.FixedForcedOutage(; outage_status = 1.0)
+    PSY.add_supplemental_attribute!(sys, hvdc, outage)
+    dm = DeviceModel(PSY.Line, POM.SecurityConstrainedStaticBranch)
+    IOM.get_outages(dm)[IS.get_id(outage)] = Dict{DataType, Set{String}}()
+
+    exceptions = POM._ReductionExceptions()
+    POM._pin_outage_buses!(exceptions, dm, sys)
+    @test exceptions.hvdc_lines == Set{PSY.TwoTerminalHVDC}([hvdc])
+    @test Set(POM._hvdc_terminals(hvdc)) ⊆ exceptions.buses
+    @test _selected_hvdc_lines(sys, exceptions) == Set{PSY.TwoTerminalHVDC}([hvdc])
 end

@@ -323,7 +323,7 @@ end
             ac_control_from = ac_from_mode,
             ac_setpoint_from = 1.0,
             ac_control_to = ac_to_mode,
-            ac_setpoint_to = 0.0,
+            ac_setpoint_to = 1.0,
         )
         template = _vsc_reactive_template(ACRNetworkModel)
         model = DecisionModel(
@@ -551,5 +551,107 @@ end
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     for t in IOM.get_time_steps(container)
         @test isapprox(JuMP.value(p_tf[name, t]), -p_sp; atol = 1e-5)
+    end
+end
+
+@testset "VoltageControlVSC pins the bus a zero-impedance merge kept for its terminal" begin
+    # The "to" terminal nodeB (PQ) is tied to nodeC (PV) by a zero-impedance line "4",
+    # so the merge keeps nodeC and the terminal's AC voltage control pins nodeC.
+    setpoint = 1.02
+    for network_formulation in (ACPNetworkModel, ACRNetworkModel, LPACCNetworkModel)
+        sys = _build_vsc_reactive_sys(;
+            ac_control_to = VSCACControlModes.AC_VOLTAGE,
+            ac_setpoint_to = setpoint,
+        )
+        _make_jumper!(sys, "4")
+        model = DecisionModel(
+            _vsc_reactive_template(network_formulation), sys;
+            optimizer = ipopt_optimizer,
+        )
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+        @test _zero_impedance_survivor(model, 2) == 3
+        _test_bus_voltage_pinned(
+            IOM.get_optimization_container(model), network_formulation, "nodeC",
+            setpoint, TwoTerminalVSCLine, "1", "to",
+        )
+        if network_formulation === ACPNetworkModel
+            @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+        end
+    end
+end
+
+# The "to" terminal regulates nodeB and the "from" terminal regulates nodeC remotely; the
+# zero-impedance line "4" merges nodeB into nodeC, so both terminals act on nodeC's voltage.
+function _vsc_two_terminals_behind_jumper_sys(setpoint_b, setpoint_c)
+    sys = _build_vsc_reactive_sys(;
+        ac_control_to = VSCACControlModes.AC_VOLTAGE,
+        ac_setpoint_to = setpoint_b,
+    )
+    nodeC = get_component(ACBus, sys, "nodeC")
+    set_voltage_setpoint!(nodeC, setpoint_c)
+    set_remote_regulated_bus_from!(get_component(TwoTerminalVSCLine, sys, "1"), nodeC)
+    _make_jumper!(sys, "4")
+    return sys
+end
+
+@testset "_voltage_regulators yields a fixed setpoint for each AC_VOLTAGE terminal" begin
+    sys = _vsc_two_terminals_behind_jumper_sys(1.02, 1.04)
+    device_model = DeviceModel(TwoTerminalVSCLine, VoltageControlVSC)
+    regulators = sort!(
+        POM._voltage_regulators(device_model, sys, NetworkModel(ACPNetworkModel));
+        by = r -> r.name,
+    )
+    @test [(r.name, PSY.get_name(r.bus), r.fixed, r.min, r.max) for r in regulators] ==
+          [("1_from", "nodeC", true, 1.04, 1.04), ("1_to", "nodeB", true, 1.02, 1.02)]
+end
+
+@testset "VoltageControlVSC terminals with different setpoints on one zero-impedance group are rejected" begin
+    for network_formulation in (ACPNetworkModel, LPACCNetworkModel)
+        sys = _vsc_two_terminals_behind_jumper_sys(1.02, 1.04)
+        model = DecisionModel(
+            _vsc_reactive_template(network_formulation), sys;
+            optimizer = ipopt_optimizer,
+        )
+        log = _failed_build_log(model)
+        @test occursin("ConflictingInputsError", log)
+        @test occursin(
+            "nodeC (3) carries one voltage variable for the voltage regulators",
+            log,
+        )
+        @test occursin(
+            "TwoTerminalVSCLine 1_from at nodeC (3) fixes |V| = 1.04 pu",
+            log,
+        )
+        @test occursin("TwoTerminalVSCLine 1_to at nodeB (2) fixes |V| = 1.02 pu", log)
+        @test occursin("the fixed setpoints range from 1.02 to 1.04 pu", log)
+    end
+end
+
+@testset "a terminal's RegulatedVoltageMagnitude carries its merge group's voltage limits" begin
+    # The "to" terminal of VSC line "1" sits on nodeB, which the zero-impedance line "4"
+    # merges into nodeC; it controls reactive power, so its aux variable keeps its bounds.
+    sys = _build_vsc_reactive_sys()
+    for (name, lo, hi) in (("nodeB", 0.95, 1.08), ("nodeC", 0.92, 1.05))
+        set_voltage_limits!(
+            get_component(ACBus, sys, name),
+            (min = lo * u"CU", max = hi * u"CU"),
+        )
+    end
+    _make_jumper!(sys, "4")
+    model = DecisionModel(
+        _vsc_reactive_template(ACRNetworkModel), sys;
+        optimizer = ipopt_optimizer,
+    )
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    @test _zero_impedance_survivor(model, 2) == 3
+    container = IOM.get_optimization_container(model)
+    vm_reg =
+        IOM.get_variable(container, POM.RegulatedVoltageMagnitude, TwoTerminalVSCLine, "to")
+    for t in IOM.get_time_steps(container)
+        @test !JuMP.is_fixed(vm_reg["1", t])
+        @test JuMP.lower_bound(vm_reg["1", t]) ≈ 0.95
+        @test JuMP.upper_bound(vm_reg["1", t]) ≈ 1.05
     end
 end

@@ -157,10 +157,11 @@ end
         )
     branch_models[nameof(PSY.Line)] = dm
 
-    irreducible_buses = Set{Int}()
+    exceptions = POM._ReductionExceptions()
     for m in values(branch_models)
-        POM._pin_outage_buses!(irreducible_buses, m, sys)
+        POM._pin_outage_buses!(exceptions, m, sys)
     end
+    irreducible_buses = exceptions.buses
 
     monitored_arc = PSY.get_arc(monitored_only_line)
     outaged_arc = PSY.get_arc(outaged_line)
@@ -172,6 +173,10 @@ end
     # Outaged component endpoints must also be present (N3 fix).
     @test PSY.get_number(PSY.get_from(outaged_arc)) in irreducible_buses
     @test PSY.get_number(PSY.get_to(outaged_arc)) in irreducible_buses
+
+    # Both branches also keep their arcs.
+    @test exceptions.branches ==
+          Set{PSY.ACTransmission}([outaged_line, monitored_only_line])
 end
 
 @testset "Outage on a non-SC device pins nothing" begin
@@ -198,12 +203,12 @@ end
     # `_pin_outage_buses!` skips it.
     branch_models[nameof(PSY.Line)] = dm
 
-    irreducible_buses = Set{Int}()
+    exceptions = POM._ReductionExceptions()
     for m in values(branch_models)
-        POM._pin_outage_buses!(irreducible_buses, m, sys)
+        POM._pin_outage_buses!(exceptions, m, sys)
     end
 
-    @test isempty(irreducible_buses)
+    @test isempty(exceptions)
 end
 
 @testset "A planned outage does not pin buses" begin
@@ -218,9 +223,9 @@ end
     )
     set_device_model!(template, DeviceModel(PSY.Line, POM.SecurityConstrainedStaticBranch))
     POM._build_device_model_outages!(template, sys)
-    irreducible_buses = Set{Int}()
+    exceptions = POM._ReductionExceptions()
     for m in values(IOM.get_branch_models(template))
-        POM._pin_outage_buses!(irreducible_buses, m, sys)
+        POM._pin_outage_buses!(exceptions, m, sys)
     end
-    @test isempty(irreducible_buses)
+    @test isempty(exceptions)
 end

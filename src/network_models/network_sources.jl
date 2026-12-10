@@ -73,7 +73,32 @@ _source_reductions(source::PrebuiltCoreSource) =
 
 "The buses an already-applied reduction kept: its irreducible buses, which include the buses of its closed switches and scheduled branches."
 _source_irreducible_buses(reduction::PNM.NetworkReductionData) =
-    collect(Int, PNM.get_reduction_exempt_buses(PNM.get_reductions(reduction)))
+    copy(PNM.get_reduction_exempt_buses(PNM.get_reductions(reduction)))
+
+"The AC branches whose arcs an already-applied reduction was built to keep."
+function _source_kept_branches(reduction::PNM.NetworkReductionData, sys::PSY.System)
+    ids = PNM.get_user_kept_branches(PNM.get_reductions(reduction))
+    branches = Set{PSY.ACTransmission}()
+    for branch in PSY.get_components(PSY.ACTransmission, sys)
+        IS.get_id(branch) in ids && push!(branches, branch)
+    end
+    return branches
+end
+
+"The HVDC lines whose terminals an already-applied reduction was built to keep apart."
+function _source_kept_hvdc_lines(reduction::PNM.NetworkReductionData, sys::PSY.System)
+    terminals = PNM.get_user_kept_hvdc_terminals(PNM.get_reductions(reduction))
+    lines = Set{PSY.TwoTerminalHVDC}()
+    for line in PSY.get_available_components(PSY.TwoTerminalHVDC, sys)
+        _hvdc_terminals(line) in terminals && push!(lines, line)
+    end
+    return lines
+end
+
+function _hvdc_terminals(line::PSY.TwoTerminalHVDC)
+    arc = PSY.get_arc(line)
+    return (PSY.get_number(PSY.get_from(arc)), PSY.get_number(PSY.get_to(arc)))
+end
 
 # The sparsification cutoff for a core this build factorizes itself. A prebuilt source
 # carries a core whose cutoff the caller already fixed, so it falls back to PNM's auto
@@ -93,52 +118,66 @@ _removes_buses_unmapped(source::SystemNetworkSource) =
 _removes_buses_unmapped(::IOM.AbstractNetworkSource) = false
 
 # PNM takes the irreducible buses only as a selector, and a filter selector needs a
-# `Function`. This callable struct carries the collected bus numbers back to PNM.
+# `Function`. These callable structs carry the collected exceptions back to PNM.
 struct _BusNumberFilter <: Function
     numbers::Set{Int}
 end
 
 (f::_BusNumberFilter)(bus::PSY.ACBus) = PSY.get_number(bus) in f.numbers
 
-# Selects each scheduled branch by type and name.
-_scheduled_branch_selector(scheduled::ScheduledComponents) = PSY.make_selector(
-    (
-        PSY.make_selector(typeof(branch), PSY.get_name(branch)) for
-        branch in get_scheduled_branches(scheduled)
-    )...,
-)
+struct _ComponentFilter{T <: PSY.Component} <: Function
+    components::Set{T}
+end
 
-# The buses PNM keeps for the scheduled branches under its `irreducible_components` rule: the
-# end buses of each available branch's arcs.
-_scheduled_branch_buses(sys::PSY.System, scheduled::ScheduledComponents) =
-    PNM.get_irreducible_bus_numbers(sys, _scheduled_branch_selector(scheduled))
+(f::_ComponentFilter)(component::PSY.Component) = component in f.components
 
-# The irreducible buses of the build: `exceptions` and the buses of the scheduled branches,
-# which the reductions keep so each scheduled branch stays an arc. The selector drops an
-# unknown bus number without a message, so check the numbers first.
-function _irreducible_component_selector(
-    sys::PSY.System,
-    exceptions::Vector{Int},
-    scheduled::ScheduledComponents,
-)
-    numbers = union!(Set{Int}(exceptions), _scheduled_branch_buses(sys, scheduled))
-    unmatched = setdiff(numbers, PSY.get_bus_numbers(sys))
+# The build's reduction exceptions plus the scheduled branches, pinned like any other branch:
+# each available one keeps its arc through every reduction. PNM keeps the buses its ends merge
+# into from the radial and degree-two reductions; the zero-impedance merge can still join each
+# end into a neighbouring bus.
+function _with_scheduled_branches(exc::_ReductionExceptions, scheduled::ScheduledComponents)
+    _has_scheduled_branches(scheduled) || return exc
+    with_scheduled = _ReductionExceptions(exc.buses, copy(exc.branches), exc.hvdc_lines)
+    for branch in get_scheduled_branches(scheduled)
+        _push_kept_components!(with_scheduled, branch)
+    end
+    return with_scheduled
+end
+
+# The selector drops an unknown bus number without a message, so check the numbers first.
+function _irreducible_selector(sys::PSY.System, exc::_ReductionExceptions)
+    unmatched = setdiff(exc.buses, PSY.get_bus_numbers(sys))
     isempty(unmatched) || throw(
         IS.ConflictingInputsError(
             "Irreducible bus numbers $(sort!(collect(unmatched))) match no ACBus in the \
             system.",
         ),
     )
+    # Without a name, a filter selector is named by printing its filter, and with it every
+    # pinned bus and branch: on a large system that alone stalls the build.
     return PSY.make_selector(
-        _BusNumberFilter(numbers),
-        PSY.ACBus;
-        name = "irreducible_buses",
+        PSY.make_selector(
+            _BusNumberFilter(copy(exc.buses)),
+            PSY.ACBus;
+            name = "irreducible_bus_numbers",
+        ),
+        PSY.make_selector(
+            _ComponentFilter(copy(exc.branches)),
+            PSY.ACTransmission;
+            name = "irreducible_branches",
+        ),
+        PSY.make_selector(
+            _ComponentFilter(copy(exc.hvdc_lines)),
+            PSY.TwoTerminalHVDC;
+            name = "irreducible_hvdc_lines",
+        );
+        name = "irreducible_components",
     )
 end
 
 #=
 The scheduled components a formulation's base network reads: it closes the scheduled
-switches and keeps the buses of scheduled branches out of reductions. Only formulations that
+switches and keeps the arc of each scheduled branch. Only formulations that
 resolve a `PNM.TopologySequence` read them; every other formulation ignores branch
 schedules, so its base network holds each switch in its data state.
 =#
@@ -152,16 +191,15 @@ _network_scheduled_components(
 function _build_ybus(
     source::SystemNetworkSource,
     sys::PSY.System,
-    exceptions::Vector{Int},
+    exc::_ReductionExceptions,
     scheduled::ScheduledComponents,
 )
     return PNM.Ybus(
         sys;
         network_reductions = source.reductions,
-        irreducible_components = _irreducible_component_selector(
+        irreducible_components = _irreducible_selector(
             sys,
-            exceptions,
-            scheduled,
+            _with_scheduled_branches(exc, scheduled),
         ),
         closed_switches = get_scheduled_switches(scheduled),
     )
@@ -170,15 +208,14 @@ end
 function _build_ybus(
     ::IOM.DefaultNetworkSource,
     sys::PSY.System,
-    exceptions::Vector{Int},
+    exc::_ReductionExceptions,
     scheduled::ScheduledComponents,
 )
     return PNM.Ybus(
         sys;
-        irreducible_components = _irreducible_component_selector(
+        irreducible_components = _irreducible_selector(
             sys,
-            exceptions,
-            scheduled,
+            _with_scheduled_branches(exc, scheduled),
         ),
         closed_switches = get_scheduled_switches(scheduled),
     )

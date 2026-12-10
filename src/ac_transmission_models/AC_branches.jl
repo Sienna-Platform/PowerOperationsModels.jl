@@ -1945,14 +1945,11 @@ function _add_voltage_control_constraints!(
     _foreach_branch(branches) do rep
         cont_lims = _quantity_limits(rep)
         bus = _regulated_bus(rep)
-        bus_name = PSY.get_name(bus)
-        bus_lims = PSY.get_voltage_limits(bus, u"CU")
-        (bus_lims.min <= cont_lims.min <= cont_lims.max <= bus_lims.max) || error(
-            "Bus voltage limits for $bus_name disagree with control limits for circuit $(rep.name).",
-        )
+        kept_name =
+            _voltage_bus_name(network_model, bus, "regulated bus of circuit $(rep.name)")
 
         lims = _voltage_limits(cont_lims, network_model)
-        vm = _voltage_magnitude(container, bus_name, network_model)
+        vm = _voltage_magnitude(container, kept_name, network_model)
         for t in time_steps
             cons[rep.name, 1, t] = JuMP.@constraint(jump_model, vm[t] >= lims.min)
             cons[rep.name, 2, t] = JuMP.@constraint(jump_model, vm[t] <= lims.max)

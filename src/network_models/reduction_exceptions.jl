@@ -1,12 +1,64 @@
 #=
-Buses that must survive PNM network reductions because something the template models
-is pinned to them. One rule per method.
+Buses and branches that must survive PNM network reductions because something the template
+models is pinned to them. One rule per method.
 
-This set is the sole authority on reduction exceptions: the buses of the components that the
-`irreducible_components` selector of the `NetworkModel` selects, plus the buses these rules derive. PNM's own `_collect_protected_buses`
-protects every system Outage; this protects only what the template actually models, so a
+This set is the sole authority on reduction exceptions: the components that the
+`irreducible_components` selector of the `NetworkModel` selects, plus the buses, branches and
+two-terminal HVDC lines these rules derive. A pinned AC branch in the base network keeps its
+arc: the reduction never merges its two ends. An unavailable branch, or an open switch that is
+not scheduled, is not in the network and pins its buses only. A pinned two-terminal HVDC line
+keeps its two terminals apart the same way; PNM throws when a zero-impedance path joins the
+terminals of an HVDC line nobody pinned. PNM's own `VirtualMODF(sys)` protects the buses and
+arcs of every system Outage; this protects only what the template actually models, so a
 contingency the model never enforces cannot block a reduction.
 =#
+
+struct _ReductionExceptions
+    buses::Set{Int}
+    branches::Set{PSY.ACTransmission}
+    hvdc_lines::Set{PSY.TwoTerminalHVDC}
+end
+
+function _ReductionExceptions(buses::Set{Int} = Set{Int}())
+    return _ReductionExceptions(
+        buses,
+        Set{PSY.ACTransmission}(),
+        Set{PSY.TwoTerminalHVDC}(),
+    )
+end
+
+Base.isempty(exc::_ReductionExceptions) =
+    isempty(exc.buses) && isempty(exc.branches) && isempty(exc.hvdc_lines)
+
+# Whether PNM stamps `branch` in the base network, which is where a kept branch keeps its arc:
+# available, and for a switch closed by its status. A scheduled switch is closed through
+# `closed_switches`, which keeps its arc in PNM on its own.
+_in_base_network(branch::PSY.ACTransmission) = PSY.get_available(branch)
+
+function _in_base_network(switch::PSY.DiscreteControlledACBranch)
+    return PSY.get_available(switch) &&
+           PSY.get_branch_status(switch) == PSY.DiscreteControlledBranchStatus.CLOSED
+end
+
+# An AC branch in the base network keeps its arc, and an available two-terminal HVDC line
+# keeps its terminals apart; every other component pins buses only.
+function _push_kept_components!(exc::_ReductionExceptions, branch::PSY.ACTransmission)
+    _in_base_network(branch) && push!(exc.branches, branch)
+    return
+end
+
+function _push_kept_components!(exc::_ReductionExceptions, line::PSY.TwoTerminalHVDC)
+    PSY.get_available(line) && push!(exc.hvdc_lines, line)
+    return
+end
+
+_push_kept_components!(::_ReductionExceptions, ::PSY.Component) = nothing
+
+function _push_component_buses!(exc::_ReductionExceptions, component::PSY.Component)
+    _push_component_buses!(exc.buses, component)
+    _push_kept_components!(exc, component)
+    return
+end
 
 function _push_component_buses!(
     buses::Set{Int},
@@ -62,20 +114,24 @@ function _collect_reduction_exceptions(
     @debug "Collecting reduction exceptions" _group =
         IOM.LOG_GROUP_NETWORK_CONSTRUCTION
     # Seeded with the caller's own selection; the template's rules add to them.
-    buses = PNM.get_irreducible_bus_numbers(sys, get_irreducible_components(network_model))
-    _pin_dc_converter_buses!(buses, sys)
-    _pin_regulated_buses!(buses, sys)
-    _pin_distribution_factor_buses!(buses, network_model, sys)
+    selector = get_irreducible_components(network_model)
+    exc = _ReductionExceptions(PNM.get_irreducible_bus_numbers(sys, selector))
+    for component in PSY.get_available_components(selector, sys)
+        _push_kept_components!(exc, component)
+    end
+    _pin_dc_converter_buses!(exc, sys)
+    _pin_regulated_buses!(exc, sys)
+    _pin_distribution_factor_buses!(exc, network_model, sys)
     for m in values(branch_models)
-        _pin_time_series_branch_buses!(buses, m, sys)
-        _pin_outage_buses!(buses, m, sys)
-        _pin_transformer_controls!(buses, m, sys, network_model)
+        _pin_time_series_branch_buses!(exc, m, sys)
+        _pin_outage_buses!(exc, m, sys)
+        _pin_transformer_controls!(exc, m, sys, network_model)
     end
     for m in values(service_models)
-        _pin_interface_branch_buses!(buses, m)
-        _pin_outage_buses!(buses, m, sys)
+        _pin_interface_branch_buses!(exc, m)
+        _pin_outage_buses!(exc, m, sys)
     end
-    return collect(buses)
+    return exc
 end
 
 # A branch in a modeled TransmissionInterface pins both its endpoints: the interface's flow
@@ -84,46 +140,55 @@ end
 # term to read. Reads the contributing devices `finalize_template!` populated, so only the
 # interfaces the template models are pinned, and only their branch-typed contributors.
 function _pin_interface_branch_buses!(
-    buses::Set{Int},
+    exc::_ReductionExceptions,
     m::ServiceModel{<:PSY.TransmissionInterface},
 )
     for branch in get_contributing_devices(m)
-        _push_component_buses!(buses, branch)
+        _push_component_buses!(exc, branch)
     end
     return
 end
 
-_pin_interface_branch_buses!(::Set{Int}, ::ServiceModel) = nothing
+_pin_interface_branch_buses!(::_ReductionExceptions, ::ServiceModel) = nothing
 
-# A converter's AC terminal must survive the reduction. Merging one away drops the
-# converter from the model without a word, so this is keyed on the system rather than on a
+# A converter's AC terminal must survive the radial, degree-two and Ward reductions:
+# removing one drops the converter from the model without a word. A zero-impedance branch
+# can still merge the terminal into a neighbour; the converter then reads the voltage of,
+# and injects at, the bus the merge kept, which is exact because merged buses share one
+# voltage. The two terminals of a VSC line are never merged into one bus: its from and to
+# converters regulate their own terminals and the DC link carries power between them, so a
+# zero-impedance branch that would join them keeps its arc. This rule does not pin LCC or
+# generic two-terminal HVDC lines: a zero-impedance path between their terminals is a data
+# error, and PNM throws on it, as PowerFlows does. Keyed on the system rather than on a
 # DeviceModel — the exposure exists whether or not the template happens to model the
-# converter's type. Unconditional, unlike PowerFlows' matching set, which skips `g == 0`
-# VSC lines because it treats an open DC link as unmodelable; POM builds device models for
+# converter's type. Unconditional, unlike PowerFlows' matching set, which skips `g == 0` VSC
+# lines because it treats an open DC link as unmodelable; POM builds device models for
 # whatever the template declares and has no such exclusion.
-function _pin_dc_converter_buses!(buses::Set{Int}, sys::PSY.System)
+function _pin_dc_converter_buses!(exc::_ReductionExceptions, sys::PSY.System)
     for line in PSY.get_available_components(PSY.TwoTerminalVSCLine, sys)
-        _push_component_buses!(buses, line)
+        _push_component_buses!(exc, line)
     end
     for converter in PSY.get_available_components(PSY.InterconnectingConverter, sys)
-        _push_component_buses!(buses, converter)
+        _push_component_buses!(exc, converter)
     end
     return
 end
 
 # The voltage-control builders read the voltage variables of a regulated bus, so that bus
-# must survive the reduction. The key is the system for the same reason as above. Without a
-# remote bus, the resolvers return the device terminal.
-function _pin_regulated_buses!(buses::Set{Int}, sys::PSY.System)
+# must survive the radial, degree-two and Ward reductions. A zero-impedance branch can still
+# merge it into a neighbour; the builders then read the bus the merge kept, at the same
+# voltage. The key is the system for the same reason as above. Without a remote bus, the
+# resolvers return the device terminal.
+function _pin_regulated_buses!(exc::_ReductionExceptions, sys::PSY.System)
     for line in PSY.get_available_components(PSY.TwoTerminalVSCLine, sys)
-        _push_component_buses!(buses, _vsc_regulated_bus_from(line))
-        _push_component_buses!(buses, _vsc_regulated_bus_to(line))
+        _push_component_buses!(exc, _vsc_regulated_bus_from(line))
+        _push_component_buses!(exc, _vsc_regulated_bus_to(line))
     end
     for converter in PSY.get_available_components(PSY.InterconnectingConverter, sys)
-        _push_component_buses!(buses, _ic_regulated_bus(converter))
+        _push_component_buses!(exc, _ic_regulated_bus(converter))
     end
     for device in PSY.get_available_components(PSY.FACTSControlDevice, sys)
-        _push_component_buses!(buses, _facts_regulated_bus(device))
+        _push_component_buses!(exc, _facts_regulated_bus(device))
     end
     return
 end
@@ -137,7 +202,7 @@ end
 # reduction already; the zone load checks each bus against it. The labels come from the
 # series metadata; the container, which picks the series, does not exist yet.
 function _pin_distribution_factor_buses!(
-    buses::Set{Int},
+    exc::_ReductionExceptions,
     network_model::NetworkModel,
     sys::PSY.System,
 )
@@ -149,11 +214,11 @@ function _pin_distribution_factor_buses!(
         PSY.has_time_series(zone, LOAD_ZONE_LOAD_TS_NAME) || continue
         members = get_member_buses(sys, zone)
         if length(members) == 1
-            push!(buses, PSY.get_number(only(members)))
+            push!(exc.buses, PSY.get_number(only(members)))
         end
         for md in IS.list_time_series_metadata(zone; name = DISTRIBUTION_FACTOR_TS_NAME)
             for axis in IS.get_value_axes(md)
-                axis.name == "bus" && union!(buses, axis.labels)
+                axis.name == "bus" && union!(exc.buses, axis.labels)
             end
         end
     end
@@ -170,7 +235,7 @@ end
 # A branch carrying a rating time series pins both its endpoints, so the
 # reduction cannot merge away the bus a time-varying limit is applied at.
 function _pin_time_series_branch_buses!(
-    ::Set{Int},
+    ::_ReductionExceptions,
     m::DeviceModel{PSY.ThreeWindingTransformer},
     ::PSY.System,
 )
@@ -181,7 +246,7 @@ function _pin_time_series_branch_buses!(
 end
 
 function _pin_time_series_branch_buses!(
-    buses::Set{Int},
+    exc::_ReductionExceptions,
     m::DeviceModel{T},
     sys::PSY.System,
 ) where {T <: PSY.ACTransmission}
@@ -196,32 +261,32 @@ function _pin_time_series_branch_buses!(
         ts_name = ts_names[P]
         for branch in PSY.get_available_components(T, sys)
             _has_rating_time_series(branch, ts_name) || continue
-            _push_component_buses!(buses, branch)
+            _push_component_buses!(exc, branch)
         end
     end
     return
 end
 
 _pin_time_series_branch_buses!(
-    ::Set{Int},
+    ::_ReductionExceptions,
     ::DeviceModel,
     ::PSY.System,
 ) = nothing
 
-function _pin_outage_buses!(buses::Set{Int}, m::DeviceModel, sys::PSY.System)
+function _pin_outage_buses!(exc::_ReductionExceptions, m::DeviceModel, sys::PSY.System)
     IOM.supports_outages(get_formulation(m)) || return
     for outage_id in keys(get_outages(m))
         outage = PSY.get_supplemental_attribute(sys, outage_id)
-        _pin_monitored_buses!(buses, outage, sys)
+        _pin_monitored_buses!(exc, outage, sys)
         for component in PSY.get_associated_components(sys, outage)
-            _push_component_buses!(buses, component)
+            _push_component_buses!(exc, component)
         end
     end
     return
 end
 
 function _pin_outage_buses!(
-    buses::Set{Int},
+    exc::_ReductionExceptions,
     m::ServiceModel{
         <:PSY.OnlineReserve{PSY.ReserveUp},
         <:AbstractSecurityConstrainedReservesFormulation,
@@ -230,17 +295,17 @@ function _pin_outage_buses!(
 )
     for service in _services_with_contributors(m, sys)
         for outage in PSY.get_supplemental_attributes(PSY.UnplannedOutage, service)
-            _pin_monitored_buses!(buses, outage, sys)
+            _pin_monitored_buses!(exc, outage, sys)
         end
     end
     return
 end
 
-_pin_outage_buses!(::Set{Int}, ::ServiceModel, ::PSY.System) =
+_pin_outage_buses!(::_ReductionExceptions, ::ServiceModel, ::PSY.System) =
     nothing
 
 function _pin_monitored_buses!(
-    buses::Set{Int},
+    exc::_ReductionExceptions,
     outage::PSY.UnplannedOutage,
     sys::PSY.System,
 )
@@ -251,7 +316,7 @@ function _pin_monitored_buses!(
                 "Monitored component with UUID $uuid on outage $(IS.get_id(outage)) is not found in the system.",
             ),
         )
-        _push_component_buses!(buses, component)
+        _push_component_buses!(exc, component)
     end
     return
 end
@@ -263,7 +328,7 @@ _warn_circuit(o, m) =
 # A transformer circuit with a bus-based control objective on a transformer
 # with controls enabled must not be reduced away, nor can its regulated bus.
 function _pin_transformer_controls!(
-    buses::Set{Int},
+    exc::_ReductionExceptions,
     m::DeviceModel{<:_TRANSFORMERS, <:_CONTROL_FORMULATIONS},
     sys::PSY.System,
     network_model::NetworkModel{N},
@@ -300,14 +365,20 @@ function _pin_transformer_controls!(
                 _warn_circuit(obj, "this control is not yet implemented.")
                 continue
             end
-            _push_component_buses!(buses, circuit)
+            _push_component_buses!(exc.buses, circuit)
+            _push_kept_components!(exc, transformer)
             if PSY.get_control_objective(circuit) === _VOLTAGE_CONTROL
-                push!(buses, PSY.get_number(_regulated_bus(circuit)))
+                push!(exc.buses, PSY.get_number(_regulated_bus(circuit)))
             end
         end
     end
     return
 end
 
-_pin_transformer_controls!(::Set{Int}, ::DeviceModel, ::PSY.System, ::NetworkModel) =
+_pin_transformer_controls!(
+    ::_ReductionExceptions,
+    ::DeviceModel,
+    ::PSY.System,
+    ::NetworkModel,
+) =
     nothing

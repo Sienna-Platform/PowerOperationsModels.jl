@@ -49,6 +49,135 @@ function _compute_bus_name_number_pairs(sys::PSY.System, network_model::NetworkM
     end
 end
 
+# Every retained bus carries its own voltage. A zero-impedance merge joins buses at one
+# voltage, so a bus it merged away is carried by the retained bus its group kept. A bus that
+# a radial, degree-two or Ward reduction removed, or an unavailable bus, has no entry. On a
+# network with voltage variables, each retained bus also records the voltage limits its
+# variables carry: the intersection of the limits of every bus in its merge group.
+function _set_voltage_bus_names!(sys::PSY.System, network_model::NetworkModel{N}) where {N}
+    _set_voltage_bus_names!(nodal_active_balance_style(N), sys, network_model)
+    return
+end
+
+_set_voltage_bus_names!(::AggregatedActiveBalance, ::PSY.System, ::NetworkModel) = nothing
+
+function _set_voltage_bus_names!(
+    ::NamedBusActiveBalance,
+    sys::PSY.System,
+    network_model::NetworkModel,
+)
+    tracker = get_reduced_branch_tracker(network_model)
+    names = get_voltage_bus_names(tracker)
+    bus_by_number = _bus_by_number(sys)
+    groups = Dict{Int, Vector{PSY.ACBus}}()
+    for (name, number) in _bus_name_number_pairs(sys, network_model)
+        names[number] = name
+        groups[number] = [bus_by_number[number]]
+    end
+    merge_map = PNM.get_zero_impedance_merge_map(get_network_reduction(network_model))
+    for (merged, kept) in merge_map
+        if merged != kept && haskey(names, kept)
+            names[merged] = names[kept]
+            push!(groups[kept], bus_by_number[merged])
+        end
+    end
+    if _has_voltage_variables(network_model)
+        limits = get_bus_voltage_limits(tracker)
+        for group in values(groups)
+            limits[PSY.get_name(first(group))] = _intersect_voltage_limits(group)
+        end
+    end
+    return
+end
+
+# A bus as messages name it: its name, which usually reads "Bus ..." already, and number.
+_bus_label(bus::PSY.ACBus) = "$(PSY.get_name(bus)) ($(PSY.get_number(bus)))"
+
+# The name of the retained bus whose voltage variables carry the voltage of `bus`; `role`
+# names what reads that voltage, for the error.
+function _voltage_bus_name(network_model::NetworkModel, bus::PSY.ACBus, role::String)
+    names = get_voltage_bus_names(get_reduced_branch_tracker(network_model))
+    number = PSY.get_number(bus)
+    if !haskey(names, number)
+        error(
+            "$(_bus_label(bus)), the $(role), has no voltage \
+             variables: it is unavailable, or it was absorbed by a network reduction \
+             (radial, degree-two or Ward) rather than merged by a zero-impedance branch. \
+             Select the bus with the NetworkModel's `irreducible_components` selector or \
+             remove the voltage-coupled model.",
+        )
+    end
+    return names[number]
+end
+
+# The voltage-magnitude limits, in per unit, that the voltage variables of the retained bus
+# `bus_name` carry, recorded by `_set_voltage_bus_names!`.
+function _bus_voltage_limits(network_model::NetworkModel, bus_name::String)
+    return get_bus_voltage_limits(get_reduced_branch_tracker(network_model))[bus_name]
+end
+
+# `group` starts with the kept bus; the others are the buses merged into it.
+function _intersect_voltage_limits(group::Vector{PSY.ACBus})
+    lower = maximum(PSY.get_voltage_limits(b, u"CU").min for b in group)
+    upper = minimum(PSY.get_voltage_limits(b, u"CU").max for b in group)
+    if lower > upper
+        kept = first(group)
+        members = sort(group; by = PSY.get_number)
+        described = join(
+            (
+                "$(_bus_label(b)) [$(PSY.get_voltage_limits(b, u"CU").min), " *
+                "$(PSY.get_voltage_limits(b, u"CU").max)] pu" for b in members
+            ),
+            "; ",
+        )
+        throw(
+            IS.ConflictingInputsError(
+                "$(_bus_label(kept)) carries the voltage of the buses a zero-impedance " *
+                "merge joined, and their voltage limits do not overlap: $(described). " *
+                "Align the voltage limits, or keep the zero-impedance branch with the " *
+                "NetworkModel's `irreducible_components` selector.",
+            ),
+        )
+    end
+    return (min = lower, max = upper)
+end
+
+# One variable of type `T` per retained bus and time step, bounded by `bounds(limits)` for
+# the bus's voltage-magnitude limits (see `_bus_voltage_limits`).
+function _add_bus_voltage_variables!(
+    container::OptimizationContainer,
+    ::Type{T},
+    sys::PSY.System,
+    network_model::NetworkModel{N},
+    bounds::F,
+) where {T <: VariableType, N <: AbstractNetworkModel, F <: Function}
+    time_steps = get_time_steps(container)
+    buses = _network_buses(sys, network_model)
+    var = add_variable_container!(
+        container,
+        T,
+        PSY.ACBus,
+        [PSY.get_name(b) for b in buses],
+        time_steps,
+    )
+    jump_model = get_jump_model(container)
+    for bus in buses
+        name = PSY.get_name(bus)
+        lower, upper = bounds(_bus_voltage_limits(network_model, name))
+        start = get_variable_warm_start_value(T, bus, N)
+        for t in time_steps
+            var[name, t] = JuMP.@variable(
+                jump_model,
+                base_name = "$(T)_$(PSY.ACBus)_{$(name), $(t)}",
+                lower_bound = lower,
+                upper_bound = upper,
+            )
+            set_start_value!(container, var[name, t], start)
+        end
+    end
+    return
+end
+
 # Cached retained-bus number→name map for this (sys, network_model). Built once
 # from _bus_name_number_pairs so per-device lookups don't rebuild Dicts (perf).
 function _retained_number_to_name(sys::PSY.System, network_model)
@@ -155,18 +284,17 @@ function _bus_by_name(sys::PSY.System)
 end
 
 # Reference buses pin the voltage magnitude to the bus setpoint (`magnitude`). If that
-# setpoint lies outside the bus voltage limits, the pin is infeasible against the bounded
-# voltage variable (ACP) or the magnitude constraint (ACR/IVR) — a silent infeasibility.
-# Fail loudly with context instead.
-function _assert_reference_voltage_within_limits(bus::PSY.ACBus)
+# setpoint lies outside the limits the bus voltage variables carry (`_bus_voltage_limits`),
+# the pin is infeasible against the bounded voltage variable (ACP) or the magnitude
+# constraint (ACR/IVR) — a silent infeasibility. Fail loudly with context instead.
+function _assert_reference_voltage_within_limits(bus::PSY.ACBus, vlim::PSY.MinMax)
     v_set = PSY.get_magnitude(bus, u"CU")
-    # bus voltage limits are already per-unit
-    vlim = PSY.get_voltage_limits(bus, u"CU")
     if !(vlim.min <= v_set <= vlim.max)
         error(
-            "Reference bus $(PSY.get_name(bus)) voltage setpoint $(v_set) pu is outside its ",
-            "voltage limits ($(vlim.min), $(vlim.max)); the reference-bus pin would be ",
-            "infeasible.",
+            "The voltage setpoint $(v_set) pu of reference bus $(_bus_label(bus)) is ",
+            "outside the voltage limits ($(vlim.min), $(vlim.max)) of its zero-impedance ",
+            "merge group (the bus and every bus merged into it); the reference-bus pin ",
+            "would be infeasible.",
         )
     end
     return
@@ -275,12 +403,12 @@ function _add_nodal_balance_constraints!(
     cons,
     expressions,
     pairs,
-    zip_terms::Dict{Int, Vector{ZipLoadTerm}},
+    zip_terms::Dict{String, Vector{ZipLoadTerm}},
     network_model::NetworkModel,
 )
     variables = _zip_voltage_variables(container, network_model)
     for (name, bus_no) in pairs
-        terms = get(zip_terms, bus_no, NO_ZIP_LOAD_TERMS)
+        terms = get(zip_terms, name, NO_ZIP_LOAD_TERMS)
         for t in get_time_steps(container)
             cons[name, t] = _add_nodal_balance_constraint!(
                 container,

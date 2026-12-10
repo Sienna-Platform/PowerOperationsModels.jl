@@ -1729,7 +1729,7 @@ _reduced_entry_kind(::PNM.BranchesParallel) = :parallel
     @test_throws IS.ConflictingInputsError POM._source_ybus(
         stale_source,
         sys_rts_da,
-        Int[],
+        POM._ReductionExceptions(),
         POM.ScheduledComponents(),
     )
     set_network_model!(

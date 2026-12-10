@@ -465,6 +465,93 @@ function _add_zip_load!(sys)
     return zip_load
 end
 
+# Turn an AC line into a zero-impedance jumper, so the zero-impedance reduction merges its
+# two buses into one.
+function _make_jumper!(sys::PSY.System, line_name::AbstractString)
+    line = PSY.get_component(PSY.Line, sys, line_name)
+    PSY.set_r!(line, 0.0 * u"SU")
+    PSY.set_x!(line, 0.0 * u"SU")
+    return line
+end
+
+# Add an available FACTS device named `name` on `bus`, in voltage-control (NML) mode.
+function _add_facts!(sys::PSY.System, name::String, bus::PSY.ACBus)
+    facts = PSY.FACTSControlDevice(;
+        name = name,
+        available = true,
+        bus = bus,
+        control_mode = PSY.FACTSOperationModes.NML,
+        max_shunt_current = 100.0,
+        input_basis = u"CU",
+    )
+    PSY.add_component!(sys, facts)
+    return facts
+end
+
+# Build `model`, assert that the build fails, and return the build log.
+function _failed_build_log(model)
+    dir = mktempdir(; cleanup = true)
+    @test build!(model; output_dir = dir) == IOM.ModelBuildStatus.FAILED
+    return read(joinpath(dir, "operation_problem.log"), String)
+end
+
+# The bus number a built model's zero-impedance merge kept for `bus_number`.
+function _zero_impedance_survivor(model, bus_number::Int)
+    network_model = POM.get_network_model(IOM.get_template(model))
+    merge_map = PNM.get_zero_impedance_merge_map(POM.get_network_reduction(network_model))
+    return get(merge_map, bus_number, bus_number)
+end
+
+# Assert that a voltage-regulating device pins the voltage of `bus_name` to `setpoint`:
+# the network voltage variable under ACP and LPACC, and under ACR/IVR the device's
+# RegulatedVoltageMagnitude, fixed and tied to the bus's rectangular voltage.
+function _test_bus_voltage_pinned(
+    container, ::Type{ACPNetworkModel}, bus_name, setpoint, ::Type, _, _,
+)
+    vm = IOM.get_variable(container, VoltageMagnitude, PSY.ACBus)
+    for t in IOM.get_time_steps(container)
+        @test JuMP.is_fixed(vm[bus_name, t])
+        @test JuMP.fix_value(vm[bus_name, t]) ≈ setpoint
+    end
+    return
+end
+
+function _test_bus_voltage_pinned(
+    container, ::Type{LPACCNetworkModel}, bus_name, setpoint, ::Type, _, _,
+)
+    phi = IOM.get_variable(container, VoltageDeviation, PSY.ACBus)
+    for t in IOM.get_time_steps(container)
+        @test JuMP.is_fixed(phi[bus_name, t])
+        @test JuMP.fix_value(phi[bus_name, t]) ≈ setpoint - 1.0
+    end
+    return
+end
+
+function _test_bus_voltage_pinned(
+    container,
+    ::Type{<:Union{ACRNetworkModel, IVRNetworkModel}},
+    bus_name,
+    setpoint,
+    ::Type{T},
+    device_name,
+    tag,
+) where {T}
+    vr = IOM.get_variable(container, VoltageReal, PSY.ACBus)
+    vi = IOM.get_variable(container, VoltageImaginary, PSY.ACBus)
+    vm_reg = IOM.get_variable(container, POM.RegulatedVoltageMagnitude, T, tag)
+    cons = IOM.get_constraint(container, POM.RegulatedVoltageMagnitudeConstraint, T, tag)
+    for t in IOM.get_time_steps(container)
+        @test JuMP.is_fixed(vm_reg[device_name, t])
+        @test JuMP.fix_value(vm_reg[device_name, t]) ≈ setpoint
+        con = JuMP.constraint_object(cons[device_name, t])
+        expected =
+            vm_reg[device_name, t]^2 - vr[bus_name, t]^2 - vi[bus_name, t]^2
+        @test JuMP.isequal_canonical(con.func, expected)
+        @test con.set == MOI.EqualTo(0.0)
+    end
+    return
+end
+
 # Give every contributing thermal device of `reserve` a MarketBidCost with an energy offer and a
 # per-device reserve OFFER curve (PiecewiseStepData, NaturalUnit) named after the service.
 function add_device_reserve_offers!(

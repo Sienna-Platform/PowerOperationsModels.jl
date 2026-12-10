@@ -460,3 +460,41 @@ end
     end
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 end
+
+@testset "ShuntSusceptanceDispatch reads the bus a zero-impedance merge kept for its own bus (FACTS)" begin
+    # The FACTS device sits on nodeB (PQ), which a zero-impedance line "4" ties to nodeC
+    # (PV): the merge keeps nodeC, so both the shunt's Q-V constraint and its voltage
+    # control use nodeC's voltage.
+    setpoint = 1.02
+    for network_formulation in (ACPNetworkModel, ACRNetworkModel)
+        sys = PSB.build_system(PSITestSystems, "c_sys5")
+        bus = PSY.get_component(PSY.ACBus, sys, "nodeB")
+        PSY.set_voltage_setpoint!(bus, setpoint)
+        _add_facts!(sys, "facts_behind_jumper", bus)
+        _make_jumper!(sys, "4")
+
+        template = get_thermal_dispatch_template_network(NetworkModel(network_formulation))
+        set_device_model!(template, PSY.FACTSControlDevice, ShuntSusceptanceDispatch)
+        model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+        @test _zero_impedance_survivor(model, 2) == 3
+
+        container = IOM.get_optimization_container(model)
+        _test_bus_voltage_pinned(
+            container, network_formulation, "nodeC", setpoint,
+            PSY.FACTSControlDevice, "facts_behind_jumper", "1",
+        )
+    end
+end
+
+@testset "_voltage_regulators yields a fixed setpoint for each FACTS device in NML mode" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5")
+    nodeB = PSY.get_component(PSY.ACBus, sys, "nodeB")
+    PSY.set_voltage_setpoint!(nodeB, 1.02)
+    _add_facts!(sys, "facts_b", nodeB)
+    device_model = DeviceModel(PSY.FACTSControlDevice, ShuntSusceptanceDispatch)
+    regulators = POM._voltage_regulators(device_model, sys, NetworkModel(ACPNetworkModel))
+    @test [(r.name, PSY.get_name(r.bus), r.fixed, r.min, r.max) for r in regulators] ==
+          [("facts_b", "nodeB", true, 1.02, 1.02)]
+end

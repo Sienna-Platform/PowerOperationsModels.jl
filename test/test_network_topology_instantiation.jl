@@ -47,7 +47,12 @@ end
 @testset "The topology sequence errors until it is set and after it is reset" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     ybus =
-        POM._build_ybus(POM.SystemNetworkSource(), sys, Int[], POM.ScheduledComponents())
+        POM._build_ybus(
+            POM.SystemNetworkSource(),
+            sys,
+            POM._ReductionExceptions(),
+            POM.ScheduledComponents(),
+        )
     core = PNM.VirtualFactorCore(ybus; system_uuid = PSY.get_system_uuid(sys))
     matrix = PNM.VirtualMODF(core, sys; automatically_register_outages = false)
     topology = POM.TopologySchedule(matrix, sys)
@@ -100,13 +105,15 @@ end
 
 _exempt_buses(ybus) =
     PNM.get_reduction_exempt_buses(PNM.get_reductions(PNM.get_network_reduction_data(ybus)))
+_kept_branch_ids(ybus) =
+    PNM.get_user_kept_branches(PNM.get_reductions(PNM.get_network_reduction_data(ybus)))
 
 @testset "The Ybus build keeps the buses of available scheduled branches" begin
     sys = deepcopy(PSB.build_system(PSITestSystems, "case10_radial_series_reductions"))
     reduction = PNM.NetworkReduction[PNM.RadialReduction()]
     source = POM.SystemNetworkSource(reduction)
     base_axis = PNM.get_bus_axis(
-        POM._build_ybus(source, sys, Int[], POM.ScheduledComponents()),
+        POM._build_ybus(source, sys, POM._ReductionExceptions(), POM.ScheduledComponents()),
     )
     eliminated = setdiff(PSY.get_bus_numbers(sys), base_axis)
     @test !isempty(eliminated)
@@ -125,12 +132,15 @@ _exempt_buses(ybus) =
         PSY.ACTransmission[branch],
     )
     ends = PNM.get_arc_tuple(branch)
-    ybus = POM._build_ybus(source, sys, Int[], scheduled)
+    ybus = POM._build_ybus(source, sys, POM._ReductionExceptions(), scheduled)
     @test issubset(ends, PNM.get_bus_axis(ybus))
     @test issubset(ends, _exempt_buses(ybus))
+    @test IS.get_id(branch) in _kept_branch_ids(ybus)
 
     PSY.set_available!(branch, false)
-    @test isdisjoint(ends, _exempt_buses(POM._build_ybus(source, sys, Int[], scheduled)))
+    unavailable = POM._build_ybus(source, sys, POM._ReductionExceptions(), scheduled)
+    @test isdisjoint(ends, _exempt_buses(unavailable))
+    @test !(IS.get_id(branch) in _kept_branch_ids(unavailable))
 end
 
 # case10 with its secondary 3WT winding out and the winding's terminal bus 103, and the
@@ -163,11 +173,11 @@ end
     ybus = PNM.Ybus(
         sys;
         network_reductions = PNM.NetworkReduction[PNM.RadialReduction()],
-        irreducible_components = POM._scheduled_branch_selector(scheduled),
+        irreducible_components = _scheduled_branch_selector(scheduled),
     )
     reduction = PNM.get_network_reduction_data(ybus)
     @test 103 ∉ keys(PNM.get_bus_reduction_map(reduction))
-    @test isnothing(POM._validate_prebuilt_topology(sys, reduction, scheduled))
+    @test isnothing(POM._validate_prebuilt_topology(reduction, scheduled))
 end
 
 # "tie" is open at `_OUT_STEPS` and closed at the other steps, which serve as the control.
@@ -197,6 +207,92 @@ end
     end
     @test !isempty(scheduled_buses)
     @test issubset(scheduled_buses, POM._source_irreducible_buses(reduction))
+end
+
+# A PTDF template on the prebuilt source of `ybus`, with every branch type of c_sys5_uc.
+_prebuilt_line_template(ybus) = get_thermal_dispatch_template_network(
+    NetworkModel(
+        PTDFNetworkModel;
+        network_source = PrebuiltMatrixSource(PNM.VirtualPTDF(PNM.VirtualFactorCore(ybus))),
+    ),
+)
+
+# Line "1" is scheduled out at `_OUT_STEPS`; jumper "4" merges its bus 2 into bus 3.
+@testset "A prebuilt source accepts a scheduled branch whose bus a jumper merges" begin
+    builder = _c_sys5_uc_with_jumper
+    @testset "$(name)" for (name, make_ybus) in (
+        ("selected", (sys, scheduled) -> _scheduled_ybus(sys, scheduled)),
+        ("not selected, its arc kept", (sys, _) -> PNM.Ybus(sys)),
+    )
+        sys = builder()
+        line = PSY.get_component(PSY.Line, sys, "1")
+        _schedule_outage!(sys, line, _maintenance)
+        scheduled = POM.topology_schedule_components(sys)
+        @test POM.get_scheduled_branches(scheduled) == [line]
+        ybus = make_ybus(sys, scheduled)
+        reduction = PNM.get_network_reduction_data(ybus)
+        @test PNM.get_zero_impedance_merge_map(reduction) == Dict(2 => 3)
+        @test 2 ∉ keys(PNM.get_bus_reduction_map(reduction))
+        @test isnothing(POM._validate_prebuilt_topology(reduction, scheduled))
+        model = _ptdf_model(sys; template = _prebuilt_line_template(ybus))
+        out = _out_by_step(_n_steps(model), _OUT_STEPS, [(PSY.Line, "1")])
+        _check_flows_against_rebuild(model, builder, out)
+    end
+end
+
+# The jumper "4" is scheduled out; a source built without selecting it merges its ends.
+@testset "A prebuilt source without a scheduled branch's arc is rejected, naming it" begin
+    sys = _c_sys5_uc_with_jumper()
+    jumper = PSY.get_component(PSY.Line, sys, "4")
+    _schedule_outage!(sys, jumper, _maintenance)
+    scheduled = POM.topology_schedule_components(sys)
+    ybus = PNM.Ybus(sys)
+    reduction = PNM.get_network_reduction_data(ybus)
+    @test PNM.get_zero_impedance_merge_map(reduction) == Dict(2 => 3)
+    @test_throws IS.ConflictingInputsError POM._validate_prebuilt_topology(
+        reduction,
+        scheduled,
+    )
+    _, status, log = _build_ptdf(sys; template = _prebuilt_line_template(ybus))
+    @test status == IOM.ModelBuildStatus.FAILED
+    @test occursin("scheduled branches with no arc of their own in the matrix", log)
+    @test occursin("Line \"4\"", log)
+    @test !occursin("not reproducible", log)
+
+    selected = _scheduled_ybus(sys, scheduled)
+    @test isnothing(
+        POM._validate_prebuilt_topology(
+            PNM.get_network_reduction_data(selected),
+            scheduled,
+        ),
+    )
+end
+
+# c_sys14 reduced to the study area 1-5: the ends of Line16 (7-9) map onto boundary buses 4
+# and 5, which an arc joins, although the reduction removed the line.
+@testset "A prebuilt Ward source that removes a scheduled branch is rejected, naming it" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys14"))
+    _schedule_outage!(sys, PSY.get_component(PSY.Line, sys, "Line16"), _maintenance)
+    scheduled = POM.topology_schedule_components(sys)
+    matrix = PNM.VirtualPTDF(
+        sys;
+        network_reductions = PNM.NetworkReduction[PNM.WardReduction([1, 2, 3, 4, 5])],
+    )
+    err = try
+        POM._validate_prebuilt_topology(PNM.get_network_reduction_data(matrix), scheduled)
+        nothing
+    catch e
+        e
+    end
+    @test err isa IS.ConflictingInputsError
+    @test occursin("Line \"Line16\"", err.msg)
+    template = get_thermal_dispatch_template_network(
+        NetworkModel(PTDFNetworkModel; network_source = PrebuiltMatrixSource(matrix)),
+    )
+    _, status, log = _build_ptdf(sys; template = template)
+    @test status == IOM.ModelBuildStatus.FAILED
+    @test occursin("scheduled branches with no arc of their own in the matrix", log)
+    @test occursin("Line \"Line16\"", log)
 end
 
 @testset "Distributed slack with branch schedules is rejected" begin
@@ -356,4 +452,35 @@ end
     @test status == IOM.ModelBuildStatus.FAILED
     @test occursin("without a branch status schedule", log)
     @test occursin("spare", log)
+end
+
+@testset "An open switch pins its buses but keeps no arc unless closed" begin
+    sys, switch = _sys_with_scheduled_switch()
+    @test PSY.get_branch_status(switch) == PSY.DiscreteControlledBranchStatus.OPEN
+    exceptions = POM._ReductionExceptions()
+    POM._push_component_buses!(exceptions, switch)
+    @test exceptions.buses == Set(PNM.get_arc_tuple(switch))
+    @test isempty(exceptions.branches)
+
+    PSY.set_branch_status!(switch, PSY.DiscreteControlledBranchStatus.CLOSED)
+    closed = POM._ReductionExceptions()
+    POM._push_component_buses!(closed, switch)
+    @test closed.branches == Set{PSY.ACTransmission}([switch])
+end
+
+@testset "A scheduled switch is checked as a switch, not as a scheduled branch" begin
+    sys, switch = _sys_with_scheduled_switch()
+    scheduled = POM.topology_schedule_components(sys)
+    @test switch in POM.get_scheduled_branches(scheduled)
+    @test switch in POM.get_scheduled_switches(scheduled)
+    @test isempty(POM._arc_kept_scheduled_branches(scheduled))
+    # A source that leaves the scheduled switch open names it once, as a switch.
+    reduction = PNM.get_network_reduction_data(PNM.Ybus(sys))
+    result = @test_throws IS.ConflictingInputsError POM._validate_prebuilt_topology(
+        reduction,
+        scheduled,
+    )
+    message = sprint(showerror, result.value)
+    @test occursin("scheduled switches it leaves open: [tie]", message)
+    @test occursin("scheduled branches with no arc of their own in the matrix: []", message)
 end

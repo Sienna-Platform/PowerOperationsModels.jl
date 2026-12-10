@@ -353,9 +353,9 @@ circuit whose regulated bus cannot be resolved is rejected at template validatio
 | `DCPNetworkModel`, `DCPLLNetworkModel`                  | Both objectives are AC quantities, so no tap variable or constraint is built; a `@warn` states the control is ignored        |
 | all others                                              | The attribute is not offered (`get_default_attributes` adds it only for the two control formulations) and is inert if forced |
 
-A controlled circuit and its regulated bus are pinned irreducible, so a network reduction
-cannot absorb them. A controlled circuit that would be merged into a parallel-branch
-equivalent is a hard error rather than a silent demotion.
+A controlled circuit keeps its own arc, and its regulated bus is pinned irreducible, so the radial and degree-two reductions cannot absorb either.
+The zero-impedance merge can still merge the regulated bus into a neighbouring bus; the control then reads the voltage of the bus it merged into.
+A controlled circuit that would be merged into a parallel-branch equivalent is a hard error rather than a silent demotion.
 
 ### HVDC formulations
 

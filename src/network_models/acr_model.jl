@@ -17,15 +17,17 @@ function add_variables!(
     sys::PSY.System,
     network_model::NetworkModel{N},
 ) where {T <: Union{VoltageReal, VoltageImaginary}, N <: _RectangularVoltageNetworks}
-    add_variables!(container, T, _network_buses(sys, network_model), N, false)
+    _add_bus_voltage_variables!(
+        container,
+        T,
+        sys,
+        network_model,
+        limits -> (-limits.max, limits.max),
+    )
     return
 end
 
 #! format: off
-# bus voltage limits are already per-unit
-get_variable_binary(::Type{<:Union{VoltageReal, VoltageImaginary}}, ::Type{PSY.ACBus}, ::Type{<:_RectangularVoltageNetworks}) = false
-get_variable_lower_bound(::Type{<:Union{VoltageReal, VoltageImaginary}}, bus::PSY.ACBus, ::Type{<:_RectangularVoltageNetworks}) = -PSY.get_voltage_limits(bus, u"CU").max
-get_variable_upper_bound(::Type{<:Union{VoltageReal, VoltageImaginary}}, bus::PSY.ACBus, ::Type{<:_RectangularVoltageNetworks}) = PSY.get_voltage_limits(bus, u"CU").max
 get_variable_warm_start_value(::Type{VoltageReal}, bus::PSY.ACBus, ::Type{<:_RectangularVoltageNetworks}) = PSY.get_magnitude(bus, u"CU")
 get_variable_warm_start_value(::Type{VoltageImaginary}, ::PSY.ACBus, ::Type{<:_RectangularVoltageNetworks}) = 0.0
 #! format: on
@@ -67,7 +69,10 @@ function add_constraints!(
         # whole-system number→bus map.
         ref_name = number_to_name[k]
         ref_bus = PSY.get_component(PSY.ACBus, sys, ref_name)
-        _assert_reference_voltage_within_limits(ref_bus)
+        _assert_reference_voltage_within_limits(
+            ref_bus,
+            _bus_voltage_limits(network_model, ref_name),
+        )
         v_set = PSY.get_magnitude(ref_bus, u"CU")
         for t in time_steps
             cons_vi[k, t] =
@@ -90,7 +95,6 @@ function add_constraints!(
     vi = get_variable(container, VoltageImaginary, PSY.ACBus)
     pairs = _bus_name_number_pairs(sys, network_model)
     bus_names = [name for (name, _) in pairs]
-    bus_by_name = _bus_by_name(sys)
 
     cons = add_constraints_container!(
         container,
@@ -101,9 +105,7 @@ function add_constraints!(
     )
 
     for name in bus_names
-        bus = bus_by_name[name]
-        # bus voltage limits are already per-unit
-        vlim = PSY.get_voltage_limits(bus, u"CU")
+        vlim = _bus_voltage_limits(network_model, name)
         for t in time_steps
             cons[name, t] = JuMP.@constraint(
                 get_jump_model(container),
@@ -121,7 +123,7 @@ function add_zip_voltage_magnitude!(
     sys::PSY.System,
     network_model::NetworkModel{<:_RectangularVoltageNetworks},
 )
-    current_buses = zip_current_bus_numbers(network_model)
+    current_buses = zip_current_bus_names(network_model)
     isempty(current_buses) && return
     time_steps = get_time_steps(container)
     vr = get_variable(container, VoltageReal, PSY.ACBus)
@@ -129,8 +131,8 @@ function add_zip_voltage_magnitude!(
     bus_by_name = _bus_by_name(sys)
     names = [
         name for
-        (name, number) in _bus_name_number_pairs(sys, network_model) if
-        number in current_buses
+        (name, _) in _bus_name_number_pairs(sys, network_model) if
+        name in current_buses
     ]
     vm = add_variable_container!(
         container, ZipVoltageMagnitude, PSY.ACBus, names, time_steps)
@@ -141,8 +143,7 @@ function add_zip_voltage_magnitude!(
     jump_model = get_jump_model(container)
     for name in names
         bus = bus_by_name[name]
-        # bus voltage limits are already per-unit
-        vlim = PSY.get_voltage_limits(bus, u"CU")
+        vlim = _bus_voltage_limits(network_model, name)
         for t in time_steps
             vm[name, t] = JuMP.@variable(
                 jump_model,

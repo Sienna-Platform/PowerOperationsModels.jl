@@ -336,3 +336,87 @@ end
         @test isapprox(injection, p_sp; atol = 1e-9)
     end
 end
+
+@testset "VoltageControlConverter pins the bus a zero-impedance merge kept for its AC bus" begin
+    # IPC-nodeD2 sits on nodeD2, which a zero-impedance line ties to nodeA2; both are PV,
+    # so the from-bus nodeA2 is kept and the converter's AC voltage control pins it.
+    setpoint = 1.02
+    for network_formulation in (ACPNetworkModel, ACRNetworkModel, LPACCNetworkModel)
+        sys = _build_ic_reactive_sys(;
+            ac_control = VSCACControlModes.AC_VOLTAGE, ac_setpoint = setpoint,
+        )
+        _make_jumper!(sys, "nodeA2-nodeD2")
+        model = DecisionModel(
+            _ic_reactive_template(network_formulation), sys;
+            optimizer = ipopt_optimizer,
+        )
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+        nodeD2 = get_number(get_component(ACBus, sys, "nodeD2"))
+        nodeA2 = get_number(get_component(ACBus, sys, "nodeA2"))
+        @test _zero_impedance_survivor(model, nodeD2) == nodeA2
+        _test_bus_voltage_pinned(
+            IOM.get_optimization_container(model), network_formulation, "nodeA2",
+            setpoint, InterconnectingConverter, "IPC-nodeD2", "1",
+        )
+    end
+end
+
+# IPC-nodeD2 regulates nodeD2 and IPC-nodeC2 regulates nodeA2 remotely; the
+# zero-impedance line "nodeA2-nodeD2" merges nodeD2 into nodeA2, so both converters act
+# on nodeA2's voltage.
+function _ic_two_regulators_behind_jumper_sys(setpoint_d2, setpoint_a2)
+    sys = _build_ic_reactive_sys(;
+        ac_control = VSCACControlModes.AC_VOLTAGE, ac_setpoint = setpoint_d2,
+    )
+    nodeA2 = get_component(ACBus, sys, "nodeA2")
+    set_voltage_setpoint!(nodeA2, setpoint_a2)
+    set_remote_regulated_bus!(
+        get_component(InterconnectingConverter, sys, "IPC-nodeC2"),
+        nodeA2,
+    )
+    _make_jumper!(sys, "nodeA2-nodeD2")
+    return sys
+end
+
+@testset "_voltage_regulators yields a fixed setpoint for each AC_VOLTAGE converter" begin
+    sys = _ic_two_regulators_behind_jumper_sys(1.0, 1.02)
+    device_model = DeviceModel(InterconnectingConverter, VoltageControlConverter)
+    regulators = sort!(
+        POM._voltage_regulators(device_model, sys, NetworkModel(ACPNetworkModel));
+        by = r -> r.name,
+    )
+    @test [(r.name, PSY.get_name(r.bus), r.fixed, r.min, r.max) for r in regulators] ==
+          [
+        ("IPC-nodeC", "nodeC", true, 1.0, 1.0),
+        ("IPC-nodeC2", "nodeA2", true, 1.02, 1.02),
+        ("IPC-nodeD", "nodeD", true, 1.0, 1.0),
+        ("IPC-nodeD2", "nodeD2", true, 1.0, 1.0),
+    ]
+end
+
+@testset "a FACTS device under LPACC adds no voltage regulator" begin
+    # LPACC applies no FACTS voltage fix, so the FACTS device on nodeA2 neither reads the
+    # missing voltage_setpoint nor conflicts with IPC-nodeD2 on the merged bus; the
+    # template is rejected only because ShuntSusceptanceDispatch has no LPACC path.
+    sys = _build_ic_reactive_sys(; ac_control = VSCACControlModes.AC_VOLTAGE)
+    nodeA2 = get_component(ACBus, sys, "nodeA2")
+    set_voltage_setpoint!(nodeA2, nothing)
+    _add_facts!(sys, "facts_nodeA2", nodeA2)
+    _make_jumper!(sys, "nodeA2-nodeD2")
+    facts_model = DeviceModel(FACTSControlDevice, ShuntSusceptanceDispatch)
+    @test isempty(
+        POM._voltage_regulators(facts_model, sys, NetworkModel(LPACCNetworkModel)),
+    )
+    @test_throws ErrorException POM._voltage_regulators(
+        facts_model, sys, NetworkModel(ACPNetworkModel),
+    )
+
+    template = _ic_reactive_template(LPACCNetworkModel)
+    set_device_model!(template, facts_model)
+    model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
+    log = _failed_build_log(model)
+    @test occursin(r"has no construct path for network model \S*LPACCNetworkModel", log)
+    @test !occursin("carries one voltage variable for the voltage regulators", log)
+    @test !occursin("needs voltage_setpoint", log)
+end

@@ -175,9 +175,8 @@ function add_constraints!(
     jm = get_jump_model(container)
     v_arrays = _fetch_voltage_arrays(container, network_model)
     for (name, d) in zip(names, devices)
-        bus_name = PSY.get_name(PSY.get_bus(d))
-        _assert_bus_has_voltage_variables(
-            v_arrays[1], bus_name, "connection bus of shunt $(name)",
+        bus_name = _voltage_bus_name(
+            network_model, PSY.get_bus(d), "connection bus of shunt $(name)",
         )
         for t in time_steps
             v2 = _bus_voltage_squared(network_model, v_arrays, bus_name, t)
@@ -284,9 +283,8 @@ function add_constraints!(
     jm = get_jump_model(container)
     v_arrays = _fetch_voltage_arrays(container, network_model)
     for (name, d) in zip(names, devices)
-        bus_name = PSY.get_name(PSY.get_bus(d))
-        _assert_bus_has_voltage_variables(
-            v_arrays[1], bus_name, "connection bus of shunt $(name)",
+        bus_name = _voltage_bus_name(
+            network_model, PSY.get_bus(d), "connection bus of shunt $(name)",
         )
         b_nominal = _fixed_shunt_susceptance(d)
         for t in time_steps

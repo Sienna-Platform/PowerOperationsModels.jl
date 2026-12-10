@@ -276,3 +276,118 @@ end
           IOM.ModelBuildStatus.BUILT
     @test !occursin("stay constant power", _build_log(model))
 end
+
+@testset "A ZIP load on a bus a zero-impedance merge joined uses the kept bus voltage" begin
+    # Line "4" (nodeB-nodeC) made a jumper merges nodeB, the bus of load "Bus2", into nodeC.
+    sys = _zip_load_system()
+    _make_jumper!(sys, "4")
+    model = _solve_zip_model(sys, ACPNetworkModel)
+    nodeB = PSY.get_number(PSY.get_component(ACBus, sys, "nodeB"))
+    nodeC = PSY.get_number(PSY.get_component(ACBus, sys, "nodeC"))
+    @test _zero_impedance_survivor(model, nodeB) == nodeC
+    res = IOM.OptimizationProblemOutputs(model)
+    magnitudes, _ = _bus_voltages(res, ACPNetworkModel)
+    @test !haskey(magnitudes, "nodeB")
+    magnitudes["nodeB"] = magnitudes["nodeC"]
+    @test any(l -> get_name(PSY.get_bus(l)) == "nodeB", get_components(StandardLoad, sys))
+    _test_zip_load_outputs(sys, res, magnitudes, ZIP_SPLIT)
+end
+
+# c_sys14 with a StandardLoad named `name` on bus 8, which hangs off bus 7 through one
+# transformer, so the radial reduction removes it. `impedance` is its constant-impedance
+# part, in per unit, beside a constant part.
+function _radial_bus_load_model(name, impedance)
+    sys = build_system(PSITestSystems, "c_sys14")
+    @test 8 ∉ keys(
+        PNM.get_bus_reduction_map(
+            PNM.get_network_reduction_data(
+                PNM.Ybus(
+                    sys;
+                    network_reductions = PNM.NetworkReduction[PNM.RadialReduction()],
+                ),
+            ),
+        ),
+    )
+    source = first(get_components(PowerLoad, sys))
+    load = StandardLoad(;
+        name = name,
+        available = true,
+        bus = PSY.get_bus(sys, 8),
+        base_power = PSY.get_base_power(source),
+        max_constant_active_power = 0.05,
+        max_impedance_active_power = impedance,
+        max_constant_reactive_power = 0.01,
+        max_impedance_reactive_power = impedance / 5,
+        input_basis = u"CU",
+    )
+    add_component!(sys, load)
+    copy_time_series!(load, source)
+    template = get_thermal_dispatch_template_network(
+        NetworkModel(
+            ACPNetworkModel;
+            network_source = SystemNetworkSource(PNM.RadialReduction()),
+        ),
+    )
+    set_device_model!(template, StandardLoad, StaticPowerLoad)
+    return DecisionModel(
+        template, sys; optimizer = ipopt_optimizer, horizon = Dates.Hour(1),
+    )
+end
+
+@testset "A ZIP load on a radially eliminated bus is rejected" begin
+    log = _failed_build_log(_radial_bus_load_model("zip_bus_8", 0.05))
+    @test occursin("Bus 8 (8), the bus of load zip_bus_8, has no voltage", log)
+    @test !occursin("Bus Bus", log)
+    @test occursin("radial, degree-two or Ward", log)
+end
+
+@testset "A constant-power StandardLoad on a radially eliminated bus solves" begin
+    model = _radial_bus_load_model("cp_bus_8", 0.0)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    res = IOM.OptimizationProblemOutputs(model)
+    for (output, parameter) in (
+        (
+            "ZipLoadActivePower__StandardLoad",
+            "ActivePowerTimeSeriesParameter__StandardLoad",
+        ),
+        (
+            "ZipLoadReactivePower__StandardLoad",
+            "ReactivePowerTimeSeriesParameter__StandardLoad",
+        ),
+    )
+        consumption = read_aux_variable(res, output; table_format = TableFormat.WIDE)
+        injection = read_parameter(res, parameter; table_format = TableFormat.WIDE)
+        @test consumption[1, "cp_bus_8"] ≈ -injection[1, "cp_bus_8"] atol = 1e-6
+        @test !iszero(consumption[1, "cp_bus_8"])
+    end
+end
+
+@testset "The ZIP voltage magnitude of a merged bus carries its group's voltage limits" begin
+    # Line "4" (nodeB-nodeC) made a jumper merges nodeB into nodeC; both carry loads with a
+    # constant-current part, so nodeC has a ZipVoltageMagnitude.
+    for network_formulation in (ACRNetworkModel, IVRNetworkModel)
+        sys = _zip_load_system()
+        for (name, lo, hi) in (("nodeB", 0.95, 1.08), ("nodeC", 0.92, 1.05))
+            PSY.set_voltage_limits!(
+                PSY.get_component(ACBus, sys, name),
+                (min = lo * u"CU", max = hi * u"CU"),
+            )
+        end
+        _make_jumper!(sys, "4")
+        model = DecisionModel(
+            _zip_template(network_formulation), sys;
+            optimizer = ipopt_optimizer, horizon = Dates.Hour(1),
+        )
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+        container = IOM.get_optimization_container(model)
+        vm = IOM.get_variable(container, POM.ZipVoltageMagnitude, ACBus)
+        @test !("nodeB" in axes(vm)[1])
+        for t in IOM.get_time_steps(container)
+            @test JuMP.lower_bound(vm["nodeC", t]) ≈ 0.95
+            @test JuMP.upper_bound(vm["nodeC", t]) ≈ 1.05
+        end
+    end
+end

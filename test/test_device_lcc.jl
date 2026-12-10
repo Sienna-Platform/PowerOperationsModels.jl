@@ -271,3 +271,42 @@ end
         @test JuMP.coefficient(f, inv[lcc_name, t]) == -1.0
     end
 end
+
+@testset "LCC reads the bus a zero-impedance merge kept for its terminal" begin
+    # The rectifier terminal nodeC (PV) is tied to nodeD (REF) by a zero-impedance line,
+    # so the merge keeps nodeD and the converter equations read nodeD's voltage.
+    for network_formulation in (ACPNetworkModel, ACRNetworkModel, LPACCNetworkModel)
+        sys5 = _sys5_with_lcc()
+        _make_jumper!(sys5, "nodeC-nodeD")
+        template = get_thermal_dispatch_template_network(
+            NetworkModel(network_formulation; use_slacks = false),
+        )
+        set_device_model!(template, TwoTerminalLCCLine, HVDCTwoTerminalLCC)
+        set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
+        model = DecisionModel(
+            template, sys5; optimizer = ipopt_optimizer, horizon = Hour(2),
+        )
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+        nodeC = get_number(get_component(ACBus, sys5, "nodeC"))
+        nodeD = get_number(get_component(ACBus, sys5, "nodeD"))
+        @test _zero_impedance_survivor(model, nodeC) == nodeD
+        if network_formulation === ACRNetworkModel
+            container = IOM.get_optimization_container(model)
+            vr = IOM.get_variable(container, VoltageReal, ACBus)
+            vi = IOM.get_variable(container, VoltageImaginary, ACBus)
+            vm_reg = IOM.get_variable(
+                container, POM.RegulatedVoltageMagnitude, TwoTerminalLCCLine, "from",
+            )
+            cons = IOM.get_constraint(
+                container, POM.RegulatedVoltageMagnitudeConstraint, TwoTerminalLCCLine,
+                "from",
+            )
+            for t in IOM.get_time_steps(container)
+                expected = vm_reg["lcc", t]^2 - vr["nodeD", t]^2 - vi["nodeD", t]^2
+                func = JuMP.constraint_object(cons["lcc", t]).func
+                @test JuMP.isequal_canonical(func, expected)
+            end
+        end
+    end
+end
