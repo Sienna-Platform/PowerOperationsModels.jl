@@ -177,11 +177,11 @@ function get_default_attributes(
     )
 end
 
-get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{<:PSY.TwoTerminalHVDC},
+    ::Type{U},
     ::IOM.AbstractOptimizationModel,
-    ::DeviceModel{T, U},
-) where {T <: PSY.TwoTerminalHVDC, U <: AbstractTwoTerminalDCLineFormulation} =
-    DeviceModel(T, U)
+) where {U <: AbstractTwoTerminalDCLineFormulation} = U
 
 ####################################### PWL Constraints #######################################################
 
@@ -366,34 +366,45 @@ function add_constraints!(
         add_constraints_container!(container, T, U, names, time_steps; meta = "tf")
     constraint_binary =
         add_constraints_container!(container, T, U, names, time_steps; meta = "bin")
-    system_base = get_model_base_power(container)
+    system_base = get_global_normalization_constant(container)
+    status = get_component_statuses(container, U)
     for d in devices
         name = PSY.get_name(d)
+        status_row = _status_row(status, name, time_steps)
         loss = _loss_curve_value(PSY.get_loss(d), d)
         from_to_params, to_from_params = _get_pwl_loss_params(d, loss)
         range_segments = 1:(length(from_to_params) - 1) # 1:(2S+1)
         for t in time_steps
+            # The loss curve's constant term shifts the received flows even at zero sent
+            # power, so an out line drops the curve and keeps its flows at zero.
+            s = status_row[t]
             ## Add Equality Constraints ##
             constraint_from_to[name, t] = JuMP.@constraint(
                 get_jump_model(container),
                 flow_ft[name, t] ==
-                sum(
-                    var_pwl_bin[name, ix, t] * from_to_params[ix] for
-                    ix in range_segments
-                ) + sum(
-                    var_pwl[name, ix, t] * (from_to_params[ix + 1] - from_to_params[ix]) for
-                    ix in range_segments
+                s * (
+                    sum(
+                        var_pwl_bin[name, ix, t] * from_to_params[ix] for
+                        ix in range_segments
+                    ) + sum(
+                        var_pwl[name, ix, t] *
+                        (from_to_params[ix + 1] - from_to_params[ix]) for
+                        ix in range_segments
+                    )
                 )
             )
             constraint_to_from[name, t] = JuMP.@constraint(
                 get_jump_model(container),
                 flow_tf[name, t] ==
-                sum(
-                    var_pwl_bin[name, ix, t] * to_from_params[ix] for
-                    ix in range_segments
-                ) + sum(
-                    var_pwl[name, ix, t] * (to_from_params[ix + 1] - to_from_params[ix]) for
-                    ix in range_segments
+                s * (
+                    sum(
+                        var_pwl_bin[name, ix, t] * to_from_params[ix] for
+                        ix in range_segments
+                    ) + sum(
+                        var_pwl[name, ix, t] *
+                        (to_from_params[ix + 1] - to_from_params[ix]) for
+                        ix in range_segments
+                    )
                 )
             )
             ## Add Binary Bound ###
@@ -596,32 +607,10 @@ function add_constraints!(
     container::OptimizationContainer,
     ::Type{T},
     devices::Vector{U},
-    model::DeviceModel{U, HVDCTwoTerminalDispatch},
-    network_model::NetworkModel{CopperPlateNetworkModel},
-) where {
-    T <: Union{FlowRateConstraintFromTo, FlowRateConstraintToFrom},
-    U <: PSY.TwoTerminalHVDC,
-}
-    inter_network_branches = U[]
-    for d in devices
-        ref_bus_from = get_reference_bus(network_model, PSY.get_from(PSY.get_arc(d)))
-        ref_bus_to = get_reference_bus(network_model, PSY.get_to(PSY.get_arc(d)))
-        if ref_bus_from != ref_bus_to
-            push!(inter_network_branches, d)
-        end
-    end
-    if !isempty(inter_network_branches)
-        _add_hvdc_flow_constraints!(container, devices, T)
-    end
-    return
-end
-
-function add_constraints!(
-    container::OptimizationContainer,
-    ::Type{T},
-    devices::Vector{U},
     ::DeviceModel{U, HVDCTwoTerminalDispatch},
-    ::NetworkModel{<:Union{AbstractDCPNetworkModel, NativeACNetworkModel}},
+    ::NetworkModel{
+        <:Union{AbstractDCPNetworkModel, NativeACNetworkModel, CopperPlateNetworkModel},
+    },
 ) where {
     T <: Union{FlowRateConstraintToFrom, FlowRateConstraintFromTo},
     U <: PSY.TwoTerminalHVDC,
@@ -723,7 +712,9 @@ function add_constraints!(
     ::Type{HVDCPowerBalance},
     devices::Vector{T},
     ::DeviceModel{T, <:AbstractTwoTerminalDCLineFormulation},
-    ::NetworkModel{<:Union{AbstractDCPNetworkModel, NativeACNetworkModel}},
+    ::NetworkModel{
+        <:Union{AbstractDCPNetworkModel, NativeACNetworkModel, CopperPlateNetworkModel},
+    },
 ) where {T <: PSY.TwoTerminalHVDC}
     time_steps = get_time_steps(container)
     names = PSY.get_name.(devices)
@@ -731,7 +722,8 @@ function add_constraints!(
     ft_var = get_variable(container, FlowActivePowerFromToVariable, T)
     direction_var = get_variable(container, HVDCFlowDirectionVariable, T)
     losses = get_variable(container, HVDCLosses, T)
-    system_base = get_model_base_power(container)
+    system_base = get_global_normalization_constant(container)
+    status = get_component_statuses(container, T)
 
     constraint_ft_ub = add_constraints_container!(container, HVDCPowerBalance,
         T,
@@ -789,11 +781,14 @@ function add_constraints!(
     )
     for d in devices
         name = PSY.get_name(d)
+        status_row = _status_row(status, name, time_steps)
         loss = _loss_curve_value(PSY.get_loss(d), d)
-        l1, l0 = _hvdc_linear_loss_terms(loss, d)
+        l1, l0_in_service = _hvdc_linear_loss_terms(loss, d)
         R_min_from, R_max_from = _hvdc_from_limits(d)
         R_min_to, R_max_to = _hvdc_to_limits(d)
         for t in get_time_steps(container)
+            # The constant loss follows the line's status: an out line has no losses.
+            l0 = l0_in_service * status_row[t]
             constraint_tf_ub[name, t] = JuMP.@constraint(
                 get_jump_model(container),
                 tf_var[name, t] <= R_max_to * direction_var[name, t]
@@ -1633,7 +1628,8 @@ end
 
 ####################### VSC core constraints ################################
 
-# Cable Ohm's law:  v_f - v_t = (1/g) * I
+# Cable Ohm's law:  s * (v_f - v_t) = (1/g) * I, with `s` the line status. An out line has
+# zero current, and its terminal voltages stay free within their limits.
 function add_constraints!(
     container::OptimizationContainer,
     ::Type{HVDCCableOhmsLawConstraint},
@@ -1647,6 +1643,7 @@ function add_constraints!(
     v_f = get_variable(container, HVDCFromDCVoltage, U)
     v_t = get_variable(container, HVDCToDCVoltage, U)
     i_var = get_variable(container, DCLineCurrentFlowVariable, U)
+    status = get_component_statuses(container, U)
 
     cons = add_constraints_container!(
         container, HVDCCableOhmsLawConstraint, U, names, time_steps,
@@ -1654,6 +1651,7 @@ function add_constraints!(
 
     for d in devices
         name = PSY.get_name(d)
+        status_row = _status_row(status, name, time_steps)
         g = _vsc_g_su(d)
         for t in time_steps
             cons[name, t] = if iszero(g)
@@ -1661,7 +1659,8 @@ function add_constraints!(
             else
                 JuMP.@constraint(
                     jump_model,
-                    v_f[name, t] - v_t[name, t] == (1.0 / g) * i_var[name, t],
+                    status_row[t] *
+                    (v_f[name, t] - v_t[name, t]) == (1.0 / g) * i_var[name, t],
                 )
             end
         end
@@ -1676,6 +1675,8 @@ end
 # sees the converter as a load drawing p_ft / p_tf), so positive values of
 # `FlowActivePower*Variable` correspond to power flowing AC → DC at the
 # respective terminal.
+# An out converter has zero terminal power, which the bilinear approximation of v * I and
+# the constant loss terms cannot reproduce, so both rows read `p == status * (...)`.
 function add_constraints!(
     container::OptimizationContainer,
     ::Type{HVDCVSCConverterPowerConstraint},
@@ -1694,7 +1695,8 @@ function add_constraints!(
     i_sq_expr = get_expression(container, IOM.QuadraticExpression, U, "i_sq")
 
     abs_i_var = get_variable(container, CurrentAbsoluteValueVariable, U)
-    system_base = get_model_base_power(container)
+    system_base = get_global_normalization_constant(container)
+    status = get_component_statuses(container, U)
 
     cons_ft = add_constraints_container!(
         container, HVDCVSCConverterPowerConstraint, U, names, time_steps; meta = "ft",
@@ -1705,6 +1707,7 @@ function add_constraints!(
 
     for d in devices
         name = PSY.get_name(d)
+        status_row = _status_row(status, name, time_steps)
         loss_from = _loss_curve_value(PSY.get_converter_loss_from(d), d)
         loss_to = _loss_curve_value(PSY.get_converter_loss_to(d), d)
         a_f = _get_quadratic_term(loss_from)
@@ -1714,6 +1717,7 @@ function add_constraints!(
         b_t = PSY.get_proportional_term(loss_to)
         c_t = PSY.get_constant_term(loss_to)
         for t in time_steps
+            s = status_row[t]
             abs_i_t = abs_i_var[name, t]
             loss_ft = _quadratic_converter_loss_expr(
                 a_f, b_f, c_f, i_sq_expr[name, t], abs_i_t,
@@ -1723,11 +1727,11 @@ function add_constraints!(
             )
             cons_ft[name, t] = JuMP.@constraint(
                 jump_model,
-                p_ft[name, t] == vi_expr_ft[name, t] + loss_ft,
+                p_ft[name, t] == s * (vi_expr_ft[name, t] + loss_ft),
             )
             cons_tf[name, t] = JuMP.@constraint(
                 jump_model,
-                p_tf[name, t] == -vi_expr_tf[name, t] + loss_tf,
+                p_tf[name, t] == s * (-vi_expr_tf[name, t] + loss_tf),
             )
         end
     end
@@ -1762,7 +1766,8 @@ function add_constraints!(
     i_ac_f = get_variable(container, ConverterACCurrentFromVariable, U)
     i_ac_t = get_variable(container, ConverterACCurrentToVariable, U)
     v_arrays = _fetch_voltage_arrays(container, network_model)
-    system_base = get_model_base_power(container)
+    system_base = get_global_normalization_constant(container)
+    status = get_component_statuses(container, U)
 
     cons_ft = add_constraints_container!(
         container, HVDCVSCConverterPowerConstraint, U, names, time_steps; meta = "ft",
@@ -1779,6 +1784,7 @@ function add_constraints!(
 
     for d in devices
         name = PSY.get_name(d)
+        status_row = _status_row(status, name, time_steps)
         from_bus = PSY.get_name(PSY.get_from(PSY.get_arc(d)))
         to_bus = PSY.get_name(PSY.get_to(PSY.get_arc(d)))
         loss_from = _loss_curve_value(PSY.get_converter_loss_from(d), d)
@@ -1790,6 +1796,7 @@ function add_constraints!(
         b_t = PSY.get_proportional_term(loss_to)
         c_t = PSY.get_constant_term(loss_to)
         for t in time_steps
+            s = status_row[t]
             iaf = i_ac_f[name, t]
             iat = i_ac_t[name, t]
             defn_ft[name, t] = _converter_ac_current_definition(
@@ -1802,11 +1809,11 @@ function add_constraints!(
             loss_tf = _quadratic_converter_loss_expr(a_t, b_t, c_t, iat^2, iat)
             cons_ft[name, t] = JuMP.@constraint(
                 jump_model,
-                p_ft[name, t] == vi_expr_ft[name, t] + loss_ft,
+                p_ft[name, t] == s * (vi_expr_ft[name, t] + loss_ft),
             )
             cons_tf[name, t] = JuMP.@constraint(
                 jump_model,
-                p_tf[name, t] == -vi_expr_tf[name, t] + loss_tf,
+                p_tf[name, t] == s * (-vi_expr_tf[name, t] + loss_tf),
             )
         end
     end

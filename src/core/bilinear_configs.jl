@@ -19,8 +19,9 @@ it into their `get_default_attributes` (adding only formulation-specific extras)
 - `"bilinear_absolute_tolerance"` (default `nothing`): approximation gap in
   absolute (product) units.
 
-Exactly one of the two tolerances must be set (see [`_resolve_tolerance`](@ref));
-the set value must be finite and `> 0`.
+The absolute tolerance, when set, takes precedence over the relative one (see
+[`_resolve_tolerance`](@ref)). A linearizing scheme needs at least one set, and the
+one used must be finite and `> 0`. The exact product (`"none"`) reads neither.
 """
 const BILINEAR_APPROX_DEFAULT_ATTRIBUTES = Dict{String, Any}(
     "bilinear_approximation" => "none",
@@ -49,29 +50,20 @@ _max_abs(bounds) = maximum(max(abs(b.min), abs(b.max)) for b in bounds)
 
 """
 Resolve the absolute bilinear/quadratic approximation tolerance from the
-`absolute` and `relative` attribute values. A relative tolerance is scaled to
-absolute by the characteristic product/term magnitude `scale`
-(`τ_abs = relative · scale`). Exactly one of `absolute`/`relative` must be set
-(the other `nothing`); it is an error for both or neither to be set. The
-resolved tolerance must be finite and `> 0`.
+`absolute` and `relative` attribute values. An `absolute` value, when set, is used
+as is. Otherwise the `relative` value is scaled to absolute by the characteristic
+product/term magnitude `scale` (`τ_abs = relative · scale`). It is an error for both
+to be unset. The resolved tolerance must be finite and `> 0`.
 """
 function _resolve_tolerance(absolute, relative, scale::Float64)
-    abs_set = !isnothing(absolute)
-    rel_set = !isnothing(relative)
-    (abs_set || rel_set) || throw(
+    isnothing(absolute) || return _validate_tolerance(Float64(absolute))
+    isnothing(relative) && throw(
         ArgumentError(
-            "exactly one of `bilinear_absolute_tolerance` or " *
-            "`bilinear_relative_tolerance` must be set (both are unset)",
+            "set `bilinear_absolute_tolerance` or `bilinear_relative_tolerance` " *
+            "(both are unset)",
         ),
     )
-    (abs_set && rel_set) && throw(
-        ArgumentError(
-            "exactly one of `bilinear_absolute_tolerance` or " *
-            "`bilinear_relative_tolerance` must be set (both are set)",
-        ),
-    )
-    tol = abs_set ? Float64(absolute) : Float64(relative) * scale
-    return _validate_tolerance(tol)
+    return _validate_tolerance(Float64(relative) * scale)
 end
 
 function _quad_config_type(method::String)

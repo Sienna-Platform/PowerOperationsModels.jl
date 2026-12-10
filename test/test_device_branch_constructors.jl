@@ -758,6 +758,45 @@ end
     @test sum(vars[!, "2"]) >= -1e-6
 end
 
+@testset "Branch flow slacks are reported in natural units" begin
+    for T in (
+        FlowActivePowerSlackUpperBound,
+        FlowActivePowerSlackLowerBound,
+        PostContingencyFlowActivePowerSlackUpperBound,
+        PostContingencyFlowActivePowerSlackLowerBound,
+        PostGeneratorContingencyFlowSlackUpperBound,
+        PostGeneratorContingencyFlowSlackLowerBound,
+    )
+        @test IOM.convert_output_to_natural_units(T)
+    end
+
+    system = PSB.build_system(PSITestSystems, "c_sys5_ml")
+    rating = 0.247479
+    set_rating!(PSY.get_component(Line, system, "2"), rating * u"SU")
+    rating_mw = rating * PSY.get_base_power(system)
+    template = get_thermal_dispatch_template_network(
+        NetworkModel(PTDFNetworkModel; use_slacks = true),
+    )
+    set_device_model!(template, DeviceModel(Line, StaticBranch; use_slacks = true))
+    model_m = DecisionModel(template, system; optimizer = HiGHS_optimizer)
+    @test build!(model_m; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    @test solve!(model_m) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    outputs = OptimizationProblemOutputs(model_m)
+    flow = read_expression(outputs, "PTDFBranchFlow__Line"; table_format = TableFormat.WIDE)
+    slack_up = read_variable(
+        outputs,
+        "FlowActivePowerSlackUpperBound__Line";
+        table_format = TableFormat.WIDE,
+    )
+    overloaded = findall(>(1e-3), slack_up[!, "2"])
+    @test !isempty(overloaded)
+    # The slack is in the same units as the flow it relaxes, so the relaxed flow sits on
+    # the rating in MW.
+    @test flow[overloaded, "2"] .- slack_up[overloaded, "2"] ≈
+          fill(rating_mw, length(overloaded)) atol = 1e-4
+end
+
 @testset "Three Winding Transformer Test - Basic Setup and Model" begin
     # Start with the base system
     system = PSB.build_system(PSITestSystems, "c_sys5_ml")
@@ -944,7 +983,7 @@ function _build_zib_line(sys, network_model)
     return model, status, output_dir
 end
 
-@testset "irreducible_buses selector keeps a zero-impedance Line through the reduction" begin
+@testset "irreducible_components selector keeps a zero-impedance Line through the reduction" begin
     for T in (Line, TwoWindingTransformer, ThreeWindingTransformer)
         attributes = POM.get_attributes(DeviceModel(T, StaticBranch))
         @test attributes["apply_operational_flow_limits"] == true
@@ -961,7 +1000,7 @@ end
     to_bus = PSY.get_number(PSY.get_to(arc))
     model, status, _ = _build_zib_line(
         sys,
-        NetworkModel(PTDFNetworkModel; irreducible_buses = make_selector(Line, "1")),
+        NetworkModel(PTDFNetworkModel; irreducible_components = make_selector(Line, "1")),
     )
     @test status == IOM.ModelBuildStatus.BUILT
     nm = IOM.get_network_model(IOM.get_template(model))
@@ -989,7 +1028,7 @@ end
     @test !("1" in rows)
     log_contents = read(joinpath(output_dir, "operation_problem.log"), String)
     @test occursin("Line component(s) [\"1\"]", log_contents)
-    @test occursin("irreducible_buses = make_selector(Line, \"1\")", log_contents)
+    @test occursin("irreducible_components = make_selector(Line, \"1\")", log_contents)
 end
 
 @testset "Partial reduction warns for a branch type without operational limits" begin
@@ -1020,13 +1059,16 @@ end
     )
 end
 
-@testset "irreducible_buses selector keeps every winding of a ThreeWindingTransformer" begin
+@testset "irreducible_components selector keeps every winding of a ThreeWindingTransformer" begin
     sys = _sys5_with_3w()
     t3w = first(PSY.get_components(ThreeWindingTransformer, sys))
     template = get_template_dispatch_with_network(
         NetworkModel(
             PTDFNetworkModel;
-            irreducible_buses = make_selector(ThreeWindingTransformer, PSY.get_name(t3w)),
+            irreducible_components = make_selector(
+                ThreeWindingTransformer,
+                PSY.get_name(t3w),
+            ),
         ),
     )
     set_device_model!(template, DeviceModel(ThreeWindingTransformer, StaticBranch))
@@ -1035,7 +1077,7 @@ end
           IOM.ModelBuildStatus.BUILT
     nm = IOM.get_network_model(IOM.get_template(model))
     nrd = PNM.get_network_reduction_data(IOM.get_network_matrix(nm))
-    buses = PNM.get_user_irreducible_buses(PNM.get_reductions(nrd))
+    buses = PNM.get_reduction_exempt_buses(PNM.get_reductions(nrd))
     for circuit in PSY.get_circuits(t3w)
         arc = PSY.get_arc(circuit)
         @test PSY.get_number(PSY.get_from(arc)) in buses

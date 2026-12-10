@@ -1,15 +1,16 @@
 #! format: off
-get_multiplier_value(::Type{FromToFlowLimitParameter}, d::PSY.AreaInterchange, ::Type{<:AbstractBranchFormulation}) = PSY.get_from_to_flow_limit(d, u"SU")
-get_multiplier_value(::Type{ToFromFlowLimitParameter}, d::PSY.AreaInterchange, ::Type{<:AbstractBranchFormulation}) = -1.0 * PSY.get_to_from_flow_limit(d, u"SU")
+time_series_quantity(::Type{<:Union{FromToFlowLimitParameter, ToFromFlowLimitParameter}}, ::PSY.AreaInterchange, ::Type{<:AbstractBranchFormulation}) = :ActivePower
+get_multiplier_value(::Type{ToFromFlowLimitParameter}, ::PSY.AreaInterchange, ::Type{<:AbstractBranchFormulation}) = -1.0
 
 get_parameter_multiplier(::Type{FixValueParameter}, ::PSY.AreaInterchange, ::Type{<:AbstractBranchFormulation}) = 1.0
 get_parameter_multiplier(::Type{LowerBoundValueParameter}, ::PSY.AreaInterchange, ::Type{<:AbstractBranchFormulation}) = 1.0
 get_parameter_multiplier(::Type{UpperBoundValueParameter}, ::PSY.AreaInterchange, ::Type{<:AbstractBranchFormulation}) = 1.0
 
-get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{PSY.AreaInterchange},
+    ::Type{T},
     ::IOM.AbstractOptimizationModel,
-    model::DeviceModel{PSY.AreaInterchange, T},
-) where {T <: AbstractBranchFormulation} = DeviceModel(PSY.AreaInterchange, T)
+) where {T <: AbstractBranchFormulation} = T
 
 #! format: on
 
@@ -208,6 +209,7 @@ function add_constraints!(
                 orientation_sign_cache,
                 t,
             )
+            IOM.round_to_zero_or_one!(sum_of_flows)
             con_ub[inter_change_name, t] =
                 JuMP.@constraint(jm, sum_of_flows <= area_ex_var[inter_change_name, t])
             con_lb[inter_change_name, t] =

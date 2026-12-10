@@ -9,7 +9,7 @@ get_parameter_multiplier(::Type{<:VariableValueParameter}, d::PSY.RenewableGen, 
 ########################### ActivePowerVariable, RenewableGen #################################
 
 get_variable_binary(::Type{ActivePowerVariable}, ::Type{<:PSY.RenewableGen}, ::Type{<:AbstractRenewableFormulation}) = false
-get_min_max_limits(d::PSY.RenewableGen, ::Type{ActivePowerVariableLimitsConstraint}, ::Type{<:AbstractRenewableFormulation}) = (min = 0.0, max = PSY.get_max_active_power(d, u"SU"))
+get_min_max_bounds(d::PSY.RenewableGen, ::Type{ActivePowerVariableLimitsConstraint}, ::Type{<:AbstractRenewableFormulation}) = (min = 0.0, max = PSY.get_max_active_power(d, u"SU"))
 get_variable_lower_bound(::Type{ActivePowerVariable}, d::PSY.RenewableGen, ::Type{<:AbstractRenewableFormulation}) = 0.0
 get_variable_upper_bound(::Type{ActivePowerVariable}, d::PSY.RenewableGen, ::Type{<:AbstractRenewableFormulation}) = PSY.get_max_active_power(d, u"SU")
 
@@ -17,24 +17,25 @@ get_variable_upper_bound(::Type{ActivePowerVariable}, d::PSY.RenewableGen, ::Typ
 
 get_variable_binary(::Type{ReactivePowerVariable}, ::Type{<:PSY.RenewableGen}, ::Type{<:AbstractRenewableFormulation}) = false
 
-get_multiplier_value(::Type{<:TimeSeriesParameter}, d::PSY.RenewableGen, ::Type{FixedOutput}) = PSY.get_max_active_power(d, u"SU")
-# The default reactive series is the normalized active-power profile, so scale by
-# Q/P = tan(acos(pf)). A custom reactive series must be normalized the same way.
-get_multiplier_value(::Type{ReactivePowerTimeSeriesParameter}, d::PSY.RenewableGen, ::Type{FixedOutput}) = PSY.get_max_active_power(d, u"SU") * _reactive_to_active_ratio(d)
-get_multiplier_value(::Type{<:TimeSeriesParameter}, d::PSY.RenewableGen, ::Type{<:AbstractRenewableFormulation}) = PSY.get_max_active_power(d, u"SU")
+time_series_quantity(::Type{<:TimeSeriesParameter}, ::PSY.RenewableGen, ::Type{FixedOutput}) = :ActivePower
+# The default reactive series is the active-power profile, scaled by Q/P = tan(acos(pf)).
+# A mapped reactive-power series is converted as reactive power.
+time_series_quantity(::Type{ReactivePowerTimeSeriesParameter}, ::PSY.RenewableGen, ::Type{FixedOutput}) = :ReactivePower
+reactive_to_active_ratio(d::PSY.RenewableGen, ::Type{FixedOutput}) = _reactive_to_active_ratio(d)
+time_series_quantity(::Type{<:TimeSeriesParameter}, ::PSY.RenewableGen, ::Type{<:AbstractRenewableFormulation}) = :ActivePower
 
-# Q/P at the device's power factor. pf = 0 would make Q/P infinite (tan(acos(0)) ≈ 1.6e16).
 function _reactive_to_active_ratio(d::PSY.RenewableGen)
     pf = PSY.get_power_factor(d)
-    if iszero(pf)
+    if !_is_valid_power_factor(pf)
         throw(
             IS.ConflictingInputsError(
-                "$(nameof(typeof(d))) $(PSY.get_name(d)) has power_factor = 0, so its \
-                reactive-to-active power ratio is unbounded.",
+                "$(nameof(typeof(d))) $(PSY.get_name(d)) has power_factor = $(pf), so \
+                its reactive-to-active power ratio is undefined. The power factor must \
+                be nonzero and in [-1, 1].",
             ),
         )
     end
-    return tan(acos(pf))
+    return _power_factor_to_reactive_ratio(pf)
 end
 
 # To avoid ambiguity with default_interface_methods.jl:
@@ -45,17 +46,19 @@ get_multiplier_value(::Type{<:AbstractPiecewiseLinearBreakpointParameter}, ::PSY
 objective_function_multiplier(::Type{ActivePowerVariable}, ::Type{<:AbstractRenewableDispatchFormulation})=OBJECTIVE_FUNCTION_POSITIVE
 #! format: on
 
-get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{<:PSY.RenewableGen},
+    ::Type{<:AbstractRenewableFormulation},
     ::IOM.AbstractOptimizationModel,
-    ::DeviceModel{T, <:AbstractRenewableFormulation},
-) where {T <: PSY.RenewableGen} = DeviceModel(T, RenewableFullDispatch)
+) = RenewableFullDispatch
 
-get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{<:PSY.RenewableGen},
+    ::Type{FixedOutput},
     ::IOM.AbstractOptimizationModel,
-    ::DeviceModel{T, FixedOutput},
-) where {T <: PSY.RenewableGen} = DeviceModel(T, FixedOutput)
+) = FixedOutput
 
-function get_min_max_limits(
+function get_min_max_bounds(
     device::PSY.RenewableGen,
     ::Type{ReactivePowerVariableLimitsConstraint},
     ::Type{<:AbstractRenewableFormulation},

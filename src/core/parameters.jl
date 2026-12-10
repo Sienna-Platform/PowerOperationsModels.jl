@@ -14,31 +14,37 @@
 Parameter to define active power time series
 """
 struct ActivePowerTimeSeriesParameter <: TimeSeriesParameter end
+IOM.scaled_by_component_status(::Type{ActivePowerTimeSeriesParameter}) = true
 
 """
 Parameter to define reactive power time series
 """
 struct ReactivePowerTimeSeriesParameter <: TimeSeriesParameter end
+IOM.scaled_by_component_status(::Type{ReactivePowerTimeSeriesParameter}) = true
 
 """
 Parameter to define active power out time series
 """
 struct ActivePowerOutTimeSeriesParameter <: TimeSeriesParameter end
+IOM.scaled_by_component_status(::Type{ActivePowerOutTimeSeriesParameter}) = true
 
 """
 Parameter to define active power in time series
 """
 struct ActivePowerInTimeSeriesParameter <: TimeSeriesParameter end
+IOM.scaled_by_component_status(::Type{ActivePowerInTimeSeriesParameter}) = true
 
 """
 Parameter to define active power in time series
 """
 struct ShiftUpActivePowerTimeSeriesParameter <: TimeSeriesParameter end
+IOM.scaled_by_component_status(::Type{ShiftUpActivePowerTimeSeriesParameter}) = true
 
 """
 Parameter to define active power in time series
 """
 struct ShiftDownActivePowerTimeSeriesParameter <: TimeSeriesParameter end
+IOM.scaled_by_component_status(::Type{ShiftDownActivePowerTimeSeriesParameter}) = true
 
 """
 Parameter to define requirement time series
@@ -53,6 +59,23 @@ holds numbers in every build mode, and its values are written into constraints a
 coefficients. A model holding one is rebuilt every simulation step.
 """
 struct DeployedFractionParameter <: LeftHandSideTimeSeriesParameter end
+
+"""
+Name of the series that carries the distribution factors of a `LoadZone`: one
+`[time step, bus]` matrix owned by the zone, with
+`value_axes = [IS.TimeSeriesAxis("bus", bus numbers)]`. The factors are read at build as
+`Float64` coefficients (see `get_distribution_factors`), never as JuMP parameters.
+"""
+const DISTRIBUTION_FACTOR_TS_NAME = "distribution_factor"
+
+"""
+Distribution factors of a `LoadZone`. The zone owns one `distribution_factor` series, a
+`[time step, bus]` matrix with `value_axes = [IS.TimeSeriesAxis("bus", bus numbers)]`. The
+container holds the factors of each zone along one positional axis. The bus labels stay in
+the series metadata. The factors multiply a load, so they are fixed coefficients and the
+container holds `Float64`.
+"""
+struct DistributionFactorParameter <: IOM.LeftHandSideTimeSeriesParameter end
 
 """
 Abstract type for the per-step minimum active power parameters.
@@ -71,6 +94,49 @@ Per-step minimum pump input power of a `HydroPumpTurbine`, as a fraction of its 
 power. Default time series name: `"min_active_power_pump"`.
 """
 struct MinActivePowerInTimeSeriesParameter <: AbstractMinActivePowerParameter end
+
+"Per-step enum series that bound `OnVariable` of a unit commitment `ThermalGen`."
+abstract type StatusScheduleTimeSeriesParameter <: TimeSeriesParameter end
+
+"""
+Per-step commitment mode of a `ThermalGen` under a unit commitment formulation. Each value
+is the integer of a `PSY.CommitmentModes` value and bounds `OnVariable` in that step through
+[`CommitmentStatusConstraint`](@ref):
+
+| Value                                   | Bound on `OnVariable` |
+|:--------------------------------------- |:--------------------- |
+| `UNCOMMITTED`, `SELF_SCHEDULED`         | free                  |
+| `COMMITTED`, `RELIABILITY`, `MUST_RUN`  | forced on             |
+
+A step is forced off through [`OperationalStatusTimeSeriesParameter`](@ref), not here.
+The parameter is opt-in: it is built only for devices that carry the series, so a model where
+no device has it is unchanged. A unit with a static `commitment_mode` of `MUST_RUN` has no
+`OnVariable`, so its series is ignored with a warning.
+Default time series name: `"commitment_status"`.
+"""
+struct CommitmentStatusTimeSeriesParameter <: StatusScheduleTimeSeriesParameter end
+
+"""
+Per-step operational state of a `ThermalGen` under a unit commitment formulation, for example
+a planned outage. Each value is the integer of a `PSY.OperationalStates` value and bounds
+`OnVariable` in that step through [`OperationalStatusConstraint`](@ref):
+
+| Value                           | Bound on `OnVariable` |
+|:------------------------------- |:--------------------- |
+| `OFFLINE`                       | forced off            |
+| `ONLINE`, `STARTUP`, `SHUTDOWN` | free                  |
+
+In this series `ONLINE` means "not forced off", not "synchronized": a unit that is off but
+committable carries `ONLINE`. A step is forced on through
+[`CommitmentStatusTimeSeriesParameter`](@ref), not here.
+An `OFFLINE` step must be `UNCOMMITTED` in [`CommitmentStatusTimeSeriesParameter`](@ref);
+any other pairing fails the build, naming the device and the step.
+An `OFFLINE` step only forces the unit off: it may still supply `OfflineReserve` up to its
+`ActivePowerTimeSeriesParameter`, so a unit on outage also needs that series at 0.
+The parameter is opt-in, and a static `MUST_RUN` unit ignores it with a warning.
+Default time series name: `"status"`.
+"""
+struct OperationalStatusTimeSeriesParameter <: StatusScheduleTimeSeriesParameter end
 
 """
 Abstract type for dynamic ratings of AC branches
@@ -109,23 +175,32 @@ Parameter to define Min Flow limit for interface time series
 """
 struct MinInterfaceFlowLimitParameter <: TimeSeriesParameter end
 
+"""
+Parameter to define the scheduled net interchange of an `Area` as a time series. The
+default time series name is `"scheduled_net_interchange"`. The values are in MW and
+positive when the area exports. POM converts them to system base.
+"""
+struct ScheduledNetInterchangeParameter <: TimeSeriesParameter end
+
 #################################################################################
 # Hydro Parameters
 #################################################################################
 
 """
-Parameter to define energy storage target level time series for hydro generators
+Parameter to define energy storage target level time series for hydro reservoirs and
+`EnergyReservoirStorage`
 """
 struct EnergyTargetTimeSeriesParameter <: TimeSeriesParameter end
 
 """
-Parameter to define energy budget time series for hydro generators
+Parameter to define the energy budget time series of a hydro generator or an energy
+reservoir. The series is energy per time step (MWh).
 """
 struct EnergyBudgetTimeSeriesParameter <: TimeSeriesParameter end
 
 """
 Parameter to define water storage target level time series for hydro reservoirs.
-It will depend on the ReservoirDataType specified for the reservoir, and can be head in meters or volume in cubic meters.
+The series is labelled `head` (m) for `HEAD` reservoirs and `volume` (m3 or any volume unit) for volume reservoirs.
 """
 struct WaterTargetTimeSeriesParameter <: TimeSeriesParameter end
 
@@ -149,6 +224,15 @@ struct OutflowTimeSeriesParameter <: TimeSeriesParameter end
 Parameter to define energy capacity limits for hydro pump-turbine time series
 """
 struct EnergyCapacityTimeSeriesParameter <: TimeSeriesParameter end
+
+"""
+Reserve offer links of a device: its `reserve_offer_links` series, Int64 `[time step, block,
+product]` steps with `value_axes` `"block"` and `"product"`. The container holds each device's
+links flattened column-major along one positional axis, so it stays 3-D and reuses the 3-D
+parameter code; the labels stay in the series metadata. A link selects the offer step a row
+sums, so the container holds `Float64`.
+"""
+struct ReserveOfferLinkParameter <: IOM.LeftHandSideTimeSeriesParameter end
 
 """
 Reservoir energy target read from the system state
@@ -213,7 +297,6 @@ Parameter to define cost function coefficient
 struct CostFunctionParameter <: ObjectiveFunctionParameter end
 
 # startup, shutdown, fuel cost parameters: in IOM
-# Offer curve parameter types (CostAtMin, PiecewiseLinearSlope, PiecewiseLinearBreakpoint): moved into IOM
 
 #################################################################################
 # Event Parameters
@@ -248,10 +331,32 @@ struct AvailableStatusChangeCountdownParameter <: EventParameter end
 "Time-series parameter for the maximum active power available from a hybrid system's
 renewable subcomponent, normalized by the renewable unit's `max_active_power` rating."
 struct HybridRenewableActivePowerTimeSeriesParameter <: TimeSeriesParameter end
+IOM.scaled_by_component_status(::Type{HybridRenewableActivePowerTimeSeriesParameter}) = true
 
 "Time-series parameter for a hybrid system's electric-load subcomponent demand,
 normalized by the load's `max_active_power`."
 struct HybridElectricLoadTimeSeriesParameter <: TimeSeriesParameter end
+IOM.scaled_by_component_status(::Type{HybridElectricLoadTimeSeriesParameter}) = true
+
+#################################################################################
+# Component Status Parameters
+#################################################################################
+
+"""
+Status of a component at each time step of the model window, derived from its availability
+and switch status schedules: 1.0 in service, 0.0 out. Values are read at build time to
+shape the model, so containers always hold `Float64` and a model carrying them is rebuilt
+every simulation step.
+"""
+abstract type ComponentStatusParameter <: ParameterType end
+
+"""Status of a branch (each parallel member separately)."""
+struct BranchStatusParameter <: ComponentStatusParameter end
+
+"""Status of a static injector."""
+struct InjectorStatusParameter <: ComponentStatusParameter end
+
+IOM.requires_rebuild(::Type{<:ComponentStatusParameter}) = true
 
 #################################################################################
 # Method extensions for should_write_resulting_value
@@ -260,6 +365,7 @@ struct HybridElectricLoadTimeSeriesParameter <: TimeSeriesParameter end
 should_write_resulting_value(::Type{<:TimeSeriesParameter}) = true
 should_write_resulting_value(::Type{<:VariableValueParameter}) = true
 should_write_resulting_value(::Type{<:EventParameter}) = true
+should_write_resulting_value(::Type{<:ComponentStatusParameter}) = true
 
 should_write_resulting_value(::Type{<:FuelCostParameter}) = true
 should_write_resulting_value(::Type{<:ShutdownCostParameter}) = true

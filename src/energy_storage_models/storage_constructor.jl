@@ -89,21 +89,24 @@ function _add_ancillary_services!(
 ) where {T <: PSY.Storage, U <: StorageDispatchWithReserves, V <: AbstractNetworkModel}
     # SOC coverage is physical feasibility, not market clearing - skipped when decoupled.
     if get_attribute(model, "reserve_coverage")
-        add_constraints!(
-            container,
-            ReserveCoverageConstraint,
-            devices,
-            model,
-            network_model,
-        )
-
-        add_constraints!(
-            container,
-            ReserveCoverageConstraintEndOfPeriod,
-            devices,
-            model,
-            network_model,
-        )
+        if get_attribute(model, "reservation")
+            add_constraints!(
+                container,
+                ReserveCoverageConstraint,
+                devices,
+                model,
+                network_model,
+            )
+            add_constraints!(
+                container,
+                ReserveCoverageConstraintEndOfPeriod,
+                devices,
+                model,
+                network_model,
+            )
+        else
+            _add_deployment_coverage!(container, devices)
+        end
     end
 
     add_constraints!(
@@ -181,6 +184,16 @@ function _active_power_variables_and_expressions(
             U,
             get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
         )
+        # Only devices carrying the series get the parameter; none means no parameter.
+        series_devices = _storage_target_series_devices(container, devices, model)
+        if !isempty(series_devices)
+            add_parameters!(
+                container,
+                EnergyTargetTimeSeriesParameter,
+                series_devices,
+                model,
+            )
+        end
     end
 
     if get_attribute(model, "cycling_limits")
@@ -358,9 +371,9 @@ function construct_device!(
     if has_service_model(model)
         _add_ancillary_services!(container, devices, stage, model, network_model)
     end
-    process_market_bid_parameters!(container, devices, model, true, true)
+    process_cost_parameters!(container, devices, model, true, true)
 
-    add_feedforward_arguments!(container, model, devices)
+    add_feedforward_arguments!(container, sys, model, devices)
     add_event_arguments!(container, devices, model, network_model)
     return
 end
@@ -408,7 +421,11 @@ function _energy_constraints_and_objective!(
 
     if has_service_model(model)
         if get_attribute(model, "complete_coverage")
-            if get_attribute(model, "reserve_coverage")
+            if !get_attribute(model, "reserve_coverage")
+                @warn "complete_coverage = true is ignored because reserve_coverage = false: " *
+                      "SOC coverage of AS awards (individual and complete) is disabled when " *
+                      "energy and ancillary services are decoupled."
+            elseif get_attribute(model, "reservation")
                 add_constraints!(
                     container,
                     ReserveCompleteCoverageConstraint,
@@ -424,9 +441,7 @@ function _energy_constraints_and_objective!(
                     network_model,
                 )
             else
-                @warn "complete_coverage = true is ignored because reserve_coverage = false: " *
-                      "SOC coverage of AS awards (individual and complete) is disabled when " *
-                      "energy and ancillary services are decoupled."
+                _add_complete_deployment_coverage!(container, devices)
             end
         end
     end
@@ -448,7 +463,7 @@ function _energy_constraints_and_objective!(
         )
     end
 
-    add_feedforward_constraints!(container, model, devices)
+    add_feedforward_constraints!(container, sys, model, devices)
 
     # TODO issue with time varying MBC.
     add_to_objective_function!(container, devices, model, S)
@@ -522,9 +537,9 @@ function construct_device!(
         _add_ancillary_services!(container, devices, stage, model, network_model)
     end
 
-    process_market_bid_parameters!(container, devices, model, true, true)
+    process_cost_parameters!(container, devices, model, true, true)
 
-    add_feedforward_arguments!(container, model, devices)
+    add_feedforward_arguments!(container, sys, model, devices)
     add_event_arguments!(container, devices, model, network_model)
     return
 end

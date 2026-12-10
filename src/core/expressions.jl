@@ -2,20 +2,53 @@
 # Base expression types (SystemBalanceExpressions, CostExpressions, etc.) are imported from IOM
 
 # POM-specific concrete types
-struct ComponentReserveUpBalanceExpression <: ExpressionType end
-struct ComponentReserveDownBalanceExpression <: ExpressionType end
+"""
+Total flow through a [`PowerSystems.TransmissionInterface`](@extref), indexed
+`[interface name, time]`. It sums the branch flows of the interface, weighted by the direction
+mapping, plus the interface flow slack variables when the model uses slacks. Under
+`MaxInterfaceFlow`, the `InterfaceFlowLimit` constraint bounds it.
+"""
 struct InterfaceTotalFlow <: ExpressionType end
+
+"""
+Branch active-power flow expression for the PTDF network models. The flow is the PTDF row of the
+branch applied to the nodal `ActivePowerBalance` expressions, minus the phase-shift term for a
+phase-controlled branch. It is not a decision variable. `FlowRateConstraint` rows are written
+on it. Reportable as an output.
+"""
 struct PTDFBranchFlow <: ExpressionType end
 
 """
-Branch active-power flow expression for the B-θ (DC) network model: `b·(θ_from - θ_to - shift)`,
-with the DC susceptance `b = 1/(tap·x)` and the DC phase shift.
+Branch active-power flow expression for the B-θ (DC) network model: `b·(θ_from - θ_to) - b·α`,
+with the DC susceptance `b` that `BA_Matrix` uses for the arc (`PNM.get_dc_arc_susceptance`)
+and the arc's DC phase-shift injection `b·α` (`PNM.arc_dc_shift_injection`), which
+`PTDFBranchFlow` also subtracts.
 Under `DCPNetworkModel` with `StaticBranch` the flow is this expression (not a decision
 variable); `FlowRateConstraint` rows are written directly on it. Reportable as an output,
 mirroring `PTDFBranchFlow`.
 """
 struct BThetaBranchFlow <: ExpressionType end
+"""
+Realized active power of a [`PowerSystems.ShiftablePowerLoad`](@extref) under `PowerLoadShift`:
+the `ActivePowerTimeSeriesParameter` value, plus `ShiftUpActivePowerVariable`, minus
+`ShiftDownActivePowerVariable`. It enters `ActivePowerBalance` with multiplier `-1.0`.
+"""
 struct RealizedShiftedLoad <: ExpressionType end
+
+"""
+Active power that one device adds to `ActivePowerBalance`, indexed `[device name, time]`. The
+sign is the sign of the balance term: an injection is positive. The container exists only
+when a power flow evaluator of the template reads it.
+"""
+struct ActivePowerBalanceContribution <: ExpressionType end
+
+"""
+Reactive power that one device adds to `ReactivePowerBalance`, indexed `[device name, time]`.
+The sign is the sign of the balance term: an injection is positive. The container exists only
+when a power flow evaluator of the template reads it and the network model has a reactive
+power balance.
+"""
+struct ReactivePowerBalanceContribution <: ExpressionType end
 
 #################################################################################
 # Hydro Expressions
@@ -35,13 +68,15 @@ struct HydroServedReserveDownExpression <: ExpressionType end
 
 """
 Expression for [`PowerSystems.HydroReservoir](@extref) that keep track
-of total power into a reservoir, from all the upstream turbines connected to it
+of total power into a reservoir, from all the upstream turbines connected to it. A
+turbine's output is divided by its efficiency, so the reservoir receives the water its head gave up.
 """
 struct TotalHydroPowerReservoirIncoming <: ExpressionType end
 
 """
 Expression for [`PowerSystems.HydroReservoir](@extref) that keep track
-of total power out of a reservoir, from all the downstream turbines connected to it
+of total power out of a reservoir, from all the downstream turbines connected to it. A
+turbine's output is divided by its efficiency, so the reservoir gives up more than is delivered.
 """
 struct TotalHydroPowerReservoirOutgoing <: ExpressionType end
 

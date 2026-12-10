@@ -69,7 +69,7 @@ end
 
     sname = PSY.get_name(reserve)
     obj = JuMP.objective_function(IOM.get_jump_model(container))
-    base_p = IOM.get_model_base_power(container)
+    base_p = IOM.get_global_normalization_constant(container)
     dt = 1.0  # Hour(1) resolution -> 1 hour per step
     for g in contributors
         gname = PSY.get_name(g)
@@ -82,12 +82,37 @@ end
         slope1 = base_slope[gname]
         @test JuMP.coefficient(obj, seg1) ≈ slope1 * base_p * dt
         @test JuMP.coefficient(obj, seg2) ≈ 1.5 * slope1 * base_p * dt
-        # Linking constraint sum(segments) == award: normalized to sum(delta) - award == 0.
+        # Row form is award == Σ blocks since the IOM driver writes every PWL link row this way.
         lc = cons[(sname, gname, 1)]
-        @test JuMP.normalized_coefficient(lc, seg1) ≈ 1.0
-        @test JuMP.normalized_coefficient(lc, seg2) ≈ 1.0
-        @test JuMP.normalized_coefficient(lc, award[(sname, gname, 1)]) ≈ -1.0
+        @test JuMP.normalized_coefficient(lc, seg1) ≈ -1.0
+        @test JuMP.normalized_coefficient(lc, seg2) ≈ -1.0
+        @test JuMP.normalized_coefficient(lc, award[(sname, gname, 1)]) ≈ 1.0
     end
+
+    # One width row per block key, with the block width as right-hand side.
+    width = IOM.get_constraint(
+        container, POM.ReserveOfferBlockWidthConstraint, ThermalStandard)
+    @test Set(keys(width.data)) == Set(keys(blk.data))
+    for g in contributors
+        gname = PSY.get_name(g)
+        @test JuMP.normalized_rhs(width[(sname, gname, 1, 1)]) ≈ 50.0 / base_p
+        @test JuMP.normalized_rhs(width[(sname, gname, 2, 1)]) ≈ 50.0 / base_p
+    end
+end
+
+@testset "Per-device reserve offers: a non-convex offer fails the build" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true))
+    reserve = get_component(OnlineReserve{ReserveUp}, sys, "Reserve1")
+    add_device_reserve_offers!(sys, reserve; second_block_ratio = 0.5)
+    template = get_thermal_standard_uc_template()
+    set_service_model!(template, ServiceModel(OnlineReserve{ReserveUp}, RangeReserve))
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    dir = mktempdir(; cleanup = true)
+    @test build!(model; output_dir = dir) == IOM.ModelBuildStatus.FAILED
+    @test occursin(
+        r"Reserve offer curve of ThermalStandard .* for Reserve1 is non-convex at time step 1",
+        read(joinpath(dir, "operation_problem.log"), String),
+    )
 end
 
 @testset "StepwiseCostReserve prices per-device reserve offers (demand curve + offer supply)" begin
@@ -124,7 +149,7 @@ end
     # (the ORDC demand curve prices the ServiceRequirementVariable separately, as a benefit).
     sname = PSY.get_name(ordc)
     obj = JuMP.objective_function(IOM.get_jump_model(container))
-    base_p = IOM.get_model_base_power(container)
+    base_p = IOM.get_global_normalization_constant(container)
     for g in contributors
         gname = PSY.get_name(g)
         seg1 = blk[(sname, gname, 1, 1)]
@@ -287,7 +312,6 @@ end
 # load's cheap block into GROUP_SUB_A is deliberately the cheapest in the stack, so it must
 # clear in full and stay bounded by its offered quantity, not its consumption.
 #################################################################################
-const _MKT_LOAD = "IloadBus4"
 
 function build_reserve_market_system(; load_offer_mw = 10.0, load_offer_price = 4.0)
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_il"; add_reserves = false))
@@ -403,6 +427,12 @@ end
         container, POM.PiecewiseLinearBlockReserveOffer, PSY.InterruptiblePowerLoad,
     )
 
+    blocks = IOM.get_variable(
+        container, POM.PiecewiseLinearBlockReserveOffer, ThermalStandard)
+    block_names = [JuMP.name(v) for v in values(blocks.data)]
+    @test length(unique(block_names)) == length(block_names)
+    @test length(unique(k[1] for k in keys(blocks.data))) > 1
+
     res = IOM.OptimizationProblemOutputs(model)
     elastic_dem = read_variable(
         res, "ServiceRequirementVariable__OnlineReserve__ReserveUp";
@@ -507,7 +537,7 @@ function _check_offline_band(
         d = get_component(device_type, sys, name)
         limits = PSY.get_active_power_limits(d, u"SU")
         u_coefficient = expected_u_coefficient(limits)
-        if IOM.get_must_run(d)
+        if POM.is_must_run(d)
             @test JuMP.normalized_rhs(c) ≈ limits.max - u_coefficient
         else
             @test JuMP.normalized_rhs(c) ≈ limits.max
@@ -680,8 +710,12 @@ end
             unit,
             PSY.Deterministic(;
                 name = "min_active_power",
-                data = Dict(it => values for it in PSY.get_forecast_initial_times(sys)),
+                data = Dict(
+                    it => values .* PSY.get_max_active_power(unit, u"MW") for
+                    it in PSY.get_forecast_initial_times(sys)
+                ),
                 resolution = Hour(1),
+                PSB.natural_units("active_power", "MW")...,
             ),
         )
         template = get_thermal_standard_uc_template()
@@ -831,8 +865,12 @@ function _offline_hourly_model(
         offunit,
         Deterministic(
             "max_active_power",
-            Dict(it => fill(factor, 24) for it in _MKT_INIT_TIMES),
-            Hour(1),
+            Dict(
+                it => fill(factor * PSY.get_max_active_power(offunit, u"MW"), 24) for
+                it in _MKT_INIT_TIMES
+            ),
+            Hour(1);
+            PSB.natural_units("active_power", "MW")...,
         ),
     )
     ts_names = POM.get_default_time_series_names(ThermalStandard, formulation)
@@ -1137,11 +1175,17 @@ end
         res, "ActivePowerTimeSeriesParameter__InterruptiblePowerLoad";
         table_format = TableFormat.WIDE,
     )
+    req = read_parameter(
+        res, "RequirementTimeSeriesParameter__OnlineReserve__ReserveUp";
+        table_format = TableFormat.WIDE,
+    )
+    req_col = only(c for c in names(req) if c != "DateTime")
     up_total = 0.0
     for t in 1:24
         @test isapprox(p[t, _IL_NAME], hsl[t, _IL_NAME]; atol = 1e-1)
         up_t = sum(up[t, c] for c in _il_cols(up))
-        @test isapprox(up_t, p[t, _IL_NAME]; atol = 1e-1)
+        # The load sheds all it consumes, up to the requirement.
+        @test isapprox(up_t, min(p[t, _IL_NAME], req[t, req_col]); atol = 1e-1)
         @test sum(dn[t, c] for c in _il_cols(dn)) <= 1e-2
         up_total += up_t
     end
@@ -1160,36 +1204,74 @@ end
     )
 end
 
-@testset "Costless load offering reserves fails loudly" begin
+# An unoffered (costless) load is not in the energy market: its dispatch is pinned at zero
+# and its limits set the up-reserve range (the ERCOT AS-only interruptible load).
+function _assert_unoffered_load_pinned(sys)
+    il = get_component(PSY.InterruptiblePowerLoad, sys, _IL_NAME)
+    model = DecisionModel(
+        _load_reserve_template(:up), sys;
+        optimizer = HiGHS_optimizer,
+    )
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    container = get_optimization_container(model)
+    p = IOM.get_variable(container, ActivePowerVariable, PSY.InterruptiblePowerLoad)
+    lb = IOM.get_expression(
+        container, POM.ActivePowerRangeExpressionLB, PSY.InterruptiblePowerLoad,
+    )
+    for t in get_time_steps(container)
+        @test JuMP.is_fixed(p[_IL_NAME, t])
+        @test JuMP.fix_value(p[_IL_NAME, t]) == 0.0
+        @test JuMP.coefficient(lb[_IL_NAME, t], p[_IL_NAME, t]) == 0.0
+        @test JuMP.constant(lb[_IL_NAME, t]) == PSY.get_max_active_power(il, u"SU")
+    end
+    return
+end
+
+@testset "Costless load offering reserves is pinned at zero with its limits as reserve range" begin
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_il"; add_reserves = true))
     il = get_component(PSY.InterruptiblePowerLoad, sys, _IL_NAME)
     set_operation_cost!(il, PSY.LoadCost(nothing))
-    model = DecisionModel(
-        _load_reserve_template(:up), sys;
-        optimizer = HiGHS_optimizer,
-    )
-    @test build!(
-        model;
-        console_level = Logging.AboveMaxLevel,
-        output_dir = mktempdir(; cleanup = true),
-    ) ==
-          IOM.ModelBuildStatus.FAILED
+    _assert_unoffered_load_pinned(sys)
 end
 
-@testset "Costless market-bid load offering reserves fails loudly" begin
+@testset "Costless market-bid load offering reserves is pinned at zero" begin
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_il"; add_reserves = true))
     il = get_component(PSY.InterruptiblePowerLoad, sys, _IL_NAME)
     set_operation_cost!(il, MarketBidCost())
-    model = DecisionModel(
-        _load_reserve_template(:up), sys;
-        optimizer = HiGHS_optimizer,
+    _assert_unoffered_load_pinned(sys)
+end
+
+@testset "Time-series market-bid load with inert series on both sides is pinned at zero" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_il"; add_reserves = true))
+    il = get_component(PSY.InterruptiblePowerLoad, sys, _IL_NAME)
+    mbc = MarketBidCost()
+    set_operation_cost!(il, mbc)
+    set_operation_cost!(il, to_market_bid_ts_cost(sys, il, mbc))
+    _assert_unoffered_load_pinned(sys)
+end
+
+@testset "Time-series market-bid load inert only in the first window stays priced" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_il"; add_reserves = true))
+    il = get_component(PSY.InterruptiblePowerLoad, sys, _IL_NAME)
+    mbc = MarketBidCost()
+    set_operation_cost!(il, mbc)
+    ts = make_deterministic_ts(
+        sys,
+        "decremental_offer_curves",
+        PiecewiseStepData([0.0, 0.0], [0.0]),
+        (0.0, 0.0, 0.0),
+        (0.0, 0.0, 0.0),
     )
-    @test build!(
-        model;
-        console_level = Logging.AboveMaxLevel,
-        output_dir = mktempdir(; cleanup = true),
-    ) ==
-          IOM.ModelBuildStatus.FAILED
+    windows = IS.get_data(ts)
+    later = last(collect(keys(windows)))
+    windows[later] = fill(PiecewiseStepData([0.0, 1.0], [30.0]), length(windows[later]))
+    curve = make_market_bid_ts_curve(add_time_series!(sys, il, ts))
+    set_operation_cost!(
+        il,
+        to_market_bid_ts_cost(sys, il, mbc; new_decremental_offer_curves = curve),
+    )
+    @test !POM._is_costless_offer(il, PSY.get_operation_cost(il))
 end
 
 @testset "Co-provision: two up-services share one shed headroom" begin
@@ -1323,7 +1405,7 @@ _has_off_state_rows(container) = any(
 end
 
 @testset "OfflineReserve: must-run units never clear offline_only awards" begin
-    # A must-run unit is always committed (IOM.get_must_run(d) == true, no OnVariable
+    # A must-run unit is always committed (POM.is_must_run(d) == true, no OnVariable
     # lower bound of 0), so its opted-in offline awards must stay pinned at 0 - the
     # band row alone would let it clear like any other committed unit.
     sys, offunit = _offline_ordc_uc_system()

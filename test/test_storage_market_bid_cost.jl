@@ -52,18 +52,18 @@ _storage_mbc(inc_xs, inc_ys, dec_xs, dec_ys) = PSY.MarketBidCost(;
 
     # Discharge side: IncrementalOffer sign = +1, dt = 1 hr, SYSTEM_BASE => coefficient == slope.
     @test pwl_delta_coefs(
-        container, IOM.IncrementalOffer(), PSY.EnergyReservoirStorage, "storage1", 1,
+        container, POM.IncrementalOffer(), PSY.EnergyReservoirStorage, "storage1", 1,
     ) ≈ [40.0, 55.0]
     @test pwl_delta_widths(
-        container, IOM.IncrementalOffer(), PSY.EnergyReservoirStorage, "storage1", 1,
+        container, POM.IncrementalOffer(), PSY.EnergyReservoirStorage, "storage1", 1,
     ) ≈ [0.25, 0.75]
     # Charge side: DecrementalOffer sign = -1 (a positive willingness-to-pay enters the
     # objective as a benefit), distinct breakpoints.
     @test pwl_delta_coefs(
-        container, IOM.DecrementalOffer(), PSY.EnergyReservoirStorage, "storage1", 1,
+        container, POM.DecrementalOffer(), PSY.EnergyReservoirStorage, "storage1", 1,
     ) ≈ [-25.0, -35.0]
     @test pwl_delta_widths(
-        container, IOM.DecrementalOffer(), PSY.EnergyReservoirStorage, "storage1", 1,
+        container, POM.DecrementalOffer(), PSY.EnergyReservoirStorage, "storage1", 1,
     ) ≈ [0.4, 0.5]
 end
 
@@ -99,18 +99,18 @@ end
 
     # Discharge slope coefficient = +(40 × 100) × 0.25 = +1000.
     @test pwl_delta_coefs(
-        container, IOM.IncrementalOffer(), PSY.EnergyReservoirStorage, "storage1", 1,
+        container, POM.IncrementalOffer(), PSY.EnergyReservoirStorage, "storage1", 1,
     ) ≈ [1000.0]
     # Charge slope coefficient = -(25 × 100) × 0.25 = -625.
     @test pwl_delta_coefs(
-        container, IOM.DecrementalOffer(), PSY.EnergyReservoirStorage, "storage1", 1,
+        container, POM.DecrementalOffer(), PSY.EnergyReservoirStorage, "storage1", 1,
     ) ≈ [-625.0]
     # Breakpoint widths = 200 / 100 = 2.0 for both directions.
     @test pwl_delta_widths(
-        container, IOM.IncrementalOffer(), PSY.EnergyReservoirStorage, "storage1", 1,
+        container, POM.IncrementalOffer(), PSY.EnergyReservoirStorage, "storage1", 1,
     ) ≈ [2.0]
     @test pwl_delta_widths(
-        container, IOM.DecrementalOffer(), PSY.EnergyReservoirStorage, "storage1", 1,
+        container, POM.DecrementalOffer(), PSY.EnergyReservoirStorage, "storage1", 1,
     ) ≈ [2.0]
 end
 
@@ -140,13 +140,13 @@ end
         reshape([[40.0, 55.0], [44.0, 60.0]], 1, 2),
         reshape([[0.0, 0.25, 1.0], [0.0, 0.35, 0.8]], 1, 2),
         1:2;
-        dir = IOM.IncrementalOffer())
+        dir = POM.IncrementalOffer())
     setup_delta_pwl_parameters!(
         container, PSY.EnergyReservoirStorage, ["storage1"],
         reshape([[25.0, 35.0], [27.0, 38.0]], 1, 2),
         reshape([[0.0, 0.40, 0.9], [0.0, 0.50, 0.8]], 1, 2),
         1:2;
-        dir = IOM.DecrementalOffer())
+        dir = POM.DecrementalOffer())
 
     POM.add_variable_cost_to_objective!(
         container, IOM.ActivePowerOutVariable, storage, cost,
@@ -157,10 +157,10 @@ end
 
     variant = IOM.get_variant_terms(IOM.get_objective_expression(container))
     incr_pwl = IOM.get_variable(
-        container, IOM.PiecewiseLinearBlockIncrementalOffer, PSY.EnergyReservoirStorage,
+        container, POM.PiecewiseLinearBlockIncrementalOffer, PSY.EnergyReservoirStorage,
     )
     decr_pwl = IOM.get_variable(
-        container, IOM.PiecewiseLinearBlockDecrementalOffer, PSY.EnergyReservoirStorage,
+        container, POM.PiecewiseLinearBlockDecrementalOffer, PSY.EnergyReservoirStorage,
     )
 
     # Discharge (incremental) slopes enter with +1 sign.
@@ -175,22 +175,22 @@ end
           [-27.0, -38.0]
 
     @test pwl_delta_widths(
-        container, IOM.IncrementalOffer(), PSY.EnergyReservoirStorage, "storage1", 1,
+        container, POM.IncrementalOffer(), PSY.EnergyReservoirStorage, "storage1", 1,
     ) ≈ [0.25, 0.75]
     @test pwl_delta_widths(
-        container, IOM.IncrementalOffer(), PSY.EnergyReservoirStorage, "storage1", 2,
+        container, POM.IncrementalOffer(), PSY.EnergyReservoirStorage, "storage1", 2,
     ) ≈ [0.35, 0.45]
     @test pwl_delta_widths(
-        container, IOM.DecrementalOffer(), PSY.EnergyReservoirStorage, "storage1", 1,
+        container, POM.DecrementalOffer(), PSY.EnergyReservoirStorage, "storage1", 1,
     ) ≈ [0.4, 0.5]
     @test pwl_delta_widths(
-        container, IOM.DecrementalOffer(), PSY.EnergyReservoirStorage, "storage1", 2,
+        container, POM.DecrementalOffer(), PSY.EnergyReservoirStorage, "storage1", 2,
     ) ≈ [0.5, 0.3]
 end
 
 @testset "EnergyReservoirStorage + StorageDispatchWithReserves: one-sided offers skip" begin
     # A storage that only bids to discharge (incremental) should add no charge (decremental)
-    # PWL terms, and vice versa. The override guards each side on `is_nontrivial_offer`.
+    # PWL terms, and vice versa. The override guards each side on `is_nontrivial_curve`.
     zero_offer = PSY.CostCurve(
         PSY.PiecewiseIncrementalCurve(0.0, [0.0, 0.0], [0.0]),
         PSY.SU,
@@ -221,9 +221,47 @@ end
 
     # Discharge side present.
     @test pwl_delta_coefs(
-        container, IOM.IncrementalOffer(), PSY.EnergyReservoirStorage, "storage1", 1,
+        container, POM.IncrementalOffer(), PSY.EnergyReservoirStorage, "storage1", 1,
     ) ≈ [40.0, 55.0]
     # Charge side absent: no decremental block-offer variables were created.
     @test !IOM.has_container_key(
-        container, IOM.PiecewiseLinearBlockDecrementalOffer, PSY.EnergyReservoirStorage)
+        container, POM.PiecewiseLinearBlockDecrementalOffer, PSY.EnergyReservoirStorage)
+end
+
+@testset "EnergyReservoirStorage + StorageDispatchWithReserves: offers start at zero" begin
+    # #436: the storage block rows carry no offset, so a first breakpoint above zero would
+    # shift every block. Either side is rejected.
+    for (V, cost) in (
+        (IOM.ActivePowerOutVariable,
+            _storage_mbc([0.1, 0.25, 1.0], [40.0, 55.0], [0.0, 0.4, 0.9], [25.0, 35.0])),
+        (IOM.ActivePowerInVariable,
+            _storage_mbc([0.0, 0.25, 1.0], [40.0, 55.0], [0.1, 0.4, 0.9], [25.0, 35.0])),
+    )
+        sys = one_bus_one_storage(cost; name = "storage1")
+        storage = PSY.get_component(PSY.EnergyReservoirStorage, sys, "storage1")
+        container = build_test_container(sys, 1:1)
+        add_jump_var!(container, V, PSY.EnergyReservoirStorage, "storage1", 1)
+        @test_throws "It must start at 0.0" POM.add_variable_cost_to_objective!(
+            container, V, storage, cost, POM.StorageDispatchWithReserves)
+    end
+
+    # Time-series offers are checked per step: only t = 2 starts above zero.
+    cost = stub_ts_market_bid_cost()
+    sys = one_bus_one_storage(cost; name = "storage1")
+    storage = PSY.get_component(PSY.EnergyReservoirStorage, sys, "storage1")
+    container = build_test_container(sys, 1:2)
+    for t in 1:2
+        add_jump_var!(
+            container, IOM.ActivePowerOutVariable, PSY.EnergyReservoirStorage,
+            "storage1", t)
+    end
+    setup_delta_pwl_parameters!(
+        container, PSY.EnergyReservoirStorage, ["storage1"],
+        reshape([[40.0, 55.0], [44.0, 60.0]], 1, 2),
+        reshape([[0.0, 0.25, 1.0], [0.1, 0.35, 0.8]], 1, 2),
+        1:2;
+        dir = POM.IncrementalOffer())
+    @test_throws "It must start at 0.0" POM.add_variable_cost_to_objective!(
+        container, IOM.ActivePowerOutVariable, storage, cost,
+        POM.StorageDispatchWithReserves)
 end

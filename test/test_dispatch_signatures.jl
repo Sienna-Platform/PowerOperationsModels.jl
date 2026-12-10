@@ -1,19 +1,21 @@
 # POM dispatches key types and formulations on `::Type{T}`. A method that takes an
 # instance where callers pass a type never runs.
 const _KEY_ROOTS = (
-    IS.Optimization.VariableType,
-    IS.Optimization.ConstraintType,
-    IS.Optimization.ExpressionType,
-    IS.Optimization.ParameterType,
-    IS.Optimization.AuxVariableType,
+    IOM.VariableType,
+    IOM.ConstraintType,
+    IOM.ExpressionType,
+    IOM.ParameterType,
+    IOM.AuxVariableType,
     IOM.AbstractDeviceFormulation,
     IOM.AbstractServiceFormulation,
 )
 
-# Functions whose callers pass instances on purpose. `requires_initialization` is an
-# IOM interface. The initial-condition helpers move to types in a follow-up PR.
+# Functions whose callers pass instances on purpose. `requires_initialization` and
+# `unwrap_for_param` are IOM interfaces. The initial-condition helpers move to types in a
+# follow-up PR.
 const _INSTANCE_ALLOWED = Set{Symbol}([
     :requires_initialization,
+    :unwrap_for_param,
     :initial_condition_default,
     :initial_condition_variable,
     :initial_conditions!,
@@ -87,10 +89,30 @@ end
     end
 end
 
-@testset "A time-series parameter with no multiplier method is an error" begin
+@testset "generic variable_cost reads the PSY variable cost" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     g = first(PSY.get_components(PSY.ThermalStandard, sys))
-    @test_throws r"_UnmappedTSParameter" POM.get_multiplier_value(
+    cost = PSY.get_operation_cost(g)
+    @test IOM.variable_cost(
+        cost, ActivePowerVariable, PSY.ThermalStandard, ThermalBasicDispatch,
+    ) === PSY.get_variable_operation_cost(cost)
+end
+
+@testset "A time-series parameter with no declared quantity is an error" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5")
+    g = first(PSY.get_components(PSY.ThermalStandard, sys))
+    @test_throws r"_UnmappedTSParameter" POM.time_series_quantity(
         _UnmappedTSParameter, g, ThermalBasicDispatch,
     )
+end
+
+@testset "units_scaling_multiplier from curve units" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"))
+    g = first(PSY.get_components(PSY.ThermalStandard, sys))
+    PSY.rebase_component!(g, 20.0 * u"NU")
+    container = build_test_container(sys, 1:1)
+    @test IOM.get_global_normalization_constant(container) == 100.0
+    @test units_scaling_multiplier(container, g, IS.SystemBaseUnit()) == 1.0
+    @test units_scaling_multiplier(container, g, IS.ComponentBaseUnit()) == 5.0
+    @test units_scaling_multiplier(container, g, IS.NaturalUnit()) == 100.0
 end

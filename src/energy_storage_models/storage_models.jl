@@ -64,8 +64,6 @@ objective_function_multiplier(::Type{StorageEnergyShortageVariable}, ::Type{<:Ab
 
 proportional_cost(cost::PSY.StorageCost, ::Type{StorageEnergySurplusVariable}, ::PSY.EnergyReservoirStorage, ::Type{<:AbstractStorageFormulation})=PSY.get_energy_surplus_cost(cost)
 proportional_cost(cost::PSY.StorageCost, ::Type{StorageEnergyShortageVariable}, ::PSY.EnergyReservoirStorage, ::Type{<:AbstractStorageFormulation})=PSY.get_energy_shortage_cost(cost)
-proportional_cost(::PSY.StorageCost, ::Type{StorageChargeCyclingSlackVariable}, ::PSY.EnergyReservoirStorage, ::Type{<:AbstractStorageFormulation})=CYCLE_VIOLATION_COST
-proportional_cost(::PSY.StorageCost, ::Type{StorageDischargeCyclingSlackVariable}, ::PSY.EnergyReservoirStorage, ::Type{<:AbstractStorageFormulation})=CYCLE_VIOLATION_COST
 
 
 IOM.variable_cost(cost::PSY.StorageCost, ::Type{ActivePowerOutVariable}, ::Type{<:PSY.Storage}, ::Type{<:AbstractStorageFormulation})=PSY.get_discharge_variable_cost(cost)
@@ -77,6 +75,8 @@ get_parameter_multiplier(::Type{EnergyTargetParameter}, ::PSY.Storage, ::Type{<:
 get_parameter_multiplier(::Type{EnergyLimitParameter}, ::PSY.Storage, ::Type{<:AbstractStorageFormulation}) = 1.0
 get_parameter_multiplier(::Type{LowerBoundValueParameter}, ::PSY.Storage, ::Type{<:AbstractStorageFormulation}) = 1.0
 get_parameter_multiplier(::Type{UpperBoundValueParameter}, ::PSY.Storage, ::Type{<:AbstractStorageFormulation}) = 1.0
+# The storage_target series converts to energy in system base; PSY applies the capacity and the conversion factor to a CU series.
+time_series_quantity(::Type{EnergyTargetTimeSeriesParameter}, ::PSY.EnergyReservoirStorage, ::Type{StorageDispatchWithReserves}) = :Energy
 
 ############## ReservationVariable, Storage ####################
 get_variable_binary(::Type{<:StorageRegularizationVariable}, ::Type{<:PSY.Storage}, ::Type{<:AbstractStorageFormulation}) = false
@@ -101,6 +101,39 @@ function get_default_time_series_names(
     return Dict{Type{<:TimeSeriesParameter}, String}()
 end
 
+function get_default_time_series_names(
+    ::Type{PSY.EnergyReservoirStorage},
+    ::Type{StorageDispatchWithReserves},
+)
+    return Dict{Type{<:TimeSeriesParameter}, String}(
+        EnergyTargetTimeSeriesParameter => "storage_target",
+    )
+end
+
+"""
+Return the devices whose energy target comes from the `storage_target` time series. Devices
+without the series use the static `storage_target` field. A series stored only under a type
+the model does not read is an error, so it never falls back to the static field silently.
+"""
+function _storage_target_series_devices(
+    container::OptimizationContainer,
+    devices::Vector{V},
+    model::DeviceModel{V, <:AbstractStorageFormulation},
+) where {V <: PSY.Storage}
+    ts_names = get_time_series_names(model)
+    haskey(ts_names, EnergyTargetTimeSeriesParameter) || return V[]
+    ts_name = ts_names[EnergyTargetTimeSeriesParameter]
+    ts_type = get_default_time_series_type(container)
+    series_devices = V[]
+    for d in devices
+        PSY.has_time_series(d, ts_name) || continue
+        PSY.has_time_series(d, ts_type, ts_name) ||
+            throw(_time_series_type_mismatch(d, ts_name, ts_type))
+        push!(series_devices, d)
+    end
+    return series_devices
+end
+
 function get_default_attributes(
     ::Type{PSY.EnergyReservoirStorage},
     ::Type{T},
@@ -117,10 +150,11 @@ function get_default_attributes(
 end
 
 ######################## Make initial Conditions for a Model ####################
-get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{<:PSY.Storage},
+    ::Type{F},
     ::IOM.AbstractOptimizationModel,
-    model::DeviceModel{T, <:AbstractStorageFormulation},
-) where {T <: PSY.Storage} = model
+) where {F <: AbstractStorageFormulation} = F
 
 initial_condition_default(
     ::InitialEnergyLevel,
@@ -130,11 +164,6 @@ initial_condition_default(
     PSY.get_initial_storage_capacity_level(d) *
     PSY.get_storage_capacity(d, u"SU") *
     PSY.get_conversion_factor(d)
-initial_condition_variable(
-    ::InitialEnergyLevel,
-    d::PSY.Storage,
-    ::AbstractStorageFormulation,
-) = EnergyVariable()
 
 function initial_conditions!(
     container::OptimizationContainer,
@@ -146,17 +175,17 @@ function initial_conditions!(
 end
 
 ############################# Power Constraints ###########################
-get_min_max_limits(
+get_min_max_bounds(
     device::PSY.Storage,
     ::Type{<:ReactivePowerVariableLimitsConstraint},
     ::Type{<:AbstractStorageFormulation},
 ) = PSY.get_reactive_power_limits(device, u"SU")
-get_min_max_limits(
+get_min_max_bounds(
     device::PSY.Storage,
     ::Type{InputActivePowerVariableLimitsConstraint},
     ::Type{<:AbstractStorageFormulation},
 ) = PSY.get_input_active_power_limits(device, u"SU")
-get_min_max_limits(
+get_min_max_bounds(
     device::PSY.Storage,
     ::Type{OutputActivePowerVariableLimitsConstraint},
     ::Type{<:AbstractStorageFormulation},
@@ -229,16 +258,18 @@ function _add_deployment_upper_bound!(
     ss_var = with_reservation ? get_variable(container, ReservationVariable, V) : nothing
 
     constraint = add_constraints_container!(container, T, V, names, time_steps)
-    for d in devices, t in time_steps
+    for d in devices
         ci_name = PSY.get_name(d)
-        effective_power =
-            power_var[ci_name, t] + r_inc[ci_name, t] - r_dec[ci_name, t]
-        bound = IOM.get_bound(IOM.UpperBound(), IOM.get_min_max_limits(d, T, W))
-        bin = with_reservation ? _reservation_factor(T, ss_var, ci_name, t) : 1.0
-        IOM.add_range_bound_constraint!(
-            IOM.UpperBound(), jump_model, constraint, ci_name, t,
-            effective_power, bound, bin,
-        )
+        bound = IOM.get_bound(IOM.UpperBound(), IOM.get_min_max_bounds(d, T, W))
+        for t in time_steps
+            effective_power =
+                power_var[ci_name, t] + r_inc[ci_name, t] - r_dec[ci_name, t]
+            bin = with_reservation ? _reservation_factor(T, ss_var, ci_name, t) : 1.0
+            IOM.add_range_bound_constraint!(
+                IOM.UpperBound(), jump_model, constraint, ci_name, t,
+                effective_power, bound, bin,
+            )
+        end
     end
     return
 end
@@ -287,13 +318,15 @@ function add_reservation_exclusivity_constraints!(
     ss_var = get_variable(container, ReservationVariable, V)
     constraint =
         add_constraints_container!(container, T, V, names, time_steps; meta = "exclusivity")
-    for d in devices, t in time_steps
+    for d in devices
         name = PSY.get_name(d)
-        bound = IOM.get_bound(IOM.UpperBound(), IOM.get_min_max_limits(d, T, W))
-        IOM.add_range_bound_constraint!(
-            IOM.UpperBound(), jump_model, constraint, name, t,
-            power_var[name, t], bound, _reservation_factor(T, ss_var, name, t),
-        )
+        bound = IOM.get_bound(IOM.UpperBound(), IOM.get_min_max_bounds(d, T, W))
+        for t in time_steps
+            IOM.add_range_bound_constraint!(
+                IOM.UpperBound(), jump_model, constraint, name, t,
+                power_var[name, t], bound, _reservation_factor(T, ss_var, name, t),
+            )
+        end
     end
     return
 end
@@ -314,7 +347,7 @@ end
 """
 Min and max limits for Energy Capacity Constraint and AbstractStorageFormulation
 """
-function get_min_max_limits(
+function get_min_max_bounds(
     d::PSY.Storage,
     ::Type{StateofChargeLimitsConstraint},
     ::Type{<:AbstractStorageFormulation},
@@ -599,28 +632,7 @@ function add_to_expression!(
     V <: PSY.Storage,
     W <: AbstractDeviceFormulation,
 }
-    variable = get_variable(container, U, V)
-    area_expr = get_expression(container, T, PSY.Area)
-    nodal_expr = get_expression(container, T, PSY.ACBus)
-    network_reduction = get_network_reduction(network_model)
-    for d in devices
-        name = PSY.get_name(d)
-        device_bus = PSY.get_bus(d)
-        area_name = PSY.get_name(PSY.get_area(device_bus))
-        bus_no = PNM.get_mapped_bus_number(network_reduction, device_bus)
-        for t in get_time_steps(container)
-            add_proportional_to_jump_expression!(
-                area_expr[area_name, t],
-                variable[name, t],
-                get_variable_multiplier(U, V, W),
-            )
-            add_proportional_to_jump_expression!(
-                nodal_expr[bus_no, t],
-                variable[name, t],
-                get_variable_multiplier(U, V, W),
-            )
-        end
-    end
+    _add_variable_to_balance!(container, T, U, devices, network_model, device_model)
     return
 end
 
@@ -960,6 +972,396 @@ time_offset(::Type{ReserveCoverageConstraint}) = -1
 time_offset(::Type{ReserveCoverageConstraintEndOfPeriod}) = 0
 time_offset(::Type{ReserveCompleteCoverageConstraint}) = -1
 time_offset(::Type{ReserveCompleteCoverageConstraintEndOfPeriod}) = 0
+
+_deployment_side(::UP_RESERVE) = "discharge"
+_deployment_side(::PSY.Reserve{PSY.ReserveDown}) = "charge"
+
+"""
+Stored energy at the boundary that ends step `b`, with boundary 0 the initial condition and
+boundaries past the horizon holding the last planned energy.
+"""
+function _planned_energy(initial_energy, energy_var, name::String, b::Int, last_step::Int)
+    if b == 0
+        return JuMP.AffExpr(0.0) + initial_energy
+    end
+    return JuMP.AffExpr(0.0, energy_var[name, min(b, last_step)] => 1.0)
+end
+
+"""
+Planned energy at the instant `elapsed_steps` steps after the start of step `t`, interpolated
+linearly within a step.
+"""
+function _planned_energy_at(
+    initial_energy,
+    energy_var,
+    name::String,
+    t::Int,
+    elapsed_steps::Float64,
+    last_step::Int,
+)
+    k = ceil(Int, elapsed_steps)
+    b = t - 1 + k
+    fraction = elapsed_steps - (k - 1)
+    at_boundary = _planned_energy(initial_energy, energy_var, name, b, last_step)
+    if fraction >= 1.0
+        return at_boundary
+    end
+    before = _planned_energy(initial_energy, energy_var, name, b - 1, last_step)
+    return (1.0 - fraction) * before + fraction * at_boundary
+end
+
+"""
+Energy a deployment of `service` adds to (down) or draws from (up) storage per hour of
+deployment, priced at the larger of the two ways the device can deliver it. An up award costs
+`1/η_out` per MWh whether it stops charging or adds discharge. A down award costs `η_in` when it
+adds charging and `1/η_out` when it stops discharging. The per-product and complete coverage
+rows share these rates.
+"""
+function _deployment_energy_rate(
+    ::UP_RESERVE,
+    reserve_discharge::JuMP.VariableRef,
+    reserve_charge::JuMP.VariableRef,
+    efficiency,
+)
+    return (reserve_discharge + reserve_charge) / efficiency.out
+end
+
+function _deployment_energy_rate(
+    ::PSY.Reserve{PSY.ReserveDown},
+    reserve_discharge::JuMP.VariableRef,
+    reserve_charge::JuMP.VariableRef,
+    efficiency,
+)
+    return reserve_discharge / efficiency.out + efficiency.in * reserve_charge
+end
+
+function _deployment_coverage_row(
+    ::UP_RESERVE,
+    jump_model::JuMP.Model,
+    energy::JuMP.AffExpr,
+    deployed::JuMP.AffExpr,
+    soc_limits,
+)
+    return JuMP.@constraint(jump_model, energy - deployed >= soc_limits.min)
+end
+
+function _deployment_coverage_row(
+    ::PSY.Reserve{PSY.ReserveDown},
+    jump_model::JuMP.Model,
+    energy::JuMP.AffExpr,
+    deployed::JuMP.AffExpr,
+    soc_limits,
+)
+    return JuMP.@constraint(jump_model, energy + deployed <= soc_limits.max)
+end
+
+# Power the device can shift in the direction of the reserve in one step, on either side.
+function _deployment_power_headroom(
+    ::UP_RESERVE,
+    power_out::JuMP.VariableRef,
+    power_in::JuMP.VariableRef,
+    power_limits,
+)
+    return power_limits.out.max - power_out + power_in - power_limits.in.min
+end
+
+function _deployment_power_headroom(
+    ::PSY.Reserve{PSY.ReserveDown},
+    power_out::JuMP.VariableRef,
+    power_in::JuMP.VariableRef,
+    power_limits,
+)
+    return power_out - power_limits.out.min + power_limits.in.max - power_in
+end
+
+function _storage_power_limits(storage::PSY.Storage)
+    return (
+        out = PSY.get_output_active_power_limits(storage, u"SU"),
+        in = PSY.get_input_active_power_limits(storage, u"SU"),
+    )
+end
+
+"""
+Coverage rows for each reserve award over its whole deployment, used when the reservation
+binary is off.
+
+Without the binary a device can charge and discharge in the same step, so stopping its charging
+is up reserve and stopping its discharging is down reserve. A deployment of the step-`t` award
+that lasts `N` steps changes stored energy at a constant rate on top of the planned schedule.
+Row `(name, t, j)` keeps the planned energy, less (up) or plus (down) the energy deployed so far,
+within the state-of-charge limits at the `j`-th step boundary the deployment reaches, or at its
+end when that falls inside a step. Charging and discharging enter only through the energy
+variable, so each step's base output is counted once, for the steps the deployment spans. The
+energy variable includes the expected deployment of all awards, scaled by their deployed
+fraction. Energy and deployment both change linearly within a step, so these points bound the
+whole deployment.
+"""
+function _add_deployment_coverage!(
+    container::OptimizationContainer,
+    devices::Vector{V},
+) where {V <: PSY.Storage}
+    time_steps = get_time_steps(container)
+    step_seconds = Dates.value(Dates.Second(get_resolution(container)))
+    step_hours = step_seconds / SECONDS_IN_HOUR
+    names = [PSY.get_name(x) for x in devices]
+    jump_model = get_jump_model(container)
+    initial_conditions = get_initial_condition(container, InitialEnergyLevel(), V)
+    energy_var = get_variable(container, EnergyVariable, V)
+
+    services_set = Set{PSY.Service}()
+    for ic in initial_conditions
+        union!(services_set, PSY.get_services(IOM.get_component(ic)))
+    end
+    for service in services_set
+        n_steps = PSY.get_sustained_time(service) / step_seconds
+        meta = "$(_service_container_meta(service))_$(_deployment_side(service))"
+        add_constraints_container!(container, ReserveCoverageConstraint, V, names,
+            time_steps, 1:ceil(Int, n_steps); meta = meta)
+        if ceil(Int, n_steps) > 1
+            add_constraints_container!(container, ReserveDeploymentPowerConstraint, V,
+                names, time_steps, 2:ceil(Int, n_steps); meta = meta)
+        end
+    end
+    power_out = get_variable(container, ActivePowerOutVariable, V)
+    power_in = get_variable(container, ActivePowerInVariable, V)
+
+    for ic in initial_conditions
+        storage = IOM.get_component(ic)
+        name = PSY.get_name(storage)
+        initial_energy = get_value(ic)
+        efficiency = PSY.get_efficiency(storage)
+        soc_limits = get_min_max_bounds(
+            storage,
+            StateofChargeLimitsConstraint,
+            StorageDispatchWithReserves,
+        )
+        for service in PSY.get_services(storage)
+            meta = _service_container_meta(service)
+            n_steps = PSY.get_sustained_time(service) / step_seconds
+            reserve_discharge =
+                get_variable(container, AncillaryServiceVariableDischarge, V, meta)
+            reserve_charge =
+                get_variable(container, AncillaryServiceVariableCharge, V, meta)
+            rows = get_constraint(container, ReserveCoverageConstraint(), V,
+                "$(meta)_$(_deployment_side(service))")
+            _add_deployment_rows!(rows, service, jump_model, energy_var,
+                reserve_discharge, reserve_charge, initial_energy, efficiency, soc_limits,
+                name, time_steps, n_steps, step_hours)
+            if ceil(Int, n_steps) > 1
+                power_rows = get_constraint(container, ReserveDeploymentPowerConstraint(),
+                    V, "$(meta)_$(_deployment_side(service))")
+                awards = [
+                    JuMP.AffExpr(0.0, reserve_discharge[name, t] => 1.0,
+                        reserve_charge[name, t] => 1.0) for _ in 1:1, t in time_steps
+                ]
+                _add_deployment_power_rows!(power_rows, service, jump_model, power_out,
+                    power_in, awards, [n_steps],
+                    _storage_power_limits(storage), name, time_steps)
+            end
+        end
+    end
+    return
+end
+
+# Function barrier: the container lookups return the abstract JuMPArray.
+function _add_deployment_rows!(
+    rows,
+    service::PSY.Service,
+    jump_model::JuMP.Model,
+    energy_var,
+    reserve_discharge,
+    reserve_charge,
+    initial_energy,
+    efficiency,
+    soc_limits,
+    name::String,
+    time_steps::UnitRange{Int},
+    n_steps::Float64,
+    step_hours::Float64,
+)
+    last_step = last(time_steps)
+    n_rows = ceil(Int, n_steps)
+    for t in time_steps
+        rate = _deployment_energy_rate(service,
+            reserve_discharge[name, t], reserve_charge[name, t], efficiency)
+        for j in 1:n_rows
+            elapsed_steps = min(Float64(j), n_steps)
+            energy = _planned_energy_at(
+                initial_energy, energy_var, name, t, elapsed_steps, last_step)
+            deployed = (elapsed_steps * step_hours) * rate
+            rows[name, t, j] = _deployment_coverage_row(
+                service, jump_model, energy, deployed, soc_limits)
+        end
+    end
+    return
+end
+
+"""
+Power rows for the awards of one direction that deploy together from step `t`: row `(name, t, k)`
+keeps the step-`t` awards of the products still deploying in step `t-1+k` within the power
+headroom of that step. A device whose products all end before step `k` repeats the row at its
+own longest deployment. Steps past the horizon hold the last step.
+"""
+function _add_deployment_power_rows!(
+    rows,
+    service::PSY.Service,
+    jump_model::JuMP.Model,
+    power_out,
+    power_in,
+    awards::Matrix{JuMP.AffExpr},
+    durations::Vector{Float64},
+    power_limits,
+    name::String,
+    time_steps::UnitRange{Int},
+)
+    last_step = last(time_steps)
+    own_steps = ceil(Int, maximum(durations))
+    for t in time_steps, k in axes(rows)[3]
+        reached = min(k, own_steps)
+        s = min(t - 1 + reached, last_step)
+        deployed = JuMP.AffExpr(0.0)
+        for p in eachindex(durations)
+            if ceil(Int, durations[p]) >= reached
+                JuMP.add_to_expression!(deployed, awards[p, t])
+            end
+        end
+        headroom = _deployment_power_headroom(
+            service, power_out[name, s], power_in[name, s], power_limits)
+        rows[name, t, k] = JuMP.@constraint(jump_model, deployed <= headroom)
+    end
+    return
+end
+
+"""
+Deployment points of a set of products that start together: every step boundary inside the
+longest deployment and the end of each deployment, in steps.
+"""
+function _complete_deployment_points(durations::Vector{Float64})
+    points = collect(1.0:floor(maximum(durations)))
+    append!(points, durations)
+    return sort!(unique!(points))
+end
+
+"""
+Coverage rows for all the reserve awards of one direction deployed together, used when the
+reservation binary is off. See [`ReserveCompleteCoverageConstraint`](@ref).
+
+Row `(name, t, j)` of the `side` container checks the `j`-th deployment point of the direction. A device whose
+products all end before that point repeats the row at its own longest deployment.
+"""
+function _add_complete_deployment_coverage!(
+    container::OptimizationContainer,
+    devices::Vector{V},
+) where {V <: PSY.Storage}
+    time_steps = get_time_steps(container)
+    step_seconds = Dates.value(Dates.Second(get_resolution(container)))
+    step_hours = step_seconds / SECONDS_IN_HOUR
+    names = [PSY.get_name(x) for x in devices]
+    jump_model = get_jump_model(container)
+    initial_conditions = get_initial_condition(container, InitialEnergyLevel(), V)
+    energy_var = get_variable(container, EnergyVariable, V)
+
+    durations_by_side = OrderedDict{String, Vector{Float64}}()
+    for ic in initial_conditions, service in PSY.get_services(IOM.get_component(ic))
+        durations = get!(Vector{Float64}, durations_by_side, _deployment_side(service))
+        push!(durations, PSY.get_sustained_time(service) / step_seconds)
+    end
+    points_by_side = OrderedDict{String, Vector{Float64}}()
+    for (side, durations) in durations_by_side
+        points = _complete_deployment_points(durations)
+        points_by_side[side] = points
+        add_constraints_container!(container, ReserveCompleteCoverageConstraint, V, names,
+            time_steps, 1:length(points); meta = side)
+        longest_steps = ceil(Int, maximum(durations))
+        if longest_steps > 1
+            add_constraints_container!(container, ReserveCompleteDeploymentPowerConstraint,
+                V, names, time_steps, 2:longest_steps; meta = side)
+        end
+    end
+    power_out = get_variable(container, ActivePowerOutVariable, V)
+    power_in = get_variable(container, ActivePowerInVariable, V)
+
+    for ic in initial_conditions
+        storage = IOM.get_component(ic)
+        name = PSY.get_name(storage)
+        efficiency = PSY.get_efficiency(storage)
+        soc_limits = get_min_max_bounds(
+            storage,
+            StateofChargeLimitsConstraint,
+            StorageDispatchWithReserves,
+        )
+        services_by_side = OrderedDict{String, Vector{PSY.Service}}()
+        for service in PSY.get_services(storage)
+            push!(get!(Vector{PSY.Service}, services_by_side, _deployment_side(service)),
+                service)
+        end
+        for (side, services) in services_by_side
+            rates = Matrix{JuMP.AffExpr}(undef, length(services), length(time_steps))
+            awards = Matrix{JuMP.AffExpr}(undef, length(services), length(time_steps))
+            durations = Vector{Float64}(undef, length(services))
+            for (p, service) in enumerate(services)
+                meta = _service_container_meta(service)
+                reserve_discharge =
+                    get_variable(container, AncillaryServiceVariableDischarge, V, meta)
+                reserve_charge =
+                    get_variable(container, AncillaryServiceVariableCharge, V, meta)
+                durations[p] = PSY.get_sustained_time(service) / step_seconds
+                for t in time_steps
+                    rates[p, t] = _deployment_energy_rate(service,
+                        reserve_discharge[name, t], reserve_charge[name, t], efficiency,
+                    )
+                    awards[p, t] = JuMP.AffExpr(0.0, reserve_discharge[name, t] => 1.0,
+                        reserve_charge[name, t] => 1.0)
+                end
+            end
+            rows = get_constraint(container, ReserveCompleteCoverageConstraint(), V, side)
+            _add_complete_deployment_rows!(rows, first(services), jump_model, energy_var,
+                rates, durations, points_by_side[side], get_value(ic), soc_limits, name,
+                time_steps, step_hours)
+            if ceil(Int, maximum(durations_by_side[side])) > 1
+                power_rows = get_constraint(container,
+                    ReserveCompleteDeploymentPowerConstraint(), V, side)
+                _add_deployment_power_rows!(power_rows, first(services), jump_model,
+                    power_out, power_in, awards, durations, _storage_power_limits(storage),
+                    name, time_steps)
+            end
+        end
+    end
+    return
+end
+
+# Function barrier: the container lookups return the abstract JuMPArray. All `services` of a
+# side share one direction, so `service` stands for the direction of the row.
+function _add_complete_deployment_rows!(
+    rows,
+    service::PSY.Service,
+    jump_model::JuMP.Model,
+    energy_var,
+    rates::Matrix{JuMP.AffExpr},
+    durations::Vector{Float64},
+    points::Vector{Float64},
+    initial_energy,
+    soc_limits,
+    name::String,
+    time_steps::UnitRange{Int},
+    step_hours::Float64,
+)
+    last_step = last(time_steps)
+    longest = maximum(durations)
+    for t in time_steps, (j, point) in enumerate(points)
+        elapsed_steps = min(point, longest)
+        energy = _planned_energy_at(
+            initial_energy, energy_var, name, t, elapsed_steps, last_step)
+        deployed = JuMP.AffExpr(0.0)
+        for p in eachindex(durations)
+            JuMP.add_to_expression!(
+                deployed, min(elapsed_steps, durations[p]) * step_hours, rates[p, t])
+        end
+        rows[name, t, j] =
+            _deployment_coverage_row(service, jump_model, energy, deployed, soc_limits)
+    end
+    return
+end
 
 function add_constraints!(
     container::OptimizationContainer,
@@ -1314,9 +1716,27 @@ function add_constraints!(
             [time_steps[end]],
         )
 
+    # The parameter exists only for the devices with a storage_target series.
+    if has_container_key(container, EnergyTargetTimeSeriesParameter, V)
+        param_container = get_parameter(container, EnergyTargetTimeSeriesParameter, V)
+        multiplier =
+            get_parameter_multiplier_array(container, EnergyTargetTimeSeriesParameter, V)
+        series_names = Set(axes(multiplier)[1])
+    else
+        series_names = Set{String}()
+    end
+    t_end = time_steps[end]
+
     for d in devices
         name = PSY.get_name(d)
-        target = PSY.get_storage_target(d)
+        # storage_target is a ratio of capacity; EnergyVariable is energy in system base.
+        target = if name in series_names
+            get_parameter_column_refs(param_container, name)[t_end] * multiplier[name, t_end]
+        else
+            PSY.get_storage_target(d) *
+            PSY.get_storage_capacity(d, u"SU") *
+            PSY.get_conversion_factor(d)
+        end
         constraint_container[name, time_steps[end]] = JuMP.@constraint(
             get_jump_model(container),
             energy_var[name, time_steps[end]] - surplus_var[name, time_steps[end]] +
@@ -1625,21 +2045,21 @@ function add_to_objective_function!(
     add_variable_cost!(container, ActivePowerOutVariable, devices, T)
     add_variable_cost!(container, ActivePowerInVariable, devices, T)
     if get_attribute(model, "energy_target")
-        add_proportional_cost!(container, StorageEnergySurplusVariable, devices, T)
-        add_proportional_cost!(container, StorageEnergyShortageVariable, devices, T)
+        add_proportional_cost!(container, StorageEnergySurplusVariable, devices, model)
+        add_proportional_cost!(container, StorageEnergyShortageVariable, devices, model)
     end
     if get_attribute(model, "cycling_limits")
         add_proportional_cost!(
             container,
             StorageChargeCyclingSlackVariable,
             devices,
-            T,
+            model,
         )
         add_proportional_cost!(
             container,
             StorageDischargeCyclingSlackVariable,
             devices,
-            T,
+            model,
         )
     end
     if get_attribute(model, "regularization")
@@ -1659,15 +2079,40 @@ function add_to_objective_function!(
     return
 end
 
-# Storage cycling/energy-target slack penalties are applied only at the final timestep
-# (a single horizon-end accumulator), not per-timestep — so we can't delegate to the
-# IOM default `add_proportional_cost!`, which loops over all timesteps.
-# no test coverage
+# Final-step slack penalties apply at the last time step only, so the IOM default
+# `add_proportional_cost!`, which loops over all time steps, does not fit.
+final_step_cost(
+    model::DeviceModel,
+    ::Any,
+    ::Type{
+        <:Union{StorageChargeCyclingSlackVariable, StorageDischargeCyclingSlackVariable},
+    },
+    ::PSY.EnergyReservoirStorage,
+) = get_slack_penalty(model)
+# The energy target slacks take the costs of a `StorageCost`. Any other cost type has no
+# such costs, so both slacks take the model's slack penalty and the target binds in both
+# directions, like an equality constraint with slacks.
+final_step_cost(
+    model::DeviceModel{U, F},
+    ::Any,
+    ::Type{T},
+    ::PSY.EnergyReservoirStorage,
+) where {U, F, T <: Union{StorageEnergySurplusVariable, StorageEnergyShortageVariable}} =
+    get_slack_penalty(model)
+final_step_cost(
+    ::DeviceModel{U, F},
+    cost::PSY.StorageCost,
+    ::Type{T},
+    d::PSY.EnergyReservoirStorage,
+) where {U, F, T <: Union{StorageEnergySurplusVariable, StorageEnergyShortageVariable}} =
+    proportional_cost(cost, T, d, F)
+
+# Horizon-end energy slack: do not scale the penalty by the step length.
 function add_proportional_cost!(
     container::OptimizationContainer,
     ::Type{T},
     devices::Vector{U},
-    ::Type{F},
+    model::DeviceModel{U, F},
 ) where {
     T <: Union{
         StorageChargeCyclingSlackVariable, StorageDischargeCyclingSlackVariable,
@@ -1680,13 +2125,13 @@ function add_proportional_cost!(
     variable = get_variable(container, T, U)
     for d in devices
         name = PSY.get_name(d)
-        op_cost_data = PSY.get_operation_cost(d)
-        cost_term = proportional_cost(op_cost_data, T, d, F)
+        cost_term = final_step_cost(model, PSY.get_operation_cost(d), T, d)
         IOM.add_cost_term_invariant!(
             container, variable[name, t_end], cost_term,
             ProductionCostExpression, U, name, t_end,
         )
     end
+    return
 end
 
 function calculate_aux_variable_value!(

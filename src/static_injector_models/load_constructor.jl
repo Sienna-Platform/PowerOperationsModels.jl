@@ -11,6 +11,7 @@ function construct_device!(
 }
     devices =
         get_device_cache(model)
+    record_unmodeled_zip_loads!(network_model, devices)
 
     add_variables!(
         container,
@@ -19,6 +20,7 @@ function construct_device!(
         D,
         get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
     )
+    pin_unoffered_loads!(container, devices, D)
     add_variables!(
         container,
         ReactivePowerVariable,
@@ -27,7 +29,7 @@ function construct_device!(
         get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
     )
 
-    process_market_bid_parameters!(container, devices, model, false, true)
+    process_cost_parameters!(container, devices, model, false, true)
 
     # Add Variables to expressions
     add_to_expression!(
@@ -48,29 +50,13 @@ function construct_device!(
         network_model,
     )
 
-    # With reserves, the dispatch limits move to the range expressions so awards consume
-    # shed/forecast headroom (load direction map in electric_loads.jl).
     if has_service_model(model)
-        add_to_expression!(
-            container,
-            ActivePowerRangeExpressionLB,
-            ActivePowerVariable,
-            devices,
-            model,
-            network_model,
-        )
-        add_to_expression!(
-            container,
-            ActivePowerRangeExpressionUB,
-            ActivePowerVariable,
-            devices,
-            model,
-            network_model,
-        )
+        add_reserve_range_expressions!(container, devices, model, network_model)
     end
 
     if haskey(get_time_series_names(model), ActivePowerTimeSeriesParameter)
         add_parameters!(container, ActivePowerTimeSeriesParameter, devices, model)
+        _validate_load_minimum_below_forecast(container, devices, D)
     end
 
     add_cost_expressions!(container, devices, model)
@@ -105,6 +91,7 @@ function construct_device!(
             model,
             network_model,
         )
+        add_unoffered_up_reserve_constraints!(container, devices, model)
     else
         add_constraints!(
             container,
@@ -123,7 +110,7 @@ function construct_device!(
         model,
         network_model,
     )
-    add_feedforward_constraints!(container, model, devices)
+    add_feedforward_constraints!(container, sys, model, devices)
 
     add_to_objective_function!(
         container,
@@ -157,6 +144,7 @@ function construct_device!(
         D,
         get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
     )
+    pin_unoffered_loads!(container, devices, D)
 
     # Add Variables to expressions
     add_to_expression!(
@@ -168,32 +156,16 @@ function construct_device!(
         network_model,
     )
 
-    # With reserves, the dispatch limits move to the range expressions so awards consume
-    # shed/forecast headroom (load direction map in electric_loads.jl).
     if has_service_model(model)
-        add_to_expression!(
-            container,
-            ActivePowerRangeExpressionLB,
-            ActivePowerVariable,
-            devices,
-            model,
-            network_model,
-        )
-        add_to_expression!(
-            container,
-            ActivePowerRangeExpressionUB,
-            ActivePowerVariable,
-            devices,
-            model,
-            network_model,
-        )
+        add_reserve_range_expressions!(container, devices, model, network_model)
     end
 
     if haskey(get_time_series_names(model), ActivePowerTimeSeriesParameter)
         add_parameters!(container, ActivePowerTimeSeriesParameter, devices, model)
+        _validate_load_minimum_below_forecast(container, devices, D)
     end
 
-    process_market_bid_parameters!(container, devices, model, false, true)
+    process_cost_parameters!(container, devices, model, false, true)
 
     add_cost_expressions!(container, devices, model)
     add_event_arguments!(container, devices, model, network_model)
@@ -227,6 +199,7 @@ function construct_device!(
             model,
             network_model,
         )
+        add_unoffered_up_reserve_constraints!(container, devices, model)
     else
         add_constraints!(
             container,
@@ -237,7 +210,7 @@ function construct_device!(
             network_model,
         )
     end
-    add_feedforward_constraints!(container, model, devices)
+    add_feedforward_constraints!(container, sys, model, devices)
 
     add_to_objective_function!(
         container,
@@ -260,6 +233,7 @@ function construct_device!(
 ) where {L <: PSY.ControllableLoad}
     devices =
         get_device_cache(model)
+    record_unmodeled_zip_loads!(network_model, devices)
 
     add_variables!(
         container,
@@ -268,6 +242,7 @@ function construct_device!(
         PowerLoadInterruption,
         get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
     )
+    pin_unoffered_loads!(container, devices, PowerLoadInterruption)
     add_variables!(
         container,
         ReactivePowerVariable,
@@ -303,29 +278,14 @@ function construct_device!(
     )
 
     if has_service_model(model)
-        add_to_expression!(
-            container,
-            ActivePowerRangeExpressionLB,
-            ActivePowerVariable,
-            devices,
-            model,
-            network_model,
-        )
-        add_to_expression!(
-            container,
-            ActivePowerRangeExpressionUB,
-            ActivePowerVariable,
-            devices,
-            model,
-            network_model,
-        )
+        add_reserve_range_expressions!(container, devices, model, network_model)
     end
 
     if haskey(get_time_series_names(model), ActivePowerTimeSeriesParameter)
         add_parameters!(container, ActivePowerTimeSeriesParameter, devices, model)
     end
 
-    process_market_bid_parameters!(container, devices, model, false, true)
+    process_cost_parameters!(container, devices, model, false, true)
 
     add_cost_expressions!(container, devices, model)
     add_event_arguments!(container, devices, model, network_model)
@@ -359,6 +319,7 @@ function construct_device!(
             model,
             network_model,
         )
+        add_unoffered_up_reserve_constraints!(container, devices, model)
     else
         add_constraints!(
             container,
@@ -385,7 +346,7 @@ function construct_device!(
         model,
         network_model,
     )
-    add_feedforward_constraints!(container, model, devices)
+    add_feedforward_constraints!(container, sys, model, devices)
 
     add_to_objective_function!(
         container,
@@ -416,6 +377,7 @@ function construct_device!(
         PowerLoadInterruption,
         get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
     )
+    pin_unoffered_loads!(container, devices, PowerLoadInterruption)
     add_variables!(
         container,
         OnVariable,
@@ -424,7 +386,7 @@ function construct_device!(
         get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
     )
 
-    process_market_bid_parameters!(container, devices, model, false, true)
+    process_cost_parameters!(container, devices, model, false, true)
     # Add Variables to expressions
     add_to_expression!(
         container,
@@ -436,22 +398,7 @@ function construct_device!(
     )
 
     if has_service_model(model)
-        add_to_expression!(
-            container,
-            ActivePowerRangeExpressionLB,
-            ActivePowerVariable,
-            devices,
-            model,
-            network_model,
-        )
-        add_to_expression!(
-            container,
-            ActivePowerRangeExpressionUB,
-            ActivePowerVariable,
-            devices,
-            model,
-            network_model,
-        )
+        add_reserve_range_expressions!(container, devices, model, network_model)
     end
 
     if haskey(get_time_series_names(model), ActivePowerTimeSeriesParameter)
@@ -490,6 +437,7 @@ function construct_device!(
             model,
             network_model,
         )
+        add_unoffered_up_reserve_constraints!(container, devices, model)
     else
         add_constraints!(
             container,
@@ -508,7 +456,7 @@ function construct_device!(
         model,
         network_model,
     )
-    add_feedforward_constraints!(container, model, devices)
+    add_feedforward_constraints!(container, sys, model, devices)
 
     add_to_objective_function!(
         container,
@@ -538,6 +486,7 @@ function construct_device!(
     if haskey(get_time_series_names(model), ReactivePowerTimeSeriesParameter)
         add_parameters!(container, ReactivePowerTimeSeriesParameter, devices, model)
     end
+    add_zip_load_outputs!(container, devices, model, network_model)
 
     add_to_expression!(
         container,
@@ -610,6 +559,7 @@ function construct_device!(
 ) where {L <: PSY.StaticLoad}
     devices =
         get_device_cache(model)
+    record_unmodeled_zip_loads!(network_model, devices)
 
     if haskey(get_time_series_names(model), ActivePowerTimeSeriesParameter)
         add_parameters!(container, ActivePowerTimeSeriesParameter, devices, model)
@@ -618,7 +568,7 @@ function construct_device!(
         add_parameters!(container, ReactivePowerTimeSeriesParameter, devices, model)
     end
 
-    process_market_bid_parameters!(container, devices, model, false, true)
+    process_cost_parameters!(container, devices, model, false, true)
     add_to_expression!(
         container,
         ActivePowerBalance,
@@ -662,7 +612,7 @@ function construct_device!(
         network_model,
     )
 
-    process_market_bid_parameters!(container, devices, model, false, true)
+    process_cost_parameters!(container, devices, model, false, true)
     add_event_arguments!(container, devices, model, network_model)
     return
 end
@@ -729,7 +679,7 @@ function construct_device!(
         get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
     )
 
-    process_market_bid_parameters!(container, devices, model, false, true)
+    process_cost_parameters!(container, devices, model, false, true)
 
     if haskey(get_time_series_names(model), ActivePowerTimeSeriesParameter)
         add_parameters!(container, ActivePowerTimeSeriesParameter, devices, model)
@@ -824,7 +774,7 @@ function construct_device!(
         network_model,
     )
 
-    add_feedforward_constraints!(container, model, devices)
+    add_feedforward_constraints!(container, sys, model, devices)
 
     objective_function!(container, devices, model, get_network_formulation(network_model))
     add_event_constraints!(container, devices, model, network_model)
@@ -857,7 +807,7 @@ function construct_device!(
         get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
     )
 
-    process_market_bid_parameters!(container, devices, model, false, true)
+    process_cost_parameters!(container, devices, model, false, true)
 
     if haskey(get_time_series_names(model), ActivePowerTimeSeriesParameter)
         add_parameters!(container, ActivePowerTimeSeriesParameter, devices, model)
@@ -936,7 +886,7 @@ function construct_device!(
         network_model,
     )
 
-    add_feedforward_constraints!(container, model, devices)
+    add_feedforward_constraints!(container, sys, model, devices)
 
     objective_function!(container, devices, model, get_network_formulation(network_model))
     add_event_constraints!(container, devices, model, network_model)

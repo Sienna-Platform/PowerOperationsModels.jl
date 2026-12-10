@@ -6,7 +6,7 @@
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 
     res = IOM.OptimizationProblemOutputs(model)
-    base = IOM.get_model_base_power(res)
+    base = IOM.get_global_normalization_constant(res)
     # Directional flows exist and respect the line rating (system base → MW).
     pft = read_variable(
         res, "FlowActivePowerFromToVariable__Line"; table_format = TableFormat.WIDE,

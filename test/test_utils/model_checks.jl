@@ -203,6 +203,12 @@ branch_rating_b_su(d::PSY.ACTransmission) = PSY.get_rating_b(d, u"SU")
 branch_rating_b_su(d::PSY.TwoWindingTransformer) =
     PSY.get_rating_b(PSY.get_circuit(d), u"SU")
 
+# The emergency rating read from PSY: `rating_b`, and `rating` where `rating_b` is unset.
+branch_emergency_rating_su(d::PSY.ACTransmission) =
+    _emergency_rating_su(d, branch_rating_b_su(d))
+_emergency_rating_su(::PSY.ACTransmission, rating_b::Float64) = rating_b
+_emergency_rating_su(d::PSY.ACTransmission, ::Nothing) = branch_rating_su(d)
+
 # StaticBranch under DCPNetworkModel carries its flow as the BThetaBranchFlow expression
 # for every ACTransmission component.
 # psy6: the ThreeWindingTransformer specialization is disabled pending transformer refactor
@@ -426,16 +432,21 @@ function check_energy_initial_conditions_values(model, ::Type{T}) where {T <: PS
     end
 end
 
-function check_energy_initial_conditions_values(model, ::Type{T}) where {T <: PSY.HydroGen}
+function check_energy_initial_conditions_values(
+    model,
+    ::Type{T},
+) where {T <: PSY.HydroReservoir}
     ic_data = IOM.get_initial_condition(
         IOM.get_optimization_container(model),
         InitialEnergyLevel(),
         T,
     )
+    @test !isempty(ic_data)
+    base_power = PSY.get_base_power(IOM.get_system(model))
     for ic in ic_data
-        name = PSY.get_name(ic.component)
-        e_value = IOM.jump_value(IOM.get_value(ic))
-        @test PSY.get_initial_storage(ic.component) == e_value
+        d = ic.component
+        @test PSY.get_initial_level(d) * PSY.get_storage_level_limits(d).max / base_power ≈
+              IOM.jump_value(IOM.get_value(ic))
     end
 end
 
@@ -559,11 +570,14 @@ function check_constraint_count(
     ::Type{T},
 ) where {T <: PSY.Component}
     container = IOM.get_optimization_container(model)
+    device_model = IOM.get_device_models(IOM.get_template(model))[nameof(T)]
     device_name_set =
         PSY.get_name.(
-            IOM._get_ramp_constraint_devices(
+            IOM.default_ramp_constraint_devices(
                 container,
+                POM.RampConstraint,
                 PSY.get_available_components(T, model.sys),
+                device_model,
             ),
         )
     check_constraint_count(

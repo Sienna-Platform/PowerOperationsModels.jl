@@ -42,19 +42,17 @@ get_variable_multiplier(::Type{<:VariableType}, ::Type{PSY.TModelHVDCLine}, ::Ty
 requires_initialization(::AbstractConverterFormulation) = false
 requires_initialization(::LosslessLine) = false
 
-function get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{PSY.InterconnectingConverter},
+    ::Type{F},
     ::IOM.AbstractOptimizationModel,
-    model::DeviceModel{PSY.InterconnectingConverter, <:AbstractConverterFormulation},
-)
-    return model
-end
+) where {F <: AbstractConverterFormulation} = F
 
-function get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{PSY.TModelHVDCLine},
+    ::Type{F},
     ::IOM.AbstractOptimizationModel,
-    model::DeviceModel{PSY.TModelHVDCLine, D},
-) where {D <: AbstractDCLineFormulation}
-    return model
-end
+) where {F <: AbstractDCLineFormulation} = F
 
 
 function get_default_time_series_names(
@@ -233,7 +231,7 @@ function _add_to_expression!(
     ::Type{T},
     ::Type{U},
     devices::Vector{V},
-    ::DeviceModel{V, W},
+    device_model::DeviceModel{V, W},
     network_model::NetworkModel{X},
 ) where {
     T <: ActivePowerBalance,
@@ -242,24 +240,19 @@ function _add_to_expression!(
     W <: AbstractConverterFormulation,
     X <: AbstractNetworkModel,
 }
+    _add_variable_to_balance!(container, T, U, devices, network_model, device_model)
     variable = get_variable(container, U, V)
     expression_dc = get_expression(container, T, PSY.DCBus)
-    expression_ac = get_expression(container, T, PSY.ACBus)
-    network_reduction = get_network_reduction(network_model)
-    for d in devices, t in get_time_steps(container)
+    for d in devices
         name = PSY.get_name(d)
         bus_number_dc = PSY.get_number(PSY.get_dc_bus(d))
-        bus_number_ac = PNM.get_mapped_bus_number(network_reduction, PSY.get_bus(d))
-        add_proportional_to_jump_expression!(
-            expression_ac[bus_number_ac, t],
-            variable[name, t],
-            1.0,
-        )
-        add_proportional_to_jump_expression!(
-            expression_dc[bus_number_dc, t],
-            variable[name, t],
-            -1.0,
-        )
+        for t in get_time_steps(container)
+            add_proportional_to_jump_expression!(
+                expression_dc[bus_number_dc, t],
+                variable[name, t],
+                -1.0,
+            )
+        end
     end
     return
 end
@@ -269,7 +262,7 @@ function add_to_expression!(
     ::Type{T},
     ::Type{U},
     devices::Vector{V},
-    ::DeviceModel{V, W},
+    device_model::DeviceModel{V, W},
     network_model::NetworkModel{X},
 ) where {
     T <: ActivePowerBalance,
@@ -278,36 +271,7 @@ function add_to_expression!(
     W <: AbstractConverterFormulation,
     X <: AreaPTDFNetworkModel,
 }
-    variable = get_variable(container, U, V)
-    expression_dc = get_expression(container, T, PSY.DCBus)
-    expression_ac = get_expression(container, T, PSY.ACBus)
-    area_expr = get_expression(container, T, PSY.Area)
-    network_reduction = get_network_reduction(network_model)
-    multiplier = get_variable_multiplier(U, V, W)
-    for d in devices
-        name = PSY.get_name(d)
-        device_bus = PSY.get_bus(d)
-        area_name = PSY.get_name(PSY.get_area(device_bus))
-        bus_number_dc = PSY.get_number(PSY.get_dc_bus(d))
-        bus_number_ac = PNM.get_mapped_bus_number(network_reduction, device_bus)
-        for t in get_time_steps(container)
-            add_proportional_to_jump_expression!(
-                area_expr[area_name, t],
-                variable[name, t],
-                multiplier,
-            )
-            add_proportional_to_jump_expression!(
-                expression_ac[bus_number_ac, t],
-                variable[name, t],
-                multiplier,
-            )
-            add_proportional_to_jump_expression!(
-                expression_dc[bus_number_dc, t],
-                variable[name, t],
-                -1.0,
-            )
-        end
-    end
+    _add_to_expression!(container, T, U, devices, device_model, network_model)
     return
 end
 
@@ -387,7 +351,7 @@ function add_to_expression!(
     ::Type{T},
     ::Type{U},
     devices::Vector{V},
-    ::DeviceModel{V, W},
+    device_model::DeviceModel{V, W},
     network_model::NetworkModel{X},
 ) where {
     T <: ActivePowerBalance,
@@ -396,36 +360,7 @@ function add_to_expression!(
     W <: AbstractConverterFormulation,
     X <: PTDFNetworkModel,
 }
-    variable = get_variable(container, U, V)
-    expression_dc = get_expression(container, T, PSY.DCBus)
-    expression_ac = get_expression(container, T, PSY.ACBus)
-    sys_expr = get_expression(container, T, PSY.System)
-    network_reduction = get_network_reduction(network_model)
-    for d in devices
-        name = PSY.get_name(d)
-        device_bus = PSY.get_bus(d)
-        bus_number_ac = PNM.get_mapped_bus_number(network_reduction, device_bus)
-        ref_bus = get_reference_bus(network_model, device_bus)
-        bus_number_dc = PSY.get_number(PSY.get_dc_bus(d))
-        for t in get_time_steps(container)
-            add_proportional_to_jump_expression!(
-                sys_expr[ref_bus, t],
-                variable[name, t],
-                get_variable_multiplier(U, V, W),
-            )
-            add_proportional_to_jump_expression!(
-                expression_ac[bus_number_ac, t],
-                variable[name, t],
-                get_variable_multiplier(U, V, W),
-            )
-            add_proportional_to_jump_expression!(
-                expression_dc[bus_number_dc, t],
-                variable[name, t],
-                -1.0,
-            )
-        end
-    end
-
+    _add_to_expression!(container, T, U, devices, device_model, network_model)
     return
 end
 
@@ -439,7 +374,7 @@ function add_to_expression!(
     ::Type{T},
     ::Type{U},
     devices::Vector{V},
-    ::DeviceModel{V, W},
+    device_model::DeviceModel{V, W},
     network_model::NetworkModel{X},
 ) where {
     T <: ActivePowerBalance,
@@ -448,28 +383,7 @@ function add_to_expression!(
     W <: AbstractQuadraticLossConverter,
     X <: PTDFNetworkModel,
 }
-    variable = get_variable(container, U, V)
-    expression_ac = get_expression(container, T, PSY.ACBus)
-    sys_expr = get_expression(container, T, PSY.System)
-    network_reduction = get_network_reduction(network_model)
-    for d in devices
-        name = PSY.get_name(d)
-        device_bus = PSY.get_bus(d)
-        bus_number_ac = PNM.get_mapped_bus_number(network_reduction, device_bus)
-        ref_bus = get_reference_bus(network_model, device_bus)
-        for t in get_time_steps(container)
-            add_proportional_to_jump_expression!(
-                sys_expr[ref_bus, t],
-                variable[name, t],
-                get_variable_multiplier(U, V, W),
-            )
-            add_proportional_to_jump_expression!(
-                expression_ac[bus_number_ac, t],
-                variable[name, t],
-                get_variable_multiplier(U, V, W),
-            )
-        end
-    end
+    _add_variable_to_balance!(container, T, U, devices, network_model, device_model)
     return
 end
 
@@ -535,7 +449,7 @@ function _add_linear_converter_loss_to_dc_balance!(
     expression_dc = get_expression(container, ActivePowerBalance, PSY.DCBus)
     abs_var =
         get_variable(container, CurrentAbsoluteValueVariable, PSY.InterconnectingConverter)
-    system_base = get_model_base_power(container)
+    system_base = get_global_normalization_constant(container)
     for d in devices
         name = PSY.get_name(d)
         loss_function = _loss_curve_value(PSY.get_loss_function(d), d)
@@ -579,31 +493,38 @@ function add_constraints!(
     variable = get_variable(container, DCLineCurrent, T)
     dc_voltage = get_variable(container, DCVoltage, PSY.DCBus)
     time_steps = get_time_steps(container)
+    statuses = get_component_statuses(container, T)
     constraints = add_constraints_container!(container, DCLineCurrentConstraint,
         T,
         PSY.get_name.(devices),
         time_steps,
     )
 
+    # Ohm's law with the voltage difference scaled by the line status: an out line has zero
+    # current, and its terminal voltages stay free within their limits.
     for d in devices
         arc = PSY.get_arc(d)
         from_bus_name = PSY.get_name(arc.from)
         to_bus_name = PSY.get_name(arc.to)
         name = PSY.get_name(d)
         r = _tmodel_r_su(d)
+        status = _status_row(statuses, name, time_steps)
         if iszero(r)
             for t in time_steps
                 constraints[name, t] = JuMP.@constraint(
                     get_jump_model(container),
-                    dc_voltage[from_bus_name, t] == dc_voltage[to_bus_name, t]
+                    status[t] *
+                    (dc_voltage[from_bus_name, t] - dc_voltage[to_bus_name, t]) == 0.0
                 )
             end
         else
-            for t in get_time_steps(container)
+            for t in time_steps
                 constraints[name, t] = JuMP.@constraint(
                     get_jump_model(container),
                     variable[name, t] ==
-                    (dc_voltage[from_bus_name, t] - dc_voltage[to_bus_name, t]) / r
+                    status[t] *
+                    (dc_voltage[from_bus_name, t] - dc_voltage[to_bus_name, t]) /
+                    r
                 )
             end
         end
@@ -629,7 +550,7 @@ function add_constraints!(
     vi_expr = get_expression(container, IOM.BilinearProductExpression, U, "vi")
     i_sq_expr = get_expression(container, IOM.QuadraticExpression, U, "i_sq")
     abs_i_var = get_variable(container, CurrentAbsoluteValueVariable, U)
-    system_base = get_model_base_power(container)
+    system_base = get_global_normalization_constant(container)
 
     ipc_names = [PSY.get_name(d) for d in devices]
     loss_const = add_constraints_container!(
@@ -675,7 +596,7 @@ function add_constraints!(
     vi_expr = get_expression(container, IOM.BilinearProductExpression, U, "vi")
     i_ac_var = get_variable(container, ConverterACCurrentVariable, U)
     v_arrays = _fetch_voltage_arrays(container, network_model)
-    system_base = get_model_base_power(container)
+    system_base = get_global_normalization_constant(container)
 
     ipc_names = [PSY.get_name(d) for d in devices]
     loss_const = add_constraints_container!(

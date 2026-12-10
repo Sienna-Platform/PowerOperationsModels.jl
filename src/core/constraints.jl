@@ -26,8 +26,34 @@ The specified constraint is generally formulated as:
 struct AreaParticipationAssignmentConstraint <: ConstraintType end
 struct BalanceAuxConstraint <: ConstraintType end
 # Links a device's per-service reserve OFFER blocks to its reserve award:
-# `Σ_k δ[(service, device, k, t)] == ActivePowerReserveVariable[(service, device, t)]`.
-struct ReserveOfferLinkingConstraint <: ConstraintType end
+# `ActivePowerReserveVariable[(service, device, t)] == Σ_k δ[(service, device, k, t)]`.
+# The row is stored in this order, so its dual has the opposite sign of the psy5 row.
+struct ReserveOfferLinkingConstraint <: IOM.AbstractPiecewiseLinearBlockConstraint end
+
+"""
+Limits each block of a per-device reserve offer to the width of its offer curve step.
+Sparse, keyed `(service_name, device_name, block, time_step)`:
+`PiecewiseLinearBlockReserveOffer` at most `P_{k+1} - P_k`.
+"""
+struct ReserveOfferBlockWidthConstraint <: IOM.AbstractPiecewiseLinearBlockWidthConstraint end
+
+"""
+Sells a device's reserve offer block once across the services it is linked into. Built when
+the device model sets `"linked_reserve_offers" => true` and the device carries a
+`reserve_offer_links` series. Sparse, keyed `(device_name, block, time_step)`: the block's
+steps (`PiecewiseLinearBlockReserveOffer`) in the services it is linked into sum to at most
+the smallest of their step widths, when it is linked into two or more modeled services.
+"""
+struct LinkedReserveOfferConstraint <: ConstraintType end
+
+"""
+Keeps a device's energy plus upward reserve awards within the top of its energy offer curve.
+Built when a thermal device model sets `"energy_offer_cap" => true`. Sparse, keyed
+`(device_name, time_step)`: `ActivePowerRangeExpressionUB` (plus ``P^\\text{min} u_t`` for
+compact formulations) at most the curve's last breakpoint, for steps whose curve offers
+energy and tops below ``P^\\text{max}``.
+"""
+struct EnergyOfferCapConstraint <: ConstraintType end
 """
 Struct to create the commitment constraint between the on, start, and stop variables.
 For more information check [ThermalGen Formulations](@ref ThermalGen-Formulations).
@@ -41,6 +67,38 @@ v_t^\\text{th} + w_t^\\text{th} \\le 1, \\quad \\forall t \\in \\{1,\\dots,T\\}
 ```
 """
 struct CommitmentConstraint <: ConstraintType end
+
+"""
+Struct to create the constraint that forces the commitment status on in the steps the
+[`CommitmentStatusTimeSeriesParameter`](@ref) series marks `COMMITTED`, `RELIABILITY` or
+`MUST_RUN`. Only devices that carry the series get it.
+
+With ``c_t = 1`` in those steps and ``c_t = 0`` for `UNCOMMITTED` and `SELF_SCHEDULED`:
+
+```math
+u_t^\\text{th} \\ge c_t, \\quad \\forall t \\in \\{1,\\dots,T\\}
+```
+
+``c_t`` is mapped from the `PSY.CommitmentModes` value when the parameter is written, at build
+and at each simulation update, so a new schedule needs no rebuild.
+"""
+struct CommitmentStatusConstraint <: ConstraintType end
+
+"""
+Struct to create the constraint that forces the commitment status off in the steps the
+[`OperationalStatusTimeSeriesParameter`](@ref) series marks `OFFLINE`. Only devices that carry
+the series get it.
+
+With ``s_t = 0`` for `OFFLINE` and ``s_t = 1`` for `ONLINE`, `STARTUP` and `SHUTDOWN`:
+
+```math
+u_t^\\text{th} \\le s_t, \\quad \\forall t \\in \\{1,\\dots,T\\}
+```
+
+``s_t`` is mapped from the `PSY.OperationalStates` value when the parameter is written, at
+build and at each simulation update, so a new schedule needs no rebuild.
+"""
+struct OperationalStatusConstraint <: ConstraintType end
 """
 Struct to create the constraint to balance power in the copperplate model.
 For more information check [Network Formulations](@ref network_formulations).
@@ -80,7 +138,8 @@ struct EnergyBalanceConstraint <: ConstraintType end
 
 """
 Struct to create the constraint that sets the reactive power to the power factor
-in the RenewableConstantPowerFactor formulation for renewable units.
+in the RenewableConstantPowerFactor formulation for renewable units, and for an
+`InterconnectingConverter` in `AC_REACTIVE_POWER` control under [`VoltageControlConverter`](@ref).
 
 For more information check [RenewableGen Formulations](@ref PowerSystems.RenewableGen-Formulations).
 
@@ -240,12 +299,20 @@ with controls enabled.
 struct VoltageControlConstraint <: TransformerControlConstraint end
 """
 Imposed by transformer circuits with REACTIVE_POWER_FLOW control on a branch
-formulation with controls enabled.
+formulation with controls enabled. The lower and upper rows of the target band are stored
+under the meta `"lb"` and `"ub"`, one row per circuit and time step.
+At a step where the limit does not apply (the circuit is out, another entry carries the
+arc's flow, or the arc lies on an island without a reference bus), the row holds no flow
+term, binds nothing and reports a zero dual.
 """
 struct ReactivePowerFlowControlConstraint <: TransformerControlConstraint end
 """
 Imposed by transformer circuits with ACTIVE_POWER_FLOW control on a branch
-formulation with controls enabled.
+formulation with controls enabled. The lower and upper rows of the target band are stored
+under the meta `"lb"` and `"ub"`, one row per circuit and time step.
+At a step where the limit does not apply (the circuit is out, another entry carries the
+arc's flow, or the arc lies on an island without a reference bus), the row holds no flow
+term, binds nothing and reports a zero dual.
 """
 struct ActivePowerFlowControlConstraint <: TransformerControlConstraint end
 """
@@ -266,7 +333,11 @@ primitive, so neither this constraint nor [`RegulatedVoltageMagnitude`](@ref) is
 struct RegulatedVoltageMagnitudeConstraint <: ConstraintType end
 """IVR terminal-current apparent-power limit: cr² + ci² ≤ c_rating² where c_rating = rate_a / vmin."""
 struct CurrentLimitConstraint <: ConstraintType end
-"""Branch voltage-angle-difference limits: angmin ≤ va_fr - va_to ≤ angmax."""
+"""
+Branch voltage-angle-difference limits: angmin ≤ va_fr - va_to ≤ angmax. At a step where no
+limit applies (the arc is out, or the entry in service on it carries no angle limit), the
+row holds no angle term, binds nothing and reports a zero dual.
+"""
 struct AngleDifferenceConstraint <: ConstraintType end
 """LPAC convex cosine relaxation: cs ≤ 1 - (1-cos(vad_max))/vad_max² · (va_fr - va_to)²."""
 struct CosineRelaxationConstraint <: ConstraintType end
@@ -285,8 +356,6 @@ r_{d,t} \\le \\text{RequirementTimeSeriesParameter}_{t} \\cdot \\text{PF}\\quad 
 struct ParticipationFractionConstraint <: ConstraintType end
 
 # PiecewiseLinearCostConstraint: moved into IOM.
-
-# AbstractPiecewiseLinearBlockOfferConstraint and concrete subtypes: moved into IOM
 
 """
 Struct to create the PiecewiseLinearUpperBoundConstraint associated with a specified variable.
@@ -691,6 +760,20 @@ struct ImportExportBudgetConstraint <: ConstraintType end
 
 struct LineFlowBoundConstraint <: ConstraintType end
 
+"""
+Struct to create the constraint that fixes the net interchange of an area to its schedule.
+Positive means the area exports. The area exports the flows of the `AreaInterchange`
+devices that leave it and imports the flows that enter it.
+
+```math
+\\sum_{i \\in \\text{from}_a} f_{i,t} - \\sum_{i \\in \\text{to}_a} f_{i,t} = P_{a,t}^\\text{sched}, \\quad \\forall a \\in \\text{areas with a schedule}, t \\in \\{1, \\dots, T\\}
+```
+
+The schedule is the `scheduled_net_interchange` time series of the `Area` if it has one.
+Otherwise it is the `scheduled_net_interchange` field. An area with neither has no constraint.
+"""
+struct NetInterchangeConstraint <: ConstraintType end
+
 abstract type EventConstraint <: ConstraintType end
 
 """
@@ -785,33 +868,61 @@ The specified constraint is formulated as:
 ```math
 e_t + e^\\text{shortage} + e^\\text{surplus} = \\text{EnergyTargetTimeSeriesParameter}_t, \\quad \\forall t \\in \\{1,\\dots, T\\}
 ```
+
+In a one-step model (an `EmulationModel`, or `horizon == resolution`) the row applies at every step.
 """
 struct EnergyTargetConstraint <: ConstraintType end
 
 """
-Struct to create the constraint that set-up the target for reservoir formulations. It can use head or volume as the storage variable.
+Struct to create the constraint that set-up the target for reservoir formulations.
+The level ``l_t`` is the volume for `USABLE_VOLUME` and `TOTAL_VOLUME` reservoirs and the head for `HEAD` reservoirs.
 
 For more information check [HydroPowerSimulations Formulations](@ref HydroPowerSimulations-Formulations).
 
-The specified constraint is formulated as:
+The specified constraint is formulated at the last step ``T`` only:
 
 ```math
-l_t + l^\\text{shortage} + l^\\text{surplus} = \\text{WaterTargetTimeSeriesParameter}_t, \\quad \\forall t \\in \\{1,\\dots, T\\}
+l_T + l^\\text{shortage}_T + l^\\text{surplus}_T = m \\cdot \\text{WaterTargetTimeSeriesParameter}_T
 ```
+
+with ``m`` the factor from the units of the target series to those of ``l_T``: km3 for a volume, m for a head.
+The row of a volume reservoir is scaled by ``10^3``, so its dual is per ``10^6`` m3.
+
+In a one-step model (an `EmulationModel`, or `horizon == resolution`) the row applies at every step.
 """
 struct WaterTargetConstraint <: ConstraintType end
 struct EnergyShortageVariableLimitsConstraint <: ConstraintType end
 
 """
-Struct to create the constraint that limits the budget for reservoir formulations.
+Struct to create the constraint that limits the energy a hydro generator or an energy
+reservoir releases. The budget series is energy per time step.
 
 For more information check [HydroPowerSimulations Formulations](@ref HydroPowerSimulations-Formulations).
 
-The specified constraint is formulated as:
+On a hydro generator, which has no reservoir and no efficiency, the budget caps the
+generation:
 
 ```math
-\\sum_{t=1}^T p^\\text{hy}_t \\le \\sum_{t=1}^T \\text{EnergyBudgetTimeSeriesParameter}_t,
+\\sum_{t \\in w} p^\\text{hy}_t \\Delta t \\le \\sum_{t \\in w} \\text{EnergyBudgetTimeSeriesParameter}_t + e^\\text{budget}_w,
 ```
+
+On an energy reservoir the budget caps the water energy drawn from it, not the energy
+delivered. A turbine or pump-turbine ``u`` generating ``p_{u,t}`` at turbine efficiency
+``\\eta_u`` draws ``p_{u,t} / \\eta_u``, and a pump-turbine ``k`` pumping ``p^\\text{pump}_{k,t}``
+out of the reservoir at pump efficiency ``\\eta^\\text{pump}_k`` draws ``\\eta^\\text{pump}_k p^\\text{pump}_{k,t}``:
+
+```math
+\\sum_{t \\in w} \\Delta t \\left( \\sum_{u} \\frac{p_{u,t}}{\\eta_u} + \\sum_{k} \\eta^\\text{pump}_k p^\\text{pump}_{k,t} \\right) \\le \\sum_{t \\in w} \\text{EnergyBudgetTimeSeriesParameter}_t + e^\\text{budget}_w
+```
+
+With an efficiency below 1 the reservoir budget is used up faster than the energy delivered.
+
+The row is built once per window ``w``: the whole horizon, or each consecutive window of length `"hydro_budget_interval"`, a fixed period such as `Hour(4)` that is a whole multiple of the model resolution.
+Windows start at the first step of each solve, not at calendar boundaries, and a last window shorter than the interval is kept.
+With `use_slacks`, each window gets one energy slack ``e^\\text{budget}_w`` (MWh), [`HydroBudgetSlackVariable`](@ref).
+Its cost is `slack_penalty` per MWh, whatever the model resolution.
+
+In a one-step model (an `EmulationModel`, or `horizon == resolution`) the row applies at every step.
 """
 struct EnergyBudgetConstraint <: ConstraintType end
 """
@@ -822,8 +933,14 @@ For more information check [HydroPowerSimulations Formulations](@ref HydroPowerS
 The specified constraint is formulated as:
 
 ```math
-\\sum_{t=1}^T f^\\text{hy}_t \\le \\sum_{t=1}^T \\text{WaterBudgetTimeSeriesParameter}_t,
+\\sum_{t \\in w} f^\\text{hy}_t \\le \\sum_{t \\in w} \\text{WaterBudgetTimeSeriesParameter}_t,
 ```
+
+The row is built once per window ``w``: the whole horizon, or each consecutive window of length `"hydro_budget_interval"`, a fixed period such as `Hour(4)` that is a whole multiple of the model resolution.
+Windows start at the first step of each solve, not at calendar boundaries, and a last window shorter than the interval is kept.
+The row has no slack.
+
+In a one-step model (an `EmulationModel`, or `horizon == resolution`) the row applies at every step.
 """
 struct WaterBudgetConstraint <: ConstraintType end
 struct EnergyCapacityConstraint <: ConstraintType end
@@ -888,19 +1005,6 @@ The specified constraint is formulated as:
 struct FeedForwardHydroUsageLimitConstraint <: ConstraintType end
 
 """
-Struct to model turbine outflow limits
-
-For more information check [HydroPowerSimulations Formulations](@ref HydroPowerSimulations-Formulations).
-
-The specified constraint is formulated as:
-
-```math
-\\ p_{t} = \\Delta t (f^{Tu}_{t-1}(0.5 K_1 (v_{t} + v_{t-1}) + K_2))
-```
-"""
-struct HydroPowerConstraint <: ConstraintType end
-
-"""
 Struct to create the constraint for hydro reservoir storage
 
 For more information check [HydroPowerSimulations Formulations](@ref HydroPowerSimulations-Formulations).
@@ -914,11 +1018,14 @@ The specified constraint is formulated as:
 struct ReservoirInventoryConstraint <: ConstraintType end
 
 """
-Struct to limit the turbine flow
+Struct to limit the total flow of a turbine over its head reservoirs ``J(i)``
 
 ```math
-QW^{min} \\le \\sum_{j \\in J(i)}^T wq_{jt} \\le  QW^{max},
+QW^{min} \\le \\sum_{j \\in J(i)} wq_{jt} \\le QW^{max}, \\quad \\forall t \\in \\{1,\\dots, T\\}
 ```
+
+Built for the three water turbine formulations when `outflow_limits` is set, with metas
+`"lb"` and `"ub"`. `HydroTurbineWaterLinearCommitment` multiplies both limits by the `OnVariable`.
 """
 struct TurbineFlowLimitConstraint <: ConstraintType end
 
@@ -926,8 +1033,12 @@ struct TurbineFlowLimitConstraint <: ConstraintType end
 Struct to model turbine power output as a function of head
 
 ```math
-p_{t} = \\eta \\rho g h_{t} f^{Tu}_{t},
+p_{t} = \\frac{\\eta c \\rho g}{10^6 S_\\text{base}} \\sum_{j \\in J(i)} h_{jt} f^{Tu}_{jt},
 ```
+
+with ``\\eta`` = `HydroTurbine.efficiency`, ``c`` its `conversion_factor`, ``h_{jt}`` the head
+of head reservoir ``j`` minus `powerhouse_elevation`, ``f^{Tu}_{jt}`` the flow (m3/s) from ``j``,
+``S_\\text{base}`` the system base power (MW) and ``p_t`` per unit on the system base.
 """
 struct TurbinePowerOutputConstraint <: ConstraintType end
 
@@ -937,24 +1048,20 @@ Struct to model reservoir stored volume/head limits
 ```math
 h_{t}^{min} \\le h_{t} \\le h_{t}^{max},
 ```
+
+The limits are `storage_level_limits`, converted from m3 to km3 for volume reservoirs.
 """
 struct ReservoirLevelLimitConstraint <: ConstraintType end
-
-"""
-Struct to model the final (target) volume/head storage constraint
-
-```math
-v_{T} = V^\\text{target},
-```
-"""
-struct ReservoirLevelTargetConstraint <: ConstraintType end
 
 """
 Struct to model the transformation from head to volume constraint
 
 ```math
-v_{t} = h_{t} \\text{head_to_volume},
+v_{t} = (a h_{t} + b) 10^{-9},
 ```
+
+with ``a`` and ``b`` the proportional and constant terms of a `LinearFunctionData`
+`head_to_volume_factor`, in m3 per m and m3. Other curve types and ``a \\le 0`` are rejected.
 """
 struct ReservoirHeadToVolumeConstraint <: ConstraintType end
 
@@ -1061,10 +1168,29 @@ The specified constraints are formulated as:
 & sb_{std,p,t}  \\frac{1}{\\eta^{ds}_{st}} N_{p} \\Delta t \\leq e^{st}_{t-1} - E^{min}_{st}, \\quad \\forall p \\in \\mathcal{P}^{as_{up}},  \\forall t \\in \\{2,\\dots, T\\}
 \\end{align*}
 ```
+
+For `StorageDispatchWithReserves` with `reservation = false`, a device can charge and discharge in
+the same step, so both awards of
+a product deliver it. The rows then cover each award over its whole deployment of ``N_p`` steps,
+at every step boundary the deployment reaches and at its end, ``j = 1, \\dots, \\lceil N_p \\rceil``:
+
+```math
+\\begin{align*}
+& e^{st}_{t-1+\\min(j, N_p)} + \\min(j, N_p) \\Delta t \\left(\\eta^{ch}_{st} sb_{stc,p,t} + \\frac{sb_{std,p,t}}{\\eta^{ds}_{st}}\\right) \\le E_{st}^{max}, \\quad \\forall p \\in \\mathcal{P}^{as_{dn}}, \\forall t \\in \\{1,\\dots, T\\} \\\\
+& e^{st}_{t-1+\\min(j, N_p)} - \\min(j, N_p) \\Delta t \\, \\frac{sb_{std,p,t} + sb_{stc,p,t}}{\\eta^{ds}_{st}} \\ge E^{min}_{st}, \\quad \\forall p \\in \\mathcal{P}^{as_{up}}, \\forall t \\in \\{1,\\dots, T\\}
+\\end{align*}
+```
+
+Energy at a point inside a step is interpolated between its boundaries, and boundaries past the
+horizon hold ``e^{st}_T``. The schedule enters only through ``e^{st}``, so each step's charging
+and discharging is counted once, for the steps the deployment spans. ``e^{st}`` includes the
+expected deployment of all awards, scaled by their deployed fraction.
 """
 struct ReserveCoverageConstraint <: ConstraintType end
 """
 Struct to specify the individual product ancillary service coverage at the end of the period for charge and discharge variables.
+For `StorageDispatchWithReserves`, added only with `reservation = true`; without the binary,
+[`ReserveCoverageConstraint`](@ref) checks every step boundary a deployment reaches.
 
 The specified constraints are formulated as:
 
@@ -1091,12 +1217,30 @@ The specified constraints are formulated as:
 & \\sum_{p \\in \\mathcal{P}^{\\text{as}_\\text{up}}} sb_{std,p,t}  \\frac{1}{\\eta^{ds}_{st}} N_{p} \\Delta t \\leq e^{st}_{t-1}- E^{min}_{st}, \\quad \\forall t \\in \\{2,\\dots, T\\}
 \\end{align*}
 ```
+
+For `StorageDispatchWithReserves` with `reservation = false`, all awards of a direction deploy together from the start of step
+``t``, each over its own ``N_p`` steps. The rows check the planned energy, less (up) or plus
+(down) the energy deployed so far, at every step boundary inside the longest deployment and at
+the end of each deployment, ``\\tau \\in \\mathcal{K}``:
+
+```math
+\\begin{align*}
+& e^{st}_{t-1+\\tau} + \\sum_{p \\in \\mathcal{P}^{as_{dn}}} \\min(\\tau, N_p) \\Delta t \\left(\\eta^{ch}_{st} sb_{stc,p,t} + \\frac{sb_{std,p,t}}{\\eta^{ds}_{st}}\\right) \\le E_{st}^{max}, \\quad \\forall t \\in \\{1,\\dots, T\\} \\\\
+& e^{st}_{t-1+\\tau} - \\sum_{p \\in \\mathcal{P}^{as_{up}}} \\min(\\tau, N_p) \\Delta t \\, \\frac{sb_{std,p,t} + sb_{stc,p,t}}{\\eta^{ds}_{st}} \\ge E^{min}_{st}, \\quad \\forall t \\in \\{1,\\dots, T\\}
+\\end{align*}
+```
+
+The containers are keyed by direction (`"discharge"` for up, `"charge"` for down) with axes
+`(name, t, j)`. Energy inside a step is interpolated between its boundaries, and boundaries
+past the horizon hold ``e^{st}_T``. A device whose products end before a point repeats the row
+at its own longest deployment.
 """
 struct ReserveCompleteCoverageConstraint <: ConstraintType end
 
 """
 Struct to specify all products ancillary service coverage at the end of the period for charge and discharge variables.
-Used when the attribute `complete_coverage = true`.
+Used when the attributes `complete_coverage = true` and `reservation = true`; without the binary,
+[`ReserveCompleteCoverageConstraint`](@ref) checks every point of the deployment.
 
 The specified constraints are formulated as:
 
@@ -1108,6 +1252,41 @@ The specified constraints are formulated as:
 ```
 """
 struct ReserveCompleteCoverageConstraintEndOfPeriod <: ConstraintType end
+
+"""
+Struct to specify that each reserve award of `StorageDispatchWithReserves` fits the power
+headroom in every later step its deployment reaches. Added with `reservation = false` and
+`reserve_coverage = true`, for products longer than one step.
+
+A deployment of the step-``t`` award lasting ``N_p`` steps reaches step ``t-1+k`` for
+``k = 2, \\dots, \\lceil N_p \\rceil``. Steps past the horizon hold step ``T``. Both awards of a
+product deliver it on either side:
+
+```math
+\\begin{align*}
+& sb_{std,p,t} + sb_{stc,p,t} \\le P^{max}_{ds} - p^{ds}_{s} + p^{ch}_{s} - P^{min}_{ch}, \\quad \\forall p \\in \\mathcal{P}^{as_{up}} \\\\
+& sb_{std,p,t} + sb_{stc,p,t} \\le p^{ds}_{s} - P^{min}_{ds} + P^{max}_{ch} - p^{ch}_{s}, \\quad \\forall p \\in \\mathcal{P}^{as_{dn}}
+\\end{align*}
+```
+
+with ``s = \\min(t-1+k, T)``. The step-``t`` award is checked in step ``t`` by
+[`ReserveDischargeConstraint`](@ref) and [`ReserveChargeConstraint`](@ref).
+"""
+struct ReserveDeploymentPowerConstraint <: ConstraintType end
+
+"""
+Struct to specify that all reserve awards of one direction of `StorageDispatchWithReserves`,
+deployed together, fit the power headroom in every later step the deployment reaches. Added
+with `reservation = false`, `reserve_coverage = true` and `complete_coverage = true`, when the
+longest product is longer than one step.
+
+Row ``(t, k)`` sums the step-``t`` awards of the products still deploying in step
+``s = \\min(t-1+k, T)``, ``\\lceil N_p \\rceil \\ge k``, against the same headroom as
+[`ReserveDeploymentPowerConstraint`](@ref). The containers are keyed by direction
+(`"discharge"` for up, `"charge"` for down). A device whose products end before step ``k``
+repeats the row at its own longest deployment.
+"""
+struct ReserveCompleteDeploymentPowerConstraint <: ConstraintType end
 
 """
 Struct to specify an auxiliary constraint for adding charge and discharge into a single active power reserve variable.
@@ -1290,9 +1469,9 @@ forbidden in the time step a unit goes off:
 `sum(those awards) <= q_limit * (1 - u_{t-1} + u_t)`, with `u_0` from the `DeviceStatus`
 initial condition (the initialization solve's commitment when the model initializes, the
 PSY status otherwise). The right-hand side is `0` only when `u_{t-1} = 1` and `u_t = 0`.
-Built for thermal unit commitment (a must-run device never goes off and gets no row) and
-`HydroCommitmentRunOfRiver`, whose constructor adds the `DeviceStatus` initial condition only
-under this attribute. Rows are keyed `(device, t)`.
+Built for thermal unit commitment (the model never shuts a must-run device down, so it gets
+no row) and `HydroCommitmentRunOfRiver`, whose constructor adds the `DeviceStatus` initial
+condition only under this attribute. Rows are keyed `(device, t)`.
 """
 struct OfflineReserveShutdownConstraint <: ConstraintType end
 
@@ -1326,8 +1505,9 @@ struct OfflineReserveBandConstraint <: ConstraintType end
 
 """
 Offline awards of services whose `ServiceModel` sets `"offline_only" = true` need
-the unit off: `sum(those awards) <= q_limit * (1 - u)`. A must-run device has no
-`u` (always committed), so its row fixes those awards to `0` outright. Scope: thermal
+the unit off: `sum(those awards) <= q_limit * (1 - u)`. A must-run device has no `u`: it
+is committed whenever in service, so its injector status stands in for `u` and its row fixes
+those awards to `0` while it is in service. Scope: thermal
 unit commitment and `HydroCommitmentRunOfRiver`; other formulations book `OfflineReserve`
 awards against their headroom and are not restricted.
 """

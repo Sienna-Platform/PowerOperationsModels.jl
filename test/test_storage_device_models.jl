@@ -312,7 +312,457 @@ end
     model = DecisionModel(template, c_sys5_bat)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           ModelBuildStatus.BUILT
-    moi_tests(model, 434, 0, 526, 286, 125, false)
+    # Without the binary, complete coverage adds no ReserveCompleteCoverageConstraintEndOfPeriod
+    # rows. Each 60 s product has one deployment point, so ReserveCompleteCoverageConstraint
+    # adds 24 up rows (>=) and 24 down rows (<=). The one-sided rows it replaced were 96 (<=):
+    # 2 directions x 2 period ends x 24 steps. LessThan: 406 - 96 + 24 = 334. GreaterThan:
+    # 334 + 24 = 358. The coefficient testsets below check the row math.
+    moi_tests(model, 434, 0, 334, 358, 125, false)
+end
+
+# Without the reservation binary a battery can charge and discharge in the same step, so both
+# awards of a product deliver it. The coverage rows then hold the planned state of charge, less
+# or plus the energy deployed so far, inside its limits at every step boundary a deployment
+# reaches and at its end. With the binary the rows keep the one-sided form.
+_is_up_reserve(::PSY.Reserve{PSY.ReserveUp}) = true
+_is_up_reserve(::PSY.Reserve{PSY.ReserveDown}) = false
+
+function _storage_reserve_coverage_model(
+    sys,
+    reservation::Bool;
+    complete_coverage::Bool = false,
+)
+    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    set_device_model!(
+        template,
+        DeviceModel(
+            EnergyReservoirStorage,
+            StorageDispatchWithReserves;
+            attributes = Dict{String, Any}(
+                "reservation" => reservation,
+                "cycling_limits" => false,
+                "energy_target" => false,
+                "complete_coverage" => complete_coverage,
+                "regularization" => false,
+            ),
+        ),
+    )
+    set_device_model!(template, RenewableDispatch, FixedOutput)
+    set_service_model!(template, ServiceModel(OnlineReserve{ReserveUp}, RangeReserve))
+    set_service_model!(template, ServiceModel(OnlineReserve{ReserveDown}, RangeReserve))
+    model = DecisionModel(template, sys)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          ModelBuildStatus.BUILT
+    return IOM.get_optimization_container(model)
+end
+
+function _storage_reserve_coverage_system()
+    sys = PSB.build_system(PSITestSystems, "c_sys5_bat"; add_reserves = true)
+    _deactivate_unmodeled_ordc!(sys)
+    # Durations of four steps, one and a half steps, and under one step (the fixture's 60 s).
+    set_sustained_time!(
+        get_component(OnlineReserve{ReserveUp}, sys, "Reserve3"),
+        4 * 3600.0,
+    )
+    set_sustained_time!(get_component(OnlineReserve{ReserveDown}, sys, "Reserve4"), 5400.0)
+    return sys
+end
+
+function _soc_limits(bat)
+    capacity = get_storage_capacity(bat, u"SU") * get_conversion_factor(bat)
+    level = get_storage_level_limits(bat)
+    return (min = level.min * capacity, max = level.max * capacity)
+end
+
+@testset "Storage reserve coverage keeps the one-sided rows with reservation" begin
+    sys = _storage_reserve_coverage_system()
+    bat = first(get_components(EnergyReservoirStorage, sys))
+    eff = get_efficiency(bat)
+    container = _storage_reserve_coverage_model(sys, true)
+    V = EnergyReservoirStorage
+    name = get_name(bat)
+    p_in = IOM.get_variable(container, ActivePowerInVariable, V)
+    p_out = IOM.get_variable(container, ActivePowerOutVariable, V)
+    n_rows = 0
+    for service in PSY.get_services(bat)
+        meta = POM._service_container_meta(service)
+        IOM.has_container_key(container, AncillaryServiceVariableDischarge, V, meta) ||
+            continue
+        r_dis = IOM.get_variable(container, AncillaryServiceVariableDischarge, V, meta)
+        r_ch = IOM.get_variable(container, AncillaryServiceVariableCharge, V, meta)
+        up = _is_up_reserve(service)
+        side, k = if up
+            ("discharge", get_sustained_time(service) / 3600 / eff.out)
+        else
+            ("charge", get_sustained_time(service) / 3600 * eff.in)
+        end
+        for T in (ReserveCoverageConstraint, ReserveCoverageConstraintEndOfPeriod)
+            rows = IOM.get_constraint(container, T(), V, "$(meta)_$(side)")
+            for t in axes(rows)[2]
+                f = JuMP.constraint_object(rows[name, t]).func
+                award, other = if up
+                    (r_dis[name, t], r_ch[name, t])
+                else
+                    (r_ch[name, t], r_dis[name, t])
+                end
+                @test JuMP.coefficient(f, award) ≈ k
+                @test iszero(JuMP.coefficient(f, other))
+                @test iszero(JuMP.coefficient(f, p_out[name, t]))
+                @test iszero(JuMP.coefficient(f, p_in[name, t]))
+                n_rows += 1
+            end
+        end
+    end
+    @test n_rows > 0
+end
+
+@testset "Storage reserve coverage spans the deployment without reservation" begin
+    sys = _storage_reserve_coverage_system()
+    bat = first(get_components(EnergyReservoirStorage, sys))
+    eff = get_efficiency(bat)
+    container = _storage_reserve_coverage_model(sys, false)
+    V = EnergyReservoirStorage
+    name = get_name(bat)
+    p_in = IOM.get_variable(container, ActivePowerInVariable, V)
+    p_out = IOM.get_variable(container, ActivePowerOutVariable, V)
+    energy = IOM.get_variable(container, EnergyVariable, V)
+    time_steps = axes(energy)[2]
+    horizon = last(time_steps)
+    checked = Set{String}()
+    for service in PSY.get_services(bat)
+        meta = POM._service_container_meta(service)
+        IOM.has_container_key(container, AncillaryServiceVariableDischarge, V, meta) ||
+            continue
+        r_dis = IOM.get_variable(container, AncillaryServiceVariableDischarge, V, meta)
+        r_ch = IOM.get_variable(container, AncillaryServiceVariableCharge, V, meta)
+        up = _is_up_reserve(service)
+        side = if up
+            "discharge"
+        else
+            "charge"
+        end
+        @test !IOM.has_container_key(
+            container, ReserveCoverageConstraintEndOfPeriod, V, "$(meta)_$(side)")
+        rows =
+            IOM.get_constraint(container, ReserveCoverageConstraint(), V, "$(meta)_$(side)")
+        n_steps = get_sustained_time(service) / 3600
+        @test axes(rows)[3] == 1:ceil(Int, n_steps)
+        for t in time_steps, j in axes(rows)[3]
+            f = JuMP.constraint_object(rows[name, t, j]).func
+            elapsed = min(j, n_steps)
+            # The planned energy at the deployment's point, interpolated within its step.
+            b = t - 1 + ceil(Int, elapsed)
+            fraction = elapsed - (ceil(Int, elapsed) - 1)
+            weights = Dict{Int, Float64}()
+            for (boundary, w) in ((b, fraction), (b - 1, 1.0 - fraction))
+                if boundary >= 1 && w > 0
+                    s = min(boundary, horizon)
+                    weights[s] = get(weights, s, 0.0) + w
+                end
+            end
+            for s in time_steps
+                @test JuMP.coefficient(f, energy[name, s]) ≈ get(weights, s, 0.0)
+            end
+            # Energy deployed so far, at the dearer of the device's two ways to deliver it.
+            if up
+                @test JuMP.coefficient(f, r_dis[name, t]) ≈ -elapsed / eff.out
+                @test JuMP.coefficient(f, r_ch[name, t]) ≈ -elapsed / eff.out
+            else
+                @test JuMP.coefficient(f, r_dis[name, t]) ≈ elapsed / eff.out
+                @test JuMP.coefficient(f, r_ch[name, t]) ≈ elapsed * eff.in
+            end
+            @test iszero(JuMP.coefficient(f, p_out[name, t]))
+            @test iszero(JuMP.coefficient(f, p_in[name, t]))
+        end
+        push!(checked, get_name(service))
+    end
+    @test issubset(["Reserve3", "Reserve4"], checked)
+end
+
+@testset "Storage reserve coverage catches a dip inside the deployment" begin
+    # A four-hour up award at step 2 on a plan that discharges hard in step 2 and recharges
+    # after: the energy left at the end of the deployment is ample, but it runs out after the
+    # first hour. Only the row at that first boundary fails.
+    sys = _storage_reserve_coverage_system()
+    bat = first(get_components(EnergyReservoirStorage, sys))
+    eff = get_efficiency(bat)
+    container = _storage_reserve_coverage_model(sys, false)
+    V = EnergyReservoirStorage
+    name = get_name(bat)
+    service = get_component(OnlineReserve{ReserveUp}, sys, "Reserve3")
+    meta = POM._service_container_meta(service)
+    energy = IOM.get_variable(container, EnergyVariable, V)
+    r_dis = IOM.get_variable(container, AncillaryServiceVariableDischarge, V, meta)
+    rows =
+        IOM.get_constraint(container, ReserveCoverageConstraint(), V, "$(meta)_discharge")
+    soc = _soc_limits(bat)
+    span = soc.max - soc.min
+    plan = Dict(
+        energy[name, 1] => soc.min + 0.50 * span,
+        energy[name, 2] => soc.min + 0.05 * span,
+        energy[name, 3] => soc.min + 0.30 * span,
+        energy[name, 4] => soc.min + 0.55 * span,
+        energy[name, 5] => soc.min + 0.80 * span,
+        r_dis[name, 2] => 0.10 * span * eff.out,
+    )
+    holds = map(1:4) do j
+        c = JuMP.constraint_object(rows[name, 2, j])
+        JuMP.value(v -> get(plan, v, 0.0), c.func) >= c.set.lower - 1e-9
+    end
+    @test holds == [false, true, true, true]
+end
+
+@testset "Storage reserve power rows span the deployment without reservation" begin
+    sys = _storage_reserve_coverage_system()
+    bat = first(get_components(EnergyReservoirStorage, sys))
+    out_limits = get_output_active_power_limits(bat, u"SU")
+    in_limits = get_input_active_power_limits(bat, u"SU")
+    container = _storage_reserve_coverage_model(sys, false)
+    V = EnergyReservoirStorage
+    name = get_name(bat)
+    p_in = IOM.get_variable(container, ActivePowerInVariable, V)
+    p_out = IOM.get_variable(container, ActivePowerOutVariable, V)
+    horizon = last(axes(p_out)[2])
+    # Reserve3 (up, 4 steps) reaches 3 later steps; Reserve4 (down, 1.5 steps) reaches 1.
+    for (service, side, n_rows) in (
+        (get_component(OnlineReserve{ReserveUp}, sys, "Reserve3"), "discharge", 4),
+        (get_component(OnlineReserve{ReserveDown}, sys, "Reserve4"), "charge", 2),
+    )
+        meta = POM._service_container_meta(service)
+        r_dis = IOM.get_variable(container, AncillaryServiceVariableDischarge, V, meta)
+        r_ch = IOM.get_variable(container, AncillaryServiceVariableCharge, V, meta)
+        rows = IOM.get_constraint(
+            container, ReserveDeploymentPowerConstraint(), V, "$(meta)_$(side)")
+        @test axes(rows)[3] == 2:n_rows
+        up = _is_up_reserve(service)
+        for t in (1, 2, horizon), k in 2:n_rows
+            c = JuMP.constraint_object(rows[name, t, k])
+            s = min(t - 1 + k, horizon)
+            @test JuMP.coefficient(c.func, r_dis[name, t]) ≈ 1.0
+            @test JuMP.coefficient(c.func, r_ch[name, t]) ≈ 1.0
+            if up
+                @test JuMP.coefficient(c.func, p_out[name, s]) ≈ 1.0
+                @test JuMP.coefficient(c.func, p_in[name, s]) ≈ -1.0
+                @test c.set == MOI.LessThan(out_limits.max - in_limits.min)
+            else
+                @test JuMP.coefficient(c.func, p_out[name, s]) ≈ -1.0
+                @test JuMP.coefficient(c.func, p_in[name, s]) ≈ 1.0
+                @test c.set == MOI.LessThan(in_limits.max - out_limits.min)
+            end
+        end
+    end
+    # The 60 s ORDC1 ends inside its own step and gets no power rows.
+    meta1 =
+        POM._service_container_meta(get_component(OnlineReserve{ReserveUp}, sys, "ORDC1"))
+    @test !IOM.has_container_key(
+        container, ReserveDeploymentPowerConstraint, V, "$(meta1)_discharge")
+end
+
+@testset "Storage reserve power rows reject an award the next step cannot deliver" begin
+    # An up award at step 1 made by stopping charging, while step 2 discharges at its limit
+    # with no charging left to stop. The award holds in step 1 but not in step 2.
+    sys = _storage_reserve_coverage_system()
+    bat = first(get_components(EnergyReservoirStorage, sys))
+    out_limits = get_output_active_power_limits(bat, u"SU")
+    in_limits = get_input_active_power_limits(bat, u"SU")
+    container = _storage_reserve_coverage_model(sys, false)
+    V = EnergyReservoirStorage
+    name = get_name(bat)
+    service = get_component(OnlineReserve{ReserveUp}, sys, "Reserve3")
+    meta = POM._service_container_meta(service)
+    p_in = IOM.get_variable(container, ActivePowerInVariable, V)
+    p_out = IOM.get_variable(container, ActivePowerOutVariable, V)
+    r_ch = IOM.get_variable(container, AncillaryServiceVariableCharge, V, meta)
+    rows = IOM.get_constraint(
+        container, ReserveDeploymentPowerConstraint(), V, "$(meta)_discharge")
+    award = 0.5 * (in_limits.max - in_limits.min)
+    holds(plan) =
+        map(2:4) do k
+            c = JuMP.constraint_object(rows[name, 1, k])
+            JuMP.value(v -> get(plan, v, 0.0), c.func) <= c.set.upper + 1e-9
+        end
+    plan = Dict(
+        p_in[name, 1] => in_limits.min + award,
+        r_ch[name, 1] => award,
+        p_out[name, 2] => out_limits.max,
+        p_in[name, 2] => in_limits.min,
+    )
+    @test holds(plan) == [false, true, true]
+    plan[p_in[name, 2]] = in_limits.min + award
+    @test holds(plan) == [true, true, true]
+end
+
+@testset "Storage complete power rows count the products still deploying" begin
+    sys = _storage_reserve_coverage_system()
+    bat = first(get_components(EnergyReservoirStorage, sys))
+    out_limits = get_output_active_power_limits(bat, u"SU")
+    in_limits = get_input_active_power_limits(bat, u"SU")
+    container = _storage_reserve_coverage_model(sys, false; complete_coverage = true)
+    V = EnergyReservoirStorage
+    name = get_name(bat)
+    p_in = IOM.get_variable(container, ActivePowerInVariable, V)
+    p_out = IOM.get_variable(container, ActivePowerOutVariable, V)
+    horizon = last(axes(p_out)[2])
+    meta3 = POM._service_container_meta(
+        get_component(OnlineReserve{ReserveUp}, sys, "Reserve3"))
+    meta1 = POM._service_container_meta(
+        get_component(OnlineReserve{ReserveUp}, sys, "ORDC1"))
+    r3_dis = IOM.get_variable(container, AncillaryServiceVariableDischarge, V, meta3)
+    r3_ch = IOM.get_variable(container, AncillaryServiceVariableCharge, V, meta3)
+    r1_dis = IOM.get_variable(container, AncillaryServiceVariableDischarge, V, meta1)
+    r1_ch = IOM.get_variable(container, AncillaryServiceVariableCharge, V, meta1)
+    # Up: ORDC1 (60 s) ends in step t, so the later steps hold only Reserve3 (4 steps).
+    rows = IOM.get_constraint(
+        container, ReserveCompleteDeploymentPowerConstraint(), V, "discharge")
+    @test axes(rows)[3] == 2:4
+    for t in (1, 2, horizon), k in 2:4
+        c = JuMP.constraint_object(rows[name, t, k])
+        s = min(t - 1 + k, horizon)
+        @test JuMP.coefficient(c.func, r3_dis[name, t]) ≈ 1.0
+        @test JuMP.coefficient(c.func, r3_ch[name, t]) ≈ 1.0
+        @test iszero(JuMP.coefficient(c.func, r1_dis[name, t]))
+        @test iszero(JuMP.coefficient(c.func, r1_ch[name, t]))
+        @test JuMP.coefficient(c.func, p_out[name, s]) ≈ 1.0
+        @test JuMP.coefficient(c.func, p_in[name, s]) ≈ -1.0
+        @test c.set == MOI.LessThan(out_limits.max - in_limits.min)
+    end
+    # Down has one product, Reserve4 (1.5 steps), so each complete row equals its
+    # per-product row.
+    meta4 = POM._service_container_meta(
+        get_component(OnlineReserve{ReserveDown}, sys, "Reserve4"))
+    rows = IOM.get_constraint(
+        container, ReserveCompleteDeploymentPowerConstraint(), V, "charge")
+    single = IOM.get_constraint(
+        container, ReserveDeploymentPowerConstraint(), V, "$(meta4)_charge")
+    @test axes(rows)[3] == 2:2
+    for t in (1, 2, horizon)
+        f = JuMP.constraint_object(rows[name, t, 2])
+        g = JuMP.constraint_object(single[name, t, 2])
+        @test JuMP.isequal_canonical(f.func, g.func)
+        @test f.set == g.set
+    end
+end
+
+@testset "Storage complete coverage spans the deployment without reservation" begin
+    sys = _storage_reserve_coverage_system()
+    bat = first(get_components(EnergyReservoirStorage, sys))
+    eff = get_efficiency(bat)
+    container = _storage_reserve_coverage_model(sys, false; complete_coverage = true)
+    V = EnergyReservoirStorage
+    name = get_name(bat)
+    energy = IOM.get_variable(container, EnergyVariable, V)
+    horizon = last(axes(energy)[2])
+    reserve3 = get_component(OnlineReserve{ReserveUp}, sys, "Reserve3")
+    reserve4 = get_component(OnlineReserve{ReserveDown}, sys, "Reserve4")
+    ordc1 = get_component(OnlineReserve{ReserveUp}, sys, "ORDC1")
+    for side in ("discharge", "charge")
+        @test !IOM.has_container_key(
+            container, ReserveCompleteCoverageConstraintEndOfPeriod, V, side)
+    end
+    # Down has one product, Reserve4 (1.5 steps), so each complete row equals its
+    # per-product row.
+    rows = IOM.get_constraint(container, ReserveCompleteCoverageConstraint(), V, "charge")
+    @test axes(rows)[3] == 1:2
+    meta4 = POM._service_container_meta(reserve4)
+    single =
+        IOM.get_constraint(container, ReserveCoverageConstraint(), V, "$(meta4)_charge")
+    for t in (1, 2, horizon), j in 1:2
+        f = JuMP.constraint_object(rows[name, t, j])
+        g = JuMP.constraint_object(single[name, t, j])
+        @test JuMP.isequal_canonical(f.func, g.func)
+        @test f.set == g.set
+    end
+    # Hand-checked down row: from step 2, point 1.5 is halfway through step 3.
+    f = JuMP.constraint_object(rows[name, 2, 2]).func
+    r_dis = IOM.get_variable(container, AncillaryServiceVariableDischarge, V, meta4)
+    r_ch = IOM.get_variable(container, AncillaryServiceVariableCharge, V, meta4)
+    @test JuMP.coefficient(f, energy[name, 2]) ≈ 0.5
+    @test JuMP.coefficient(f, energy[name, 3]) ≈ 0.5
+    @test JuMP.coefficient(f, r_dis[name, 2]) ≈ 1.5 / eff.out
+    @test JuMP.coefficient(f, r_ch[name, 2]) ≈ 1.5 * eff.in
+    # Up has two products, Reserve3 (4 steps) and ORDC1 (60 s), deployed together. The points
+    # are the end of ORDC1 and the four step boundaries of Reserve3.
+    rows =
+        IOM.get_constraint(container, ReserveCompleteCoverageConstraint(), V, "discharge")
+    @test axes(rows)[3] == 1:5
+    meta3 = POM._service_container_meta(reserve3)
+    meta1 = POM._service_container_meta(ordc1)
+    r3_dis = IOM.get_variable(container, AncillaryServiceVariableDischarge, V, meta3)
+    r3_ch = IOM.get_variable(container, AncillaryServiceVariableCharge, V, meta3)
+    r1_dis = IOM.get_variable(container, AncillaryServiceVariableDischarge, V, meta1)
+    r1_ch = IOM.get_variable(container, AncillaryServiceVariableCharge, V, meta1)
+    soc = _soc_limits(bat)
+    for (t, j, steps) in ((1, 3, 2.0), (2, 5, 4.0), (horizon, 2, 1.0))
+        c = JuMP.constraint_object(rows[name, t, j])
+        @test JuMP.coefficient(c.func, energy[name, min(t - 1 + Int(steps), horizon)]) ≈ 1.0
+        for v in (r3_dis, r3_ch)
+            @test JuMP.coefficient(c.func, v[name, t]) ≈ -steps / eff.out
+        end
+        for v in (r1_dis, r1_ch)
+            @test JuMP.coefficient(c.func, v[name, t]) ≈ -(1 / 60) / eff.out
+        end
+        @test c.set == MOI.GreaterThan(soc.min)
+    end
+    # At ORDC1's end, 1/60 of the way into step 2, both products have deployed for 60 s.
+    c = JuMP.constraint_object(rows[name, 2, 1])
+    @test JuMP.coefficient(c.func, energy[name, 1]) ≈ 59 / 60
+    @test JuMP.coefficient(c.func, energy[name, 2]) ≈ 1 / 60
+    @test JuMP.coefficient(c.func, r3_dis[name, 2]) ≈ -(1 / 60) / eff.out
+    @test JuMP.coefficient(c.func, r1_ch[name, 2]) ≈ -(1 / 60) / eff.out
+end
+
+@testset "Storage complete coverage sums the products of a direction" begin
+    # The fixture has one product per direction, so this checks the sum on a bare JuMP model:
+    # two up products of 2.5 and 1 steps on a 4-step horizon of 2-hour steps.
+    @test POM._complete_deployment_points([2.5, 1.0]) == [1.0, 2.0, 2.5]
+    @test POM._complete_deployment_points([0.5]) == [0.5]
+    sys = _storage_reserve_coverage_system()
+    up = get_component(OnlineReserve{ReserveUp}, sys, "Reserve3")
+    jm = JuMP.Model()
+    names = ["Bat"]
+    e = JuMP.@variable(jm, e[names, 1:4])
+    a = JuMP.@variable(jm, a[1:4])
+    b = JuMP.@variable(jm, b[1:4])
+    rates = Matrix{JuMP.AffExpr}(undef, 2, 4)
+    for t in 1:4
+        rates[1, t] = 1.0 * a[t]
+        rates[2, t] = 1.0 * b[t]
+    end
+    soc = (min = 1.0, max = 9.0)
+    rows = JuMP.Containers.DenseAxisArray{JuMP.ConstraintRef}(undef, names, 1:4, 1:3)
+    POM._add_complete_deployment_rows!(rows, up, jm, e, rates, [2.5, 1.0],
+        [1.0, 2.0, 2.5], 10.0, soc, "Bat", 1:4, 2.0)
+    # Point 2.5 from step 2: half of e[3] and half of e[4], less 2.5 and 1 steps of 2 hours.
+    f = JuMP.constraint_object(rows["Bat", 2, 3])
+    @test JuMP.coefficient(f.func, e["Bat", 3]) ≈ 0.5
+    @test JuMP.coefficient(f.func, e["Bat", 4]) ≈ 0.5
+    @test JuMP.coefficient(f.func, a[2]) ≈ -5.0
+    @test JuMP.coefficient(f.func, b[2]) ≈ -2.0
+    @test f.set == MOI.GreaterThan(1.0)
+    # Point 1 from step 1 reaches e[1]; both products are still deploying.
+    f = JuMP.constraint_object(rows["Bat", 1, 1])
+    @test JuMP.coefficient(f.func, e["Bat", 1]) ≈ 1.0
+    @test JuMP.coefficient(f.func, a[1]) ≈ -2.0
+    @test JuMP.coefficient(f.func, b[1]) ≈ -2.0
+    # Point 2.5 from step 4 holds the horizon energy.
+    f = JuMP.constraint_object(rows["Bat", 4, 3])
+    @test JuMP.coefficient(f.func, e["Bat", 4]) ≈ 1.0
+    # A device whose products end at 1 step repeats its last row at later points.
+    rows2 = JuMP.Containers.DenseAxisArray{JuMP.ConstraintRef}(undef, names, 1:4, 1:3)
+    POM._add_complete_deployment_rows!(rows2, up, jm, e, rates[2:2, :], [1.0],
+        [1.0, 2.0, 2.5], 10.0, soc, "Bat", 1:4, 2.0)
+    @test JuMP.isequal_canonical(
+        JuMP.constraint_object(rows2["Bat", 2, 3]).func,
+        JuMP.constraint_object(rows2["Bat", 2, 1]).func,
+    )
+    # Point 0.5 from step 1 interpolates with the initial energy, which moves to the set.
+    rows1 = JuMP.Containers.DenseAxisArray{JuMP.ConstraintRef}(undef, names, 1:4, 1:1)
+    POM._add_complete_deployment_rows!(rows1, up, jm, e, rates[1:1, :], [0.5], [0.5],
+        10.0, soc, "Bat", 1:4, 2.0)
+    f = JuMP.constraint_object(rows1["Bat", 1, 1])
+    @test JuMP.coefficient(f.func, e["Bat", 1]) ≈ 0.5
+    @test JuMP.coefficient(f.func, a[1]) ≈ -1.0
+    @test f.set == MOI.GreaterThan(1.0 - 5.0)
 end
 
 @testset "OfflineReserve (non-spin) as ORDC supplied by storage" begin
@@ -444,7 +894,7 @@ end
     end
 end
 
-@testset "Test Storage Energy Target Constraint" begin
+function _build_storage_target_model(sys; kwargs...)
     template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
     device_model = DeviceModel(
         EnergyReservoirStorage,
@@ -459,22 +909,46 @@ end
     )
     set_device_model!(template, device_model)
     set_device_model!(template, RenewableDispatch, FixedOutput)
+    model = DecisionModel(template, sys; kwargs...)
+    return model, build!(model; output_dir = mktempdir(; cleanup = true))
+end
 
-    c_sys5_bat_ems = PSB.build_system(PSITestSystems, "c_sys5_bat_ems")
-    model = DecisionModel(template, c_sys5_bat_ems)
-    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
-          ModelBuildStatus.BUILT
+_storage_capacity_energy(d) =
+    PSY.get_storage_capacity(d, u"SU") * PSY.get_conversion_factor(d)
+
+function _remove_storage_target_series!(sys, d)
+    for ts_type in (Deterministic, SingleTimeSeries)
+        PSY.has_time_series(d, ts_type, "storage_target") &&
+            PSY.remove_time_series!(sys, ts_type, d, "storage_target")
+    end
+    return
+end
+
+function _target_rhs(container, name)
+    con = get_constraint(container, StateofChargeTargetConstraint, EnergyReservoirStorage)
+    return JuMP.normalized_rhs(con[name, last(get_time_steps(container))])
+end
+
+@testset "Storage energy target: static storage_target without a time series" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_bat_ems")
+    d = only(get_components(EnergyReservoirStorage, sys))
+    _remove_storage_target_series!(sys, d)
+    model, status = _build_storage_target_model(sys)
+    @test status == ModelBuildStatus.BUILT
 
     container = get_optimization_container(model)
+    @test !IOM.has_container_key(
+        container, EnergyTargetTimeSeriesParameter, EnergyReservoirStorage)
     target_con =
         get_constraint(container, StateofChargeTargetConstraint, EnergyReservoirStorage)
     time_steps = get_time_steps(container)
     @test axes(target_con) == (["Bat2"], [time_steps[end]])
 
-    d = only(get_components(EnergyReservoirStorage, c_sys5_bat_ems))
-    target = PSY.get_storage_target(d)
+    # storage_target is a ratio of capacity; the RHS is energy in system base.
+    target = PSY.get_storage_target(d) * _storage_capacity_energy(d)
+    @test target != PSY.get_storage_target(d)
     con = target_con["Bat2", time_steps[end]]
-    @test JuMP.normalized_rhs(con) == target
+    @test JuMP.normalized_rhs(con) ≈ target
     energy_var = IOM.get_variable(container, EnergyVariable, EnergyReservoirStorage)
     surplus_var =
         IOM.get_variable(container, StorageEnergySurplusVariable, EnergyReservoirStorage)
@@ -483,6 +957,88 @@ end
     @test JuMP.normalized_coefficient(con, energy_var["Bat2", time_steps[end]]) == 1.0
     @test JuMP.normalized_coefficient(con, surplus_var["Bat2", time_steps[end]]) == -1.0
     @test JuMP.normalized_coefficient(con, shortfall_var["Bat2", time_steps[end]]) == 1.0
+end
+
+@testset "Storage energy target: storage_target time series follows each window" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_bat_ems")
+    d = only(get_components(EnergyReservoirStorage, sys))
+    _remove_storage_target_series!(sys, d)
+    initial_times = collect(PSY.get_forecast_initial_times(sys))
+    # The series is a fraction of storage capacity; each window ends at a different value.
+    end_fraction = Dict(zip(initial_times, (0.3, 0.6)))
+    horizon = 24
+    data = SortedDict(
+        it => vcat(fill(0.0, horizon - 1), end_fraction[it]) for it in initial_times
+    )
+    PSY.add_time_series!(
+        sys,
+        d,
+        Deterministic(
+            "storage_target",
+            data,
+            Hour(1);
+            PSB.component_base("energy", "storage_capacity")...,
+        ),
+    )
+
+    for it in initial_times
+        model, status = _build_storage_target_model(sys; initial_time = it)
+        @test status == ModelBuildStatus.BUILT
+        container = get_optimization_container(model)
+        multiplier = IOM.get_parameter_multiplier_array(
+            container, EnergyTargetTimeSeriesParameter, EnergyReservoirStorage)
+        @test axes(multiplier)[1] == ["Bat2"]
+        @test _target_rhs(container, "Bat2") ≈
+              end_fraction[it] * _storage_capacity_energy(d)
+    end
+end
+
+@testset "Storage energy target: mixed batteries with and without a time series" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_bat_ems")
+    static_bat = _build_hybrid_storage(
+        get_component(ACBus, sys, "nodeC"), 400.0, 100.0, 0.9, 0.9;
+        storage_target = 0.5,
+    )
+    add_component!(sys, static_bat)
+    model, status = _build_storage_target_model(sys)
+    @test status == ModelBuildStatus.BUILT
+
+    container = get_optimization_container(model)
+    multiplier = IOM.get_parameter_multiplier_array(
+        container, EnergyTargetTimeSeriesParameter, EnergyReservoirStorage)
+    @test axes(multiplier)[1] == ["Bat2"]
+
+    ts_bat = get_component(EnergyReservoirStorage, sys, "Bat2")
+    it = first(PSY.get_forecast_initial_times(sys))
+    ts_end = last(
+        PSY.get_time_series_values(
+            Deterministic, ts_bat, "storage_target"; start_time = it),
+    )
+    @test _target_rhs(container, "Bat2") ≈ ts_end * _storage_capacity_energy(ts_bat)
+    @test _target_rhs(container, get_name(static_bat)) ≈
+          0.5 * _storage_capacity_energy(static_bat)
+end
+
+@testset "Storage energy target: a series of the wrong type fails the build" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_bat_ems")
+    d = only(get_components(EnergyReservoirStorage, sys))
+    # Only the SingleTimeSeries remains; the model reads Deterministic.
+    PSY.remove_time_series!(sys, Deterministic, d, "storage_target")
+    output_dir = mktempdir(; cleanup = true)
+    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    set_device_model!(
+        template,
+        DeviceModel(
+            EnergyReservoirStorage,
+            StorageDispatchWithReserves;
+            attributes = Dict{String, Any}("energy_target" => true),
+        ),
+    )
+    set_device_model!(template, RenewableDispatch, FixedOutput)
+    model = DecisionModel(template, sys)
+    @test build!(model; output_dir = output_dir) == ModelBuildStatus.FAILED
+    log = read(joinpath(output_dir, "operation_problem.log"), String)
+    @test occursin("Bat2 carries a storage_target time series", log)
 end
 
 @testset "Test Storage Cycling Limits without Reserves" begin
@@ -837,5 +1393,98 @@ end
         in_func = JuMP.constraint_object(in_con["Bat", t]).func
         @test JuMP.coefficient(in_func, p_in["Bat", t]) ≈ 1.0
         @test JuMP.coefficient(in_func, ss["Bat", t]) ≈ in_max
+    end
+end
+
+@testset "Storage cycling slack penalty comes from the DeviceModel" begin
+    attributes = Dict{String, Any}(
+        "reservation" => false,
+        "cycling_limits" => true,
+        "energy_target" => false,
+        "complete_coverage" => false,
+        "regularization" => false,
+    )
+    for (kwargs, expected) in (
+        (NamedTuple(), IOM.CONSTRAINT_VIOLATION_SLACK_COST),
+        ((slack_penalty = 7.5e3,), 7.5e3),
+    )
+        device_model = DeviceModel(
+            EnergyReservoirStorage,
+            StorageDispatchWithReserves;
+            attributes = attributes,
+            kwargs...,
+        )
+        c_sys5_bat = PSB.build_system(PSITestSystems, "c_sys5_bat")
+        model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_bat)
+        mock_construct_device!(model, device_model)
+        container = IOM.get_optimization_container(model)
+        obj = JuMP.objective_function(IOM.get_jump_model(container))
+        t_end = last(IOM.get_time_steps(container))
+        for V in (StorageChargeCyclingSlackVariable, StorageDischargeCyclingSlackVariable)
+            slack = IOM.get_variable(container, V, EnergyReservoirStorage)
+            for name in axes(slack, 1)
+                @test JuMP.coefficient(obj, slack[name, t_end]) == expected
+            end
+        end
+    end
+end
+
+@testset "Storage energy target slack penalty without a StorageCost" begin
+    attributes = Dict{String, Any}(
+        "reservation" => false,
+        "cycling_limits" => false,
+        "energy_target" => true,
+        "complete_coverage" => false,
+        "regularization" => false,
+    )
+    market_bid = PSY.MarketBidCost(;
+        incremental_offer_curves = PSY.CostCurve(
+            PSY.PiecewiseIncrementalCurve(0.0, [0.0, 25.0, 100.0], [40.0, 55.0]),
+            PSY.NU,
+        ),
+        decremental_offer_curves = PSY.CostCurve(
+            PSY.PiecewiseIncrementalCurve(0.0, [0.0, 40.0, 90.0], [35.0, 25.0]),
+            PSY.NU,
+        ),
+    )
+    for (market, kwargs) in (
+        (false, NamedTuple()),
+        (true, NamedTuple()),
+        (true, (slack_penalty = 7.5e3,)),
+    )
+        device_model = DeviceModel(
+            EnergyReservoirStorage,
+            StorageDispatchWithReserves;
+            attributes = attributes,
+            kwargs...,
+        )
+        c_sys5_bat = PSB.build_system(PSITestSystems, "c_sys5_bat")
+        storage_cost = PSY.get_operation_cost(
+            first(get_components(EnergyReservoirStorage, c_sys5_bat)),
+        )
+        if market
+            for d in get_components(EnergyReservoirStorage, c_sys5_bat)
+                PSY.set_operation_cost!(d, market_bid)
+            end
+        end
+        model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_bat)
+        mock_construct_device!(model, device_model)
+        container = IOM.get_optimization_container(model)
+        obj = JuMP.objective_function(IOM.get_jump_model(container))
+        t_end = last(IOM.get_time_steps(container))
+        for (V, own_cost) in (
+            (StorageEnergySurplusVariable, PSY.get_energy_surplus_cost(storage_cost)),
+            (StorageEnergyShortageVariable, PSY.get_energy_shortage_cost(storage_cost)),
+        )
+            expected = if market
+                get(kwargs, :slack_penalty, IOM.CONSTRAINT_VIOLATION_SLACK_COST)
+            else
+                own_cost
+            end
+            slack = IOM.get_variable(container, V, EnergyReservoirStorage)
+            for name in axes(slack, 1)
+                @test JuMP.coefficient(obj, slack[name, t_end]) == expected
+            end
+        end
     end
 end

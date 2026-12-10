@@ -48,7 +48,7 @@ offline_reserve_in_range_ub(::Type{<:ThermalOrLogicalCommitment}) = false
 ############## ActivePowerVariable, ThermalGen ####################
 get_variable_binary(::Type{ActivePowerVariable}, ::Type{<:ThermalOrLogicalUnit}, ::Type{<:ThermalOrLogicalFormulation}) = false
 get_variable_warm_start_value(::Type{ActivePowerVariable}, d::ThermalOrLogicalUnit, ::Type{<:ThermalOrLogicalFormulation}) = PSY.get_active_power(d, u"SU")
-get_variable_lower_bound(::Type{ActivePowerVariable}, d::ThermalOrLogicalUnit, ::Type{<:ThermalOrLogicalFormulation}) = _is_must_run(d) ? PSY.get_active_power_limits(d, u"SU").min : 0.0
+get_variable_lower_bound(::Type{ActivePowerVariable}, d::ThermalOrLogicalUnit, ::Type{<:ThermalOrLogicalFormulation}) = is_must_run(d) ? PSY.get_active_power_limits(d, u"SU").min : 0.0
 get_variable_upper_bound(::Type{ActivePowerVariable}, d::ThermalOrLogicalUnit, ::Type{<:ThermalOrLogicalFormulation}) = PSY.get_active_power_limits(d, u"SU").max
 get_variable_lower_bound(::Type{ActivePowerVariable}, d::ThermalOrLogicalUnit, ::Type{ThermalDispatchNoMin}) = 0.0
 
@@ -67,7 +67,7 @@ get_variable_upper_bound(::Type{ReactivePowerVariable}, d::ThermalOrLogicalUnit,
 ############## OnVariable, ThermalGen ####################
 get_variable_binary(::Type{OnVariable}, ::Type{<:ThermalOrLogicalUnit}, ::Type{<:ThermalOrLogicalFormulation}) = true
 get_variable_warm_start_value(::Type{OnVariable}, d::ThermalOrLogicalUnit, ::Type{<:ThermalOrLogicalFormulation}) = is_online(d) ? 1.0 : 0.0
-get_variable_lower_bound(::Type{OnVariable}, d::ThermalOrLogicalUnit, ::Type{<:ThermalOrLogicalCommitment}) = _is_must_run(d) ? 1.0 : 0.0
+get_variable_lower_bound(::Type{OnVariable}, d::ThermalOrLogicalUnit, ::Type{<:ThermalOrLogicalCommitment}) = is_must_run(d) ? 1.0 : 0.0
 
 ############## StopVariable, ThermalGen ####################
 get_variable_binary(::Type{StopVariable}, ::Type{<:ThermalOrLogicalUnit}, ::Type{<:ThermalOrLogicalFormulation}) = true
@@ -79,12 +79,13 @@ get_variable_binary(::Type{StartVariable}, d::Type{<:ThermalOrLogicalUnit}, ::Ty
 get_variable_lower_bound(::Type{StartVariable}, d::ThermalOrLogicalUnit, ::Type{<:ThermalOrLogicalFormulation}) = 0.0
 get_variable_upper_bound(::Type{StartVariable}, d::ThermalOrLogicalUnit, ::Type{<:ThermalOrLogicalFormulation}) = 1.0
 
-# Must-run units are always on, so they carry no commitment variables.
-skip_variable(::Type{<:Union{OnVariable, StartVariable, StopVariable}}, d::ThermalOrLogicalUnit, ::Type{<:ThermalOrLogicalFormulation}) = _is_must_run(d)
+# Must-run units are committed whenever in service, so they carry no commitment variables;
+# their injector status stands in for the commitment.
+skip_variable(::Type{<:Union{OnVariable, StartVariable, StopVariable}}, d::ThermalOrLogicalUnit, ::Type{<:ThermalOrLogicalFormulation}) = is_must_run(d)
 
 ############## ColdStartVariable, WarmStartVariable, HotStartVariable ############
 get_variable_binary(::Type{<:Union{ColdStartVariable, WarmStartVariable, HotStartVariable}}, ::Type{PSY.ThermalMultiStart}, ::Type{<:AbstractThermalFormulation}) = true
-skip_variable(::Type{<:Union{ColdStartVariable, WarmStartVariable, HotStartVariable}}, d::PSY.ThermalMultiStart, ::Type{<:AbstractThermalFormulation}) = _is_must_run(d)
+skip_variable(::Type{<:Union{ColdStartVariable, WarmStartVariable, HotStartVariable}}, d::PSY.ThermalMultiStart, ::Type{<:AbstractThermalFormulation}) = is_must_run(d)
 
 ############## SlackVariables, ThermalGen ####################
 # LB Slack #
@@ -95,9 +96,13 @@ get_variable_binary(::Type{RateofChangeConstraintSlackUp}, ::Type{<:ThermalOrLog
 get_variable_lower_bound(::Type{RateofChangeConstraintSlackUp}, d::ThermalOrLogicalUnit, ::Type{<:ThermalOrLogicalFormulation}) = 0.0
 
 ########################### Parameter related set functions ################################
-get_multiplier_value(::Type{ActivePowerTimeSeriesParameter}, d::ThermalOrLogicalUnit, ::Type{<:ThermalOrLogicalFormulation}) = PSY.get_max_active_power(d, u"SU")
-get_multiplier_value(::Type{MinActivePowerTimeSeriesParameter}, d::ThermalOrLogicalUnit, ::Type{<:ThermalOrLogicalFormulation}) = PSY.get_max_active_power(d, u"SU")
-get_multiplier_value(::Type{<:TimeSeriesParameter}, d::ThermalOrLogicalUnit, ::Type{FixedOutput}) = PSY.get_max_active_power(d, u"SU")
+time_series_quantity(::Type{<:Union{ActivePowerTimeSeriesParameter, MinActivePowerTimeSeriesParameter}}, ::ThermalOrLogicalUnit, ::Type{<:ThermalOrLogicalFormulation}) = :ActivePower
+time_series_quantity(::Type{<:TimeSeriesParameter}, ::ThermalOrLogicalUnit, ::Type{FixedOutput}) = :ActivePower
+# Status schedules hold enum codes.
+time_series_quantity(::Type{<:StatusScheduleTimeSeriesParameter}, ::ThermalOrLogicalUnit, ::Type{<:AbstractThermalUnitCommitment}) = nothing
+# FixedOutput has no default reactive series; a user-mapped one is a reactive-power series or an active-power profile scaled to max reactive power.
+time_series_quantity(::Type{ReactivePowerTimeSeriesParameter}, ::ThermalOrLogicalUnit, ::Type{FixedOutput}) = :ReactivePower
+reactive_to_active_ratio(d::ThermalOrLogicalUnit, ::Type{FixedOutput}) = _fixed_output_reactive_to_active_ratio(d)
 get_multiplier_value(::Type{FuelCostParameter}, d::ThermalOrLogicalUnit, ::Type{<:ThermalOrLogicalFormulation}) = 1.0
 get_parameter_multiplier(::Type{<:VariableValueParameter}, d::ThermalOrLogicalUnit, ::Type{<:ThermalOrLogicalFormulation}) = 1.0
 get_initial_parameter_value(::Type{<:VariableValueParameter}, d::ThermalOrLogicalUnit, ::Type{<:ThermalOrLogicalFormulation}) = 1.0
@@ -114,8 +119,9 @@ initial_condition_default(::DeviceStatus, d::ThermalOrLogicalUnit, ::ThermalOrLo
 initial_condition_variable(::DeviceStatus, d::ThermalOrLogicalUnit, ::ThermalOrLogicalFormulation) = OnVariable()
 initial_condition_default(::DevicePower, d::ThermalOrLogicalUnit, ::ThermalOrLogicalFormulation) = PSY.get_active_power(d, u"SU")
 initial_condition_variable(::DevicePower, d::ThermalOrLogicalUnit, ::ThermalOrLogicalFormulation) = ActivePowerVariable()
-# The initial power above the minimum uses the minimum of the first step.
-initial_condition_default(::DeviceAboveMinPower, d::ThermalOrLogicalUnit, ::ThermalOrLogicalFormulation, container::OptimizationContainer) = max(0.0, PSY.get_active_power(d, u"SU") - first(min_active_power_values(container, d)))
+# The initial power above the minimum uses the first minimum of the ramp rows: the minimum of
+# the first step, or the first in-service minimum when the unit is out at the first step.
+initial_condition_default(::DeviceAboveMinPower, d::ThermalOrLogicalUnit, ::ThermalOrLogicalFormulation, container::OptimizationContainer) = max(0.0, PSY.get_active_power(d, u"SU") - first(ramp_minimum_values(container, d)))
 initial_condition_variable(::DeviceAboveMinPower, d::ThermalOrLogicalUnit, ::AbstractCompactUnitCommitment) = PowerAboveMinimumVariable()
 initial_condition_variable(::DeviceAboveMinPower, d::ThermalOrLogicalUnit, ::ThermalCompactDispatch) = PowerAboveMinimumVariable()
 initial_condition_variable(::InitialTimeDurationOn, d::ThermalOrLogicalUnit, ::ThermalOrLogicalFormulation) = OnVariable()
@@ -142,13 +148,19 @@ _onvar_is_time_variant(
     }},
 ) = IS.is_time_series_backed(curve)
 
+# Only a time-series-backed `FuelCurve` reads `FuelCostParameter`, so only its unit gets a row.
+_reads_fuel_cost_parameter(d::ThermalOrLogicalUnit) =
+    _reads_fuel_cost_parameter(PSY.get_operation_cost(d))
+_reads_fuel_cost_parameter(cost::PSY.ThermalGenerationCost) =
+    _reads_fuel_cost_parameter(PSY.get_variable_operation_cost(cost))
+_reads_fuel_cost_parameter(curve::PSY.FuelCurve) = IS.is_time_series_backed(curve)
+_reads_fuel_cost_parameter(::PSY.ProductionVariableCostCurve) = false
+_reads_fuel_cost_parameter(::PSY.OperationalCost) = false
+
 IOM.uses_commitment_variables(::Type{<:ThermalOrLogicalUnit}) = true
 
 # MarketBidCost (static + time-series) proportional_cost/is_time_variant_proportional are generic —
 # see common_models/market_bid_overrides.jl.
-
-proportional_cost(::Union{MBC_TYPES, PSY.ThermalGenerationCost}, ::Type{<:Union{RateofChangeConstraintSlackUp, RateofChangeConstraintSlackDown}}, ::ThermalOrLogicalUnit, ::Type{<:ThermalOrLogicalFormulation}) = CONSTRAINT_VIOLATION_SLACK_COST
-
 
 objective_function_multiplier(::Type{<:VariableType}, ::Type{<:ThermalOrLogicalFormulation})=OBJECTIVE_FUNCTION_POSITIVE
 
@@ -213,37 +225,35 @@ function _onvar_cost(container::OptimizationContainer, cost_function::Union{PSY.
 end
 
 #! format: on
-function get_initial_conditions_device_model(
+function initialization_formulation(
+    ::Type{<:PSY.ThermalGen},
+    ::Type{<:AbstractThermalDispatchFormulation},
     model::IOM.AbstractOptimizationModel,
-    ::DeviceModel{T, D},
-) where {T <: PSY.ThermalGen, D <: AbstractThermalDispatchFormulation}
+)
     if supports_milp(get_optimization_container(model))
-        return DeviceModel(T, ThermalBasicUnitCommitment)
+        return ThermalBasicUnitCommitment
     else
-        return DeviceModel(T, ThermalBasicDispatch)
+        return ThermalBasicDispatch
     end
 end
 
-function get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{<:PSY.ThermalGen},
+    ::Type{<:ThermalDispatchNoMin},
     ::IOM.AbstractOptimizationModel,
-    ::DeviceModel{T, D},
-) where {T <: PSY.ThermalGen, D <: ThermalDispatchNoMin}
-    return DeviceModel(T, ThermalDispatchNoMin)
-end
+) = ThermalDispatchNoMin
 
-function get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{<:PSY.ThermalGen},
+    ::Type{<:AbstractThermalUnitCommitment},
     ::IOM.AbstractOptimizationModel,
-    ::DeviceModel{T, D},
-) where {T <: PSY.ThermalGen, D <: AbstractThermalUnitCommitment}
-    return DeviceModel(T, ThermalBasicUnitCommitment)
-end
+) = ThermalBasicUnitCommitment
 
-function get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{<:PSY.ThermalGen},
+    ::Type{<:AbstractCompactUnitCommitment},
     ::IOM.AbstractOptimizationModel,
-    ::DeviceModel{T, D},
-) where {T <: PSY.ThermalGen, D <: AbstractCompactUnitCommitment}
-    return DeviceModel(T, ThermalBasicCompactUnitCommitment)
-end
+) = ThermalBasicCompactUnitCommitment
 
 function get_default_time_series_names(
     ::Type{U},
@@ -251,6 +261,17 @@ function get_default_time_series_names(
 ) where {U <: ThermalOrLogicalUnit, V <: Union{FixedOutput, ThermalOrLogicalFormulation}}
     return Dict{Type{<:ParameterType}, String}(
         FuelCostParameter => "fuel_cost",
+    )
+end
+
+function get_default_time_series_names(
+    ::Type{U},
+    ::Type{V},
+) where {U <: PSY.ThermalGen, V <: AbstractThermalUnitCommitment}
+    return Dict{Type{<:ParameterType}, String}(
+        FuelCostParameter => "fuel_cost",
+        CommitmentStatusTimeSeriesParameter => "commitment_status",
+        OperationalStatusTimeSeriesParameter => "status",
     )
 end
 
@@ -262,7 +283,6 @@ function get_default_time_series_names(
 )
     return Dict{Type{<:TimeSeriesParameter}, String}(
         ActivePowerTimeSeriesParameter => "max_active_power",
-        ReactivePowerTimeSeriesParameter => "max_active_power",
     )
 end
 
@@ -279,7 +299,7 @@ end
 """
 Min and max active power limits of generators for thermal dispatch formulations
 """
-function get_min_max_limits(
+function get_min_max_bounds(
     device::ThermalOrLogicalUnit,
     ::Type{ActivePowerVariableLimitsConstraint},
     ::Type{<:ThermalOrLogicalDispatch},
@@ -291,7 +311,7 @@ end
 """
 Min and max active power limits of generators for thermal unit commitment formulations
 """
-function get_min_max_limits(
+function get_min_max_bounds(
     device::ThermalOrLogicalUnit,
     ::Type{ActivePowerVariableLimitsConstraint},
     ::Type{<:ThermalOrLogicalCommitment},
@@ -302,7 +322,7 @@ end
 """
 Min and max active power limits of generators for thermal dispatch compact formulations
 """
-function get_min_max_limits(
+function get_min_max_bounds(
     device::ThermalOrLogicalUnit,
     ::Type{ActivePowerVariableLimitsConstraint},
     ::Type{ThermalCompactDispatch},
@@ -317,7 +337,7 @@ end
 """
 Min and max active power limits of generators for thermal dispatch no minimum formulations
 """
-function get_min_max_limits(
+function get_min_max_bounds(
     device::ThermalOrLogicalUnit,
     ::Type{ActivePowerVariableLimitsConstraint},
     ::Type{ThermalDispatchNoMin},
@@ -325,7 +345,7 @@ function get_min_max_limits(
     return (min = 0.0, max = PSY.get_active_power_limits(device, u"SU").max)
 end
 
-function IOM.get_min_max_limit_values(
+function IOM.get_min_max_bound_values(
     container::OptimizationContainer,
     ::Type{ActivePowerVariableLimitsConstraint},
     d::V,
@@ -335,12 +355,12 @@ function IOM.get_min_max_limit_values(
         container,
         W,
         d,
-        get_min_max_limits(d, ActivePowerVariableLimitsConstraint, W),
+        get_min_max_bounds(d, ActivePowerVariableLimitsConstraint, W),
     )
 end
 
 # ThermalDispatchNoMin ignores the minimum power: its limits stay static.
-function IOM.get_min_max_limit_values(
+function IOM.get_min_max_bound_values(
     container::OptimizationContainer,
     ::Type{ActivePowerVariableLimitsConstraint},
     d::V,
@@ -348,7 +368,7 @@ function IOM.get_min_max_limit_values(
 ) where {V <: ThermalOrLogicalUnit}
     return _static_limit_values(
         container,
-        get_min_max_limits(d, ActivePowerVariableLimitsConstraint, ThermalDispatchNoMin),
+        get_min_max_bounds(d, ActivePowerVariableLimitsConstraint, ThermalDispatchNoMin),
     )
 end
 
@@ -397,7 +417,7 @@ end
 """
 Min and max active power limits for multi-start unit commitment formulations
 """
-function get_min_max_limits(
+function get_min_max_bounds(
     device::ThermalOrLogicalUnit,
     ::Type{ActivePowerVariableLimitsConstraint},
     ::Type{ThermalMultiStartUnitCommitment},
@@ -454,7 +474,7 @@ end
 """
 Min and Max active power limits for Compact Unit Commitment
 """
-function get_min_max_limits(
+function get_min_max_bounds(
     device::ThermalOrLogicalUnit,
     ::Type{ActivePowerVariableLimitsConstraint},
     ::Type{<:AbstractCompactUnitCommitment},
@@ -555,7 +575,7 @@ function _add_total_power_upper_bound!(
         end
     end
     con = add_constraints_container!(container, T, V, names, time_steps; meta = "ub")
-    IOM.upper_bound_range_with_parameter!(container, con, lhs, P, devices, model)
+    IOM.upper_bound_range_with_parameter!(container, T, con, lhs, P, devices, model)
     return
 end
 
@@ -703,6 +723,7 @@ function add_constraints!(
     varon = get_variable(container, StartVariable, component_type)
     varoff = get_variable(container, StopVariable, component_type)
     varp = get_variable(container, PowerAboveMinimumVariable, component_type)
+    status = get_component_statuses(container, component_type)
 
     names = [PSY.get_name(x) for x in devices]
     con_on = add_constraints_container!(
@@ -724,26 +745,30 @@ function add_constraints!(
 
     for device in devices
         name = PSY.get_name(device)
-        limit_values = IOM.get_min_max_limit_values(container, T, device, model)
+        status_row = _status_row(status, name, time_steps)
+        limit_values = IOM.get_min_max_bound_values(container, T, device, model)
         startup_shutdown_limits = get_startup_shutdown_limits(device, T, W)
         @assert !isnothing(startup_shutdown_limits) "$(name)"
         p_max = PSY.get_active_power_limits(device, u"SU").max
-        # A must-run unit is in none of the On/Start/Stop containers: On is identically 1
-        # and Start and Stop identically 0, so both start-up and shut-down ramp terms drop
-        # out and the ceiling is the plain range.
-        if _is_must_run(device)
+        # A must-run unit is in none of the On/Start/Stop containers: it is committed
+        # whenever in service and the model never starts or stops it, so both start-up and
+        # shut-down ramp terms drop out and the ceiling is the plain range, scaled by its
+        # status. Its power is fixed to zero at the steps it is out, where the ceiling is
+        # zero whatever the minimum power there.
+        if is_must_run(device)
             for t in time_steps
                 if JuMP.has_lower_bound(varp[name, t])
                     JuMP.set_lower_bound(varp[name, t], 0.0)
                 end
+                ceiling = limit_values.max[t] * status_row[t]
                 con_on[name, t] = JuMP.@constraint(
                     get_jump_model(container),
-                    expression_products[name, t] <= limit_values.max[t]
+                    expression_products[name, t] <= ceiling
                 )
                 if t != length(time_steps)
                     con_off[name, t] = JuMP.@constraint(
                         get_jump_model(container),
-                        expression_products[name, t] <= limit_values.max[t]
+                        expression_products[name, t] <= ceiling
                     )
                 end
             end
@@ -832,7 +857,7 @@ end
 """
 Reactive power limits of generators for all dispatch formulations
 """
-function get_min_max_limits(
+function get_min_max_bounds(
     device::ThermalOrLogicalUnit,
     ::Type{ReactivePowerVariableLimitsConstraint},
     ::Type{<:ThermalOrLogicalDispatch},
@@ -843,7 +868,7 @@ end
 """
 Reactive power limits of generators when there CommitmentVariables
 """
-function get_min_max_limits(
+function get_min_max_bounds(
     device::ThermalOrLogicalUnit,
     ::Type{ReactivePowerVariableLimitsConstraint},
     ::Type{<:ThermalOrLogicalCommitment},
@@ -878,38 +903,312 @@ function add_constraints!(
         meta = "aux",
     )
 
+    _add_commitment_constraints!(
+        get_jump_model(container),
+        constraint,
+        aux_constraint,
+        varon,
+        varstart,
+        varstop,
+        initial_conditions,
+        time_steps,
+    )
+    return
+end
+
+# The container getters return abstractly typed arrays. This kernel takes them as
+# arguments, so the loops compile for the concrete array types.
+function _add_commitment_constraints!(
+    jump_model::JuMP.Model,
+    constraint::JuMPConstraintArray,
+    aux_constraint::JuMPConstraintArray,
+    varon::JuMPVariableArray,
+    varstart::JuMPVariableArray,
+    varstop::JuMPVariableArray,
+    initial_conditions::Vector{<:InitialCondition{DeviceStatus}},
+    time_steps::UnitRange{Int},
+)
     for ic in initial_conditions
         name = IOM.get_component_name(ic)
-        if !_is_must_run(IOM.get_component(ic))
+        if !is_must_run(IOM.get_component(ic))
             constraint[name, 1] = JuMP.@constraint(
-                get_jump_model(container),
+                jump_model,
                 varon[name, 1] == get_value(ic) + varstart[name, 1] - varstop[name, 1]
             )
             aux_constraint[name, 1] = JuMP.@constraint(
-                get_jump_model(container),
+                jump_model,
                 varstart[name, 1] + varstop[name, 1] <= 1.0
             )
         end
     end
 
     for ic in initial_conditions
-        if _is_must_run(IOM.get_component(ic))
+        if is_must_run(IOM.get_component(ic))
             continue
         else
             name = IOM.get_component_name(ic)
             for t in time_steps[2:end]
                 constraint[name, t] = JuMP.@constraint(
-                    get_jump_model(container),
+                    jump_model,
                     varon[name, t] ==
                     varon[name, t - 1] + varstart[name, t] - varstop[name, t]
                 )
                 aux_constraint[name, t] = JuMP.@constraint(
-                    get_jump_model(container),
+                    jump_model,
                     varstart[name, t] + varstop[name, t] <= 1.0
                 )
             end
         end
     end
+    return
+end
+
+######################## Commitment and operational status schedules ######################
+
+const _STATUS_PARAMETERS =
+    (CommitmentStatusTimeSeriesParameter, OperationalStatusTimeSeriesParameter)
+
+# Lower bound c_t of CommitmentStatusConstraint per CommitmentModes value.
+const _COMMITMENT_STATUS_BOUND = Dict{Float64, Float64}(
+    Float64(Int(PSY.CommitmentModes.UNCOMMITTED)) => 0.0,
+    Float64(Int(PSY.CommitmentModes.SELF_SCHEDULED)) => 0.0,
+    Float64(Int(PSY.CommitmentModes.COMMITTED)) => 1.0,
+    Float64(Int(PSY.CommitmentModes.RELIABILITY)) => 1.0,
+    Float64(Int(PSY.CommitmentModes.MUST_RUN)) => 1.0,
+)
+
+# Upper bound s_t of OperationalStatusConstraint per OperationalStates value: only OFFLINE
+# forces the unit off; ONLINE, STARTUP and SHUTDOWN leave it free.
+const _OPERATIONAL_STATUS_BOUND = Dict{Float64, Float64}(
+    Float64(Int(PSY.OperationalStates.OFFLINE)) => 0.0,
+    Float64(Int(PSY.OperationalStates.ONLINE)) => 1.0,
+    Float64(Int(PSY.OperationalStates.STARTUP)) => 1.0,
+    Float64(Int(PSY.OperationalStates.SHUTDOWN)) => 1.0,
+)
+
+const _OFFLINE_VALUE = Float64(Int(PSY.OperationalStates.OFFLINE))
+const _UNCOMMITTED_VALUE = Float64(Int(PSY.CommitmentModes.UNCOMMITTED))
+
+_status_value_map(::Type{CommitmentStatusTimeSeriesParameter}) = _COMMITMENT_STATUS_BOUND
+_status_value_map(::Type{OperationalStatusTimeSeriesParameter}) = _OPERATIONAL_STATUS_BOUND
+_status_enum(::Type{CommitmentStatusTimeSeriesParameter}) = PSY.CommitmentModes.Value
+_status_enum(::Type{OperationalStatusTimeSeriesParameter}) = PSY.OperationalStates.Value
+
+_status_value_error(::Type{T}, v, location::String) where {T} = IS.ConflictingInputsError(
+    "$(nameof(T))$(location): $v is not a $(_status_enum(T)) value.",
+)
+
+# Build and simulation updates both write values through this hook, so both get the mapping.
+function IOM.unwrap_for_param(
+    ::T,
+    v::Real,
+    ::Tuple,
+) where {T <: StatusScheduleTimeSeriesParameter}
+    value_map = _status_value_map(T)
+    haskey(value_map, v) || throw(_status_value_error(T, v, ""))
+    return value_map[v]
+end
+
+# Every stored window of a series as (window start, values). A device can carry more than
+# one series of that name; the resolution and the interval select the series of the model.
+function _status_series_windows(
+    ts_type::Type{<:PSY.AbstractDeterministic},
+    d::PSY.Component,
+    ts_name::String,
+    resolution::Union{Nothing, Dates.Period},
+    interval::Union{Nothing, Dates.Period},
+)
+    forecast = PSY.get_time_series(
+        ts_type, d, ts_name;
+        resolution = resolution, interval = interval,
+    )
+    return [
+        (
+            it,
+            PSY.get_time_series_values(
+                ts_type, d, ts_name;
+                start_time = it, resolution = resolution, interval = interval,
+            ),
+        ) for it in IS.get_initial_times(forecast)
+    ]
+end
+
+function _status_series_windows(
+    ts_type::Type{<:PSY.StaticTimeSeries},
+    d::PSY.Component,
+    ts_name::String,
+    resolution::Union{Nothing, Dates.Period},
+    interval::Union{Nothing, Dates.Period},
+)
+    ts = PSY.get_time_series(
+        ts_type, d, ts_name;
+        resolution = resolution, interval = interval,
+    )
+    values = PSY.get_time_series_values(
+        ts_type, d, ts_name;
+        resolution = resolution, interval = interval,
+    )
+    return [(IS.get_initial_timestamp(ts), values)]
+end
+
+"""
+Read every stored window of the `T` series of each device that carries it, checking that each
+value belongs to its enum. A series stored only under a type the model does not read is an
+error. A unit whose static `commitment_mode` is `MUST_RUN` has no `OnVariable`, so its series
+is ignored with a warning.
+"""
+function _read_status_series(
+    container::OptimizationContainer,
+    ::Type{T},
+    devices::Vector{V},
+    model::DeviceModel{V, <:AbstractThermalUnitCommitment},
+) where {T <: StatusScheduleTimeSeriesParameter, V <: PSY.ThermalGen}
+    windows = Dict{String, Vector{Tuple{Dates.DateTime, Vector{Float64}}}}()
+    ts_names = get_time_series_names(model)
+    haskey(ts_names, T) || return windows
+    ts_name = ts_names[T]
+    ts_type = get_default_time_series_type(container)
+    settings = get_settings(container)
+    resolution = _to_is_resolution(get_resolution(settings))
+    interval = _to_is_interval(get_interval(settings))
+    value_map = _status_value_map(T)
+    for d in devices
+        PSY.has_time_series(d, ts_name) || continue
+        name = PSY.get_name(d)
+        if !PSY.has_time_series(d, ts_type, ts_name)
+            throw(
+                IS.ConflictingInputsError(
+                    "$name carries a $(ts_name) time series, but not as $(ts_type), which \
+                    is what this model reads. Attach the series before calling \
+                    transform_single_time_series!, or add it directly as $(ts_type).",
+                ),
+            )
+        end
+        if is_must_run(d)
+            @warn "$name carries a $(ts_name) time series, but its commitment_mode is \
+                MUST_RUN, so it has no OnVariable to schedule; the series is ignored. Set \
+                commitment_mode to COMMITTED to apply it."
+            continue
+        end
+        device_windows = _status_series_windows(ts_type, d, ts_name, resolution, interval)
+        for (start, values) in device_windows, (t, v) in enumerate(values)
+            haskey(value_map, v) ||
+                throw(_status_value_error(T, v, " for $name, window $start, step $t"))
+        end
+        windows[name] = device_windows
+    end
+    return windows
+end
+
+# An OFFLINE step must be UNCOMMITTED: any other commitment mode contradicts the outage.
+# Step t is the same time in both series only for windows with the same start and length.
+function _validate_offline_steps(status_windows::Dict, commitment_windows::Dict)
+    for (name, device_status) in status_windows
+        haskey(commitment_windows, name) || continue
+        device_commitment = Dict(commitment_windows[name])
+        for (start, status) in device_status
+            if !haskey(device_commitment, start) ||
+               length(device_commitment[start]) != length(status)
+                throw(
+                    IS.ConflictingInputsError(
+                        "$name: the status window at $start with $(length(status)) steps \
+                        has no commitment_status window with the same start and length. \
+                        Both series must store the same windows.",
+                    ),
+                )
+            end
+            commitment = device_commitment[start]
+            for t in eachindex(status)
+                status[t] == _OFFLINE_VALUE || continue
+                commitment[t] == _UNCOMMITTED_VALUE && continue
+                mode = PSY.CommitmentModes.Value(Int(commitment[t]))
+                throw(
+                    IS.ConflictingInputsError(
+                        "$name, window $start, step $t: status is OFFLINE but \
+                        commitment_status is $mode. An OFFLINE step must be UNCOMMITTED.",
+                    ),
+                )
+            end
+        end
+    end
+    return
+end
+
+add_status_schedule_parameters!(::OptimizationContainer, ::Vector, ::DeviceModel) = nothing
+
+"""
+Add the [`CommitmentStatusTimeSeriesParameter`](@ref) and
+[`OperationalStatusTimeSeriesParameter`](@ref) for the devices that carry their series, after
+validating every stored window. Do nothing for a series no device carries.
+"""
+function add_status_schedule_parameters!(
+    container::OptimizationContainer,
+    devices::Vector{V},
+    model::DeviceModel{V, <:AbstractThermalUnitCommitment},
+) where {V <: PSY.ThermalGen}
+    commitment_windows =
+        _read_status_series(container, CommitmentStatusTimeSeriesParameter, devices, model)
+    status_windows =
+        _read_status_series(container, OperationalStatusTimeSeriesParameter, devices, model)
+    _validate_offline_steps(status_windows, commitment_windows)
+    for (T, windows) in zip(_STATUS_PARAMETERS, (commitment_windows, status_windows))
+        isempty(windows) && continue
+        add_parameters!(
+            container,
+            T,
+            filter(d -> haskey(windows, PSY.get_name(d)), devices),
+            model,
+        )
+    end
+    return
+end
+
+# Static MUST_RUN units have no OnVariable and ignore the schedule.
+function add_constraints!(
+    container::OptimizationContainer,
+    ::Type{CommitmentStatusConstraint},
+    devices::Vector{V},
+    model::DeviceModel{V, W},
+    ::NetworkModel{X},
+) where {
+    V <: PSY.ThermalGen,
+    W <: AbstractThermalUnitCommitment,
+    X <: AbstractNetworkModel,
+}
+    has_container_key(container, CommitmentStatusTimeSeriesParameter, V) || return
+    add_parameterized_lower_bound_range_constraints(
+        container,
+        CommitmentStatusConstraint,
+        OnVariable,
+        CommitmentStatusTimeSeriesParameter,
+        filter(!is_must_run, devices),
+        model,
+        X,
+    )
+    return
+end
+
+function add_constraints!(
+    container::OptimizationContainer,
+    ::Type{OperationalStatusConstraint},
+    devices::Vector{V},
+    model::DeviceModel{V, W},
+    ::NetworkModel{X},
+) where {
+    V <: PSY.ThermalGen,
+    W <: AbstractThermalUnitCommitment,
+    X <: AbstractNetworkModel,
+}
+    has_container_key(container, OperationalStatusTimeSeriesParameter, V) || return
+    add_parameterized_upper_bound_range_constraints(
+        container,
+        OperationalStatusConstraint,
+        OnVariable,
+        OperationalStatusTimeSeriesParameter,
+        filter(!is_must_run, devices),
+        model,
+        X,
+    )
     return
 end
 
@@ -975,45 +1274,13 @@ function calculate_aux_variable_value!(
     ::PSY.System,
     ::PowerSolveContext,
 ) where {T <: ThermalOrLogicalUnit}
-    on_variable_output = lookup_value(container, OnVariable, T)
-    aux_variable_container = get_aux_variable(container, TimeDurationOn, T)
-    ini_cond = get_initial_condition(container, InitialTimeDurationOn(), T)
-
-    time_steps = get_time_steps(container)
-
-    for ix in eachindex(JuMP.axes(aux_variable_container)[1])
-        # if its nothing it means the thermal unit was on must run
-        # so there is nothing to do but to add the total number of time steps
-        # to the count
-        if isnothing(get_value(ini_cond[ix]))
-            sum_on_var = float(time_steps[end])
-        else
-            on_var_name = IOM.get_component_name(ini_cond[ix])
-            ini_cond_value = get_condition(ini_cond[ix])
-            # On Var doesn't exist for a unit that has must_run = true
-            on_var = on_variable_output[on_var_name, :]
-            aux_variable_container.data[ix, :] .= ini_cond_value
-            sum_on_var = Float64(sum(on_var))
-        end
-        if sum_on_var == time_steps[end] # Unit was always on
-            aux_variable_container.data[ix, :] += time_steps
-        elseif iszero(sum_on_var) # Unit was always off
-            aux_variable_container.data[ix, :] .= 0.0
-        else
-            previous_condition = ini_cond_value
-            for (t, v) in enumerate(on_var)
-                if v < 0.99 # Unit turn off
-                    time_value = 0.0
-                elseif isapprox(v, 1.0; atol = ABSOLUTE_TOLERANCE) # Unit is on
-                    time_value = previous_condition + 1.0
-                else
-                    error("Binary condition returned $v")
-                end
-                previous_condition = aux_variable_container.data[ix, t] = time_value
-            end
-        end
-    end
-
+    _calculate_time_durations!(
+        container,
+        get_aux_variable(container, TimeDurationOn, T),
+        get_initial_condition(container, InitialTimeDurationOn(), T),
+        T,
+        true,
+    )
     return
 end
 
@@ -1023,44 +1290,119 @@ function calculate_aux_variable_value!(
     ::PSY.System,
     ::PowerSolveContext,
 ) where {T <: ThermalOrLogicalUnit}
-    on_variable_output = lookup_value(container, OnVariable, T)
-    aux_variable_container = get_aux_variable(container, TimeDurationOff, T)
-    ini_cond = get_initial_condition(container, InitialTimeDurationOff(), T)
+    _calculate_time_durations!(
+        container,
+        get_aux_variable(container, TimeDurationOff, T),
+        get_initial_condition(container, InitialTimeDurationOff(), T),
+        T,
+        false,
+    )
+    return
+end
 
+#=
+The number of consecutive steps each unit has been on (`counts_on`) or off at each step,
+continuing from its initial condition. A must-run unit has no commitment variable and no
+initial condition: it is on whenever it is in service, starting from a count of zero.
+=#
+function _calculate_time_durations!(
+    container::OptimizationContainer,
+    durations,
+    initial_conditions,
+    ::Type{T},
+    counts_on::Bool,
+) where {T <: PSY.ThermalGen}
+    status = get_component_statuses(container, T)
     time_steps = get_time_steps(container)
-    for ix in eachindex(JuMP.axes(aux_variable_container)[1])
-        # if its nothing it means the thermal unit was on must_run = true
-        # so there is nothing to do but continue
-        if isnothing(get_value(ini_cond[ix]))
-            sum_on_var = 0.0
+    # Without a commitment variable every unit is must-run.
+    if has_container_key(container, OnVariable, T)
+        _calculate_committed_durations!(
+            durations,
+            initial_conditions,
+            lookup_value(container, OnVariable, T),
+            status,
+            time_steps,
+            counts_on,
+        )
+    else
+        _calculate_must_run_durations!(
+            durations,
+            initial_conditions,
+            status,
+            time_steps,
+            counts_on,
+        )
+    end
+    return
+end
+
+# Kernel behind a function barrier: the container getters return abstractly typed arrays.
+function _calculate_committed_durations!(
+    durations::JuMPFloatMatrix,
+    initial_conditions::Vector{<:InitialCondition},
+    on_values::JuMPFloatMatrix,
+    status::IOM.AbstractComponentStatuses,
+    time_steps::UnitRange{Int},
+    counts_on::Bool,
+)
+    for ic in initial_conditions
+        name = IOM.get_component_name(ic)
+        if isnothing(get_value(ic))
+            on = _status_row(status, name, time_steps)
+            _count_durations!(durations, name, on, time_steps, 0.0, counts_on)
         else
-            on_var_name = IOM.get_component_name(ini_cond[ix])
-            # On Var doesn't exist for a unit that has must run
-            on_var = on_variable_output[on_var_name, :]
-            ini_cond_value = get_condition(ini_cond[ix])
-            aux_variable_container.data[ix, :] .= ini_cond_value
-            sum_on_var = Float64(sum(on_var))
-        end
-        if sum_on_var == time_steps[end] # Unit was always on
-            aux_variable_container.data[ix, :] .= 0.0
-        elseif iszero(sum_on_var) # Unit was always off
-            aux_variable_container.data[ix, :] += time_steps
-        else
-            previous_condition = ini_cond_value
-            for (t, v) in enumerate(on_var)
-                if v < 0.99 # Unit turn off
-                    time_value = previous_condition + 1.0
-                elseif isapprox(v, 1.0; atol = ABSOLUTE_TOLERANCE) # Unit is on
-                    time_value = 0.0
-                else
-                    error("Binary condition returned $v")
-                end
-                previous_condition = aux_variable_container.data[ix, t] = time_value
-            end
+            previous = Float64(get_condition(ic))
+            _count_durations!(
+                durations,
+                name,
+                on_values[name, :],
+                time_steps,
+                previous,
+                counts_on,
+            )
         end
     end
-
     return
+end
+
+function _calculate_must_run_durations!(
+    durations::JuMPFloatMatrix,
+    initial_conditions::Vector{<:InitialCondition},
+    status::IOM.AbstractComponentStatuses,
+    time_steps::UnitRange{Int},
+    counts_on::Bool,
+)
+    for ic in initial_conditions
+        name = IOM.get_component_name(ic)
+        on = _status_row(status, name, time_steps)
+        _count_durations!(durations, name, on, time_steps, 0.0, counts_on)
+    end
+    return
+end
+
+function _count_durations!(
+    durations::JuMPFloatMatrix,
+    name::String,
+    on::AbstractVector{Float64},
+    time_steps::UnitRange{Int},
+    previous::Float64,
+    counts_on::Bool,
+)
+    for (t, value) in zip(time_steps, on)
+        if _is_committed(value) == counts_on
+            previous += 1.0
+        else
+            previous = 0.0
+        end
+        durations[name, t] = previous
+    end
+    return
+end
+
+function _is_committed(value::Real)
+    value < 0.99 && return false
+    isapprox(value, 1.0; atol = ABSOLUTE_TOLERANCE) && return true
+    error("Binary condition returned $value")
 end
 
 function calculate_aux_variable_value!(
@@ -1084,22 +1426,27 @@ function calculate_aux_variable_value!(
     p_variable_output = lookup_value(container, PowerAboveMinimumVariable, T)
     device_name = axes(p_variable_output, 1)
     aux_variable_container = get_aux_variable(container, PowerOutput, T)
+    status = get_component_statuses(container, T)
     for d_name in device_name
         d = PSY.get_component(T, system, d_name)
         name = PSY.get_name(d)
+        status_row = _status_row(status, name, time_steps)
         pmin = min_active_power_values(container, d)
         # A must-run unit appears in neither the OnVariable container nor the
         # OnStatusParameter array — both are built from the non-must-run devices — while
-        # the power axis above carries every device. Its commitment is fixed at 1.
-        if _is_must_run(d)
+        # the power axis above carries every device. It is committed whenever it is in
+        # service.
+        if is_must_run(d)
             for t in time_steps
                 aux_variable_container[name, t] =
-                    pmin[t] + p_variable_output[name, t]
+                    status_row[t] * pmin[t] +
+                    p_variable_output[name, t]
             end
         else
+            # A commitment read from `OnStatusParameter` is not zeroed by an outage.
             for t in time_steps
-                aux_variable_container[name, t] =
-                    on_variable_output[name, t] * pmin[t] + p_variable_output[name, t]
+                on = on_variable_output[name, t] * status_row[t]
+                aux_variable_container[name, t] = on * pmin[t] + p_variable_output[name, t]
             end
         end
     end
@@ -1126,6 +1473,48 @@ _get_initial_condition_type(
     ::Type{ThermalCompactDispatch},
 ) = DeviceAboveMinPower
 
+IOM.uses_commitment_formulation(::Type{<:AbstractThermalUnitCommitment}) = true
+
+# An outage takes a unit whose commitment is a constant from at least its minimum to zero. Its
+# ramp rows can bind at that drop even when its ramp limits cover the range from its minimum
+# to its maximum, so a scheduled unit with a constant commitment keeps them. The commitment is
+# a constant for a unit whose status neither the `OnVariable` nor a semicontinuous
+# feedforward supplies, such as a must-run unit or a dispatch unit without a feedforward,
+# including `ThermalCompactDispatch`, whose `OnStatusParameter` then holds the constant 1.0.
+function IOM.get_ramp_constraint_devices(
+    container::OptimizationContainer,
+    ::Type{T},
+    devices,
+    model::DeviceModel{U, W},
+) where {T <: ConstraintType, U <: PSY.StaticInjection, W <: AbstractDeviceFormulation}
+    kept = Set{String}(
+        PSY.get_name(d) for
+        d in IOM.default_ramp_constraint_devices(container, T, devices, model)
+    )
+    scheduled = _parameter_names(container, InjectorStatusParameter, U)
+    committed = _committed_names(container, model)
+    selected = Vector{U}()
+    for d in devices
+        name = PSY.get_name(d)
+        if name in kept ||
+           (name in scheduled && !(name in committed) && IOM.has_ramp_limits(d, T, W))
+            push!(selected, d)
+        end
+    end
+    return selected
+end
+
+# Names of the `V` units whose commitment is a variable or an on status that a
+# semicontinuous feedforward supplies.
+function _committed_names(
+    container::OptimizationContainer,
+    model::DeviceModel{V},
+) where {V <: PSY.Component}
+    names = _feedforward_on_status_names(container, model)
+    has_container_key(container, OnVariable, V) || return names
+    return union!(names, axes(get_variable(container, OnVariable, V), 1))
+end
+
 # plain commitment ramping limits: semicontinuous with ActivePowerVariable.
 """
 This function adds the ramping limits of generators when there are CommitmentVariables
@@ -1149,6 +1538,8 @@ function add_constraints!(
         model,
         W,
     )
+    check_outage_ramps!(container, T, devices, model)
+    check_first_step_shutdown!(container, T, devices, model)
     return
 end
 
@@ -1173,6 +1564,7 @@ function add_constraints!(
         W,
     )
     add_min_power_level_change_to_ramps!(container, T, devices, model)
+    check_first_step_shutdown!(container, T, devices, model)
     return
 end
 
@@ -1201,9 +1593,49 @@ function add_constraints!(
     V <: ThermalOrLogicalDispatch,
     W <: AbstractNetworkModel,
 }
-    add_linear_ramp_constraints!(container, T, ActivePowerVariable, devices, model, W)
+    _add_status_gated_ramp_constraints!(container, T, devices, model, W)
     return
 end
+
+# Ramp rows on ActivePowerVariable, gated by an OnStatusParameter when the model has one.
+function _add_status_gated_ramp_constraints!(
+    container::OptimizationContainer,
+    T::Type{RampConstraint},
+    devices::Vector{U},
+    model::DeviceModel{U, V},
+    ::Type{W},
+) where {U <: PSY.Component, V <: AbstractDeviceFormulation, W <: AbstractNetworkModel}
+    if !has_container_key(container, OnStatusParameter, U)
+        add_linear_ramp_constraints!(container, T, ActivePowerVariable, devices, model, W)
+        check_outage_ramps!(container, T, devices, model)
+        return
+    end
+    # The gated rows read the status before t = 1. A dispatch model has that status only
+    # with an OnStatusParameter, whose source also fills the simulation state.
+    add_initial_condition!(container, devices, V(), DeviceStatus())
+    add_commitment_gated_linear_ramp_constraints!(
+        container, T, ActivePowerVariable,
+        IOM.get_parameter_array(container, OnStatusParameter, U),
+        _initial_status_by_name(container, DeviceStatus(), U), devices, model)
+    check_outage_ramps!(container, T, devices, model)
+    return
+end
+
+function _initial_status_by_name(
+    container::OptimizationContainer,
+    ic_type::InitialConditionType,
+    ::Type{U},
+) where {U <: PSY.Component}
+    initial_status = Dict{String, IOM.JuMPOrFloat}()
+    for ic in get_initial_condition(container, ic_type, U)
+        initial_status[get_component_name(ic)] = _initial_status_quantity(get_value(ic))
+    end
+    return initial_status
+end
+
+# A must-run unit has a DeviceStatus initial condition with no value: it is always on.
+_initial_status_quantity(::Nothing) = 1.0
+_initial_status_quantity(value::IOM.JuMPOrFloat) = value
 
 # multi-start commitment ramping limits: linear with PowerAboveMinimumVariable.
 function add_constraints!(
@@ -1215,6 +1647,7 @@ function add_constraints!(
 ) where {U <: AbstractNetworkModel}
     add_linear_ramp_constraints!(container, T, PowerAboveMinimumVariable, devices, model, U)
     add_min_power_level_change_to_ramps!(container, T, devices, model)
+    check_first_step_shutdown!(container, T, devices, model)
     return
 end
 
@@ -1454,16 +1887,16 @@ function add_constraints!(
     con_ub = add_constraints_container!(container, StartupInitialConditionConstraint,
         T,
         device_name_set,
-        time_steps,
-        1:(MAX_START_STAGES - 1);
+        1:(MAX_START_STAGES - 1),
+        time_steps;
         sparse = true,
         meta = "ub",
     )
     con_lb = add_constraints_container!(container, StartupInitialConditionConstraint,
         T,
         device_name_set,
-        time_steps,
-        1:(MAX_START_STAGES - 1);
+        1:(MAX_START_STAGES - 1),
+        time_steps;
         sparse = true,
         meta = "lb",
     )
@@ -1533,11 +1966,11 @@ function _add_startup_ic_device_rows!(
         JuMP.add_to_expression!(offtime, 1.0)
         JuMP.add_to_expression!(offtime, -1.0, varbin[name, t])
         row = copy(offtime)
-        con_ub[name, t, stage] = JuMP.@constraint(
+        con_ub[name, stage, t] = JuMP.@constraint(
             jump_model,
             (next_limit - 1) * var[name, t] + (1 - var[name, t]) * M_VALUE >= row
         )
-        con_lb[name, t, stage] = JuMP.@constraint(
+        con_lb[name, stage, t] = JuMP.@constraint(
             jump_model,
             stage_limit * var[name, t] <= row
         )
@@ -1568,7 +2001,7 @@ function _get_data_for_tdc(
         # A must-run unit never starts or stops, so its up/down durations are vacuous —
         # and it is in none of the On/Start/Stop containers the duration constraints
         # index, so including it here is a KeyError, not a redundant constraint.
-        if _is_must_run(g)
+        if is_must_run(g)
             @debug "Generator $(name) is must-run. Duration constraints skipped"
             continue
         end
@@ -1673,13 +2106,7 @@ end
 # proportional cost: connects to common implementation in IOM
 # The OnVariable `add_proportional_cost!` forwarder (thermal + hydro) lives in
 # common_models/objective_function.jl.
-skip_proportional_cost(d::ThermalOrLogicalUnit) = _is_must_run(d)
-
-# A must-run unit has no On variable cost, but its ramp slacks keep their penalty.
-skip_proportional_cost(
-    ::ThermalOrLogicalUnit,
-    ::Type{<:Union{RateofChangeConstraintSlackUp, RateofChangeConstraintSlackDown}},
-) = false
+skip_proportional_cost(d::ThermalOrLogicalUnit) = is_must_run(d)
 
 ########################### Objective Function Calls#############################################
 # These functions are custom implementations of the cost data. In the file objective_functions.jl there are default implementations. Define these only if needed.
@@ -1696,8 +2123,18 @@ function add_to_objective_function!(
     add_shut_down_cost!(container, StopVariable, devices, U)
     add_proportional_cost!(container, OnVariable, devices, U)
     if get_use_slacks(device_model)
-        add_proportional_cost!(container, RateofChangeConstraintSlackUp, devices, U)
-        add_proportional_cost!(container, RateofChangeConstraintSlackDown, devices, U)
+        add_proportional_cost!(
+            container,
+            RateofChangeConstraintSlackUp,
+            devices,
+            device_model,
+        )
+        add_proportional_cost!(
+            container,
+            RateofChangeConstraintSlackDown,
+            devices,
+            device_model,
+        )
     end
     return
 end
@@ -1714,8 +2151,18 @@ function add_to_objective_function!(
     add_shut_down_cost!(container, StopVariable, devices, U)
     add_proportional_cost!(container, OnVariable, devices, U)
     if get_use_slacks(device_model)
-        add_proportional_cost!(container, RateofChangeConstraintSlackUp, devices, U)
-        add_proportional_cost!(container, RateofChangeConstraintSlackDown, devices, U)
+        add_proportional_cost!(
+            container,
+            RateofChangeConstraintSlackUp,
+            devices,
+            device_model,
+        )
+        add_proportional_cost!(
+            container,
+            RateofChangeConstraintSlackDown,
+            devices,
+            device_model,
+        )
     end
     return
 end
@@ -1734,8 +2181,18 @@ function add_to_objective_function!(
     add_shut_down_cost!(container, StopVariable, devices, U)
     add_proportional_cost!(container, OnVariable, devices, U)
     if get_use_slacks(device_model)
-        add_proportional_cost!(container, RateofChangeConstraintSlackUp, devices, U)
-        add_proportional_cost!(container, RateofChangeConstraintSlackDown, devices, U)
+        add_proportional_cost!(
+            container,
+            RateofChangeConstraintSlackUp,
+            devices,
+            device_model,
+        )
+        add_proportional_cost!(
+            container,
+            RateofChangeConstraintSlackDown,
+            devices,
+            device_model,
+        )
     end
     return
 end
@@ -1749,8 +2206,18 @@ function add_to_objective_function!(
 ) where {T <: ThermalOrLogicalUnit, U <: ThermalOrLogicalDispatch}
     add_variable_cost!(container, ActivePowerVariable, devices, U)
     if get_use_slacks(device_model)
-        add_proportional_cost!(container, RateofChangeConstraintSlackUp, devices, U)
-        add_proportional_cost!(container, RateofChangeConstraintSlackDown, devices, U)
+        add_proportional_cost!(
+            container,
+            RateofChangeConstraintSlackUp,
+            devices,
+            device_model,
+        )
+        add_proportional_cost!(
+            container,
+            RateofChangeConstraintSlackDown,
+            devices,
+            device_model,
+        )
     end
     return
 end
@@ -1764,8 +2231,18 @@ function add_to_objective_function!(
 ) where {T <: ThermalOrLogicalUnit, U <: ThermalCompactDispatch}
     add_variable_cost!(container, PowerAboveMinimumVariable, devices, U)
     if get_use_slacks(device_model)
-        add_proportional_cost!(container, RateofChangeConstraintSlackUp, devices, U)
-        add_proportional_cost!(container, RateofChangeConstraintSlackDown, devices, U)
+        add_proportional_cost!(
+            container,
+            RateofChangeConstraintSlackUp,
+            devices,
+            device_model,
+        )
+        add_proportional_cost!(
+            container,
+            RateofChangeConstraintSlackDown,
+            devices,
+            device_model,
+        )
     end
     return
 end
@@ -1798,20 +2275,14 @@ function IOM.add_pwl_term_lambda!(
     },
     ::Type{U},
     ::Type{V},
+    units_scaling_multiplier::Float64,
 ) where {T <: ThermalOrLogicalUnit, U <: IOM.VariableType, V <: ThermalDispatchNoMin}
     name = PSY.get_name(component)
     value_curve = PSY.get_value_curve(cost_function)
     cost_component = PSY.get_function_data(value_curve)
-    base_power = IOM.get_model_base_power(container)
-    device_base_power = PSY.get_base_power(component, u"NU")
-    power_units = PSY.get_power_units(cost_function)
-
-    # Normalize data
     data = IOM.get_piecewise_pointcurve_per_system_unit(
         cost_component,
-        power_units,
-        base_power,
-        device_base_power,
+        units_scaling_multiplier,
     )
     @debug "PWL cost function detected for device $(name) using $V"
     slopes = PSY.get_slopes(data)
@@ -1869,50 +2340,11 @@ function IOM.add_pwl_term_lambda!(
                 temp_cost_function,
                 U,
                 V,
+                1.0, # `temp_cost_function` is on the system base
             )
         pwl_cost_expressions[t] = pwl_cost
     end
     return pwl_cost_expressions
-end
-
-# ThermalGen range-constraint specialization: checks must_run to decide whether to use binary variable.
-# Overrides the generic IS.InfrastructureSystemsComponent version in IOM.
-function IOM._add_semicontinuous_bound_range_constraints_impl!(
-    container::OptimizationContainer,
-    ::Type{T},
-    dir::IOM.BoundDirection,
-    array,
-    devices::Vector{V},
-    model::DeviceModel{V, W};
-    meta_suffix::String = "",
-) where {T <: ConstraintType, V <: ThermalOrLogicalUnit, W <: AbstractDeviceFormulation}
-    time_steps = IOM.get_time_steps(container)
-    names = IS.get_name.(devices)
-    jump_model = IOM.get_jump_model(container)
-    con = IOM.add_constraints_container!(
-        container, T, V, names, time_steps;
-        meta = IOM.constraint_meta(dir) * meta_suffix)
-    varbin = IOM.get_variable(container, OnVariable, V)
-
-    for device in devices
-        ci_name = IS.get_name(device)
-        limit_values = IOM.get_min_max_limit_values(container, T, device, model)
-        if _is_must_run(device)
-            for t in time_steps
-                IOM.add_range_bound_constraint!(
-                    dir, jump_model, con, ci_name, t,
-                    array[ci_name, t], IOM.get_bound(dir, limit_values, t), 1.0)
-            end
-        else
-            for t in time_steps
-                IOM.add_range_bound_constraint!(
-                    dir, jump_model, con, ci_name, t,
-                    array[ci_name, t], IOM.get_bound(dir, limit_values, t),
-                    varbin[ci_name, t])
-            end
-        end
-    end
-    return
 end
 
 """
@@ -1925,10 +2357,11 @@ formulation's gated capacity when committed, or the step's available max when no
 
 where `ts_t = mult * ActivePowerTimeSeriesParameter` when the `DeviceModel` maps that series
 and the device has it (`q_limit = pmax` otherwise), and
-`gated = get_min_max_limits(d, ActivePowerVariableLimitsConstraint, W).max` is the
+`gated = get_min_max_bounds(d, ActivePowerVariableLimitsConstraint, W).max` is the
 same headroom the semicontinuous range row gates on: `pmax` for standard UC (giving `ts_t`)
 and `pmax - pmin` for compact UC (giving `ts_t - pmin * u`).
-A must-run device is always committed, so its band is `ts_t - (q_limit - gated)` outright.
+A must-run device is committed whenever in service, so its injector status `s_t` stands in
+for `u` and its band is `ts_t - (q_limit - gated) * s_t`.
 
 Committed: offline competes with the online products for the gated band. Off: the
 semi-continuous UB row zeroes `p` and the online awards, leaving `offline <= ts_t`.
@@ -1936,7 +2369,7 @@ Devices contributing to no offline service get no row.
 
 With `"offline_only" = true` on the `OfflineReserve` `ServiceModel`, an extra
 [`OfflineReserveOffStateConstraint`](@ref) row forbids offline awards while committed
-(`offline <= q_limit * (1 - u)`; `0` for must-run). Scope: thermal unit commitment and
+(`offline <= q_limit * (1 - u)`; `q_limit * (1 - s_t)` for must-run). Scope: thermal unit commitment and
 `HydroCommitmentRunOfRiver`; other formulations book `OfflineReserve` awards against
 their headroom and are not restricted. With `"exclude_shutdown_step" = true`,
 [`OfflineReserveShutdownConstraint`](@ref) forbids offline awards in the step the unit goes
@@ -1959,6 +2392,7 @@ function add_constraints!(
     expression = get_expression(container, ActivePowerRangeExpressionUB, V)
     jump_model = get_jump_model(container)
     varbin = get_variable(container, OnVariable, V)
+    status = get_component_statuses(container, V)
     names = [PSY.get_name(d) for d in devices]
     constraint =
         add_constraints_container!(container, T, V, names, time_steps; sparse = true)
@@ -1988,11 +2422,12 @@ function add_constraints!(
     end
     for d in devices
         name = PSY.get_name(d)
+        status_row = _status_row(status, name, time_steps)
         awards = [(sname, v) for (sname, v, members, _, _) in offline if name in members]
         isempty(awards) && continue
         q_limit = PSY.get_active_power_limits(d, u"SU").max
         gated =
-            IOM.get_min_max_limit_values(
+            IOM.get_min_max_bound_values(
                 container, ActivePowerVariableLimitsConstraint, d, model).max
         # The step's available max (static pmax without a max_active_power series).
         limit = _offline_hourly_limit(container, model, d, q_limit)
@@ -2005,20 +2440,22 @@ function add_constraints!(
             (sname, v) for (sname, v, members, _, no_shut) in offline
             if no_shut && name in members
         ]
-        if _is_must_run(d)
-            # Always committed and never goes off, so no shutdown-step row.
+        if is_must_run(d)
+            # Committed whenever in service and never shut down by the model, so no
+            # shutdown-step row; the status stands in for the commitment.
             for t in time_steps
+                u = status_row[t]
                 constraint[(name, t)] = JuMP.@constraint(
                     jump_model,
                     expression[name, t] +
                     sum(v[(sname, name, t)] for (sname, v) in awards) <=
-                    limit[t] - (q_limit - gated[t])
+                    limit[t] - (q_limit - gated[t]) * u
                 )
                 isempty(off_awards) && continue
-                # Always committed: opted-in offline awards must be 0, never cleared.
                 off_rows[(name, t)] = JuMP.@constraint(
                     jump_model,
-                    sum(v[(sname, name, t)] for (sname, v) in off_awards) <= 0.0
+                    sum(v[(sname, name, t)] for (sname, v) in off_awards) <=
+                    q_limit * (1 - u)
                 )
             end
         else

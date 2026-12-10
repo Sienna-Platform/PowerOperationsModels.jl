@@ -5,7 +5,7 @@ const _TEMPLATE_VALIDATION_EXCLUSIONS = [PSY.Arc, PSY.Area, PSY.ACBus, PSY.LoadZ
 # ambiguous (multiple-resolution) or unavailable resolutions. Shared by the DecisionModel
 # and EmulationModel `validate_time_series!` methods.
 function _reconcile_resolution!(settings, sys)
-    available_resolutions = IOM.get_time_series_resolutions(sys)
+    available_resolutions = PSY.get_time_series_resolutions(sys)
     if get_resolution(settings) == IOM.UNSET_RESOLUTION &&
        length(available_resolutions) != 1
         throw(
@@ -52,10 +52,10 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
     device_keys_to_delete = Symbol[]
     network_formulation = get_network_formulation(network_model)
     for (k, device_model) in template.devices
+        _check_filter(k, device_model)
         make_device_cache!(device_model, system, get_check_components(settings))
         if isempty(get_device_cache(device_model))
-            @info "The system data doesn't include devices of type $(k), consider changing the models in the template" _group =
-                IOM.LOG_GROUP_MODELS_VALIDATION
+            _log_empty_model(k, device_model)
             push!(device_keys_to_delete, k)
         elseif models_reactive_power(get_formulation(device_model)) &&
                !network_has_reactive_power(network_formulation)
@@ -74,18 +74,20 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
         delete!(template.devices, k)
     end
     foreach(_check_converter_ac_control, values(template.devices))
+    foreach(m -> _check_reservoir_level_data_types(m, system), values(template.devices))
+    foreach(m -> _check_hydro_subsystem_links(m, system), values(template.devices))
 
+    # Runs before branch models are dropped, so a dropped model is rejected too.
     model_has_branch_filters = false
     branch_keys_to_delete = Symbol[]
     validate_branches =
         get_check_components(settings) &&
         branches_modeled(get_network_formulation(network_model))
     for (k, device_model) in template.branches
-        _check_branch_filter(k, device_model)
+        _check_filter(k, device_model)
         make_device_cache!(device_model, system, validate_branches)
         if isempty(get_device_cache(device_model))
-            @info "The system data doesn't include Branches of type $(k), consider changing the models in the template" _group =
-                IOM.LOG_GROUP_MODELS_VALIDATION
+            _log_empty_model(k, device_model)
             push!(branch_keys_to_delete, k)
         elseif models_reactive_power(get_formulation(device_model)) &&
                !network_has_reactive_power(network_formulation)
@@ -107,7 +109,7 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
                 get_component_type(device_model),
             )
         end
-        if _has_filter_selector(device_model)
+        if _has_filter(device_model)
             model_has_branch_filters = true
         end
     end
@@ -115,14 +117,16 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
         delete!(template.branches, k)
     end
     _check_interface_branches(template, system, network_model)
-    _check_security_constrained_three_winding_transformer(template.branches)
+    _check_contributing_devices(template)
     _check_security_constrained_network(template.branches, network_model)
     _check_security_constrained_reserves(get_service_models(template), network_model)
     _check_security_constrained_phase_control(template.branches, network_model)
     _check_voltage_regulation_conflicts!(template, system, network_model)
     _check_branch_rating_time_series_formulation!(template.branches, system)
     _check_lhs_time_series_types(model)
-    _resolve_lhs_rebuild!(model)
+    scheduled = _check_topology_schedules(model)
+    _resolve_lhs_rebuild!(model, scheduled)
+    _warn_one_step_hydro_rows(template, settings)
     validate_network_model(network_model, unmodeled_branch_types, model_has_branch_filters)
     _build_device_model_outages!(template, system)
     # Must follow `_build_device_model_outages!`: that call is what fills the per-type
@@ -138,12 +142,123 @@ end
 
 _check_converter_ac_control(::DeviceModel) = nothing
 
+#################################################################################
+# HydroReservoir level data type
+#################################################################################
+
+_check_reservoir_level_data_types(::DeviceModel, ::PSY.System) = nothing
+
+function _check_reservoir_level_data_types(
+    model::DeviceModel{<:PSY.HydroReservoir, F},
+    sys::PSY.System,
+) where {F <: Union{HydroEnergyModelReservoir, HydroWaterModelReservoir}}
+    for d in get_available_components(model, sys)
+        _check_level_data_type(d, F, "")
+    end
+    return
+end
+
+function _check_reservoir_level_data_types(
+    model::DeviceModel{<:PSY.HydroTurbine, F},
+    sys::PSY.System,
+) where {F <: Union{HydroTurbineWaterLinearDispatch, HydroTurbineWaterLinearCommitment}}
+    for turbine in get_available_components(model, sys)
+        for reservoir in PSY.get_connected_head_reservoirs(sys, turbine)
+            PSY.get_available(reservoir) || continue
+            _check_level_data_type(
+                reservoir,
+                F,
+                " (connected to HydroTurbine $(PSY.get_name(turbine)))",
+            )
+        end
+    end
+    return
+end
+
+function _check_level_data_type(
+    reservoir::PSY.HydroReservoir,
+    ::Type{F},
+    context::String,
+) where {F <: AbstractHydroFormulation}
+    supported = supported_level_data_types(F)
+    data_type = PSY.get_level_data_type(reservoir)
+    data_type in supported && return
+    throw(
+        IS.ConflictingInputsError(
+            "HydroReservoir $(PSY.get_name(reservoir))$(context) has level_data_type \
+            $(data_type), but $(nameof(F)) supports only $(join(supported, ", ")). \
+            Change the reservoir's level_data_type (and its level data to match) or use \
+            a formulation that supports $(data_type).",
+        ),
+    )
+end
+
+#################################################################################
+# HydroTurbine and HydroReservoir links across subsystems
+#################################################################################
+
+_check_hydro_subsystem_links(::DeviceModel, ::PSY.System) = nothing
+
+# Turbine flows exist only for head reservoirs in the model subsystem.
+function _check_hydro_subsystem_links(
+    model::DeviceModel{<:PSY.HydroTurbine, <:HydroTurbineWaterFormulation},
+    sys::PSY.System,
+)
+    subsystem = get_subsystem(model)
+    isnothing(subsystem) && return
+    for turbine in get_available_components(model, sys)
+        for reservoir in PSY.get_connected_head_reservoirs(sys, turbine)
+            PSY.get_available(reservoir) || continue
+            _check_same_subsystem(sys, subsystem, turbine, reservoir)
+        end
+    end
+    return
+end
+
+# Reservoir balances read the flow or power of every linked turbine.
+function _check_hydro_subsystem_links(
+    model::DeviceModel{
+        <:PSY.HydroReservoir,
+        <:Union{HydroEnergyModelReservoir, HydroWaterModelReservoir},
+    },
+    sys::PSY.System,
+)
+    subsystem = get_subsystem(model)
+    isnothing(subsystem) && return
+    for reservoir in get_available_components(model, sys)
+        upstream = PSY.get_upstream_turbines(reservoir)
+        for turbine in vcat(upstream, PSY.get_downstream_turbines(reservoir))
+            PSY.get_available(turbine) || continue
+            _check_same_subsystem(sys, subsystem, reservoir, turbine)
+        end
+    end
+    return
+end
+
+function _check_same_subsystem(
+    sys::PSY.System,
+    subsystem::AbstractString,
+    modeled::PSY.Component,
+    linked::PSY.Component,
+)
+    PSY.is_assigned_to_subsystem(sys, linked, subsystem) && return
+    throw(
+        IS.ConflictingInputsError(
+            "$(nameof(typeof(modeled))) $(PSY.get_name(modeled)) in subsystem \
+            $(subsystem) is linked to $(nameof(typeof(linked))) $(PSY.get_name(linked)), \
+            which is not in that subsystem. Add $(PSY.get_name(linked)) to subsystem \
+            $(subsystem) or remove the link.",
+        ),
+    )
+end
+
+# Reject an unusable power factor before build. See `_ic_reactive_to_active_ratio`.
 function _check_converter_ac_control(
     device_model::DeviceModel{PSY.InterconnectingConverter, VoltageControlConverter},
 )
     for d in get_device_cache(device_model)
         if PSY.get_ac_control(d) == PSY.VSCACControlModes.AC_REACTIVE_POWER
-            _ic_reactive_power_control_error(d)
+            _ic_reactive_to_active_ratio(d)
         end
     end
     return
@@ -165,27 +280,58 @@ _interface_contributor_has_flow(::PSY.AreaInterchange, ::Type{<:AbstractNetworkM
     true
 _interface_contributor_has_flow(::PSY.Device, ::Type{<:AbstractNetworkModel}) = false
 
-function _check_branch_filter(key::Symbol, model::DeviceModel)
+function _check_filter(key::Symbol, model::Union{DeviceModel, ServiceModel})
+    # Without this check, the model ignores the attribute and includes every component.
     if haskey(get_attributes(model), "filter_function")
         throw(
             IS.ConflictingInputsError(
-                "Branch model $(key) sets the `filter_function` attribute. Branch models \
-                select their devices with the `$(FILTER_SELECTOR_KEY)` attribute, an \
-                `IS.ComponentSelector`.",
+                "Model $(key) sets the `filter_function` attribute. Use the \
+                `$(_filter_key(model))` attribute, an `IS.ComponentSelector`, to select \
+                the components of the model.",
             ),
         )
     end
-    _has_filter_selector(model) || return
-    _check_filter_selector_value(key, get_attribute(model, FILTER_SELECTOR_KEY))
+    _has_filter(model) || return
+    _check_filter_supported(key, model)
+    _check_filter_value(key, _filter_key(model), get_attribute(model, _filter_key(model)))
     return
 end
 
-_check_filter_selector_value(::Symbol, ::IS.ComponentSelector) = nothing
+_check_filter_supported(::Symbol, ::Union{DeviceModel, ServiceModel}) = nothing
 
-function _check_filter_selector_value(key::Symbol, value)
+# Reservoir and turbine models read the devices of each other from the system, so a filter on
+# one model leaves the other one referencing devices without variables.
+function _check_filter_supported(
+    key::Symbol,
+    ::DeviceModel{<:Union{PSY.HydroReservoir, PSY.HydroUnit}},
+)
     throw(
         IS.ConflictingInputsError(
-            "Branch model $(key) sets the `$(FILTER_SELECTOR_KEY)` attribute to a \
+            "Model $(key) sets the `$(DEVICE_FILTER_KEY)` attribute. Hydro reservoir and \
+            turbine models do not accept a filter. Remove the attribute, or set the \
+            excluded devices unavailable.",
+        ),
+    )
+end
+
+# A selector of a different component type selects nothing, so the template drops the model.
+function _log_empty_model(key::Symbol, model::DeviceModel)
+    if _has_filter(model)
+        @warn "The filter of model $(key) selects no available device. The template drops the model." _group =
+            IOM.LOG_GROUP_MODELS_VALIDATION
+    else
+        @info "The system data doesn't include devices of type $(key), consider changing the models in the template" _group =
+            IOM.LOG_GROUP_MODELS_VALIDATION
+    end
+    return
+end
+
+_check_filter_value(::Symbol, ::String, ::IS.ComponentSelector) = nothing
+
+function _check_filter_value(key::Symbol, filter_key::String, value)
+    throw(
+        IS.ConflictingInputsError(
+            "Model $(key) sets the `$(filter_key)` attribute to a \
             $(typeof(value)). The attribute takes an `IS.ComponentSelector`, for example \
             `make_selector(Line, \"1-2\")`.",
         ),
@@ -195,7 +341,7 @@ end
 """
 Reject a template whose transmission interfaces include a branch the model builds no flow
 for: either the branch's type has no branch model in the template, or that branch model's
-`filter_selector` (or subsystem) excludes the branch. Either way the interface's flow
+`device_filter` (or subsystem) excludes the branch. Either way the interface's flow
 expression would silently omit the branch, so the template is rejected and the user must
 make the filter and the interface definitions consistent.
 """
@@ -217,6 +363,44 @@ function _check_interface_branches(
                 interface,
                 N,
             )
+        end
+    end
+    isempty(problems) && return
+    throw(IS.ConflictingInputsError(join(problems, "\n")))
+end
+
+function _is_modeled(
+    template::PowerOperationsProblemTemplate,
+    ::Type{D},
+) where {D <: PSY.Device}
+    return haskey(template.devices, nameof(D)) || haskey(template.branches, nameof(D))
+end
+
+# A device that its type model excludes fails later in service code that indexes by name.
+function _check_contributing_devices(template::PowerOperationsProblemTemplate)
+    problems = String[]
+    names_by_type = Dict{DataType, Set{String}}()
+    for service_model in values(get_service_models(template))
+        for (service_name, by_device_type) in get_contributing_devices_map(service_model)
+            for (D, devices) in by_device_type
+                # A type without a model is not modeled, so nothing indexes its devices.
+                _is_modeled(template, D) || continue
+                device_model = get_model(template, D)
+                if !haskey(names_by_type, D)
+                    names_by_type[D] =
+                        Set{String}(PSY.get_name(d) for d in get_device_cache(device_model))
+                end
+                names = names_by_type[D]
+                for device in devices
+                    PSY.get_name(device) in names && continue
+                    push!(
+                        problems,
+                        "Service \"$(service_name)\" lists the device \"$(PSY.get_name(device))\" \
+                        of type $(D), but the $(D) model excludes it. Change the filter or \
+                        remove the device from the service.",
+                    )
+                end
+            end
         end
     end
     isempty(problems) && return
@@ -264,10 +448,42 @@ function _interface_branch_problems!(
             problems,
             "TransmissionInterface \"$(interface_name)\" includes $(T) branches \
             $(sort!(names)) that the template's $(T) branch model excludes through its \
-            filter_selector or subsystem; their flow would be omitted from the interface. \
-            Change the filter_selector to select every branch in the interface, or remove \
+            device_filter or subsystem; their flow would be omitted from the interface. \
+            Change the device_filter to select every branch in the interface, or remove \
             the TransmissionInterface service model from the template.",
         )
+    end
+    return
+end
+
+#################################################################################
+# Hydro target and budget rows in a one-step model
+#################################################################################
+
+# Attributes of `model` that build an end-of-horizon target or a budget row.
+_horizon_row_attributes(::DeviceModel) = String[]
+
+function _horizon_row_attributes(
+    model::DeviceModel{<:Union{PSY.HydroGen, PSY.HydroReservoir}},
+)
+    candidates = ("energy_target", "hydro_target", "hydro_budget")
+    return [k for k in candidates if get_attribute(model, k) === true]
+end
+
+# One warning per device model; the rows are built as in a multi-step model.
+function _warn_one_step_hydro_rows(template::PowerOperationsProblemTemplate, settings)
+    resolution = get_resolution(settings)
+    if iszero(resolution) || get_horizon(settings) ÷ resolution != 1
+        return
+    end
+    for (key, model) in template.devices
+        attributes = _horizon_row_attributes(model)
+        isempty(attributes) && continue
+        @warn "Model $(key) with $(nameof(get_formulation(model))) sets \
+               $(join(attributes, ", ")) in a one-step model (horizon == resolution). \
+               The end-of-horizon target and the budget apply at every step, and a hard \
+               target (zero shortage cost) can then make a step infeasible." _group =
+            IOM.LOG_GROUP_MODELS_VALIDATION
     end
     return
 end
@@ -359,24 +575,167 @@ function _first_lhs_parameter_component(model::IOM.AbstractOptimizationModel)
         found = _first_lhs_parameter_component(m, system)
         isnothing(found) || return found
     end
-    return nothing
+    return _first_load_zone_lhs_component(
+        get_optimization_container(model), get_network_model(template), system,
+    )
 end
 
-# Left-hand-side parameter values are fixed coefficients, so under recurrent solves the model
-# must be rebuilt every step to read the refreshed values: `rebuild_model` is switched on, with
-# a warning, whatever it was set to.
-function _resolve_lhs_rebuild!(model::IOM.AbstractOptimizationModel)
+# Left-hand-side parameter values and topology sequences are fixed when the model is built, so
+# under recurrent solves the model must be rebuilt every step to read the refreshed values.
+# Their parameter types declare `IOM.requires_rebuild`, which IOM enforces when the containers
+# are allocated, so `rebuild_model` is switched on here, before any allocation.
+function _resolve_lhs_rebuild!(
+    model::IOM.AbstractOptimizationModel,
+    scheduled::ScheduledComponents,
+)
     built_for_recurrent_solves(get_optimization_container(model)) || return
     settings = get_settings(model)
     get_rebuild_model(settings) && return
     found = _first_lhs_parameter_component(model)
-    isnothing(found) && return
-    component, P = found
-    @warn "$(PSY.get_name(component)) carries a $(nameof(P)) time series, a left-hand-side \
-           parameter; setting rebuild_model = true so every step rebuilds the model with the \
+    _needs_rebuild(found, scheduled) || return
+    message = _rebuild_message(found)
+    @info "$message; setting rebuild_model = true so every step rebuilds the model with the \
            refreshed values." _group = IOM.LOG_GROUP_MODELS_VALIDATION
     IOM.set_rebuild_model!(settings, true)
     return
+end
+
+#################################################################################
+# Topology schedules
+#################################################################################
+
+# Check the model's schedules against its template and return its
+# `scheduled_components`, computed once for the validation.
+function _check_topology_schedules(model::IOM.AbstractOptimizationModel)
+    template = get_template(model)
+    available = topology_schedule_components(
+        get_system(model),
+        IOM.get_candidates(IOM.get_schedule_catalog!(model)),
+    )
+    _warn_unmodeled_scheduled_injectors(template, available)
+    scheduled = scheduled_components(template, available)
+    _check_topology_schedule_formulation(
+        template,
+        get_network_model(template),
+        get_scheduled_components(scheduled),
+    )
+    return scheduled
+end
+
+function _check_topology_schedule_formulation(
+    template::PowerOperationsProblemTemplate,
+    network_model::NetworkModel,
+    components::Vector{PSY.Component},
+)
+    foreach(_check_scheduled_component, components)
+    branches = [c for c in components if _is_scheduled_branch(c)]
+    isempty(branches) && return
+    _check_power_flow_evaluations(template, branches)
+    _check_topology_schedule_formulation(get_network_formulation(network_model), branches)
+    return
+end
+
+function _warn_unmodeled_scheduled_injectors(
+    template::PowerOperationsProblemTemplate,
+    available::ScheduledComponents,
+)
+    types = sort!(
+        unique(
+            string(nameof(typeof(c))) for
+            c in get_scheduled_components(available) if !_reads_schedule(template, c)
+        ),
+    )
+    isempty(types) && return
+    @warn "Availability schedules are ignored on components of types the template does \
+           not model: $(join(types, ", "))" _group =
+        IOM.LOG_GROUP_MODELS_VALIDATION
+    return
+end
+
+_is_scheduled_branch(::PSY.Branch) = true
+_is_scheduled_branch(::PSY.Component) = false
+
+_is_ac_transmission(::PSY.ACTransmission) = true
+_is_ac_transmission(::PSY.Component) = false
+
+_check_scheduled_component(::PSY.Component) = nothing
+
+function _check_scheduled_component(converter::PSY.InterconnectingConverter)
+    throw(
+        IS.ConflictingInputsError(
+            "InterconnectingConverter $(PSY.get_name(converter)) carries a schedule, but \
+             converter formulations are not covered by injector statuses.",
+        ),
+    )
+end
+
+function _check_scheduled_component(hybrid::PSY.HybridSystem)
+    throw(
+        IS.ConflictingInputsError(
+            "HybridSystem $(PSY.get_name(hybrid)) carries a schedule, but hybrid \
+             subcomponents are not covered by injector statuses.",
+        ),
+    )
+end
+
+function _check_power_flow_evaluations(
+    template::PowerOperationsProblemTemplate,
+    branches::Vector,
+)
+    isempty(IOM.get_evaluations(template)) && return
+    throw(
+        IS.ConflictingInputsError(
+            "Power flow evaluations solve the system's static network and cannot follow \
+             scheduled topology. Scheduled branches: \
+             $(join(PSY.get_name.(branches), ", "))",
+        ),
+    )
+end
+
+_check_topology_schedule_formulation(
+    ::Type{<:Union{AbstractPTDFNetworkModel, DCPNetworkModel}},
+    ::Vector,
+) = nothing
+
+function _check_topology_schedule_formulation(
+    ::Type{<:Union{CopperPlateNetworkModel, AreaBalanceNetworkModel}},
+    branches::Vector,
+)
+    @warn "Branch schedules are ignored by this network formulation, which models no \
+           branches; its subnetworks follow each branch's data, with open switches open: \
+           $(join(PSY.get_name.(branches), ", "))" _group =
+        IOM.LOG_GROUP_MODELS_VALIDATION
+    return
+end
+
+# Scheduled HVDC lines are modeled through their statuses; scheduled AC branches are not.
+function _check_topology_schedule_formulation(::Type{T}, branches::Vector) where {T}
+    ac_branches = filter(_is_ac_transmission, branches)
+    isempty(ac_branches) && return
+    throw(
+        IS.ConflictingInputsError(
+            "Scheduled AC branch outages and switching are supported by PTDFNetworkModel, \
+             AreaPTDFNetworkModel and DCPNetworkModel; $(T) cannot model them, only \
+             injector and HVDC line schedules. Scheduled AC branches: \
+             $(join(PSY.get_name.(ac_branches), ", "))",
+        ),
+    )
+end
+
+# `found` is the result of `_first_lhs_parameter_component`: a component and the
+# left-hand-side parameter whose series it carries, or `nothing`.
+_needs_rebuild(found, scheduled::ScheduledComponents) =
+    !isnothing(found) || _has_status_components(scheduled)
+
+# Why the model needs a rebuild every step; called where `_needs_rebuild` is true.
+_rebuild_message(::Nothing) =
+    "The system carries availability or switch status schedules, which change the model's \
+     topology and injector availability between steps"
+
+function _rebuild_message(found::Tuple)
+    component, P = found
+    return "$(PSY.get_name(component)) carries a $(nameof(P)) time series, a \
+            left-hand-side parameter"
 end
 
 # A left-hand-side parameter series stored under a time series type other than the one the
@@ -391,6 +750,7 @@ function _check_lhs_time_series_types(model::IOM.AbstractOptimizationModel)
     ))
         _check_lhs_time_series_types(component_model, system, ts_type)
     end
+    _check_load_zone_time_series_types(get_network_model(template), system, ts_type)
     return
 end
 
@@ -400,43 +760,18 @@ function _check_lhs_time_series_types(component_model, system::PSY.System, ts_ty
         for component in get_available_components(component_model, system)
             PSY.has_time_series(component, ts_name) || continue
             PSY.has_time_series(component, ts_type, ts_name) && continue
-            throw(
-                IS.ConflictingInputsError(
-                    "$(PSY.get_name(component)) carries a $(ts_name) time series, but not \
-                    as $(ts_type), which is what this model reads. Attach the series \
-                    before calling transform_single_time_series!, or add it directly as \
-                    $(ts_type).",
-                ),
-            )
+            throw(_time_series_type_mismatch(component, ts_name, ts_type))
         end
     end
     return
 end
 
-function _check_security_constrained_three_winding_transformer(
-    branch_model::DeviceModel{
-        PSY.ThreeWindingTransformer,
-        <:AbstractSecurityConstrainedStaticBranch,
-    },
+# A component carries `ts_name` only under a time series type the model does not read.
+_time_series_type_mismatch(component, ts_name, ts_type) = IS.ConflictingInputsError(
+    "$(PSY.get_name(component)) carries a $(ts_name) time series, but not as $(ts_type), \
+    which is what this model reads. Attach the series before calling \
+    transform_single_time_series!, or add it directly as $(ts_type).",
 )
-    throw(
-        IS.ConflictingInputsError(
-            "Security-constrained branch formulations are not implemented \
-            yet for ThreeWindingTransformers.",
-        ),
-    )
-end
-
-_check_security_constrained_three_winding_transformer(::DeviceModel) = nothing
-
-function _check_security_constrained_three_winding_transformer(
-    branch_models::IOM.BranchModelContainer,
-)
-    for device_model in values(branch_models)
-        _check_security_constrained_three_winding_transformer(device_model)
-    end
-    return
-end
 
 # Whether an `AbstractSecurityConstrainedStaticBranch` has a `construct_device!`
 # path for this network model. The MODF post-contingency flow is a lossless
@@ -473,6 +808,11 @@ active-power-only network would silently discard that feature, so those networks
 rejected instead of dropped.
 """
 struct ReactiveNetworksOnly <: NetworkSupport end
+"""
+Formulation places power at individual buses, so the aggregated balances
+([`CopperPlateNetworkModel`](@ref), [`AreaBalanceNetworkModel`](@ref)) cannot build it.
+"""
+struct NodalNetworksOnly <: NetworkSupport end
 
 """
     network_support(::Type{<:AbstractDeviceFormulation}) -> NetworkSupport
@@ -493,6 +833,9 @@ network_support(::Type{ShuntSusceptanceDispatch}) = AllNetworksExceptLPACC()
 # network without a reactive balance use HVDCTwoTerminalDispatch/Lossless instead.
 network_support(::Type{HVDCTwoTerminalLCC}) = ReactiveNetworksOnly()
 
+# A multi-terminal converter injects at its AC bus and draws from its DC bus.
+network_support(::Type{<:AbstractConverterFormulation}) = NodalNetworksOnly()
+
 # Whether a device/branch formulation has a `construct_device!` path for this network model.
 # Without this check an unsupported pair fails later with a generic "construct_device! not
 # implemented" error that `build!` swallows into a FAILED status.
@@ -509,6 +852,12 @@ _supports_network(::AllNetworksExceptLPACC, ::NetworkModel) = true
 _supports_network(::AllNetworksExceptLPACC, ::NetworkModel{LPACCNetworkModel}) = false
 
 _supports_network(::ReactiveNetworksOnly, ::NetworkModel) = false
+
+_supports_network(::NodalNetworksOnly, ::NetworkModel) = true
+_supports_network(
+    ::NodalNetworksOnly,
+    ::NetworkModel{<:Union{CopperPlateNetworkModel, AreaBalanceNetworkModel}},
+) = false
 _supports_network(
     ::ReactiveNetworksOnly,
     ::NetworkModel{<:AbstractReactivePowerNetworkModel},
@@ -566,7 +915,7 @@ _is_security_constrained(
 _is_security_constrained(::DeviceModel) = false
 
 _has_unsupported_phase(t::_TRANSFORMERS, m::DeviceModel{<:_TRANSFORMERS}) = any(
-    _control_objective(c, m) in _PHASE_CONTROLS || !iszero(PSY.get_α(c)) for
+    _control_objective(c, m) in _PHASE_CONTROLS || !iszero(PSY.get_alpha(c)) for
     c in PSY.get_circuits(t)
 )
 _has_unsupported_phase(_, ::DeviceModel) = false
@@ -579,13 +928,13 @@ _has_unsupported_phase(::DeviceModel) = false
 # branch type (`requires_all_branch_models`), so every transformer is in some model's cache.
 function _check_security_constrained_phase_control(
     branch_models::IOM.BranchModelContainer,
-    network_model::NetworkModel{<:Union{DCPNetworkModel, AbstractDCPLLNetworkModel}},
+    network_model::NetworkModel{<:AbstractDCPLLNetworkModel},
 )
     any(_is_security_constrained(m) for m in values(branch_models)) || return
     any(_has_unsupported_phase(m) for m in values(branch_models)) && throw(
         IS.ConflictingInputsError(
-            "N-1 on DCP or DCPLL networks does not support transformers with phase " *
-            "control or a nonzero phase shift. Use a PTDF network model.",
+            "N-1 on DCPLL networks does not support transformers with phase " *
+            "control or a nonzero phase shift. Use a PTDF or DCP network model.",
         ),
     )
     return
@@ -726,15 +1075,27 @@ function _check_monitored_components(
     for branch_model in values(branch_models)
         IOM.supports_outages(IOM.get_formulation(branch_model)) || continue
         for outage_id in keys(get_outages(branch_model))
-            outage = PSY.get_supplemental_attribute(sys, outage_id)
-            for uuid in PSY.get_monitored_components(outage)
-                isnothing(IS.get_component(sys, uuid)) && throw(
-                    IS.ConflictingInputsError(
-                        "Monitored component with UUID $uuid on outage $outage_id is not found in the system.",
-                    ),
-                )
-            end
+            _check_outage_monitored_components(
+                PSY.get_supplemental_attribute(sys, outage_id),
+                outage_id,
+                sys,
+            )
         end
+    end
+    return
+end
+
+function _check_outage_monitored_components(
+    outage::PSY.UnplannedOutage,
+    outage_id::Int,
+    sys::PSY.System,
+)
+    for uuid in PSY.get_monitored_components(outage)
+        isnothing(IS.get_component(sys, uuid)) && throw(
+            IS.ConflictingInputsError(
+                "Monitored component with UUID $uuid on outage $outage_id is not found in the system.",
+            ),
+        )
     end
     return
 end
@@ -769,14 +1130,7 @@ function _voltage_regulated_buses(
         for (i, circuit) in enumerate(PSY.get_circuits(d))
             PSY.get_control_objective(circuit) === _VOLTAGE_CONTROL || continue
             _supports_tap_control(network_model) || continue
-            bus = PSY.get_bus(sys, PSY.get_regulated_bus_number(circuit))
-            name = "$(PSY.get_name(d))_winding_$i"
-            if isnothing(bus)
-                error(
-                    "The regulated bus number for circuit $name is not a valid bus number: it must correspond to a valid bus number in the network.",
-                )
-            end
-            push!(pairs, (name, bus))
+            push!(pairs, ("$(PSY.get_name(d))_winding_$i", _regulated_bus(circuit)))
         end
     end
     return pairs
@@ -790,7 +1144,7 @@ function _voltage_regulated_buses(
     pairs = Tuple{String, PSY.ACBus}[]
     for d in get_available_components(device_model, sys)
         if PSY.get_control_mode(d) == PSY.FACTSOperationModes.NML
-            push!(pairs, (PSY.get_name(d), PSY.get_bus(d)))
+            push!(pairs, (PSY.get_name(d), _facts_regulated_bus(d)))
         end
     end
     return pairs
@@ -804,7 +1158,7 @@ function _voltage_regulated_buses(
     pairs = Tuple{String, PSY.ACBus}[]
     for d in get_available_components(device_model, sys)
         if PSY.get_ac_control(d) == PSY.VSCACControlModes.AC_VOLTAGE
-            push!(pairs, (PSY.get_name(d), PSY.get_bus(d)))
+            push!(pairs, (PSY.get_name(d), _ic_regulated_bus(d)))
         end
     end
     return pairs
@@ -817,12 +1171,11 @@ function _voltage_regulated_buses(
 ) where {T <: PSY.TwoTerminalVSCLine}
     pairs = Tuple{String, PSY.ACBus}[]
     for d in get_available_components(device_model, sys)
-        arc = PSY.get_arc(d)
         if PSY.get_ac_control_from(d) == PSY.VSCACControlModes.AC_VOLTAGE
-            push!(pairs, ("$(PSY.get_name(d))_from", PSY.get_from(arc)))
+            push!(pairs, ("$(PSY.get_name(d))_from", _vsc_regulated_bus_from(d)))
         end
         if PSY.get_ac_control_to(d) == PSY.VSCACControlModes.AC_VOLTAGE
-            push!(pairs, ("$(PSY.get_name(d))_to", PSY.get_to(arc)))
+            push!(pairs, ("$(PSY.get_name(d))_to", _vsc_regulated_bus_to(d)))
         end
     end
     return pairs
@@ -861,13 +1214,18 @@ supplemental attributes. `DeviceModel{D, SC}` claims an outage iff `D` is among
 the types of the outaged (attached) components. The inner dict carries the
 per-modeled-type breakdown of monitored component names.
 
-Selection semantics:
-- If `m.outages` is non-empty when this runs, the user explicitly listed UUIDs
-  via the constructor kwarg. Restrict to those UUIDs only; warn for any
-  user-listed UUID that produced no `D`-type entry.
-- If `m.outages` is empty, auto-discover. Honor `"include_planned_outages"` on
-  `m`'s attributes (default `false`) — `PlannedOutage`s are skipped on the
-  auto-discover path unless the attribute is `true`.
+Only `PSY.UnplannedOutage`s are contingencies; `PSY.PlannedOutage`s are never
+claimed. Selection semantics, per `IOM.get_selected_outage_ids(m)`:
+- A set of ids restricts `m` to exactly those outages; warn for any selected id
+  that produced no `D`-type entry, including a selected `PlannedOutage`. Every
+  selected id must name a `PSY.Outage` in the system.
+- `nothing` auto-discovers every `PSY.UnplannedOutage`.
+
+`m.outages` is rebuilt from scratch on every call, so rebuilding a model
+reflects outages added to or removed from the system since the last build.
+
+When every SC model carries an explicit selection, an outage none of them
+selects is skipped before any validation and emits no warning.
 
 The monitored set is exactly what each outage lists in its
 `monitored_components`; an outage with empty `monitored_components` is treated
@@ -883,13 +1241,16 @@ function _build_device_model_outages!(
     sc_models = _sc_branch_models(template)
     isempty(sc_models) && return
 
+    _check_outage_selections(sc_models, sys)
+    foreach(m -> empty!(get_outages(m)), sc_models)
     modeled_types = Set{Type}(get_component_types(template))
-    selection = _take_outage_selection!(sc_models)
     uncovered_types = Dict{DataType, Set{Int}}()
     unavailable_counts = Dict{Int, Int}()
+    selected_ids = _selected_outage_ids(sc_models)
 
-    for outage in PSY.get_supplemental_attributes(PSY.Outage, sys)
+    for outage in PSY.get_supplemental_attributes(PSY.UnplannedOutage, sys)
         outage_id = IS.get_id(outage)
+        _is_selected(selected_ids, outage_id) || continue
         if isempty(PSY.get_monitored_components(outage))
             @warn "Outage $(outage_id) ($(typeof(outage))) has empty \
                    monitored_components; no post-contingency variables or \
@@ -911,7 +1272,6 @@ function _build_device_model_outages!(
         attached_types = _attached_component_types(outage, sys)
         covered = _assign_outage_to_sc_models!(
             sc_models,
-            selection,
             outage,
             outage_id,
             per_type,
@@ -929,7 +1289,7 @@ function _build_device_model_outages!(
 
     _warn_uncovered_monitored_types(uncovered_types)
     _warn_unavailable_monitored_components(unavailable_counts)
-    _warn_unmatched_user_outages(sc_models, selection)
+    _warn_unmatched_user_outages(sc_models, sys)
     return
 end
 
@@ -941,24 +1301,48 @@ function _sc_branch_models(template::IOM.AbstractProblemTemplate)
     ]
 end
 
-# Per SC-model component type, the user's explicit outage-UUID allow-list from
-# the constructor kwarg: a non-empty set restricts auto-discovery to those
-# UUIDs; an empty set means auto-discover all. Clears `m.outages` so the main
-# pass can repopulate it; the cleared UUIDs survive in the returned map.
-function _take_outage_selection!(sc_models::Vector{<:IOM.DeviceModelForBranches})
-    selection = Dict{Symbol, Set{Int}}()
+function _check_outage_selections(
+    sc_models::Vector{<:IOM.DeviceModelForBranches},
+    sys::PSY.System,
+)
     for m in sc_models
-        selection[nameof(get_component_type(m))] = Set{Int}(keys(get_outages(m)))
-        empty!(get_outages(m))
+        selection = IOM.get_selected_outage_ids(m)
+        isnothing(selection) && continue
+        for outage_id in selection
+            attribute = PSY.get_supplemental_attribute(sys, outage_id)
+            attribute isa PSY.Outage && continue
+            throw(
+                IS.ConflictingInputsError(
+                    "DeviceModel{$(get_component_type(m)), $(get_formulation(m))} \
+                     selects supplemental attribute $(outage_id) of type \
+                     $(typeof(attribute)), which is not a PSY.Outage.",
+                ),
+            )
+        end
     end
-    return selection
+    return
 end
+
+# Union of the explicit outage selections, or `nothing` when any SC model
+# auto-discovers and so may claim every outage.
+function _selected_outage_ids(sc_models::Vector{<:IOM.DeviceModelForBranches})
+    selected_ids = Set{Int}()
+    for m in sc_models
+        selection = IOM.get_selected_outage_ids(m)
+        isnothing(selection) && return nothing
+        union!(selected_ids, selection)
+    end
+    return selected_ids
+end
+
+_is_selected(::Nothing, ::Int) = true
+_is_selected(selected_ids::Set{Int}, outage_id::Int) = outage_id in selected_ids
 
 # Monitored-component names grouped by their concrete (modeled) type. Returns
 # `(per_type, uncovered, unavailable)`: the monitored component types the template
 # does not model, and the names of the de-energized ones.
 function _monitored_components_by_modeled_type(
-    outage::PSY.Outage,
+    outage::PSY.UnplannedOutage,
     outage_id::Int,
     sys::PSY.System,
     modeled_types::Set{Type},
@@ -980,10 +1364,32 @@ function _monitored_components_by_modeled_type(
         elseif !PSY.get_available(component)
             push!(unavailable, PSY.get_name(component))
         else
-            push!(get!(Set{String}, per_type, comp_type), PSY.get_name(component))
+            for (name, available) in _monitored_entries(component)
+                if available
+                    push!(get!(Set{String}, per_type, comp_type), name)
+                else
+                    push!(unavailable, name)
+                end
+            end
         end
     end
     return per_type, uncovered, unavailable
+end
+
+# `(name, available)` for each branch catalog entry a monitored component stands for.
+_monitored_entries(component::PSY.Component) =
+    [(PSY.get_name(component), PSY.get_available(component))]
+
+# The branch catalog holds a three-winding transformer as one arc per winding, named by
+# winding, so a monitored transformer stands for its windings. A winding out of service
+# is absent from the catalog, like any unavailable branch.
+function _monitored_entries(transformer::PSY.ThreeWindingTransformer)
+    entries = Tuple{String, Bool}[]
+    for (i, circuit) in enumerate(PSY.get_circuits(transformer))
+        winding = PNM.ThreeWindingTransformerCircuit(transformer, circuit, i)
+        push!(entries, (PNM.get_name(winding), PNM.get_equivalent_available(winding)))
+    end
+    return entries
 end
 
 function _attached_component_types(outage::PSY.Outage, sys::PSY.System)
@@ -992,26 +1398,15 @@ function _attached_component_types(outage::PSY.Outage, sys::PSY.System)
     )
 end
 
-# Whether SC model `m` claims `outage`. `sel` is `m`'s component-type slice of
-# the user's explicit outage allow-list: non-empty restricts to those UUIDs;
-# empty means auto-discover (claim all, skipping `PlannedOutage`s unless the
-# model opts in via the `"include_planned_outages"` attribute).
-# Planned outages are scheduled maintenance rather than contingencies, so a model
-# claims them only by opting in.
-_needs_planned_outage_optin(::PSY.Outage) = false
-_needs_planned_outage_optin(::PSY.PlannedOutage) = true
-
+# Whether SC model `m` claims `outage`. A selection on `m` restricts it to those
+# ids; without one, `m` auto-discovers (claim all).
 function _sc_model_claims_outage(
     m::IOM.DeviceModelForBranches,
-    outage::PSY.Outage,
+    ::PSY.UnplannedOutage,
     outage_id::Int,
-    sel::Set{Int},
 )
-    isempty(sel) || return outage_id in sel
-    if _needs_planned_outage_optin(outage)
-        return get_attribute(m, "include_planned_outages") === true
-    end
-    return true
+    selection = IOM.get_selected_outage_ids(m)
+    return isnothing(selection) || outage_id in selection
 end
 
 # Assign `per_type` to every SC model whose component type is among the outage's
@@ -1019,8 +1414,7 @@ end
 # covered an attached type.
 function _assign_outage_to_sc_models!(
     sc_models::Vector{<:IOM.DeviceModelForBranches},
-    selection::Dict{Symbol, Set{Int}},
-    outage::PSY.Outage,
+    outage::PSY.UnplannedOutage,
     outage_id::Int,
     per_type::Dict{DataType, Set{String}},
     attached_types::Set{DataType},
@@ -1030,7 +1424,7 @@ function _assign_outage_to_sc_models!(
         D = get_component_type(m)
         D in attached_types || continue
         covered = true
-        if _sc_model_claims_outage(m, outage, outage_id, selection[nameof(D)])
+        if _sc_model_claims_outage(m, outage, outage_id)
             get_outages(m)[outage_id] = per_type
         end
     end
@@ -1064,14 +1458,22 @@ end
 
 function _warn_unmatched_user_outages(
     sc_models::Vector{<:IOM.DeviceModelForBranches},
-    selection::Dict{Symbol, Set{Int}},
+    sys::PSY.System,
 )
     for m in sc_models
+        selection = IOM.get_selected_outage_ids(m)
+        isnothing(selection) && continue
         D = get_component_type(m)
-        sel = selection[nameof(D)]
-        isempty(sel) && continue
-        for uuid in sel
+        for uuid in selection
             haskey(get_outages(m), uuid) && continue
+            if PSY.get_supplemental_attribute(sys, uuid) isa PSY.PlannedOutage
+                @warn "Outage $(uuid) listed on DeviceModel{$D, \
+                       $(get_formulation(m))} is a planned outage; planned \
+                       outages are not contingencies and will not contribute \
+                       any post-contingency constraints." _group =
+                    IOM.LOG_GROUP_MODELS_VALIDATION
+                continue
+            end
             @warn "Outage $(uuid) listed on DeviceModel{$D, \
                    $(get_formulation(m))} is not attached to a component \
                    of type $D in the system — it will not contribute any \

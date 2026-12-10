@@ -19,12 +19,10 @@ get_variable_binary(::Type{ReactivePowerVariable}, ::Type{<:PSY.Source}, ::Type{
 get_variable_lower_bound(::Type{ReactivePowerVariable}, d::PSY.Source, ::Type{<:AbstractSourceFormulation}) = PSY.get_reactive_power_limits(d, u"SU").min
 get_variable_upper_bound(::Type{ReactivePowerVariable}, d::PSY.Source, ::Type{<:AbstractSourceFormulation}) = PSY.get_reactive_power_limits(d, u"SU").max
 
-get_multiplier_value(::Type{ActivePowerTimeSeriesParameter}, d::PSY.Source, ::Type{<:AbstractSourceFormulation}) = PSY.get_active_power_limits(d, u"SU").max
-get_multiplier_value(::Type{ActivePowerOutTimeSeriesParameter}, d::PSY.Source, ::Type{<:AbstractSourceFormulation}) = PSY.get_active_power_limits(d, u"SU").max
-get_multiplier_value(::Type{ActivePowerInTimeSeriesParameter}, d::PSY.Source, ::Type{<:AbstractSourceFormulation}) = PSY.get_active_power_limits(d, u"SU").max
-get_multiplier_value(::Type{ActivePowerTimeSeriesParameter}, d::PSY.Source, ::Type{FixedOutput}) = PSY.get_active_power_limits(d, u"SU").max
-get_multiplier_value(::Type{ActivePowerOutTimeSeriesParameter}, d::PSY.Source, ::Type{FixedOutput}) = PSY.get_active_power_limits(d, u"SU").max
-get_multiplier_value(::Type{ActivePowerInTimeSeriesParameter}, d::PSY.Source, ::Type{FixedOutput}) = PSY.get_active_power_limits(d, u"SU").min
+const _SourcePowerParameter = Union{ActivePowerTimeSeriesParameter, ActivePowerOutTimeSeriesParameter, ActivePowerInTimeSeriesParameter}
+time_series_quantity(::Type{<:_SourcePowerParameter}, ::PSY.Source, ::Type{<:Union{AbstractSourceFormulation, FixedOutput}}) = :ActivePower
+# Under FixedOutput the import series is a negative injection.
+get_multiplier_value(::Type{ActivePowerInTimeSeriesParameter}, ::PSY.Source, ::Type{FixedOutput}) = -1.0
 # This additional method definition is used to avoid ambiguity with the method defined in default_interface_methods.jl
 get_multiplier_value(::Type{<:AbstractPiecewiseLinearBreakpointParameter}, d::PSY.Source, ::Type{<:AbstractSourceFormulation}) = 1.0
 
@@ -63,7 +61,7 @@ function get_default_attributes(
     )
 end
 
-function get_min_max_limits(
+function get_min_max_bounds(
     device::PSY.Source,
     ::Type{ActivePowerVariableLimitsConstraint},
     ::Type{<:AbstractSourceFormulation},
@@ -71,7 +69,7 @@ function get_min_max_limits(
     return PSY.get_active_power_limits(device, u"SU")
 end
 
-function get_min_max_limits(
+function get_min_max_bounds(
     device::PSY.Source,
     ::Type{InputActivePowerVariableLimitsConstraint},
     ::Type{<:AbstractSourceFormulation},
@@ -79,7 +77,7 @@ function get_min_max_limits(
     return PSY.get_active_power_limits(device, u"SU")  # TODO do we need a new field in PSY for this -- input active power limits?
 end
 
-function get_min_max_limits(
+function get_min_max_bounds(
     device::PSY.Source,
     ::Type{ReactivePowerVariableLimitsConstraint},
     ::Type{<:AbstractSourceFormulation},
@@ -144,7 +142,7 @@ function add_constraints!(
     # PSY stores these limits in MWh, while the power variables are on the model's
     # system base, so the budgets convert to per-unit hours before they can bound
     # a per-unit sum. Without this the constraint is loose by the base.
-    system_base = get_model_base_power(container)
+    system_base = get_global_normalization_constant(container)
 
     # Limits are named from the system's perspective: importing means the source injects
     # into the system (ActivePowerOutVariable); exporting means it absorbs
@@ -227,7 +225,8 @@ function add_to_objective_function!(
     return
 end
 
-get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{PSY.Source},
+    ::Type{T},
     ::IOM.AbstractOptimizationModel,
-    model::DeviceModel{PSY.Source, T},
-) where {T <: AbstractSourceFormulation} = DeviceModel(PSY.Source, T)
+) where {T <: AbstractSourceFormulation} = T

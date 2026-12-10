@@ -4,11 +4,39 @@
 # type is a POM concept, so the defaulting constructors live here.
 function DecisionModel(
     template::IOM.AbstractProblemTemplate,
-    sys::IS.InfrastructureSystemsContainer,
+    sys::PSY.System,
     jump_model::Union{Nothing, JuMP.Model} = nothing;
     kwargs...,
 )
-    return DecisionModel{DefaultPowerDecisionProblem}(template, sys, jump_model; kwargs...)
+    return DecisionModel(DefaultPowerDecisionProblem, template, sys, jump_model; kwargs...)
+end
+
+# Type-first variant: reads the base power and UUID of the system for IOM.
+function DecisionModel(
+    ::Type{M},
+    template::IOM.AbstractProblemTemplate,
+    sys::PSY.System,
+    jump_model::Union{Nothing, JuMP.Model} = nothing;
+    kwargs...,
+) where {M <: AbstractPowerDecisionProblem}
+    return DecisionModel{M}(template, sys, jump_model; _system_kwargs(sys)..., kwargs...)
+end
+
+# The base power and UUID of `sys` that IOM stores in the model container. The base power is
+# the global normalization constant of the model.
+function _system_kwargs(sys::PSY.System)
+    return (
+        global_normalization_constant = PSY.get_base_power(sys, u"NU"),
+        system_uuid = PSY.get_system_uuid(sys),
+    )
+end
+
+# The device count that IOM uses to estimate the model size.
+function _device_count(template::IOM.AbstractProblemTemplate, sys::PSY.System)
+    return length(
+        IOM.get_available_components(
+            get_network_model(template), IS.InfrastructureSystemsComponent, sys),
+    )
 end
 
 # Generic (template-driven) decision problems require an AbstractProblemTemplate
@@ -27,6 +55,7 @@ end
 
 function build_pre_step!(model::DecisionModel{<:AbstractPowerDecisionProblem})
     TimerOutputs.@timeit BUILD_PROBLEMS_TIMER "Build pre-step" begin
+        IOM.reset_schedule_catalog!(model)
         validate_template(model)
         if !isempty(model)
             @info "OptimizationProblem status not ModelBuildStatus.EMPTY. Resetting"
@@ -37,6 +66,7 @@ function build_pre_step!(model::DecisionModel{<:AbstractPowerDecisionProblem})
             get_optimization_container(model),
             get_network_model(get_template(model)),
             get_system(model),
+            _device_count(get_template(model), get_system(model)),
         )
         @info "Initializing ModelStoreParams"
         IOM.init_model_store_params!(model)
@@ -45,17 +75,27 @@ function build_pre_step!(model::DecisionModel{<:AbstractPowerDecisionProblem})
     return
 end
 
-# Called `build_impl!(model)` in PSI (lived in decision_model.jl).
 function build_model!(model::DecisionModel{<:AbstractPowerDecisionProblem})
     build_pre_step!(model)
+    scheduled = scheduled_components(model)
     @info "Instantiating Network Model"
-    IOM.instantiate_network_model!(model)
+    _instantiate_network_model!(model, scheduled)
     handle_initial_conditions!(model)
     build_problem!(
         get_optimization_container(model),
         get_template(model),
         get_system(model),
+        scheduled,
     )
+    _log_post_contingency_islands(
+        get_optimization_container(model),
+        get_template(model),
+        get_system(model),
+    )
+    # The initialization build above shares the network data, so only the end of the
+    # model's own build may free the contingency caches.
+    built_for_recurrent_solves(model) ||
+        _release_contingency_caches!(get_network_model(get_template(model)))
     IOM.serialize_metadata!(get_optimization_container(model), IOM.get_output_dir(model))
     log_values(get_settings(model))
     return
@@ -124,10 +164,10 @@ function reset!(model::DecisionModel{<:GenericPowerDecisionProblem})
     IOM.set_container!(
         get_internal(model),
         OptimizationContainer(
-            get_system(model),
             get_settings(model),
             nothing,
-            ts_type,
+            ts_type;
+            _system_kwargs(sys)...,
         ),
     )
     get_optimization_container(model).built_for_recurrent_solves =
@@ -225,7 +265,7 @@ function solve!(
                         sys = IOM.get_system(model)
                         sys_dir = joinpath(
                             IOM.get_output_dir(model),
-                            IOM.make_system_dirname(sys),
+                            IOM.make_system_dirname(PSY.get_system_uuid(sys)),
                         )
                         _write_outputs_bundle!(model, sys, sys_dir)
                     end
@@ -357,7 +397,7 @@ function validate_time_series!(model::DecisionModel{<:GenericPowerDecisionProble
     if get_horizon(settings) == IOM.UNSET_HORIZON
         IOM.set_horizon!(
             settings,
-            IOM.get_forecast_horizon(sys; interval = IOM._to_is_interval(model_interval)),
+            PSY.get_forecast_horizon(sys; interval = IOM._to_is_interval(model_interval)),
         )
     end
 
@@ -371,14 +411,14 @@ function validate_time_series!(model::DecisionModel{<:GenericPowerDecisionProble
 end
 
 function _make_device_cache(
-    filter_function::Function,
+    is_selected::Function,
     devices::IS.FlattenIteratorWrapper{T},
     check_components::Bool,
     sys::PSY.System,
 ) where {T <: PSY.Device}
     device_cache = sizehint!(Vector{T}(), length(devices))
     for device in devices
-        if PSY.get_available(device) && filter_function(device)
+        if PSY.get_available(device) && is_selected(device)
             check_components && PSY.check_component(sys, device)
             push!(device_cache, device)
         end
@@ -386,83 +426,68 @@ function _make_device_cache(
     return device_cache
 end
 
-function _make_device_cache(
-    ::Nothing,
-    devices::IS.FlattenIteratorWrapper{T},
-    check_components::Bool,
-    sys::PSY.System,
-) where {T <: PSY.Device}
-    device_cache = sizehint!(Vector{T}(), length(devices))
-    for device in devices
-        if PSY.get_available(device)
-            check_components && PSY.check_component(sys, device)
-            push!(device_cache, device)
-        end
-    end
-    return device_cache
+# Passes the components that the selector selected.
+struct _SelectedIds <: Function
+    ids::Set{Int}
 end
 
-function make_device_cache!(
-    model::DeviceModel{T, <:AbstractDeviceFormulation},
-    system::PSY.System,
-    check_components::Bool,
-) where {T <: PSY.Device}
-    subsystem = get_subsystem(model)
-    !PSY.has_components(system, T) && return false
-    devices = PSY.get_components(T, system; subsystem_name = subsystem)
-    filt_func = get_attribute(model, "filter_function")
-    model.device_cache =
-        _make_device_cache(filt_func, devices, check_components, system)
-    return
-end
+(f::_SelectedIds)(d::PSY.Component) = IS.get_id(d) in f.ids
 
-_has_filter_selector(model::DeviceModel) =
-    haskey(get_attributes(model), FILTER_SELECTOR_KEY)
+_filter_key(::DeviceModel) = DEVICE_FILTER_KEY
+_filter_key(::ServiceModel) = SERVICE_FILTER_KEY
 
-function _selected_ids(model::DeviceModel, sys::PSY.System)
-    selector = get_attribute(model, FILTER_SELECTOR_KEY)
+_has_filter(model::Union{DeviceModel, ServiceModel}) =
+    haskey(get_attributes(model), _filter_key(model))
+
+function _selected_ids(model::Union{DeviceModel, ServiceModel}, sys::PSY.System)
+    selector = get_attribute(model, _filter_key(model))
     return Set{Int}(IS.get_id(c) for c in PSY.get_components(selector, sys))
 end
 
-# A branch model has two device sets with the same selector. `device_cache` is the
-# validated snapshot that the constructors read. `get_available_components` is the live
-# query for callers without the cache, such as the IOM dual code and template validation.
+function _component_filter(model::Union{DeviceModel, ServiceModel}, sys::PSY.System)
+    _has_filter(model) && return _SelectedIds(_selected_ids(model, sys))
+    return Returns(true)
+end
+
+# `device_cache` is the validated snapshot for the constructors. `get_available_components`
+# is the live query for callers without the cache.
 function make_device_cache!(
     model::DeviceModel{T, <:AbstractDeviceFormulation},
     system::PSY.System,
     check_components::Bool,
-) where {T <: PSY.Branch}
+) where {T <: PSY.Device}
     !PSY.has_components(system, T) && return false
     devices = PSY.get_components(T, system; subsystem_name = get_subsystem(model))
-    if _has_filter_selector(model)
-        selected = _selected_ids(model, system)
-        model.device_cache = _make_device_cache(
-            d -> IS.get_id(d) in selected,
-            devices,
-            check_components,
-            system,
-        )
-    else
-        model.device_cache =
-            _make_device_cache(nothing, devices, check_components, system)
-    end
+    model.device_cache = _make_device_cache(
+        _component_filter(model, system),
+        devices,
+        check_components,
+        system,
+    )
     return
 end
 
-# Extends the IOM generic so that its callers also apply the selector of a branch model.
+# Extends the IOM generic so that its callers also apply the selector of a model.
 function IOM.get_available_components(
     model::DeviceModel{T, <:AbstractDeviceFormulation},
     sys::PSY.System,
-) where {T <: PSY.Branch}
-    subsystem = get_subsystem(model)
-    if _has_filter_selector(model)
-        selected = _selected_ids(model, sys)
-        return PSY.get_available_components(
-            d -> IS.get_id(d) in selected,
-            T,
-            sys;
-            subsystem_name = subsystem,
-        )
-    end
-    return PSY.get_available_components(T, sys; subsystem_name = subsystem)
+) where {T <: PSY.Device}
+    return PSY.get_available_components(
+        _component_filter(model, sys),
+        T,
+        sys;
+        subsystem_name = get_subsystem(model),
+    )
+end
+
+function IOM.get_available_components(
+    model::ServiceModel{T, <:AbstractServiceFormulation},
+    sys::PSY.System,
+) where {T <: PSY.Service}
+    return PSY.get_available_components(
+        _component_filter(model, sys),
+        T,
+        sys;
+        subsystem_name = get_subsystem(model),
+    )
 end

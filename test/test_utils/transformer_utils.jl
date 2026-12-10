@@ -33,7 +33,7 @@ end
 # `control_limits` is the free variable's own band: a tap ratio for the tap objectives, a
 # phase angle in radians for the active-power one.
 _default_control_limits(objective) =
-    objective === P_FLOW_CONTROL ? (min = -0.3, max = 0.3) : (min = 0.9, max = 1.1)
+    ifelse(objective === P_FLOW_CONTROL, (min = -0.3, max = 0.3), (min = 0.9, max = 1.1))
 
 # PSY holds one band per controlled quantity. `control_limits` fills the actuator band
 # and `quantity_limits` the target band that `objective` selects; power bands are in
@@ -50,6 +50,47 @@ function _set_control_bands!(circuit, objective, quantity_limits, control_limits
         PSY.set_tap_ratio_limits!(circuit, control_limits)
         PSY.set_controlled_voltage_limits!(circuit, quantity_limits)
     end
+    return
+end
+
+# The lower and upper rows of a flow-control constraint `C`, stored under the meta "lb" and
+# "ub", or `nothing` when the model has neither.
+function _flow_control_constraints(container, C, device_type)
+    keys = (
+        lb = IOM.ConstraintKey(C, device_type, "lb"),
+        ub = IOM.ConstraintKey(C, device_type, "ub"),
+    )
+    any(k -> haskey(IOM.get_constraints(container), k), keys) || return nothing
+    return map(k -> IOM.get_constraint(container, k), keys)
+end
+
+_has_no_rows(cons::JuMP.Containers.DenseAxisArray) = isempty(cons)
+_has_no_rows(cons::NamedTuple) = all(isempty, cons)
+
+# A control constraint holds both rows (lower and upper) of circuit `name` at every step:
+# one container indexed by side for voltage control, one container per side for flow
+# control.
+function _test_rows_at_every_step(cons::JuMP.Containers.DenseAxisArray, name, time_steps)
+    @test axes(cons)[1] == [name]
+    @test size(cons) == (1, 2, length(time_steps))
+    @test all(isassigned(cons.data, i) for i in eachindex(cons.data))
+    return
+end
+
+function _test_rows_at_every_step(cons::NamedTuple, name, time_steps)
+    for side in cons
+        @test axes(side)[1] == [name]
+        @test size(side) == (1, length(time_steps))
+        @test all(isassigned(side.data, i) for i in eachindex(side.data))
+    end
+    return
+end
+
+# At a step where circuit `name` carries no flow, its flow expression has no constant and
+# both flow-control rows hold at a zero flow, so they bind nothing.
+function _test_inert_flow_control_rows(cons::NamedTuple, name, t)
+    @test JuMP.normalized_rhs(cons.lb[name, t]) <= 0.0
+    @test JuMP.normalized_rhs(cons.ub[name, t]) >= 0.0
     return
 end
 
@@ -74,9 +115,9 @@ function _controlled_sys14(
     circuit = PSY.get_circuit(transformer)
     # PSB ships no phase shifter: every c_sys14 circuit has α = 0, so a fixture that needs
     # a non-zero static shift has to set one.
-    isnothing(alpha) || PSY.set_α!(circuit, alpha)
+    isnothing(alpha) || PSY.set_alpha!(circuit, alpha)
     PSY.set_control_objective!(circuit, objective)
-    PSY.set_regulated_bus_number!(circuit, regulated)
+    PSY.set_regulated_bus!(circuit, PSY.get_bus(sys, regulated))
     _set_control_bands!(circuit, objective, quantity_limits, control_limits)
     return (
         sys = sys,
@@ -206,6 +247,38 @@ function _sys5_with_3w()
     return sys
 end
 
+# A line from terminal `k` of `_sys5_with_3w()`'s transformer to `nodeD`, so that terminal
+# stays connected when the transformer or its winding is out.
+function _tie_t3w_terminal!(sys::PSY.System, k::Int)
+    PSY.add_component!(
+        sys,
+        PSY.Line(;
+            name = "Line_Bus3WT_$k",
+            available = true,
+            active_power_flow = 0.0,
+            reactive_power_flow = 0.0,
+            arc = PSY.Arc(;
+                from = PSY.get_bus(sys, T3W_TERMINALS[k]),
+                to = PSY.get_component(PSY.ACBus, sys, "nodeD"),
+            ),
+            r = 0.01,
+            x = 0.1,
+            b = (from = 0.0, to = 0.0),
+            rating = 1.0,
+            angle_limits = (min = -π / 2, max = π / 2),
+            input_basis = u"CU",
+        ),
+    )
+    return
+end
+
+function _tie_t3w_terminals!(sys::PSY.System)
+    for k in eachindex(T3W_TERMINALS)
+        _tie_t3w_terminal!(sys, k)
+    end
+    return
+end
+
 function _controlled_sys3w(
     objective;
     circuit_index = 1,
@@ -217,7 +290,7 @@ function _controlled_sys3w(
     sys = _sys5_with_3w()
     transformer = PSY.get_component(PSY.ThreeWindingTransformer, sys, T3W_NAME)
     circuit = PSY.get_circuits(transformer)[circuit_index]
-    isnothing(alpha) || PSY.set_α!(circuit, alpha)
+    isnothing(alpha) || PSY.set_alpha!(circuit, alpha)
     # Each winding arcs terminal -> star, so the from-bus is this winding's own terminal.
     number = if isnothing(regulated)
         PSY.get_number(PSY.get_from(PSY.get_arc(circuit)))
@@ -225,7 +298,7 @@ function _controlled_sys3w(
         regulated
     end
     PSY.set_control_objective!(circuit, objective)
-    PSY.set_regulated_bus_number!(circuit, number)
+    PSY.set_regulated_bus!(circuit, PSY.get_bus(sys, number))
     _set_control_bands!(circuit, objective, quantity_limits, control_limits)
     return (
         sys = sys,
@@ -268,6 +341,7 @@ function _controlled_template(
     device_type;
     enable = true,
     formulation = StaticBranch,
+    duals = [],
     kwargs...,
 )
     template =
@@ -280,6 +354,7 @@ function _controlled_template(
             attributes = Dict(
                 POM.ENABLE_CONTROLS_KEY => enable,
             ),
+            duals = duals,
         ),
     )
     return template

@@ -147,10 +147,10 @@ end
     devs = collect(PSY.get_components(PSY.ThermalStandard, sys))
 
     container = _pp_build_container(sys, 1:3)
-    POM.add_parameters!(container, IOM.IncrementalCostAtMinParameter, devs, _PP_MODEL)
+    POM.add_parameters!(container, POM.IncrementalCostAtMinParameter, devs, _PP_MODEL)
 
     param_arr = IOM.get_parameter_array(
-        container, IOM.IncrementalCostAtMinParameter, PSY.ThermalStandard)
+        container, POM.IncrementalCostAtMinParameter, PSY.ThermalStandard)
     @test param_arr[_PP_THERMAL_NAME, 1] ≈ 10.0
     @test param_arr[_PP_THERMAL_NAME, 2] ≈ 12.0
     @test param_arr[_PP_THERMAL_NAME, 3] ≈ 14.0
@@ -166,10 +166,10 @@ end
     devs = collect(PSY.get_components(PSY.ThermalStandard, sys))
 
     container = _pp_build_container(sys, 1:3)
-    POM.add_parameters!(container, IOM.DecrementalCostAtMinParameter, devs, _PP_MODEL)
+    POM.add_parameters!(container, POM.DecrementalCostAtMinParameter, devs, _PP_MODEL)
 
     param_arr = IOM.get_parameter_array(
-        container, IOM.DecrementalCostAtMinParameter, PSY.ThermalStandard)
+        container, POM.DecrementalCostAtMinParameter, PSY.ThermalStandard)
     @test param_arr[_PP_THERMAL_NAME, 1] ≈ 8.0
     @test param_arr[_PP_THERMAL_NAME, 2] ≈ 9.0
     @test param_arr[_PP_THERMAL_NAME, 3] ≈ 10.0
@@ -186,13 +186,13 @@ end
     devs = collect(PSY.get_components(PSY.ThermalStandard, sys))
 
     cases = (
-        (IOM.IncrementalPiecewiseLinearSlopeParameter,
+        (POM.IncrementalPiecewiseLinearSlopeParameter,
             ["tranche_1", "tranche_2"], [25.0, 30.0]),
-        (IOM.IncrementalPiecewiseLinearBreakpointParameter,
+        (POM.IncrementalPiecewiseLinearBreakpointParameter,
             ["tranche_1", "tranche_2", "tranche_3"], [0.0, 50.0, 100.0]),
-        (IOM.DecrementalPiecewiseLinearSlopeParameter,
+        (POM.DecrementalPiecewiseLinearSlopeParameter,
             ["tranche_1", "tranche_2"], [30.0, 25.0]),
-        (IOM.DecrementalPiecewiseLinearBreakpointParameter,
+        (POM.DecrementalPiecewiseLinearBreakpointParameter,
             ["tranche_1", "tranche_2", "tranche_3"], [0.0, 50.0, 100.0]),
     )
     for (P, tranche_axis, vals) in cases
@@ -208,7 +208,28 @@ end
     end
 end
 
-@testset "process_market_bid_parameters! filters static-cost devices" begin
+@testset "Time-varying offer curves are checked for convexity" begin
+    # Incremental offers must be convex (rising slopes); decremental offers must be concave.
+    bad_incr = PiecewiseStepData([0.0, 50.0, 100.0], [30.0, 25.0])
+    bad_decr = PiecewiseStepData([0.0, 50.0, 100.0], [25.0, 30.0])
+    cases = (
+        (POM.IncrementalPiecewiseLinearBreakpointParameter, :incr_pwl_base, bad_incr),
+        (POM.DecrementalPiecewiseLinearBreakpointParameter, :decr_pwl_base, bad_decr),
+    )
+    for (P, kw, bad) in cases
+        good_sys, _ = _build_mbtsc_thermal_system(; name = _PP_THERMAL_NAME)
+        good_devs = collect(PSY.get_components(PSY.ThermalStandard, good_sys))
+        container = _pp_build_container(good_sys, 1:3)
+        @test isnothing(POM.add_parameters!(container, P, good_devs, _PP_MODEL))
+
+        bad_sys, _ = _build_mbtsc_thermal_system(; name = _PP_THERMAL_NAME, (kw => bad,)...)
+        bad_devs = collect(PSY.get_components(PSY.ThermalStandard, bad_sys))
+        container = _pp_build_container(bad_sys, 1:3)
+        @test_throws ArgumentError POM.add_parameters!(container, P, bad_devs, _PP_MODEL)
+    end
+end
+
+@testset "process_cost_parameters! filters static-cost devices" begin
     # Two thermals on the same system: one with TS MBC (values driven by time series),
     # one with static MBC (scalar cost object). The orchestrator is expected to add
     # parameter entries only for the TS device; the static device should be filtered
@@ -248,7 +269,7 @@ end
         end
     end
 
-    POM.process_market_bid_parameters!(container, devs, _PP_MODEL, false, false)
+    POM.process_cost_parameters!(container, devs, _PP_MODEL, false, false)
 
     for P in (IOM.StartupCostParameter, IOM.ShutdownCostParameter)
         param_arr = IOM.get_parameter_array(container, P, PSY.ThermalStandard)
@@ -302,9 +323,9 @@ end
     # incremental → import slopes [5, 10]
     cont_incr = _pp_build_container(sys, 1:3)
     POM.add_parameters!(
-        cont_incr, IOM.IncrementalPiecewiseLinearSlopeParameter, devs, iec_model)
+        cont_incr, POM.IncrementalPiecewiseLinearSlopeParameter, devs, iec_model)
     incr_arr = IOM.get_parameter_array(
-        cont_incr, IOM.IncrementalPiecewiseLinearSlopeParameter, PSY.Source)
+        cont_incr, POM.IncrementalPiecewiseLinearSlopeParameter, PSY.Source)
     @test axes(incr_arr)[2] == ["tranche_1", "tranche_2"]
     for t in 1:3
         @test incr_arr["source1", "tranche_1", t] ≈ 5.0
@@ -314,9 +335,9 @@ end
     # decremental → export slopes [10, 5]
     cont_decr = _pp_build_container(sys, 1:3)
     POM.add_parameters!(
-        cont_decr, IOM.DecrementalPiecewiseLinearSlopeParameter, devs, iec_model)
+        cont_decr, POM.DecrementalPiecewiseLinearSlopeParameter, devs, iec_model)
     decr_arr = IOM.get_parameter_array(
-        cont_decr, IOM.DecrementalPiecewiseLinearSlopeParameter, PSY.Source)
+        cont_decr, POM.DecrementalPiecewiseLinearSlopeParameter, PSY.Source)
     for t in 1:3
         @test decr_arr["source1", "tranche_1", t] ≈ 10.0
         @test decr_arr["source1", "tranche_2", t] ≈ 5.0
@@ -343,8 +364,8 @@ end
     for P in (
         IOM.StartupCostParameter,
         IOM.ShutdownCostParameter,
-        IOM.IncrementalCostAtMinParameter,
-        IOM.DecrementalCostAtMinParameter,
+        POM.IncrementalCostAtMinParameter,
+        POM.DecrementalCostAtMinParameter,
     )
         @test_throws AssertionError POM._get_time_series_name(P, gen, _PP_MODEL)
     end

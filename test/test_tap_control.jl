@@ -14,11 +14,14 @@ _has_control_constraints(container) = any(
     keys(IOM.get_constraints(container)),
 )
 
-function _control_constraints(container, constraint, device_type)
-    key = IOM.ConstraintKey(constraint, device_type)
+function _control_constraints(container, ::Type{VoltageControlConstraint}, device_type)
+    key = IOM.ConstraintKey(VoltageControlConstraint, device_type)
     haskey(IOM.get_constraints(container), key) || return nothing
     return IOM.get_constraint(container, key)
 end
+
+_control_constraints(container, ::Type{ReactivePowerFlowControlConstraint}, device_type) =
+    _flow_control_constraints(container, ReactivePowerFlowControlConstraint, device_type)
 
 _variable_key(variable, device_type) = "$(nameof(variable))__$(nameof(device_type))"
 
@@ -102,14 +105,12 @@ end
                     case.device_type,
                 )
             if other !== mode
-                cons === nothing || @test isempty(axes(cons)[1])
+                cons === nothing || @test _has_no_rows(cons)
                 continue
             end
             @test cons !== nothing
             cons === nothing && continue
-            @test axes(cons)[1] == [fixture.axis_name]
-            @test size(cons) == (1, 2, length(get_time_steps(container)))
-            @test all(isassigned(cons.data, i) for i in eachindex(cons.data))
+            _test_rows_at_every_step(cons, fixture.axis_name, get_time_steps(container))
         end
     end
 end
@@ -205,7 +206,7 @@ end
         @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 
         res = IOM.OptimizationProblemOutputs(model)
-        base = IOM.get_model_base_power(res)
+        base = IOM.get_global_normalization_constant(res)
         flow = read_variable(
             res, _variable_key(FlowReactivePowerFromToVariable, case.device_type);
             table_format = TableFormat.WIDE,
@@ -310,7 +311,7 @@ end
     tr = PSY.get_component(PSY.TwoWindingTransformer, sys, "Trans1")
     circuit = PSY.get_circuit(tr)
     for shift in (-pi / 5, 0.0, pi / 6)
-        PSY.set_α!(circuit, shift)
+        PSY.set_alpha!(circuit, shift)
         PSY.set_tap!(circuit, 1.0)
         adm = PNM.branch_admittance(tr)
         for tap in (0.9, 1.0, 1.1, 1.25)
@@ -335,7 +336,7 @@ end
         )
 
         for shift in (-pi / 5, 0.0, pi / 6)
-            PSY.set_α!(star_leg, shift)
+            PSY.set_alpha!(star_leg, shift)
             PSY.set_tap!(star_leg, 1.0)
             adm = PNM.branch_admittance(winding)
             for tap in (0.9, 1.0, 1.1, 1.25)
@@ -346,7 +347,7 @@ end
                 )
             end
         end
-        PSY.set_α!(star_leg, 0.0)
+        PSY.set_alpha!(star_leg, 0.0)
         PSY.set_tap!(star_leg, 1.0)
     end
 end

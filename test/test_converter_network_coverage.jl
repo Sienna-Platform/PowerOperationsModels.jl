@@ -429,7 +429,7 @@ end
     end
 end
 
-@testset "VoltageControlConverter supports only AC_VOLTAGE among AC control modes (LPACC)" begin
+@testset "VoltageControlConverter supports both AC control modes (LPACC)" begin
     template = _converter_template(
         LPACCNetworkModel,
         DeviceModel(InterconnectingConverter, VoltageControlConverter);
@@ -440,10 +440,12 @@ end
     sys = _build_converter_sys(; loss = loss, ac_control = VSCACControlModes.AC_VOLTAGE)
     _, status = _build_converter_model(template, sys, ipopt_optimizer)
     @test status == IOM.ModelBuildStatus.BUILT
-    sys = _build_converter_sys(;
-        loss = loss, ac_control = VSCACControlModes.AC_REACTIVE_POWER,
-    )
-    _assert_ic_reactive_power_rejected(template, sys)
+    for pf in (0.9, -0.9)
+        sys = _build_converter_sys(;
+            loss = loss, ac_control = VSCACControlModes.AC_REACTIVE_POWER,
+        )
+        _assert_ic_power_factor_held(template, sys, pf)
+    end
 end
 
 # TwoTerminalVSCLine fixture: c_sys5_uc with one AC line replaced by a VSC line.
@@ -466,6 +468,12 @@ function _vsc_lpacc_sys(;
     s_base = get_base_power(sys)
     from_bus = get_from(get_arc(line))
     to_bus = get_to(get_arc(line))
+    if ac_control_from == VSCACControlModes.AC_VOLTAGE
+        set_voltage_setpoint!(from_bus, ac_setpoint_from)
+    end
+    if ac_control_to == VSCACControlModes.AC_VOLTAGE
+        set_voltage_setpoint!(to_bus, ac_setpoint_to)
+    end
     vsc = TwoTerminalVSCLine(;
         name = get_name(line),
         available = true,

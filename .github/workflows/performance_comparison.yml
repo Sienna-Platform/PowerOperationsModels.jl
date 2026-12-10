@@ -19,8 +19,8 @@ jobs:
           path: main
       - name: Run Performance Test Main
         run: |
-          julia --project=branch/test -e 'using Pkg; Pkg.develop(PackageSpec(path=joinpath(pwd(), "main"))); Pkg.instantiate()'
-          julia -t 4 --project=branch/test branch/test/performance/performance_test.jl "Main"
+          julia --project=main/test -e 'using Pkg; Pkg.develop(PackageSpec(path=joinpath(pwd(), "main"))); Pkg.instantiate()'
+          julia -t 4 --project=main/test branch/test/performance/performance_test.jl "Main"
       - name: Run Performance Test Branch
         run: |
           julia --project=branch/test -e 'using Pkg; Pkg.develop(PackageSpec(path=joinpath(pwd(), "branch"))); Pkg.instantiate()'

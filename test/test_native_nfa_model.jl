@@ -10,7 +10,7 @@
         res, "FlowActivePowerVariable__Line"; table_format = TableFormat.WIDE,
     )
     # Transportation model: every line flow respects its rating (system base → MW).
-    base = IOM.get_model_base_power(res)
+    base = IOM.get_global_normalization_constant(res)
     for line in PSY.get_components(PSY.Line, sys)
         rate_mw = PSY.get_rating(line, u"SU") * base
         col = PSY.get_name(line)
@@ -79,9 +79,9 @@ end
             @test JuMP.normalized_coefficient(con_lb[name, t], slack_ub[name, t]) == 0.0
             @test JuMP.normalized_rhs(con_lb[name, t]) == -rate
             @test JuMP.coefficient(objective, slack_ub[name, t]) ==
-                  POM.CONSTRAINT_VIOLATION_SLACK_COST
+                  IOM.CONSTRAINT_VIOLATION_SLACK_COST
             @test JuMP.coefficient(objective, slack_lb[name, t]) ==
-                  POM.CONSTRAINT_VIOLATION_SLACK_COST
+                  IOM.CONSTRAINT_VIOLATION_SLACK_COST
         end
     end
 end

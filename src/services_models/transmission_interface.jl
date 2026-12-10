@@ -6,8 +6,7 @@ get_variable_lower_bound(::Type{InterfaceFlowSlackDown}, ::PSY.TransmissionInter
 get_variable_multiplier(::Type{InterfaceFlowSlackUp}, ::Type{PSY.TransmissionInterface}, ::Type{MaxInterfaceFlow}) = 1.0
 get_variable_multiplier(::Type{InterfaceFlowSlackDown}, ::Type{PSY.TransmissionInterface}, ::Type{MaxInterfaceFlow}) = -1.0
 
-get_multiplier_value(::Type{MinInterfaceFlowLimitParameter}, d::PSY.TransmissionInterface, ::Type{MaxInterfaceFlow}) = PSY.get_min_active_power_flow_limit(d, u"SU")
-get_multiplier_value(::Type{MaxInterfaceFlowLimitParameter}, d::PSY.TransmissionInterface, ::Type{MaxInterfaceFlow}) = PSY.get_max_active_power_flow_limit(d, u"SU")
+time_series_quantity(::Type{<:Union{MinInterfaceFlowLimitParameter, MaxInterfaceFlowLimitParameter}}, ::PSY.TransmissionInterface, ::Type{MaxInterfaceFlow}) = :ActivePower
 
 #! format: On
 function get_default_time_series_names(
@@ -26,12 +25,11 @@ function get_default_attributes(
     return Dict{String, Any}()
 end
 
-function get_initial_conditions_service_model(
+initialization_formulation(
+    ::Type{<:PSY.TransmissionInterface},
+    ::Type{MaxInterfaceFlow},
     ::IOM.AbstractOptimizationModel,
-    model::ServiceModel{T, MaxInterfaceFlow},
-) where {T <: PSY.TransmissionInterface}
-    return ServiceModel(T, MaxInterfaceFlow; time_series_names = get_time_series_names(model))
-end
+) = MaxInterfaceFlow
 
 # `add_parameters!` errors on a service without the time series, so filter first.
 function _add_interface_limit_parameters!(

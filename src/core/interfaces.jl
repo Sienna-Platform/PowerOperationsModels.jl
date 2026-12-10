@@ -70,7 +70,7 @@ function add_constraints!(
     model::IOM.DeviceModel{U, F},
     network_model::IOM.NetworkModel{S},
 ) where {
-    T <: IS.Optimization.ConstraintType,
+    T <: IOM.ConstraintType,
     U <: IS.InfrastructureSystemsComponent,
     F <: IOM.AbstractDeviceFormulation,
     S,
@@ -86,7 +86,7 @@ Get the multiplier for a variable type when adding to an expression.
 Default implementation returns 1.0.
 """
 get_variable_multiplier(
-    ::Type{<:IS.Optimization.VariableType},
+    ::Type{<:IOM.VariableType},
     ::Type{<:IS.InfrastructureSystemsComponent},
     ::Type{<:IOM.AbstractDeviceFormulation},
 ) = 1.0
@@ -100,8 +100,8 @@ function get_expression_multiplier(
     ::D,
     ::Type{F},
 ) where {
-    P <: IS.Optimization.ParameterType,
-    T <: IS.Optimization.ExpressionType,
+    P <: IOM.ParameterType,
+    T <: IOM.ExpressionType,
     D <: IS.InfrastructureSystemsComponent,
     F <: IOM.AbstractDeviceFormulation,
 }
@@ -119,7 +119,7 @@ function get_multiplier_value(
     ::D,
     ::Type{F},
 ) where {
-    P <: IS.Optimization.ParameterType,
+    P <: IOM.ParameterType,
     D <: IS.InfrastructureSystemsComponent,
     F <: IOM.AbstractDeviceFormulation,
 }
@@ -129,6 +129,94 @@ function get_multiplier_value(
         "returns the multiplier in system base.",
     )
 end
+
+# The model-side factor of a time series parameter: a sign or a ratio between quantities, on
+# top of the unit conversion. Most parameters have none.
+get_multiplier_value(
+    ::Type{<:TimeSeriesParameter},
+    ::IS.InfrastructureSystemsComponent,
+    ::Type{<:IOM.AbstractDeviceFormulation},
+) = 1.0
+get_multiplier_value(
+    ::Type{<:TimeSeriesParameter},
+    ::PSY.Service,
+    ::Type{<:AbstractServiceFormulation},
+) = 1.0
+
+"""
+    time_series_quantity(::Type{P}, component, ::Type{F})
+
+The quantity that the series of time series parameter `P` holds on `component` under
+formulation `F`: `:ActivePower`, `:ReactivePower`, `:ApparentPower`, `:Energy`,
+`:VolumeFlowRate`, `:Volume` or `:Head`, or `nothing` for a series of pure numbers. Every
+time series parameter declares it. [`time_series_unit_factor`](@ref) checks the series' units labels
+against it and converts the stored values to model units.
+"""
+function time_series_quantity(
+    ::Type{P},
+    component,
+    ::Type{F},
+) where {P <: TimeSeriesParameter, F}
+    error(
+        "time_series_quantity is not declared for parameter $(nameof(P)), component " *
+        "$(nameof(typeof(component))), formulation $(nameof(F)). Declare the quantity its " *
+        "series holds, or `nothing` for a series of pure numbers.",
+    )
+end
+
+# The units the model takes each quantity in: system base for power and energy, natural
+# units for water, which has no system base.
+const _MODEL_UNITS = Dict(
+    :ActivePower => u"SU",
+    :ReactivePower => u"SU",
+    :ApparentPower => u"SU",
+    :Energy => u"SU*hr",
+    :VolumeFlowRate => u"m^3/s",
+    :Volume => u"km^3",
+    :Head => u"m",
+)
+
+_unit_factor(component, md::IS.TimeSeriesMetadata, q::Symbol) =
+    PSY.get_time_series_conversion_factor(component, md, _MODEL_UNITS[q]; quantity = q)
+
+_is_reactive_power_series(md::IS.TimeSeriesMetadata) =
+    PSY.get_time_series_quantity(md) === :ReactivePower
+
+"""
+The ratio a reactive-power parameter applies to an active-power profile under formulation
+`F`: the device's reactive-to-active power ratio.
+"""
+function reactive_to_active_ratio end
+
+"""
+Factor that converts the stored values of the series described by `md` into the model units
+of the quantity [`time_series_quantity`](@ref) declares for `P`. A reactive-power parameter
+also takes an active-power profile, converted as active power and scaled by
+[`reactive_to_active_ratio`](@ref).
+"""
+function time_series_unit_factor(
+    ::Type{P},
+    component,
+    ::Type{F},
+    md::IS.TimeSeriesMetadata,
+) where {P <: TimeSeriesParameter, F}
+    q = time_series_quantity(P, component, F)
+    isnothing(q) && return 1.0
+    if q === :ReactivePower && !_is_reactive_power_series(md)
+        return _unit_factor(component, md, :ActivePower) *
+               reactive_to_active_ratio(component, F)
+    end
+    return _unit_factor(component, md, q)
+end
+
+"The multiplier a time series parameter stores for `component`: the model-side factor times the unit factor."
+time_series_multiplier(
+    ::Type{P},
+    component,
+    ::Type{F},
+    md::IS.TimeSeriesMetadata,
+) where {P, F} =
+    get_multiplier_value(P, component, F) * time_series_unit_factor(P, component, F, md)
 
 """
 Default fallback for `add_power_flow_data!`: a no-op unless a power flow evaluator is
@@ -194,6 +282,9 @@ end
 "Return the wrapped power-flow model from a `PowerFlowEvaluator`."
 get_power_flow_model(ev::PowerFlowEvaluator) = ev.model
 
+_needs_balance_contributions(::IOM.AbstractEvaluator) = false
+_needs_balance_contributions(::PowerFlowEvaluator) = true
+
 function _check_power_flow_loaded(::PowerFlowEvaluator)
     error(
         "PowerFlows extension not loaded; add `using PowerFlows` to enable " *
@@ -226,15 +317,23 @@ function power_flow_evaluations(ev::T) where {T}
 end
 
 """
-Get the device model to use for initialization.
-"""
-get_initial_conditions_device_model(
-    ::IOM.AbstractOptimizationModel,
-    model::IOM.DeviceModel{T, IOM.FixedOutput},
-) where {T <: PSY.Device} = model
+    initialization_formulation(::Type{D}, ::Type{F}, model) -> Type
 
-get_initial_conditions_device_model(
+Formulation of component type `D` in the initialization model when `model` uses formulation
+`F`. POM builds the initialization `DeviceModel` or `ServiceModel` from it. That model keeps
+the slacks, slack penalty, time series names, attributes and subsystem of the user's model,
+carries no feedforwards, duals, events or outages, and switches off the device attributes in
+`INITIALIZATION_DISABLED_ATTRIBUTES` (`"energy_target"`, `"hydro_target"`, `"hydro_budget"`).
+"""
+initialization_formulation(
+    ::Type{<:PSY.Device},
+    ::Type{IOM.FixedOutput},
     ::IOM.AbstractOptimizationModel,
-    ::IOM.DeviceModel{T, D},
-) where {T <: PSY.Device, D <: IOM.AbstractDeviceFormulation} =
-    error("`get_initial_conditions_device_model` must be implemented for $T and $D")
+) = IOM.FixedOutput
+
+initialization_formulation(
+    ::Type{D},
+    ::Type{F},
+    ::IOM.AbstractOptimizationModel,
+) where {D <: PSY.Device, F <: IOM.AbstractDeviceFormulation} =
+    error("`initialization_formulation` must be implemented for $D and $F")

@@ -1,20 +1,9 @@
 #################################################################################
 # Market Bid / Import-Export Cost Plumbing
 #
-# PSY-specific plumbing moved out of IOM's `objective_function/value_curve_cost.jl`.
-# Responsibilities:
-#   * Accessor wrappers that resolve MBC / IEC offer curves (static + time-series).
-#   * Cost detection predicates (_has_market_bid_cost / _has_import_export_cost).
-#   * Parameter-field dispatch tables over PSY getter functions.
-#   * Component-level validation (validate_occ_component, curvity checks).
-#   * Parameter processing orchestration (process_market_bid_parameters!,
-#     process_import_export_parameters!).
-#   * Static PWL data retrieval (_get_raw_pwl_data for CostCurve{PiecewiseIncrementalCurve}).
-#   * The static add_pwl_term_delta! / add_variable_cost_to_objective! / VOM cost path.
-#
-# IOM owns the generic OfferDirection dispatch table, _consider_parameter, the
-# TS-backed add_variable_cost_to_objective! path, and the delta PWL primitives
-# (add_pwl_variables_delta!, add_pwl_constraint_delta!, get_pwl_cost_expression_delta).
+# This file holds the PSY-specific code for market bid (MBC) and import-export (IEC) costs:
+# offer curve accessors, cost detection predicates, parameter field tables, validation,
+# parameter processing, and the VOM cost objective entry points.
 #################################################################################
 
 #################################################################################
@@ -38,112 +27,116 @@ get_output_offer_curves(cost::MBC_TYPES) = PSY.get_incremental_offer_curves(cost
 get_input_offer_curves(cost::IEC_TYPES) = PSY.get_export_offer_curves(cost)
 get_input_offer_curves(cost::MBC_TYPES) = PSY.get_decremental_offer_curves(cost)
 
-# 2-argument getters: resolve time series if needed, return static curve(s).
-# Static types: delegate to 1-arg getter (no resolution needed).
-get_output_offer_curves(
-    ::IS.InfrastructureSystemsComponent,
-    cost::PSY.ImportExportCost;
-    kwargs...,
-) = PSY.get_import_offer_curves(cost)
-get_output_offer_curves(
-    ::IS.InfrastructureSystemsComponent,
-    cost::PSY.MarketBidCost;
-    kwargs...,
-) = PSY.get_incremental_offer_curves(cost)
-get_input_offer_curves(
-    ::IS.InfrastructureSystemsComponent,
-    cost::PSY.ImportExportCost;
-    kwargs...,
-) = PSY.get_export_offer_curves(cost)
-get_input_offer_curves(
-    ::IS.InfrastructureSystemsComponent,
-    cost::PSY.MarketBidCost;
-    kwargs...,
-) = PSY.get_decremental_offer_curves(cost)
-# TS types: resolve via PSY's 2-arg getters.
-get_output_offer_curves(
-    component::IS.InfrastructureSystemsComponent,
-    cost::PSY.ImportExportTimeSeriesCost;
-    kwargs...,
-) = PSY.get_import_variable_cost(component, cost; kwargs...)
-get_output_offer_curves(
-    component::IS.InfrastructureSystemsComponent,
-    cost::PSY.MarketBidTimeSeriesCost;
-    kwargs...,
-) = PSY.get_incremental_variable_cost(component, cost; kwargs...)
-get_input_offer_curves(
-    component::IS.InfrastructureSystemsComponent,
-    cost::PSY.ImportExportTimeSeriesCost;
-    kwargs...,
-) = PSY.get_export_variable_cost(component, cost; kwargs...)
-get_input_offer_curves(
-    component::IS.InfrastructureSystemsComponent,
-    cost::PSY.MarketBidTimeSeriesCost;
-    kwargs...,
-) = PSY.get_decremental_variable_cost(component, cost; kwargs...)
+######################### get_pwl_cost_curve ##############################
 
-######################### get_offer_curves(direction, ...) ##############################
-
-# direction and device:
-get_offer_curves(::IOM.DecrementalOffer, device::PSY.StaticInjection) =
+get_pwl_cost_curve(::DecrementalOffer, device::PSY.StaticInjection) =
     get_input_offer_curves(PSY.get_operation_cost(device))
-get_offer_curves(::IOM.IncrementalOffer, device::PSY.StaticInjection) =
+get_pwl_cost_curve(::IncrementalOffer, device::PSY.StaticInjection) =
     get_output_offer_curves(PSY.get_operation_cost(device))
-IOM.get_initial_input(::IOM.DecrementalOffer, device::PSY.StaticInjection) =
-    IS.get_initial_input(
-        IS.get_value_curve(get_input_offer_curves(PSY.get_operation_cost(device))),
+
+# The ORDC curve is on the `variable` field of the reserve, not split by direction.
+get_pwl_cost_curve(::OfferDirection, service::PSY.AbstractReserve) =
+    PSY.get_variable(service)
+
+get_initial_input(dir::OfferDirection, device::PSY.StaticInjection) =
+    IS.get_initial_input(IS.get_value_curve(get_pwl_cost_curve(dir, device)))
+
+# `(breakpoints, slopes)` of `curve` at time step `t`, on the system base.
+function _get_pwl_data(
+    dir::OfferDirection,
+    container::OptimizationContainer,
+    component::C,
+    curve::IS.CostCurve,
+    t::Int,
+) where {C <: PSY.Component}
+    return IOM.get_pwl_data(
+        dir,
+        container,
+        C,
+        PSY.get_name(component),
+        curve,
+        units_scaling_multiplier(container, component, curve),
+        t,
     )
-IOM.get_initial_input(::IOM.IncrementalOffer, device::PSY.StaticInjection) =
-    IS.get_initial_input(
-        IS.get_value_curve(get_output_offer_curves(PSY.get_operation_cost(device))),
+end
+
+"""
+    add_pwl_cost_term!(dir, container, component, ::Type{V}, ::Type{F})
+
+Add the piecewise linear offer cost of `component` for each time step. `V` is the type of
+the priced variable and `F` is the formulation type. The function reads the curve that
+`get_pwl_cost_curve` returns for `dir`, computes the units scaling multiplier of the curve,
+and calls the IOM driver.
+"""
+function add_pwl_cost_term!(
+    dir::OfferDirection,
+    container::OptimizationContainer,
+    component::PSY.Component,
+    ::Type{V},
+    ::Type{F},
+) where {
+    V <: VariableType,
+    F <: Union{AbstractDeviceFormulation, AbstractServiceFormulation},
+}
+    curve = get_pwl_cost_curve(dir, component)
+    add_pwl_cost_term!(
+        dir,
+        container,
+        component,
+        V,
+        F,
+        curve,
+        units_scaling_multiplier(container, component, curve),
     )
+    return
+end
 
 # direction and cost curve (needed for VOM code path):
-get_offer_curves(::IOM.DecrementalOffer, op_cost::PSY.OfferCurveCost) =
+get_offer_curves(::DecrementalOffer, op_cost::PSY.OfferCurveCost) =
     get_input_offer_curves(op_cost)
-get_offer_curves(::IOM.IncrementalOffer, op_cost::PSY.OfferCurveCost) =
+get_offer_curves(::IncrementalOffer, op_cost::PSY.OfferCurveCost) =
     get_output_offer_curves(op_cost)
 
-# direction and operating reserve demand curve (ORDC) reserve service: the curve is on the
-# `variable` field (a CostCurve, static or time-series-backed) rather than split
-# across incremental/decremental sides. Direction is irrelevant to the lookup; the
-# service-side direction trait (`_reserve_offer_direction`) is decremental.
-get_offer_curves(
-    ::IOM.OfferDirection,
-    service::PSY.AbstractReserve,
-) = PSY.get_variable(service)
-
 #################################################################################
-# Section 3: _get_parameter_field Dispatch Table
+# Section 3: get_parameter_field Dispatch Table
 # Maps parameter types to PSY getter functions.
 #################################################################################
 
-IOM._get_parameter_field(::Type{<:StartupCostParameter}, op_cost) =
+get_parameter_field(::Type{<:StartupCostParameter}, op_cost::PSY.OperationalCost) =
     PSY.get_start_up(op_cost)
-IOM._get_parameter_field(::Type{<:ShutdownCostParameter}, op_cost) =
+get_parameter_field(::Type{<:ShutdownCostParameter}, op_cost::PSY.OperationalCost) =
     PSY.get_shut_down(op_cost)
-IOM._get_parameter_field(::Type{<:IncrementalCostAtMinParameter}, op_cost) =
+get_parameter_field(::Type{<:IncrementalCostAtMinParameter}, op_cost::PSY.OfferCurveCost) =
     IS.get_initial_input(IS.get_value_curve(get_output_offer_curves(op_cost)))
-IOM._get_parameter_field(::Type{<:DecrementalCostAtMinParameter}, op_cost) =
+get_parameter_field(::Type{<:DecrementalCostAtMinParameter}, op_cost::PSY.OfferCurveCost) =
     IS.get_initial_input(IS.get_value_curve(get_input_offer_curves(op_cost)))
-IOM._get_parameter_field(
+get_parameter_field(
     ::Type{
         <:Union{
             IncrementalPiecewiseLinearSlopeParameter,
             IncrementalPiecewiseLinearBreakpointParameter,
         },
     },
-    op_cost,
+    op_cost::PSY.OfferCurveCost,
 ) = get_output_offer_curves(op_cost)
-IOM._get_parameter_field(
+get_parameter_field(
     ::Type{
         <:Union{
             DecrementalPiecewiseLinearSlopeParameter,
             DecrementalPiecewiseLinearBreakpointParameter,
         },
     },
-    op_cost,
+    op_cost::PSY.OfferCurveCost,
 ) = get_input_offer_curves(op_cost)
+get_parameter_field(
+    ::Type{
+        <:Union{
+            CostCurvePiecewiseLinearSlopeParameter,
+            CostCurvePiecewiseLinearBreakpointParameter,
+        },
+    },
+    op_cost::PSY.OperationalCost,
+) = PSY.get_variable_operation_cost(op_cost)
 
 #################################################################################
 # Section 4: Device Cost Detection Predicates (generic)
@@ -159,6 +152,23 @@ _has_import_export_cost(device::PSY.Source) =
     _has_import_export_cost(PSY.get_operation_cost(device))
 _has_import_export_cost(::IEC_TYPES) = true
 _has_import_export_cost(::PSY.OperationalCost) = false
+
+# A plain time series CostCurve (not an offer) gets the CostCurveSense parameters.
+_has_ts_cost_curve(device::PSY.StaticInjection) =
+    _has_ts_cost_curve(device, PSY.get_operation_cost(device))
+_has_ts_cost_curve(::PSY.RenewableNonDispatch) = false
+_has_ts_cost_curve(::PSY.PowerLoad) = false
+_has_ts_cost_curve(::PSY.StaticInjection, ::PSY.OfferCurveCost) = false
+_has_ts_cost_curve(::PSY.StaticInjection, ::PSY.HydroReservoirCost) = false
+_has_ts_cost_curve(::PSY.StaticInjection, cost::PSY.OperationalCost) =
+    _is_ts_pwl_curve(PSY.get_variable_operation_cost(cost))
+
+_has_ts_cost_curve(::PSY.StaticInjection, cost::PSY.StorageCost) =
+    _is_ts_pwl_curve(PSY.get_charge_variable_cost(cost)) ||
+    _is_ts_pwl_curve(PSY.get_discharge_variable_cost(cost))
+
+_is_ts_pwl_curve(::PSY.CostCurve{<:PSY.TimeSeriesPiecewiseIncrementalCurve}) = true
+_is_ts_pwl_curve(::IS.ProductionVariableCostCurve) = false
 
 _has_offer_curve_cost(device::IS.InfrastructureSystemsComponent) =
     _has_market_bid_cost(device) || _has_import_export_cost(device)
@@ -190,44 +200,7 @@ IOM.is_time_variant_proportional(::PSY.ImportExportTimeSeriesCost) = true
 # Section 6: Validation
 #################################################################################
 
-function IOM.validate_occ_breakpoints_slopes(
-    device::PSY.StaticInjection,
-    dir::IOM.OfferDirection,
-)
-    offer_curves = get_offer_curves(dir, device)
-    _validate_occ_curves(device, dir, offer_curves)
-end
-
-# Static: validate convexity/concavity and cost-type-specific constraints
-function _validate_occ_curves(
-    device::PSY.StaticInjection,
-    dir::IOM.OfferDirection,
-    cost_curve::IS.CostCurve{IS.PiecewiseIncrementalCurve},
-)
-    device_name = IS.get_name(device)
-    cost_curve_name = nameof(typeof(PSY.get_operation_cost(device)))
-    IOM.curvity_check(dir, cost_curve) ||
-        throw(
-            ArgumentError(
-                "$(uppercasefirst(string(dir))) $cost_curve_name for component $(device_name) is non-$(IOM.expected_curvity(dir))",
-            ),
-        )
-    _validate_occ_subtype(PSY.get_operation_cost(device), dir, cost_curve, device_name)
-end
-
-# TS-backed: validated at parameter population time, not here
-_validate_occ_curves(::PSY.StaticInjection, ::IOM.OfferDirection,
-    ::IS.CostCurve{<:IS.TimeSeriesPiecewiseIncrementalCurve}) = nothing
-
-_validate_occ_subtype(::PSY.MarketBidCost, ::IOM.OfferDirection, ::IS.CostCurve, args...) =
-    nothing
-
-function _validate_occ_subtype(
-    ::PSY.ImportExportCost,
-    ::IOM.OfferDirection,
-    curve::IS.CostCurve,
-    args...,
-)
+function _validate_import_export_curve(curve::IS.CostCurve{IS.PiecewiseIncrementalCurve})
     !iszero(IS.get_vom_cost(curve)) && throw(
         ArgumentError(
             "For ImportExportCost, VOM cost must be zero.",
@@ -246,69 +219,179 @@ function _validate_occ_subtype(
             ),
         )
     end
+    return
 end
 
-function IOM.validate_occ_component(
+expected_curvature(::IncrementalOffer) = "convex"
+expected_curvature(::DecrementalOffer) = "concave"
+expected_curvature(::CostCurveSense) = "convex"
+
+"Throw an `ArgumentError` for a PWL cost curve whose curvature does not fit `dir`."
+function throw_pwl_curvature_error(
+    dir::IOM.AbstractPiecewiseLinearCostSense,
+    component::PSY.Component,
+    suffix::String,
+)
+    throw(
+        ArgumentError(
+            "$(uppercasefirst(string(dir))) cost curve for " *
+            "$(nameof(typeof(component))) $(PSY.get_name(component)) " *
+            "is non-$(expected_curvature(dir))$suffix",
+        ),
+    )
+end
+
+"""
+    validate_pwl_cost_curve(dir, device)
+
+Check that the offer curve that `dir` selects for `device` has the curvature that the
+objective needs: convex for an incremental offer, concave for a decremental offer. The curve
+must be static; the parameter code checks a time series curve at each time step. Throw
+`ArgumentError` on a wrong curvature.
+"""
+function validate_pwl_cost_curve(dir::OfferDirection, device::PSY.StaticInjection)
+    _validate_pwl_cost_curve(dir, device, get_pwl_cost_curve(dir, device))
+    return
+end
+
+function _validate_pwl_cost_curve(
+    dir::OfferDirection,
+    component::PSY.Component,
+    curve::IS.CostCurve{IS.PiecewiseIncrementalCurve},
+)
+    data = IS.get_function_data(IS.get_value_curve(curve))
+    if !IOM.validate_pwl_cost_data(dir, data)
+        throw_pwl_curvature_error(dir, component, "")
+    end
+    return
+end
+
+# One curve for each time step. The error names the first step with a wrong curvature.
+function _validate_pwl_cost_series(
+    dir::IOM.AbstractPiecewiseLinearCostSense,
+    component::PSY.Component,
+    series::AbstractVector{IS.PiecewiseStepData},
+)
+    for (t, data) in enumerate(series)
+        if !IOM.validate_pwl_cost_data(dir, data)
+            throw_pwl_curvature_error(dir, component, " at time step $t")
+        end
+    end
+    return
+end
+
+function _validate_offer_breakpoints(dir::OfferDirection, device::PSY.StaticInjection)
+    op_cost = PSY.get_operation_cost(device)
+    # A time series curve is checked at each time step when its parameter is filled.
+    if !_has_parameter_time_series(op_cost)
+        _validate_static_offer(dir, device, op_cost)
+    end
+    return
+end
+
+_validate_static_offer(
+    dir::OfferDirection,
+    device::PSY.StaticInjection,
+    ::PSY.MarketBidCost,
+) =
+    validate_pwl_cost_curve(dir, device)
+
+function _validate_static_offer(
+    dir::OfferDirection,
+    device::PSY.StaticInjection,
+    ::PSY.ImportExportCost,
+)
+    validate_pwl_cost_curve(dir, device)
+    _validate_import_export_curve(get_pwl_cost_curve(dir, device))
+    return
+end
+
+_validate_startup_cost(::Float64, ::PSY.StaticInjection) = nothing
+
+function _validate_startup_cost(
+    ::Union{NTuple{3, Float64}, PSY.StartUpStages},
+    device::PSY.StaticInjection,
+)
+    @warn "Multi-start costs detected for non-multi-start unit $(IS.get_name(device)), will take the maximum"
+    return
+end
+
+function _validate_startup_cost(startup, device::PSY.StaticInjection)
+    throw(
+        ArgumentError(
+            "Expected Float64, NTuple{3, Float64}, or StartUpStages startup cost but got $(typeof(startup)) for $(IS.get_name(device))",
+        ),
+    )
+end
+
+_validate_shutdown_cost(::IS.LinearCurve, ::PSY.StaticInjection) = nothing
+_validate_shutdown_cost(::Float64, ::PSY.StaticInjection) = nothing
+
+function _validate_shutdown_cost(shutdown, device::PSY.StaticInjection)
+    throw(
+        ArgumentError(
+            "Expected Float64 or LinearCurve shutdown cost but got $(typeof(shutdown)) for $(IS.get_name(device))",
+        ),
+    )
+end
+
+function validate_occ_component(
     ::Type{<:StartupCostParameter},
     device::PSY.StaticInjection,
 )
     op_cost = PSY.get_operation_cost(device)
     # TS types are validated at parameter population time
     IOM._is_time_series_cost(op_cost) && return
-    startup = PSY.get_start_up(op_cost)
-    if startup isa Union{NTuple{3, Float64}, PSY.StartUpStages}
-        @warn "Multi-start costs detected for non-multi-start unit $(IS.get_name(device)), will take the maximum"
-    elseif !(startup isa Float64)
-        throw(
-            ArgumentError(
-                "Expected Float64, NTuple{3, Float64}, or StartUpStages startup cost but got $(typeof(startup)) for $(IS.get_name(device))",
-            ),
-        )
-    end
+    _validate_startup_cost(PSY.get_start_up(op_cost), device)
     return
 end
 
-function IOM.validate_occ_component(
+function validate_occ_component(
     ::Type{<:ShutdownCostParameter},
     device::PSY.StaticInjection,
 )
     op_cost = PSY.get_operation_cost(device)
     # TS types are validated at parameter population time
     IOM._is_time_series_cost(op_cost) && return
-    # Static MBC: shut_down is LinearCurve; ThermalGenerationCost: shut_down is Float64
-    shutdown = PSY.get_shut_down(op_cost)
-    if shutdown isa IS.LinearCurve
-        return  # valid
-    elseif shutdown isa Float64
-        return  # valid (e.g. ThermalGenerationCost)
-    else
-        throw(
-            ArgumentError(
-                "Expected Float64 or LinearCurve shutdown cost but got $(typeof(shutdown)) for $(IS.get_name(device))",
-            ),
-        )
-    end
+    _validate_shutdown_cost(PSY.get_shut_down(op_cost), device)
+    return
 end
 
-# Consistency of initial_input vs offer curves is guaranteed by the static/TS type split
-IOM.validate_occ_component(::Type{<:AbstractCostAtMinParameter}, ::PSY.StaticInjection) =
-    nothing
-
-IOM.validate_occ_component(
+validate_occ_component(
     ::Type{<:IncrementalPiecewiseLinearBreakpointParameter},
     device::PSY.StaticInjection,
-) = IOM.validate_occ_breakpoints_slopes(device, IOM.IncrementalOffer())
+) = _validate_offer_breakpoints(IncrementalOffer(), device)
 
-IOM.validate_occ_component(
+validate_occ_component(
     ::Type{<:DecrementalPiecewiseLinearBreakpointParameter},
     device::PSY.StaticInjection,
-) = IOM.validate_occ_breakpoints_slopes(device, IOM.DecrementalOffer())
+) = _validate_offer_breakpoints(DecrementalOffer(), device)
 
-# Slope and breakpoint validations are done together, nothing to do here
-IOM.validate_occ_component(
-    ::Type{<:AbstractPiecewiseLinearSlopeParameter},
+"""
+Validate the `MarketBidCost` of `device` for the offer sides that `incremental` and
+`decremental` select. The breakpoint check also covers the slopes, which share the curve.
+"""
+validate_market_bid_cost(
     device::PSY.StaticInjection,
-) = nothing
+    incremental::Bool,
+    decremental::Bool,
+) = _validate_market_bid_offers(device, incremental, decremental)
+
+function _validate_market_bid_offers(
+    device::PSY.StaticInjection,
+    incremental::Bool,
+    decremental::Bool,
+)
+    validate_occ_component(StartupCostParameter, device)
+    validate_occ_component(ShutdownCostParameter, device)
+    if incremental
+        validate_occ_component(IncrementalPiecewiseLinearBreakpointParameter, device)
+    end
+    if decremental
+        validate_occ_component(DecrementalPiecewiseLinearBreakpointParameter, device)
+    end
+    return
+end
 
 #################################################################################
 # Section 7: Parameter Processing Orchestration
@@ -317,15 +400,11 @@ IOM.validate_occ_component(
 function _process_occ_parameters_helper(
     ::Type{P},
     container::OptimizationContainer,
-    model,
-    devices,
-) where {P <: ParameterType}
-    for device in devices
-        IOM.validate_occ_component(P, device)
-    end
+    model::DeviceModel{D},
+    devices::Vector{D},
+) where {P <: ParameterType, D <: PSY.StaticInjection}
     if IOM._consider_parameter(P, container, model)
-        ts_devices =
-            filter(device -> _has_parameter_time_series(device), devices)
+        ts_devices = [d for d in devices if _has_parameter_time_series(d)]
         (length(ts_devices) > 0) && add_parameters!(container, P, ts_devices, model)
     end
 end
@@ -333,10 +412,14 @@ end
 "Validate ImportExportCosts and add the appropriate parameters"
 function process_import_export_parameters!(
     container::OptimizationContainer,
-    devices_in,
-    model::DeviceModel,
-)
+    devices_in::Union{Vector{D}, IS.FlattenIteratorWrapper{D}},
+    model::DeviceModel{D},
+) where {D <: PSY.StaticInjection}
     devices = [d for d in devices_in if _has_import_export_cost(d)]
+    for device in devices
+        _validate_offer_breakpoints(IncrementalOffer(), device)
+        _validate_offer_breakpoints(DecrementalOffer(), device)
+    end
 
     for param in (
         IncrementalPiecewiseLinearSlopeParameter,
@@ -348,16 +431,121 @@ function process_import_export_parameters!(
     end
 end
 
-"Validate MarketBidCosts and add the appropriate parameters"
-function process_market_bid_parameters!(
+function _throw_unsupported_ts_cost_curve(component::PSY.Component, detail::String)
+    throw(
+        ArgumentError(
+            "A time series PWL cost curve is not supported for " *
+            "$(nameof(typeof(component))) $(PSY.get_name(component)): $detail",
+        ),
+    )
+end
+
+# CostCurveSense enters the objective with a positive sign.
+function _check_cost_curve_sign(
+    multiplier::Float64,
+    device::PSY.Component,
+    ::Type{F},
+) where {F <: AbstractDeviceFormulation}
+    if multiplier != IOM.get_objective_sign(CostCurveSense())
+        _throw_unsupported_ts_cost_curve(
+            device,
+            "$(nameof(F)) has a negative objective sign.",
+        )
+    end
+    return
+end
+
+function _check_ts_cost_curve_support(
+    device::D,
+    ::Type{F},
+) where {D <: PSY.Component, F <: AbstractDeviceFormulation}
+    V = get_pwl_priced_variable(CostCurveSense(), D, F)
+    _check_ts_cost_curve_support(pwl_offset_kind(D, V, F), device, V, F)
+    return
+end
+
+# CostCurveSense has no parameter for the cost at minimum power.
+_check_ts_cost_curve_support(
+    ::OnVariablePWLOffset,
+    device::PSY.Component,
+    ::Type{<:VariableType},
+    ::Type{<:AbstractDeviceFormulation},
+) = _throw_unsupported_ts_cost_curve(
+    device,
+    "the formulation prices the curve at minimum power. Use a MarketBidTimeSeriesCost.",
+)
+
+function _check_ts_cost_curve_support(
+    ::PWLOffsetKind,
+    device::PSY.Component,
+    ::Type{V},
+    ::Type{F},
+) where {V <: VariableType, F <: AbstractDeviceFormulation}
+    _check_cost_curve_sign(objective_function_multiplier(V, F), device, F)
+    return
+end
+
+# The charge and the discharge curves would share one parameter container.
+_check_ts_cost_curve_support(
+    device::PSY.Storage,
+    ::Type{<:AbstractDeviceFormulation},
+) = _throw_unsupported_ts_cost_curve(
+    device,
+    "the charge and discharge curves share one parameter container. " *
+    "Use a MarketBidTimeSeriesCost.",
+)
+
+# The shift up and the shift down variables have no priced variable for a plain curve.
+_check_ts_cost_curve_support(device::PSY.ShiftablePowerLoad, ::Type{PowerLoadShift}) =
+    _throw_unsupported_ts_cost_curve(
+        device,
+        "the shift up and shift down variables have no single priced variable.",
+    )
+
+# The breakpoint parameter validates the curve data when it fills the parameter.
+function _process_cost_curve_parameters!(
     container::OptimizationContainer,
-    devices_in,
-    model::DeviceModel,
+    devices_in::Union{Vector{D}, IS.FlattenIteratorWrapper{D}},
+    model::DeviceModel{D, F},
+) where {D <: PSY.Component, F <: AbstractDeviceFormulation}
+    devices = [d for d in devices_in if _has_ts_cost_curve(d)]
+    isempty(devices) && return
+    for device in devices
+        _check_ts_cost_curve_support(device, F)
+    end
+    add_parameters!(container, CostCurvePiecewiseLinearSlopeParameter, devices, model)
+    add_parameters!(container, CostCurvePiecewiseLinearBreakpointParameter, devices, model)
+    return
+end
+
+# A FixedOutput device has no cost in the model, so it needs no cost curve parameters.
+function _process_cost_curve_parameters!(
+    ::OptimizationContainer,
+    ::Union{Vector{D}, IS.FlattenIteratorWrapper{D}},
+    ::DeviceModel{D, FixedOutput},
+) where {D <: PSY.Device}
+    return
+end
+
+"""
+Add the parameters of the time series cost curves of `devices_in`. A plain time series
+`CostCurve` gets the [`CostCurveSense`](@ref) parameters. The function validates a
+`MarketBidCost`. It adds the offer parameters of the sides that `incremental` and
+`decremental` select.
+"""
+function process_cost_parameters!(
+    container::OptimizationContainer,
+    devices_in::Union{Vector{D}, IS.FlattenIteratorWrapper{D}},
+    model::DeviceModel{D},
     incremental::Bool = true,
     decremental::Bool = false,
-)
+) where {D <: PSY.StaticInjection}
+    _process_cost_curve_parameters!(container, devices_in, model)
     devices = [d for d in devices_in if _has_market_bid_cost(d)]
     isempty(devices) && return
+    for device in devices
+        validate_market_bid_cost(device, incremental, decremental)
+    end
 
     for param in (
         StartupCostParameter,
@@ -386,133 +574,13 @@ function process_market_bid_parameters!(
 end
 
 #################################################################################
-# Section 10: Static-curve PWL Data Retrieval
-# (The TS-curve branch lives in IOM because it only uses IS types.)
-#################################################################################
-
-function IOM._get_pwl_data(
-    dir::IOM.OfferDirection,
-    container::OptimizationContainer,
-    component::T,
-    time::Int;
-    meta = IOM.CONTAINER_KEY_EMPTY_META,
-) where {T <: IS.InfrastructureSystemsComponent}
-    name = IS.get_name(component)
-    cost_data = get_offer_curves(dir, component)
-    breakpoint_cost_component, slope_cost_component, unit_system =
-        IOM._get_raw_pwl_data(dir, container, T, name, cost_data, time; meta = meta)
-
-    breakpoints, slopes = IOM.get_piecewise_curve_per_system_unit(
-        breakpoint_cost_component,
-        slope_cost_component,
-        unit_system,
-        get_model_base_power(container),
-        PSY.get_base_power(component, u"NU"),
-    )
-    return breakpoints, slopes
-end
-
-# static curve: read directly from the cost curve. `meta` is accepted (and
-# ignored) so the kwarg threaded by `_get_pwl_data` resolves for either branch.
-function IOM._get_raw_pwl_data(
-    ::IOM.OfferDirection,
-    ::OptimizationContainer,
-    ::Type{<:IS.InfrastructureSystemsComponent},
-    ::String,
-    cost_data::IS.CostCurve{IS.PiecewiseIncrementalCurve},
-    ::Int;
-    meta = IOM.CONTAINER_KEY_EMPTY_META,
-)
-    cost_component = IS.get_function_data(IS.get_value_curve(cost_data))
-    return IS.get_x_coords(cost_component),
-    IS.get_y_coords(cost_component),
-    IS.get_power_units(cost_data)
-end
-
-#################################################################################
 # Section 11: Static PSY.OfferCurveCost objective entry points
 #################################################################################
-
-"""
-Add PWL objective terms using the **delta (incremental/block-offer) formulation** for
-static (non-time-series-backed) PSY.OfferCurveCost cost functions.
-"""
-function IOM.add_pwl_term_delta!(
-    dir::IOM.OfferDirection,
-    container::OptimizationContainer,
-    component::T,
-    ::PSY.OfferCurveCost,
-    ::Type{U},
-    ::Type{V},
-) where {
-    T <: IS.InfrastructureSystemsComponent,
-    U <: VariableType,
-    V <: AbstractDeviceFormulation,
-}
-    W = IOM._block_offer_var(dir)
-    X = IOM._block_offer_constraint(dir)
-
-    name = IS.get_name(component)
-    resolution = get_resolution(container)
-    dt = Dates.value(resolution) / MILLISECONDS_IN_HOUR
-    time_steps = get_time_steps(container)
-    is_variant = IOM.is_time_variant(get_offer_curves(dir, component))
-    # Static offer curves are time-invariant: compute breakpoints/slopes once.
-    static_breakpoints, static_slopes = if is_variant
-        (Float64[], Float64[])
-    else
-        IOM._get_pwl_data(dir, container, component, first(time_steps))
-    end
-    for t in time_steps
-        breakpoints, slopes = if is_variant
-            IOM._get_pwl_data(dir, container, component, t)
-        else
-            (static_breakpoints, static_slopes)
-        end
-        pwl_vars =
-            add_pwl_variables_delta!(
-                container,
-                W,
-                T,
-                name,
-                t,
-                length(slopes);
-                upper_bound = Inf,
-            )
-        add_pwl_constraint_delta!(
-            container,
-            component,
-            U,
-            V,
-            breakpoints,
-            pwl_vars,
-            t,
-            X,
-        )
-        pwl_cost =
-            get_pwl_cost_expression_delta(pwl_vars, slopes, IOM._objective_sign(dir) * dt)
-
-        add_cost_to_expression!(
-            container,
-            ProductionCostExpression,
-            pwl_cost,
-            T,
-            name,
-            t,
-        )
-
-        if is_variant
-            IOM.add_to_objective_variant_expression!(container, pwl_cost)
-        else
-            IOM.add_to_objective_invariant_expression!(container, pwl_cost)
-        end
-    end
-end
 
 function IOM.add_variable_cost_to_objective!(
     container::OptimizationContainer,
     ::Type{T},
-    component::IS.InfrastructureSystemsComponent,
+    component::PSY.Component,
     cost_function::PSY.OfferCurveCost,
     ::Type{U},
 ) where {T <: VariableType, U <: AbstractDeviceFormulation}
@@ -520,127 +588,37 @@ function IOM.add_variable_cost_to_objective!(
     @debug "Market Bid" _group = LOG_GROUP_COST_FUNCTIONS component_name
     # Build-context form, as above: presence-only would reject the inert series a one-sided
     # bid stores on its unoffered side.
-    if IOM.is_nontrivial_offer(container, component, get_input_offer_curves(cost_function))
+    if IOM.is_nontrivial_curve(
+        container,
+        component,
+        get_input_offer_curves(cost_function),
+    )
         throw(
             ArgumentError(
                 "Component $(component_name) is not allowed to participate as a demand.",
             ),
         )
     end
-    IOM.add_pwl_term_delta!(
-        IOM.IncrementalOffer(),
-        container,
-        component,
-        cost_function,
-        T,
-        U,
-    )
+    add_pwl_cost_term!(IncrementalOffer(), container, component, T, U)
     return
 end
 
 # Default: most formulations use incremental offers
-IOM._vom_offer_direction(::Type{<:AbstractDeviceFormulation}) = IOM.IncrementalOffer()
+_vom_offer_direction(::Type{<:AbstractDeviceFormulation}) = IncrementalOffer()
 
-function IOM.add_vom_cost_to_objective!(
+function add_vom_cost_to_objective!(
     container::OptimizationContainer,
     ::Type{T},
-    component::IS.InfrastructureSystemsComponent,
+    component::PSY.Component,
     op_cost::PSY.OfferCurveCost,
     ::Type{U},
 ) where {T <: VariableType, U <: AbstractDeviceFormulation}
-    dir = IOM._vom_offer_direction(U)
+    dir = _vom_offer_direction(U)
     cost_curves = get_offer_curves(dir, op_cost)
     if IOM.is_time_variant(cost_curves)
         @warn "$(typeof(dir)) curves are time variant, there is no VOM cost source. Skipping VOM cost."
         return
     end
-    _add_vom_cost_to_objective_helper!(
-        container, T, component, op_cost, cost_curves, U)
+    _add_vom_cost!(container, T, component, cost_curves)
     return
 end
-
-function _add_vom_cost_to_objective_helper!(
-    container::OptimizationContainer,
-    ::Type{T},
-    component::IS.InfrastructureSystemsComponent,
-    ::PSY.OfferCurveCost,
-    cost_data::IS.CostCurve{IS.PiecewiseIncrementalCurve},
-    ::Type{U},
-) where {T <: VariableType, U <: AbstractDeviceFormulation}
-    power_units = IS.get_power_units(cost_data)
-    cost_term = IS.get_proportional_term(IS.get_vom_cost(cost_data))
-    IOM.add_proportional_cost_invariant!(
-        container, T, component, cost_term, power_units, 1.0, VOMCostExpression)
-    return
-end
-
-#################################################################################
-# Section 12: IOM extension-point bridges
-# IOM declares `get_base_power`, `get_operation_cost`, etc. as abstract stubs so
-# it doesn't depend on PowerSystems. POM provides the methods that forward to
-# the corresponding PSY getters for PSY component and cost types.
-#################################################################################
-
-# IS4 made units explicit on getters. System base power is the MVA anchor
-# (`u"NU"`); device power/limit getters are read in system-per-unit (`u"SU"`),
-# reproducing the SYSTEM_BASE context the build used to set statefully. The
-# one-arg component `get_base_power(c, u"NU")` is the device MVA base and is unchanged.
-IOM.get_base_power(sys::PSY.System) = PSY.get_base_power(sys, u"NU")
-IOM.get_base_power(c::PSY.Component) = PSY.get_base_power(c, u"NU")
-IOM.get_operation_cost(c::PSY.Component) = PSY.get_operation_cost(c)
-IOM.get_active_power_limits(c::PSY.Component) = PSY.get_active_power_limits(c, u"SU")
-# `RenewableGen` has no `active_power_limits` field: return (0.0, max_active_power)
-IOM.get_active_power_limits(c::PSY.RenewableGen) =
-    (min = 0.0, max = PSY.get_max_active_power(c, u"SU"))
-IOM.get_max_active_power(c::PSY.Component) = PSY.get_max_active_power(c, u"SU")
-IOM.get_ramp_limits(c::PSY.Component) = PSY.get_ramp_limits(c, u"SU/minute")
-IOM.get_start_up(op_cost) = PSY.get_start_up(op_cost)
-IOM.get_shut_down(op_cost) = PSY.get_shut_down(op_cost)
-IOM.get_dc_bus(c::PSY.Component) = PSY.get_dc_bus(c)
-IOM.get_bustype(c::PSY.ACBus) = PSY.get_bustype(c)
-IOM.has_service(c::PSY.Component, args...) = PSY.has_service(c, args...)
-
-# PSY.System override for the forecast-initial-timestamp adapter that IOM uses in
-# init_optimization_container!. The stateful unit-system adapters were dropped: IS4
-# made units explicit on getters, so IOM no longer normalizes the system to
-# SYSTEM_BASE during the build.
-IOM.temp_get_forecast_initial_timestamp(sys::PSY.System) =
-    PSY.get_forecast_initial_timestamp(sys)
-
-# PSY.System bridges for IOM system-query stubs (see IOM common_models/interfaces.jl).
-# These forward to PSY's public API so IOM never has to touch sys.data.
-
-IOM.stores_time_series_in_memory(sys::PSY.System) = PSY.stores_time_series_in_memory(sys)
-IOM.get_time_series_resolutions(sys::PSY.System) = PSY.get_time_series_resolutions(sys)
-IOM.get_time_series_counts(sys::PSY.System) = PSY.get_time_series_counts(sys)
-IOM.get_forecast_interval(sys::PSY.System) = PSY.get_forecast_interval(sys)
-IOM.get_forecast_horizon(sys::PSY.System; kwargs...) =
-    PSY.get_forecast_horizon(sys; kwargs...)
-IOM.get_forecast_summary_table(sys::PSY.System) = PSY.get_forecast_summary_table(sys)
-IOM.transform_single_time_series!(
-    sys::PSY.System,
-    horizon::Dates.Period,
-    interval::Dates.Period;
-    kwargs...,
-) = PSY.transform_single_time_series!(sys, horizon, interval; kwargs...)
-# The system's own UUID (`System.metadata.uuid`) — IOM uses this as a filename identifier.
-IOM.get_system_uuid(sys::PSY.System) = PSY.get_system_uuid(sys)
-# PSY.get_components restricts T <: PSY.Component; IOM passes IS.InfrastructureSystemsComponent.
-# Bridge directly to IS.get_components to preserve the looser typing.
-IOM.get_subsystem_components(
-    ::Type{T},
-    sys::PSY.System;
-    subsystem_name = nothing,
-) where {T <: IS.InfrastructureSystemsComponent} =
-    IS.get_components(T, sys.data; subsystem_name)
-
-# PSY doesn't expose get_time_series_counts_by_type publicly; reach through sys.data here.
-IOM.get_time_series_counts_by_type(sys::PSY.System) =
-    IS.get_time_series_counts_by_type(sys.data)
-
-# PSY cost-type dispatches for variable-cost and get_variable_cost:
-IOM.get_variable_cost(cost) = PSY.get_variable_operation_cost(cost)
-
-# Not really market bid related--better spot?
-IOM.component_for_hvdc_interpolation(::Nothing) = PSY.DCBus
-IOM.component_for_network_dual(::Nothing) = PSY.ACBus

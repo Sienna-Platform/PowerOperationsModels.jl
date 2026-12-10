@@ -13,16 +13,96 @@ get_variable_upper_bound(::Type{ActivePowerVariable}, d::PSY.ElectricLoad, ::Typ
 
 get_variable_binary(::Type{ReactivePowerVariable}, ::Type{<:PSY.ElectricLoad}, ::Type{<:AbstractLoadFormulation}) = false
 
-get_variable_lower_bound(::Type{ReactivePowerVariable}, d::PSY.ElectricLoad, ::Type{<:AbstractLoadFormulation}) = 0.0
-get_variable_upper_bound(::Type{ReactivePowerVariable}, d::PSY.ElectricLoad, ::Type{<:AbstractLoadFormulation}) = PSY.get_max_reactive_power(d, u"SU")
+# A capacitive load has a negative max_reactive_power: the range is [q_max, 0].
+get_variable_lower_bound(::Type{ReactivePowerVariable}, d::PSY.ElectricLoad, ::Type{<:AbstractLoadFormulation}) = min(0.0, PSY.get_max_reactive_power(d, u"SU"))
+get_variable_upper_bound(::Type{ReactivePowerVariable}, d::PSY.ElectricLoad, ::Type{<:AbstractLoadFormulation}) = max(0.0, PSY.get_max_reactive_power(d, u"SU"))
 
 ########################### ReactivePowerVariable, ElectricLoad ####################################
 
 get_variable_binary(::Type{OnVariable}, ::Type{<:PSY.ElectricLoad}, ::Type{<:AbstractLoadFormulation}) = true
 
-get_multiplier_value(::Type{<:TimeSeriesParameter}, d::PSY.ElectricLoad, ::Type{StaticPowerLoad}) = -1*PSY.get_max_active_power(d, u"SU")
-get_multiplier_value(::Type{ReactivePowerTimeSeriesParameter}, d::PSY.ElectricLoad, ::Type{StaticPowerLoad}) = -1*PSY.get_max_reactive_power(d, u"SU")
-get_multiplier_value(::Type{<:TimeSeriesParameter}, d::PSY.ElectricLoad, ::Type{<:AbstractControllablePowerLoadFormulation}) = PSY.get_max_active_power(d, u"SU")
+time_series_quantity(::Type{<:TimeSeriesParameter}, ::PSY.ElectricLoad, ::Type{StaticPowerLoad}) = :ActivePower
+# The default reactive series is the active-power profile, scaled by max_reactive_power / max_active_power.
+# A mapped reactive-power series is converted as reactive power.
+time_series_quantity(::Type{ReactivePowerTimeSeriesParameter}, ::PSY.ElectricLoad, ::Type{StaticPowerLoad}) = :ReactivePower
+reactive_to_active_ratio(d::PSY.ElectricLoad, ::Type{StaticPowerLoad}) = _load_reactive_to_active_ratio(d)
+time_series_quantity(::Type{<:TimeSeriesParameter}, ::PSY.ElectricLoad, ::Type{<:AbstractControllablePowerLoadFormulation}) = :ActivePower
+# A static load is a withdrawal.
+get_multiplier_value(::Type{<:TimeSeriesParameter}, ::PSY.ElectricLoad, ::Type{StaticPowerLoad}) = -1.0
+
+# The value a load without a series takes at a fraction of 1.0 (see `_add_load_ts_parameter_to_balance!`).
+_unscheduled_load_multiplier(::Type{<:TimeSeriesParameter}, d::PSY.ElectricLoad, ::Type{StaticPowerLoad}) = -1*PSY.get_max_active_power(d, u"SU")
+_unscheduled_load_multiplier(::Type{ReactivePowerTimeSeriesParameter}, d::PSY.ElectricLoad, ::Type{StaticPowerLoad}) = -1*PSY.get_max_reactive_power(d, u"SU")
+_unscheduled_load_multiplier(::Type{<:TimeSeriesParameter}, d::PSY.ElectricLoad, ::Type{<:AbstractControllablePowerLoadFormulation}) = PSY.get_max_active_power(d, u"SU")
+
+function _load_reactive_to_active_ratio(d::PSY.ElectricLoad)
+    max_active = PSY.get_max_active_power(d, u"SU")
+    if iszero(max_active)
+        error(
+            "$(nameof(typeof(d))) $(PSY.get_name(d)) has max_active_power = 0, so its " *
+            "reactive-to-active power ratio is undefined.",
+        )
+    end
+    return PSY.get_max_reactive_power(d, u"SU") / max_active
+end
+
+########################### ActivePowerVariable lower bound, PowerLoadDispatch ####################################
+# PowerLoadDispatch keeps a load at or above its minimum; loads have no minimum time series.
+_static_min_active_power(::PSY.ElectricLoad) = 0.0
+_static_min_active_power(d::PSY.ShiftablePowerLoad) = PSY.get_active_power_limits(d, u"SU").min
+
+# An unoffered load is fixed at zero by pin_unoffered_loads!.
+get_variable_lower_bound(::Type{ActivePowerVariable}, d::PSY.ControllableLoad, ::Type{PowerLoadDispatch}) = _static_min_active_power(d)
+
+# The variable is fixed at zero, so the semicontinuous row `P >= lb * on` must use zero too.
+function _semicontinuous_lower_bound(
+    ::Type{ActivePowerVariable},
+    d::PSY.ControllableLoad,
+    ::Type{PowerLoadDispatch},
+)
+    if _is_costless_offer(d, PSY.get_operation_cost(d))
+        return 0.0
+    end
+    return _static_min_active_power(d)
+end
+
+# Fail at build time: a forecast below the minimum makes the model infeasible.
+function _validate_load_minimum_below_forecast(
+    container::OptimizationContainer,
+    devices::Vector{L},
+    ::Type{PowerLoadDispatch},
+) where {L <: PSY.ControllableLoad}
+    forecast = IOM.calculate_parameter_values(
+        IOM.get_parameter(container, ActivePowerTimeSeriesParameter, L),
+    )
+    priced, _ = _partition_by_dispatch_basis(devices)
+    # A load without the forecast series has no forecast upper bound to conflict with.
+    with_forecast = Set(axes(forecast, 1))
+    for d in priced
+        name = PSY.get_name(d)
+        name in with_forecast || continue
+        min_power = _static_min_active_power(d)
+        for t in get_time_steps(container)
+            if min_power > forecast[name, t]
+                throw(
+                    IS.ConflictingInputsError(
+                        "$(L) \"$(name)\" has a minimum active power of $(min_power) " *
+                        "(system base) " *
+                        "above its forecast of $(forecast[name, t]) at time step $(t). " *
+                        "PowerLoadDispatch cannot meet the minimum.",
+                    ),
+                )
+            end
+        end
+    end
+    return
+end
+
+_validate_load_minimum_below_forecast(
+    ::OptimizationContainer,
+    ::Vector{<:PSY.ControllableLoad},
+    ::Type{<:AbstractControllablePowerLoadFormulation},
+) = nothing
 
 ########################### ShiftablePowerLoad #####################################
 
@@ -33,9 +113,6 @@ get_variable_upper_bound(::Type{ShiftUpActivePowerVariable}, d::PSY.ElectricLoad
 get_variable_binary(::Type{ShiftDownActivePowerVariable}, ::Type{<:PSY.ElectricLoad}, ::Type{PowerLoadShift}) = false
 get_variable_lower_bound(::Type{ShiftDownActivePowerVariable}, d::PSY.ElectricLoad, ::Type{PowerLoadShift}) = 0.0
 get_variable_upper_bound(::Type{ShiftDownActivePowerVariable}, d::PSY.ElectricLoad, ::Type{PowerLoadShift}) = nothing # Unbounded above by default, but can be limited by time series parameters
-
-variable_cost(cost::PSY.OperationalCost, ::Type{ShiftUpActivePowerVariable}, ::Type{<:PSY.ElectricLoad}, ::Type{<:AbstractControllablePowerLoadFormulation})=PSY.get_variable_operation_cost(cost)
-variable_cost(cost::PSY.OperationalCost, ::Type{ShiftDownActivePowerVariable}, ::Type{<:PSY.ElectricLoad}, ::Type{<:AbstractControllablePowerLoadFormulation})=PSY.get_variable_operation_cost(cost)
 
 ########################### Reserve provision, ElectricLoad ################################
 # The inverse of a generator: up reserve is shed (P - r_up >= 0), down reserve is extra
@@ -98,10 +175,11 @@ function get_default_attributes(
     return Dict{String, Any}(RELAX_BINARIES_ATTRIBUTE => false)
 end
 
-get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{<:PSY.ElectricLoad},
+    ::Type{<:AbstractLoadFormulation},
     ::IOM.AbstractOptimizationModel,
-    ::DeviceModel{T, <:AbstractLoadFormulation},
-) where {T <: PSY.ElectricLoad} = DeviceModel(T, StaticPowerLoad)
+) = StaticPowerLoad
 
 function get_default_time_series_names(
     ::Type{<:PSY.MotorLoad},
@@ -141,11 +219,16 @@ function add_expressions!(
     shift_down = get_variable(container, ShiftDownActivePowerVariable, D)
     param_container = get_parameter(container, ActivePowerTimeSeriesParameter, D)
     multiplier = get_multiplier_array(param_container)
-    for t in time_steps, d in devices
+    status = get_component_statuses(container, D)
+    for d in devices
         name = PSY.get_name(d)
-        expression[name, t] =
-            get_parameter_column_refs(param_container, name)[t] * multiplier[name, t] +
-            shift_up[name, t] - shift_down[name, t]
+        status_row = _status_row(status, name, time_steps)
+        refs = get_parameter_column_refs(param_container, name)
+        for t in time_steps
+            expression[name, t] =
+                refs[t] * (multiplier[name, t] * status_row[t]) +
+                shift_up[name, t] - shift_down[name, t]
+        end
     end
     return
 end
@@ -289,8 +372,8 @@ function add_constraints!(
     return
 end
 
-# `ActivePowerRangeExpressionLB` (= P - Σ r_up) >= 0: an up award cannot exceed the
-# load's consumption. Reached only when the load carries a reserve service.
+# `ActivePowerRangeExpressionLB` (= P - Σ r_up) >= min: an up award cannot take the load
+# below its minimum. Reached only when the load carries a reserve service.
 function add_constraints!(
     container::OptimizationContainer,
     T::Type{ActivePowerVariableLimitsConstraint},
@@ -303,12 +386,28 @@ function add_constraints!(
     return
 end
 
-# Only `min` is consumed (shed floor); the upper bound rides the forecast parameter.
-get_min_max_limits(
+# Only `min` is used: it is the shed floor. The forecast parameter sets the upper bound.
+get_min_max_bounds(
     d::PSY.ControllableLoad,
     ::Type{ActivePowerVariableLimitsConstraint},
     ::Type{PowerLoadDispatch},
-) = (min = 0.0, max = PSY.get_max_active_power(d, u"SU"))
+) = (min = _static_min_active_power(d), max = PSY.get_max_active_power(d, u"SU"))
+
+# An unoffered load ignores `min` everywhere. Its power variable is fixed at 0 and its
+# up-reserve sheds from the full `max_active_power`. An event-covered load has a
+# status-gated floor instead (see `_add_outage_load_floor!`).
+function IOM.get_min_max_bound_values(
+    container::OptimizationContainer,
+    ::Type{ActivePowerVariableLimitsConstraint},
+    d::V,
+    model::DeviceModel{V, PowerLoadDispatch},
+) where {V <: PSY.ControllableLoad}
+    limits = get_min_max_bounds(d, ActivePowerVariableLimitsConstraint, PowerLoadDispatch)
+    if _is_costless_offer(d, PSY.get_operation_cost(d)) || _is_event_covered(model, d)
+        limits = (min = 0.0, max = limits.max)
+    end
+    return _static_limit_values(container, limits)
+end
 
 # `P + Σ r_down <= forecast`: down awards consume forecast headroom.
 function add_constraints!(
@@ -331,8 +430,9 @@ function add_constraints!(
     return
 end
 
-# `P - Σ r_up >= 0`: an up award cannot exceed the shed the load can deliver. An interrupted
-# load is held at P = 0 by the gate below, so this row also zeroes its up awards.
+# `P - Σ r_up >= 0`: an up award cannot exceed the shed the load can deliver. The gate below
+# holds an interrupted priced load at P = 0, so this row also zeroes its up awards. An unoffered
+# load has P = 0 always, so it has its own gate (`_add_unoffered_up_reserve_bound!`).
 function add_constraints!(
     container::OptimizationContainer,
     T::Type{ActivePowerVariableLimitsConstraint},
@@ -346,7 +446,7 @@ function add_constraints!(
 end
 
 # Only `min` is consumed (shed floor); the upper bound rides the forecast parameter.
-get_min_max_limits(
+get_min_max_bounds(
     d::PSY.ControllableLoad,
     ::Type{ActivePowerVariableLimitsConstraint},
     ::Type{PowerLoadInterruption},
@@ -363,13 +463,25 @@ function add_constraints!(
     ::NetworkModel{X},
 ) where {V <: PSY.ControllableLoad, W <: PowerLoadInterruption, X <: AbstractNetworkModel}
     if has_service_model(model)
-        _add_interruption_gate!(
+        priced, unoffered = _partition_by_dispatch_basis(devices)
+        if !isempty(priced)
+            _add_interruption_gate!(
+                container,
+                T,
+                get_expression(container, ActivePowerRangeExpressionUB, V),
+                priced,
+                model,
+            )
+        end
+        on_variable = get_variable(container, OnVariable, V)
+        _add_unoffered_up_reserve_bound!(
             container,
             T,
-            get_expression(container, ActivePowerRangeExpressionUB, V),
-            devices,
-            model,
-        )
+            unoffered,
+            "unoffered_binary",
+        ) do name, pmax, t
+            return on_variable[name, t] * pmax
+        end
     else
         _add_interruption_gate!(
             container,
@@ -606,41 +718,254 @@ function add_constraints!(
     return
 end
 
-# Is this cost curve zero-valued, i.e. it puts no price on the device's dispatch?
-_is_costless_offer(cost::PSY.LoadCost) =
-    PSY.get_variable_operation_cost(cost) == zero(PSY.CostCurve)
-_is_costless_offer(cost::PSY.MarketBidCost) =
-    !IOM.is_nontrivial_offer(get_input_offer_curves(cost))
-# A real (non-placeholder) time-series key means a genuine decremental offer is attached;
-# whether its resolved values are all zero is unknowable before the series is read.
-_is_costless_offer(cost::PSY.MarketBidTimeSeriesCost) =
-    !IOM.is_nontrivial_offer(get_input_offer_curves(cost))
-_is_costless_offer(::PSY.OperationalCost) = false
+# True if the cost sets no price on the dispatch. A market-bid cost is costless if both offer
+# curves are trivial. A time-series curve is trivial if its series is inert in all windows. A
+# `fixed` cost is not an offer: it prices `OnVariable`.
+const _ZERO_COST_CURVE = zero(PSY.CostCurve)
+_is_costless_offer(::PSY.Component, cost::PSY.LoadCost) =
+    PSY.get_variable_operation_cost(cost) == _ZERO_COST_CURVE
+function _is_costless_offer(d::PSY.Component, cost::MBC_TYPES)
+    return !_has_offer_in_any_window(d, get_input_offer_curves(cost)) &&
+           !_has_offer_in_any_window(d, get_output_offer_curves(cost))
+end
+_is_costless_offer(::PSY.Component, ::PSY.OperationalCost) = false
+
+_has_offer_in_any_window(::PSY.Component, curve) = IOM.is_nontrivial_curve(curve)
+
+# The pin holds for the full simulation, so a real bid in any later window makes the side an
+# offer. `!iszero` keeps a NaN-first curve as an offer, so the IOM build check rejects it.
+function _has_offer_in_any_window(
+    d::PSY.Component,
+    curve::PSY.CostCurve{<:IS.TimeSeriesPiecewiseIncrementalCurve},
+)
+    IOM.is_nontrivial_curve(curve) || return false
+    forecast = IS.get_time_series(d, IS.get_time_series_key(curve))
+    for it in IS.get_initial_times(forecast),
+        fd in IS.get_time_series_values(d, forecast; start_time = it)
+
+        x = IS.get_x_coords(fd)
+        if !iszero(last(x) - first(x))
+            return true
+        end
+    end
+    return false
+end
+
+"""
+Split controllable loads into priced and unoffered loads.
+"""
+function _partition_by_dispatch_basis(devices::Vector{L}) where {L}
+    priced = L[]
+    unoffered = L[]
+    for d in devices
+        if _is_costless_offer(d, PSY.get_operation_cost(d))
+            push!(unoffered, d)
+        else
+            push!(priced, d)
+        end
+    end
+    return priced, unoffered
+end
+
+"""
+Fix the `ActivePowerVariable` of unoffered loads at zero.
+"""
+function pin_unoffered_loads!(
+    container::OptimizationContainer,
+    devices::Vector{L},
+    ::Type{<:Union{PowerLoadDispatch, PowerLoadInterruption}},
+) where {L <: PSY.ControllableLoad}
+    _, unoffered = _partition_by_dispatch_basis(devices)
+    variable = get_variable(container, ActivePowerVariable, L)
+    for d in unoffered, t in get_time_steps(container)
+        JuMP.fix(variable[PSY.get_name(d), t], 0.0; force = true)
+    end
+    return
+end
+
+pin_unoffered_loads!(
+    ::OptimizationContainer,
+    ::Vector{<:PSY.ControllableLoad},
+    ::Type{<:AbstractControllablePowerLoadFormulation},
+) = nothing
+
+"""
+Seed the reserve range expressions of unoffered loads with constants, not with
+`ActivePowerVariable`. `ActivePowerRangeExpressionLB` starts at `max_active_power`: the load
+sheds up-reserve from full consumption. `ActivePowerRangeExpressionUB` starts at zero: the
+load adds down-reserve from no consumption. The caller creates both containers first. The
+reserve services add their terms afterwards.
+"""
+function _seed_reserve_ranges_on_limits!(
+    container::OptimizationContainer,
+    devices::Vector{L},
+    model::DeviceModel{L, <:AbstractControllablePowerLoadFormulation},
+) where {L <: PSY.ControllableLoad}
+    time_steps = get_time_steps(container)
+    lb = get_expression(container, ActivePowerRangeExpressionLB, L)
+    for d in devices
+        name = PSY.get_name(d)
+        pmax = PSY.get_max_active_power(d, u"SU")
+        for t in time_steps
+            add_proportional_to_jump_expression!(lb[name, t], pmax, 1.0)
+        end
+    end
+    return
+end
+
+_is_reserve_down_service_model(::ServiceModel{<:PSY.Reserve{PSY.ReserveDown}}) = true
+_is_reserve_down_service_model(::ServiceModel) = false
+
+function _validate_unoffered_service!(
+    model::DeviceModel{L, <:AbstractControllablePowerLoadFormulation},
+    unoffered_names::Set{String},
+    service_model::ServiceModel,
+) where {L <: PSY.ControllableLoad}
+    _is_reserve_down_service_model(service_model) || return
+    for (service_name, by_device_type) in get_contributing_devices_map(service_model)
+        haskey(by_device_type, L) || continue
+        members = by_device_type[L]::Vector{L}
+        offered = [
+            PSY.get_name(d) for d in members if
+            PSY.get_name(d) in unoffered_names
+        ]
+        isempty(offered) && continue
+        throw(
+            IS.ConflictingInputsError(
+                "Unoffered (costless) $(L) devices $(offered) contribute to ReserveDown " *
+                "service \"$(service_name)\" of $(get_component_type(service_model)), " *
+                "modeled under $(get_formulation(model)): an unoffered load is pinned " *
+                "at zero and its down-reserve is structurally zero. Price the load's " *
+                "offer, or remove it from the ReserveDown service.",
+            ),
+        )
+    end
+    return
+end
+
+"""
+An unoffered load is pinned at zero dispatch. Its down-reserve is zero, because it has no
+dispatch to raise. Throw an error if the template asks such a load for a ReserveDown service.
+"""
+function _validate_unoffered_no_reserve_down(
+    model::DeviceModel{L, <:AbstractControllablePowerLoadFormulation},
+    unoffered::Vector{L},
+) where {L <: PSY.ControllableLoad}
+    unoffered_names = Set(PSY.get_name.(unoffered))
+    for service_model in get_services(model)
+        _validate_unoffered_service!(model, unoffered_names, service_model)
+    end
+    return
+end
+
+# `Σ r_up = pmax - ActivePowerRangeExpressionLB` of an unoffered load. Its energy variable is
+# pinned at 0, so the rows on `ActivePowerVariable` bind no award. `rhs(name, pmax, t)` gives
+# the limit on the total award.
+function _add_unoffered_up_reserve_bound!(
+    rhs::Function,
+    container::OptimizationContainer,
+    ::Type{T},
+    unoffered::Vector{L},
+    meta::String,
+) where {T, L <: PSY.ControllableLoad}
+    isempty(unoffered) && return
+    time_steps = get_time_steps(container)
+    constraint = add_constraints_container!(container, T,
+        L,
+        PSY.get_name.(unoffered),
+        time_steps;
+        meta = meta,
+    )
+    lb = get_expression(container, ActivePowerRangeExpressionLB, L)
+    jump_model = get_jump_model(container)
+    for d in unoffered, t in time_steps
+        name = PSY.get_name(d)
+        pmax = PSY.get_max_active_power(d, u"SU")
+        constraint[name, t] =
+            JuMP.@constraint(jump_model, pmax - lb[name, t] <= rhs(name, pmax, t))
+    end
+    return
+end
+
+# Runs in the model stage: `ActivePowerTimeSeriesParameter` does not exist when
+# `add_reserve_range_expressions!` runs. Without a series the award is bounded by `pmax`.
+function add_unoffered_up_reserve_constraints!(
+    container::OptimizationContainer,
+    devices::Vector{L},
+    model::DeviceModel{L, <:AbstractControllablePowerLoadFormulation},
+) where {L <: PSY.ControllableLoad}
+    haskey(get_time_series_names(model), ActivePowerTimeSeriesParameter) || return
+    _, unoffered = _partition_by_dispatch_basis(devices)
+    ts_name = get_time_series_names(model)[ActivePowerTimeSeriesParameter]
+    ts_type = get_default_time_series_type(container)
+    forecasted = [d for d in unoffered if IS.has_time_series(d, ts_type, ts_name)]
+    param_container = get_parameter(container, ActivePowerTimeSeriesParameter, L)
+    mult = get_multiplier_array(param_container)
+    columns = Dict(
+        PSY.get_name(d) => get_parameter_column_refs(param_container, PSY.get_name(d))
+        for d in forecasted
+    )
+    _add_unoffered_up_reserve_bound!(
+        container,
+        ActivePowerVariableTimeSeriesLimitsConstraint,
+        forecasted,
+        "unoffered_up_reserve",
+    ) do name, _, t
+        return mult[name, t] * columns[name][t]
+    end
+    return
+end
+
+# Outage row for the total up award of an unoffered load: `Σ r_up <= status * pmax`.
+function add_unoffered_outage_reserve_constraints!(
+    container::OptimizationContainer,
+    devices_with_attributes::Vector{L},
+) where {L <: PSY.ControllableLoad}
+    _, unoffered = _partition_by_dispatch_basis(devices_with_attributes)
+    status = get_parameter_array(container, AvailableStatusParameter, L)
+    _add_unoffered_up_reserve_bound!(
+        container,
+        ActivePowerOutageConstraint,
+        unoffered,
+        "unoffered_up_reserve",
+    ) do name, pmax, t
+        return pmax * status[name, t]
+    end
+    return
+end
+
+"""
+With reserves, the dispatch limits move to the range expressions. Priced loads start the
+range from `ActivePowerVariable`. Unoffered loads start it from their limits.
+"""
+function add_reserve_range_expressions!(
+    container::OptimizationContainer,
+    devices::Vector{L},
+    model::DeviceModel{L, <:AbstractControllablePowerLoadFormulation},
+    network_model::NetworkModel{<:AbstractNetworkModel},
+) where {L <: PSY.ControllableLoad}
+    for T in (ActivePowerRangeExpressionLB, ActivePowerRangeExpressionUB)
+        add_expressions!(container, T, devices, model)
+    end
+    priced, unoffered = _partition_by_dispatch_basis(devices)
+    _validate_unoffered_no_reserve_down(model, unoffered)
+    for T in (ActivePowerRangeExpressionLB, ActivePowerRangeExpressionUB)
+        add_to_expression!(container, T, ActivePowerVariable, priced, model, network_model)
+    end
+    _seed_reserve_ranges_on_limits!(container, unoffered, model)
+    return
+end
 
 ############################## FormulationControllable Load Cost ###########################
+# An unoffered load has zero dispatch, so it has no energy cost term.
 function add_to_objective_function!(
     container::OptimizationContainer,
     devices::Vector{T},
-    model::DeviceModel{T, U},
+    ::DeviceModel{T, U},
     ::Type{<:AbstractNetworkModel},
 ) where {T <: PSY.ControllableLoad, U <: PowerLoadDispatch}
-    # A costless load selling reserves has nothing pinning its consumption: fail loudly.
-    if has_service_model(model)
-        for d in devices
-            cost = PSY.get_operation_cost(d)
-            if _is_costless_offer(cost)
-                throw(
-                    IS.ConflictingInputsError(
-                        "PowerLoadDispatch load '$(PSY.get_name(d))' provides a reserve \
-                        service but its cost curve is zero; attach an energy/VOLL value \
-                        (e.g. set_operation_cost! with a priced LoadCost, or a nonzero \
-                        MarketBidCost decremental offer) so its dispatch is pinned.",
-                    ),
-                )
-            end
-        end
-    end
-    add_variable_cost!(container, ActivePowerVariable, devices, U)
+    priced, _ = _partition_by_dispatch_basis(devices)
+    add_variable_cost!(container, ActivePowerVariable, priced, U)
     return
 end
 
@@ -650,7 +975,8 @@ function add_to_objective_function!(
     ::DeviceModel{T, U},
     ::Type{<:AbstractNetworkModel},
 ) where {T <: PSY.ControllableLoad, U <: PowerLoadInterruption}
-    add_variable_cost!(container, ActivePowerVariable, devices, U)
+    priced, _ = _partition_by_dispatch_basis(devices)
+    add_variable_cost!(container, ActivePowerVariable, priced, U)
     add_proportional_cost!(container, OnVariable, devices, U)
     return
 end

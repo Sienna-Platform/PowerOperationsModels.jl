@@ -72,11 +72,30 @@ function validate_available_devices(
     return true
 end
 
-# Called `build_impl!(container, template, sys)` in PSI (lived in optimization_container.jl).
+# `IOM.rebuild_model!` rebuilds a built model in place through this form, with the model's
+# schedule catalog.
 function build_problem!(
     container::OptimizationContainer,
     template::PowerOperationsProblemTemplate,
     sys::PSY.System,
+    catalog::IOM.ScheduleCatalog,
+)
+    build_problem!(container, template, sys, scheduled_components(template, sys, catalog))
+    _log_post_contingency_islands(container, template, sys)
+    return
+end
+
+"""
+    build_problem!(container, template, sys, scheduled)
+
+Build the problem `template` describes for `sys` into `container`. `scheduled` is the
+model's [`scheduled_components`](@ref) result, computed once by the caller for this build.
+"""
+function build_problem!(
+    container::OptimizationContainer,
+    template::PowerOperationsProblemTemplate,
+    sys::PSY.System,
+    scheduled::ScheduledComponents,
 )
     transmission = get_network_formulation(template)
     transmission_model = get_network_model(template)
@@ -84,6 +103,10 @@ function build_problem!(
     # The tracker holds this build's reduced-arc variables and wiring, so every build starts
     # a fresh one: a rebuild's previous refs point into the emptied JuMP model.
     _reset_reduced_branch_tracker!(transmission_model, last(get_time_steps(container)))
+    # Until `construct_topology_sequence!` sets this build's sequence, reading it errors
+    # instead of returning the previous build's.
+    reset_topology_sequence!(get_topology(transmission_model))
+    reset_zip_load_state!(transmission_model)
 
     initialize_system_expressions!(
         container,
@@ -100,6 +123,10 @@ function build_problem!(
     )
 
     construct_lhs_parameters!(container, template, sys)
+    construct_component_status_parameters!(container, scheduled)
+    construct_topology_sequence!(container, template, transmission_model, sys)
+    # The balance writers add to these containers.
+    add_balance_contribution_expressions!(container, sys, template)
 
     # Order is required
     for device_model in values(template.devices)
@@ -160,6 +187,11 @@ function build_problem!(
             template,
             ArgumentConstructStage(),
         )
+    end
+
+    # Before the device stage: its dual hook needs these containers to exist.
+    TimerOutputs.@timeit BUILD_PROBLEMS_TIMER "Offer limits" begin
+        add_offer_limit_containers!(container, sys, template)
     end
 
     for device_model in values(template.devices)
@@ -224,6 +256,12 @@ function build_problem!(
             transmission_model,
         )
     end
+
+    TimerOutputs.@timeit BUILD_PROBLEMS_TIMER "Offer limits" begin
+        add_offer_limit_constraints!(container, sys, template)
+    end
+
+    IOM.fix_inactive_variables!(container)
 
     TimerOutputs.@timeit BUILD_PROBLEMS_TIMER "Objective" begin
         @debug "Building Objective" _group = LOG_GROUP_OPTIMIZATION_CONTAINER

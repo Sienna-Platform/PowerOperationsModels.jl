@@ -8,12 +8,19 @@
 
 function add_feedforward_constraints!(
     container::OptimizationContainer,
+    sys::PSY.System,
     model::DeviceModel,
     devices::Vector{V},
 ) where {V <: PSY.Component}
     for ff in get_feedforwards(model)
         @debug "constraints" ff V _group = IOM.LOG_GROUP_FEEDFORWARDS_CONSTRUCTION
-        add_feedforward_constraints!(container, model, devices, ff)
+        ff_devices = feedforward_devices(ff, devices, sys)
+        if isempty(ff_devices)
+            @debug "$(nameof(typeof(ff))) selects no device of the model" V _group =
+                IOM.LOG_GROUP_FEEDFORWARDS_CONSTRUCTION
+            continue
+        end
+        add_feedforward_constraints!(container, model, ff_devices, ff)
     end
     return
 end
@@ -46,6 +53,9 @@ end
 # semicontinuous path's zero) or a `Dict` keyed by device name (constant across time, e.g. a
 # variable's own bound) so neither caller has to materialize a dense device x time matrix
 # just to read it back once per entry.
+#
+# `status` (see `_fixed_variable_statuses`) scales the multiplier, so at a step where the
+# device is out of service and its variable is fixed to zero the row bounds it by zero.
 _multiplier_at(m::JuMPFloatArray, name, t) = m[name, t]
 _multiplier_at(m::Real, ::Any, ::Any) = m
 _multiplier_at(m::AbstractDict, name, ::Any) = m[name]
@@ -58,11 +68,13 @@ function _feedforward_bound_range_with_parameter!(
     param_multiplier::Union{JuMPFloatArray, Real, AbstractDict},
     param_array::Union{JuMPVariableArray, JuMPFloatArray},
     devices::Vector{V},
+    status,
 ) where {V <: PSY.Component}
     time_steps = axes(constraint_container)[2]
     for device in devices
-        _is_must_run(device) && continue
+        is_must_run(device) && continue
         name = PSY.get_name(device)
+        status_row = _status_row(status, name, time_steps)
         for t in time_steps
             IOM.add_range_bound_constraint!(
                 dir,
@@ -71,7 +83,7 @@ function _feedforward_bound_range_with_parameter!(
                 name,
                 t,
                 lhs_array[name, t],
-                _multiplier_at(param_multiplier, name, t),
+                _multiplier_at(param_multiplier, name, t) * status_row[t],
                 param_array[name, t],
             )
         end
@@ -98,7 +110,8 @@ function _add_sc_feedforward_constraints!(
     parameter = get_parameter_array(container, P, V)
     jump_model = get_jump_model(container)
     # The commitment status already entered through the range expressions (see
-    # `_add_feedforward_arguments!`), so the parameter adds nothing on the right-hand side.
+    # `_add_feedforward_arguments!`), scaled there by the injector status, so the parameter
+    # adds nothing on the right-hand side.
     zero_multiplier = 0.0
     for (dir, expression_type) in (
         (IOM.UpperBound(), ActivePowerRangeExpressionUB),
@@ -120,16 +133,23 @@ function _add_sc_feedforward_constraints!(
             zero_multiplier,
             parameter,
             devices,
+            IOM.AllComponentsActive(),
         )
     end
     return
 end
 
+_semicontinuous_lower_bound(
+    U::Type{<:VariableType},
+    d::PSY.Component,
+    W::Type{<:AbstractDeviceFormulation},
+) = get_variable_lower_bound(U, d, W)
+
 function _add_sc_feedforward_constraints!(
     container::OptimizationContainer,
     ::Type{T},
     ::Type{P},
-    ::VariableKey{U, V},
+    key::VariableKey{U, V},
     devices::Vector{V},
     ::DeviceModel{V, W},
 ) where {
@@ -144,11 +164,12 @@ function _add_sc_feedforward_constraints!(
     variable = get_variable(container, U, V)
     parameter = get_parameter_array(container, P, V)
     upper_bounds = [get_variable_upper_bound(U, d, W) for d in devices]
-    lower_bounds = [get_variable_lower_bound(U, d, W) for d in devices]
+    lower_bounds = [_semicontinuous_lower_bound(U, d, W) for d in devices]
     if any(isnothing, upper_bounds) || any(isnothing, lower_bounds)
         throw(IS.InvalidValue("Bounds for variable $U $V not defined correctly"))
     end
     jump_model = get_jump_model(container)
+    status = _fixed_variable_statuses(container, key)
     for (dir, bound_values) in
         ((IOM.UpperBound(), upper_bounds), (IOM.LowerBound(), lower_bounds))
         constraint = add_constraints_container!(
@@ -170,6 +191,7 @@ function _add_sc_feedforward_constraints!(
             multiplier,
             parameter,
             devices,
+            status,
         )
     end
     return
@@ -193,7 +215,7 @@ function add_feedforward_constraints!(
         # `_feedforward_bound_range_with_parameter!` skips it, so clearing the bound here
         # would leave it with no lower bound at all.
         for d in devices
-            _is_must_run(d) && continue
+            is_must_run(d) && continue
             for v in variable[PSY.get_name(d), :]
                 if JuMP.has_lower_bound(v) && JuMP.lower_bound(v) > 0.0
                     @debug "lb reset $(PSY.get_name(d))" JuMP.lower_bound(v) v _group =
@@ -244,6 +266,7 @@ function _add_bound_feedforward_constraints!(
     for var in get_affected_values(ff)
         variable = get_variable(container, var)
         device_name_set = _check_device_time_axes(variable, devices_names, time_steps)
+        status = _fixed_variable_statuses(container, var)
 
         var_type = get_entry_type(var)
         constraint = add_constraints_container!(
@@ -265,22 +288,25 @@ function _add_bound_feedforward_constraints!(
                 "$(nameof(var_type))",
             )
         end
-        for t in time_steps, name in device_name_set
-            if use_slacks
-                lhs = _slack_adjusted(dir, variable[name, t], slack[name, t])
-            else
-                lhs = variable[name, t]
+        for name in device_name_set
+            status_row = _status_row(status, name, time_steps)
+            for t in time_steps
+                if use_slacks
+                    lhs = _slack_adjusted(dir, variable[name, t], slack[name, t])
+                else
+                    lhs = variable[name, t]
+                end
+                IOM.add_range_bound_constraint!(
+                    dir,
+                    jump_model,
+                    constraint,
+                    name,
+                    t,
+                    lhs,
+                    multiplier[name, t] * status_row[t],
+                    param[name, t],
+                )
             end
-            IOM.add_range_bound_constraint!(
-                dir,
-                jump_model,
-                constraint,
-                name,
-                t,
-                lhs,
-                multiplier[name, t],
-                param[name, t],
-            )
         end
     end
     return
@@ -293,9 +319,13 @@ quantity read from the system state.
 ``` variable[name, t] <= param[name, t] * multiplier[name, t] ```
 
 With `add_slacks = true` the bound is relaxed by a non-negative slack penalized at
-`BALANCE_SLACK_COST`:
+`IOM.BALANCE_SLACK_COST` per hour of the step on a power variable, else at
+`FEEDFORWARD_SLACK_COST` per step:
 
 ``` variable[name, t] - slack[name, t] <= param[name, t] * multiplier[name, t] ```
+
+At a step where the device is out of service and the variable is fixed to zero, the
+right-hand side is scaled by the device's status, so the bound is zero.
 """
 function add_feedforward_constraints!(
     container::OptimizationContainer,
@@ -314,9 +344,13 @@ quantity read from the system state.
 ``` variable[name, t] >= param[name, t] * multiplier[name, t] ```
 
 With `add_slacks = true` the bound is relaxed by a non-negative slack penalized at
-`BALANCE_SLACK_COST`:
+`IOM.BALANCE_SLACK_COST` per hour of the step on a power variable, else at
+`FEEDFORWARD_SLACK_COST` per step:
 
 ``` variable[name, t] + slack[name, t] >= param[name, t] * multiplier[name, t] ```
+
+At a step where the device is out of service and the variable is fixed to zero, the
+right-hand side is scaled by the device's status, so the bound is zero.
 """
 function add_feedforward_constraints!(
     container::OptimizationContainer,
@@ -332,6 +366,12 @@ end
 Pins a variable in this model to a quantity read from the system state.
 
 ``` variable[name, t] == param[name, t] * multiplier[name, t] ```
+
+At a step where the device is out of service and the variable is fixed to zero, the
+right-hand side is scaled by the device's status, so the variable is pinned to zero.
+Variables that an outage does not fix, such as `StartVariable` and `StopVariable`, keep the
+upstream value: a unit that goes out while committed must stop at the out step, which that
+value allows when the upstream model has the same outage. The build does not check this.
 
 NOTE (deviation from PowerSimulations): PSI applies this with `JuMP.fix`. That only
 works when the parameter container holds `Float64`; under `built_for_recurrent_solves`
@@ -349,11 +389,9 @@ function add_feedforward_constraints!(
 ) where {T <: PSY.Component}
     time_steps = get_time_steps(container)
     parameter_type = get_default_parameter_type(ff, T)
-    source_key = get_optimization_container_key(ff)
-    var_type = get_entry_type(source_key)
-    param = get_parameter_array(container, parameter_type, T, "$(nameof(var_type))")
-    multiplier =
-        get_parameter_multiplier_array(container, parameter_type, T, "$(nameof(var_type))")
+    meta = _fix_value_container_meta(get_optimization_container_key(ff))
+    param = get_parameter_array(container, parameter_type, T, meta)
+    multiplier = get_parameter_multiplier_array(container, parameter_type, T, meta)
     jump_model = get_jump_model(container)
     devices_names = PSY.get_name.(devices)
     for var in get_affected_values(ff)
@@ -369,21 +407,25 @@ function add_feedforward_constraints!(
         end
         variable = get_variable(container, var)
         device_name_set = _check_device_time_axes(variable, devices_names, time_steps)
+        status = _fixed_variable_statuses(container, var)
 
-        affected_var_type = get_entry_type(var)
         con = add_constraints_container!(
             container,
             FeedforwardFixValueConstraint,
             T,
             device_name_set,
             time_steps;
-            meta = "$(nameof(affected_var_type))",
+            meta = _fix_value_container_meta(var),
         )
-        for t in time_steps, name in device_name_set
-            con[name, t] = JuMP.@constraint(
-                jump_model,
-                variable[name, t] == param[name, t] * multiplier[name, t]
-            )
+        for name in device_name_set
+            status_row = _status_row(status, name, time_steps)
+            for t in time_steps
+                con[name, t] = JuMP.@constraint(
+                    jump_model,
+                    variable[name, t] ==
+                    param[name, t] * multiplier[name, t] * status_row[t]
+                )
+            end
         end
     end
     return

@@ -31,13 +31,13 @@ function _security_constrained_outages(
     sys::PSY.System,
     services_template::ServicesModelContainer,
 )
-    outages = Dict{Int, PSY.Outage}()
+    outages = Dict{Int, PSY.UnplannedOutage}()
     use_slacks = Dict{Int, Bool}()
     for model in values(services_template)
         _validate_reserve_formulation(model) || continue
         model_slacks = get_use_slacks(model)
         for service in _services_with_contributors(model, sys)
-            for outage in PSY.get_supplemental_attributes(PSY.Outage, service)
+            for outage in PSY.get_supplemental_attributes(PSY.UnplannedOutage, service)
                 outage_id = IS.get_id(outage)
                 use_slacks[outage_id] = model_slacks
                 outages[outage_id] = outage
@@ -146,7 +146,7 @@ end
 
 function _outaged_generators(
     sys::PSY.System,
-    outages::Dict{Int, PSY.Outage},
+    outages::Dict{Int, PSY.UnplannedOutage},
     container::OptimizationContainer,
     devices_template::DevicesModelContainer,
 )
@@ -206,7 +206,7 @@ _monitored_is_modeled(
 
 function _monitored_components(
     sys::PSY.System,
-    outages::Dict{Int, PSY.Outage},
+    outages::Dict{Int, PSY.UnplannedOutage},
     container::OptimizationContainer,
     network_model::NetworkModel,
 )
@@ -222,12 +222,14 @@ function _monitored_components(
                     LOG_GROUP_SERVICE_CONSTUCTORS
                 continue
             end
-            entry_name = _flow_entry_name(network_model, T, name)
-            if _monitored_is_modeled(container, T, entry_name, network_model)
-                push!(get!(Set{String}, monitored, T), entry_name)
-            else
-                @warn "Monitored component $name ($T) on outage $outage_id is not modeled; its post-contingency flow will not be limited." _group =
-                    LOG_GROUP_SERVICE_CONSTUCTORS
+            for (monitored_name, _) in _monitored_entries(component)
+                entry_name = _flow_entry_name(network_model, T, monitored_name)
+                if _monitored_is_modeled(container, T, entry_name, network_model)
+                    push!(get!(Set{String}, monitored, T), entry_name)
+                else
+                    @warn "Monitored component $monitored_name ($T) on outage $outage_id is not modeled; its post-contingency flow will not be limited." _group =
+                        LOG_GROUP_SERVICE_CONSTUCTORS
+                end
             end
         end
         monitored_components[outage_id] = monitored
@@ -235,25 +237,55 @@ function _monitored_components(
     return monitored_components
 end
 
+# Post-contingency limits of a monitored entry at every time step. Under a topology sequence
+# each step takes the emergency rating of the entry in service on the arc; an out arc keeps
+# its own entry, since its flow is zero.
 function _post_contingency_flow_limits(
     ::PSY.System,
     network_model::NetworkModel{<:AbstractPTDFNetworkModel},
     ::Type{T},
     entry_name::String,
+    time_steps::UnitRange{Int},
 ) where {T <: PSY.ACTransmission}
     catalog = get_branch_catalog(network_model)
     arc = PNM.get_name_to_arc_map(catalog, T)[entry_name]
-    return _emergency_flow_limits(PNM.get_reduction_entry(catalog, arc))
+    entry = PNM.get_reduction_entry(catalog, arc)
+    return _step_post_contingency_flow_limits(
+        entry,
+        arc,
+        get_step_topology(network_model),
+        time_steps,
+    )
 end
 
+function _step_post_contingency_flow_limits(
+    entry,
+    arc::Tuple{Int, Int},
+    ts::StepTopology,
+    time_steps,
+)
+    return _per_step(_FlowLimits, ts, time_steps) do t
+        _emergency_flow_limits(_conducting_entry(entry, ts, arc, t))
+    end
+end
+
+# An interchange's limits do not change with the topology; they take the same per-step form
+# as a branch's so that one cache holds both.
 function _post_contingency_flow_limits(
     sys::PSY.System,
-    ::NetworkModel{<:Union{AreaBalanceNetworkModel, AreaPTDFNetworkModel}},
+    network_model::NetworkModel{<:Union{AreaBalanceNetworkModel, AreaPTDFNetworkModel}},
     ::Type{PSY.AreaInterchange},
     name::String,
+    time_steps::UnitRange{Int},
 )
     limits = PSY.get_flow_limits(PSY.get_component(PSY.AreaInterchange, sys, name), u"SU")
-    return (min = -limits.to_from, max = limits.from_to)
+    flow_limits = _FlowLimits((-limits.to_from, limits.from_to))
+    return _per_step(
+        _ -> flow_limits,
+        _FlowLimits,
+        get_step_topology(network_model),
+        time_steps,
+    )
 end
 
 ################################## Construction ###########################################
@@ -373,7 +405,7 @@ function _add_post_contingency_deployment!(
         Int[];
         sparse = true,
     )
-    for outage in PSY.get_supplemental_attributes(PSY.Outage, service)
+    for outage in PSY.get_supplemental_attributes(PSY.UnplannedOutage, service)
         outage_id = IS.get_id(outage)
         outaged = Set{String}(
             PSY.get_name(c) for
@@ -486,6 +518,9 @@ function _add_post_contingency_flow_slacks!(
 )
     jump_model = get_jump_model(container)
     time_steps = get_time_steps(container)
+    # Not the `ServiceModel` penalty: that one prices the reserve requirement slack, whose
+    # default (`SERVICES_SLACK_COST`) differs from this one.
+    cost = IOM.CONSTRAINT_VIOLATION_SLACK_COST * IOM.get_resolution_in_hours(container)
     for (outage_id, per_type) in monitored_components
         use_slacks[outage_id] || continue
         for (component_type, names) in per_type
@@ -522,7 +557,7 @@ function _add_post_contingency_flow_slacks!(
                         )
                     add_to_objective_invariant_expression!(
                         container,
-                        var * CONSTRAINT_VIOLATION_SLACK_COST,
+                        var * cost,
                     )
                 end
             end
@@ -596,13 +631,28 @@ end
 _is_branch_flow_type(::Type{<:PSY.ACTransmission}) = true
 _is_branch_flow_type(::Type) = false
 
-function _ptdf_factors(ptdf, bus_axis, arc)
-    ptdf_col = ptdf[arc, :]
+function _ptdf_factors(ptdf_col::AbstractVector{Float64}, bus_axis)
     return Dict{Int, Float64}(
         bus_axis[i] => ptdf_col[i] for
         i in eachindex(ptdf_col) if abs(ptdf_col[i]) > PTDF_ZERO_TOL
     )
 end
+
+const _PTDFFactors = Dict{Int, Float64}
+
+#=
+The PTDF column of `arc` at step `t`, which the generator outage shifts flow along: the
+network matrix's without a topology sequence, and the scheduled topology's at `t` with one,
+matching the column of the pre-contingency `PTDFBranchFlow`.
+=#
+_arc_ptdf_column(ptdf, ::NoTopologySchedule, arc::Tuple{Int, Int}, ::Int) = ptdf[arc, :]
+_arc_ptdf_column(_, ts::PNM.TopologySequence, arc::Tuple{Int, Int}, t::Int) = ts[arc, t]
+
+# The nonzero factors of `arc` at every step, in the form `_per_step` returns.
+_step_ptdf_factors(ptdf, ts::StepTopology, bus_axis, arc::Tuple{Int, Int}, time_steps) =
+    _per_step(_PTDFFactors, ts, time_steps) do t
+        _ptdf_factors(_arc_ptdf_column(ptdf, ts, arc, t), bus_axis)
+    end
 
 function _add_post_contingency_flow_change!(
     ex::JuMP.AffExpr,
@@ -611,7 +661,7 @@ function _add_post_contingency_flow_change!(
     outage_buses::Set{Int},
     outage_id::Int,
     t::Int,
-    scale::Float64 = 1.0,
+    scale::Float64,
 )
     for bus in outage_buses
         haskey(factors, bus) || continue
@@ -636,7 +686,12 @@ function _add_post_contingency_flow!(
     monitored_components::Dict{Int, Dict{DataType, Set{String}}},
     network_model::NetworkModel{<:AbstractPTDFNetworkModel},
 )
-    _add_post_contingency_branch_flow!(container, monitored_components, network_model)
+    _add_post_contingency_branch_flow!(
+        container,
+        monitored_components,
+        network_model,
+        get_step_topology(network_model),
+    )
     return
 end
 
@@ -646,12 +701,14 @@ function _add_post_contingency_flow!(
     monitored_components::Dict{Int, Dict{DataType, Set{String}}},
     network_model::NetworkModel{AreaPTDFNetworkModel},
 )
-    _add_post_contingency_branch_flow!(container, monitored_components, network_model)
+    ts = get_step_topology(network_model)
+    _add_post_contingency_branch_flow!(container, monitored_components, network_model, ts)
     _add_post_contingency_interchange_flow!(
         container,
         sys,
         monitored_components,
         network_model,
+        ts,
     )
     return
 end
@@ -660,6 +717,7 @@ function _add_post_contingency_branch_flow!(
     container::OptimizationContainer,
     monitored_components::Dict{Int, Dict{DataType, Set{String}}},
     network_model::NetworkModel{<:AbstractPTDFNetworkModel},
+    ts::StepTopology,
 )
     time_steps = get_time_steps(container)
     catalog = get_branch_catalog(network_model)
@@ -669,9 +727,9 @@ function _add_post_contingency_branch_flow!(
     nodal = get_expression(container, PostContingencyLocationalDeployment, PSY.ACBus)
     buses = _outage_buses_by_outage(nodal)
 
-    # Per reduced entry, its PTDF row keyed by the nodal bus key, dropping entries below
-    # PTDF_ZERO_TOL.
-    nonzero_factors = Dict{Tuple{DataType, String}, Dict{Int, Float64}}()
+    # Per reduced entry, its PTDF row at every step keyed by the nodal bus key, dropping
+    # entries below PTDF_ZERO_TOL.
+    nonzero_factors = _per_step_cache(ts, _PTDFFactors)
     for (outage_id, per_type) in monitored_components
         outage_buses = get(buses, outage_id, Set{Int}())
         for (line_type, names) in per_type
@@ -691,27 +749,46 @@ function _add_post_contingency_branch_flow!(
             arc_map = PNM.get_name_to_arc_map(catalog, line_type)
             for entry_name in names
                 factors = get!(nonzero_factors, (line_type, entry_name)) do
-                    _ptdf_factors(ptdf, bus_axis, arc_map[entry_name])
+                    _step_ptdf_factors(ptdf, ts, bus_axis, arc_map[entry_name], time_steps)
                 end
-                for t in time_steps
-                    ex =
-                        expr[entry_name, outage_id, t] = IOM.get_hinted_aff_expr(
-                            length(JuMP.linear_terms(pre_flow[entry_name, t])) +
-                            length(outage_buses),
-                        )
-                    JuMP.add_to_expression!(ex, pre_flow[entry_name, t])
-                    _add_post_contingency_flow_change!(
-                        ex,
-                        factors,
-                        nodal,
-                        outage_buses,
-                        outage_id,
-                        t,
-                    )
-                end
+                _add_entry_post_contingency_flows!(
+                    expr,
+                    pre_flow,
+                    factors,
+                    nodal,
+                    outage_buses,
+                    outage_id,
+                    entry_name,
+                    time_steps,
+                )
             end
         end
     end
+    return
+end
+
+# The post-contingency flow of one monitored entry at every step: its pre-contingency flow
+# plus the flow the outage's deployments shift onto it.
+function _add_entry_post_contingency_flows!(
+    expr,
+    pre_flow,
+    factors::Union{_PTDFFactors, Vector{_PTDFFactors}},
+    nodal,
+    outage_buses::Set{Int},
+    outage_id::Int,
+    entry_name::String,
+    time_steps::UnitRange{Int},
+)
+    exprs = Vector{JuMP.AffExpr}(undef, length(time_steps))
+    for t in time_steps
+        ex = IOM.get_hinted_aff_expr(
+            length(JuMP.linear_terms(pre_flow[entry_name, t])) + length(outage_buses),
+        )
+        JuMP.add_to_expression!(ex, pre_flow[entry_name, t])
+        exprs[t] = expr[entry_name, outage_id, t] = ex
+    end
+    _add_flow_change_steps!(exprs, factors, nodal, outage_buses, outage_id, time_steps)
+    foreach(IOM.round_to_zero_or_one!, exprs)
     return
 end
 
@@ -720,6 +797,7 @@ function _add_post_contingency_interchange_flow!(
     sys::PSY.System,
     monitored_components::Dict{Int, Dict{DataType, Set{String}}},
     network_model::NetworkModel{AreaPTDFNetworkModel},
+    ts::StepTopology,
 )
     time_steps = get_time_steps(container)
     catalog = get_branch_catalog(network_model)
@@ -729,7 +807,7 @@ function _add_post_contingency_interchange_flow!(
     buses = _outage_buses_by_outage(nodal)
     inter_area_branch_map = _get_branch_map(network_model)
     flow = get_variable(container, FlowActivePowerVariable, PSY.AreaInterchange)
-    nonzero_factors = Dict{Tuple{DataType, String}, Dict{Int, Float64}}()
+    nonzero_factors = _per_step_cache(ts, _PTDFFactors)
     for (outage_id, per_type) in monitored_components
         names = get(per_type, PSY.AreaInterchange, Set{String}())
         isempty(names) && continue
@@ -749,79 +827,110 @@ function _add_post_contingency_interchange_flow!(
             interchange = PSY.get_component(PSY.AreaInterchange, sys, name)
             direction_branch_map =
                 _interchange_direction_branch_map(interchange, inter_area_branch_map)
+            exprs = Vector{JuMP.AffExpr}(undef, length(time_steps))
             for t in time_steps
-                ex =
-                    expr[name, outage_id, t] =
-                        IOM.get_hinted_aff_expr(1 + length(outage_buses))
+                ex = IOM.get_hinted_aff_expr(1 + length(outage_buses))
                 JuMP.add_to_expression!(ex, flow[name, t])
-                for (mult, by_type) in direction_branch_map, (type, tie_names) in by_type
-                    _add_tie_flow_change!(
-                        ex,
-                        type,
-                        tie_names,
-                        mult,
-                        catalog,
-                        ptdf,
-                        bus_axis,
-                        nonzero_factors,
-                        nodal,
-                        outage_buses,
-                        outage_id,
-                        t,
-                    )
-                end
+                exprs[t] = expr[name, outage_id, t] = ex
             end
+            for (mult, by_type) in direction_branch_map, (type, tie_names) in by_type
+                _add_tie_flow_changes!(
+                    exprs,
+                    type,
+                    tie_names,
+                    mult,
+                    catalog,
+                    ptdf,
+                    ts,
+                    bus_axis,
+                    nonzero_factors,
+                    nodal,
+                    outage_buses,
+                    outage_id,
+                    time_steps,
+                )
+            end
+            foreach(IOM.round_to_zero_or_one!, exprs)
         end
     end
     return
 end
 
-function _add_tie_flow_change!(
-    ex::JuMP.AffExpr,
+# The flow the outage shifts onto each tie of type `T` at every step, added to `exprs`, the
+# interchange's post-contingency flow by step. Each tie's factors are resolved once.
+function _add_tie_flow_changes!(
+    exprs::Vector{JuMP.AffExpr},
     ::Type{T},
     tie_names::Vector{String},
     mult::Float64,
     catalog::PNM.BranchCatalog,
     ptdf,
+    ts::StepTopology,
     bus_axis,
-    nonzero_factors::Dict{Tuple{DataType, String}, Dict{Int, Float64}},
+    nonzero_factors::AbstractDict,
     nodal,
     outage_buses::Set{Int},
     outage_id::Int,
-    t::Int,
+    time_steps::UnitRange{Int},
 ) where {T <: PSY.ACTransmission}
     arc_map = PNM.get_name_to_arc_map(catalog, T)
     for tie_name in tie_names
         factors = get!(nonzero_factors, (T, tie_name)) do
-            _ptdf_factors(ptdf, bus_axis, arc_map[tie_name])
+            _step_ptdf_factors(ptdf, ts, bus_axis, arc_map[tie_name], time_steps)
         end
-        _add_post_contingency_flow_change!(
-            ex,
+        _add_flow_change_steps!(
+            exprs,
             factors,
             nodal,
             outage_buses,
             outage_id,
-            t,
+            time_steps,
             mult * get_ptdf_orientation_sign(catalog, T, tie_name),
         )
     end
     return
 end
 
+# The flow the outage's deployments shift along `factors` at every step, times `scale`,
+# added to `exprs`, the post-contingency flow by step.
+function _add_flow_change_steps!(
+    exprs::Vector{JuMP.AffExpr},
+    factors::Union{_PTDFFactors, Vector{_PTDFFactors}},
+    nodal,
+    outage_buses::Set{Int},
+    outage_id::Int,
+    time_steps::UnitRange{Int},
+    scale::Float64 = 1.0,
+)
+    for t in time_steps
+        _add_post_contingency_flow_change!(
+            exprs[t],
+            _at(factors, t),
+            nodal,
+            outage_buses,
+            outage_id,
+            t,
+            scale,
+        )
+    end
+    return
+end
+
 # HVDC tie flows are decision variables and do not respond to a generator outage.
-function _add_tie_flow_change!(
-    ::JuMP.AffExpr,
+function _add_tie_flow_changes!(
+    ::Vector{JuMP.AffExpr},
     ::Type{<:PSY.TwoTerminalHVDC},
     ::Vector{String},
     ::Float64,
     ::PNM.BranchCatalog,
     ::Any,
+    ::StepTopology,
     ::Any,
-    ::Dict{Tuple{DataType, String}, Dict{Int, Float64}},
+    ::AbstractDict,
     ::Any,
     ::Set{Int},
     ::Int,
-    ::Int,
+    ::UnitRange{Int},
 )
     return
 end
@@ -1070,6 +1179,7 @@ function _add_post_contingency_flow_constraints!(
 )
     jump_model = get_jump_model(container)
     time_steps = get_time_steps(container)
+    flow_limits = _per_step_cache(get_step_topology(network_model), _FlowLimits)
     for (outage_id, per_type) in monitored_components
         slacked = use_slacks[outage_id]
         for (component_type, names) in per_type
@@ -1112,13 +1222,17 @@ function _add_post_contingency_flow_constraints!(
                 )
             end
             for entry_name in names
-                lims = _post_contingency_flow_limits(
-                    sys,
-                    network_model,
-                    component_type,
-                    entry_name,
-                )
+                step_limits = get!(flow_limits, (component_type, entry_name)) do
+                    _post_contingency_flow_limits(
+                        sys,
+                        network_model,
+                        component_type,
+                        entry_name,
+                        time_steps,
+                    )
+                end
                 for t in time_steps
+                    lims = _at(step_limits, t)
                     f = flow[entry_name, outage_id, t]
                     if slacked
                         cons_ub[entry_name, outage_id, t] = JuMP.@constraint(

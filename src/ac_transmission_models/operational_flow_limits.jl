@@ -150,20 +150,64 @@ end
 _has_operational_flow_limit(rep::RepresentativeBranch) =
     _has_device_operational_flow_limit(rep.branch)
 
-_applies_operational_flow_limits(rep::RepresentativeBranch, model::DeviceModel) =
-    _operational_flow_limits_enabled(model) && _has_operational_flow_limit(rep)
+_applies_operational_flow_limits(entry::PSY.ACTransmission, model::DeviceModel) =
+    _operational_flow_limits_enabled(model) && _has_device_operational_flow_limit(entry)
 
 """
-Operational limit of the arc of `rep` per direction, system base, in the frame of
-`rep.arc`. Call only when `_has_operational_flow_limit(rep)` is `true`.
+Operational limit of the arc of `rep` per direction while `entry` conducts on it, system
+base, in the frame of `rep.arc`. Under a topology sequence `entry` is the entry in service
+at the step, which can be a subset of the arc's own members. An entry without an
+operational limit gives its rating in both directions.
 """
-function _operational_flow_limits(rep::RepresentativeBranch, model::DeviceModel)
-    method = _top_level_method(
-        rep.branch,
-        get_attribute(model, PARALLEL_BRANCH_MAX_RATING_KEY),
+function _operational_flow_limits(
+    rep::RepresentativeBranch,
+    entry::PSY.ACTransmission,
+    model::DeviceModel,
+)
+    method = _top_level_method(entry, get_attribute(model, PARALLEL_BRANCH_MAX_RATING_KEY))
+    lims = _member_operational_limits(entry, model, method, rep.nr)
+    return _in_frame(lims, PNM.get_arc_tuple(entry, rep.nr) == reverse(rep.arc))
+end
+
+const _DirectionalLimits = NamedTuple{(:from_to, :to_from), Tuple{Float64, Float64}}
+
+# The operational limits of an arc at one step, and whether they apply: whether a member in
+# service on the arc has an operational limit.
+const _StepOperationalLimits =
+    @NamedTuple{applies::Bool, from_to::Float64, to_from::Float64}
+
+# Bounds of the operational limit rows at a step where no limit applies. The flow in the rows
+# there is the zero expression, so any positive bound leaves them slack: they bind nothing and
+# their duals are zero.
+const _NO_OPERATIONAL_LIMIT = _StepOperationalLimits((false, 1.0, 1.0))
+
+# Operational limits of the arc at every time step, from the entry in service at each step,
+# in the form `_per_step` returns. The arc's own entry has a limit, so without a schedule the
+# limit applies at every step.
+function _step_operational_flow_limits(
+    rep::RepresentativeBranch,
+    ts::StepTopology,
+    time_steps,
+    model::DeviceModel,
+)
+    return _per_step(_StepOperationalLimits, ts, time_steps) do t
+        entry = _entry_at(rep, ts, t)
+        _has_device_operational_flow_limit(entry) || return _NO_OPERATIONAL_LIMIT
+        lims = _operational_flow_limits(rep, entry, model)
+        return _StepOperationalLimits((true, lims.from_to, lims.to_from))
+    end
+end
+
+function _step_operational_limits_by_name(
+    reps,
+    ts::StepTopology,
+    time_steps,
+    model::DeviceModel,
+)
+    return Dict(
+        rep.name => _step_operational_flow_limits(rep, ts, time_steps, model) for
+        rep in reps
     )
-    lims = _member_operational_limits(rep.branch, model, method, rep.nr)
-    return _in_frame(lims, PNM.get_arc_tuple(rep.branch, rep.nr) == reverse(rep.arc))
 end
 
 # The flow in each direction, as `(flow, flow_sign)`, measured at the sending end.
@@ -287,7 +331,7 @@ function _check_operational_time_series_entry(
         IS.ConflictingInputsError(
             "Branch $(name) carries an operational_flow_limit time series and is merged \
              into a parallel or series group. An operational limit time series is not \
-             supported on a merged branch. `irreducible_buses` on the NetworkModel only \
+             supported on a merged branch. `irreducible_components` on the NetworkModel only \
              prevents series and radial merging, not parallel grouping.",
         ),
     )
@@ -297,21 +341,23 @@ end
 function _static_rhs(
     ::Type{E},
     container::OptimizationContainer,
-    static::Dict{String, <:NamedTuple},
+    static::Dict{String, S},
     names::Vector{String},
     dir,
-) where {E}
+) where {E, S}
     rhs = DenseAxisArray{E}(undef, names, get_time_steps(container))
     for name in names
-        value = IOM.get_directional_value(static[name], dir)
+        limits = static[name]
         for t in axes(rhs, 2)
-            rhs[name, t] = value
+            rhs[name, t] = IOM.get_directional_value(_at(limits, t), dir)
         end
     end
     return rhs
 end
 
-function _fill_series_rhs!(rhs, reps, param_container, dir)
+# A series scales the limit of the branch it is attached to, so it applies at the steps that
+# branch carries the arc's flow; at the other steps the limit of the entry in service holds.
+function _fill_series_rhs!(rhs, reps, param_container, dir, ts)
     ts_names = Set(axes(get_multiplier_array(param_container), 1))
     for rep in reps
         rep.name in ts_names || continue
@@ -319,6 +365,7 @@ function _fill_series_rhs!(rhs, reps, param_container, dir)
         scale = _series_limit(rep, dir)
         refs = get_parameter_column_refs(param_container, rep.name)
         for t in axes(rhs, 2)
+            _entry_at(rep, ts, t) === rep.branch || continue
             rhs[rep.name, t] = scale * refs[t]
         end
     end
@@ -331,10 +378,11 @@ function _operational_rhs(
     ::Type{T},
     container,
     dir,
-    static::Dict{String, <:NamedTuple},
+    static::Dict{String, S},
     reps,
     names::Vector{String},
-) where {T}
+    ts::StepTopology,
+) where {T, S}
     P = _operational_parameter(dir)
     if !has_container_key(container, P, T)
         return _static_rhs(Float64, container, static, names, dir)
@@ -342,13 +390,43 @@ function _operational_rhs(
     param_container = get_parameter(container, P, T)
     E = promote_type(Float64, eltype(get_parameter_array(param_container)))
     rhs = _static_rhs(E, container, static, names, dir)
-    _fill_series_rhs!(rhs, reps, param_container, dir)
+    _fill_series_rhs!(rhs, reps, param_container, dir, ts)
     return rhs
+end
+
+# The flows of the operational limit rows of `names`: each flow where its arc's limit
+# applies, per `static`, and the zero expression at the other steps.
+_limited_flows(flows, ::Dict, ::Vector{String}, ::NoTopologySchedule, _) = flows
+
+function _limited_flows(
+    flows,
+    static::Dict{String, Vector{_StepOperationalLimits}},
+    names::Vector{String},
+    ::PNM.TopologySequence,
+    time_steps::UnitRange{Int},
+)
+    return map(flows) do (flow, flow_sign)
+        limited = DenseAxisArray{JuMP.AffExpr}(undef, names, time_steps)
+        for name in names, t in time_steps
+            limited[name, t] = _limited_flow(flow[name, t], _at(static[name], t).applies)
+        end
+        return (limited, flow_sign)
+    end
+end
+
+function _limited_flow(flow, applies::Bool)
+    if applies
+        return convert(JuMP.AffExpr, flow)
+    end
+    return zero(JuMP.AffExpr)
 end
 
 """
 Add `OperationalFlowLimitConstraint` rows for the arcs whose devices carry an
-`operational_flow_limit`. The rating rows do not change.
+`operational_flow_limit`. Under a topology sequence each step takes the limit of the entry in
+service on the arc. At a step where no member in service on the arc has an operational limit,
+the arc keeps its rows with the zero expression as its flow, so they bind nothing, as a model
+built without the limited members has no rows for the arc. The rating rows do not change.
 """
 function add_operational_flow_limit_constraints!(
     container::OptimizationContainer,
@@ -360,16 +438,17 @@ function add_operational_flow_limit_constraints!(
     reps = _operational_limit_reps(network_model, T)
     isempty(reps) && return
     names = _branch_names(reps)
-    static = Dict{String, NamedTuple{(:from_to, :to_from), Tuple{Float64, Float64}}}(
-        rep.name => _operational_flow_limits(rep, device_model) for rep in reps
-    )
+    ts = get_step_topology(network_model)
+    time_steps = get_time_steps(container)
+    static = _step_operational_limits_by_name(reps, ts, time_steps, device_model)
     limits = (
-        _operational_rhs(T, container, IOM.FromTo(), static, reps, names),
-        _operational_rhs(T, container, IOM.ToFrom(), static, reps, names),
+        _operational_rhs(T, container, IOM.FromTo(), static, reps, names, ts),
+        _operational_rhs(T, container, IOM.ToFrom(), static, reps, names, ts),
     )
+    flows = _operational_flows(container, T, network_model)
     _add_operational_limit_rows!(
         container, T, device_model, names,
-        _operational_flows(container, T, network_model), limits,
+        _limited_flows(flows, static, names, ts, time_steps), limits,
     )
     return
 end
@@ -402,8 +481,9 @@ function _add_operational_limit_rows!(
         end
     end
     if get_use_slacks(device_model)
-        _price_slack_upper!(container, T, _operational_slack_meta(IOM.FromTo()))
-        _price_slack_upper!(container, T, _operational_slack_meta(IOM.ToFrom()))
+        cost = _branch_slack_cost(container, device_model)
+        _price_slack_upper!(container, T, cost, _operational_slack_meta(IOM.FromTo()))
+        _price_slack_upper!(container, T, cost, _operational_slack_meta(IOM.ToFrom()))
     end
     return
 end
@@ -616,7 +696,7 @@ function add_hvdc_operational_flow_limit_constraints!(
     _operational_flow_limits_enabled(device_model) || return
     names = _hvdc_limited_names(devices)
     isempty(names) && return
-    static = Dict{String, NamedTuple{(:from_to, :to_from), Tuple{Float64, Float64}}}(
+    static = Dict{String, _DirectionalLimits}(
         PSY.get_name(d) => _hvdc_operational_limits(d) for
         d in devices if _has_device_operational_flow_limit(d)
     )

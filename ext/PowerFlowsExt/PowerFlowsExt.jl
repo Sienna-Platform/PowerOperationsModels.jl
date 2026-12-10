@@ -3,7 +3,6 @@ module PowerFlowsExt
 import PowerOperationsModels as POM
 import InfrastructureOptimizationModels as IOM
 import InfrastructureSystems as IS
-import InfrastructureSystems.Optimization as ISOPT
 import PowerSystems as PSY
 import PowerSystems: @u_str, PerUnit
 import PowerNetworkMatrices as PNM
@@ -42,6 +41,7 @@ using InfrastructureOptimizationModels:
     get_parameter,
     get_parameters,
     get_variables,
+    get_expressions,
     jump_value
 
 """

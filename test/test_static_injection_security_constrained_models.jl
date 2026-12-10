@@ -47,7 +47,10 @@ _default_g1_monitored(sys) = [
     get_component(AreaInterchange, sys, "1_2"),
 ]
 
-function g1_system(; monitored::Function = _default_g1_monitored)
+function g1_system(;
+    monitored::Function = _default_g1_monitored,
+    before_transform::Function = sys -> nothing,
+)
     sys = PSB.build_system(PSISystems, "two_area_pjm_DA"; add_reserves = true)
     online = get_component(OnlineReserve{ReserveUp}, sys, _G1_RESERVE)
     static = OnlineReserve{ReserveUp}(;
@@ -95,6 +98,7 @@ function g1_system(; monitored::Function = _default_g1_monitored)
             monitored_components,
         ),
     )
+    before_transform(sys)
     transform_single_time_series!(sys, Hour(24), Hour(1))
     return sys, outages
 end
@@ -113,7 +117,7 @@ function g1_template(
     if model_interchanges
         attributes = Dict{String, Any}()
         isnothing(interchange_selector) ||
-            (attributes["filter_selector"] = interchange_selector)
+            (attributes["device_filter"] = interchange_selector)
         set_device_model!(
             template,
             DeviceModel(
@@ -363,8 +367,12 @@ function g1_reduction_system()
         load,
         Deterministic(
             "max_active_power",
-            Dict(DateTime("2020-01-01T00:00:00") => ones(24)),
-            Hour(1),
+            Dict(
+                DateTime("2020-01-01T00:00:00") =>
+                    fill(get_max_active_power(load, u"MW"), 24),
+            ),
+            Hour(1);
+            PSB.natural_units("active_power", "MW")...,
         ),
     )
     reserve = OnlineReserve{ReserveUp}(;
@@ -441,7 +449,7 @@ end
     ybus = PNM.Ybus(
         sys;
         network_reductions = PNM.NetworkReduction[reduction],
-        irreducible_buses = make_selector(b -> PSY.get_number(b) in (103, 109), ACBus),
+        irreducible_components = make_selector(b -> PSY.get_number(b) in (103, 109), ACBus),
     )
     reduction_data = PNM.get_network_reduction_data(ybus)
     mapped_bus(component) =
@@ -475,6 +483,10 @@ end
         )
         @test aff_exprs_approx_equal(post_flow[entry_name, uuid, t], expected)
     end
+    # The lost output cancels the outaged generator's pre-contingency term exactly.
+    coefficients =
+        [c for e in values(post_flow.data) for (c, _) in JuMP.linear_terms(e)]
+    @test !any(c -> 0 < abs(c) <= IOM.EXPRESSION_ROUNDING_TOL, coefficients)
 end
 
 @testset "G-1 reserves monitoring one circuit of a parallel pair" begin
@@ -501,7 +513,204 @@ end
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 end
 
-@testset "monitored interchange excluded by filter_selector warns" begin
+@testset "G-1 reserves monitoring a ThreeWindingTransformer limit each winding" begin
+    sys = _sys5_with_3w()
+    reserve = OnlineReserve{ReserveUp}(;
+        name = _G1_STATIC_RESERVE,
+        available = true,
+        time_frame = 30.0,
+        requirement = 0.0,
+        sustained_time = 3600,
+        max_output_fraction = 1.0,
+        max_participation_factor = 1.0,
+        deployed_fraction = 0.0,
+    )
+    add_service!(sys, reserve, collect(get_components(ThermalStandard, sys)))
+    transformer = get_component(PSY.ThreeWindingTransformer, sys, T3W_NAME)
+    outage = _attach_outage!(
+        sys,
+        [get_component(ThermalStandard, sys, "Alta")],
+        [reserve],
+        [transformer],
+    )
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    set_device_model!(template, PSY.ThreeWindingTransformer, StaticBranch)
+    set_service_model!(
+        template,
+        ServiceModel(
+            OnlineReserve{ReserveUp},
+            SecurityConstrainedContingencyReserve;
+            use_slacks = true,
+        ),
+    )
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+
+    container = IOM.get_optimization_container(model)
+    expected = Set(
+        (winding, IS.get_id(outage), t) for winding in T3W_WINDINGS,
+        t in IOM.get_time_steps(container)
+    )
+    post_flow = IOM.get_expression(
+        container,
+        PostContingencyBranchFlow,
+        PSY.ThreeWindingTransformer,
+        "G1",
+    )
+    @test Set(keys(post_flow.data)) == expected
+    for meta in ("G1_ub", "G1_lb")
+        limits = IOM.get_constraint(
+            container,
+            PostContingencyFlowRateConstraint,
+            PSY.ThreeWindingTransformer,
+            meta,
+        )
+        @test Set(keys(limits.data)) == expected
+    end
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+end
+
+# A scheduled outage of the parallel circuit of the monitored "4_1" changes the network the
+# generator outages shift flow on, and the emergency rating of the monitored arc, at the steps
+# it is out. A contributor scheduled out deploys nothing at those steps.
+@testset "G-1 reserves follow the step topology and injector statuses" begin
+    out_steps = 3:5
+    contributor_name = "Solitude_2"
+    # The schedules are single time series over the system's horizon, out at the hours of
+    # `out_steps`, so the first forecast window is out at `out_steps`.
+    function schedule_out!(sys, component)
+        load = first(get_components(PowerLoad, sys))
+        timestamps = TimeSeries.timestamp(
+            PSY.get_time_series_array(SingleTimeSeries, load, "max_active_power"),
+        )
+        values = Float64[]
+        for h in eachindex(timestamps)
+            if h in out_steps
+                push!(values, 0.0)
+            else
+                push!(values, 1.0)
+            end
+        end
+        PSY.add_time_series!(
+            sys,
+            component,
+            SingleTimeSeries(POM.AVAILABLE_SCHEDULE, TimeArray(timestamps, values)),
+        )
+        return
+    end
+    schedule_both! = function (sys)
+        schedule_out!(sys, get_component(Line, sys, "4_1_copy"))
+        schedule_out!(sys, get_component(ThermalStandard, sys, contributor_name))
+        return
+    end
+    sys, outages = g1_system(; before_transform = schedule_both!)
+    contributor = get_component(ThermalStandard, sys, contributor_name)
+    outaged_names = Set(
+        PSY.get_name(g) for o in values(outages) for g in _outaged(sys, o)
+    )
+    @test !(contributor_name in outaged_names)
+    @test contributor in PSY.get_contributing_devices(
+        sys,
+        get_component(OnlineReserve{ReserveUp}, sys, _G1_RESERVE),
+    )
+    model = g1_model(g1_template(PTDFNetworkModel), sys)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+
+    container = IOM.get_optimization_container(model)
+    time_steps = IOM.get_time_steps(container)
+    network_model = IOM.get_network_model(IOM.get_template(model))
+    catalog = POM.get_branch_catalog(network_model)
+    reduction = POM.get_network_reduction(network_model)
+    entry_name = PNM.get_component_to_reduction_name_map(catalog, Line)["4_1"]
+    arc = PNM.get_name_to_arc_map(catalog, Line)[entry_name]
+
+    reference_sys, _ = g1_system()
+    PSY.set_available!(get_component(Line, reference_sys, "4_1_copy"), false)
+    references = (full = PNM.PTDF(g1_system()[1]), out = PNM.PTDF(reference_sys))
+    factors(ptdf) = Dict(
+        bus => ptdf[arc, bus] for
+        bus in PNM.get_bus_axis(ptdf) if abs(ptdf[arc, bus]) > POM.PTDF_ZERO_TOL
+    )
+    step_factors = (full = factors(references.full), out = factors(references.out))
+    function factor(t, component)
+        if t in out_steps
+            factors_at_step = step_factors.out
+        else
+            factors_at_step = step_factors.full
+        end
+        return get(
+            factors_at_step,
+            PNM.get_mapped_bus_number(reduction, PSY.get_bus(component)),
+            0.0,
+        )
+    end
+
+    deployments = _deployments(container)
+    power = IOM.get_variable(container, ActivePowerVariable, ThermalStandard)
+    post_flow = IOM.get_expression(container, PostContingencyBranchFlow, Line, "G1")
+    pre_flow = IOM.get_expression(container, PTDFBranchFlow, Line)
+    expected_keys = [
+        (entry_name, IS.get_id(outage), t) for outage in values(outages) for
+        t in time_steps
+    ]
+    @test all(key -> haskey(post_flow, key), expected_keys)
+    for outage in values(outages), t in time_steps
+        uuid = IS.get_id(outage)
+        expected = copy(pre_flow[entry_name, t])
+        for ((D, _, _, d, u, tt), var) in deployments
+            (u == uuid && tt == t) || continue
+            JuMP.add_to_expression!(expected, factor(t, get_component(D, sys, d)), var)
+        end
+        for g in _outaged(sys, outage)
+            JuMP.add_to_expression!(
+                expected,
+                -factor(t, g),
+                power[PSY.get_name(g), t],
+            )
+        end
+        @test aff_exprs_approx_equal(post_flow[entry_name, uuid, t], expected)
+    end
+
+    # The monitored arc takes the emergency rating of the circuits in service.
+    full_rating = PNM.get_equivalent_emergency_rating(
+        PNM.get_reduction_entry(catalog, arc),
+    )
+    lone_rating = PNM.get_equivalent_emergency_rating(get_component(Line, sys, "4_1"))
+    @test !isapprox(full_rating, lone_rating)
+    for (meta, sign) in (("G1_ub", 1.0), ("G1_lb", -1.0))
+        limits =
+            IOM.get_constraint(container, PostContingencyFlowRateConstraint, Line, meta)
+        @test all(key -> haskey(limits, key), expected_keys)
+        for key in expected_keys
+            t = last(key)
+            rating = if t in out_steps
+                lone_rating
+            else
+                full_rating
+            end
+            expected = sign * rating
+            @test isapprox(
+                JuMP.normalized_rhs(limits[key...]) + JuMP.constant(post_flow[key...]),
+                expected;
+                atol = 1e-9,
+            )
+        end
+    end
+
+    # The contributor scheduled out deploys nothing at the steps it is out.
+    contributor_deployments = [
+        (t, var) for ((D, _, _, d, _, t), var) in deployments if
+        D === ThermalStandard && d == PSY.get_name(contributor)
+    ]
+    @test !isempty(contributor_deployments)
+    for (t, var) in contributor_deployments
+        @test (t in out_steps) == _fixed_at_zero(var)
+    end
+end
+
+@testset "monitored interchange excluded by device_filter warns" begin
     sys, _ = g1_system()
     template = g1_template(
         AreaBalanceNetworkModel;
@@ -847,4 +1056,51 @@ end
         @test JuMP.coefficient(func, on[name, t]) ≈ p_min - p_max
     end
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+end
+
+@testset "G-1 reserves ignore a planned outage" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_pglib")
+    reserve = OnlineReserve{ReserveUp}(;
+        name = "G1_planned",
+        available = true,
+        time_frame = 30.0,
+        requirement = 0.0,
+        sustained_time = 3600,
+        max_output_fraction = 1.0,
+        max_participation_factor = 1.0,
+        deployed_fraction = 0.0,
+    )
+    add_service!(sys, reserve, collect(get_components(ThermalMultiStart, sys)))
+    units = sort(collect(get_components(ThermalStandard, sys)); by = get_name)
+    forced = PSY.FixedForcedOutage(; outage_status = 1.0)
+    planned = PSY.PlannedOutage(; outage_schedule = "planned_g1_ts")
+    add_supplemental_attribute!(sys, units[1], forced)
+    add_supplemental_attribute!(sys, reserve, forced)
+    add_supplemental_attribute!(sys, units[2], planned)
+    add_supplemental_attribute!(sys, reserve, planned)
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
+    set_device_model!(template, ThermalMultiStart, ThermalMultiStartUnitCommitment)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    set_service_model!(
+        template,
+        ServiceModel(
+            OnlineReserve{ReserveUp},
+            SecurityConstrainedContingencyReserve;
+            use_slacks = true,
+        ),
+    )
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    rows = IOM.get_constraint(
+        container,
+        PostContingencyGenerationConstraint,
+        ThermalMultiStart,
+    )
+    outage_ids = Set(k[2] for k in keys(rows.data))
+    @test !isempty(outage_ids)
+    @test IS.get_id(forced) in outage_ids
+    @test !(IS.get_id(planned) in outage_ids)
 end

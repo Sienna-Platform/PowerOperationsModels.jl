@@ -38,9 +38,9 @@ Whether `service` has a demand driver under `model`'s formulation. Requirement-b
 the operating reserve demand curve, and ignores `requirement` entirely.
 """
 _has_reserve_demand(
-    ::ServiceModel{<:PSY.AbstractReserve, <:AbstractReservesFormulation},
+    model::ServiceModel{<:PSY.AbstractReserve, <:AbstractReservesFormulation},
     service::PSY.AbstractReserve,
-) = !iszero(_get_requirement(service))
+) = _has_ts_requirement(model, service) || !iszero(_get_requirement(service))
 
 _has_reserve_demand(
     ::ServiceModel{<:PSY.AbstractReserve, StepwiseCostReserve},
@@ -97,7 +97,9 @@ function _log_skipped_reserve_demand(
     return
 end
 
-get_multiplier_value(::Type{RequirementTimeSeriesParameter}, d::PSY.AbstractReserve, ::Type{<:AbstractReservesFormulation}) = _get_requirement(d)
+time_series_quantity(::Type{RequirementTimeSeriesParameter}, ::PSY.AbstractReserve, ::Type{<:AbstractReservesFormulation}) = :ActivePower
+# The series is a dimensionless profile, scaled by the reserve's deployed_fraction.
+time_series_quantity(::Type{DeployedFractionParameter}, ::PSY.AbstractReserve, ::Type{<:AbstractReservesFormulation}) = nothing
 get_multiplier_value(::Type{DeployedFractionParameter}, d::PSY.AbstractReserve, ::Type{<:AbstractReservesFormulation}) = PSY.get_deployed_fraction(d)
 
 get_parameter_multiplier(::Type{<:VariableValueParameter}, d::Type{<:PSY.AbstractReserve}, ::Type{<:AbstractReservesFormulation}) = 1.0
@@ -107,20 +109,16 @@ objective_function_multiplier(::Type{ServiceRequirementVariable}, ::Type{Stepwis
 objective_function_multiplier(::Type{ServiceRequirementVariable}, ::Type{GroupStepwiseCostReserve}) = -1.0
 get_multiplier_value(::Type{<:AbstractPiecewiseLinearBreakpointParameter}, ::PSY.AbstractReserve, ::Type{<:AbstractReservesFormulation}) = 1.0
 get_multiplier_value(::Type{<:AbstractPiecewiseLinearSlopeParameter}, ::PSY.AbstractReserve, ::Type{<:AbstractReservesFormulation}) = 1.0
-# Operating reserve demand curves (ORDC) are willingness-to-pay (concave), i.e. a decremental
-# offer.
-# Routes the reserve PWL cost path through IOM's OfferDirection dispatch; making
-# this incremental is a one-line change here. Mirrors `_onvar_offer_direction` /
-# `_vom_offer_direction` in market_bid_overrides.jl.
-_reserve_offer_direction(::PSY.AbstractReserve) = IOM.DecrementalOffer()
+# An operating reserve demand curve (ORDC) is a demand bid: it has a negative sign and it is
+# concave. Thus it uses the decremental offer sense.
+_reserve_offer_direction(::PSY.AbstractReserve) = DecrementalOffer()
 #! format: on
 
-function get_initial_conditions_service_model(
+initialization_formulation(
+    ::Type{<:PSY.AbstractReserve},
+    ::Type{F},
     ::IOM.AbstractOptimizationModel,
-    ::ServiceModel{T, D},
-) where {T <: PSY.AbstractReserve, D <: AbstractReservesFormulation}
-    return ServiceModel(T, D)
-end
+) where {F <: AbstractReservesFormulation} = F
 
 function get_default_time_series_names(
     ::Type{<:PSY.Reserve},
@@ -256,6 +254,22 @@ function _sum_service_reserves!(
 end
 
 ################################## Reserve Requirement Constraint ##########################
+# The non-recurrent build reads the series directly, so it converts it with the same factor
+# the recurrent build stores in the parameter multiplier.
+function _requirement_series_factor(
+    container::OptimizationContainer,
+    service::PSY.AbstractReserve,
+    model::ServiceModel{<:PSY.AbstractReserve, F},
+) where {F}
+    md = get_model_series_metadata(
+        container,
+        service,
+        get_default_time_series_type(container),
+        get_time_series_names(model)[RequirementTimeSeriesParameter],
+    )
+    return time_series_multiplier(RequirementTimeSeriesParameter, service, F, md)
+end
+
 function add_constraints!(
     container::OptimizationContainer,
     T::Type{RequirementConstraint},
@@ -291,10 +305,11 @@ function add_constraints!(
             param_container =
                 get_parameter(container, RequirementTimeSeriesParameter, SR)
             param = get_parameter_column_refs(param_container, service_name)
+            multiplier = get_multiplier_array(param_container)
             for t in time_steps
                 constraint[service_name, t] = JuMP.@constraint(
                     jump_model,
-                    resource_expression[t] >= param[t] * requirement
+                    resource_expression[t] >= param[t] * multiplier[service_name, t]
                 )
             end
         else
@@ -304,10 +319,11 @@ function add_constraints!(
                 get_time_series_names(model)[RequirementTimeSeriesParameter];
                 interval = get_interval(get_settings(container)),
             )
+            factor = _requirement_series_factor(container, service, model)
             for t in time_steps
                 constraint[service_name, t] = JuMP.@constraint(
                     jump_model,
-                    resource_expression[t] >= ts_vector[t] * requirement
+                    resource_expression[t] >= ts_vector[t] * factor
                 )
             end
         end
@@ -356,12 +372,16 @@ function add_constraints!(
             param_container =
                 get_parameter(container, RequirementTimeSeriesParameter, SR)
             param = get_parameter_column_refs(param_container, service_name)
-            for t in time_steps, d in contributing_devices
-                name = PSY.get_name(d)
-                cons[(service_name, name, t)] = JuMP.@constraint(
-                    jump_model,
-                    var_r[(service_name, name, t)] <= cap * param[t]
-                )
+            multiplier = get_multiplier_array(param_container)
+            for t in time_steps
+                scale = max_participation_factor * multiplier[service_name, t]
+                for d in contributing_devices
+                    name = PSY.get_name(d)
+                    cons[(service_name, name, t)] = JuMP.@constraint(
+                        jump_model,
+                        var_r[(service_name, name, t)] <= scale * param[t]
+                    )
+                end
             end
         else
             ts_vector = IOM.get_time_series(
@@ -370,11 +390,14 @@ function add_constraints!(
                 get_time_series_names(model)[RequirementTimeSeriesParameter];
                 interval = get_interval(get_settings(container)),
             )
+            scale =
+                max_participation_factor *
+                _requirement_series_factor(container, service, model)
             for t in time_steps, d in contributing_devices
                 name = PSY.get_name(d)
                 cons[(service_name, name, t)] = JuMP.@constraint(
                     jump_model,
-                    var_r[(service_name, name, t)] <= cap * ts_vector[t]
+                    var_r[(service_name, name, t)] <= scale * ts_vector[t]
                 )
             end
         end
@@ -652,46 +675,14 @@ function _add_reserves_variable_cost_to_objective!(
     component::PSY.AbstractReserve,
     ::Type{U},
 ) where {T <: VariableType, U <: Union{StepwiseCostReserve, GroupStepwiseCostReserve}}
-    component_name = PSY.get_name(component)
-    @debug "PWL Variable Cost" _group = LOG_GROUP_COST_FUNCTIONS component_name
-    # If array is full of tuples with zeros return 0.0
-    time_steps = get_time_steps(container)
-    # FIXME clashes with name of a function...ick.
-    variable_cost = PSY.get_variable(component)
-    if variable_cost isa Nothing
-        error(
-            "Operating reserve demand curve $(component_name) does not have cost data.",
-        )
-    elseif !(variable_cost isa PSY.CostCurve)
-        error(
-            "Operating reserve demand curve $(component_name) has cost data of type \
-            $(typeof(variable_cost)), \
-            but a `PSY.CostCurve` is required for the $(U) formulation.",
-        )
+    @debug "PWL Variable Cost" _group = LOG_GROUP_COST_FUNCTIONS PSY.get_name(component)
+    dir = _reserve_offer_direction(component)
+    IS.@assert_op objective_function_multiplier(T, U) == IOM.get_objective_sign(dir)
+    # A time series curve is checked at each time step when its parameter is filled.
+    if !_ordc_is_ts(component)
+        _validate_pwl_cost_curve(dir, component, PSY.get_variable(component))
     end
-
-    # A time-varying curve enters the objective as a variant expression, a static curve as an
-    # invariant one. The curve type is the source of truth, read via `is_time_variant`;
-    # its per-timestep parameters are populated only for TS-backed ORDCs (see
-    # `process_stepwise_cost_reserve_parameters!`, gated on `_ordc_is_ts`).
-    is_t_variant = is_time_variant(variable_cost)
-
-    pwl_cost_expressions =
-        add_pwl_term_delta!(container, component, variable_cost, T, U)
-    for t in time_steps
-        add_to_expression!(
-            container,
-            ProductionCostExpression,
-            pwl_cost_expressions[t],
-            component,
-            t,
-        )
-        if is_t_variant
-            IOM.add_to_objective_variant_expression!(container, pwl_cost_expressions[t])
-        else
-            add_to_objective_invariant_expression!(container, pwl_cost_expressions[t])
-        end
-    end
+    add_pwl_cost_term!(dir, container, component, T, U)
     return
 end
 
@@ -710,7 +701,7 @@ function process_stepwise_cost_reserve_parameters!(
     isempty(ts_services) && return
     # These share one offer direction, so the slope/breakpoint param containers are built once.
     dir = _reserve_offer_direction(first(ts_services))
-    for param in (IOM._breakpoint_param(dir), IOM._slope_param(dir))
+    for param in (IOM.get_breakpoint_parameter(dir), IOM.get_slope_parameter(dir))
         add_parameters!(container, param, ts_services, model)
     end
     return
@@ -732,7 +723,7 @@ function add_reserves_proportional_cost!(
 }
     service_name = PSY.get_name(service)
     reserve_variable = get_variable(container, U, IOM.ComponentPairKey{D, T})
-    cost = DEFAULT_RESERVE_COST / get_model_base_power(container)
+    cost = DEFAULT_RESERVE_COST / get_global_normalization_constant(container)
     for d in contributing_devices
         name = PSY.get_name(d)
         (D, name) in skip_devices && continue
