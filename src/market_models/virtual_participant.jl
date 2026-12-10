@@ -79,6 +79,8 @@ function process_virtual_bid_parameters!(
 
     for d in devices
         _validate_block_bid_vom!(d, PSY.get_curve_style(PSY.get_operation_cost(d)))
+        validate_occ_component(IncrementalPiecewiseLinearBreakpointParameter, d)
+        validate_occ_component(DecrementalPiecewiseLinearBreakpointParameter, d)
     end
 
     for param in (

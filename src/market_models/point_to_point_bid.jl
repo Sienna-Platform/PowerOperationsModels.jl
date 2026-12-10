@@ -173,6 +173,9 @@ function process_spread_bid_parameters!(
     bids,
     model::DeviceModel,
 )
+    for bid in bids
+        validate_occ_component(IncrementalPiecewiseLinearBreakpointParameter, bid)
+    end
     for param in (
         IncrementalPiecewiseLinearSlopeParameter,
         IncrementalPiecewiseLinearBreakpointParameter,
