@@ -421,6 +421,35 @@ end
     @test JuMP.normalized_rhs(row) ≈ 400.0 / base - pmin
 end
 
+@testset "Energy offer cap: a SemiContinuousFeedforward keeps the cap on output" begin
+    sys, _ = _ol_system(; up = _OL_ONE_SERVICE, energy_top = 400.0)
+    for formulation in (ThermalBasicDispatch, ThermalStandardDispatch)
+        template = _ol_template(_OL_CAP; sys, formulation)
+        attach_feedforward!(
+            IOM.get_device_models(template)[:ThermalStandard],
+            SemiContinuousFeedforward(;
+                component_type = ThermalStandard,
+                source = OnVariable,
+                affected_values = [ActivePowerVariable],
+            ),
+        )
+        model = DecisionModel(
+            template, sys; optimizer = HiGHS_optimizer, store_variable_names = true,
+        )
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+        c = get_optimization_container(model)
+        row = IOM.get_constraint(c, POM.EnergyOfferCapConstraint, ThermalStandard)[(
+            _OL_UNIT,
+            1,
+        )]
+        p = IOM.get_variable(c, ActivePowerVariable, ThermalStandard)
+        @test JuMP.normalized_coefficient(row, p[_OL_UNIT, 1]) == 1.0
+        @test JuMP.normalized_coefficient(row, _ol_award(c)[("UP_A", _OL_UNIT, 1)]) == 1.0
+        @test JuMP.normalized_rhs(row) ≈ 400.0 / IOM.get_global_normalization_constant(c)
+    end
+end
+
 @testset "Energy offer cap: offline and down awards stay out" begin
     sys, _ = _ol_system(;
         up = _OL_ONE_SERVICE, down = ["DN_A" => ([0.0, 50.0], [1.0])],

@@ -17,7 +17,10 @@ pages = OrderedDict(
         "Running a Problem with Service Bids" => "tutorials/generated_service_bids.md",
     ],
     # "How to..." => Any["stub" => "how_to_guides/stub.md"],
-    "Explanation" => Any["Feedforwards" => "explanation/feedforwards.md"],
+    "Explanation" => Any[
+        "Feedforwards" => "explanation/feedforwards.md",
+        "Combined Cycle Accounting" => "explanation/combined_cycle_accounting.md",
+    ],
     "Reference" => Any[
         "Formulation Library" => "reference/formulation_library.md",
         "Developers" => [

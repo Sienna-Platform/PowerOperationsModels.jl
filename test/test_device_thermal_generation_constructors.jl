@@ -195,21 +195,21 @@ end
 _static_cost(curve) = PSY.ThermalGenerationCost(;
     variable_operation_cost = curve, fixed = 0.0, start_up = 0.0, shut_down = 0.0)
 
-@testset "FuelCostParameter rows only for a FuelCurve with a fuel cost series" begin
+@testset "FuelCostParameter rows only for an EnergyInputCurve with a fuel cost series" begin
     # Every unit carries a "fuel_cost" series, but only the first unit's cost reads it.
     for with_time_series_cost in (true, false)
         sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
         units = collect(get_components(PSY.ThermalStandard, sys))
         keys = [_add_fuel_cost_series!(sys, unit) for unit in units[1:4]]
         first_cost = if with_time_series_cost
-            PSY.FuelCurve(PSY.LinearCurve(1.0, 5.0), PSY.MMBtu, keys[1])
+            PSY.EnergyInputCurve(PSY.LinearCurve(1.0, 5.0), PSY.MMBtu, keys[1])
         else
-            PSY.FuelCurve(PSY.LinearCurve(1.0, 5.0), PSY.MMBtu, 4.0)
+            PSY.EnergyInputCurve(PSY.LinearCurve(1.0, 5.0), PSY.MMBtu, 4.0)
         end
         PSY.set_operation_cost!(units[1], _static_cost(first_cost))
         PSY.set_operation_cost!(
             units[2],
-            _static_cost(PSY.FuelCurve(PSY.LinearCurve(1.0, 5.0), PSY.MMBtu, 3.0)),
+            _static_cost(PSY.EnergyInputCurve(PSY.LinearCurve(1.0, 5.0), PSY.MMBtu, 3.0)),
         )
         PSY.set_operation_cost!(
             units[3],
@@ -245,6 +245,40 @@ _static_cost(curve) = PSY.ThermalGenerationCost(;
         end
         @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     end
+end
+
+@testset "A thermal unit whose EnergyInputCurve takes heat prices its heat" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
+    unit = first(get_components(PSY.ThermalStandard, sys))
+    name = PSY.get_name(unit)
+    heat_price = 2.0
+    heat = PSY.EnergyInputCurve(;
+        value_curve = PSY.LinearCurve(9.0, 5.0),
+        energy_input_units = PSY.MMBtu,
+        energy_input_cost = heat_price,
+        energy_input_type = PSY.EnergyInputType.HEAT,
+    )
+    PSY.set_operation_cost!(unit, _static_cost(heat))
+    model = DecisionModel(
+        get_thermal_standard_uc_template(), sys; optimizer = HiGHS_optimizer,
+    )
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    dt = IOM.get_resolution_in_hours(container)
+    rate = 9.0 * IOM.get_global_normalization_constant(container) * dt
+    power = IOM.get_variable(container, ActivePowerVariable, PSY.ThermalStandard)
+    heat_use = IOM.get_expression(container, HeatConsumptionExpression, PSY.ThermalStandard)
+    heat_cost = IOM.get_expression(container, HeatCostExpression, PSY.ThermalStandard)
+    @test axes(heat_use)[1] == [name]
+    @test axes(heat_cost)[1] == [name]
+    @test !IOM.has_container_key(
+        container, FuelConsumptionExpression, PSY.ThermalStandard)
+    for t in IOM.get_time_steps(container)
+        @test JuMP.coefficient(heat_use[name, t], power[name, t]) ≈ rate
+        @test JuMP.coefficient(heat_cost[name, t], power[name, t]) ≈ rate * heat_price
+    end
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 end
 
 ################################### Unit Commitment tests ##################################
@@ -1453,7 +1487,7 @@ end
     )
     for (step_dt, step_df) in pairs(fc_uc)
         for gen_name in names(DataFrames.select(step_df, Not(:DateTime)))
-            fc_comp = get_fuel_cost(
+            fc_comp = get_energy_input_cost(
                 get_component(ThermalStandard, sys, gen_name);
                 start_time = step_dt,
             )
@@ -1481,7 +1515,7 @@ end =#
 # PSY's OpenAPI export, and `convert_cost_to_openapi` has no `_fuel_cost_to_openapi` method
 # for a time-series-referenced fuel cost (`IS.ForecastKey`) — only for `Real`. Not a missing
 # one-liner: exporting a cost that points at a forecast is a broader open question for the
-# document format. Re-enable once PSY can export a FuelCurve backed by a forecast.
+# document format. Re-enable once PSY can export an EnergyInputCurve backed by a forecast.
 #= @testset "Thermal with fuel cost time series with Quadratic and PWL" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_re_fuel_cost")
 
@@ -1498,10 +1532,10 @@ end =#
     remove_time_series!(sys, Deterministic, solitude, "fuel_cost")
     quad_curve = QuadraticCurve(0.05, 1.0, 0.0)
     new_th_cost = ThermalGenerationCost(;
-        variable_operation_cost = FuelCurve(;
+        variable_operation_cost = EnergyInputCurve(;
             value_curve = quad_curve,
-            fuel_units = PSY.MMBtu,
-            fuel_cost = 1.0,
+            energy_input_units = PSY.MMBtu,
+            energy_input_cost = 1.0,
         ),
         fixed = op_cost.fixed,
         start_up = op_cost.start_up,
@@ -1657,7 +1691,7 @@ end
     val_curve =
         PSY.get_value_curve(PSY.get_variable_operation_cost(PSY.get_operation_cost(steam3)))
     io_curve = InputOutputCurve(val_curve)
-    fuel_cost = PSY.get_fuel_cost(steam3)
+    fuel_cost = PSY.get_energy_input_cost(steam3)
     x_last = last(io_curve.function_data.points).x
     y_last = last(io_curve.function_data.points).y * fuel_cost
     p_steam3 = p_th[!, "101_STEAM_3"]
@@ -2313,4 +2347,31 @@ end
         RampConstraint,
         ThermalBasicUnitCommitment,
     )
+end
+
+@testset "Thermal dispatch registers requested device duals on every network" begin
+    for network in (CopperPlateNetworkModel, ACPNetworkModel)
+        sys = PSB.build_system(PSITestSystems, "c_sys5")
+        template = get_thermal_dispatch_template_network(network)
+        set_device_model!(
+            template,
+            DeviceModel(
+                ThermalStandard,
+                ThermalBasicDispatch;
+                duals = [ActivePowerVariableLimitsConstraint],
+            ),
+        )
+        model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+        duals = IOM.get_duals(IOM.get_optimization_container(model))
+        for meta in ("lb", "ub")
+            key = IOM.ConstraintKey(
+                ActivePowerVariableLimitsConstraint,
+                ThermalStandard,
+                meta,
+            )
+            @test haskey(duals, key)
+        end
+    end
 end

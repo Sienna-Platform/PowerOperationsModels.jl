@@ -574,13 +574,18 @@ function built_model(
     return model
 end
 
-function fuel_curve_system(value_curve; logical::Bool)
+function fuel_curve_system(
+    value_curve;
+    logical::Bool,
+    energy_input_type = PSY.EnergyInputType.FUEL,
+)
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
     PSY.set_operation_cost!(
         PSY.get_component(PSY.ThermalStandard, sys, "Alta"),
         PSY.ThermalGenerationCost(;
-            variable_operation_cost = PSY.FuelCurve(;
-                value_curve, fuel_units = PSY.MMBtu, fuel_cost = 2.0,
+            variable_operation_cost = PSY.EnergyInputCurve(;
+                value_curve, energy_input_units = PSY.MMBtu, energy_input_cost = 2.0,
+                energy_input_type,
             ),
             fixed = 0.0, start_up = 0.0, shut_down = 0.0,
         ),
@@ -620,6 +625,26 @@ end
     )
     @test logical[1] > 0.0
     @test all(logical .≈ thermal)
+end
+
+@testset "A logical unit with a HEAT energy input curve is refused" begin
+    sys = fuel_curve_system(
+        PSY.LinearCurve(1.0, 3.0);
+        logical = true,
+        energy_input_type = PSY.EnergyInputType.HEAT,
+    )
+    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    delete!(IOM.get_device_models(template), :ThermalStandard)
+    set_device_model!(
+        template, DeviceModel(PSY.LogicalGenerationUnit, LogicalUnitStandardCommitment),
+    )
+    model = DecisionModel(template, sys; optimizer = TWIN_OPTIMIZER)
+    output_dir = mktempdir()
+    @test build!(model; output_dir) == IOM.ModelBuildStatus.FAILED
+    @test occursin(
+        "LogicalGenerationUnit Alta has a HEAT EnergyInputCurve; logical units take FUEL only.",
+        read(joinpath(output_dir, "operation_problem.log"), String),
+    )
 end
 
 function slack_objective(sys, ::Type{T}, ::Type{F}) where {T, F}

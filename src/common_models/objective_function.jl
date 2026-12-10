@@ -214,7 +214,7 @@ function _add_compact_fuel_curve!(
     container::OptimizationContainer,
     ::Type{T},
     component::V,
-    cost_function::PSY.FuelCurve,
+    cost_function::PSY.EnergyInputCurve,
     ::Type{U},
     units_scaling_multiplier::Float64,
 ) where {
@@ -234,8 +234,8 @@ function _add_compact_fuel_curve!(
             U,
             IS.get_proportional_term(data),
             units_scaling_multiplier,
-            IS.get_fuel_cost(cost_function),
-            FuelCostExpression,
+            IS.get_energy_input_cost(cost_function),
+            IOM.energy_input_cost_expression(cost_function),
         )
     end
     return
@@ -317,7 +317,7 @@ function add_variable_cost_to_objective!(
     container::OptimizationContainer,
     ::Type{T},
     component::V,
-    cost_function::PSY.FuelCurve{IS.LinearCurve},
+    cost_function::PSY.EnergyInputCurve{IS.LinearCurve},
     ::Type{U},
     units_scaling_multiplier::Float64,
 ) where {
@@ -340,7 +340,7 @@ function add_variable_cost_to_objective!(
     container::OptimizationContainer,
     ::Type{T},
     component::V,
-    cost_function::PSY.FuelCurve{IS.QuadraticCurve},
+    cost_function::PSY.EnergyInputCurve{IS.QuadraticCurve},
     ::Type{U},
     units_scaling_multiplier::Float64,
 ) where {

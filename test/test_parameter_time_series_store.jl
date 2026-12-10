@@ -161,7 +161,8 @@ end
     PSY.set_operation_cost!(
         gen,
         PSY.ThermalGenerationCost(
-            PSY.FuelCurve(PSY.LinearCurve(1.0), PSY.MMBtu, original_key), 0.0, 0.0, 0.0,
+            PSY.EnergyInputCurve(PSY.LinearCurve(1.0), PSY.MMBtu, original_key), 0.0, 0.0,
+            0.0,
         ),
     )
 
@@ -183,7 +184,7 @@ end
     gen2 = get_component(PSY.ThermalStandard, restored, PSY.get_name(gen))
     # Design 3 got this far and failed here: the cost held a key for a series the System did
     # not have. It must now resolve to the parameter values.
-    cost_ts = PSY.get_fuel_cost(gen2)
+    cost_ts = PSY.get_energy_input_cost(gen2)
     @test TimeSeries.values(cost_ts) == collect(3.0:0.5:14.5)
 end
 
@@ -310,7 +311,8 @@ end
     PSY.set_operation_cost!(
         gen,
         PSY.ThermalGenerationCost(
-            PSY.FuelCurve(PSY.LinearCurve(1.0), PSY.MMBtu, original_key), 0.0, 0.0, 0.0,
+            PSY.EnergyInputCurve(PSY.LinearCurve(1.0), PSY.MMBtu, original_key), 0.0, 0.0,
+            0.0,
         ),
     )
 
@@ -377,7 +379,8 @@ end
     PSY.set_operation_cost!(
         gen,
         PSY.ThermalGenerationCost(
-            PSY.FuelCurve(PSY.LinearCurve(1.0), PSY.MMBtu, original_key), 0.0, 0.0, 0.0,
+            PSY.EnergyInputCurve(PSY.LinearCurve(1.0), PSY.MMBtu, original_key), 0.0, 0.0,
+            0.0,
         ),
     )
 
@@ -398,7 +401,7 @@ end
 
     restored = PSY.from_file(sys_dir; time_series_read_only = true)
     gen2 = get_component(PSY.ThermalStandard, restored, PSY.get_name(gen))
-    @test TimeSeries.values(PSY.get_fuel_cost(gen2)) == fuel_window_1
+    @test TimeSeries.values(PSY.get_energy_input_cost(gen2)) == fuel_window_1
 end
 
 @testset "copy_cost_time_series! copies exactly the keys the costs hold" begin
@@ -418,7 +421,7 @@ end
     PSY.set_operation_cost!(
         gen,
         PSY.ThermalGenerationCost(
-            PSY.FuelCurve(PSY.LinearCurve(1.0), PSY.MMBtu, key),
+            PSY.EnergyInputCurve(PSY.LinearCurve(1.0), PSY.MMBtu, key),
             0.0,
             0.0,
             0.0,
@@ -465,7 +468,7 @@ end
     PSY.set_operation_cost!(
         gen,
         PSY.ThermalGenerationCost(
-            PSY.FuelCurve(PSY.LinearCurve(1.0), PSY.MMBtu, key), 0.0, 0.0, 0.0,
+            PSY.EnergyInputCurve(PSY.LinearCurve(1.0), PSY.MMBtu, key), 0.0, 0.0, 0.0,
         ),
     )
 
@@ -514,7 +517,7 @@ end
     PSY.set_operation_cost!(
         gen,
         PSY.ThermalGenerationCost(
-            PSY.FuelCurve(PSY.LinearCurve(1.0), PSY.MMBtu, key), 0.0, 0.0, 0.0,
+            PSY.EnergyInputCurve(PSY.LinearCurve(1.0), PSY.MMBtu, key), 0.0, 0.0, 0.0,
         ),
     )
     store = POM.ParameterTimeSeriesStore()

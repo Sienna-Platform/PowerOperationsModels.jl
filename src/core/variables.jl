@@ -710,6 +710,15 @@ struct HydroWaterSurplusVariable <: VariableType end
 Struct to dispatch the creation of a variable for turbined flow rate (in m3/s).
 """
 struct HydroTurbineFlowRateVariable <: VariableType end
+
+"""
+Struct to dispatch the creation of the common loading of a unit group of a
+`PSY.HydroPowerPlant`: the output every committed unit of the group carries. One variable
+per group, named `"<plant>__g<N>"`, keyed on `PSY.HydroPowerPlant`.
+
+See [`EqualUnitLoading`](@ref).
+"""
+struct UnitGroupLoadingVariable <: VariableType end
 IOM.fixed_when_inactive(::Type{HydroTurbineFlowRateVariable}) = true
 # Sparse entries are indexed (turbine, reservoir, t).
 IOM.component_axis(::Type{HydroTurbineFlowRateVariable}, ::SparseAxisArray) = 1
@@ -950,6 +959,7 @@ should_write_resulting_value(::Type{HydroTurbineFlowRateVariable}) = false
 
 convert_output_to_natural_units(::Type{ActivePowerVariable}) = true
 convert_output_to_natural_units(::Type{PowerAboveMinimumVariable}) = true
+convert_output_to_natural_units(::Type{UnitGroupLoadingVariable}) = true
 convert_output_to_natural_units(::Type{ActivePowerInVariable}) = true
 convert_output_to_natural_units(::Type{ActivePowerOutVariable}) = true
 convert_output_to_natural_units(::Type{EnergyVariable}) = true
@@ -988,3 +998,20 @@ convert_output_to_natural_units(::Type{InterfaceFlowSlackDown}) = true
 convert_output_to_natural_units(::Type{ActivePowerPumpVariable}) = true
 convert_output_to_natural_units(::Type{PostContingencyDeploymentVariable}) = true
 convert_output_to_natural_units(::Type{PostContingencyDeviationVariable}) = true
+
+"""
+Heat one HRSG of a `PSY.CombinedCycleBlock` allocates to one of its steam turbines (CA), in
+the block's energy input units per hour, with lower bound zero. Keyed on
+`PSY.CombinedCycleBlock`, one row per `"<block>__hrsg<N>__<steam turbine>"`. Created by
+[`SharedHRSGHeatBalance`](@ref).
+"""
+struct HRSGHeatAllocationVariable <: VariableType end
+
+"""
+Extra output a steam turbine (CA) of a `PSY.CombinedCycleBlock` makes from duct firing, in
+system base, with lower bound zero. Keyed on `PSY.CombinedCycleBlock`, one row per steam
+turbine with a `PSY.DuctFiring`. Created by [`SharedHRSGHeatBalance`](@ref).
+"""
+struct DuctFiringVariable <: VariableType end
+
+convert_output_to_natural_units(::Type{DuctFiringVariable}) = true

@@ -192,6 +192,13 @@ function construct_device!(
         devices,
         device_model,
     )
+    add_to_expression!(
+        container,
+        HeatConsumptionExpression,
+        ActivePowerVariable,
+        devices,
+        device_model,
+    )
     if get_use_slacks(device_model)
         add_variables!(
             container,
@@ -419,6 +426,13 @@ function construct_device!(
         devices,
         device_model,
     )
+    add_to_expression!(
+        container,
+        HeatConsumptionExpression,
+        ActivePowerVariable,
+        devices,
+        device_model,
+    )
     if get_use_slacks(device_model)
         add_variables!(
             container,
@@ -608,6 +622,13 @@ function construct_device!(
         devices,
         device_model,
     )
+    add_to_expression!(
+        container,
+        HeatConsumptionExpression,
+        ActivePowerVariable,
+        devices,
+        device_model,
+    )
     if get_use_slacks(device_model)
         add_variables!(
             container,
@@ -736,6 +757,13 @@ function construct_device!(
     add_to_expression!(
         container,
         FuelConsumptionExpression,
+        ActivePowerVariable,
+        devices,
+        device_model,
+    )
+    add_to_expression!(
+        container,
+        HeatConsumptionExpression,
         ActivePowerVariable,
         devices,
         device_model,
@@ -877,6 +905,13 @@ function construct_device!(
         devices,
         device_model,
     )
+    add_to_expression!(
+        container,
+        HeatConsumptionExpression,
+        ActivePowerVariable,
+        devices,
+        device_model,
+    )
     if get_use_slacks(device_model)
         add_variables!(
             container,
@@ -1003,6 +1038,13 @@ function construct_device!(
         devices,
         device_model,
     )
+    add_to_expression!(
+        container,
+        HeatConsumptionExpression,
+        ActivePowerVariable,
+        devices,
+        device_model,
+    )
     if get_use_slacks(device_model)
         add_variables!(
             container,
@@ -1060,6 +1102,7 @@ function construct_device!(
         device_model,
         get_network_formulation(network_model),
     )
+    add_constraint_dual!(container, sys, device_model)
     return
 end
 
@@ -1188,6 +1231,13 @@ function construct_device!(
     add_to_expression!(
         container,
         FuelConsumptionExpression,
+        PowerAboveMinimumVariable,
+        devices,
+        device_model,
+    )
+    add_to_expression!(
+        container,
+        HeatConsumptionExpression,
         PowerAboveMinimumVariable,
         devices,
         device_model,
@@ -1442,6 +1492,13 @@ function construct_device!(
         devices,
         device_model,
     )
+    add_to_expression!(
+        container,
+        HeatConsumptionExpression,
+        PowerAboveMinimumVariable,
+        devices,
+        device_model,
+    )
     if get_use_slacks(device_model)
         add_variables!(
             container,
@@ -1684,6 +1741,13 @@ function construct_device!(
         devices,
         device_model,
     )
+    add_to_expression!(
+        container,
+        HeatConsumptionExpression,
+        PowerAboveMinimumVariable,
+        devices,
+        device_model,
+    )
     if get_use_slacks(device_model)
         add_variables!(
             container,
@@ -1801,6 +1865,13 @@ function construct_device!(
         devices,
         device_model,
     )
+    add_to_expression!(
+        container,
+        HeatConsumptionExpression,
+        PowerAboveMinimumVariable,
+        devices,
+        device_model,
+    )
     if get_use_slacks(device_model)
         add_variables!(
             container,
@@ -1907,6 +1978,13 @@ function construct_device!(
         devices,
         device_model,
     )
+    add_to_expression!(
+        container,
+        HeatConsumptionExpression,
+        PowerAboveMinimumVariable,
+        devices,
+        device_model,
+    )
     if get_use_slacks(device_model)
         add_variables!(
             container,
@@ -1993,6 +2071,13 @@ function construct_device!(
     add_to_expression!(
         container,
         FuelConsumptionExpression,
+        PowerAboveMinimumVariable,
+        devices,
+        device_model,
+    )
+    add_to_expression!(
+        container,
+        HeatConsumptionExpression,
         PowerAboveMinimumVariable,
         devices,
         device_model,

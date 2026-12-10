@@ -1542,3 +1542,95 @@ A procured reserve deploys at most its award: ``\\delta_{s,d,o,t} \\le r_{s,d,t}
 See [`SecurityConstrainedContingencyReserve`](@ref).
 """
 struct PostContingencyDeploymentConstraint <: ConstraintType end
+
+"""
+Heat pool of one HRSG of a `PSY.CombinedCycleBlock`: the heat it allocates to its steam
+turbines cannot exceed the recovery factor times the fuel of its CTs, less the block's heat
+loss for each committed CT. One row per `"<block>__hrsg<N>"`, keyed on
+`PSY.CombinedCycleBlock`.
+
+```math
+\\sum_{s} q_{s,h,t} \\le \\sum_{g \\in G_h} \\left( \\eta F_{g,t} - \\ell u_{g,t} \\right)
+```
+"""
+struct HRSGHeatBalanceConstraint <: ConstraintType end
+
+"""
+Heat draw of one steam turbine (CA) of a `PSY.CombinedCycleBlock`: the heat its HRSGs
+allocate to it equals the heat its HEAT `EnergyInputCurve` needs for the output it makes
+from recovered heat, `p - d` when it has duct firing. One row per steam turbine, keyed on
+`PSY.CombinedCycleBlock`.
+
+```math
+\\sum_{h} q_{s,h,t} = H_s(p_{s,t} - d_{s,t}, u_{s,t})
+```
+"""
+struct SteamHeatDrawConstraint <: ConstraintType end
+
+"""
+Range of the output a steam turbine (CA) with duct firing makes from recovered heat: at
+least its minimum and at most its maximum less the duct firing maximum. Rows `"lb"` and
+`"ub"`, keyed on `PSY.CombinedCycleBlock`.
+
+```math
+P^\\text{min}_s u_{s,t} \\le p_{s,t} - d_{s,t} \\le (P^\\text{max}_s - D^\\text{max}_s) u_{s,t}
+```
+"""
+struct SteamHeatOnlyRangeConstraint <: ConstraintType end
+
+"""
+Duct firing limit of a steam turbine (CA): each of the ``N_s`` CTs mapped to the HRSGs
+feeding it opens its share of the duct firing maximum when it is committed. Keyed on
+`PSY.CombinedCycleBlock`.
+
+```math
+d_{s,t} \\le \\frac{D^\\text{max}_s}{N_s} \\sum_{g} u_{g,t}
+```
+"""
+struct DuctFiringLimitConstraint <: ConstraintType end
+
+"""
+Commitment link of a steam turbine (CA) of a `PSY.CombinedCycleBlock`: it can only be on
+when at least one CT of the HRSGs that feed it is on. Keyed on `PSY.CombinedCycleBlock`.
+
+```math
+u_{s,t} \\le \\sum_{g} u_{g,t}
+```
+"""
+struct CombinedCycleCommitmentConstraint <: ConstraintType end
+
+"""
+Commitment order of a unit group of a `PSY.HydroPowerPlant`: a unit can only be on when
+every available unit before it in the group's priority order is on, so the committed units
+are a prefix of the available ones. One row per pair ``i < j`` of that order, named
+`"<plant>__g<N>__<unit i>__<unit j>"`, keyed on `PSY.HydroPowerPlant`. ``a_i`` is the
+availability of unit ``i``: 0 while it is out of service or on an event outage. Built only
+when the `HydroTurbine` device model has a commitment variable.
+
+```math
+u_{i,t} + (1 - a_{i,t}) \\ge u_{j,t}
+```
+
+See [`EqualUnitLoading`](@ref).
+"""
+struct UnitCommitmentOrderConstraint <: ConstraintType end
+
+"""
+Equal loading of a unit group of a `PSY.HydroPowerPlant`: every unit that is on carries the
+group's common loading ``y`` ([`UnitGroupLoadingVariable`](@ref)) on its output ``p``. Rows
+`"ub"` and `"lb"`, one of each per unit, named `"<plant>__g<N>__<unit>"`, keyed on
+`PSY.HydroPowerPlant`. ``P^\\text{max}_i`` is the maximum output of unit ``i``.
+
+```math
+p_{i,t} \\le y_t, \\qquad
+y_t - p_{i,t} \\le P^\\text{max}_i (1 - u_{i,t}) + P^\\text{max}_i (1 - a_{i,t})
+```
+
+A unit that is off is released from the group, and so is a unit that is unavailable:
+``a_i`` is its component status times its `AvailableStatusParameter`, 0 during an outage.
+Under a dispatch formulation ``u`` is the component status, so every available unit in
+service carries ``y``.
+
+See [`EqualUnitLoading`](@ref).
+"""
+struct EqualUnitLoadingConstraint <: ConstraintType end

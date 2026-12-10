@@ -667,6 +667,26 @@ function get_default_time_series_names(
         OperationalStatusTimeSeriesParameter => "status",
     )
 end
+
+# A logical unit stands for a whole plant, which burns fuel, so it takes no HEAT input.
+function add_expressions!(
+    ::OptimizationContainer,
+    ::Type{HeatConsumptionExpression},
+    devices::Vector{D},
+    ::DeviceModel{D, <:AbstractLogicalUnitFormulation},
+) where {D <: PSY.LogicalGenerationUnit}
+    for d in devices
+        curve = _get_cost_if_exists(PSY.get_operation_cost(d))
+        _fills_consumption_expression(curve, HeatConsumptionExpression) || continue
+        throw(
+            IS.ConflictingInputsError(
+                "LogicalGenerationUnit $(PSY.get_name(d)) has a HEAT EnergyInputCurve; logical units take FUEL only.",
+            ),
+        )
+    end
+    return
+end
+
 function get_default_attributes(
     ::Type{U},
     ::Type{V},
