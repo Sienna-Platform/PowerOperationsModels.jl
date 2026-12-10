@@ -40,7 +40,7 @@ for (D, F) in (
     (PSY.ElectricLoad, Type{<:AbstractControllablePowerLoadFormulation}),
     (PSY.HydroGen, Type{<:AbstractHydroFormulation}),
     (PSY.HydroGen, Type{FixedOutput}),
-    (PSY.ThermalGen, Type{FixedOutput}),
+    (ThermalOrLogicalUnit, Type{FixedOutput}),
 )
     @eval time_series_quantity(::Type{ReserveOfferLinkParameter}, ::$D, ::$F) = nothing
     @eval get_multiplier_value(::Type{ReserveOfferLinkParameter}, ::$D, ::$F) = 1.0
