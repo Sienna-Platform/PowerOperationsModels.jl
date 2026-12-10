@@ -1078,10 +1078,10 @@ end
 
 @testset "VARIABLE VP's VOM is per-variable direction (own curve's VOM, not the formulation default)" begin
     # Unit-level: the dispatch table itself.
-    @test IOM._vom_offer_direction(ActivePowerOutVariable, VirtualBidDispatch) ==
-          IOM.IncrementalOffer()
-    @test IOM._vom_offer_direction(ActivePowerInVariable, VirtualBidDispatch) ==
-          IOM.DecrementalOffer()
+    @test POM._vom_offer_direction(ActivePowerOutVariable, VirtualBidDispatch) ==
+          POM.IncrementalOffer()
+    @test POM._vom_offer_direction(ActivePowerInVariable, VirtualBidDispatch) ==
+          POM.DecrementalOffer()
 
     # End-to-end, coefficient-level: a two-sided VARIABLE VP with DISTINCT nonzero VOM on
     # each side. Resolving the direction from the formulation alone would make In's VOM read

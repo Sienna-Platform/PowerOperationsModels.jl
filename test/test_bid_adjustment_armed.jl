@@ -615,8 +615,7 @@ function _solve_with_rebuild(sys, template, reprice!)
     network_model = IOM.get_network_model(IOM.get_template(model))
     network_data = IOM.get_network_data(network_model)
 
-    IOM.reset_optimization_model!(container)
-    POM.build_problem!(container, IOM.get_template(model), IOM.get_system(model))
+    IOM.rebuild_model!(model; initial_time = IOM.get_initial_time(model))
     reprice!(model)
     IOM.solve_model!(model)
     @test IOM.get_run_status(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
