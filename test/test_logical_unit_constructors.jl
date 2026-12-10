@@ -202,7 +202,7 @@ end
     @test haskey(
         IOM.get_variables(IOM.get_optimization_container(model)),
         IOM.VariableKey(
-            IOM.PiecewiseLinearBlockIncrementalOffer,
+            PiecewiseLinearBlockIncrementalOffer,
             PSY.LogicalGenerationUnit,
         ),
     )
@@ -214,7 +214,7 @@ end
 function blocks_cover_power_above_min(model, sys, ::Type{T}, name) where {T}
     container = IOM.get_optimization_container(model)
     power = IOM.get_variable(container, ActivePowerVariable, T)
-    blocks = IOM.get_variable(container, IOM.PiecewiseLinearBlockIncrementalOffer, T)
+    blocks = IOM.get_variable(container, PiecewiseLinearBlockIncrementalOffer, T)
     p_min = 10.0 / PSY.get_base_power(sys)
     return all(axes(power)[2]) do t
         delta = sum(JuMP.value(v) for (k, v) in blocks.data if k[1] == name && k[end] == t)
@@ -329,20 +329,22 @@ end
     @test l_obj - zero_obj ≈ stages.cold * l_starts rtol = 1e-6
 end
 
-# Per-hour `max_active_power` on every thermal, 100% of Pmax for 12 hours, then 80%.
+# Per-hour `max_active_power` on every thermal, in MW: Pmax for 12 hours, then 80% of it.
 function add_max_power_series!(sys)
     load = first(PSY.get_components(PSY.PowerLoad, sys))
     load_ts = PSY.get_time_series(PSY.Deterministic, load, "max_active_power")
-    data = OrderedDict(
-        k => [t <= 12 ? 1.0 : 0.8 for t in eachindex(v)] for
-        (k, v) in PSY.get_data(load_ts)
-    )
     for d in PSY.get_components(PSY.ThermalStandard, sys)
+        max_mw = PSY.get_max_active_power(d, u"MW")
+        data = OrderedDict(
+            k => [t <= 12 ? max_mw : 0.8 * max_mw for t in eachindex(v)] for
+            (k, v) in PSY.get_data(load_ts)
+        )
         ts = PSY.Deterministic(;
             name = "max_active_power",
             data,
             resolution = IS.get_resolution(load_ts),
             interval = IS.get_interval(load_ts),
+            PSB.natural_units("active_power", "MW")...,
         )
         PSY.add_time_series!(sys, d, ts)
     end

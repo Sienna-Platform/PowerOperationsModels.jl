@@ -90,6 +90,7 @@ end
 
 function _add_commitment_arguments!(
     container::OptimizationContainer,
+    sys::PSY.System,
     devices,
     device_model::DeviceModel{T, D},
     network_model::NetworkModel{<:AbstractNetworkModel},
@@ -219,6 +220,7 @@ function construct_device!(
 }
     _add_commitment_arguments!(
         container,
+        sys,
         get_device_cache(device_model),
         device_model,
         network_model,
@@ -363,6 +365,7 @@ end
 
 function _add_commitment_arguments!(
     container::OptimizationContainer,
+    sys::PSY.System,
     devices,
     device_model::DeviceModel{T, D},
     network_model::NetworkModel{<:AbstractActivePowerModel},
@@ -475,6 +478,7 @@ function construct_device!(
 ) where {T <: PSY.ThermalGen, D <: AbstractStandardUnitCommitment}
     _add_commitment_arguments!(
         container,
+        sys,
         get_device_cache(device_model),
         device_model,
         network_model,
@@ -594,6 +598,7 @@ end
 
 function _add_standard_dispatch_arguments!(
     container::OptimizationContainer,
+    sys::PSY.System,
     devices,
     device_model::DeviceModel{T, D},
     network_model::NetworkModel{<:AbstractNetworkModel},
@@ -693,6 +698,7 @@ function construct_device!(
 ) where {T <: PSY.ThermalGen}
     _add_standard_dispatch_arguments!(
         container,
+        sys,
         get_device_cache(device_model),
         device_model,
         network_model,
@@ -769,6 +775,7 @@ end
 
 function _add_standard_dispatch_arguments!(
     container::OptimizationContainer,
+    sys::PSY.System,
     devices,
     device_model::DeviceModel{T, D},
     network_model::NetworkModel{<:AbstractActivePowerModel},
@@ -853,6 +860,7 @@ function construct_device!(
 ) where {T <: PSY.ThermalGen}
     _add_standard_dispatch_arguments!(
         container,
+        sys,
         get_device_cache(device_model),
         device_model,
         network_model,
@@ -921,6 +929,7 @@ end
 
 function _add_dispatch_arguments!(
     container::OptimizationContainer,
+    sys::PSY.System,
     devices,
     device_model::DeviceModel{T, D},
     network_model::NetworkModel{<:AbstractNetworkModel},
@@ -1018,6 +1027,7 @@ function construct_device!(
 }
     _add_dispatch_arguments!(
         container,
+        sys,
         get_device_cache(device_model),
         device_model,
         network_model,
@@ -1090,6 +1100,7 @@ end
 
 function _add_dispatch_arguments!(
     container::OptimizationContainer,
+    sys::PSY.System,
     devices,
     device_model::DeviceModel{T, D},
     network_model::NetworkModel{<:AbstractActivePowerModel},
@@ -1172,6 +1183,7 @@ function construct_device!(
 }
     _add_dispatch_arguments!(
         container,
+        sys,
         get_device_cache(device_model),
         device_model,
         network_model,

@@ -217,15 +217,15 @@ function _limit_values_or_static(
 end
 
 IOM.has_ramp_limits(
-    d::Union{PSY.ThermalGen, PSY.HydroGen},
+    d::Union{ThermalOrLogicalUnit, PSY.HydroGen},
     ::Type{RampConstraint},
-    ::Type{<:Union{AbstractThermalFormulation, AbstractHydroFormulation}},
+    ::Type{<:Union{ThermalOrLogicalFormulation, AbstractHydroFormulation}},
 ) = !isnothing(PSY.get_ramp_limits(d, u"SU/minute"))
 
 IOM.get_ramp_limits(
-    d::Union{PSY.ThermalGen, PSY.HydroGen},
+    d::Union{ThermalOrLogicalUnit, PSY.HydroGen},
     ::Type{RampConstraint},
-    ::Type{<:Union{AbstractThermalFormulation, AbstractHydroFormulation}},
+    ::Type{<:Union{ThermalOrLogicalFormulation, AbstractHydroFormulation}},
 ) = _require_ramp_limits(d, PSY.get_ramp_limits(d, u"SU/minute"))
 
 _require_ramp_limits(::PSY.Component, limits::PSY.UpDown) = limits
@@ -239,9 +239,9 @@ end
 
 # Total active power, also for compact formulations: the ramp filter and the big-M read Pmax.
 get_min_max_bounds(
-    d::Union{PSY.ThermalGen, PSY.HydroGen},
+    d::Union{ThermalOrLogicalUnit, PSY.HydroGen},
     ::Type{RampConstraint},
-    ::Type{<:Union{AbstractThermalFormulation, AbstractHydroFormulation}},
+    ::Type{<:Union{ThermalOrLogicalFormulation, AbstractHydroFormulation}},
 ) = PSY.get_active_power_limits(d, u"SU")
 
 function IOM.get_min_max_bound_values(
@@ -250,8 +250,8 @@ function IOM.get_min_max_bound_values(
     d::V,
     ::DeviceModel{V, W},
 ) where {
-    V <: Union{PSY.ThermalGen, PSY.HydroGen},
-    W <: Union{AbstractThermalFormulation, AbstractHydroFormulation},
+    V <: Union{ThermalOrLogicalUnit, PSY.HydroGen},
+    W <: Union{ThermalOrLogicalFormulation, AbstractHydroFormulation},
 }
     limits = get_min_max_bounds(d, RampConstraint, W)
     return _min_max_bound_values(
@@ -586,7 +586,7 @@ function _ramp_initial_values(
     container::OptimizationContainer,
     ::Type{T},
     ::DeviceModel{V, W},
-) where {T <: ConstraintType, V <: PSY.ThermalGen, W <: AbstractThermalFormulation}
+) where {T <: ConstraintType, V <: ThermalOrLogicalUnit, W <: ThermalOrLogicalFormulation}
     return Dict(
         IOM.get_component_name(ic) => IOM.get_value(ic) for ic in
         IOM.get_initial_condition(container, _get_initial_condition_type(T, V, W), V)
@@ -699,7 +699,7 @@ function check_first_step_shutdown!(
     ::Type{T},
     devices::Vector{V},
     model::DeviceModel{V, W},
-) where {T <: RampConstraint, V <: PSY.ThermalGen, W <: AbstractThermalUnitCommitment}
+) where {T <: RampConstraint, V <: ThermalOrLogicalUnit, W <: ThermalOrLogicalCommitment}
     get_use_slacks(model) && return
     has_container_key(container, InjectorStatusParameter, V) || return
     has_container_key(container, T, V, "dn") || return

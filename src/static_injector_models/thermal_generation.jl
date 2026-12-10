@@ -267,7 +267,7 @@ end
 function get_default_time_series_names(
     ::Type{U},
     ::Type{V},
-) where {U <: PSY.ThermalGen, V <: AbstractThermalUnitCommitment}
+) where {U <: ThermalOrLogicalUnit, V <: ThermalOrLogicalCommitment}
     return Dict{Type{<:ParameterType}, String}(
         FuelCostParameter => "fuel_cost",
         CommitmentStatusTimeSeriesParameter => "commitment_status",
@@ -1061,8 +1061,8 @@ function _read_status_series(
     container::OptimizationContainer,
     ::Type{T},
     devices::Vector{V},
-    model::DeviceModel{V, <:AbstractThermalUnitCommitment},
-) where {T <: StatusScheduleTimeSeriesParameter, V <: PSY.ThermalGen}
+    model::DeviceModel{V, <:ThermalOrLogicalCommitment},
+) where {T <: StatusScheduleTimeSeriesParameter, V <: ThermalOrLogicalUnit}
     windows = Dict{String, Vector{Tuple{Dates.DateTime, Vector{Float64}}}}()
     ts_names = get_time_series_names(model)
     haskey(ts_names, T) || return windows
@@ -1144,8 +1144,8 @@ validating every stored window. Do nothing for a series no device carries.
 function add_status_schedule_parameters!(
     container::OptimizationContainer,
     devices::Vector{V},
-    model::DeviceModel{V, <:AbstractThermalUnitCommitment},
-) where {V <: PSY.ThermalGen}
+    model::DeviceModel{V, <:ThermalOrLogicalCommitment},
+) where {V <: ThermalOrLogicalUnit}
     commitment_windows =
         _read_status_series(container, CommitmentStatusTimeSeriesParameter, devices, model)
     status_windows =
@@ -1171,8 +1171,8 @@ function add_constraints!(
     model::DeviceModel{V, W},
     ::NetworkModel{X},
 ) where {
-    V <: PSY.ThermalGen,
-    W <: AbstractThermalUnitCommitment,
+    V <: ThermalOrLogicalUnit,
+    W <: ThermalOrLogicalCommitment,
     X <: AbstractNetworkModel,
 }
     has_container_key(container, CommitmentStatusTimeSeriesParameter, V) || return
@@ -1195,8 +1195,8 @@ function add_constraints!(
     model::DeviceModel{V, W},
     ::NetworkModel{X},
 ) where {
-    V <: PSY.ThermalGen,
-    W <: AbstractThermalUnitCommitment,
+    V <: ThermalOrLogicalUnit,
+    W <: ThermalOrLogicalCommitment,
     X <: AbstractNetworkModel,
 }
     has_container_key(container, OperationalStatusTimeSeriesParameter, V) || return
@@ -1311,7 +1311,7 @@ function _calculate_time_durations!(
     initial_conditions,
     ::Type{T},
     counts_on::Bool,
-) where {T <: PSY.ThermalGen}
+) where {T <: ThermalOrLogicalUnit}
     status = get_component_statuses(container, T)
     time_steps = get_time_steps(container)
     # Without a commitment variable every unit is must-run.
@@ -1473,7 +1473,7 @@ _get_initial_condition_type(
     ::Type{ThermalCompactDispatch},
 ) = DeviceAboveMinPower
 
-IOM.uses_commitment_formulation(::Type{<:AbstractThermalUnitCommitment}) = true
+IOM.uses_commitment_formulation(::Type{<:ThermalOrLogicalCommitment}) = true
 
 # An outage takes a unit whose commitment is a constant from at least its minimum to zero. Its
 # ramp rows can bind at that drop even when its ramp limits cover the range from its minimum

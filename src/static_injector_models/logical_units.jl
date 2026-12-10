@@ -7,19 +7,21 @@ requires_initialization(::LogicalUnitBasicDispatch) = false
 # The basic commitment drops the ramp and minimum up/down time constraints.
 _has_ramp_and_duration_constraints(::Type{LogicalUnitBasicCommitment}) = false
 
-get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{PSY.LogicalGenerationUnit},
+    ::Type{<:AbstractLogicalUnitCommitment},
     ::IOM.AbstractOptimizationModel,
-    ::DeviceModel{PSY.LogicalGenerationUnit, <:AbstractLogicalUnitCommitment},
-) = DeviceModel(PSY.LogicalGenerationUnit, LogicalUnitBasicCommitment)
+) = LogicalUnitBasicCommitment
 
-function get_initial_conditions_device_model(
+function initialization_formulation(
+    ::Type{PSY.LogicalGenerationUnit},
+    ::Type{<:AbstractLogicalUnitDispatch},
     model::IOM.AbstractOptimizationModel,
-    ::DeviceModel{PSY.LogicalGenerationUnit, <:AbstractLogicalUnitDispatch},
 )
     if supports_milp(get_optimization_container(model))
-        return DeviceModel(PSY.LogicalGenerationUnit, LogicalUnitBasicCommitment)
+        return LogicalUnitBasicCommitment
     else
-        return DeviceModel(PSY.LogicalGenerationUnit, LogicalUnitBasicDispatch)
+        return LogicalUnitBasicDispatch
     end
 end
 #! format: on
@@ -44,6 +46,7 @@ function construct_device!(
 ) where {D <: AbstractLogicalUnitCommitment}
     _add_commitment_arguments!(
         container,
+        sys,
         get_device_cache(device_model),
         device_model,
         network_model,
@@ -77,6 +80,7 @@ function construct_device!(
 )
     _add_dispatch_arguments!(
         container,
+        sys,
         get_device_cache(device_model),
         device_model,
         network_model,
@@ -110,6 +114,7 @@ function construct_device!(
 )
     _add_standard_dispatch_arguments!(
         container,
+        sys,
         get_device_cache(device_model),
         device_model,
         network_model,
