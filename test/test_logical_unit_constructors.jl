@@ -4,7 +4,6 @@
     @test LogicalUnitBasicCommitment <: AbstractLogicalUnitCommitment
     @test LogicalUnitStandardCommitment <: AbstractLogicalUnitCommitment
     @test !(LogicalUnitStandardCommitment <: AbstractThermalFormulation)
-    @test PSY.LogicalGenerationUnit <: PowerOperationsModels.ThermalOrLogicalUnit
 end
 
 @testset "Logical unit commitment matches its thermal twin" begin

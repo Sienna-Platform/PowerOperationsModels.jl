@@ -20,8 +20,8 @@ function get_initial_conditions_value(
     container::OptimizationContainer,
 ) where {
     U <: Union{InitialTimeDurationOn, InitialTimeDurationOff},
-    V <: ThermalOrLogicalFormulation,
-    W <: ThermalOrLogicalUnit,
+    V <: Union{AbstractThermalFormulation, AbstractLogicalUnitFormulation},
+    W <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
 }
     ic_data = get_initial_conditions_data(container)
     var_type = initial_condition_variable(U(), component, V())
@@ -47,8 +47,8 @@ function add_initial_condition!(
     ::U,
     ::D,
 ) where {
-    T <: ThermalOrLogicalUnit,
-    U <: ThermalOrLogicalFormulation,
+    T <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
+    U <: Union{AbstractThermalFormulation, AbstractLogicalUnitFormulation},
     D <: Union{InitialTimeDurationOff, InitialTimeDurationOn, DeviceStatus},
 }
     if get_rebuild_model(get_settings(container)) && has_container_key(container, D, T)

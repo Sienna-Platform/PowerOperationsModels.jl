@@ -2891,7 +2891,7 @@ function add_to_expression!(
 ) where {
     T <: FuelConsumptionExpression,
     U <: ActivePowerVariable,
-    V <: ThermalOrLogicalUnit,
+    V <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
     W <: AbstractDeviceFormulation,
 }
     variable = get_variable(container, U, V)

@@ -699,7 +699,11 @@ function check_first_step_shutdown!(
     ::Type{T},
     devices::Vector{V},
     model::DeviceModel{V, W},
-) where {T <: RampConstraint, V <: ThermalOrLogicalUnit, W <: ThermalOrLogicalCommitment}
+) where {
+    T <: RampConstraint,
+    V <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
+    W <: Union{AbstractThermalUnitCommitment, AbstractLogicalUnitCommitment},
+}
     get_use_slacks(model) && return
     has_container_key(container, InjectorStatusParameter, V) || return
     has_container_key(container, T, V, "dn") || return

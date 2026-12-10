@@ -92,15 +92,6 @@ A multi-stage start-up offer collapses to its costliest (cold) stage per start, 
 """
 struct LogicalUnitStandardCommitment <: AbstractLogicalUnitCommitment end
 
-# Method signatures shared by thermal generators and logical generation units.
-const ThermalOrLogicalUnit = Union{PSY.ThermalGen, PSY.LogicalGenerationUnit}
-const ThermalOrLogicalFormulation =
-    Union{AbstractThermalFormulation, AbstractLogicalUnitFormulation}
-const ThermalOrLogicalCommitment =
-    Union{AbstractThermalUnitCommitment, AbstractLogicalUnitCommitment}
-const ThermalOrLogicalDispatch =
-    Union{AbstractThermalDispatchFormulation, AbstractLogicalUnitDispatch}
-
 ############################# Electric Load Formulations ###################################
 abstract type AbstractControllablePowerLoadFormulation <: AbstractLoadFormulation end
 

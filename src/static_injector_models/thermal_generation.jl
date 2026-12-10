@@ -884,8 +884,8 @@ function add_constraints!(
     model::DeviceModel{U, V},
     network_model::NetworkModel{X},
 ) where {
-    U <: ThermalOrLogicalUnit,
-    V <: ThermalOrLogicalCommitment,
+    U <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
+    V <: Union{AbstractThermalUnitCommitment, AbstractLogicalUnitCommitment},
     X <: AbstractNetworkModel,
 }
     time_steps = get_time_steps(container)
@@ -1061,8 +1061,14 @@ function _read_status_series(
     container::OptimizationContainer,
     ::Type{T},
     devices::Vector{V},
-    model::DeviceModel{V, <:ThermalOrLogicalCommitment},
-) where {T <: StatusScheduleTimeSeriesParameter, V <: ThermalOrLogicalUnit}
+    model::DeviceModel{
+        V,
+        <:Union{AbstractThermalUnitCommitment, AbstractLogicalUnitCommitment},
+    },
+) where {
+    T <: StatusScheduleTimeSeriesParameter,
+    V <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
+}
     windows = Dict{String, Vector{Tuple{Dates.DateTime, Vector{Float64}}}}()
     ts_names = get_time_series_names(model)
     haskey(ts_names, T) || return windows
@@ -1144,8 +1150,11 @@ validating every stored window. Do nothing for a series no device carries.
 function add_status_schedule_parameters!(
     container::OptimizationContainer,
     devices::Vector{V},
-    model::DeviceModel{V, <:ThermalOrLogicalCommitment},
-) where {V <: ThermalOrLogicalUnit}
+    model::DeviceModel{
+        V,
+        <:Union{AbstractThermalUnitCommitment, AbstractLogicalUnitCommitment},
+    },
+) where {V <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit}}
     commitment_windows =
         _read_status_series(container, CommitmentStatusTimeSeriesParameter, devices, model)
     status_windows =
@@ -1311,7 +1320,7 @@ function _calculate_time_durations!(
     initial_conditions,
     ::Type{T},
     counts_on::Bool,
-) where {T <: ThermalOrLogicalUnit}
+) where {T <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit}}
     status = get_component_statuses(container, T)
     time_steps = get_time_steps(container)
     # Without a commitment variable every unit is must-run.
@@ -2033,7 +2042,10 @@ function add_constraints!(
     ::Vector{U},
     ::DeviceModel{U, V},
     ::NetworkModel{<:AbstractNetworkModel},
-) where {U <: ThermalOrLogicalUnit, V <: ThermalOrLogicalCommitment}
+) where {
+    U <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
+    V <: Union{AbstractThermalUnitCommitment, AbstractLogicalUnitCommitment},
+}
     parameters = built_for_recurrent_solves(container)
     resolution = get_resolution(container)
     # Use getter functions that don't require creating the keys here
@@ -2117,7 +2129,10 @@ function add_to_objective_function!(
     devices::Vector{T},
     device_model::DeviceModel{T, U},
     ::Type{<:AbstractNetworkModel},
-) where {T <: ThermalOrLogicalUnit, U <: ThermalOrLogicalCommitment}
+) where {
+    T <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
+    U <: Union{AbstractThermalUnitCommitment, AbstractLogicalUnitCommitment},
+}
     add_variable_cost!(container, ActivePowerVariable, devices, U)
     add_start_up_cost!(container, StartVariable, devices, U)
     add_shut_down_cost!(container, StopVariable, devices, U)
@@ -2203,7 +2218,10 @@ function add_to_objective_function!(
     devices::Vector{T},
     device_model::DeviceModel{T, U},
     ::Type{<:AbstractNetworkModel},
-) where {T <: ThermalOrLogicalUnit, U <: ThermalOrLogicalDispatch}
+) where {
+    T <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
+    U <: Union{AbstractThermalDispatchFormulation, AbstractLogicalUnitDispatch},
+}
     add_variable_cost!(container, ActivePowerVariable, devices, U)
     if get_use_slacks(device_model)
         add_proportional_cost!(
@@ -2382,8 +2400,8 @@ function add_constraints!(
     model::DeviceModel{V, W},
     ::NetworkModel{X},
 ) where {
-    V <: ThermalOrLogicalUnit,
-    W <: ThermalOrLogicalCommitment,
+    V <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
+    W <: Union{AbstractThermalUnitCommitment, AbstractLogicalUnitCommitment},
     X <: AbstractNetworkModel,
 }
     offline = _offline_reserve_awards(container, model, V)
