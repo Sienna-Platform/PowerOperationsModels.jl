@@ -356,7 +356,7 @@ end
     # slope * base_power, per hour of the model resolution. The sign is NEGATIVE -- the bid
     # price is a willingness to pay, so a higher price makes the transfer more attractive
     # to clear, and the bid clears while the cleared spread stays at or below it.
-    base_power = IOM.get_model_base_power(container)
+    base_power = IOM.get_global_normalization_constant(container)
     dt = Dates.value(IOM.get_resolution(container)) / POM.MILLISECONDS_IN_HOUR
     for t in time_steps, (segment, slope) in enumerate(slopes)
         @test isapprox(
@@ -448,7 +448,7 @@ end
     # The forecast route reads slopes out of the PWL parameter containers rather than the
     # struct, so it is the reference the static test is checked against: same curve, same
     # objective coefficients.
-    base_power = IOM.get_model_base_power(container)
+    base_power = IOM.get_global_normalization_constant(container)
     dt = Dates.value(IOM.get_resolution(container)) / POM.MILLISECONDS_IN_HOUR
     for t in time_steps, (segment, slope) in enumerate(slopes)
         @test isapprox(
@@ -478,7 +478,7 @@ function _flat_price_objective_coefficient(price)
     )
     objective = JuMP.objective_function(get_jump_model(container))
     dt = Dates.value(IOM.get_resolution(container)) / POM.MILLISECONDS_IN_HOUR
-    base_power = IOM.get_model_base_power(container)
+    base_power = IOM.get_global_normalization_constant(container)
     return JuMP.coefficient(objective, delta[("P2P1", 1, t1)]) / (base_power * dt)
 end
 
