@@ -4,9 +4,9 @@
 #################################################################################
 
 # Whether the unit is in the status that the duration counts, given its initial on-status.
-_in_status(::InitialTimeDurationOn, d::ThermalOrLogicalUnit, on) =
+_in_status(::InitialTimeDurationOn, d::PSY.ThermalGen, on) =
     is_online(d) && on > ABSOLUTE_TOLERANCE
-_in_status(::InitialTimeDurationOff, d::ThermalOrLogicalUnit, on) =
+_in_status(::InitialTimeDurationOff, d::PSY.ThermalGen, on) =
     !is_online(d) && !(on > ABSOLUTE_TOLERANCE)
 
 # InitialTimeDurationOn/Off for thermal generators. Without initial-condition data the

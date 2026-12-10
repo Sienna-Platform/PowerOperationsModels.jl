@@ -183,7 +183,7 @@ function _add_pmin_scaled_on_to_balance!(
     devices::Vector{V},
     network_model::NetworkModel,
     device_model::DeviceModel{V, W},
-) where {T <: ExpressionType, U <: OnVariable, V <: ThermalOrLogicalUnit, W}
+) where {T <: ExpressionType, U <: OnVariable, V <: PSY.ThermalGen, W}
     _add_compact_on_to_balance!(container, T, U, devices, network_model, device_model)
     return
 end
@@ -203,7 +203,7 @@ function _add_compact_on_to_balance!(
     devices::Vector{V},
     network_model::NetworkModel,
     ::DeviceModel{V, W},
-) where {T <: ExpressionType, U <: OnVariable, V <: ThermalOrLogicalUnit, W}
+) where {T <: ExpressionType, U <: OnVariable, V <: PSY.ThermalGen, W}
     variable = get_variable(container, U, V)
     base_multiplier = get_variable_multiplier(U, V, W)
     time_steps = get_time_steps(container)
@@ -421,7 +421,7 @@ function _add_onstatus_parameter_to_balance!(
     devices::Vector{V},
     network_model::NetworkModel,
     ::DeviceModel{V, W},
-) where {T <: ExpressionType, U <: OnStatusParameter, V <: ThermalOrLogicalUnit, W}
+) where {T <: ExpressionType, U <: OnStatusParameter, V <: PSY.ThermalGen, W}
     parameter = get_parameter_array(container, U, V)
     time_steps = get_time_steps(container)
     status = get_component_statuses(container, V)
@@ -957,7 +957,7 @@ function add_to_expression!(
 ) where {
     T <: ActivePowerBalance,
     U <: OnStatusParameter,
-    V <: ThermalOrLogicalUnit,
+    V <: PSY.ThermalGen,
     W <: AbstractDeviceFormulation,
     X <: AbstractNetworkModel,
 }
@@ -1475,7 +1475,7 @@ function add_to_expression!(
 ) where {
     T <: SystemBalanceExpressions,
     U <: OnVariable,
-    V <: ThermalOrLogicalUnit,
+    V <: PSY.ThermalGen,
     W <: AbstractCompactUnitCommitment,
 }
     _add_compact_on_to_balance!(
@@ -1499,7 +1499,7 @@ function add_to_expression!(
 ) where {
     T <: SystemBalanceExpressions,
     U <: OnVariable,
-    V <: ThermalOrLogicalUnit,
+    V <: PSY.ThermalGen,
     W <: AbstractCompactUnitCommitment,
     X <: AbstractNetworkModel,
 }
@@ -1524,7 +1524,7 @@ function add_to_expression!(
 ) where {
     T <: SystemBalanceExpressions,
     U <: OnVariable,
-    V <: ThermalOrLogicalUnit,
+    V <: PSY.ThermalGen,
     W <: Union{AbstractCompactUnitCommitment, ThermalCompactDispatch},
 }
     _add_compact_on_to_balance!(container, T, U, devices, network_model, device_model)
@@ -1613,7 +1613,7 @@ function add_to_expression!(
 ) where {
     T <: ActivePowerBalance,
     U <: OnStatusParameter,
-    V <: ThermalOrLogicalUnit,
+    V <: PSY.ThermalGen,
     W <: AbstractDeviceFormulation,
 }
     _add_onstatus_parameter_to_balance!(container, T, U, devices, network_model, model)
@@ -1650,7 +1650,7 @@ function add_to_expression!(
 ) where {
     T <: ActivePowerBalance,
     U <: OnVariable,
-    V <: ThermalOrLogicalUnit,
+    V <: PSY.ThermalGen,
     W <: AbstractCompactUnitCommitment,
 }
     # No must-run branch here (matches PSI); the On variable carries the P_min scale.
@@ -1787,7 +1787,7 @@ function add_to_expression!(
 ) where {
     T <: ActivePowerBalance,
     U <: OnVariable,
-    V <: ThermalOrLogicalUnit,
+    V <: PSY.ThermalGen,
     W <: AbstractCompactUnitCommitment,
     X <: PTDFNetworkModel,
 }
@@ -2601,8 +2601,8 @@ function add_to_expression!(
 ) where {
     T <: Union{ActivePowerRangeExpressionUB, ActivePowerRangeExpressionLB},
     U <: OnStatusParameter,
-    V <: ThermalOrLogicalUnit,
-    W <: ThermalOrLogicalDispatch,
+    V <: PSY.ThermalGen,
+    W <: AbstractThermalDispatchFormulation,
 }
     parameter_array = get_parameter_array(container, U, V)
     if !has_container_key(container, T, V)
@@ -2823,7 +2823,7 @@ function _add_fuel_consumption_term!(
     units_scaling_multiplier::Float64,
     dt::Float64,
     time_steps,
-) where {C <: ThermalOrLogicalUnit}
+) where {C <: PSY.ThermalGen}
     proportional_term = PSY.get_proportional_term(value_curve)
     prop_term_per_unit =
         get_proportional_cost_per_system_unit(proportional_term, units_scaling_multiplier)
@@ -2848,7 +2848,7 @@ function _add_fuel_consumption_term!(
     units_scaling_multiplier::Float64,
     dt::Float64,
     time_steps,
-) where {C <: ThermalOrLogicalUnit}
+) where {C <: PSY.ThermalGen}
     expression = get_expression(container, FuelConsumptionExpression, C)
     proportional_term = PSY.get_proportional_term(value_curve)
     quadratic_term = PSY.get_quadratic_term(value_curve)
@@ -2870,15 +2870,15 @@ end
 # Piecewise/incremental/average-rate value curves are populated through their own
 # objective paths; no contribution to FuelConsumptionExpression here.
 _add_fuel_consumption_term!(
-    ::OptimizationContainer, ::Type{<:ThermalOrLogicalUnit}, _, ::String,
+    ::OptimizationContainer, ::Type{<:PSY.ThermalGen}, _, ::String,
     ::PSY.PiecewisePointCurve,
     ::Float64, ::Float64, _) = nothing
 _add_fuel_consumption_term!(
-    ::OptimizationContainer, ::Type{<:ThermalOrLogicalUnit}, _, ::String,
+    ::OptimizationContainer, ::Type{<:PSY.ThermalGen}, _, ::String,
     ::PSY.IncrementalCurve,
     ::Float64, ::Float64, _) = nothing
 _add_fuel_consumption_term!(
-    ::OptimizationContainer, ::Type{<:ThermalOrLogicalUnit}, _, ::String,
+    ::OptimizationContainer, ::Type{<:PSY.ThermalGen}, _, ::String,
     ::PSY.AverageRateCurve,
     ::Float64, ::Float64, _) = nothing
 
@@ -2925,7 +2925,7 @@ function _add_compact_fuel_consumption_term!(
     units_scaling_multiplier::Float64,
     dt::Float64,
     time_steps,
-) where {V <: ThermalOrLogicalUnit, W <: AbstractDeviceFormulation}
+) where {V <: PSY.ThermalGen, W <: AbstractDeviceFormulation}
     name = PSY.get_name(d)
     pmin = min_active_power_values(container, d)
     proportional_term = PSY.get_proportional_term(value_curve)
@@ -2946,22 +2946,22 @@ end
 # Compact formulation does not accept QuadraticCurve fuel — the SOS gating breaks down
 # for quadratic terms.
 _add_compact_fuel_consumption_term!(
-    ::OptimizationContainer, ::Type{W}, _, _, ::ThermalOrLogicalUnit,
+    ::OptimizationContainer, ::Type{W}, _, _, ::PSY.ThermalGen,
     ::PSY.QuadraticCurve, ::Float64, ::Float64, _,
 ) where {W <: AbstractDeviceFormulation} =
     error("Quadratic Curves are not accepted with Compact Formulation: $W")
 
 _add_compact_fuel_consumption_term!(
     ::OptimizationContainer, ::Type{<:AbstractDeviceFormulation},
-    _, _, ::ThermalOrLogicalUnit, ::PSY.PiecewisePointCurve,
+    _, _, ::PSY.ThermalGen, ::PSY.PiecewisePointCurve,
     ::Float64, ::Float64, _) = nothing
 _add_compact_fuel_consumption_term!(
     ::OptimizationContainer, ::Type{<:AbstractDeviceFormulation},
-    _, _, ::ThermalOrLogicalUnit, ::PSY.IncrementalCurve,
+    _, _, ::PSY.ThermalGen, ::PSY.IncrementalCurve,
     ::Float64, ::Float64, _) = nothing
 _add_compact_fuel_consumption_term!(
     ::OptimizationContainer, ::Type{<:AbstractDeviceFormulation},
-    _, _, ::ThermalOrLogicalUnit, ::PSY.AverageRateCurve,
+    _, _, ::PSY.ThermalGen, ::PSY.AverageRateCurve,
     ::Float64, ::Float64, _) = nothing
 
 function add_to_expression!(
@@ -2973,7 +2973,7 @@ function add_to_expression!(
 ) where {
     T <: FuelConsumptionExpression,
     U <: PowerAboveMinimumVariable,
-    V <: ThermalOrLogicalUnit,
+    V <: PSY.ThermalGen,
     W <: AbstractDeviceFormulation,
 }
     variable = get_variable(container, U, V)

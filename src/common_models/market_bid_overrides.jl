@@ -23,8 +23,7 @@ _has_market_bid_cost(::PSY.PowerLoad) = false
 # by the `_onvar_offer_direction` trait.
 #################################################################################
 
-_onvar_offer_direction(::Union{PSY.Generator, PSY.LogicalGenerationUnit}) =
-    IncrementalOffer()
+_onvar_offer_direction(::PSY.Generator) = IncrementalOffer()
 _onvar_offer_direction(::PSY.ControllableLoad) = DecrementalOffer()
 
 _cost_at_min_param(::IncrementalOffer) = IncrementalCostAtMinParameter()
@@ -35,7 +34,7 @@ proportional_cost(
     ::OptimizationContainer,
     ::PSY.MarketBidCost,
     ::Type{OnVariable},
-    comp::Union{PSY.Generator, PSY.LogicalGenerationUnit, PSY.ControllableLoad},
+    comp::Union{PSY.Generator, PSY.ControllableLoad},
     ::Type{<:AbstractDeviceFormulation},
     ::Int,
 ) = get_initial_input(_onvar_offer_direction(comp), comp)
@@ -48,7 +47,7 @@ function proportional_cost(
     comp::T,
     ::Type{<:AbstractDeviceFormulation},
     t::Int,
-) where {T <: Union{PSY.Generator, PSY.LogicalGenerationUnit, PSY.ControllableLoad}}
+) where {T <: Union{PSY.Generator, PSY.ControllableLoad}}
     param = _cost_at_min_param(_onvar_offer_direction(comp))
     name = get_name(comp)
     param_arr = get_parameter_array(container, param, T)
@@ -73,10 +72,10 @@ _consider_parameter(
 # Section 3: Device-specific validate_occ_component
 #################################################################################
 
-# Multi-start units accept NTuple{3, Float64} and PSY.StartUpStages without warning
+# ThermalMultiStart: accept NTuple{3, Float64} and PSY.StartUpStages without warning
 function validate_occ_component(
     ::Type{StartupCostParameter},
-    device::Union{PSY.ThermalMultiStart, PSY.LogicalGenerationUnit},
+    device::PSY.ThermalMultiStart,
 )
     op_cost = PSY.get_operation_cost(device)
     # A time series key has no element type. IOM checks the element type of the series
@@ -156,7 +155,7 @@ pwl_offset_kind(::Type, ::Type{<:VariableType}, ::Type) = NoPWLOffset()
 
 # On/off commitment: the offset is the first breakpoint times the OnVariable.
 pwl_offset_kind(
-    ::Type{<:Union{PSY.Generator, PSY.LogicalGenerationUnit}},
+    ::Type{<:PSY.Generator},
     ::Type{ActivePowerVariable},
     ::Type{<:AbstractDeviceFormulation},
 ) = OnVariablePWLOffset()
@@ -196,9 +195,9 @@ pwl_offset_kind(
     ::Type{<:AbstractRenewableDispatchFormulation},
 ) = ConstantPWLOffset()
 pwl_offset_kind(
-    ::Type{<:ThermalOrLogicalUnit},
+    ::Type{<:PSY.ThermalGen},
     ::Type{ActivePowerVariable},
-    ::Type{<:ThermalOrLogicalDispatch},
+    ::Type{<:AbstractThermalDispatchFormulation},
 ) = ConstantPWLOffset()
 pwl_offset_kind(
     ::Type{<:PSY.ThermalGen},
@@ -207,7 +206,7 @@ pwl_offset_kind(
 ) = ConstantPWLOffset()
 # ThermalDispatchNoMin lets power reach zero: an offset would impose the start as a minimum.
 pwl_offset_kind(
-    ::Type{<:ThermalOrLogicalUnit},
+    ::Type{<:PSY.ThermalGen},
     ::Type{ActivePowerVariable},
     ::Type{ThermalDispatchNoMin},
 ) = NoPWLOffset()
@@ -254,8 +253,8 @@ end
 
 get_pwl_priced_variable(
     ::IOM.AbstractPiecewiseLinearCostSense,
-    ::Type{<:ThermalOrLogicalUnit},
-    ::Type{<:ThermalOrLogicalFormulation},
+    ::Type{<:PSY.ThermalGen},
+    ::Type{<:AbstractThermalFormulation},
 ) = ActivePowerVariable
 get_pwl_priced_variable(
     ::IOM.AbstractPiecewiseLinearCostSense,

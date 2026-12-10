@@ -56,12 +56,11 @@ _negated_rating(::Nothing) = nothing
 """
     is_must_run(d) -> Bool
 
-Whether the commitment mode of `d` is `MUST_RUN`. Only thermal units, logical generation
-units and pumped-storage hydro turbines can be must-run; every other component returns `false`.
+Whether the commitment mode of `d` is `MUST_RUN`. Only thermal units and pumped-storage
+hydro turbines can be must-run; every other component returns `false`.
 """
 is_must_run(::PSY.Component) = false
-is_must_run(d::ThermalOrLogicalUnit) =
-    PSY.get_commitment_mode(d) == PSY.CommitmentModes.MUST_RUN
+is_must_run(d::PSY.ThermalGen) = PSY.get_commitment_mode(d) == PSY.CommitmentModes.MUST_RUN
 is_must_run(d::PSY.HydroPumpTurbine) =
     PSY.get_commitment_mode(d) == PSY.CommitmentModes.MUST_RUN
 

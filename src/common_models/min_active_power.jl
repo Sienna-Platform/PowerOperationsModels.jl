@@ -217,15 +217,15 @@ function _limit_values_or_static(
 end
 
 IOM.has_ramp_limits(
-    d::Union{ThermalOrLogicalUnit, PSY.HydroGen},
+    d::Union{PSY.ThermalGen, PSY.HydroGen},
     ::Type{RampConstraint},
-    ::Type{<:Union{ThermalOrLogicalFormulation, AbstractHydroFormulation}},
+    ::Type{<:Union{AbstractThermalFormulation, AbstractHydroFormulation}},
 ) = !isnothing(PSY.get_ramp_limits(d, u"SU/minute"))
 
 IOM.get_ramp_limits(
-    d::Union{ThermalOrLogicalUnit, PSY.HydroGen},
+    d::Union{PSY.ThermalGen, PSY.HydroGen},
     ::Type{RampConstraint},
-    ::Type{<:Union{ThermalOrLogicalFormulation, AbstractHydroFormulation}},
+    ::Type{<:Union{AbstractThermalFormulation, AbstractHydroFormulation}},
 ) = _require_ramp_limits(d, PSY.get_ramp_limits(d, u"SU/minute"))
 
 _require_ramp_limits(::PSY.Component, limits::PSY.UpDown) = limits
@@ -239,9 +239,9 @@ end
 
 # Total active power, also for compact formulations: the ramp filter and the big-M read Pmax.
 get_min_max_bounds(
-    d::Union{ThermalOrLogicalUnit, PSY.HydroGen},
+    d::Union{PSY.ThermalGen, PSY.HydroGen},
     ::Type{RampConstraint},
-    ::Type{<:Union{ThermalOrLogicalFormulation, AbstractHydroFormulation}},
+    ::Type{<:Union{AbstractThermalFormulation, AbstractHydroFormulation}},
 ) = PSY.get_active_power_limits(d, u"SU")
 
 function IOM.get_min_max_bound_values(
@@ -250,8 +250,8 @@ function IOM.get_min_max_bound_values(
     d::V,
     ::DeviceModel{V, W},
 ) where {
-    V <: Union{ThermalOrLogicalUnit, PSY.HydroGen},
-    W <: Union{ThermalOrLogicalFormulation, AbstractHydroFormulation},
+    V <: Union{PSY.ThermalGen, PSY.HydroGen},
+    W <: Union{AbstractThermalFormulation, AbstractHydroFormulation},
 }
     limits = get_min_max_bounds(d, RampConstraint, W)
     return _min_max_bound_values(
@@ -365,7 +365,7 @@ function _set_min_power_variable_bounds!(
     container::OptimizationContainer,
     devices::Vector{V},
     ::Type{W},
-) where {V <: ThermalOrLogicalUnit, W <: AbstractDeviceFormulation}
+) where {V <: PSY.ThermalGen, W <: AbstractDeviceFormulation}
     has_container_key(container, MinActivePowerTimeSeriesParameter, V) || return
     variable = get_variable(container, PowerAboveMinimumVariable, V)
     time_steps = get_time_steps(container)
@@ -409,9 +409,9 @@ end
 function _on_status_multipliers(
     container::OptimizationContainer,
     ::Type{ActivePowerRangeExpressionLB},
-    d::ThermalOrLogicalUnit,
+    d::PSY.ThermalGen,
     ::Type{W},
-) where {W <: ThermalOrLogicalFormulation}
+) where {W <: AbstractThermalFormulation}
     return _on_status_lb_multipliers(power_base_kind(W), container, d, W)
 end
 
@@ -419,7 +419,7 @@ end
 function _on_status_multipliers(
     container::OptimizationContainer,
     ::Type{ActivePowerRangeExpressionLB},
-    d::ThermalOrLogicalUnit,
+    d::PSY.ThermalGen,
     ::Type{ThermalDispatchNoMin},
 )
     return _static_on_status_multipliers(
@@ -434,9 +434,9 @@ end
 function _on_status_multipliers(
     container::OptimizationContainer,
     ::Type{ActivePowerBalance},
-    d::ThermalOrLogicalUnit,
+    d::PSY.ThermalGen,
     ::Type{W},
-) where {W <: ThermalOrLogicalFormulation}
+) where {W <: AbstractThermalFormulation}
     return _on_status_balance_multipliers(power_base_kind(W), container, d, W)
 end
 
@@ -444,7 +444,7 @@ end
 function _on_status_multipliers(
     container::OptimizationContainer,
     ::Type{ActivePowerRangeExpressionUB},
-    d::ThermalOrLogicalUnit,
+    d::PSY.ThermalGen,
     ::Type{W},
 ) where {W <: Union{AbstractCompactUnitCommitment, ThermalCompactDispatch}}
     return PSY.get_active_power_limits(d, u"SU").max .-
@@ -454,36 +454,36 @@ end
 function _on_status_balance_multipliers(
     ::AboveMinimumBase,
     container::OptimizationContainer,
-    d::ThermalOrLogicalUnit,
+    d::PSY.ThermalGen,
     ::Type{W},
-) where {W <: ThermalOrLogicalFormulation}
+) where {W <: AbstractThermalFormulation}
     return min_active_power_values(container, d)
 end
 
 function _on_status_balance_multipliers(
     ::AbsoluteBase,
     container::OptimizationContainer,
-    d::ThermalOrLogicalUnit,
+    d::PSY.ThermalGen,
     ::Type{W},
-) where {W <: ThermalOrLogicalFormulation}
+) where {W <: AbstractThermalFormulation}
     return _static_on_status_multipliers(container, ActivePowerBalance, d, W)
 end
 
 function _on_status_lb_multipliers(
     ::AbsoluteBase,
     container::OptimizationContainer,
-    d::ThermalOrLogicalUnit,
+    d::PSY.ThermalGen,
     ::Type{W},
-) where {W <: ThermalOrLogicalFormulation}
+) where {W <: AbstractThermalFormulation}
     return min_active_power_values(container, d)
 end
 
 function _on_status_lb_multipliers(
     ::AboveMinimumBase,
     container::OptimizationContainer,
-    d::ThermalOrLogicalUnit,
+    d::PSY.ThermalGen,
     ::Type{W},
-) where {W <: ThermalOrLogicalFormulation}
+) where {W <: AbstractThermalFormulation}
     return _static_on_status_multipliers(container, ActivePowerRangeExpressionLB, d, W)
 end
 
@@ -586,7 +586,7 @@ function _ramp_initial_values(
     container::OptimizationContainer,
     ::Type{T},
     ::DeviceModel{V, W},
-) where {T <: ConstraintType, V <: ThermalOrLogicalUnit, W <: ThermalOrLogicalFormulation}
+) where {T <: ConstraintType, V <: PSY.ThermalGen, W <: AbstractThermalFormulation}
     return Dict(
         IOM.get_component_name(ic) => IOM.get_value(ic) for ic in
         IOM.get_initial_condition(container, _get_initial_condition_type(T, V, W), V)
@@ -791,7 +791,7 @@ function add_min_power_level_change_to_ramps!(
     ::Type{T},
     devices::Vector{V},
     model::DeviceModel{V, W},
-) where {T <: RampConstraint, V <: ThermalOrLogicalUnit, W <: ThermalOrLogicalFormulation}
+) where {T <: RampConstraint, V <: PSY.ThermalGen, W <: AbstractThermalFormulation}
     has_container_key(container, MinActivePowerTimeSeriesParameter, V) ||
         has_container_key(container, InjectorStatusParameter, V) || return
     up = IOM.get_constraint(container, IOM.ConstraintKey(T, V, "up"))
@@ -820,7 +820,7 @@ function _add_level_change_to_ramps!(
     model::DeviceModel{V, <:AbstractCompactUnitCommitment},
     initial_values::Dict,
     scheduled::Set{String},
-) where {V <: ThermalOrLogicalUnit}
+) where {V <: PSY.ThermalGen}
     isempty(devices) && return
     on = IOM.get_variable(container, OnVariable, V)
     start = IOM.get_variable(container, StartVariable, V)
@@ -870,7 +870,7 @@ function _add_level_change_to_ramps!(
     model::DeviceModel{V, ThermalCompactDispatch},
     initial_values::Dict,
     scheduled::Set{String},
-) where {V <: ThermalOrLogicalUnit}
+) where {V <: PSY.ThermalGen}
     status_names = _feedforward_on_status_names(container, model)
     time_steps = get_time_steps(container)
     for d in devices

@@ -72,7 +72,7 @@ function _compact_on_status(
     container::OptimizationContainer,
     d::V,
     ::Type{<:AbstractCompactUnitCommitment},
-) where {V <: ThermalOrLogicalUnit}
+) where {V <: PSY.ThermalGen}
     name = PSY.get_name(d)
     time_steps = get_time_steps(container)
     is_must_run(d) &&
@@ -88,7 +88,7 @@ function _compact_on_status(
     container::OptimizationContainer,
     d::V,
     ::Type{ThermalCompactDispatch},
-) where {V <: ThermalOrLogicalUnit}
+) where {V <: PSY.ThermalGen}
     name = PSY.get_name(d)
     time_steps = get_time_steps(container)
     status_row = _status_row(get_component_statuses(container, V), name, time_steps)
@@ -124,7 +124,7 @@ function _add_min_power_proportional_cost!(
     units_scaling_multiplier::Float64,
     multiplier::Float64,
     ::Type{E},
-) where {V <: ThermalOrLogicalUnit, U <: AbstractDeviceFormulation, E <: ExpressionType}
+) where {V <: PSY.ThermalGen, U <: AbstractDeviceFormulation, E <: ExpressionType}
     iszero(cost_term) && return
     cost_per_unit =
         get_proportional_cost_per_system_unit(cost_term, units_scaling_multiplier)
@@ -191,7 +191,7 @@ function _add_compact_cost_curve!(
     units_scaling_multiplier::Float64,
 ) where {
     T <: PowerAboveMinimumVariable,
-    V <: ThermalOrLogicalUnit,
+    V <: PSY.ThermalGen,
     U <: AbstractDeviceFormulation,
 }
     data = IS.get_function_data(IS.get_value_curve(cost_function))
@@ -219,7 +219,7 @@ function _add_compact_fuel_curve!(
     units_scaling_multiplier::Float64,
 ) where {
     T <: PowerAboveMinimumVariable,
-    V <: ThermalOrLogicalUnit,
+    V <: PSY.ThermalGen,
     U <: AbstractDeviceFormulation,
 }
     data = IS.get_function_data(IS.get_value_curve(cost_function))
@@ -250,7 +250,7 @@ function add_vom_cost_to_objective!(
     ::Type{U},
 ) where {
     T <: PowerAboveMinimumVariable,
-    V <: ThermalOrLogicalUnit,
+    V <: PSY.ThermalGen,
     U <: Union{AbstractCompactUnitCommitment, ThermalCompactDispatch},
 }
     variable_cost_data = IOM.variable_cost(op_cost, T, V, U)
@@ -276,7 +276,7 @@ function add_variable_cost_to_objective!(
     units_scaling_multiplier::Float64,
 ) where {
     T <: PowerAboveMinimumVariable,
-    V <: ThermalOrLogicalUnit,
+    V <: PSY.ThermalGen,
     U <: Union{AbstractCompactUnitCommitment, ThermalCompactDispatch},
 }
     _add_compact_cost_curve!(
@@ -299,7 +299,7 @@ function add_variable_cost_to_objective!(
     units_scaling_multiplier::Float64,
 ) where {
     T <: PowerAboveMinimumVariable,
-    V <: ThermalOrLogicalUnit,
+    V <: PSY.ThermalGen,
     U <: Union{AbstractCompactUnitCommitment, ThermalCompactDispatch},
 }
     _add_compact_cost_curve!(
@@ -322,7 +322,7 @@ function add_variable_cost_to_objective!(
     units_scaling_multiplier::Float64,
 ) where {
     T <: PowerAboveMinimumVariable,
-    V <: ThermalOrLogicalUnit,
+    V <: PSY.ThermalGen,
     U <: Union{AbstractCompactUnitCommitment, ThermalCompactDispatch},
 }
     _add_compact_fuel_curve!(
@@ -345,7 +345,7 @@ function add_variable_cost_to_objective!(
     units_scaling_multiplier::Float64,
 ) where {
     T <: PowerAboveMinimumVariable,
-    V <: ThermalOrLogicalUnit,
+    V <: PSY.ThermalGen,
     U <: Union{AbstractCompactUnitCommitment, ThermalCompactDispatch},
 }
     _add_compact_fuel_curve!(
@@ -465,8 +465,8 @@ add_proportional_cost!(
     ::Type{V},
 ) where {
     U <: OnVariable,
-    T <: Union{ThermalOrLogicalUnit, PSY.HydroGen},
-    V <: Union{ThermalOrLogicalFormulation, AbstractHydroFormulation},
+    T <: Union{PSY.ThermalGen, PSY.HydroGen},
+    V <: Union{AbstractThermalFormulation, AbstractHydroFormulation},
 } = add_proportional_cost_maybe_time_variant!(container, U, devices, V)
 
 """
@@ -494,7 +494,7 @@ function add_curtailment_cost!(
     return
 end
 
-_ramp_slack_cost_expression(::Type{<:ThermalOrLogicalUnit}) = FixedCostExpression
+_ramp_slack_cost_expression(::Type{<:PSY.ThermalGen}) = FixedCostExpression
 _ramp_slack_cost_expression(::Type{<:PSY.HydroGen}) = ProductionCostExpression
 
 # Ramp slacks cost the `slack_penalty` of the `DeviceModel` per hour of the step, also on
@@ -506,8 +506,8 @@ function add_proportional_cost!(
     model::DeviceModel{U, F},
 ) where {
     T <: Union{RateofChangeConstraintSlackUp, RateofChangeConstraintSlackDown},
-    U <: Union{ThermalOrLogicalUnit, PSY.HydroGen},
-    F <: Union{ThermalOrLogicalFormulation, AbstractHydroFormulation},
+    U <: Union{PSY.ThermalGen, PSY.HydroGen},
+    F <: Union{AbstractThermalFormulation, AbstractHydroFormulation},
 }
     rate = get_slack_penalty(model) * IOM.get_resolution_in_hours(container)
     variable = get_variable(container, T, U)

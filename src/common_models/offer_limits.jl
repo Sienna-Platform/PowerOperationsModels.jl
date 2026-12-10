@@ -40,7 +40,7 @@ for (D, F) in (
     (PSY.ElectricLoad, Type{<:AbstractControllablePowerLoadFormulation}),
     (PSY.HydroGen, Type{<:AbstractHydroFormulation}),
     (PSY.HydroGen, Type{FixedOutput}),
-    (ThermalOrLogicalUnit, Type{FixedOutput}),
+    (PSY.ThermalGen, Type{FixedOutput}),
 )
     @eval time_series_quantity(::Type{ReserveOfferLinkParameter}, ::$D, ::$F) = nothing
     @eval get_multiplier_value(::Type{ReserveOfferLinkParameter}, ::$D, ::$F) = 1.0
@@ -386,7 +386,7 @@ function add_energy_offer_cap_constraints!(
     container::OptimizationContainer,
     sys::PSY.System,
     model::DeviceModel{D, F},
-) where {D <: ThermalOrLogicalUnit, F <: ThermalOrLogicalFormulation}
+) where {D <: PSY.ThermalGen, F <: AbstractThermalFormulation}
     rows = lazy_container_addition!(
         container, EnergyOfferCapConstraint, D, String[], Int[]; sparse = true,
     )
@@ -404,7 +404,7 @@ function _add_energy_offer_cap_rows!(
     ::Type{F},
     devices::IS.FlattenIteratorWrapper{D},
     range_ub::DenseAxisArray{JuMP.AffExpr, 2},
-) where {D <: ThermalOrLogicalUnit, F <: ThermalOrLogicalFormulation}
+) where {D <: PSY.ThermalGen, F <: AbstractThermalFormulation}
     for d in devices
         _has_market_bid_cost(d) || continue
         _add_energy_offer_cap_rows!(
@@ -420,10 +420,10 @@ function _add_energy_offer_cap_rows!(
     rows::SparseAxisArray,
     container::OptimizationContainer,
     ::Type{F},
-    d::ThermalOrLogicalUnit,
+    d::PSY.ThermalGen,
     curve::IS.CostCurve,
     range_ub::DenseAxisArray{JuMP.AffExpr, 2},
-) where {F <: ThermalOrLogicalFormulation}
+) where {F <: AbstractThermalFormulation}
     jump_model = get_jump_model(container)
     name = PSY.get_name(d)
     pmax = PSY.get_active_power_limits(d, u"SU").max

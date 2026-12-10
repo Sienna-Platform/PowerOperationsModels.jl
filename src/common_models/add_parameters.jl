@@ -582,11 +582,11 @@ _get_expected_time_series_eltype(::Type{StartupCostParameter}) = NTuple{3, Float
 
 _param_to_vars(::Type{FuelCostParameter}, ::Type{<:AbstractDeviceFormulation}) =
     (ActivePowerVariable,)
-_param_to_vars(::Type{StartupCostParameter}, ::Type{<:ThermalOrLogicalFormulation}) =
+_param_to_vars(::Type{StartupCostParameter}, ::Type{<:AbstractThermalFormulation}) =
     (StartVariable,)
 _param_to_vars(::Type{StartupCostParameter}, ::Type{ThermalMultiStartUnitCommitment}) =
     MULTI_START_VARIABLES
-_param_to_vars(::Type{ShutdownCostParameter}, ::Type{<:ThermalOrLogicalFormulation}) =
+_param_to_vars(::Type{ShutdownCostParameter}, ::Type{<:AbstractThermalFormulation}) =
     (StopVariable,)
 _param_to_vars(::Type{<:AbstractCostAtMinParameter}, ::Type{<:AbstractDeviceFormulation}) =
     (OnVariable,)
@@ -1040,8 +1040,8 @@ function _add_parameters!(
     T <: OnStatusParameter,
     U <: OnVariable,
     V <: Vector{D},
-    W <: ThermalOrLogicalFormulation,
-} where {D <: ThermalOrLogicalUnit}
+    W <: AbstractThermalFormulation,
+} where {D <: PSY.ThermalGen}
     @debug "adding" T D U _group = IOM.LOG_GROUP_OPTIMIZATION_CONTAINER
     names = [PSY.get_name(d) for d in devices if !is_must_run(d)]
     time_steps = get_time_steps(container)
