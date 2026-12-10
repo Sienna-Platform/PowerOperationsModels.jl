@@ -2823,7 +2823,7 @@ function _add_fuel_consumption_term!(
     units_scaling_multiplier::Float64,
     dt::Float64,
     time_steps,
-) where {C <: PSY.ThermalGen}
+) where {C <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit}}
     proportional_term = PSY.get_proportional_term(value_curve)
     prop_term_per_unit =
         get_proportional_cost_per_system_unit(proportional_term, units_scaling_multiplier)
@@ -2848,7 +2848,7 @@ function _add_fuel_consumption_term!(
     units_scaling_multiplier::Float64,
     dt::Float64,
     time_steps,
-) where {C <: PSY.ThermalGen}
+) where {C <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit}}
     expression = get_expression(container, FuelConsumptionExpression, C)
     proportional_term = PSY.get_proportional_term(value_curve)
     quadratic_term = PSY.get_quadratic_term(value_curve)
@@ -2870,15 +2870,18 @@ end
 # Piecewise/incremental/average-rate value curves are populated through their own
 # objective paths; no contribution to FuelConsumptionExpression here.
 _add_fuel_consumption_term!(
-    ::OptimizationContainer, ::Type{<:PSY.ThermalGen}, _, ::String,
+    ::OptimizationContainer, ::Type{<:Union{PSY.ThermalGen, PSY.LogicalGenerationUnit}}, _,
+    ::String,
     ::PSY.PiecewisePointCurve,
     ::Float64, ::Float64, _) = nothing
 _add_fuel_consumption_term!(
-    ::OptimizationContainer, ::Type{<:PSY.ThermalGen}, _, ::String,
+    ::OptimizationContainer, ::Type{<:Union{PSY.ThermalGen, PSY.LogicalGenerationUnit}}, _,
+    ::String,
     ::PSY.IncrementalCurve,
     ::Float64, ::Float64, _) = nothing
 _add_fuel_consumption_term!(
-    ::OptimizationContainer, ::Type{<:PSY.ThermalGen}, _, ::String,
+    ::OptimizationContainer, ::Type{<:Union{PSY.ThermalGen, PSY.LogicalGenerationUnit}}, _,
+    ::String,
     ::PSY.AverageRateCurve,
     ::Float64, ::Float64, _) = nothing
 

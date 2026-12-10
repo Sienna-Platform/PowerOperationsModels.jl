@@ -124,8 +124,9 @@ function add_cost_expressions!(
 end
 
 """
-Thermal generators get the full constituent decomposition. Constituent expressions
-auto-propagate into `ProductionCostExpression` (see IOM `_propagate_to_production_cost!`),
+Thermal generators and logical generation units get the full constituent decomposition.
+Constituent expressions auto-propagate into `ProductionCostExpression` (see IOM
+`_propagate_to_production_cost!`),
 so we register the aggregate as well as the parts. `FuelConsumptionExpression` is added
 only when at least one device has a `FuelCurve`, mirroring the existing FuelConsumption
 specialization.
@@ -136,8 +137,8 @@ function add_cost_expressions!(
     model::DeviceModel{D, W},
 ) where {
     U <: Vector{D},
-    W <: AbstractThermalFormulation,
-} where {D <: PSY.ThermalGen}
+    W <: Union{AbstractThermalFormulation, AbstractLogicalUnitFormulation},
+} where {D <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit}}
     time_steps = get_time_steps(container)
     n = length(devices)
     all_names = Vector{String}(undef, n)

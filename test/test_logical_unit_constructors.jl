@@ -152,8 +152,29 @@ end
         thermal = tighten_ramps!(PSB.build_system(PSITestSystems, "c_sys5"))
         logical = replace_thermals_with_logical_units!(deepcopy(thermal))
         t_obj = thermal_objective(thermal, ThermalStandardDispatch; network)
-        @test logical_unit_objective(logical, LogicalUnitStandardDispatch; network) ≈
-              t_obj rtol = 1e-6
+        model = solved_model(
+            logical, PSY.LogicalGenerationUnit, LogicalUnitStandardDispatch, network,
+        )
+        @test _objective(model) ≈ t_obj rtol = 1e-6
+        # Hourly rows allow 10% of Pmax, independent of the shared ramp builder.
+        container = IOM.get_optimization_container(model)
+        p = IOM.get_variable(container, ActivePowerVariable, PSY.LogicalGenerationUnit)
+        for d in PSY.get_components(PSY.LogicalGenerationUnit, logical)
+            name = PSY.get_name(d)
+            allowance = PSY.get_active_power_limits(d, u"SU").max / 10
+            for (meta, sign) in (("up", 1.0), ("dn", -1.0))
+                row = IOM.get_constraint(
+                    container,
+                    IOM.ConstraintKey(RampConstraint, PSY.LogicalGenerationUnit, meta),
+                )[
+                    name,
+                    2,
+                ]
+                @test JuMP.normalized_coefficient(row, p[name, 2]) ≈ sign
+                @test JuMP.normalized_coefficient(row, p[name, 1]) ≈ -sign
+                @test JuMP.normalized_rhs(row) ≈ allowance
+            end
+        end
         @test !isapprox(
             t_obj,
             thermal_objective(unramped, ThermalStandardDispatch; network);
@@ -534,5 +555,141 @@ end
         ) atol =
             1e-6
         @test _objective(l_model) ≈ _objective(t_model) rtol = 1e-6
+    end
+end
+
+function built_model(
+    sys,
+    ::Type{T},
+    ::Type{F};
+    network = CopperPlateNetworkModel,
+    initialize_model = true,
+    kw...,
+) where {T, F}
+    template = get_thermal_dispatch_template_network(network)
+    delete!(IOM.get_device_models(template), :ThermalStandard)
+    set_device_model!(template, DeviceModel(T, F; kw...))
+    model = DecisionModel(template, sys; optimizer = TWIN_OPTIMIZER, initialize_model)
+    @test build!(model; output_dir = mktempdir()) == IOM.ModelBuildStatus.BUILT
+    return model
+end
+
+function fuel_curve_system(value_curve; logical::Bool)
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
+    PSY.set_operation_cost!(
+        PSY.get_component(PSY.ThermalStandard, sys, "Alta"),
+        PSY.ThermalGenerationCost(;
+            variable_operation_cost = PSY.FuelCurve(;
+                value_curve, fuel_units = PSY.MMBtu, fuel_cost = 2.0,
+            ),
+            fixed = 0.0, start_up = 0.0, shut_down = 0.0,
+        ),
+    )
+    logical && replace_thermals_with_logical_units!(sys)
+    return sys
+end
+
+@testset "Linear fuel curves on logical units match thermal" begin
+    curve = PSY.LinearCurve(1.0, 3.0)
+    @test logical_unit_objective(
+        fuel_curve_system(curve; logical = true), LogicalUnitStandardCommitment,
+    ) ≈ thermal_objective(
+        fuel_curve_system(curve; logical = false), ThermalStandardUnitCommitment,
+    ) rtol = 1e-6
+end
+
+# Alta's quadratic and linear fuel coefficients in the first step.
+function alta_fuel_terms(curve, ::Type{T}, ::Type{F}; logical::Bool) where {T, F}
+    c = IOM.get_optimization_container(
+        built_model(fuel_curve_system(curve; logical), T, F; initialize_model = false),
+    )
+    expr = IOM.get_expression(c, FuelConsumptionExpression, T)["Alta", 1]
+    p = IOM.get_variable(c, ActivePowerVariable, T)["Alta", 1]
+    return (JuMP.coefficient(expr, p, p), JuMP.coefficient(expr, p))
+end
+
+# Quadratic costs make the commitment an MIQP, which HiGHS cannot initialize or solve, so
+# this compares the built fuel terms.
+@testset "Quadratic fuel curves on logical units build the thermal fuel terms" begin
+    curve = PSY.QuadraticCurve(0.05, 1.0, 3.0)
+    thermal = alta_fuel_terms(
+        curve, PSY.ThermalStandard, ThermalStandardUnitCommitment; logical = false,
+    )
+    logical = alta_fuel_terms(
+        curve, PSY.LogicalGenerationUnit, LogicalUnitStandardCommitment; logical = true,
+    )
+    @test logical[1] > 0.0
+    @test all(logical .≈ thermal)
+end
+
+function slack_objective(sys, ::Type{T}, ::Type{F}) where {T, F}
+    model = built_model(sys, T, F; use_slacks = true)
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    return _objective(model)
+end
+
+@testset "Ramp slacks on logical units match thermal" begin
+    thermal = tighten_ramps!(PSB.build_system(PSITestSystems, "c_sys5"))
+    logical = replace_thermals_with_logical_units!(deepcopy(thermal))
+    @test slack_objective(logical, PSY.LogicalGenerationUnit, LogicalUnitStandardDispatch) ≈
+          slack_objective(thermal, PSY.ThermalStandard, ThermalStandardDispatch) rtol = 1e-6
+end
+
+@testset "Logical basic dispatch registers requested duals" begin
+    sys = replace_thermals_with_logical_units!(
+        deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc")),
+    )
+    model = built_model(
+        sys, PSY.LogicalGenerationUnit, LogicalUnitBasicDispatch;
+        duals = [ActivePowerVariableLimitsConstraint],
+    )
+    duals = IOM.get_duals(IOM.get_optimization_container(model))
+    for meta in ("lb", "ub")
+        @test haskey(
+            duals,
+            IOM.ConstraintKey(
+                ActivePowerVariableLimitsConstraint, PSY.LogicalGenerationUnit, meta,
+            ),
+        )
+    end
+end
+
+@testset "Logical energy offer cap holds under a SemiContinuousFeedforward" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
+    PSY.set_operation_cost!(
+        PSY.get_component(PSY.ThermalStandard, sys, "Brighton"),
+        PSY.MarketBidCost(;
+            minimum_energy_offer = PSY.LinearCurve(0.0),
+            start_up = (hot = 0.0, warm = 0.0, cold = 0.0),
+            shut_down = PSY.LinearCurve(0.0),
+            incremental_offer_curves = make_market_bid_curve(
+                [0.0, 400.0], [1.0], 0.0; power_units = IS.NaturalUnit(),
+            ),
+        ),
+    )
+    replace_thermals_with_logical_units!(sys)
+    T = PSY.LogicalGenerationUnit
+    for F in (LogicalUnitBasicDispatch, LogicalUnitStandardDispatch)
+        device_model = DeviceModel(
+            T, F; attributes = Dict{String, Any}("energy_offer_cap" => true),
+        )
+        attach_feedforward!(
+            device_model,
+            SemiContinuousFeedforward(;
+                component_type = T,
+                source = OnVariable,
+                affected_values = [ActivePowerVariable],
+            ),
+        )
+        template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+        delete!(IOM.get_device_models(template), :ThermalStandard)
+        set_device_model!(template, device_model)
+        model = DecisionModel(template, sys; optimizer = TWIN_OPTIMIZER)
+        @test build!(model; output_dir = mktempdir()) == IOM.ModelBuildStatus.BUILT
+        c = IOM.get_optimization_container(model)
+        row = IOM.get_constraint(c, POM.EnergyOfferCapConstraint, T)[("Brighton", 1)]
+        p = IOM.get_variable(c, ActivePowerVariable, T)
+        @test JuMP.normalized_coefficient(row, p["Brighton", 1]) == 1.0
+        @test JuMP.normalized_rhs(row) ≈ 400.0 / IOM.get_global_normalization_constant(c)
     end
 end
