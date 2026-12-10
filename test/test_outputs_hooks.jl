@@ -20,7 +20,7 @@ const _EXPECTED_RESOLUTION = (
     (POM.DCPLLNetworkModel, "nodal"), (ACPNetworkModel, "nodal"),
     (POM.ACRNetworkModel, "nodal"), (POM.LPACCNetworkModel, "nodal"),
     (POM.IVRNetworkModel, "nodal"),
-    (CopperPlateNetworkModel, "aggregate"), (AreaBalanceNetworkModel, "aggregate"),
+    (CopperPlateNetworkModel, "system"), (AreaBalanceNetworkModel, "area"),
 )
 
 @testset "test_network_resolution_by_formulation" begin
@@ -29,7 +29,7 @@ const _EXPECTED_RESOLUTION = (
     end
     for T in IS.get_all_concrete_subtypes(IOM.AbstractNetworkModel)
         if parentmodule(T) === POM
-            @test POM.network_resolution(T) in ("nodal", "aggregate")
+            @test POM.network_resolution(T) in ("nodal", "area", "system")
         end
     end
 end
@@ -39,7 +39,7 @@ end
           Dict{String, Any}("network_resolution" => "nodal")
     @test IOM.output_settings(
         _ptdf_model(_c_sys5_uc(); network = CopperPlateNetworkModel),
-    ) == Dict{String, Any}("network_resolution" => "aggregate")
+    ) == Dict{String, Any}("network_resolution" => "system")
 end
 
 @testset "test_attachment_declared_for_static_ptdf_only" begin

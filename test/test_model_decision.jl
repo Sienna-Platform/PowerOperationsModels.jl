@@ -625,7 +625,7 @@ end
     @test IS.get_model_type(entry) == "decision"
     @test IS.get_source_data_uuid(entry) == string(PSY.get_system_uuid(sys))
     @test IS.get_settings(entry)["base_power"] == PSY.get_base_power(sys, u"NU")
-    @test IS.get_settings(entry)["network_resolution"] == "aggregate"
+    @test IS.get_settings(entry)["network_resolution"] == "system"
     @test isempty(IS.get_attachments(entry))
     @test _artifact_matches(
         a, store, name, power_key, "ActivePowerVariable", "ThermalStandard", initial_time,
