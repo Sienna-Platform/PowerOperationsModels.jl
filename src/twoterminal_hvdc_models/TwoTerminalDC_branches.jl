@@ -177,11 +177,11 @@ function get_default_attributes(
     )
 end
 
-get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{<:PSY.TwoTerminalHVDC},
+    ::Type{U},
     ::IOM.AbstractOptimizationModel,
-    ::DeviceModel{T, U},
-) where {T <: PSY.TwoTerminalHVDC, U <: AbstractTwoTerminalDCLineFormulation} =
-    DeviceModel(T, U)
+) where {U <: AbstractTwoTerminalDCLineFormulation} = U
 
 ####################################### PWL Constraints #######################################################
 

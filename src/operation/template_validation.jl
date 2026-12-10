@@ -74,6 +74,8 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
         delete!(template.devices, k)
     end
     foreach(_check_converter_ac_control, values(template.devices))
+    foreach(m -> _check_reservoir_level_data_types(m, system), values(template.devices))
+    foreach(m -> _check_hydro_subsystem_links(m, system), values(template.devices))
 
     # Runs before branch models are dropped, so a dropped model is rejected too.
     model_has_branch_filters = false
@@ -124,6 +126,7 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
     _check_lhs_time_series_types(model)
     scheduled = _check_topology_schedules(model)
     _resolve_lhs_rebuild!(model, scheduled)
+    _warn_one_step_hydro_rows(template, settings)
     validate_network_model(network_model, unmodeled_branch_types, model_has_branch_filters)
     _build_device_model_outages!(template, system)
     # Must follow `_build_device_model_outages!`: that call is what fills the per-type
@@ -138,6 +141,116 @@ end
 #################################################################################
 
 _check_converter_ac_control(::DeviceModel) = nothing
+
+#################################################################################
+# HydroReservoir level data type
+#################################################################################
+
+_check_reservoir_level_data_types(::DeviceModel, ::PSY.System) = nothing
+
+function _check_reservoir_level_data_types(
+    model::DeviceModel{<:PSY.HydroReservoir, F},
+    sys::PSY.System,
+) where {F <: Union{HydroEnergyModelReservoir, HydroWaterModelReservoir}}
+    for d in get_available_components(model, sys)
+        _check_level_data_type(d, F, "")
+    end
+    return
+end
+
+function _check_reservoir_level_data_types(
+    model::DeviceModel{<:PSY.HydroTurbine, F},
+    sys::PSY.System,
+) where {F <: Union{HydroTurbineWaterLinearDispatch, HydroTurbineWaterLinearCommitment}}
+    for turbine in get_available_components(model, sys)
+        for reservoir in PSY.get_connected_head_reservoirs(sys, turbine)
+            PSY.get_available(reservoir) || continue
+            _check_level_data_type(
+                reservoir,
+                F,
+                " (connected to HydroTurbine $(PSY.get_name(turbine)))",
+            )
+        end
+    end
+    return
+end
+
+function _check_level_data_type(
+    reservoir::PSY.HydroReservoir,
+    ::Type{F},
+    context::String,
+) where {F <: AbstractHydroFormulation}
+    supported = supported_level_data_types(F)
+    data_type = PSY.get_level_data_type(reservoir)
+    data_type in supported && return
+    throw(
+        IS.ConflictingInputsError(
+            "HydroReservoir $(PSY.get_name(reservoir))$(context) has level_data_type \
+            $(data_type), but $(nameof(F)) supports only $(join(supported, ", ")). \
+            Change the reservoir's level_data_type (and its level data to match) or use \
+            a formulation that supports $(data_type).",
+        ),
+    )
+end
+
+#################################################################################
+# HydroTurbine and HydroReservoir links across subsystems
+#################################################################################
+
+_check_hydro_subsystem_links(::DeviceModel, ::PSY.System) = nothing
+
+# Turbine flows exist only for head reservoirs in the model subsystem.
+function _check_hydro_subsystem_links(
+    model::DeviceModel{<:PSY.HydroTurbine, <:HydroTurbineWaterFormulation},
+    sys::PSY.System,
+)
+    subsystem = get_subsystem(model)
+    isnothing(subsystem) && return
+    for turbine in get_available_components(model, sys)
+        for reservoir in PSY.get_connected_head_reservoirs(sys, turbine)
+            PSY.get_available(reservoir) || continue
+            _check_same_subsystem(sys, subsystem, turbine, reservoir)
+        end
+    end
+    return
+end
+
+# Reservoir balances read the flow or power of every linked turbine.
+function _check_hydro_subsystem_links(
+    model::DeviceModel{
+        <:PSY.HydroReservoir,
+        <:Union{HydroEnergyModelReservoir, HydroWaterModelReservoir},
+    },
+    sys::PSY.System,
+)
+    subsystem = get_subsystem(model)
+    isnothing(subsystem) && return
+    for reservoir in get_available_components(model, sys)
+        upstream = PSY.get_upstream_turbines(reservoir)
+        for turbine in vcat(upstream, PSY.get_downstream_turbines(reservoir))
+            PSY.get_available(turbine) || continue
+            _check_same_subsystem(sys, subsystem, reservoir, turbine)
+        end
+    end
+    return
+end
+
+function _check_same_subsystem(
+    sys::PSY.System,
+    subsystem::AbstractString,
+    modeled::PSY.Component,
+    linked::PSY.Component,
+)
+    PSY.is_assigned_to_subsystem(sys, linked, subsystem) && return
+    throw(
+        IS.ConflictingInputsError(
+            "$(nameof(typeof(modeled))) $(PSY.get_name(modeled)) in subsystem \
+            $(subsystem) is linked to $(nameof(typeof(linked))) $(PSY.get_name(linked)), \
+            which is not in that subsystem. Add $(PSY.get_name(linked)) to subsystem \
+            $(subsystem) or remove the link.",
+        ),
+    )
+end
 
 # Reject an unusable power factor before build. See `_ic_reactive_to_active_ratio`.
 function _check_converter_ac_control(
@@ -344,6 +457,38 @@ function _interface_branch_problems!(
 end
 
 #################################################################################
+# Hydro target and budget rows in a one-step model
+#################################################################################
+
+# Attributes of `model` that build an end-of-horizon target or a budget row.
+_horizon_row_attributes(::DeviceModel) = String[]
+
+function _horizon_row_attributes(
+    model::DeviceModel{<:Union{PSY.HydroGen, PSY.HydroReservoir}},
+)
+    candidates = ("energy_target", "hydro_target", "hydro_budget")
+    return [k for k in candidates if get_attribute(model, k) === true]
+end
+
+# One warning per device model; the rows are built as in a multi-step model.
+function _warn_one_step_hydro_rows(template::PowerOperationsProblemTemplate, settings)
+    resolution = get_resolution(settings)
+    if iszero(resolution) || get_horizon(settings) ÷ resolution != 1
+        return
+    end
+    for (key, model) in template.devices
+        attributes = _horizon_row_attributes(model)
+        isempty(attributes) && continue
+        @warn "Model $(key) with $(nameof(get_formulation(model))) sets \
+               $(join(attributes, ", ")) in a one-step model (horizon == resolution). \
+               The end-of-horizon target and the budget apply at every step, and a hard \
+               target (zero shortage cost) can then make a step infeasible." _group =
+            IOM.LOG_GROUP_MODELS_VALIDATION
+    end
+    return
+end
+
+#################################################################################
 # Security-constrained branch validation and outage population
 #################################################################################
 
@@ -487,7 +632,6 @@ function _check_topology_schedule_formulation(
     isempty(branches) && return
     _check_power_flow_evaluations(template, branches)
     _check_topology_schedule_formulation(get_network_formulation(network_model), branches)
-    _check_security_constrained_branch_schedules(template, branches)
     return
 end
 
@@ -574,28 +718,6 @@ function _check_topology_schedule_formulation(::Type{T}, branches::Vector) where
              AreaPTDFNetworkModel and DCPNetworkModel; $(T) cannot model them, only \
              injector and HVDC line schedules. Scheduled AC branches: \
              $(join(PSY.get_name.(ac_branches), ", "))",
-        ),
-    )
-end
-
-# Security-constrained branch formulations build their post-contingency rows on the base
-# network, while the pre-contingency flows follow the step topology of scheduled AC branches.
-function _check_security_constrained_branch_schedules(
-    template::PowerOperationsProblemTemplate,
-    branches::Vector,
-)
-    ac_branches = filter(_is_ac_transmission, branches)
-    isempty(ac_branches) && return
-    sc_types = [get_component_type(m) for m in _sc_branch_models(template)]
-    isempty(sc_types) && return
-    throw(
-        IS.ConflictingInputsError(
-            "Security-constrained branch formulations do not model scheduled AC branch \
-             outages and switching. Branch types with a security-constrained \
-             formulation: $(join(nameof.(sc_types), ", ")). Scheduled AC branches: \
-             $(join(PSY.get_name.(ac_branches), ", ")). Use a formulation without \
-             security constraints for these branch types, or remove the AC branch \
-             schedules.",
         ),
     )
 end

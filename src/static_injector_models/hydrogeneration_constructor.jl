@@ -103,22 +103,32 @@ function construct_device!(
     return
 end
 
-# The `"hydro_budget"` series of a run-of-river unit, and its shortage slack under `use_slacks`.
+# The `"hydro_budget"` series of a run-of-river unit, and its budget slack under `use_slacks`.
 function _add_hydro_budget_arguments!(
     container::OptimizationContainer,
     devices,
     model::DeviceModel{H, D},
 ) where {H <: PSY.HydroGen, D <: AbstractHydroFormulation}
     get_attribute(model, "hydro_budget") === true || return
-    add_parameters!(container, EnergyBudgetTimeSeriesParameter, devices, model)
+    _add_hydro_budget_parameter!(container, EnergyBudgetTimeSeriesParameter, devices, model)
     get_use_slacks(model) || return
-    add_variables!(
-        container,
-        HydroEnergyShortageVariable,
-        devices,
-        D,
-        get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
-    )
+    add_variables!(container, HydroBudgetSlackVariable, devices, model)
+    return
+end
+
+# Adds the budget series `U` of every device, after checking that none lacks it.
+function _add_hydro_budget_parameter!(
+    container::OptimizationContainer,
+    ::Type{U},
+    devices,
+    model::DeviceModel{V, W},
+) where {U <: TimeSeriesParameter, V <: PSY.Component, W}
+    ts_name = get_time_series_names(model)[U]
+    ts_type = get_default_time_series_type(container)
+    with_series =
+        [PSY.get_name(d) for d in devices if PSY.has_time_series(d, ts_type, ts_name)]
+    _check_series_on_devices(U, devices, W, ts_name, with_series)
+    add_parameters!(container, U, devices, model)
     return
 end
 
@@ -631,7 +641,7 @@ function construct_device!(
     D <: HydroEnergyModelReservoir,
     S <: AbstractNetworkModel,
 }
-    devices = get_available_reservoirs(sys)
+    devices = get_device_cache(model)
     T = HydroEnergyModelReservoir
     add_variables!(
         container,
@@ -667,7 +677,11 @@ function construct_device!(
         add_parameters!(container, EnergyTargetTimeSeriesParameter, devices, model)
     end
     if get_attribute(model, "hydro_budget")
-        add_parameters!(container, EnergyBudgetTimeSeriesParameter, devices, model)
+        _add_hydro_budget_parameter!(
+            container, EnergyBudgetTimeSeriesParameter, devices, model)
+        if get_use_slacks(model)
+            add_variables!(container, HydroBudgetSlackVariable, devices, model)
+        end
     end
 
     if get_use_slacks(model)
@@ -702,7 +716,7 @@ function construct_device!(
     D <: HydroEnergyModelReservoir,
     S <: AbstractNetworkModel,
 }
-    devices = get_available_reservoirs(sys)
+    devices = get_device_cache(model)
 
     add_initial_condition!(
         container,
@@ -1217,298 +1231,6 @@ function construct_device!(
 end
 
 ################################################################################################
-########################### New Hydro Block Optimization Model #################################
-################################################################################################
-# HydroReservoir
-"""
-Construct model for [`PowerSystems.HydroReservoir`](@extref) with [`HydroWaterFactorModel`](@ref) Formulation
-with only Active Power
-"""
-function construct_device!(
-    container::OptimizationContainer,
-    sys::PSY.System,
-    ::ArgumentConstructStage,
-    model::DeviceModel{H, HydroWaterFactorModel},
-    network_model::NetworkModel{S},
-) where {H <: PSY.HydroReservoir, S <: AbstractNetworkModel}
-    devices = get_available_reservoirs(sys)
-
-    add_variables!(
-        container,
-        WaterSpillageVariable,
-        devices,
-        HydroWaterFactorModel,
-        get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
-    )
-    add_variables!(
-        container,
-        HydroReservoirVolumeVariable,
-        devices,
-        HydroWaterFactorModel,
-        get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
-    )
-
-    add_parameters!(container, InflowTimeSeriesParameter, devices, model)
-    add_feedforward_arguments!(container, sys, model, devices)
-    return
-end
-
-function construct_device!(
-    container::OptimizationContainer,
-    sys::PSY.System,
-    ::ModelConstructStage,
-    model::DeviceModel{H, HydroWaterFactorModel},
-    network_model::NetworkModel{S},
-) where {H <: PSY.HydroReservoir, S <: AbstractNetworkModel}
-    devices = get_available_reservoirs(sys)
-
-    add_initial_condition!(
-        container,
-        devices,
-        HydroWaterFactorModel(),
-        InitialReservoirVolume(),
-    )
-
-    add_constraints!(
-        container,
-        sys,
-        ReservoirInventoryConstraint,
-        devices,
-        model,
-        network_model,
-    )
-
-    add_constraints!(
-        container,
-        ReservoirLevelTargetConstraint,
-        devices,
-        model,
-        network_model,
-    )
-
-    add_feedforward_constraints!(container, sys, model, devices)
-    return
-end
-
-function _add_hydro_water_factor_model_turbine_arguments!(
-    container::OptimizationContainer,
-    sys::PSY.System,
-    model::DeviceModel{H, D},
-    network_model::NetworkModel{S},
-    devices,
-) where {H <: PSY.HydroTurbine, D <: HydroWaterFactorModel, S <: AbstractNetworkModel}
-    add_variables!(
-        container,
-        HydroTurbineFlowRateVariable,
-        devices,
-        HydroWaterFactorModel,
-        get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
-    )
-
-    add_variables!(
-        container,
-        ActivePowerVariable,
-        devices,
-        D,
-        get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
-    )
-    add_variables!(container, HydroEnergyOutput, devices, D)
-    _handle_common_hydro_parameters!(container, devices, model)
-    add_to_expression!(
-        container,
-        ActivePowerBalance,
-        ActivePowerVariable,
-        devices,
-        model,
-        network_model,
-    )
-
-    add_to_expression!(
-        container,
-        ActivePowerRangeExpressionLB,
-        ActivePowerVariable,
-        devices,
-        model,
-        network_model,
-    )
-    add_to_expression!(
-        container,
-        ActivePowerRangeExpressionUB,
-        ActivePowerVariable,
-        devices,
-        model,
-        network_model,
-    )
-    process_cost_parameters!(container, devices, model)
-
-    add_expressions!(container, ProductionCostExpression, devices, model)
-    if has_service_model(model)
-        add_expressions!(container, HydroServedReserveUpExpression, devices, model)
-        add_expressions!(container, HydroServedReserveDownExpression, devices, model)
-    end
-
-    add_feedforward_arguments!(container, sys, model, devices)
-    add_event_arguments!(container, devices, model, network_model)
-    return
-end
-
-"""
-Construct model for [`PowerSystems.HydroTurbine`](@extref) with [`HydroWaterFactorModel`](@ref) Formulation
-with only Active Power.
-"""
-function construct_device!(
-    container::OptimizationContainer,
-    sys::PSY.System,
-    ::ArgumentConstructStage,
-    model::DeviceModel{H, D},
-    network_model::NetworkModel{S},
-) where {
-    H <: PSY.HydroTurbine,
-    D <: HydroWaterFactorModel,
-    S <: AbstractActivePowerModel,
-}
-    devices = get_device_cache(model)
-    _add_hydro_water_factor_model_turbine_arguments!(
-        container,
-        sys,
-        model,
-        network_model,
-        devices,
-    )
-    return
-end
-
-"""
-Construct model for [`PowerSystems.HydroTurbine`](@extref) with [`HydroWaterFactorModel`](@ref) Formulation
-"""
-function construct_device!(
-    container::OptimizationContainer,
-    sys::PSY.System,
-    ::ArgumentConstructStage,
-    model::DeviceModel{H, D},
-    network_model::NetworkModel{S},
-) where {
-    H <: PSY.HydroTurbine,
-    D <: HydroWaterFactorModel,
-    S <: AbstractNetworkModel,
-}
-    devices = get_device_cache(model)
-    _add_hydro_water_factor_model_turbine_arguments!(
-        container,
-        sys,
-        model,
-        network_model,
-        devices,
-    )
-    add_variables!(
-        container,
-        ReactivePowerVariable,
-        devices,
-        D,
-        get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
-    )
-    add_to_expression!(
-        container,
-        ReactivePowerBalance,
-        ReactivePowerVariable,
-        devices,
-        model,
-        network_model,
-    )
-    return
-end
-
-function _add_hydro_water_factor_model_turbine_constraints!(
-    container::OptimizationContainer,
-    sys::PSY.System,
-    model::DeviceModel{H, D},
-    network_model::NetworkModel{S},
-    devices,
-) where {H <: PSY.HydroTurbine, D <: HydroWaterFactorModel, S <: AbstractNetworkModel}
-    if has_service_model(model)
-        add_to_expression!(
-            container,
-            HydroServedReserveUpExpression,
-            ActivePowerReserveVariable,
-            devices,
-            model,
-            network_model,
-        )
-        add_to_expression!(
-            container,
-            HydroServedReserveDownExpression,
-            ActivePowerReserveVariable,
-            devices,
-            model,
-            network_model,
-        )
-    end
-
-    add_constraints!(
-        container,
-        ActivePowerVariableLimitsConstraint,
-        ActivePowerRangeExpressionLB,
-        devices,
-        model,
-        network_model,
-    )
-    add_constraints!(
-        container,
-        ActivePowerVariableLimitsConstraint,
-        ActivePowerRangeExpressionUB,
-        devices,
-        model,
-        network_model,
-    )
-
-    add_constraints!(
-        container,
-        sys,
-        HydroPowerConstraint,
-        devices,
-        model,
-        network_model,
-    )
-
-    add_feedforward_constraints!(container, sys, model, devices)
-
-    add_to_objective_function!(container, devices, model, S)
-    add_event_constraints!(container, devices, model, network_model)
-    add_constraint_dual!(container, sys, model)
-    return
-end
-
-function construct_device!(
-    container::OptimizationContainer,
-    sys::PSY.System,
-    ::ModelConstructStage,
-    model::DeviceModel{H, D},
-    network_model::NetworkModel{S},
-) where {
-    H <: PSY.HydroTurbine,
-    D <: HydroWaterFactorModel,
-    S <: AbstractNetworkModel,
-}
-    devices = get_device_cache(model)
-    _maybe_add_reactive_power_constraints!(
-        container,
-        devices,
-        model,
-        network_model,
-        ReactivePowerVariableLimitsConstraint,
-        ReactivePowerVariable,
-    )
-    _add_hydro_water_factor_model_turbine_constraints!(
-        container,
-        sys,
-        model,
-        network_model,
-        devices,
-    )
-    return
-end
-
-################################################################################################
 ############################## New Hydro Bilinear Model ########################################
 ################################################################################################
 
@@ -1519,7 +1241,7 @@ function construct_device!(
     model::DeviceModel{H, R},
     network_model::NetworkModel{S},
 ) where {H <: PSY.HydroReservoir, R <: HydroWaterModelReservoir, S <: AbstractNetworkModel}
-    devices = get_available_reservoirs(sys)
+    devices = get_device_cache(model)
 
     add_variables!(
         container,
@@ -1563,7 +1285,8 @@ function construct_device!(
         add_parameters!(container, WaterTargetTimeSeriesParameter, devices, model)
     end
     if get_attribute(model, "hydro_budget")
-        add_parameters!(container, WaterBudgetTimeSeriesParameter, devices, model)
+        _add_hydro_budget_parameter!(
+            container, WaterBudgetTimeSeriesParameter, devices, model)
     end
     add_feedforward_arguments!(container, sys, model, devices)
     return
@@ -1576,7 +1299,7 @@ function construct_device!(
     model::DeviceModel{H, R},
     network_model::NetworkModel{S},
 ) where {H <: PSY.HydroReservoir, R <: HydroWaterModelReservoir, S <: AbstractNetworkModel}
-    devices = get_available_reservoirs(sys)
+    devices = get_device_cache(model)
 
     add_expressions!(
         container,
@@ -1615,20 +1338,6 @@ function construct_device!(
         model,
         network_model,
     )
-
-    # The ReservoirLevelTargetConstraint gate below is disabled, as it is upstream in
-    # HydroPowerSimulations, so the target constraint is not built for this formulation.
-    # Re-enabling it is a modeling decision, not a port fix.
-    #
-    # if !has_waterbudget_feedforward(model)
-    #     add_constraints!(
-    #         container,
-    #         ReservoirLevelTargetConstraint,
-    #         devices,
-    #         model,
-    #         network_model,
-    #     )
-    # end
 
     add_constraints!(
         container,
@@ -1775,7 +1484,7 @@ function construct_device!(
     S <: AbstractActivePowerModel,
 }
     devices = get_device_cache(model)
-    reservoirs = get_available_reservoirs(sys)
+    reservoirs = get_available_reservoirs(model, sys)
     _add_hydro_turbine_water_arguments!(
         container,
         sys,
@@ -1799,7 +1508,7 @@ function construct_device!(
     S <: AbstractNetworkModel,
 }
     devices = get_device_cache(model)
-    reservoirs = get_available_reservoirs(sys)
+    reservoirs = get_available_reservoirs(model, sys)
     _add_hydro_turbine_water_arguments!(
         container,
         sys,
@@ -1843,6 +1552,13 @@ function _add_hydro_turbine_water_constraints!(
         TotalHydroFlowRateTurbineOutgoing,
         devices,
         model,
+    )
+    add_constraints!(
+        container,
+        TurbineFlowLimitConstraint,
+        devices,
+        model,
+        network_model,
     )
 
     if has_service_model(model)

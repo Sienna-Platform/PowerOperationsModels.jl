@@ -232,7 +232,7 @@ Outage modeling notes:
 - Only `PSY.UnplannedOutage`s are contingencies. Planned outages are not
   contingencies; they are ignored.
 - Both the monitored AND the outaged component endpoints are pinned in the
-  network reduction (added to `irreducible_buses`). This prevents radial /
+  network reduction (added to `irreducible_components`). This prevents radial /
   degree-two reductions from collapsing the contingency arc out of the
   reduced topology, which would otherwise leave PNM's MODF column without a
   matching arc to apply.
@@ -489,16 +489,13 @@ abstract type AbstractHydroReservoirFormulation <: AbstractHydroDispatchFormulat
 abstract type AbstractHydroUnitCommitment <: AbstractHydroFormulation end
 
 """
-Formulation type to add injection variables constrained by a maximum injection time series for [`PowerSystems.HydroGen`](@extref). Set the `"hydro_budget"` device-model attribute to `true` to additionally enforce an energy budget over the horizon.
+Formulation type to add injection variables constrained by a maximum injection time series for [`PowerSystems.HydroGen`](@extref). Set the `"hydro_budget"` device-model attribute to `true` to additionally enforce an energy budget over the horizon. The `"hydro_budget"` series is energy per time step (MWh).
+
+Set the `"hydro_budget_interval"` attribute to a period to enforce the budget over consecutive windows of that length instead. It must be a whole multiple of the model resolution. With `use_slacks = true` each window gets an energy slack, [`HydroBudgetSlackVariable`](@ref), and the `slack_penalty` of the `DeviceModel` is its cost per MWh, whatever the model resolution. In a one-step model the budget applies at every step.
 
 A unit with ramp limits gets `RampConstraint` rows. When the maximum injection time series falls faster than the ramp-down limit, a unit above the falling cap cannot ramp down to it, and the model is infeasible. Set `use_slacks = true` on the `DeviceModel` to relax the rows.
 """
 struct HydroDispatchRunOfRiver <: AbstractHydroDispatchFormulation end
-
-"""
-Formulation type to constrain hydropower production with an energy block optimization representation of the energy storage capacity and water inflow time series of a reservoir for [`PowerSystems.HydroGen`](@extref)
-"""
-struct HydroWaterFactorModel <: AbstractHydroReservoirFormulation end
 
 """
 Formulation type to add commitment and injection variables constrained by a maximum injection time series for [`PowerSystems.HydroGen`](@extref). Set the `"hydro_budget"` device-model attribute to `true` to additionally enforce an energy budget, as in [`HydroDispatchRunOfRiver`](@ref).
@@ -507,11 +504,20 @@ struct HydroCommitmentRunOfRiver <: AbstractHydroUnitCommitment end
 
 """
 Formulation type to add reservoir methods with hydro turbines using water flow variables for [`PowerSystems.HydroReservoir`](@extref)
+
+The volume variable is in km3, level data is in m3 (volume reservoirs) or m (`HEAD` reservoirs), and flows are in m3/s.
+`head_to_volume_factor` must be a `LinearFunctionData` with a positive slope.
+
+The `"hydro_budget"` attribute limits the outflow over the horizon, or over each window of length `"hydro_budget_interval"`. In a one-step model `"hydro_target"` and `"hydro_budget"` apply at every step.
 """
 struct HydroWaterModelReservoir <: AbstractHydroReservoirFormulation end
 
 """
 Formulation type to add reservoir methods with hydro turbines using only energy inflow/outflow variables (no water flow variables) for [`PowerSystems.HydroReservoir`](@extref)
+
+The reservoir's energy is the energy of its water, as the volume is in [`HydroWaterModelReservoir`](@ref). A turbine or pump-turbine delivering `P` at turbine efficiency `η` moves `P / η` from its head reservoir to its tail reservoir, and pumping `P_pump` at pump efficiency `η_pump` moves `η_pump * P_pump` back. With an efficiency below 1, give the reservoir's `storage_level_limits` and `"hydro_budget"` series in water energy (MWh) and its inflow in water-energy power (MW), not in delivered energy.
+
+The `"hydro_budget"` attribute limits the water energy drawn over the horizon, or over each window of length `"hydro_budget_interval"`. With `use_slacks = true` each window gets an energy slack, [`HydroBudgetSlackVariable`](@ref), whose cost is the `slack_penalty` of the `DeviceModel` per MWh. In a one-step model `"energy_target"` and `"hydro_budget"` apply at every step.
 """
 struct HydroEnergyModelReservoir <: AbstractHydroReservoirFormulation end
 
@@ -519,7 +525,10 @@ struct HydroEnergyModelReservoir <: AbstractHydroReservoirFormulation end
 Formulation type to add injection variables for a [`PowerSystems.HydroGen`](@extref)
 HydroTurbine connected to reservoirs using water flow variables, with the flow×head
 product bridged to IOM's approximation API — exact by default (`"none"`, an NLP) or
-a tolerance-driven MILP approximation under a linearizing scheme. See
+a tolerance-driven MILP approximation under a linearizing scheme. Linearizing schemes
+need finite `outflow_limits`; the exact default builds without them, with unbounded flow
+variables that can make the solve slow or fail, so provide them. Reservoir level limits
+bound the head, through the volume limits for a volume reservoir. See
 [`BILINEAR_APPROX_DEFAULT_ATTRIBUTES`](@ref) for the approximation attributes.
 """
 struct HydroTurbineBilinearDispatch <: AbstractHydroDispatchFormulation end
@@ -527,12 +536,16 @@ struct HydroTurbineBilinearDispatch <: AbstractHydroDispatchFormulation end
 """
 Formulation type to add injection variables for a HydroTurbine connected to reservoirs using a linear model [`PowerSystems.HydroGen`](@extref).
 The model assumes a shallow reservoir. The head for the conversion between water flow and power can be approximated as a linear function of the water flow on which the head elevation is always the intake elevation.
+The `head_fraction_usage` attribute is dimensionless in [0, 1] (default 0) and sets the head between the reservoir's intake elevation (0) and its maximum level (1): `intake_elevation + head_fraction_usage * (max_level - intake_elevation)`.
+For a `USABLE_VOLUME` or `TOTAL_VOLUME` reservoir, `max_level` is the head at the reservoir's maximum volume. `head_to_volume_factor` must be `LinearFunctionData`.
 """
 struct HydroTurbineWaterLinearDispatch <: AbstractHydroDispatchFormulation end
 
 """
 Formulation type to add injection and commitment variables for a [`PowerSystems.HydroTurbine`](@extref) connected to reservoirs using a linear model with a binary [`PowerSimulations.OnVariable`](@extref) to decide if the turbine is on or not.
 The model assumes a shallow reservoir. The head for the conversion between water flow and power can be approximated as a linear function of the water flow on which the head elevation is always the intake elevation.
+The `head_fraction_usage` attribute is dimensionless in [0, 1] (default 0) and sets the head between the reservoir's intake elevation (0) and its maximum level (1): `intake_elevation + head_fraction_usage * (max_level - intake_elevation)`.
+For a `USABLE_VOLUME` or `TOTAL_VOLUME` reservoir, `max_level` is the head at the reservoir's maximum volume. `head_to_volume_factor` must be `LinearFunctionData`.
 """
 struct HydroTurbineWaterLinearCommitment <: AbstractHydroUnitCommitment end
 

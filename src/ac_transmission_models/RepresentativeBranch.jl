@@ -431,9 +431,14 @@ _own_entry_conducts(rep::RepresentativeBranch, entry) = entry === rep.branch
 # service.
 function _arc_conducts(ts::PNM.TopologySequence, arc::Tuple{Int, Int}, t::Int)
     PNM.is_arc_out(ts, arc, t) && return false
-    islands, reference_islands = PNM.get_islands(ts, t)
+    return _on_reference_island(PNM.get_islands(ts, t)..., arc)
+end
+
+# Whether both buses of `arc` lie on an island with a reference bus, given the islands as
+# `PNM.get_islands` returns them. Only the islands without a reference bus are searched; they
+# are the small ones.
+function _on_reference_island(islands, reference_islands, arc::Tuple{Int, Int})
     from_bus, to_bus = arc
-    # Only the islands without a reference bus are searched; they are the small ones.
     for (k, island) in enumerate(islands)
         k in reference_islands && continue
         (from_bus in island || to_bus in island) && return false
@@ -511,8 +516,13 @@ end
 
 # Contingency outage `outage_id` and the components it trips, for error messages.
 function _contingency_label(outage_id::String, tripped::Set{PSY.ACTransmission})
+    return "contingency outage $(outage_id) ($(_tripped_names(tripped)))"
+end
+
+# The sorted `Type "name"` list of the components in `tripped`.
+function _tripped_names(tripped)
     names = sort!(["$(nameof(typeof(c))) \"$(PSY.get_name(c))\"" for c in tripped])
-    return "contingency outage $(outage_id) ($(join(names, ", ")))"
+    return join(names, ", ")
 end
 
 """
@@ -580,6 +590,66 @@ function _post_contingency_share(
     outage_id::String,
 )::Float64
     return _post_contingency_rating(entry, tripped, outage_id) / _emergency_rating(entry)
+end
+
+# Bounds of the rating rows at a step where no post-contingency limit applies. The flow
+# there is the zero expression, so any positive bound leaves both rows slack: they bind
+# nothing and their duals are zero. A zero bound would make them tight and give them nonzero
+# duals.
+const _NO_POST_CONTINGENCY_LIMIT = (min = -1.0, max = 1.0)
+
+# Emergency flow limits at every time step, in the form `_per_step` returns. The entry in
+# service at step `t` holds only the members in service at `t`, so tripping the contingency on
+# it rates the arc by the members in service once the components out at `t` and the
+# contingency's components are all removed. Steps outside `applies`, the post-contingency
+# limit steps, take `_NO_POST_CONTINGENCY_LIMIT`.
+_step_emergency_flow_limits(
+    rep::RepresentativeBranch,
+    ::NoTopologySchedule,
+    time_steps,
+    tripped::Set{PSY.ACTransmission},
+    outage_id::String,
+    ::Bool,
+) = _emergency_flow_limits(rep, tripped, outage_id)
+
+function _step_emergency_flow_limits(
+    rep::RepresentativeBranch,
+    ts::PNM.TopologySequence,
+    time_steps,
+    tripped::Set{PSY.ACTransmission},
+    outage_id::String,
+    applies::Vector{Bool},
+)
+    return _per_step(_FlowLimits, ts, time_steps) do t
+        applies[t] || return _NO_POST_CONTINGENCY_LIMIT
+        return _emergency_flow_limits(_entry_at(rep, ts, t), tripped, outage_id)
+    end
+end
+
+# `_post_contingency_share` of the entry in service at every time step, in the form
+# `_per_step` returns; one at the steps outside `applies`, whose bound is
+# `_NO_POST_CONTINGENCY_LIMIT`.
+_step_post_contingency_shares(
+    rep::RepresentativeBranch,
+    ::NoTopologySchedule,
+    time_steps,
+    tripped::Set{PSY.ACTransmission},
+    outage_id::String,
+    ::Bool,
+) = _post_contingency_share(rep.branch, tripped, outage_id)
+
+function _step_post_contingency_shares(
+    rep::RepresentativeBranch,
+    ts::PNM.TopologySequence,
+    time_steps,
+    tripped::Set{PSY.ACTransmission},
+    outage_id::String,
+    applies::Vector{Bool},
+)
+    return _per_step(Float64, ts, time_steps) do t
+        applies[t] || return 1.0
+        return _post_contingency_share(_entry_at(rep, ts, t), tripped, outage_id)
+    end
 end
 
 function _min_endpoint_voltage_limit(branch::PSY.ACTransmission)

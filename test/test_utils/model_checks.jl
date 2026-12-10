@@ -432,16 +432,21 @@ function check_energy_initial_conditions_values(model, ::Type{T}) where {T <: PS
     end
 end
 
-function check_energy_initial_conditions_values(model, ::Type{T}) where {T <: PSY.HydroGen}
+function check_energy_initial_conditions_values(
+    model,
+    ::Type{T},
+) where {T <: PSY.HydroReservoir}
     ic_data = IOM.get_initial_condition(
         IOM.get_optimization_container(model),
         InitialEnergyLevel(),
         T,
     )
+    @test !isempty(ic_data)
+    base_power = PSY.get_base_power(IOM.get_system(model))
     for ic in ic_data
-        name = PSY.get_name(ic.component)
-        e_value = IOM.jump_value(IOM.get_value(ic))
-        @test PSY.get_initial_storage(ic.component) == e_value
+        d = ic.component
+        @test PSY.get_initial_level(d) * PSY.get_storage_level_limits(d).max / base_power ≈
+              IOM.jump_value(IOM.get_value(ic))
     end
 end
 

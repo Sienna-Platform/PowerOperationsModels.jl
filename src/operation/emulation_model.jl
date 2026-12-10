@@ -90,6 +90,11 @@ function build_model!(model::EmulationModel{<:AbstractPowerEmulationProblem})
         get_system(model),
         scheduled,
     )
+    _log_post_contingency_islands(
+        get_optimization_container(model),
+        get_template(model),
+        get_system(model),
+    )
     IOM.serialize_metadata!(get_optimization_container(model), IOM.get_output_dir(model))
     log_values(get_settings(model))
     return

@@ -75,7 +75,6 @@ function build_pre_step!(model::DecisionModel{<:AbstractPowerDecisionProblem})
     return
 end
 
-# Called `build_impl!(model)` in PSI (lived in decision_model.jl).
 function build_model!(model::DecisionModel{<:AbstractPowerDecisionProblem})
     build_pre_step!(model)
     scheduled = scheduled_components(model)
@@ -88,6 +87,15 @@ function build_model!(model::DecisionModel{<:AbstractPowerDecisionProblem})
         get_system(model),
         scheduled,
     )
+    _log_post_contingency_islands(
+        get_optimization_container(model),
+        get_template(model),
+        get_system(model),
+    )
+    # The initialization build above shares the network data, so only the end of the
+    # model's own build may free the contingency caches.
+    built_for_recurrent_solves(model) ||
+        _release_contingency_caches!(get_network_model(get_template(model)))
     IOM.serialize_metadata!(get_optimization_container(model), IOM.get_output_dir(model))
     log_values(get_settings(model))
     return

@@ -46,15 +46,17 @@ get_multiplier_value(::Type{<:AbstractPiecewiseLinearBreakpointParameter}, ::PSY
 objective_function_multiplier(::Type{ActivePowerVariable}, ::Type{<:AbstractRenewableDispatchFormulation})=OBJECTIVE_FUNCTION_POSITIVE
 #! format: on
 
-get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{<:PSY.RenewableGen},
+    ::Type{<:AbstractRenewableFormulation},
     ::IOM.AbstractOptimizationModel,
-    ::DeviceModel{T, <:AbstractRenewableFormulation},
-) where {T <: PSY.RenewableGen} = DeviceModel(T, RenewableFullDispatch)
+) = RenewableFullDispatch
 
-get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{<:PSY.RenewableGen},
+    ::Type{FixedOutput},
     ::IOM.AbstractOptimizationModel,
-    ::DeviceModel{T, FixedOutput},
-) where {T <: PSY.RenewableGen} = DeviceModel(T, FixedOutput)
+) = FixedOutput
 
 function get_min_max_bounds(
     device::PSY.RenewableGen,

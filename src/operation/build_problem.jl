@@ -74,17 +74,16 @@ end
 
 # `IOM.rebuild_model!` rebuilds a built model in place through this form, with the model's
 # schedule catalog.
-build_problem!(
+function build_problem!(
     container::OptimizationContainer,
     template::PowerOperationsProblemTemplate,
     sys::PSY.System,
     catalog::IOM.ScheduleCatalog,
-) = build_problem!(
-    container,
-    template,
-    sys,
-    scheduled_components(template, sys, catalog),
 )
+    build_problem!(container, template, sys, scheduled_components(template, sys, catalog))
+    _log_post_contingency_islands(container, template, sys)
+    return
+end
 
 """
     build_problem!(container, template, sys, scheduled)

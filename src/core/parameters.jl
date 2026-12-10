@@ -193,13 +193,14 @@ Parameter to define energy storage target level time series for hydro reservoirs
 struct EnergyTargetTimeSeriesParameter <: TimeSeriesParameter end
 
 """
-Parameter to define energy budget time series for hydro generators
+Parameter to define the energy budget time series of a hydro generator or an energy
+reservoir. The series is energy per time step (MWh).
 """
 struct EnergyBudgetTimeSeriesParameter <: TimeSeriesParameter end
 
 """
 Parameter to define water storage target level time series for hydro reservoirs.
-It will depend on the ReservoirDataType specified for the reservoir, and can be head in meters or volume in cubic meters.
+The series is labelled `head` (m) for `HEAD` reservoirs and `volume` (m3 or any volume unit) for volume reservoirs.
 """
 struct WaterTargetTimeSeriesParameter <: TimeSeriesParameter end
 

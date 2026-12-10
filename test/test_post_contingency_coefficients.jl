@@ -5,8 +5,22 @@
     expr = JuMP.AffExpr(0.75, x[1] => 2.0, x[2] => -3.0)
     original = copy(expr)
 
-    ub = POM._add_rating_row!(m, expr, nothing, -1.0, MOI.LessThan{Float64}, 4.5)
-    lb = POM._add_rating_row!(m, expr, nothing, 1.0, MOI.GreaterThan{Float64}, -4.5)
+    ub = POM._add_rating_row!(
+        m,
+        expr,
+        POM.NoRatingRowSlack(),
+        -1.0,
+        MOI.LessThan{Float64},
+        4.5,
+    )
+    lb = POM._add_rating_row!(
+        m,
+        expr,
+        POM.NoRatingRowSlack(),
+        1.0,
+        MOI.GreaterThan{Float64},
+        -4.5,
+    )
     ub_slack = POM._add_rating_row!(m, expr, s, -1.0, MOI.LessThan{Float64}, 4.5)
     lb_slack = POM._add_rating_row!(m, expr, s, 1.0, MOI.GreaterThan{Float64}, -4.5)
     @test JuMP.isequal_canonical(expr, original)
@@ -44,8 +58,22 @@ end
     original = copy(expr)
     bound = 0.5 * p * 5.0
 
-    ub = POM._add_rating_row!(m, expr, nothing, -1.0, MOI.LessThan{Float64}, bound)
-    lb = POM._add_rating_row!(m, expr, nothing, 1.0, MOI.GreaterThan{Float64}, -1.0 * bound)
+    ub = POM._add_rating_row!(
+        m,
+        expr,
+        POM.NoRatingRowSlack(),
+        -1.0,
+        MOI.LessThan{Float64},
+        bound,
+    )
+    lb = POM._add_rating_row!(
+        m,
+        expr,
+        POM.NoRatingRowSlack(),
+        1.0,
+        MOI.GreaterThan{Float64},
+        -1.0 * bound,
+    )
     ub_slack = POM._add_rating_row!(m, expr, s, -1.0, MOI.LessThan{Float64}, bound)
     lb_slack =
         POM._add_rating_row!(m, expr, s, 1.0, MOI.GreaterThan{Float64}, -1.0 * bound)

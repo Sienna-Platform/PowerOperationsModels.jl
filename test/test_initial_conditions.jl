@@ -18,7 +18,7 @@
     @test get_network_data(ic) === get_network_data(main)
     @test get_network_reduction(ic) === get_network_reduction(main)
     @test get_subnetworks(ic) == get_subnetworks(main)
-    @test get_irreducible_buses(ic) == get_irreducible_buses(main)
+    @test get_irreducible_components(ic) == get_irreducible_components(main)
 end
 
 @testset "IC build shares the network data and holds no evaluation data" begin
@@ -63,4 +63,10 @@ struct GuardProbeData <: IOM.AbstractEvaluationData end
     )
     @test_throws ErrorException POM.build_initial_conditions_model!(model)
     @test IOM.get_initial_conditions_model_container(IOM.get_internal(model)) === nothing
+end
+
+@testset "Reservoir initial conditions take part in the cross-model checks" begin
+    @test POM.requires_reconciliation(InitialEnergyLevel)
+    @test POM.requires_reconciliation(InitialReservoirVolume)
+    @test !POM.requires_reconciliation(POM.DeviceReservationStatus)
 end
