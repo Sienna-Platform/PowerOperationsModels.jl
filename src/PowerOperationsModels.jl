@@ -310,8 +310,6 @@ include("initial_conditions/update_initial_conditions.jl")
 # Device Models - Static Injectors
 include("static_injector_models/thermal_generation.jl")
 include("static_injector_models/thermalgeneration_constructor.jl")
-include("plant_models/combined_cycle.jl")
-include("plant_models/combined_cycle_constructor.jl")
 include("static_injector_models/renewable_generation.jl")
 include("static_injector_models/renewablegeneration_constructor.jl")
 include("static_injector_models/electric_loads.jl")
@@ -325,6 +323,11 @@ include("static_injector_models/shunt_constructor.jl")
 include("utils/psy_utils.jl")
 include("static_injector_models/hydro_generation.jl")
 include("static_injector_models/hydrogeneration_constructor.jl")
+include("plant_models/plant_constructor.jl")
+include("plant_models/hydro_plant.jl")
+include("plant_models/hydro_plant_constructor.jl")
+include("plant_models/combined_cycle.jl")
+include("plant_models/combined_cycle_constructor.jl")
 
 # Energy Storage Models
 include("energy_storage_models/storage_models.jl")
@@ -426,7 +429,7 @@ export get_expression_multiplier
 export get_multiplier_value
 export add_power_flow_data!
 export power_flow_evaluations
-export get_initial_conditions_device_model
+export initialization_formulation
 export add_reserve_variables!
 
 #################################################################################
@@ -717,7 +720,6 @@ export PostGeneratorContingencyFlowSlackLowerBound
 ######## Hydro Formulations ########
 export HydroDispatchRunOfRiver
 export HydroCommitmentRunOfRiver
-export HydroWaterFactorModel
 export HydroWaterModelReservoir
 export HydroTurbineBilinearDispatch
 export HydroTurbineWaterLinearDispatch
@@ -737,6 +739,7 @@ export HydroWaterSurplusVariable
 export HydroReservoirHeadVariable
 export HydroReservoirVolumeVariable
 export HydroTurbineFlowRateVariable
+export UnitGroupLoadingVariable
 export HydroBalanceShortageVariable
 export HydroBalanceSurplusVariable
 export HydroBudgetSlackVariable
@@ -771,14 +774,16 @@ export EnergyCapacityTimeSeriesLimitsConstraint
 export EnergyBudgetConstraint
 export WaterBudgetConstraint
 export ReservoirLevelLimitConstraint
-export ReservoirLevelTargetConstraint
 export TurbinePowerOutputConstraint
+export TurbineFlowLimitConstraint
 export ReservoirHeadToVolumeConstraint
 export ReservoirInventoryConstraint
 export FeedForwardWaterLevelBudgetConstraint
 export FeedforwardEnergyTargetConstraint
 export FeedforwardIntegralLimitConstraint
 export FeedForwardHydroUsageLimitConstraint
+export UnitCommitmentOrderConstraint
+export EqualUnitLoadingConstraint
 
 ####### Hydro Expressions ########
 export HydroServedReserveUpExpression
@@ -973,6 +978,7 @@ export SteamHeatDrawConstraint
 export SteamHeatOnlyRangeConstraint
 export DuctFiringLimitConstraint
 export CombinedCycleCommitmentConstraint
+export EqualUnitLoading
 export FuelConsumptionExpression
 export HeatConsumptionExpression
 export HeatCostExpression

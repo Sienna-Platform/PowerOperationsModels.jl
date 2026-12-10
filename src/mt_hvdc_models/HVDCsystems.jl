@@ -42,19 +42,17 @@ get_variable_multiplier(::Type{<:VariableType}, ::Type{PSY.TModelHVDCLine}, ::Ty
 requires_initialization(::AbstractConverterFormulation) = false
 requires_initialization(::LosslessLine) = false
 
-function get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{PSY.InterconnectingConverter},
+    ::Type{F},
     ::IOM.AbstractOptimizationModel,
-    model::DeviceModel{PSY.InterconnectingConverter, <:AbstractConverterFormulation},
-)
-    return model
-end
+) where {F <: AbstractConverterFormulation} = F
 
-function get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{PSY.TModelHVDCLine},
+    ::Type{F},
     ::IOM.AbstractOptimizationModel,
-    model::DeviceModel{PSY.TModelHVDCLine, D},
-) where {D <: AbstractDCLineFormulation}
-    return model
-end
+) where {F <: AbstractDCLineFormulation} = F
 
 
 function get_default_time_series_names(

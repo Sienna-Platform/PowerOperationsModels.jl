@@ -874,15 +874,19 @@ In a one-step model (an `EmulationModel`, or `horizon == resolution`) the row ap
 struct EnergyTargetConstraint <: ConstraintType end
 
 """
-Struct to create the constraint that set-up the target for reservoir formulations. It can use head or volume as the storage variable.
+Struct to create the constraint that set-up the target for reservoir formulations.
+The level ``l_t`` is the volume for `USABLE_VOLUME` and `TOTAL_VOLUME` reservoirs and the head for `HEAD` reservoirs.
 
 For more information check [HydroPowerSimulations Formulations](@ref HydroPowerSimulations-Formulations).
 
-The specified constraint is formulated as:
+The specified constraint is formulated at the last step ``T`` only:
 
 ```math
-l_t + l^\\text{shortage} + l^\\text{surplus} = \\text{WaterTargetTimeSeriesParameter}_t, \\quad \\forall t \\in \\{1,\\dots, T\\}
+l_T + l^\\text{shortage}_T + l^\\text{surplus}_T = m \\cdot \\text{WaterTargetTimeSeriesParameter}_T
 ```
+
+with ``m`` the factor from the units of the target series to those of ``l_T``: km3 for a volume, m for a head.
+The row of a volume reservoir is scaled by ``10^3``, so its dual is per ``10^6`` m3.
 
 In a one-step model (an `EmulationModel`, or `horizon == resolution`) the row applies at every step.
 """
@@ -1001,19 +1005,6 @@ The specified constraint is formulated as:
 struct FeedForwardHydroUsageLimitConstraint <: ConstraintType end
 
 """
-Struct to model turbine outflow limits
-
-For more information check [HydroPowerSimulations Formulations](@ref HydroPowerSimulations-Formulations).
-
-The specified constraint is formulated as:
-
-```math
-\\ p_{t} = \\Delta t (f^{Tu}_{t-1}(0.5 K_1 (v_{t} + v_{t-1}) + K_2))
-```
-"""
-struct HydroPowerConstraint <: ConstraintType end
-
-"""
 Struct to create the constraint for hydro reservoir storage
 
 For more information check [HydroPowerSimulations Formulations](@ref HydroPowerSimulations-Formulations).
@@ -1027,11 +1018,14 @@ The specified constraint is formulated as:
 struct ReservoirInventoryConstraint <: ConstraintType end
 
 """
-Struct to limit the turbine flow
+Struct to limit the total flow of a turbine over its head reservoirs ``J(i)``
 
 ```math
-QW^{min} \\le \\sum_{j \\in J(i)}^T wq_{jt} \\le  QW^{max},
+QW^{min} \\le \\sum_{j \\in J(i)} wq_{jt} \\le QW^{max}, \\quad \\forall t \\in \\{1,\\dots, T\\}
 ```
+
+Built for the three water turbine formulations when `outflow_limits` is set, with metas
+`"lb"` and `"ub"`. `HydroTurbineWaterLinearCommitment` multiplies both limits by the `OnVariable`.
 """
 struct TurbineFlowLimitConstraint <: ConstraintType end
 
@@ -1039,8 +1033,12 @@ struct TurbineFlowLimitConstraint <: ConstraintType end
 Struct to model turbine power output as a function of head
 
 ```math
-p_{t} = \\eta \\rho g h_{t} f^{Tu}_{t},
+p_{t} = \\frac{\\eta c \\rho g}{10^6 S_\\text{base}} \\sum_{j \\in J(i)} h_{jt} f^{Tu}_{jt},
 ```
+
+with ``\\eta`` = `HydroTurbine.efficiency`, ``c`` its `conversion_factor`, ``h_{jt}`` the head
+of head reservoir ``j`` minus `powerhouse_elevation`, ``f^{Tu}_{jt}`` the flow (m3/s) from ``j``,
+``S_\\text{base}`` the system base power (MW) and ``p_t`` per unit on the system base.
 """
 struct TurbinePowerOutputConstraint <: ConstraintType end
 
@@ -1050,24 +1048,20 @@ Struct to model reservoir stored volume/head limits
 ```math
 h_{t}^{min} \\le h_{t} \\le h_{t}^{max},
 ```
+
+The limits are `storage_level_limits`, converted from m3 to km3 for volume reservoirs.
 """
 struct ReservoirLevelLimitConstraint <: ConstraintType end
-
-"""
-Struct to model the final (target) volume/head storage constraint
-
-```math
-v_{T} = V^\\text{target},
-```
-"""
-struct ReservoirLevelTargetConstraint <: ConstraintType end
 
 """
 Struct to model the transformation from head to volume constraint
 
 ```math
-v_{t} = h_{t} \\text{head_to_volume},
+v_{t} = (a h_{t} + b) 10^{-9},
 ```
+
+with ``a`` and ``b`` the proportional and constant terms of a `LinearFunctionData`
+`head_to_volume_factor`, in m3 per m and m3. Other curve types and ``a \\le 0`` are rejected.
 """
 struct ReservoirHeadToVolumeConstraint <: ConstraintType end
 
@@ -1604,3 +1598,39 @@ u_{s,t} \\le \\sum_{g} u_{g,t}
 ```
 """
 struct CombinedCycleCommitmentConstraint <: ConstraintType end
+
+"""
+Commitment order of a unit group of a `PSY.HydroPowerPlant`: a unit can only be on when
+every available unit before it in the group's priority order is on, so the committed units
+are a prefix of the available ones. One row per pair ``i < j`` of that order, named
+`"<plant>__g<N>__<unit i>__<unit j>"`, keyed on `PSY.HydroPowerPlant`. ``a_i`` is the
+availability of unit ``i``: 0 while it is out of service or on an event outage. Built only
+when the `HydroTurbine` device model has a commitment variable.
+
+```math
+u_{i,t} + (1 - a_{i,t}) \\ge u_{j,t}
+```
+
+See [`EqualUnitLoading`](@ref).
+"""
+struct UnitCommitmentOrderConstraint <: ConstraintType end
+
+"""
+Equal loading of a unit group of a `PSY.HydroPowerPlant`: every unit that is on carries the
+group's common loading ``y`` ([`UnitGroupLoadingVariable`](@ref)) on its output ``p``. Rows
+`"ub"` and `"lb"`, one of each per unit, named `"<plant>__g<N>__<unit>"`, keyed on
+`PSY.HydroPowerPlant`. ``P^\\text{max}_i`` is the maximum output of unit ``i``.
+
+```math
+p_{i,t} \\le y_t, \\qquad
+y_t - p_{i,t} \\le P^\\text{max}_i (1 - u_{i,t}) + P^\\text{max}_i (1 - a_{i,t})
+```
+
+A unit that is off is released from the group, and so is a unit that is unavailable:
+``a_i`` is its component status times its `AvailableStatusParameter`, 0 during an outage.
+Under a dispatch formulation ``u`` is the component status, so every available unit in
+service carries ``y``.
+
+See [`EqualUnitLoading`](@ref).
+"""
+struct EqualUnitLoadingConstraint <: ConstraintType end

@@ -14,13 +14,10 @@ model couples the devices the attribute groups, so those devices must also carry
   - `attributes::Dict{String, Any}`: formulation attributes, merged over the pair's
     `get_default_attributes`.
 
-`SharedHRSGHeatBalance` reads the `"exhaust_line"` attribute: `"max_load"` (the default),
-`"min_load"`, `"piecewise"` or `"piecewise_relaxed"`; see [`SharedHRSGHeatBalance`](@ref).
-
 # Example
 
 ```julia
-set_plant_model!(template, PlantModel(CombinedCycleBlock, SharedHRSGHeatBalance))
+set_plant_model!(template, PlantModel(HydroPowerPlant, EqualUnitLoading))
 ```
 """
 mutable struct PlantModel{P <: PSY.PowerPlant, F <: AbstractPlantFormulation}
@@ -58,7 +55,7 @@ get_default_attributes(
     ::Type{<:AbstractPlantFormulation},
 ) = Dict{String, Any}()
 
-# Keyed by the plant attribute type's name, e.g. `:CombinedCycleBlock`, as IOM keys its
+# Keyed by the plant attribute type's name, e.g. `:HydroPowerPlant`, as IOM keys its
 # device and service model containers.
 const PlantsModelContainer = Dict{Symbol, PlantModel}
 

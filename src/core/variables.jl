@@ -689,14 +689,18 @@ Docs abbreviation: ``e^\\text{budget}``
 struct HydroBudgetSlackVariable <: VariableType end
 
 """
-Struct to dispatch the creation of a slack variable for water storage levels < target storage levels
+Struct to dispatch the creation of a slack variable for water storage levels < target storage levels.
+The slack is in the unit of the reservoir's level variable: m for `HEAD` reservoirs, km3 for volume reservoirs.
+`level_shortage_cost` is per m or per m3 of level data.
 
 Docs abbreviation: ``l^\\text{shortage}``
 """
 struct HydroWaterShortageVariable <: VariableType end
 
 """
-Struct to dispatch the creation of a slack variable for water storage levels > target storage levels
+Struct to dispatch the creation of a slack variable for water storage levels > target storage levels.
+The slack is in the unit of the reservoir's level variable: m for `HEAD` reservoirs, km3 for volume reservoirs.
+`level_surplus_cost` is per m or per m3 of level data.
 
 Docs abbreviation: ``l^\\text{surplus}``
 """
@@ -706,10 +710,19 @@ struct HydroWaterSurplusVariable <: VariableType end
 Struct to dispatch the creation of a variable for turbined flow rate (in m3/s).
 """
 struct HydroTurbineFlowRateVariable <: VariableType end
+
+"""
+Struct to dispatch the creation of the common loading of a unit group of a
+`PSY.HydroPowerPlant`: the output every committed unit of the group carries. One variable
+per group, named `"<plant>__g<N>"`, keyed on `PSY.HydroPowerPlant`.
+
+See [`EqualUnitLoading`](@ref).
+"""
+struct UnitGroupLoadingVariable <: VariableType end
 IOM.fixed_when_inactive(::Type{HydroTurbineFlowRateVariable}) = true
 
 """
-Struct to dispatch the creation of a variable for volume stored in a hydro reservoir (in m3).
+Struct to dispatch the creation of a variable for volume stored in a hydro reservoir, in km3 under `HydroWaterModelReservoir`.
 """
 struct HydroReservoirVolumeVariable <: VariableType end
 
@@ -944,6 +957,7 @@ should_write_resulting_value(::Type{HydroTurbineFlowRateVariable}) = false
 
 convert_output_to_natural_units(::Type{ActivePowerVariable}) = true
 convert_output_to_natural_units(::Type{PowerAboveMinimumVariable}) = true
+convert_output_to_natural_units(::Type{UnitGroupLoadingVariable}) = true
 convert_output_to_natural_units(::Type{ActivePowerInVariable}) = true
 convert_output_to_natural_units(::Type{ActivePowerOutVariable}) = true
 convert_output_to_natural_units(::Type{EnergyVariable}) = true

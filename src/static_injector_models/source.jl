@@ -225,7 +225,8 @@ function add_to_objective_function!(
     return
 end
 
-get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{PSY.Source},
+    ::Type{T},
     ::IOM.AbstractOptimizationModel,
-    model::DeviceModel{PSY.Source, T},
-) where {T <: AbstractSourceFormulation} = DeviceModel(PSY.Source, T)
+) where {T <: AbstractSourceFormulation} = T

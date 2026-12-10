@@ -228,37 +228,35 @@ function _onvar_cost(container::OptimizationContainer, cost_function::Union{PSY.
 end
 
 #! format: on
-function get_initial_conditions_device_model(
+function initialization_formulation(
+    ::Type{<:PSY.ThermalGen},
+    ::Type{<:AbstractThermalDispatchFormulation},
     model::IOM.AbstractOptimizationModel,
-    ::DeviceModel{T, D},
-) where {T <: PSY.ThermalGen, D <: AbstractThermalDispatchFormulation}
+)
     if supports_milp(get_optimization_container(model))
-        return DeviceModel(T, ThermalBasicUnitCommitment)
+        return ThermalBasicUnitCommitment
     else
-        return DeviceModel(T, ThermalBasicDispatch)
+        return ThermalBasicDispatch
     end
 end
 
-function get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{<:PSY.ThermalGen},
+    ::Type{<:ThermalDispatchNoMin},
     ::IOM.AbstractOptimizationModel,
-    ::DeviceModel{T, D},
-) where {T <: PSY.ThermalGen, D <: ThermalDispatchNoMin}
-    return DeviceModel(T, ThermalDispatchNoMin)
-end
+) = ThermalDispatchNoMin
 
-function get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{<:PSY.ThermalGen},
+    ::Type{<:AbstractThermalUnitCommitment},
     ::IOM.AbstractOptimizationModel,
-    ::DeviceModel{T, D},
-) where {T <: PSY.ThermalGen, D <: AbstractThermalUnitCommitment}
-    return DeviceModel(T, ThermalBasicUnitCommitment)
-end
+) = ThermalBasicUnitCommitment
 
-function get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{<:PSY.ThermalGen},
+    ::Type{<:AbstractCompactUnitCommitment},
     ::IOM.AbstractOptimizationModel,
-    ::DeviceModel{T, D},
-) where {T <: PSY.ThermalGen, D <: AbstractCompactUnitCommitment}
-    return DeviceModel(T, ThermalBasicCompactUnitCommitment)
-end
+) = ThermalBasicCompactUnitCommitment
 
 function get_default_time_series_names(
     ::Type{U},

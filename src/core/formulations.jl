@@ -498,17 +498,15 @@ A unit with ramp limits gets `RampConstraint` rows. When the maximum injection t
 struct HydroDispatchRunOfRiver <: AbstractHydroDispatchFormulation end
 
 """
-Formulation type to constrain hydropower production with an energy block optimization representation of the energy storage capacity and water inflow time series of a reservoir for [`PowerSystems.HydroGen`](@extref)
-"""
-struct HydroWaterFactorModel <: AbstractHydroReservoirFormulation end
-
-"""
 Formulation type to add commitment and injection variables constrained by a maximum injection time series for [`PowerSystems.HydroGen`](@extref). Set the `"hydro_budget"` device-model attribute to `true` to additionally enforce an energy budget, as in [`HydroDispatchRunOfRiver`](@ref).
 """
 struct HydroCommitmentRunOfRiver <: AbstractHydroUnitCommitment end
 
 """
 Formulation type to add reservoir methods with hydro turbines using water flow variables for [`PowerSystems.HydroReservoir`](@extref)
+
+The volume variable is in km3, level data is in m3 (volume reservoirs) or m (`HEAD` reservoirs), and flows are in m3/s.
+`head_to_volume_factor` must be a `LinearFunctionData` with a positive slope.
 
 The `"hydro_budget"` attribute limits the outflow over the horizon, or over each window of length `"hydro_budget_interval"`. In a one-step model `"hydro_target"` and `"hydro_budget"` apply at every step.
 """
@@ -527,7 +525,10 @@ struct HydroEnergyModelReservoir <: AbstractHydroReservoirFormulation end
 Formulation type to add injection variables for a [`PowerSystems.HydroGen`](@extref)
 HydroTurbine connected to reservoirs using water flow variables, with the flow×head
 product bridged to IOM's approximation API — exact by default (`"none"`, an NLP) or
-a tolerance-driven MILP approximation under a linearizing scheme. See
+a tolerance-driven MILP approximation under a linearizing scheme. Linearizing schemes
+need finite `outflow_limits`; the exact default builds without them, with unbounded flow
+variables that can make the solve slow or fail, so provide them. Reservoir level limits
+bound the head, through the volume limits for a volume reservoir. See
 [`BILINEAR_APPROX_DEFAULT_ATTRIBUTES`](@ref) for the approximation attributes.
 """
 struct HydroTurbineBilinearDispatch <: AbstractHydroDispatchFormulation end
@@ -982,5 +983,38 @@ that needs no recovered heat. Every row and plant variable is keyed on
 
 A non-convex CT curve gets solver SOS2 rows from its own piecewise cost under every
 setting, which is why `"piecewise_relaxed"` is exact for it, and which blocks duals.
+
+# Example
+
+```julia
+set_plant_model!(template, PlantModel(CombinedCycleBlock, SharedHRSGHeatBalance))
+```
 """
 struct SharedHRSGHeatBalance <: AbstractPlantFormulation end
+
+"""
+Formulation type for a `PSY.HydroPowerPlant`. The units of each group in the plant's
+`unit_group_map` are identical, so the formulation holds the committed units of a group at
+the same loading: each one carries the group's [`UnitGroupLoadingVariable`](@ref)
+([`EqualUnitLoadingConstraint`](@ref)), and the solver picks which units run. With
+`"commitment_order"` set it also commits them in the order the group lists them: the first
+unit starts first and stops last ([`UnitCommitmentOrderConstraint`](@ref)). The device
+models are left as built. Members are `PSY.HydroTurbine` units.
+
+Validation requires the members of a group to be identical and to share their reservoirs.
+The formulation equalizes output only; the turbines' device formulation sets their flow.
+
+# Attributes
+
+  - `"commitment_order"` (default `false`): `true` builds the commitment order rows, so the
+    members of a group commit in the order the group lists them. The rows need a
+    `HydroTurbine` device model with a commitment variable; without one the attribute is
+    ignored with a warning.
+
+# Example
+
+```julia
+set_plant_model!(template, HydroPowerPlant, EqualUnitLoading)
+```
+"""
+struct EqualUnitLoading <: AbstractPlantFormulation end

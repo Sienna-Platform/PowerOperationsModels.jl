@@ -696,7 +696,8 @@ end
           IOM.ModelBuildStatus.BUILT
     initial_conditions_data =
         IOM.get_initial_conditions_data(IOM.get_optimization_container(model))
-    @test IOM.has_initial_condition_value(
+    # No formulation in this template requires initialization.
+    @test !IOM.has_initial_condition_value(
         initial_conditions_data,
         OnVariable(),
         HydroTurbine,

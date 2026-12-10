@@ -1,3 +1,52 @@
+# Attributes that add rows tied to the horizon end or to the whole horizon. The
+# initialization model is a few steps long, so it switches them off.
+const INITIALIZATION_DISABLED_ATTRIBUTES = ("energy_target", "hydro_target", "hydro_budget")
+
+# `initialization_formulation` picks the formulation. The copy keeps the slacks, time series
+# names, attributes, subsystem and device cache of the user's model, and carries no
+# feedforwards, duals, events or outages.
+function _initialization_device_model(
+    model::IOM.AbstractOptimizationModel,
+    device_model::DeviceModel{D, F},
+) where {D, F}
+    attributes = copy(get_attributes(device_model))
+    for key in INITIALIZATION_DISABLED_ATTRIBUTES
+        if haskey(attributes, key)
+            attributes[key] = false
+        end
+    end
+    ic_model = DeviceModel(
+        D,
+        initialization_formulation(D, F, model);
+        use_slacks = get_use_slacks(device_model),
+        slack_penalty = IOM.get_slack_penalty(device_model),
+        time_series_names = copy(get_time_series_names(device_model)),
+        attributes = attributes,
+    )
+    ic_model.subsystem = get_subsystem(device_model)
+    # The IC template skips validate_template!, so carry the cache over by hand.
+    ic_model.device_cache = get_device_cache(device_model)
+    return ic_model
+end
+
+# Same copy rules as `_initialization_device_model`; the contributing devices are kept.
+function _initialization_service_model(
+    model::IOM.AbstractOptimizationModel,
+    service_model::ServiceModel{D, F},
+) where {D, F}
+    ic_model = ServiceModel(
+        D,
+        initialization_formulation(D, F, model);
+        use_slacks = get_use_slacks(service_model),
+        slack_penalty = IOM.get_slack_penalty(service_model),
+        time_series_names = copy(get_time_series_names(service_model)),
+        attributes = copy(get_attributes(service_model)),
+        contributing_devices_map = get_contributing_devices_map(service_model),
+    )
+    ic_model.subsystem = get_subsystem(service_model)
+    return ic_model
+end
+
 function get_initial_conditions_template(model::IOM.AbstractOptimizationModel)
     # This is done to avoid passing the duals but also not re-allocating the PTDF when it
     # exists
@@ -14,12 +63,9 @@ function get_initial_conditions_template(model::IOM.AbstractOptimizationModel)
         network_model,
         deepcopy(get_hvdc_network_model(model.template)),
     )
-    # The IC sub-model never runs `instantiate_network_model!`: it reads the main
-    # model's derived matrices and reduction rather than deriving its own, so the
-    # contingency matrix's registered contingencies are available to the
-    # security-constrained branch models. Sharing the source and the derived data by
-    # reference is what makes an IC/main network divergence structurally impossible —
-    # the IC build reads the reduction, it does not extend it.
+    # The IC sub-model never runs `instantiate_network_model!`: it reads the main model's
+    # derived matrices and reduction by reference, so the IC and main networks cannot diverge.
+    # Its branch models carry no outages, so it builds no N-1 rows.
     IOM.set_network_data!(network_model, get_network_data(main_network_model))
     network_model.subnetworks = get_subnetworks(main_network_model)
     bus_area_map = get_bus_area_map(get_network_model(model.template))
@@ -32,31 +78,14 @@ function get_initial_conditions_template(model::IOM.AbstractOptimizationModel)
     ic_template = PowerOperationsProblemTemplate(network_model)
     # Do not copy events here for initialization
     for device_model in values(get_device_models(model.template))
-        base_model = get_initial_conditions_device_model(model, device_model)
-        base_model.use_slacks = device_model.use_slacks
-        base_model.time_series_names = device_model.time_series_names
-        base_model.attributes = device_model.attributes
-        # The IC template skips validate_template!, so carry the cache over by hand.
-        base_model.device_cache = get_device_cache(device_model)
-        set_device_model!(ic_template, base_model)
+        set_device_model!(ic_template, _initialization_device_model(model, device_model))
     end
     for device_model in values(get_branch_models(model.template))
-        base_model = get_initial_conditions_device_model(model, device_model)
-        base_model.use_slacks = device_model.use_slacks
-        base_model.time_series_names = device_model.time_series_names
-        base_model.attributes = device_model.attributes
-        # The IC template skips validate_template!, so carry the cache over by hand.
-        base_model.device_cache = get_device_cache(device_model)
-        set_device_model!(ic_template, base_model)
+        set_device_model!(ic_template, _initialization_device_model(model, device_model))
     end
 
     for service_model in values(get_service_models(model.template))
-        base_model = get_initial_conditions_service_model(model, service_model)
-        base_model.contributing_devices_map = service_model.contributing_devices_map
-        base_model.use_slacks = service_model.use_slacks
-        base_model.time_series_names = service_model.time_series_names
-        base_model.attributes = service_model.attributes
-        set_service_model!(ic_template, base_model)
+        set_service_model!(ic_template, _initialization_service_model(model, service_model))
     end
     if !isempty(get_service_models(model.template))
         _add_services_to_device_model!(ic_template)
