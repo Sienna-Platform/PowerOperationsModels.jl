@@ -11,6 +11,31 @@ _ic_variable_type(::Type{InitialTimeDurationOff}) = TimeDurationOff()
 _ic_variable_type(::Type{InitialEnergyLevel}) = EnergyVariable()
 _ic_variable_type(::Type{InitialReservoirVolume}) = HydroReservoirVolumeVariable()
 
+# Source types that hold an IC's value, in read order.
+_ic_source_types(::Type{T}) where {T <: InitialConditionType} =
+    (typeof(_ic_variable_type(T)),)
+# A FixedOutput source holds the power as a time-series parameter.
+_ic_source_types(::Type{DevicePower}) =
+    (ActivePowerVariable, ActivePowerTimeSeriesParameter)
+
+function _ic_source_values(
+    source::OptimizationContainer,
+    ::Type{T},
+    ::Type{D},
+) where {T <: InitialConditionType, D <: PSY.Component}
+    source_types = _ic_source_types(T)
+    for S in source_types
+        if has_container_key(source, S, D)
+            return lookup_value(source, S, D)
+        end
+    end
+    throw(
+        IS.InvalidValue(
+            "Source model holds no value for initial condition $T of $D; tried $source_types.",
+        ),
+    )
+end
+
 #################################################################################
 # Generic update from EmulationModelStore
 #################################################################################
@@ -36,11 +61,33 @@ function update_initial_conditions!(
     ics::Vector{<:InitialCondition{T}},
     source::OptimizationContainer,
 ) where {T <: InitialConditionType}
-    var_type = _ic_variable_type(T)
-    t_last = last(get_time_steps(source))
+    isempty(ics) && return
+    D = get_component_type(first(ics))
+    source_values = _ic_source_values(source, T, D)
+    _set_ics!(ics, source_values, last(get_time_steps(source)))
+    return
+end
+
+# Function barrier: the source array's type is not inferable.
+function _set_ics!(
+    ics::Vector{<:InitialCondition{T}},
+    source_values,
+    t_last::Int,
+) where {T <: InitialConditionType}
+    names = axes(source_values, 1)
+    # Check every name first so a missing one leaves the group untouched.
     for ic in ics
-        var = lookup_value(source, typeof(var_type), get_component_type(ic))
-        set_ic_quantity!(ic, var[get_component_name(ic), t_last])
+        name = get_component_name(ic)
+        if name ∉ names
+            throw(
+                IS.InvalidValue(
+                    "Source model has no value for initial condition $T of $(get_component_type(ic)) \"$name\".",
+                ),
+            )
+        end
+    end
+    for ic in ics
+        set_ic_quantity!(ic, source_values[get_component_name(ic), t_last])
     end
     return
 end
@@ -48,9 +95,11 @@ end
 """
 Transfer initial conditions from a solved source model to a target model.
 
-Reads the last-timestep variable values from the source and sets them as
-initial conditions on the target. Uses the IC-type-to-variable-type mapping
-to determine which variable to read for each IC.
+Reads the last-timestep values from the source and sets them as initial conditions
+on the target. Uses the IC-type-to-variable-type mapping to determine which variable
+to read for each IC. `DevicePower` reads `ActivePowerVariable`, or
+`ActivePowerTimeSeriesParameter` when the source holds the device as `FixedOutput`.
+A source with no value for a target IC is an error.
 
 PSI handles this same thing by adding another layer of abstractions, using `SimulationState`
 and reading/writing to `ModelStore`. But it's useful to be able to do the same thing

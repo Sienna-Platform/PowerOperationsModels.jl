@@ -86,3 +86,137 @@ end
         @test isapprox(v, without_duals[k]; atol = 1e-6)
     end
 end
+
+function _add_hydro_copy!(sys)
+    hy = only(PSY.get_components(HydroDispatch, sys))
+    hy_copy = HydroDispatch(;
+        name = "HydroDispatchCopy",
+        available = PSY.get_available(hy),
+        bus = PSY.get_bus(hy),
+        active_power = PSY.get_active_power(hy, u"SU"),
+        reactive_power = PSY.get_reactive_power(hy, u"SU"),
+        rating = PSY.get_rating(hy, u"SU"),
+        prime_mover_type = PSY.get_prime_mover_type(hy),
+        active_power_limits = PSY.get_active_power_limits(hy, u"SU"),
+        reactive_power_limits = PSY.get_reactive_power_limits(hy, u"SU"),
+        ramp_limits = PSY.get_ramp_limits(hy, u"SU/minute"),
+        time_limits = PSY.get_time_limits(hy),
+        base_power = PSY.get_base_power(hy, u"NU"),
+        input_basis = u"CU",
+    )
+    PSY.add_component!(sys, hy_copy)
+    PSY.copy_time_series!(hy_copy, hy)
+    return hy_copy
+end
+
+# Builds a hydro UC (hydro modeled by `set_uc_hydro!`) and a run-of-river hydro ED.
+function _build_hydro_uc_ed(set_uc_hydro!::Function, sys; solve_uc::Bool = false)
+    template_uc = get_template_standard_uc_simulation()
+    set_uc_hydro!(template_uc)
+    template_ed = get_template_nomin_ed_simulation()
+    set_device_model!(template_ed, HydroDispatch, HydroDispatchRunOfRiver)
+    uc = DecisionModel(template_uc, deepcopy(sys); name = "UC", optimizer = HiGHS_optimizer)
+    ed = DecisionModel(template_ed, deepcopy(sys); name = "ED", optimizer = HiGHS_optimizer)
+    @test build!(uc; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    if solve_uc
+        @test solve!(uc) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    end
+    @test build!(ed; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    return uc, ed
+end
+
+@testset "transfer_initial_conditions! reads a FixedOutput source's parameter for DevicePower" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hy")
+    uc, ed = _build_hydro_uc_ed(sys; solve_uc = true) do template
+        set_device_model!(template, HydroDispatch, FixedOutput)
+    end
+    uc_container = IOM.get_optimization_container(uc)
+    ed_container = IOM.get_optimization_container(ed)
+    initial_time = IOM.get_initial_time(uc_container)
+    horizon = length(IOM.get_time_steps(uc_container))
+
+    POM.transfer_initial_conditions!(ed, uc)
+
+    ics = IOM.get_initial_condition(ed_container, POM.DevicePower(), HydroDispatch)
+    @test !isempty(ics)
+    for ic in ics
+        h = IOM.get_component(ic)
+        series = PSY.get_time_series_values(
+            PSY.Deterministic,
+            h,
+            "max_active_power";
+            start_time = initial_time,
+            len = horizon,
+        )
+        @test IOM.get_condition(ic) ≈ PSY.get_max_active_power(h, u"SU") * series[end]
+    end
+    # Guards against passing on the build-time default.
+    @test any(
+        !isapprox(
+            IOM.get_condition(ic),
+            PSY.get_active_power(IOM.get_component(ic), u"SU"),
+        )
+        for ic in ics
+    )
+    @test solve!(ed) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+end
+
+@testset "transfer_initial_conditions! errors when the source holds no value for an IC" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hy")
+    uc, ed = _build_hydro_uc_ed(Returns(nothing), sys)
+    ics = IOM.get_initial_condition(
+        IOM.get_optimization_container(ed),
+        POM.DevicePower(),
+        HydroDispatch,
+    )
+    uc_container = IOM.get_optimization_container(uc)
+    @test_throws "DevicePower" POM.update_initial_conditions!(ics, uc_container)
+    @test_throws "HydroDispatch" POM.update_initial_conditions!(ics, uc_container)
+    @test_throws "ActivePowerTimeSeriesParameter" POM.update_initial_conditions!(
+        ics,
+        uc_container,
+    )
+end
+
+@testset "transfer_initial_conditions! errors when the source lacks a component" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hy")
+    hy_copy = _add_hydro_copy!(sys)
+    dropped_name = PSY.get_name(hy_copy)
+    uc, ed = _build_hydro_uc_ed(sys) do template
+        set_device_model!(
+            template,
+            DeviceModel(
+                HydroDispatch,
+                FixedOutput;
+                attributes = Dict{String, Any}(
+                    "device_filter" => make_selector(
+                        x -> PSY.get_name(x) != dropped_name,
+                        HydroDispatch,
+                    ),
+                ),
+            ),
+        )
+    end
+    ics = IOM.get_initial_condition(
+        IOM.get_optimization_container(ed),
+        POM.DevicePower(),
+        HydroDispatch,
+    )
+    uc_container = IOM.get_optimization_container(uc)
+    before = IOM.get_condition.(ics)
+    # The present unit's source value differs, so a partial update would show.
+    source_values = IOM.lookup_value(
+        uc_container,
+        POM.ActivePowerTimeSeriesParameter,
+        HydroDispatch,
+    )
+    t_last = last(IOM.get_time_steps(uc_container))
+    @test any(
+        !isapprox(IOM.get_condition(ic), source_values[IOM.get_component_name(ic), t_last])
+        for ic in ics if IOM.get_component_name(ic) != dropped_name
+    )
+    @test_throws dropped_name POM.update_initial_conditions!(ics, uc_container)
+    @test IOM.get_condition.(ics) == before
+end
