@@ -1093,15 +1093,14 @@ function _add_post_contingency_generation_constraints!(
             )
         end
         formulation = get_formulation(model)
-        limits = Dict{String, Vector{Float64}}()
+        pmax = Dict{String, Float64}()
+        limits = Dict{String, Vector{JuMP.AffExpr}}()
         outputs = Dict{String, Vector{JuMP.AffExpr}}()
         for name in keys(by_device)
             device = PSY.get_component(device_type, sys, name)
-            limits[name] = _offline_hourly_limit(
-                container,
-                model,
-                device,
-                _post_contingency_limit(device),
+            pmax[name] = _post_contingency_limit(device)
+            limits[name] = _as_affexpr_limits(
+                _offline_hourly_limit(container, model, device, pmax[name]),
             )
             outputs[name] = _post_contingency_output(container, formulation, device)
         end
@@ -1111,18 +1110,28 @@ function _add_post_contingency_generation_constraints!(
             device_type,
             by_device,
             limits,
+            pmax,
             outputs,
         )
     end
     return
 end
 
+_as_affexpr_limits(limits::Vector{JuMP.AffExpr}) = limits
+
+function _as_affexpr_limits(limits::Vector{Float64})
+    return JuMP.AffExpr[JuMP.AffExpr(limit) for limit in limits]
+end
+
+_is_constant_limit(limit::JuMP.AffExpr) = isempty(JuMP.linear_terms(limit))
+
 function _add_device_generation_rows!(
     container::OptimizationContainer,
     ::Val{false},
     ::Type{D},
     by_device::Dict{String, Vector{Tuple{Int, Int, JuMP.AffExpr}}},
-    limits::Dict{String, Vector{Float64}},
+    limits::Dict{String, Vector{JuMP.AffExpr}},
+    ::Dict{String, Float64},
     outputs::Dict{String, Vector{JuMP.AffExpr}},
 ) where {D <: PSY.Component}
     jump_model = get_jump_model(container)
@@ -1143,12 +1152,17 @@ function _add_device_generation_rows!(
     return
 end
 
+# A constant limit `c` gives `output + deployed <= c * on`. A limit that reads a parameter
+# times `on` is not linear: the unit gets `output + deployed <= pmax * on` and, in the
+# `"limit"` container, `output + deployed <= limit`. For `0 <= limit <= pmax` the two rows
+# equal `limit * on`.
 function _add_device_generation_rows!(
     container::OptimizationContainer,
     ::Val{true},
     ::Type{D},
     by_device::Dict{String, Vector{Tuple{Int, Int, JuMP.AffExpr}}},
-    limits::Dict{String, Vector{Float64}},
+    limits::Dict{String, Vector{JuMP.AffExpr}},
+    pmax::Dict{String, Float64},
     outputs::Dict{String, Vector{JuMP.AffExpr}},
 ) where {D <: PSY.Component}
     jump_model = get_jump_model(container)
@@ -1162,10 +1176,35 @@ function _add_device_generation_rows!(
         Int[];
         sparse = true,
     )
+    series_limited = Set{String}()
+    for name in keys(by_device)
+        all(_is_constant_limit, limits[name]) || push!(series_limited, name)
+    end
     for (name, entries) in by_device, (outage_id, t, deployed) in entries
         output = outputs[name][t]
+        cap = if name in series_limited
+            pmax[name]
+        else
+            JuMP.constant(limits[name][t])
+        end
         cons[name, outage_id, t] =
-            JuMP.@constraint(jump_model, output + deployed <= limits[name][t] * on[name, t])
+            JuMP.@constraint(jump_model, output + deployed <= cap * on[name, t])
+    end
+    isempty(series_limited) && return
+    limit_cons = add_constraints_container!(
+        container,
+        PostContingencyGenerationConstraint,
+        D,
+        String[],
+        Int[],
+        Int[];
+        sparse = true,
+        meta = "limit",
+    )
+    for name in series_limited, (outage_id, t, deployed) in by_device[name]
+        output = outputs[name][t]
+        limit_cons[name, outage_id, t] =
+            JuMP.@constraint(jump_model, output + deployed <= limits[name][t])
     end
     return
 end
