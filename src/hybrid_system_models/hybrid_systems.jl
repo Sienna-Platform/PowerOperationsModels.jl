@@ -2211,6 +2211,10 @@ function _add_hybrid_subcomponent_variable_cost!(
         sub = accessor(d)
         sub === nothing && continue
         op_cost = PSY.get_operation_cost(sub)
+        check_energy_input_cost_units(
+            "$(nameof(typeof(sub))) $(PSY.get_name(sub)) in hybrid $(PSY.get_name(d))",
+            op_cost,
+        )
         # The cost data and its base power come from the subcomponent; the variable is keyed
         # by the hybrid.
         data = variable_cost(op_cost, V, typeof(d), W)
