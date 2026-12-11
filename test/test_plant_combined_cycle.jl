@@ -12,13 +12,13 @@ _cc_heat(value_curve = PSY.LinearCurve(7.0, 10.0); price = 0.0) = PSY.EnergyInpu
     energy_input_type = PSY.EnergyInputType.HEAT,
 )
 
-_cc_duct(; min = 0.0, max = 10.0, curve = PSY.LinearCurve(8.0)) =
+_cc_duct(; min = 0.0, max = 10.0, curve = PSY.LinearCurve(8.0), price = 3.0) =
     PSY.DuctFiring(;
         active_power_limits = (min = min, max = max),
         energy_input_curve = PSY.EnergyInputCurve(;
             value_curve = curve,
             energy_input_units = PSY.MMBtu,
-            energy_input_cost = 3.0,
+            energy_input_cost = price,
         ),
     )
 
@@ -567,6 +567,16 @@ end
             ),
             _cc_template(),
             "has a curve that ends at 8.0 MW, below the duct maximum of 10.0 MW",
+        ),
+        (
+            _cc_system(; duct = _cc_duct(; curve = _CC_DUCT_PWL, price = 0.0)),
+            _cc_template(),
+            "Duct firing of steam turbine Alta in block cc has a fuel price of 0.0",
+        ),
+        (
+            _cc_system(; duct = _cc_duct(; price = -1.0)),
+            _cc_template(),
+            "has a fuel price of -1.0; SharedHRSGHeatBalance needs a positive duct fuel price",
         ),
         (
             _cc_system(;

@@ -250,6 +250,15 @@ function check_duct_firing(block::PSY.CombinedCycleBlock, ca::PSY.ThermalGen)
             ),
         )
     end
+    price = IS.get_energy_input_cost(curve)
+    if !(price > 0.0)
+        throw(
+            ArgumentError(
+                "$where_ has a fuel price of $(price); SharedHRSGHeatBalance needs a " *
+                "positive duct fuel price so the duct fuel follows its curve",
+            ),
+        )
+    end
     _check_duct_steam_curve(block, ca, member_value_curve(member_energy_input_curve(ca)))
     return
 end
@@ -271,8 +280,8 @@ _check_duct_steam_curve(
 duct_where(block::PSY.CombinedCycleBlock, ca::PSY.ThermalGen) =
     "Duct firing of steam turbine $(PSY.get_name(ca)) in block $(PSY.get_name(block))"
 
-# The duct fuel is any convex curve from zero output. Priced fuel fills its segments in
-# slope order, so they need no binaries.
+# The duct fuel is any convex curve from zero output. Its positive price fills the segments
+# in slope order, so they need no binaries.
 check_duct_curve(::String, ::PSY.LinearCurve) = nothing
 function check_duct_curve(where_::String, curve::PSY.PiecewisePointCurve)
     if !IS.is_convex(curve)
@@ -1272,8 +1281,8 @@ function add_duct_fuel!(
     return
 end
 
-# One segment variable per slope, `d = sum_k delta_k`. A convex curve with priced fuel fills
-# the segments in slope order; at a zero price any split costs the same.
+# One segment variable per slope, `d = sum_k delta_k`. A convex curve with a positive price
+# fills the segments in slope order.
 function add_duct_fuel!(
     container::OptimizationContainer,
     block::PSY.CombinedCycleBlock,
