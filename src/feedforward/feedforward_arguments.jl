@@ -161,9 +161,8 @@ function _add_feedforward_arguments!(
     return
 end
 
-# Enabling this feedforward requires an extra slack variable alongside the generic
-# `ReservoirTargetParameter` container: `HydroEnergyShortageVariable` relaxes the target
-# constraint built in `feedforward_constraints.jl`.
+# The source selects the parameter and the slack that relaxes the target constraint built in
+# `feedforward_constraints.jl`.
 function _add_feedforward_arguments!(
     container::OptimizationContainer,
     model::DeviceModel{T, U},
@@ -171,14 +170,28 @@ function _add_feedforward_arguments!(
     ff::ReservoirTargetFeedforward,
 ) where {T <: PSY.HydroReservoir, U <: AbstractDeviceFormulation}
     parameter_type = get_default_parameter_type(ff, T)
+    _check_reservoir_affected_units(ff, T)
+    _check_reservoir_target_source(ff, T, U)
     add_parameters!(container, parameter_type, ff, model, devices)
     add_variables!(
         container,
-        HydroEnergyShortageVariable,
+        _reservoir_target_slack(_source_type(ff), T),
         devices,
         U,
         get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
     )
+    return
+end
+
+function _add_feedforward_arguments!(
+    container::OptimizationContainer,
+    model::DeviceModel{T, U},
+    devices::Vector{T},
+    ff::ReservoirLimitFeedforward,
+) where {T <: PSY.Device, U <: AbstractDeviceFormulation}
+    parameter_type = get_default_parameter_type(ff, T)
+    _check_reservoir_affected_units(ff, T)
+    add_parameters!(container, parameter_type, ff, model, devices)
     return
 end
 

@@ -723,10 +723,15 @@ export HydroPumpEnergyCommitment
 
 ######## Hydro Variables ########
 export WaterSpillageVariable
+export HydroEnergySpillageVariable
 export HydroEnergyShortageVariable
 export HydroEnergySurplusVariable
 export HydroWaterShortageVariable
 export HydroWaterSurplusVariable
+export HydroWaterVolumeShortageVariable
+export HydroWaterVolumeSurplusVariable
+export ReservoirVolumeTargetShortageVariable
+export ReservoirEnergyTargetShortageVariable
 export HydroReservoirHeadVariable
 export HydroReservoirVolumeVariable
 export HydroTurbineFlowRateVariable
@@ -742,12 +747,15 @@ export HydroEnergyOutput
 export EnergyTargetTimeSeriesParameter
 export EnergyBudgetTimeSeriesParameter
 export WaterTargetTimeSeriesParameter
+export WaterVolumeTargetTimeSeriesParameter
 export WaterBudgetTimeSeriesParameter
 export InflowTimeSeriesParameter
+export HydroEnergyInflowTimeSeriesParameter
 export OutflowTimeSeriesParameter
-export EnergyCapacityTimeSeriesParameter
 export ReservoirTargetParameter
 export ReservoirLimitParameter
+export ReservoirVolumeTargetParameter
+export ReservoirVolumeLimitParameter
 export HydroUsageLimitParameter
 export WaterLevelBudgetParameter
 
@@ -757,6 +765,7 @@ export InitialReservoirVolume
 ######## Hydro Constraints #######
 export EnergyTargetConstraint
 export WaterTargetConstraint
+export WaterVolumeTargetConstraint
 export ActivePowerPumpReservationConstraint
 export HydroPumpReservationCommitmentConstraint
 export ActivePowerPumpVariableLimitsConstraint
@@ -764,6 +773,7 @@ export EnergyCapacityTimeSeriesLimitsConstraint
 export EnergyBudgetConstraint
 export WaterBudgetConstraint
 export ReservoirLevelLimitConstraint
+export ReservoirVolumeLimitConstraint
 export TurbinePowerOutputConstraint
 export TurbineFlowLimitConstraint
 export ReservoirHeadToVolumeConstraint
@@ -771,6 +781,8 @@ export ReservoirInventoryConstraint
 export FeedForwardWaterLevelBudgetConstraint
 export FeedforwardEnergyTargetConstraint
 export FeedforwardIntegralLimitConstraint
+export FeedforwardVolumeTargetConstraint
+export FeedforwardVolumeLimitConstraint
 export FeedForwardHydroUsageLimitConstraint
 
 ####### Hydro Expressions ########
@@ -778,7 +790,6 @@ export HydroServedReserveUpExpression
 export HydroServedReserveDownExpression
 export TotalHydroPowerReservoirIncoming
 export TotalHydroPowerReservoirOutgoing
-export TotalSpillagePowerReservoirIncoming
 export TotalHydroFlowRateReservoirIncoming
 export TotalHydroFlowRateReservoirOutgoing
 export TotalSpillageFlowRateReservoirIncoming
@@ -802,6 +813,7 @@ export StorageEnergyOutput
 
 # constraints
 export EnergyBalanceConstraint
+export HydroCascadeEnergyBalanceConstraint
 export StateofChargeLimitsConstraint
 export StateofChargeTargetConstraint
 export HybridEnergyTargetConstraint

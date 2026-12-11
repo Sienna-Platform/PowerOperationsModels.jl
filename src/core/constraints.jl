@@ -137,6 +137,52 @@ struct DurationConstraint <: ConstraintType end
 struct EnergyBalanceConstraint <: ConstraintType end
 
 """
+Struct to create the energy balance constraint of a cascade of
+[`PowerSystems.HydroReservoir`](@extref)s under the [`HydroEnergyModelReservoir`](@ref)
+formulation.
+
+A cascade is a set of reservoirs that turbines, pump-turbines, or spillage connect. The
+constraint has one row for each cascade and time step. The row replaces the
+`EnergyBalanceConstraint` rows of the cascade members. The row index is the sorted member
+names, joined with `"+"`.
+
+The energy data of each member is accumulated energy: the energy of its water at every turbine
+from that member to the end of the cascade. With this convention a link in the cascade needs
+no conversion. The head reservoir of the link keeps its term, and the tail reservoir drops its
+term. The row is:
+
+```math
+\\sum_{r} e_{r,t} = \\sum_{r} e_{r,t-1}
++ \\Delta t \\sum_{r} \\left(i_{r,t} + p^\\text{in}_{r,t} - p^\\text{out}_{r,t}
+- s_{r,t}\\right)
+```
+
+The terms for each member ``r`` are:
+
+  - ``e`` is the energy and ``i`` is the inflow.
+  - ``p^\\text{in}`` is `TotalHydroPowerReservoirIncoming`: the pumping gain
+    ``\\eta_\\text{pump} P_\\text{pump}`` of each pump-turbine that has ``r`` as its head, and
+    the credit ``P / \\eta`` of each turbine or pump-turbine that has ``r`` as its tail and has
+    no head in the model.
+  - ``p^\\text{out}`` is `TotalHydroPowerReservoirOutgoing`: the draw ``P / \\eta`` of each
+    turbine or pump-turbine that has ``r`` as its head, and the pumping draw
+    ``\\eta_\\text{pump} P_\\text{pump}`` of each pump-turbine that has ``r`` as its tail and
+    has no head in the model.
+  - ``s`` is the spillage of ``r``. Spillage between members is a link in the cascade, so no
+    member gets a spillage credit. An upstream reservoir must be in the same
+    `HydroEnergyModelReservoir` device model, or the build raises an error.
+
+At ``t = 1``, ``e_{r,0}`` is the initial energy of the member. With `use_slacks`, the balance
+slacks of the members add to the first and the last row.
+
+Limits of the composite: each turbine is bounded only by the cascade total, so a turbine can
+use the water of any reservoir in its cascade. An outage of an upstream turbine does not
+reduce what the downstream turbines can produce. The split of `EnergyVariable` between the
+members is not physical, so a per-member target or budget constrains only that split.
+"""
+struct HydroCascadeEnergyBalanceConstraint <: ConstraintType end
+
+"""
 Struct to create the constraint that sets the reactive power to the power factor
 in the RenewableConstantPowerFactor formulation for renewable units, and for an
 `InterconnectingConverter` in `AC_REACTIVE_POWER` control under [`VoltageControlConverter`](@ref).
@@ -175,6 +221,13 @@ Compact formulations schedule ``p_t^\\text{th}`` above the minimum, so their mul
 struct FeedforwardSemiContinuousConstraint <: ConstraintType end
 struct FeedforwardIntegralLimitConstraint <: ConstraintType end
 """
+Struct to create the constraints that bound the sum of a reservoir volume over each block of
+`number_of_periods` time steps to a limit read from the system state. A
+[`ReservoirLimitFeedforward`](@ref) with a `HydroReservoirVolumeVariable` source builds them.
+The rows are in km3.
+"""
+struct FeedforwardVolumeLimitConstraint <: ConstraintType end
+"""
 Struct to create the constraint for upper bound feedforward limits.
 
 For more information check [Feedforward Formulations](@ref ff_formulations).
@@ -207,6 +260,13 @@ The slack term is present only when the feedforward is built with `add_slacks = 
 """
 struct FeedforwardLowerBoundConstraint <: ConstraintType end
 struct FeedforwardEnergyTargetConstraint <: ConstraintType end
+"""
+Struct to create the constraint that holds a reservoir volume to a target read from the
+system state at `target_period`. A [`ReservoirTargetFeedforward`](@ref) with a
+`HydroReservoirVolumeVariable` source builds it. The row is in km3, so the dual is in \$ per
+km3.
+"""
+struct FeedforwardVolumeTargetConstraint <: ConstraintType end
 """
 Struct to create the equality constraint that pins a variable to a quantity read from the
 system state.
@@ -874,8 +934,9 @@ In a one-step model (an `EmulationModel`, or `horizon == resolution`) the row ap
 struct EnergyTargetConstraint <: ConstraintType end
 
 """
-Struct to create the constraint that set-up the target for reservoir formulations.
-The level ``l_t`` is the volume for `USABLE_VOLUME` and `TOTAL_VOLUME` reservoirs and the head for `HEAD` reservoirs.
+Struct to create the constraint that sets the head target of `HEAD` reservoirs under
+[`HydroWaterModelReservoir`](@ref). The level ``l_t`` is the head (m). See
+[`WaterVolumeTargetConstraint`](@ref) for volume reservoirs.
 
 For more information check [HydroPowerSimulations Formulations](@ref HydroPowerSimulations-Formulations).
 
@@ -885,12 +946,31 @@ The specified constraint is formulated at the last step ``T`` only:
 l_T + l^\\text{shortage}_T + l^\\text{surplus}_T = m \\cdot \\text{WaterTargetTimeSeriesParameter}_T
 ```
 
-with ``m`` the factor from the units of the target series to those of ``l_T``: km3 for a volume, m for a head.
-The row of a volume reservoir is scaled by ``10^3``, so its dual is per ``10^6`` m3.
+with ``m`` the factor from the units of the target series to m.
 
 In a one-step model (an `EmulationModel`, or `horizon == resolution`) the row applies at every step.
 """
 struct WaterTargetConstraint <: ConstraintType end
+
+"""
+Struct to create the constraint that sets the volume target of `USABLE_VOLUME` and
+`TOTAL_VOLUME` reservoirs under [`HydroWaterModelReservoir`](@ref). The level ``v_t`` is the
+volume (km3). See [`WaterTargetConstraint`](@ref) for `HEAD` reservoirs.
+
+For more information check [HydroPowerSimulations Formulations](@ref HydroPowerSimulations-Formulations).
+
+The specified constraint is formulated at the last step ``T`` only:
+
+```math
+10^3 \\left(v_T + v^\\text{shortage}_T + v^\\text{surplus}_T\\right) = 10^3 m \\cdot \\text{WaterVolumeTargetTimeSeriesParameter}_T
+```
+
+with ``m`` the factor from the units of the target series to km3. The row is scaled by
+``10^3``, so its dual is per ``10^6`` m3.
+
+In a one-step model (an `EmulationModel`, or `horizon == resolution`) the row applies at every step.
+"""
+struct WaterVolumeTargetConstraint <: ConstraintType end
 struct EnergyShortageVariableLimitsConstraint <: ConstraintType end
 
 """
@@ -909,10 +989,13 @@ generation:
 On an energy reservoir the budget caps the water energy drawn from it, not the energy
 delivered. A turbine or pump-turbine ``u`` generating ``p_{u,t}`` at turbine efficiency
 ``\\eta_u`` draws ``p_{u,t} / \\eta_u``, and a pump-turbine ``k`` pumping ``p^\\text{pump}_{k,t}``
-out of the reservoir at pump efficiency ``\\eta^\\text{pump}_k`` draws ``\\eta^\\text{pump}_k p^\\text{pump}_{k,t}``:
+out of the reservoir at pump efficiency ``\\eta^\\text{pump}_k`` draws ``\\eta^\\text{pump}_k p^\\text{pump}_{k,t}``
+only when its head reservoir is not in the model. When its head reservoir is in the model, the
+pumping is a transfer in a cascade and does not count against the budget. Let ``K`` be the
+pump-turbines whose head reservoir is not in the model. Spillage does not count against the budget.
 
 ```math
-\\sum_{t \\in w} \\Delta t \\left( \\sum_{u} \\frac{p_{u,t}}{\\eta_u} + \\sum_{k} \\eta^\\text{pump}_k p^\\text{pump}_{k,t} \\right) \\le \\sum_{t \\in w} \\text{EnergyBudgetTimeSeriesParameter}_t + e^\\text{budget}_w
+\\sum_{t \\in w} \\Delta t \\left( \\sum_{u} \\frac{p_{u,t}}{\\eta_u} + \\sum_{k \\in K} \\eta^\\text{pump}_k p^\\text{pump}_{k,t} \\right) \\le \\sum_{t \\in w} \\text{EnergyBudgetTimeSeriesParameter}_t + e^\\text{budget}_w
 ```
 
 With an efficiency below 1 the reservoir budget is used up faster than the energy delivered.
@@ -986,7 +1069,7 @@ For more information check [HydroPowerSimulations Formulations](@ref HydroPowerS
 The specified constraint is formulated as:
 
 ```math
-e^\\text{pump}_t \\le \\text{EnergyCapacityTimeSeriesParameter}_t,
+e^\\text{pump}_t \\le E^\\text{cap}_t,
 ```
 """
 struct EnergyCapacityTimeSeriesLimitsConstraint <: ConstraintType end
@@ -1043,15 +1126,28 @@ of head reservoir ``j`` minus `powerhouse_elevation`, ``f^{Tu}_{jt}`` the flow (
 struct TurbinePowerOutputConstraint <: ConstraintType end
 
 """
-Struct to model reservoir stored volume/head limits
+Struct to model the head limits of `HEAD` reservoirs, in m. See
+[`ReservoirVolumeLimitConstraint`](@ref) for volume reservoirs.
 
 ```math
 h_{t}^{min} \\le h_{t} \\le h_{t}^{max},
 ```
 
-The limits are `storage_level_limits`, converted from m3 to km3 for volume reservoirs.
+The limits are `storage_level_limits`.
 """
 struct ReservoirLevelLimitConstraint <: ConstraintType end
+
+"""
+Struct to model the volume limits of `USABLE_VOLUME` and `TOTAL_VOLUME` reservoirs, in km3.
+See [`ReservoirLevelLimitConstraint`](@ref) for `HEAD` reservoirs.
+
+```math
+v_{t}^{min} \\le v_{t} \\le v_{t}^{max},
+```
+
+The limits are `storage_level_limits`, converted from m3 to km3.
+"""
+struct ReservoirVolumeLimitConstraint <: ConstraintType end
 
 """
 Struct to model the transformation from head to volume constraint
@@ -1529,8 +1625,12 @@ See [`SecurityConstrainedContingencyReserve`](@ref).
 struct PostContingencyBalanceConstraint <: ConstraintType end
 
 """
-A contributing device's post-contingency output stays within its maximum:
-``p_{d,t} + \\Delta_{d,o,t} \\le P^{max}_d``.
+A contributing device's post-contingency output stays within its available maximum:
+``p_{d,t} + \\Delta_{d,o,t} \\le P^{max}_{d,t}``. Under commitment the row is
+``p_{d,t} + \\Delta_{d,o,t} \\le P^{max}_{d,t} u_{d,t}``. Under commitment in a model built
+for recurrent solves, when ``P^{max}_{d,t}`` reads a parameter, the row uses the static
+``P^{max}_d`` instead, and the container with
+`meta = "limit"` holds ``p_{d,t} + \\Delta_{d,o,t} \\le P^{max}_{d,t}``.
 
 See [`SecurityConstrainedContingencyReserve`](@ref).
 """

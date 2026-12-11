@@ -298,8 +298,8 @@ function add_constraints!(
         end
     end
 
-    # A static reserve gets a scalar requirement RHS; a time-varying one scales it by an
-    # attached requirement series (resolved by the model-configured name).
+    # A static reserve has the scalar `requirement` on the right-hand side. A time-varying
+    # reserve uses its requirement series, converted to the system base, in place of it.
     if _has_ts_requirement(model, service)
         if built_for_recurrent_solves(container)
             param_container =

@@ -643,25 +643,59 @@ struct LowerBoundFeedForwardSlack <: VariableType end
 #################################################################################
 
 """
-Struct to dispatch the creation of energy (water) spillage variable representing energy released from a storage/reservoir not injected into the network
+Abstract type for the reservoir variables that get a proportional cost from the
+`HydroReservoirCost` of the reservoir: the target slacks and the spillage.
+"""
+abstract type HydroReservoirCostVariable <: VariableType end
+
+"""
+Abstract type for the water target slacks of a [`HydroWaterModelReservoir`](@ref). The model
+adds them at the last time step only.
+"""
+abstract type HydroWaterTargetSlackVariable <: HydroReservoirCostVariable end
+
+"""
+Struct to dispatch the creation of the water spillage variable of a reservoir under
+[`HydroWaterModelReservoir`](@ref): the water released from the reservoir that does not go
+through a turbine, in m3/s. See [`HydroEnergySpillageVariable`](@ref) for
+[`HydroEnergyModelReservoir`](@ref).
+
+Its cost is the `spillage_cost` of the `PowerSystems.HydroReservoirCost`, per (m3/s)·h: the
+cost of a spillage of 1 m3/s for one hour, not the cost per m3.
 
 Docs abbreviation: ``s``
 """
-struct WaterSpillageVariable <: VariableType end
+struct WaterSpillageVariable <: HydroReservoirCostVariable end
+
+"""
+Struct to dispatch the creation of the spillage variable of a reservoir under
+[`HydroEnergyModelReservoir`](@ref): the energy released from the reservoir that does not go
+through a turbine, as power on the system base. See [`WaterSpillageVariable`](@ref) for
+[`HydroWaterModelReservoir`](@ref).
+
+Its cost is the `spillage_cost` of the `PowerSystems.HydroReservoirCost`, per MWh.
+
+Docs abbreviation: ``s``
+"""
+struct HydroEnergySpillageVariable <: HydroReservoirCostVariable end
 
 """
 Struct to dispatch the creation of a slack variable for energy storage levels < target storage levels
+of a [`HydroEnergyModelReservoir`](@ref). The model adds it only when the `"energy_target"`
+attribute is `true`.
 
 Docs abbreviation: ``e^\\text{shortage}``
 """
-struct HydroEnergyShortageVariable <: VariableType end
+struct HydroEnergyShortageVariable <: HydroReservoirCostVariable end
 
 """
 Struct to dispatch the creation of a slack variable for energy storage levels > target storage levels
+of a [`HydroEnergyModelReservoir`](@ref). The model adds it only when the `"energy_target"`
+attribute is `true`.
 
 Docs abbreviation: ``e^\\text{surplus}``
 """
-struct HydroEnergySurplusVariable <: VariableType end
+struct HydroEnergySurplusVariable <: HydroReservoirCostVariable end
 
 """
 Struct to dispatch the creation of a slack variable for shortage on balance constraints
@@ -689,22 +723,59 @@ Docs abbreviation: ``e^\\text{budget}``
 struct HydroBudgetSlackVariable <: VariableType end
 
 """
-Struct to dispatch the creation of a slack variable for water storage levels < target storage levels.
-The slack is in the unit of the reservoir's level variable: m for `HEAD` reservoirs, km3 for volume reservoirs.
-`level_shortage_cost` is per m or per m3 of level data.
+Struct to dispatch the creation of a slack variable for head levels < target head levels of
+`HEAD` reservoirs, in m. `level_shortage_cost` is per m. See
+[`HydroWaterVolumeShortageVariable`](@ref) for volume reservoirs.
 
 Docs abbreviation: ``l^\\text{shortage}``
 """
-struct HydroWaterShortageVariable <: VariableType end
+struct HydroWaterShortageVariable <: HydroWaterTargetSlackVariable end
 
 """
-Struct to dispatch the creation of a slack variable for water storage levels > target storage levels.
-The slack is in the unit of the reservoir's level variable: m for `HEAD` reservoirs, km3 for volume reservoirs.
-`level_surplus_cost` is per m or per m3 of level data.
+Struct to dispatch the creation of a slack variable for head levels > target head levels of
+`HEAD` reservoirs, in m. `level_surplus_cost` is per m. See
+[`HydroWaterVolumeSurplusVariable`](@ref) for volume reservoirs.
 
 Docs abbreviation: ``l^\\text{surplus}``
 """
-struct HydroWaterSurplusVariable <: VariableType end
+struct HydroWaterSurplusVariable <: HydroWaterTargetSlackVariable end
+
+"""
+Struct to dispatch the creation of a slack variable for volumes < target volumes of
+`USABLE_VOLUME` and `TOTAL_VOLUME` reservoirs, in km3. `level_shortage_cost` is per m3. See
+[`HydroWaterShortageVariable`](@ref) for `HEAD` reservoirs.
+
+Docs abbreviation: ``v^\\text{shortage}``
+"""
+struct HydroWaterVolumeShortageVariable <: HydroWaterTargetSlackVariable end
+
+"""
+Struct to dispatch the creation of a slack variable for volumes > target volumes of
+`USABLE_VOLUME` and `TOTAL_VOLUME` reservoirs, in km3. `level_surplus_cost` is per m3. See
+[`HydroWaterSurplusVariable`](@ref) for `HEAD` reservoirs.
+
+Docs abbreviation: ``v^\\text{surplus}``
+"""
+struct HydroWaterVolumeSurplusVariable <: HydroWaterTargetSlackVariable end
+
+"""
+Struct to dispatch the creation of the slack variable of a
+[`ReservoirTargetFeedforward`](@ref) with a `HydroReservoirVolumeVariable` source: volume <
+target volume, in km3. The feedforward `penalty_cost` is per km3.
+
+Docs abbreviation: ``v^\\text{ff,shortage}``
+"""
+struct ReservoirVolumeTargetShortageVariable <: VariableType end
+
+"""
+Struct to dispatch the creation of the slack variable of a
+[`ReservoirTargetFeedforward`](@ref) with an `EnergyVariable` source: energy < target energy,
+in system base energy. It is separate from the formulation's
+[`HydroEnergyShortageVariable`](@ref), so its only cost is the feedforward `penalty_cost`.
+
+Docs abbreviation: ``e^\\text{ff,shortage}``
+"""
+struct ReservoirEnergyTargetShortageVariable <: VariableType end
 
 """
 Struct to dispatch the creation of a variable for turbined flow rate (in m3/s).
@@ -953,8 +1024,14 @@ convert_output_to_natural_units(::Type{PowerAboveMinimumVariable}) = true
 convert_output_to_natural_units(::Type{ActivePowerInVariable}) = true
 convert_output_to_natural_units(::Type{ActivePowerOutVariable}) = true
 convert_output_to_natural_units(::Type{EnergyVariable}) = true
+convert_output_to_natural_units(::Type{HydroEnergySpillageVariable}) = true
+convert_output_to_natural_units(::Type{HydroEnergyShortageVariable}) = true
+convert_output_to_natural_units(::Type{HydroEnergySurplusVariable}) = true
+convert_output_to_natural_units(::Type{HydroBalanceShortageVariable}) = true
+convert_output_to_natural_units(::Type{HydroBalanceSurplusVariable}) = true
 # A budget slack is energy on the system base.
 convert_output_to_natural_units(::Type{HydroBudgetSlackVariable}) = true
+convert_output_to_natural_units(::Type{ReservoirEnergyTargetShortageVariable}) = true
 convert_output_to_natural_units(::Type{ReactivePowerVariable}) = true
 convert_output_to_natural_units(::Type{ActivePowerReserveVariable}) = true
 convert_output_to_natural_units(::Type{ServiceRequirementVariable}) = true

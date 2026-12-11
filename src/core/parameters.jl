@@ -35,13 +35,13 @@ struct ActivePowerInTimeSeriesParameter <: TimeSeriesParameter end
 IOM.scaled_by_component_status(::Type{ActivePowerInTimeSeriesParameter}) = true
 
 """
-Parameter to define active power in time series
+Parameter to define the shift-up time series
 """
 struct ShiftUpActivePowerTimeSeriesParameter <: TimeSeriesParameter end
 IOM.scaled_by_component_status(::Type{ShiftUpActivePowerTimeSeriesParameter}) = true
 
 """
-Parameter to define active power in time series
+Parameter to define the shift-down time series
 """
 struct ShiftDownActivePowerTimeSeriesParameter <: TimeSeriesParameter end
 IOM.scaled_by_component_status(::Type{ShiftDownActivePowerTimeSeriesParameter}) = true
@@ -83,15 +83,18 @@ Abstract type for the per-step minimum active power parameters.
 abstract type AbstractMinActivePowerParameter <: LeftHandSideTimeSeriesParameter end
 
 """
-Per-step minimum active power of a device, as a fraction of its maximum active power. The
-value enters the lower limit rows as a fixed coefficient. Default time series name:
-`"min_active_power"`.
+Per-step minimum active power of a device. The series is labeled active power, in MW, `SU`,
+or `CU`. A `CU` value is a fraction of `base_power`, not of the maximum active power. The
+model converts it to the system base, and it enters the lower limit rows as a fixed
+coefficient. Default time series name: `"min_active_power"`.
 """
 struct MinActivePowerTimeSeriesParameter <: AbstractMinActivePowerParameter end
 
 """
-Per-step minimum pump input power of a `HydroPumpTurbine`, as a fraction of its maximum pump
-power. Default time series name: `"min_active_power_pump"`.
+Per-step minimum pump input power of a `HydroPumpTurbine`. The series is labeled active power,
+in MW, `SU`, or `CU`. A `CU` value is a fraction of `base_power`, not of the maximum pump
+power. The model converts it to the system base. Default time series name:
+`"min_active_power_pump"`.
 """
 struct MinActivePowerInTimeSeriesParameter <: AbstractMinActivePowerParameter end
 
@@ -199,10 +202,17 @@ reservoir. The series is energy per time step (MWh).
 struct EnergyBudgetTimeSeriesParameter <: TimeSeriesParameter end
 
 """
-Parameter to define water storage target level time series for hydro reservoirs.
-The series is labelled `head` (m) for `HEAD` reservoirs and `volume` (m3 or any volume unit) for volume reservoirs.
+Parameter to define the head target time series of `HEAD` reservoirs. The series is labelled
+`head` (m). See [`WaterVolumeTargetTimeSeriesParameter`](@ref) for volume reservoirs.
 """
 struct WaterTargetTimeSeriesParameter <: TimeSeriesParameter end
+
+"""
+Parameter to define the volume target time series of `USABLE_VOLUME` and `TOTAL_VOLUME`
+reservoirs. The series is labelled `volume` (m3 or any volume unit). The model takes it in
+km3. See [`WaterTargetTimeSeriesParameter`](@ref) for `HEAD` reservoirs.
+"""
+struct WaterVolumeTargetTimeSeriesParameter <: TimeSeriesParameter end
 
 """
 Parameter to define water budget time series for hydro reservoirs.
@@ -211,19 +221,25 @@ The timeseries must be specified in average water flow in cubic meters per secon
 struct WaterBudgetTimeSeriesParameter <: TimeSeriesParameter end
 
 """
-Parameter to define energy inflow to storage or reservoir time series
+Parameter to define the water inflow time series of a reservoir under
+[`HydroWaterModelReservoir`](@ref), in m3/s. See
+[`HydroEnergyInflowTimeSeriesParameter`](@ref) for [`HydroEnergyModelReservoir`](@ref).
 """
 struct InflowTimeSeriesParameter <: TimeSeriesParameter end
 
 """
-Parameter to define energy outflow from storage or reservoir time series
+Parameter to define the inflow time series of a reservoir under
+[`HydroEnergyModelReservoir`](@ref). The series is power. The model takes it on the system
+base. See [`InflowTimeSeriesParameter`](@ref) for [`HydroWaterModelReservoir`](@ref).
 """
-struct OutflowTimeSeriesParameter <: TimeSeriesParameter end
+struct HydroEnergyInflowTimeSeriesParameter <: TimeSeriesParameter end
 
 """
-Parameter to define energy capacity limits for hydro pump-turbine time series
+Parameter to define the water outflow time series of a reservoir under
+[`HydroWaterModelReservoir`](@ref), in m3/s. The model subtracts it from the reservoir volume
+in `ReservoirInventoryConstraint`. [`HydroEnergyModelReservoir`](@ref) does not use it.
 """
-struct EnergyCapacityTimeSeriesParameter <: TimeSeriesParameter end
+struct OutflowTimeSeriesParameter <: TimeSeriesParameter end
 
 """
 Reserve offer links of a device: its `reserve_offer_links` series, Int64 `[time step, block,
@@ -235,13 +251,25 @@ sums, so the container holds `Float64`.
 struct ReserveOfferLinkParameter <: IOM.LeftHandSideTimeSeriesParameter end
 
 """
-Reservoir energy target read from the system state
+Reservoir energy target read from the system state, in system base energy. A
+[`ReservoirTargetFeedforward`](@ref) with an `EnergyVariable` source builds it.
 """
 struct ReservoirTargetParameter <: VariableValueParameter end
 """
-Reservoir energy limit read from the system state
+Reservoir energy limit read from the system state, in system base energy. A
+[`ReservoirLimitFeedforward`](@ref) with an `EnergyVariable` source builds it.
 """
 struct ReservoirLimitParameter <: VariableValueParameter end
+"""
+Reservoir volume target read from the system state, in km3. A
+[`ReservoirTargetFeedforward`](@ref) with a `HydroReservoirVolumeVariable` source builds it.
+"""
+struct ReservoirVolumeTargetParameter <: VariableValueParameter end
+"""
+Reservoir volume limit read from the system state, in km3. A
+[`ReservoirLimitFeedforward`](@ref) with a `HydroReservoirVolumeVariable` source builds it.
+"""
+struct ReservoirVolumeLimitParameter <: VariableValueParameter end
 
 """
 Hydro energy usage limit read from the system state
@@ -329,12 +357,13 @@ struct AvailableStatusChangeCountdownParameter <: EventParameter end
 #################################################################################
 
 "Time-series parameter for the maximum active power available from a hybrid system's
-renewable subcomponent, normalized by the renewable unit's `max_active_power` rating."
+renewable subcomponent. The series is labeled active power, in MW or `SU`. The model rejects
+a series in `CU`."
 struct HybridRenewableActivePowerTimeSeriesParameter <: TimeSeriesParameter end
 IOM.scaled_by_component_status(::Type{HybridRenewableActivePowerTimeSeriesParameter}) = true
 
-"Time-series parameter for a hybrid system's electric-load subcomponent demand,
-normalized by the load's `max_active_power`."
+"Time-series parameter for a hybrid system's electric-load subcomponent demand. The series
+is labeled active power, in MW or `SU`. The model rejects a series in `CU`."
 struct HybridElectricLoadTimeSeriesParameter <: TimeSeriesParameter end
 IOM.scaled_by_component_status(::Type{HybridElectricLoadTimeSeriesParameter}) = true
 
@@ -395,6 +424,7 @@ convert_output_to_natural_units(::Type{ReservoirTargetParameter}) = true
 convert_output_to_natural_units(::Type{EnergyTargetTimeSeriesParameter}) = true
 convert_output_to_natural_units(::Type{EnergyBudgetTimeSeriesParameter}) = true
 convert_output_to_natural_units(::Type{InflowTimeSeriesParameter}) = false
+convert_output_to_natural_units(::Type{HydroEnergyInflowTimeSeriesParameter}) = true
 convert_output_to_natural_units(::Type{OutflowTimeSeriesParameter}) = false
 convert_output_to_natural_units(::Type{HybridRenewableActivePowerTimeSeriesParameter}) =
     true
