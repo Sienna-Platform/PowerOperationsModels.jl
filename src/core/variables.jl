@@ -1015,3 +1015,13 @@ turbine with a `PSY.DuctFiring`. Created by [`SharedHRSGHeatBalance`](@ref).
 struct DuctFiringVariable <: VariableType end
 
 convert_output_to_natural_units(::Type{DuctFiringVariable}) = true
+
+"""
+One segment of a piecewise duct firing curve, in system base, between zero and the
+segment's width. Keyed on `PSY.CombinedCycleBlock` by `(steam turbine, segment, time)`;
+the segments sum to the [`DuctFiringVariable`](@ref). Created by
+[`SharedHRSGHeatBalance`](@ref).
+"""
+struct DuctFiringSegmentVariable <: SparseVariableType end
+
+should_write_resulting_value(::Type{DuctFiringSegmentVariable}) = false

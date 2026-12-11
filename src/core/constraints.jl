@@ -1590,6 +1590,17 @@ d_{s,t} \\le \\frac{D^\\text{max}_s}{N_s} \\sum_{g} u_{g,t}
 struct DuctFiringLimitConstraint <: ConstraintType end
 
 """
+Duct firing of a steam turbine (CA) with a piecewise duct curve, split into one
+[`DuctFiringSegmentVariable`](@ref) per segment of the curve. Keyed on
+`PSY.CombinedCycleBlock`.
+
+```math
+d_{s,t} = \\sum_k \\delta_{s,k,t}, \\quad 0 \\le \\delta_{s,k,t} \\le x_{s,k+1} - x_{s,k}
+```
+"""
+struct DuctFiringSegmentConstraint <: ConstraintType end
+
+"""
 Commitment link of a steam turbine (CA) of a `PSY.CombinedCycleBlock`: it can only be on
 when at least one CT of the HRSGs that feed it is on. Keyed on `PSY.CombinedCycleBlock`.
 

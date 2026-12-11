@@ -891,19 +891,21 @@ Attach one with `set_plant_model!(template, CombinedCycleBlock, SharedHRSGHeatBa
 Each HRSG pools the heat recovered from the fuel of its committed CTs, and each steam turbine (CA) draws the heat its HEAT `EnergyInputCurve` needs from the HRSGs that feed it.
 Every plant variable and row is keyed on `PSY.CombinedCycleBlock`.
 
-| Piece                               | Rows                                                                                           |
-|:----------------------------------- |:---------------------------------------------------------------------------------------------- |
-| `HRSGHeatAllocationVariable`        | ``q_{s,h,t} \ge 0``, one per HRSG and steam turbine it feeds                                   |
-| `DuctFiringVariable`                | ``d_{s,t} \ge 0``, one per steam turbine with a `PSY.DuctFiring`                               |
-| `HRSGHeatBalanceConstraint`         | ``\sum_s q_{s,h,t} \le \sum_{g \in G_h} (\eta F_{g,t} - \ell u_{g,t})``                        |
-| `SteamHeatDrawConstraint`           | ``\sum_h q_{s,h,t} = H_s(p_{s,t} - d_{s,t}, u_{s,t})``                                         |
-| `SteamHeatOnlyRangeConstraint`      | ``P^\text{min}_s u_{s,t} \le p_{s,t} - d_{s,t} \le (P^\text{max}_s - D^\text{max}_s) u_{s,t}`` |
-| `DuctFiringLimitConstraint`         | ``d_{s,t} \le \frac{D^\text{max}_s}{N_s} \sum_g u_{g,t}``                                      |
-| `CombinedCycleCommitmentConstraint` | ``u_{s,t} \le \sum_g u_{g,t}``                                                                 |
+| Piece                               | Rows                                                                                                              |
+|:----------------------------------- |:----------------------------------------------------------------------------------------------------------------- |
+| `HRSGHeatAllocationVariable`        | ``q_{s,h,t} \ge 0``, one per HRSG and steam turbine it feeds                                                      |
+| `DuctFiringVariable`                | ``d_{s,t} \ge 0``, one per steam turbine with a `PSY.DuctFiring`                                                  |
+| `HRSGHeatBalanceConstraint`         | ``\sum_s q_{s,h,t} \le \sum_{g \in G_h} (\eta F_{g,t} - \ell u_{g,t})``                                           |
+| `SteamHeatDrawConstraint`           | ``\sum_h q_{s,h,t} = H_s(p_{s,t} - d_{s,t}, u_{s,t})``                                                            |
+| `SteamHeatOnlyRangeConstraint`      | ``P^\text{min}_s u_{s,t} \le p_{s,t} - d_{s,t} \le (P^\text{max}_s - D^\text{max}_s) u_{s,t}``                    |
+| `DuctFiringLimitConstraint`         | ``d_{s,t} \le \frac{D^\text{max}_s}{N_s} \sum_g u_{g,t}``                                                         |
+| `DuctFiringSegmentConstraint`       | ``d_{s,t} = \sum_k \delta_{s,k,t}``, ``0 \le \delta_{s,k,t} \le x_{s,k+1} - x_{s,k}``, piecewise duct curves only |
+| `CombinedCycleCommitmentConstraint` | ``u_{s,t} \le \sum_g u_{g,t}``                                                                                    |
 
 ``F_g`` is the CT's fuel from its FUEL curve, ``\eta`` the block's `heat_recovery_to_steam_factor` and ``\ell`` its `hrsg_heat_loss`.
 ``H_s`` is the steam turbine's HEAT curve, and ``N_s`` the number of CTs mapped to the HRSGs that feed it.
 Duct fuel is priced at the duct curve's fuel price into the block's `FuelConsumptionExpression`, `FuelCostExpression` and the objective.
+A piecewise duct curve splits ``d_s`` into one `DuctFiringSegmentVariable` ``\delta_{s,k}`` per segment, each priced at its own slope; the curve must be convex, so the segments fill in order without binaries.
 
 A steam turbine in the block must have a zero heat price, since its CTs' fuel already pays for its heat.
 Its own `HeatConsumptionExpression` counts all its output, duct-fired or not; see [Combined Cycle Accounting](@ref combined_cycle_accounting) for what each output counts and how to get plant totals.

@@ -26,7 +26,7 @@ function construct_plant!(
     for data in blocks, hrsg in data.hrsgs, ct in hrsg.cts
         check_exhaust_covers_heat_loss(container, devices_template, exhaust, data.block, ct)
         add_exhaust_sos2!(container, devices_template, exhaust, data.block, ct,
-            PSY.get_value_curve(member_energy_input_curve(ct)))
+            member_value_curve(member_energy_input_curve(ct)))
     end
     add_constraints!(
         container, HRSGHeatBalanceConstraint, blocks, devices_template, exhaust)

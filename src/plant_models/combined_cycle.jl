@@ -160,14 +160,38 @@ member_energy_input_curve(device::PSY.ThermalGen, cost) = throw(
     ),
 )
 
+# The value curve the exhaust and heat rows read. A piecewise incremental curve is read as
+# the point curve its device model builds its piecewise weights on.
+member_value_curve(curve::PSY.EnergyInputCurve) =
+    member_value_curve(PSY.get_value_curve(curve))
+member_value_curve(value_curve::IS.ValueCurve) = value_curve
+member_value_curve(value_curve::PSY.PiecewiseIncrementalCurve) =
+    IS.InputOutputCurve(value_curve)
+
+# A piecewise incremental curve needs its input at the first breakpoint to place the rest.
+check_initial_input(::String, ::IS.ValueCurve) = nothing
+function check_initial_input(owner::String, curve::PSY.PiecewiseIncrementalCurve)
+    if isnothing(IS.get_initial_input(curve))
+        throw(
+            ArgumentError(
+                "$owner has a PiecewiseIncrementalCurve with no initial_input; " *
+                "SharedHRSGHeatBalance needs the energy input at its first breakpoint",
+            ),
+        )
+    end
+    return
+end
+
+member_where(device::PSY.ThermalGen) = "Combined cycle member $(PSY.get_name(device))"
+
 # Exhaust and heat lines are read from linear and piecewise point curves only.
 check_member_value_curve(::PSY.ThermalGen, ::PSY.LinearCurve) = nothing
 check_member_value_curve(::PSY.ThermalGen, ::PSY.PiecewisePointCurve) = nothing
 check_member_value_curve(device::PSY.ThermalGen, curve::IS.ValueCurve) = throw(
     ArgumentError(
         "Combined cycle member $(PSY.get_name(device)) has a $(nameof(typeof(curve))) " *
-        "energy input curve; SharedHRSGHeatBalance accepts LinearCurve and " *
-        "PiecewisePointCurve",
+        "energy input curve; SharedHRSGHeatBalance accepts LinearCurve, " *
+        "PiecewisePointCurve and PiecewiseIncrementalCurve",
     ),
 )
 
@@ -206,13 +230,14 @@ end
 function check_duct_firing(block::PSY.CombinedCycleBlock, ca::PSY.ThermalGen)
     duct = PSY.get_duct_firing(block, ca)
     curve = PSY.get_energy_input_curve(duct)
-    where_ = "Duct firing of steam turbine $(PSY.get_name(ca)) in block $(PSY.get_name(block))"
-    value_curve = PSY.get_value_curve(curve)
-    _check_duct_value_curve(where_, value_curve)
+    where_ = duct_where(block, ca)
+    check_initial_input(where_, PSY.get_value_curve(curve))
+    value_curve = member_value_curve(curve)
+    check_duct_curve(where_, value_curve)
     unsupported = String[]
     iszero(PSY.get_active_power_limits(duct).min) ||
         push!(unsupported, "a positive minimum")
-    iszero(PSY.get_constant_term(value_curve)) || push!(unsupported, "a no-load fuel")
+    iszero(duct_no_load(value_curve)) || push!(unsupported, "a no-load fuel")
     _is_zero_curve(PSY.get_vom_cost(curve)) || push!(unsupported, "a VOM cost")
     _is_zero_curve(PSY.get_startup_energy_input_offtake(curve)) ||
         push!(unsupported, "a startup offtake")
@@ -225,7 +250,7 @@ function check_duct_firing(block::PSY.CombinedCycleBlock, ca::PSY.ThermalGen)
             ),
         )
     end
-    _check_duct_steam_curve(block, ca, PSY.get_value_curve(member_energy_input_curve(ca)))
+    _check_duct_steam_curve(block, ca, member_value_curve(member_energy_input_curve(ca)))
     return
 end
 
@@ -243,10 +268,42 @@ _check_duct_steam_curve(
     ),
 )
 
-_check_duct_value_curve(::String, ::PSY.LinearCurve) = nothing
-_check_duct_value_curve(where_::String, curve::IS.ValueCurve) = throw(
-    ArgumentError("$where_ has a $(nameof(typeof(curve))); it must be a LinearCurve"),
+duct_where(block::PSY.CombinedCycleBlock, ca::PSY.ThermalGen) =
+    "Duct firing of steam turbine $(PSY.get_name(ca)) in block $(PSY.get_name(block))"
+
+# The duct fuel is any convex curve from zero output. Priced fuel fills its segments in
+# slope order, so they need no binaries.
+check_duct_curve(::String, ::PSY.LinearCurve) = nothing
+function check_duct_curve(where_::String, curve::PSY.PiecewisePointCurve)
+    if !IS.is_convex(curve)
+        throw(
+            ArgumentError(
+                "$where_ has a non-convex curve; SharedHRSGHeatBalance needs its slopes " *
+                "to not decrease",
+            ),
+        )
+    end
+    x0 = first(PSY.get_x_coords(IS.get_function_data(curve)))
+    if !iszero(x0)
+        throw(
+            ArgumentError(
+                "$where_ has a curve that starts at $(x0), not at zero output, where the " *
+                "duct firing starts",
+            ),
+        )
+    end
+    return
+end
+check_duct_curve(where_::String, curve::IS.ValueCurve) = throw(
+    ArgumentError(
+        "$where_ has a $(nameof(typeof(curve))); it must be a LinearCurve, " *
+        "PiecewisePointCurve or PiecewiseIncrementalCurve",
+    ),
 )
+
+duct_no_load(curve::PSY.LinearCurve) = PSY.get_constant_term(curve)
+duct_no_load(curve::PSY.PiecewisePointCurve) =
+    first(PSY.get_points(IS.get_function_data(curve))).y
 
 _is_zero_curve(curve::PSY.LinearCurve) =
     iszero(PSY.get_proportional_term(curve)) && iszero(PSY.get_constant_term(curve))
@@ -316,15 +373,17 @@ function validate_combined_cycle_block(data::CombinedCycleBlockData, exhaust::Ex
     for hrsg in data.hrsgs, ct in hrsg.cts
         curve = member_energy_input_curve(ct)
         check_input_type(ct, curve, PSY.EnergyInputType.FUEL, "CT")
-        check_member_value_curve(ct, PSY.get_value_curve(curve))
-        check_exhaust_curve(exhaust, block, ct, PSY.get_value_curve(curve))
+        check_initial_input(member_where(ct), PSY.get_value_curve(curve))
+        check_member_value_curve(ct, member_value_curve(curve))
+        check_exhaust_curve(exhaust, block, ct, member_value_curve(curve))
         push!(curves, curve)
     end
     for (ca, _) in steam_units(data)
         curve = member_energy_input_curve(ca)
         check_input_type(ca, curve, PSY.EnergyInputType.HEAT, "steam turbine")
         check_steam_heat_price(block, ca, curve)
-        check_member_value_curve(ca, PSY.get_value_curve(curve))
+        check_initial_input(member_where(ca), PSY.get_value_curve(curve))
+        check_member_value_curve(ca, member_value_curve(curve))
         push!(curves, curve)
         if PSY.has_duct_firing(block, ca)
             check_duct_firing(block, ca)
@@ -497,7 +556,7 @@ function exhaust_on_status(
     ct::PSY.ThermalGen,
     t::Int,
 )
-    value_curve = PSY.get_value_curve(member_energy_input_curve(ct))
+    value_curve = member_value_curve(member_energy_input_curve(ct))
     return exhaust_on_status(container, devices_template, ct, value_curve, t)
 end
 
@@ -586,7 +645,7 @@ function energy_input_terms(
 )
     curve = member_energy_input_curve(device)
     return energy_input_terms(
-        container, devices_template, device, curve, PSY.get_value_curve(curve), power, t)
+        container, devices_template, device, curve, member_value_curve(curve), power, t)
 end
 
 function energy_input_terms(
@@ -662,7 +721,7 @@ function exhaust_terms(
 )
     curve = member_energy_input_curve(ct)
     return exhaust_terms(container, devices_template, exhaust, ct, curve,
-        PSY.get_value_curve(curve), power, t)
+        member_value_curve(curve), power, t)
 end
 
 exhaust_terms(
@@ -763,7 +822,7 @@ function lowest_exhaust_fuel(
 )
     curve = member_energy_input_curve(ct)
     return lowest_exhaust_fuel(
-        container, devices_template, exhaust, ct, curve, PSY.get_value_curve(curve))
+        container, devices_template, exhaust, ct, curve, member_value_curve(curve))
 end
 
 function lowest_exhaust_fuel(
@@ -1094,8 +1153,7 @@ function check_heat_only_range(
     end
     throw(
         IS.ConflictingInputsError(
-            "Duct firing of steam turbine $(PSY.get_name(ca)) in block " *
-            "$(PSY.get_name(block)) leaves at most $(heat_only_mw) MW from recovered " *
+            "$(duct_where(block, ca)) leaves at most $(heat_only_mw) MW from recovered " *
             "heat, below the turbine's minimum of $(pmin_mw) MW; $(reason)",
         ),
     )
@@ -1135,6 +1193,15 @@ function add_duct_firing!(
     )
     fuel_cost = add_expression_container!(
         container, FuelCostExpression, PSY.CombinedCycleBlock, names, time_steps)
+    segmented = [
+        PSY.get_name(ca) for
+        (block, ca, _) in units if has_duct_segments(duct_curve(block, ca))
+    ]
+    if !isempty(segmented)
+        add_constraints_container!(
+            container, DuctFiringSegmentConstraint, PSY.CombinedCycleBlock, segmented,
+            time_steps)
+    end
     base_power = get_global_normalization_constant(container)
     dt = IOM.get_resolution_in_hours(container)
     for (block, ca, feeding) in units
@@ -1149,8 +1216,6 @@ function add_duct_firing!(
         heat_only_max = PSY.get_active_power_limits(ca, u"SU").max - duct_max
         check_heat_only_range(block, ca, heat_only_max, pmin, base_power,
             !has_constant_commitment(container, devices_template, ca))
-        fuel_rate = system_slope(container, ca, curve) * dt
-        price = IS.get_energy_input_cost(curve)
         for t in time_steps
             d = duct_firing_power(container, ca, t)
             heat_only = heat_only_power(container, devices_template, block, ca, t)
@@ -1165,10 +1230,104 @@ function add_duct_firing!(
             lower[name, t] = JuMP.@constraint(jump_model, heat_only - pmin[t] * on >= 0.0)
             upper[name, t] =
                 JuMP.@constraint(jump_model, heat_only - heat_only_max * on <= 0.0)
-            JuMP.add_to_expression!(fuel_use[name, t], fuel_rate, d)
-            JuMP.add_to_expression!(fuel_cost[name, t], fuel_rate * price, d)
-            add_to_objective_invariant_expression!(container, fuel_rate * price * d)
         end
+        add_duct_fuel!(
+            container,
+            block,
+            ca,
+            curve,
+            duct_curve(block, ca),
+            fuel_use,
+            fuel_cost,
+        )
+    end
+    return
+end
+
+duct_curve(block::PSY.CombinedCycleBlock, ca::PSY.ThermalGen) =
+    member_value_curve(PSY.get_energy_input_curve(PSY.get_duct_firing(block, ca)))
+
+has_duct_segments(::PSY.LinearCurve) = false
+has_duct_segments(::PSY.PiecewisePointCurve) = true
+
+# Duct fuel and its cost, per time step, at the duct output.
+function add_duct_fuel!(
+    container::OptimizationContainer,
+    ::PSY.CombinedCycleBlock,
+    ca::PSY.ThermalGen,
+    curve::PSY.EnergyInputCurve,
+    ::PSY.LinearCurve,
+    fuel_use,
+    fuel_cost,
+)
+    name = PSY.get_name(ca)
+    fuel_rate = system_slope(container, ca, curve) * IOM.get_resolution_in_hours(container)
+    price = IS.get_energy_input_cost(curve)
+    for t in get_time_steps(container)
+        d = duct_firing_power(container, ca, t)
+        JuMP.add_to_expression!(fuel_use[name, t], fuel_rate, d)
+        JuMP.add_to_expression!(fuel_cost[name, t], fuel_rate * price, d)
+        add_to_objective_invariant_expression!(container, fuel_rate * price * d)
+    end
+    return
+end
+
+# One segment variable per slope, `d = sum_k delta_k`. A convex curve with priced fuel fills
+# the segments in slope order; at a zero price any split costs the same.
+function add_duct_fuel!(
+    container::OptimizationContainer,
+    block::PSY.CombinedCycleBlock,
+    ca::PSY.ThermalGen,
+    curve::PSY.EnergyInputCurve,
+    value_curve::PSY.PiecewisePointCurve,
+    fuel_use,
+    fuel_cost,
+)
+    name = PSY.get_name(ca)
+    data = IOM.get_piecewise_pointcurve_per_system_unit(
+        IS.get_function_data(value_curve),
+        units_scaling_multiplier(container, ca, curve))
+    x = PSY.get_x_coords(data)
+    slopes = IS.get_slopes(data)
+    base_power = get_global_normalization_constant(container)
+    duct_max_mw = PSY.get_active_power_limits(PSY.get_duct_firing(block, ca)).max
+    if last(x) * base_power < duct_max_mw && !isapprox(last(x) * base_power, duct_max_mw)
+        throw(
+            IS.ConflictingInputsError(
+                "$(duct_where(block, ca)) has a curve that ends at " *
+                "$(round(last(x) * base_power; digits = 3)) MW, below the duct maximum of " *
+                "$(duct_max_mw) MW",
+            ),
+        )
+    end
+    dt = IOM.get_resolution_in_hours(container)
+    price = IS.get_energy_input_cost(curve)
+    jump_model = get_jump_model(container)
+    segments =
+        lazy_container_addition!(
+            container,
+            DuctFiringSegmentVariable,
+            PSY.CombinedCycleBlock,
+        )
+    link = get_constraint(container, DuctFiringSegmentConstraint, PSY.CombinedCycleBlock)
+    for t in get_time_steps(container)
+        total = JuMP.AffExpr(0.0)
+        for k in eachindex(slopes)
+            delta =
+                segments[(name, k, t)] = JuMP.@variable(
+                    jump_model,
+                    base_name = "DuctFiringSegmentVariable_CombinedCycleBlock_{$(name), $(k), $(t)}",
+                    lower_bound = 0.0,
+                    upper_bound = x[k + 1] - x[k],
+                )
+            JuMP.add_to_expression!(total, delta)
+            rate = slopes[k] * dt
+            JuMP.add_to_expression!(fuel_use[name, t], rate, delta)
+            JuMP.add_to_expression!(fuel_cost[name, t], rate * price, delta)
+            add_to_objective_invariant_expression!(container, rate * price * delta)
+        end
+        link[name, t] =
+            JuMP.@constraint(jump_model, duct_firing_power(container, ca, t) - total == 0.0)
     end
     return
 end
