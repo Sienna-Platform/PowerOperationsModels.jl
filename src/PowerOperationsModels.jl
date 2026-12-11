@@ -252,6 +252,7 @@ include("core/constraints.jl")
 include("core/auxiliary_variables.jl")
 include("core/parameters.jl")
 include("core/formulations.jl")
+include("core/plant_model.jl")
 include("core/bilinear_configs.jl")
 include("core/network_formulations.jl")
 include("core/topology_schedule.jl")
@@ -319,6 +320,9 @@ include("static_injector_models/shunt_constructor.jl")
 include("utils/psy_utils.jl")
 include("static_injector_models/hydro_generation.jl")
 include("static_injector_models/hydrogeneration_constructor.jl")
+include("plant_models/plant_constructor.jl")
+include("plant_models/hydro_plant.jl")
+include("plant_models/hydro_plant_constructor.jl")
 
 # Energy Storage Models
 include("energy_storage_models/storage_models.jl")
@@ -735,6 +739,7 @@ export ReservoirEnergyTargetShortageVariable
 export HydroReservoirHeadVariable
 export HydroReservoirVolumeVariable
 export HydroTurbineFlowRateVariable
+export UnitGroupLoadingVariable
 export HydroBalanceShortageVariable
 export HydroBalanceSurplusVariable
 export HydroBudgetSlackVariable
@@ -784,6 +789,8 @@ export FeedforwardIntegralLimitConstraint
 export FeedforwardVolumeTargetConstraint
 export FeedforwardVolumeLimitConstraint
 export FeedForwardHydroUsageLimitConstraint
+export UnitCommitmentOrderConstraint
+export EqualUnitLoadingConstraint
 
 ####### Hydro Expressions ########
 export HydroServedReserveUpExpression
@@ -965,6 +972,12 @@ export ShutDownCostExpression
 export FixedCostExpression
 export VOMCostExpression
 export CurtailmentCostExpression
+export PlantModel
+export set_plant_model!
+export get_plant_models
+export construct_plant!
+export AbstractPlantFormulation
+export EqualUnitLoading
 export FuelConsumptionExpression
 export ActivePowerRangeExpressionLB
 export ActivePowerRangeExpressionUB
