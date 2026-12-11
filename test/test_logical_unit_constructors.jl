@@ -578,6 +578,7 @@ function fuel_curve_system(
     value_curve;
     logical::Bool,
     energy_input_type = PSY.EnergyInputType.FUEL,
+    energy_input_cost_units = u"USD/MMBtu",
 )
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
     PSY.set_operation_cost!(
@@ -585,7 +586,7 @@ function fuel_curve_system(
         PSY.ThermalGenerationCost(;
             variable_operation_cost = PSY.EnergyInputCurve(;
                 value_curve, energy_input_units = PSY.MMBtu, energy_input_cost = 2.0,
-                energy_input_type,
+                energy_input_cost_units, energy_input_type,
             ),
             fixed = 0.0, start_up = 0.0, shut_down = 0.0,
         ),
@@ -643,6 +644,26 @@ end
     @test build!(model; output_dir) == IOM.ModelBuildStatus.FAILED
     @test occursin(
         "LogicalGenerationUnit Alta has a HEAT EnergyInputCurve; logical units take FUEL only.",
+        read(joinpath(output_dir, "operation_problem.log"), String),
+    )
+end
+
+@testset "A logical unit priced per another energy unit is refused until POM converts" begin
+    sys = fuel_curve_system(
+        PSY.LinearCurve(1.0, 3.0);
+        logical = true,
+        energy_input_cost_units = u"USD/GJ",
+    )
+    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    delete!(IOM.get_device_models(template), :ThermalStandard)
+    set_device_model!(
+        template, DeviceModel(PSY.LogicalGenerationUnit, LogicalUnitStandardCommitment),
+    )
+    model = DecisionModel(template, sys; optimizer = TWIN_OPTIMIZER)
+    output_dir = mktempdir()
+    @test build!(model; output_dir) == IOM.ModelBuildStatus.FAILED
+    @test occursin(
+        "LogicalGenerationUnit Alta prices its energy input in USD GJ^-1 but its curve counts MMBtu",
         read(joinpath(output_dir, "operation_problem.log"), String),
     )
 end
