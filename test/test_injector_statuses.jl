@@ -278,8 +278,8 @@ _hydro_sys() =
     _schedule_outage!(sys, turbine, _out_at(3:5))
     model = _built_model(_hydro_template(), sys)
     ref = _built_model(_hydro_template(), _hydro_sys())
-    inflow = _mult(model, InflowTimeSeriesParameter, PSY.HydroReservoir)
-    ref_inflow = _mult(ref, InflowTimeSeriesParameter, PSY.HydroReservoir)
+    inflow = _mult(model, HydroEnergyInflowTimeSeriesParameter, PSY.HydroReservoir)
+    ref_inflow = _mult(ref, HydroEnergyInflowTimeSeriesParameter, PSY.HydroReservoir)
     @test axes(inflow) == axes(ref_inflow)
     @test inflow.data == ref_inflow.data
     @test any(!iszero, inflow.data)
@@ -1586,6 +1586,7 @@ const _APPROVED_FREE_WHILE_OUT = Dict{DataType, Set{DataType}}(
     @test free == _APPROVED_FREE_WHILE_OUT
     # The reservoir has no status: its spill stays free while its turbine is out.
     @test !IOM.fixed_when_inactive(POM.WaterSpillageVariable)
+    @test !IOM.fixed_when_inactive(POM.HydroEnergySpillageVariable)
 end
 
 # "available" at 0 takes a unit out of service, reserves included; "status" OFFLINE only keeps
