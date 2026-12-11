@@ -1318,7 +1318,7 @@ end
         length(
             IOM.get_available_components(
                 NetworkModel(CopperPlateNetwork),
-                IS.InfrastructureSystemsComponent,
+                PSY.Component,
                 sys_sts,
             ),
         ),
