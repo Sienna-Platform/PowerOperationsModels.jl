@@ -150,7 +150,10 @@ function _write_network_factors!(
     m::NetworkModel{<:AbstractPTDFNetworkModel},
     sys::PSY.System,
 )
-    PNM.to_hdf5(get_matrix(get_network_data(m)), group, sys; outages = false)
+    data = get_network_data(m)
+    matrix = has_contingency_matrix(data) ? get_network_data_contingency_matrix(data) :
+             get_matrix(data)
+    PNM.to_hdf5(matrix, group, sys; outages = false)
     return
 end
 

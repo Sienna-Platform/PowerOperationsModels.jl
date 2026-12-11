@@ -62,3 +62,31 @@ end
     @test IS.get_settings(entry)["network_resolution"] == "nodal"
     @test isempty(IS.get_attachments(entry))
 end
+
+@testset "A security-constrained PTDF artifact registers the outages of its contingencies" begin
+    sys = _c_sys5_uc()
+    lines = _sorted(PSY.Line, sys)
+    ids = [
+        _add_contingency!(sys, [PSY.get_component(PSY.Line, sys, n)], lines) for
+        n in ("1", "5")
+    ]
+    model = _ptdf_model(sys; template = _sc_template())
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    name = string(IOM.get_name(model))
+    reader = IS.open_outputs_reader(IOM.get_output_dir(model))
+    @test IS.has_attachment(IS.get_model(reader, name), "network_factors")
+    factors = IS.open_attachment(_read_factors, reader, name, "network_factors")
+    @test sort(PMC.registered_outage_ids(factors)) == sort(parse.(Int, ids))
+    for id in PMC.registered_outage_ids(factors)
+        @test PMC.has_registered_outage(factors, id)
+    end
+end
+
+@testset "A PTDF artifact without contingencies registers no outages" begin
+    model = _ptdf_model(_c_sys5_uc())
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    name = string(IOM.get_name(model))
+    reader = IS.open_outputs_reader(IOM.get_output_dir(model))
+    factors = IS.open_attachment(_read_factors, reader, name, "network_factors")
+    @test isempty(PMC.registered_outage_ids(factors))
+end
