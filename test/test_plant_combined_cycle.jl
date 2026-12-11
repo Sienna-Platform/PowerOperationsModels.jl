@@ -2,23 +2,31 @@ _cc_cost(curve) = PSY.ThermalGenerationCost(;
     variable_operation_cost = curve, fixed = 0.0, start_up = 0.0, shut_down = 0.0)
 
 _cc_fuel(value_curve = PSY.LinearCurve(9.0, 50.0); price = 3.0) = PSY.EnergyInputCurve(;
-    value_curve = value_curve, energy_input_units = PSY.MMBtu, energy_input_cost = price,
+    value_curve = value_curve, energy_input_units = PSY.MMBtu,
+    energy_input_cost_units = u"USD" / PSY.MMBtu, energy_input_cost = price,
 )
 
 _cc_heat(value_curve = PSY.LinearCurve(7.0, 10.0); price = 0.0) = PSY.EnergyInputCurve(;
     value_curve = value_curve,
-    energy_input_units = PSY.MMBtu,
+    energy_input_units = PSY.MMBtu, energy_input_cost_units = u"USD" / PSY.MMBtu,
     energy_input_cost = price,
     energy_input_type = PSY.EnergyInputType.HEAT,
 )
 
-_cc_duct(; min = 0.0, max = 10.0, curve = PSY.LinearCurve(8.0), price = 3.0) =
+_cc_duct(;
+    min = 0.0,
+    max = 10.0,
+    curve = PSY.LinearCurve(8.0),
+    price = 3.0,
+    price_units = u"USD/MMBtu",
+) =
     PSY.DuctFiring(;
         active_power_limits = (min = min, max = max),
         energy_input_curve = PSY.EnergyInputCurve(;
             value_curve = curve,
             energy_input_units = PSY.MMBtu,
             energy_input_cost = price,
+            energy_input_cost_units = price_units,
         ),
     )
 
@@ -577,6 +585,11 @@ end
             _cc_system(; duct = _cc_duct(; price = -1.0)),
             _cc_template(),
             "has a fuel price of -1.0; SharedHRSGHeatBalance needs a positive duct fuel price",
+        ),
+        (
+            _cc_system(; duct = _cc_duct(; price_units = u"USD/GJ")),
+            _cc_template(),
+            "Duct firing of steam turbine Alta in block cc prices its energy input in USD GJ^-1 but its curve counts MMBtu",
         ),
         (
             _cc_system(;

@@ -161,7 +161,12 @@ end
     PSY.set_operation_cost!(
         gen,
         PSY.ThermalGenerationCost(
-            PSY.EnergyInputCurve(PSY.LinearCurve(1.0), PSY.MMBtu, original_key), 0.0, 0.0,
+            PSY.EnergyInputCurve(
+                PSY.LinearCurve(1.0),
+                PSY.MMBtu,
+                original_key,
+                u"USD" / PSY.MMBtu,
+            ), 0.0, 0.0,
             0.0,
         ),
     )
@@ -311,7 +316,12 @@ end
     PSY.set_operation_cost!(
         gen,
         PSY.ThermalGenerationCost(
-            PSY.EnergyInputCurve(PSY.LinearCurve(1.0), PSY.MMBtu, original_key), 0.0, 0.0,
+            PSY.EnergyInputCurve(
+                PSY.LinearCurve(1.0),
+                PSY.MMBtu,
+                original_key,
+                u"USD" / PSY.MMBtu,
+            ), 0.0, 0.0,
             0.0,
         ),
     )
@@ -379,7 +389,12 @@ end
     PSY.set_operation_cost!(
         gen,
         PSY.ThermalGenerationCost(
-            PSY.EnergyInputCurve(PSY.LinearCurve(1.0), PSY.MMBtu, original_key), 0.0, 0.0,
+            PSY.EnergyInputCurve(
+                PSY.LinearCurve(1.0),
+                PSY.MMBtu,
+                original_key,
+                u"USD" / PSY.MMBtu,
+            ), 0.0, 0.0,
             0.0,
         ),
     )
@@ -421,7 +436,7 @@ end
     PSY.set_operation_cost!(
         gen,
         PSY.ThermalGenerationCost(
-            PSY.EnergyInputCurve(PSY.LinearCurve(1.0), PSY.MMBtu, key),
+            PSY.EnergyInputCurve(PSY.LinearCurve(1.0), PSY.MMBtu, key, u"USD" / PSY.MMBtu),
             0.0,
             0.0,
             0.0,
@@ -468,7 +483,8 @@ end
     PSY.set_operation_cost!(
         gen,
         PSY.ThermalGenerationCost(
-            PSY.EnergyInputCurve(PSY.LinearCurve(1.0), PSY.MMBtu, key), 0.0, 0.0, 0.0,
+            PSY.EnergyInputCurve(PSY.LinearCurve(1.0), PSY.MMBtu, key, u"USD" / PSY.MMBtu),
+            0.0, 0.0, 0.0,
         ),
     )
 
@@ -517,7 +533,8 @@ end
     PSY.set_operation_cost!(
         gen,
         PSY.ThermalGenerationCost(
-            PSY.EnergyInputCurve(PSY.LinearCurve(1.0), PSY.MMBtu, key), 0.0, 0.0, 0.0,
+            PSY.EnergyInputCurve(PSY.LinearCurve(1.0), PSY.MMBtu, key, u"USD" / PSY.MMBtu),
+            0.0, 0.0, 0.0,
         ),
     )
     store = POM.ParameterTimeSeriesStore()

@@ -202,14 +202,26 @@ _static_cost(curve) = PSY.ThermalGenerationCost(;
         units = collect(get_components(PSY.ThermalStandard, sys))
         keys = [_add_fuel_cost_series!(sys, unit) for unit in units[1:4]]
         first_cost = if with_time_series_cost
-            PSY.EnergyInputCurve(PSY.LinearCurve(1.0, 5.0), PSY.MMBtu, keys[1])
+            PSY.EnergyInputCurve(
+                PSY.LinearCurve(1.0, 5.0),
+                PSY.MMBtu,
+                keys[1],
+                u"USD" / PSY.MMBtu,
+            )
         else
-            PSY.EnergyInputCurve(PSY.LinearCurve(1.0, 5.0), PSY.MMBtu, 4.0)
+            PSY.EnergyInputCurve(PSY.LinearCurve(1.0, 5.0), PSY.MMBtu, 4.0, u"USD" / PSY.MMBtu)
         end
         PSY.set_operation_cost!(units[1], _static_cost(first_cost))
         PSY.set_operation_cost!(
             units[2],
-            _static_cost(PSY.EnergyInputCurve(PSY.LinearCurve(1.0, 5.0), PSY.MMBtu, 3.0)),
+            _static_cost(
+                PSY.EnergyInputCurve(
+                    PSY.LinearCurve(1.0, 5.0),
+                    PSY.MMBtu,
+                    3.0,
+                    u"USD" / PSY.MMBtu,
+                ),
+            ),
         )
         PSY.set_operation_cost!(
             units[3],
@@ -254,7 +266,7 @@ end
     heat_price = 2.0
     heat = PSY.EnergyInputCurve(;
         value_curve = PSY.LinearCurve(9.0, 5.0),
-        energy_input_units = PSY.MMBtu,
+        energy_input_units = PSY.MMBtu, energy_input_cost_units = u"USD" / PSY.MMBtu,
         energy_input_cost = heat_price,
         energy_input_type = PSY.EnergyInputType.HEAT,
     )
@@ -279,6 +291,32 @@ end
         @test JuMP.coefficient(heat_cost[name, t], power[name, t]) ≈ rate * heat_price
     end
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+end
+
+@testset "A thermal unit priced per another energy unit is refused until POM converts" begin
+    for time_series_price in (false, true)
+        sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
+        unit = first(get_components(PSY.ThermalStandard, sys))
+        name = PSY.get_name(unit)
+        if time_series_price
+            price = _add_fuel_cost_series!(sys, unit)
+        else
+            price = 3.0
+        end
+        curve = PSY.EnergyInputCurve(PSY.LinearCurve(9.0, 5.0), PSY.MMBtu, price, u"USD/GJ")
+        PSY.set_operation_cost!(unit, _static_cost(curve))
+        output_dir = mktempdir(; cleanup = true)
+        model = DecisionModel(
+            get_thermal_standard_uc_template(), sys; optimizer = HiGHS_optimizer,
+        )
+        @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.FAILED
+        log_text = read(joinpath(output_dir, "operation_problem.log"), String)
+        @test occursin(
+            "ThermalStandard $name prices its energy input in USD GJ^-1 but its curve counts MMBtu",
+            log_text,
+        )
+        @test occursin("Sienna-Platform/PowerOperationsModels.jl#577", log_text)
+    end
 end
 
 ################################### Unit Commitment tests ##################################
@@ -1534,7 +1572,7 @@ end =#
     new_th_cost = ThermalGenerationCost(;
         variable_operation_cost = EnergyInputCurve(;
             value_curve = quad_curve,
-            energy_input_units = PSY.MMBtu,
+            energy_input_units = PSY.MMBtu, energy_input_cost_units = u"USD" / PSY.MMBtu,
             energy_input_cost = 1.0,
         ),
         fixed = op_cost.fixed,
