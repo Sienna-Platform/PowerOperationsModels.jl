@@ -12,14 +12,15 @@ _cc_heat(value_curve = PSY.LinearCurve(7.0, 10.0); price = 0.0) = PSY.EnergyInpu
     energy_input_type = PSY.EnergyInputType.HEAT,
 )
 
-_cc_duct(; min = 0.0, max = 10.0) = PSY.DuctFiring(;
-    active_power_limits = (min = min, max = max),
-    energy_input_curve = PSY.EnergyInputCurve(;
-        value_curve = PSY.LinearCurve(8.0),
-        energy_input_units = PSY.MMBtu,
-        energy_input_cost = 3.0,
-    ),
-)
+_cc_duct(; min = 0.0, max = 10.0, curve = PSY.LinearCurve(8.0)) =
+    PSY.DuctFiring(;
+        active_power_limits = (min = min, max = max),
+        energy_input_curve = PSY.EnergyInputCurve(;
+            value_curve = curve,
+            energy_input_units = PSY.MMBtu,
+            energy_input_cost = 3.0,
+        ),
+    )
 
 """
 `c_sys5_uc` with a 2x1 combined cycle block: CTs "Park City" (HRSG 1) and "Sundance"
@@ -94,6 +95,9 @@ end
 # Convex, with slopes 8 and 10 MMBtu/MWh.
 const _CC_PWL =
     PSY.PiecewisePointCurve([(50.0, 600.0), (100.0, 1000.0), (170.0, 1700.0)])
+# The same curve as 600 MMBtu/h at 50 MW plus its slopes.
+const _CC_INCREMENTAL =
+    PSY.PiecewiseIncrementalCurve(600.0, [50.0, 100.0, 170.0], [8.0, 10.0])
 
 _cc_sos2(jump_model) = [
     JuMP.constraint_object(c).func for
@@ -222,6 +226,52 @@ end
     @test duct_fuel ≈ 8.0 .* duct atol = 1e-6
 end
 
+# 8 MMBtu/MWh up to 4 MW, then 9 MMBtu/MWh up to the 10 MW duct maximum.
+const _CC_DUCT_PWL = PSY.PiecewiseIncrementalCurve(0.0, [0.0, 4.0, 10.0], [8.0, 9.0])
+
+@testset "Combined cycle piecewise duct firing segments" begin
+    for curve in (
+        _CC_DUCT_PWL,
+        PSY.PiecewisePointCurve([(0.0, 0.0), (4.0, 32.0), (10.0, 86.0)]),
+    )
+        model, status, _ = _cc_build(_cc_system(; duct = _cc_duct(; curve)), _cc_template())
+        @test status == IOM.ModelBuildStatus.BUILT
+        container = IOM.get_optimization_container(model)
+        B = PSY.CombinedCycleBlock
+        d = IOM.get_variable(container, DuctFiringVariable, B)
+        delta = IOM.get_variable(container, DuctFiringSegmentVariable, B)
+        link = IOM.get_constraint(container, DuctFiringSegmentConstraint, B)
+        fuel_use = IOM.get_expression(container, FuelConsumptionExpression, B)
+        fuel_cost = IOM.get_expression(container, FuelCostExpression, B)
+        invariant = IOM.get_invariant_terms(IOM.get_objective_expression(container))
+        for t in IOM.get_time_steps(container)
+            segments = [delta["Alta", k, t] for k in 1:2]
+            # Widths of 4 and 6 MW on the 100 MVA system base.
+            @test JuMP.upper_bound.(segments) ≈ [0.04, 0.06]
+            @test _cc_coef(link["Alta", t], d["Alta", t]) ≈ 1.0
+            @test [_cc_coef(link["Alta", t], x) for x in segments] ≈ [-1.0, -1.0]
+            @test JuMP.coefficient(fuel_use["Alta", t], d["Alta", t]) == 0.0
+            @test [JuMP.coefficient(fuel_use["Alta", t], x) for x in segments] ≈
+                  [800.0, 900.0]
+            @test [JuMP.coefficient(fuel_cost["Alta", t], x) for x in segments] ≈
+                  [2400.0, 2700.0]
+            @test [JuMP.coefficient(invariant, x) for x in segments] ≈ [2400.0, 2700.0]
+        end
+        @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+        outputs = OptimizationProblemOutputs(model)
+        wide(read, key) = read(outputs, key; table_format = TableFormat.WIDE)
+        duct = wide(read_variable, "DuctFiringVariable__CombinedCycleBlock")[!, "Alta"]
+        duct_fuel =
+            wide(read_expression, "FuelConsumptionExpression__CombinedCycleBlock")[
+                !,
+                "Alta",
+            ]
+        # The fuel follows the curve: segments fill in slope order.
+        @test duct_fuel ≈ 8.0 .* min.(duct, 4.0) .+ 9.0 .* max.(duct .- 4.0, 0.0) atol =
+            1e-6
+    end
+end
+
 @testset "Combined cycle without duct firing builds no duct rows" begin
     model, status, _ = _cc_build(_cc_system(; duct = nothing), _cc_template())
     @test status == IOM.ModelBuildStatus.BUILT
@@ -253,12 +303,14 @@ end
 
 @testset "Combined cycle piecewise CT reads the breakpoints its device model built" begin
     # ThermalDispatchNoMin adds a point at zero output on the first segment: 600 - 8 * 50.
-    for (formulation, fuel) in (
-        (ThermalBasicDispatch, [600.0, 1000.0, 1700.0]),
-        (ThermalDispatchNoMin, [200.0 + IOM.COST_EPSILON, 600.0, 1000.0, 1700.0]),
-    )
+    for ct_curve in (_CC_PWL, _CC_INCREMENTAL),
+        (formulation, fuel) in (
+            (ThermalBasicDispatch, [600.0, 1000.0, 1700.0]),
+            (ThermalDispatchNoMin, [200.0 + IOM.COST_EPSILON, 600.0, 1000.0, 1700.0]),
+        )
+
         model, status, _ = _cc_build(
-            _cc_system(; duct = nothing, ct_curve = _CC_PWL),
+            _cc_system(; duct = nothing, ct_curve = ct_curve),
             _cc_dispatch_template(formulation),
         )
         @test status == IOM.ModelBuildStatus.BUILT
@@ -477,7 +529,7 @@ end
         (
             _cc_system(; ct_curve = PSY.QuadraticCurve(0.01, 9.0, 50.0)),
             _cc_template(),
-            "accepts LinearCurve and PiecewisePointCurve",
+            "accepts LinearCurve, PiecewisePointCurve and PiecewiseIncrementalCurve",
         ),
         (
             _cc_system(),
@@ -485,6 +537,55 @@ end
             "no PlantModel for CombinedCycleBlock",
         ),
         (_cc_system(; duct = _cc_duct(; min = 2.0)), _cc_template(), "a positive minimum"),
+        (
+            _cc_system(;
+                duct = _cc_duct(;
+                    curve = PSY.PiecewiseIncrementalCurve(
+                        0.0,
+                        [0.0, 4.0, 10.0],
+                        [9.0, 8.0],
+                    ),
+                ),
+            ),
+            _cc_template(),
+            "Duct firing of steam turbine Alta in block cc has a non-convex curve",
+        ),
+        (
+            _cc_system(;
+                duct = _cc_duct(;
+                    curve = PSY.PiecewiseIncrementalCurve(16.0, [2.0, 10.0], [8.0]),
+                ),
+            ),
+            _cc_template(),
+            "has a curve that starts at 2.0, not at zero output",
+        ),
+        (
+            _cc_system(;
+                duct = _cc_duct(;
+                    curve = PSY.PiecewiseIncrementalCurve(0.0, [0.0, 4.0, 8.0], [8.0, 9.0]),
+                ),
+            ),
+            _cc_template(),
+            "has a curve that ends at 8.0 MW, below the duct maximum of 10.0 MW",
+        ),
+        (
+            _cc_system(;
+                duct = _cc_duct(;
+                    curve = PSY.PiecewiseIncrementalCurve(nothing, [0.0, 10.0], [8.0]),
+                ),
+            ),
+            _cc_template(),
+            "Duct firing of steam turbine Alta in block cc has a PiecewiseIncrementalCurve with no initial_input",
+        ),
+        (
+            _cc_system(;
+                duct = _cc_duct(;
+                    curve = PSY.PiecewiseIncrementalCurve(5.0, [0.0, 10.0], [8.0]),
+                ),
+            ),
+            _cc_template(),
+            "has a no-load fuel",
+        ),
         (_cc_system(; heat_price = 2.0), _cc_template(), "the price must be 0.0"),
         # Alta runs 20 to 40 MW, so 25 MW of duct firing leaves 15 MW from recovered heat.
         (
@@ -524,6 +625,14 @@ end
             ),
             _cc_template(; exhaust = "max_load"),
             "(the default) `exhaust_line` one of its segments can sit above it",
+        ),
+        (
+            _cc_system(;
+                ct_curve = PSY.PiecewiseIncrementalCurve(
+                    nothing, [50.0, 100.0, 170.0], [8.0, 10.0]),
+            ),
+            _cc_template(),
+            "Combined cycle member Park City has a PiecewiseIncrementalCurve with no initial_input",
         ),
     ]
     # Members the template does not build, or builds without a power variable.

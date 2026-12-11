@@ -975,10 +975,12 @@ export AbstractPlantFormulation
 export SharedHRSGHeatBalance
 export HRSGHeatAllocationVariable
 export DuctFiringVariable
+export DuctFiringSegmentVariable
 export HRSGHeatBalanceConstraint
 export SteamHeatDrawConstraint
 export SteamHeatOnlyRangeConstraint
 export DuctFiringLimitConstraint
+export DuctFiringSegmentConstraint
 export CombinedCycleCommitmentConstraint
 export EqualUnitLoading
 export FuelConsumptionExpression

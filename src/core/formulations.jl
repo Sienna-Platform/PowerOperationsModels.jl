@@ -1004,6 +1004,11 @@ HRSGs that feed them. A steam turbine with duct firing makes extra output from d
 that needs no recovered heat. Every row and plant variable is keyed on
 `PSY.CombinedCycleBlock`; the device models are left as built.
 
+CT, steam turbine and duct firing curves may be a `LinearCurve`, `PiecewisePointCurve` or
+`PiecewiseIncrementalCurve` with an `initial_input`. A steam turbine with duct firing needs
+a linear HEAT curve, since its heat draw is read at `p - d`. A piecewise duct firing curve
+must be convex and start at zero output with zero fuel.
+
 # Attributes
 
   - `"exhaust_line"` (default `"max_load"`): how the exhaust follows a piecewise CT fuel
