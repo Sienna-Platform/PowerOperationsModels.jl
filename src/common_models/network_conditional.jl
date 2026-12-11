@@ -67,7 +67,7 @@ _maybe_add_reactive_power_constraints!(
 """
 Variable-typed form: adds a reactive-power constraint built from a specific
 variable (the 6-arg `add_constraints!` form) on AC networks; no-op on
-active-power-only networks.
+active-power-only networks. A device without `reactive_power_limits` gets no row.
 """
 function _maybe_add_reactive_power_constraints!(
     container::OptimizationContainer,
@@ -77,8 +77,11 @@ function _maybe_add_reactive_power_constraints!(
     constraint_type::Type{<:ConstraintType},
     variable_type::Type{<:VariableType},
 ) where {D <: PSY.Device, F}
+    # A device without reactive power limits gets no row: its reactive power is free.
+    limited = filter(d -> !isnothing(PSY.get_reactive_power_limits(d, u"SU")), devices)
+    isempty(limited) && return
     add_constraints!(
-        container, constraint_type, variable_type, devices, model, network_model,
+        container, constraint_type, variable_type, limited, model, network_model,
     )
     return
 end

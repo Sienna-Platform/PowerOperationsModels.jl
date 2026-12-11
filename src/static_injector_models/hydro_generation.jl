@@ -55,21 +55,18 @@ get_variable_binary(::Type{OnVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:Abstrac
 ############## WaterSpillageVariable, HydroGen ####################
 get_variable_binary(::Type{WaterSpillageVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroFormulation}) = false
 get_variable_lower_bound(::Type{WaterSpillageVariable}, d::PSY.HydroGen, ::Type{<:AbstractHydroFormulation}) = 0.0
-get_variable_binary(::Type{WaterSpillageVariable}, ::Type{<:PSY.HydroReservoir}, ::Type{<:AbstractHydroReservoirFormulation}) = false
-function get_variable_lower_bound(::Type{WaterSpillageVariable}, d::PSY.HydroReservoir, ::Type{<:AbstractHydroReservoirFormulation})
-   spillage_limits = PSY.get_spillage_limits(d)
-   if typeof(spillage_limits) <: PSY.MinMax
-       return PSY.get_spillage_limits(d).min
-   end
-   return 0.0
-end
-function get_variable_upper_bound(::Type{WaterSpillageVariable}, d::PSY.HydroReservoir, ::Type{<:AbstractHydroReservoirFormulation})
-    spillage_limits = PSY.get_spillage_limits(d)
-    if typeof(spillage_limits) <: PSY.MinMax
-        return PSY.get_spillage_limits(d).max
-    end
-    return nothing
-end
+get_variable_binary(::Type{WaterSpillageVariable}, ::Type{<:PSY.HydroReservoir}, ::Type{HydroWaterModelReservoir}) = false
+get_variable_binary(::Type{HydroEnergySpillageVariable}, ::Type{<:PSY.HydroReservoir}, ::Type{HydroEnergyModelReservoir}) = false
+_spillage_lower_bound(limits::PSY.MinMax) = limits.min
+_spillage_lower_bound(::Nothing) = 0.0
+_spillage_upper_bound(limits::PSY.MinMax) = limits.max
+_spillage_upper_bound(::Nothing) = nothing
+_divide_bound(bound::Float64, d::PSY.HydroReservoir) = bound / PSY._get_system_base_power(d)
+_divide_bound(::Nothing, ::PSY.HydroReservoir) = nothing
+get_variable_lower_bound(::Type{WaterSpillageVariable}, d::PSY.HydroReservoir, ::Type{HydroWaterModelReservoir}) = _spillage_lower_bound(PSY.get_spillage_limits(d))
+get_variable_upper_bound(::Type{WaterSpillageVariable}, d::PSY.HydroReservoir, ::Type{HydroWaterModelReservoir}) = _spillage_upper_bound(PSY.get_spillage_limits(d))
+get_variable_lower_bound(::Type{HydroEnergySpillageVariable}, d::PSY.HydroReservoir, ::Type{HydroEnergyModelReservoir}) = _divide_bound(_spillage_lower_bound(PSY.get_spillage_limits(d)), d)
+get_variable_upper_bound(::Type{HydroEnergySpillageVariable}, d::PSY.HydroReservoir, ::Type{HydroEnergyModelReservoir}) = _divide_bound(_spillage_upper_bound(PSY.get_spillage_limits(d)), d)
 
 ############## ReservationVariable, HydroGen ####################
 get_variable_binary(::Type{ReservationVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroFormulation}) = true
@@ -116,51 +113,89 @@ get_variable_lower_bound(::Type{ActivePowerPumpVariable}, d::PSY.HydroPumpTurbin
 get_variable_upper_bound(::Type{ActivePowerPumpVariable}, d::PSY.HydroPumpTurbine, ::Type{<:AbstractHydroPumpFormulation}) = PSY.get_active_power_limits_pump(d, u"SU").max
 # ReactivePowerVariable
 get_variable_binary(::Type{ReactivePowerVariable}, ::Type{<:PSY.HydroPumpTurbine}, ::Type{<:AbstractHydroPumpFormulation}) = false
-get_variable_lower_bound(::Type{ReactivePowerVariable}, d::PSY.HydroPumpTurbine, ::Type{<:AbstractHydroPumpFormulation}) = PSY.get_reactive_power_limits(d, u"SU").min
-get_variable_upper_bound(::Type{ReactivePowerVariable}, d::PSY.HydroPumpTurbine, ::Type{<:AbstractHydroPumpFormulation}) = PSY.get_reactive_power_limits(d, u"SU").max
 
 
 ############## EnergyShortageVariable, HydroReservoir ####################
 get_variable_binary(::Type{HydroEnergyShortageVariable}, ::Type{<:PSY.HydroReservoir}, ::Type{HydroEnergyModelReservoir}) = false
 get_variable_lower_bound(::Type{HydroEnergyShortageVariable}, d::PSY.HydroReservoir, ::Type{HydroEnergyModelReservoir}) = 0.0
-get_variable_upper_bound(::Type{HydroEnergyShortageVariable}, d::PSY.HydroReservoir, ::Type{HydroEnergyModelReservoir}) = PSY.get_storage_level_limits(d).max
+get_variable_upper_bound(::Type{HydroEnergyShortageVariable}, d::PSY.HydroReservoir, ::Type{HydroEnergyModelReservoir}) = PSY.get_storage_level_limits(d).max / PSY._get_system_base_power(d)
 get_variable_binary(::Type{HydroWaterShortageVariable}, ::Type{<:PSY.HydroReservoir}, ::Type{HydroWaterModelReservoir}) = false
 get_variable_lower_bound(::Type{HydroWaterShortageVariable}, d::PSY.HydroReservoir, ::Type{HydroWaterModelReservoir}) = 0.0
-get_variable_upper_bound(::Type{HydroWaterShortageVariable}, d::PSY.HydroReservoir, ::Type{HydroWaterModelReservoir}) = PSY.get_storage_level_limits(d).max * _level_to_variable_scale(d)
-# `ReservoirTargetFeedforward` adds this slack for `HydroWaterModelReservoir` too (it is not
-# formulation-specific like `HydroWaterShortageVariable`); bounds mirror that variable's.
-get_variable_lower_bound(::Type{HydroEnergyShortageVariable}, d::PSY.HydroReservoir, ::Type{HydroWaterModelReservoir}) = 0.0
-get_variable_upper_bound(::Type{HydroEnergyShortageVariable}, d::PSY.HydroReservoir, ::Type{HydroWaterModelReservoir}) = PSY.get_storage_level_limits(d).max
+get_variable_upper_bound(::Type{HydroWaterShortageVariable}, d::PSY.HydroReservoir, ::Type{HydroWaterModelReservoir}) = PSY.get_storage_level_limits(d).max
+get_variable_binary(::Type{HydroWaterVolumeShortageVariable}, ::Type{<:PSY.HydroReservoir}, ::Type{HydroWaterModelReservoir}) = false
+get_variable_lower_bound(::Type{HydroWaterVolumeShortageVariable}, d::PSY.HydroReservoir, ::Type{HydroWaterModelReservoir}) = 0.0
+get_variable_upper_bound(::Type{HydroWaterVolumeShortageVariable}, d::PSY.HydroReservoir, ::Type{HydroWaterModelReservoir}) = PSY.get_storage_level_limits(d).max * M3_TO_KM3
+# `ReservoirTargetFeedforward` with a `HydroReservoirVolumeVariable` source adds this slack.
+get_variable_binary(::Type{ReservoirVolumeTargetShortageVariable}, ::Type{<:PSY.HydroReservoir}, ::Type{HydroWaterModelReservoir}) = false
+get_variable_lower_bound(::Type{ReservoirVolumeTargetShortageVariable}, d::PSY.HydroReservoir, ::Type{HydroWaterModelReservoir}) = 0.0
+get_variable_upper_bound(::Type{ReservoirVolumeTargetShortageVariable}, d::PSY.HydroReservoir, ::Type{HydroWaterModelReservoir}) = _volume_upper_bound(_level_kind(d), d)
+# `ReservoirTargetFeedforward` with an `EnergyVariable` source adds this slack.
+get_variable_binary(::Type{ReservoirEnergyTargetShortageVariable}, ::Type{<:PSY.HydroReservoir}, ::Type{HydroEnergyModelReservoir}) = false
+get_variable_lower_bound(::Type{ReservoirEnergyTargetShortageVariable}, d::PSY.HydroReservoir, ::Type{HydroEnergyModelReservoir}) = 0.0
+get_variable_upper_bound(::Type{ReservoirEnergyTargetShortageVariable}, d::PSY.HydroReservoir, ::Type{HydroEnergyModelReservoir}) = PSY.get_storage_level_limits(d).max / PSY._get_system_base_power(d)
 
 ############## HydroEnergySurplusVariable, HydroReservoir ####################
 get_variable_binary(::Type{HydroEnergySurplusVariable}, ::Type{<:PSY.HydroReservoir}, ::Type{HydroEnergyModelReservoir}) = false
 get_variable_upper_bound(::Type{HydroEnergySurplusVariable}, d::PSY.HydroReservoir, ::Type{HydroEnergyModelReservoir}) = 0.0
-get_variable_lower_bound(::Type{HydroEnergySurplusVariable}, d::PSY.HydroReservoir, ::Type{HydroEnergyModelReservoir}) = - PSY.get_storage_level_limits(d).max
+get_variable_lower_bound(::Type{HydroEnergySurplusVariable}, d::PSY.HydroReservoir, ::Type{HydroEnergyModelReservoir}) = - PSY.get_storage_level_limits(d).max / PSY._get_system_base_power(d)
 get_variable_binary(::Type{HydroWaterSurplusVariable}, ::Type{<:PSY.HydroReservoir}, ::Type{HydroWaterModelReservoir}) = false
 get_variable_upper_bound(::Type{HydroWaterSurplusVariable}, d::PSY.HydroReservoir, ::Type{HydroWaterModelReservoir}) = 0.0
-get_variable_lower_bound(::Type{HydroWaterSurplusVariable}, d::PSY.HydroReservoir, ::Type{HydroWaterModelReservoir}) = - PSY.get_storage_level_limits(d).max * _level_to_variable_scale(d)
+get_variable_lower_bound(::Type{HydroWaterSurplusVariable}, d::PSY.HydroReservoir, ::Type{HydroWaterModelReservoir}) = - PSY.get_storage_level_limits(d).max
+get_variable_binary(::Type{HydroWaterVolumeSurplusVariable}, ::Type{<:PSY.HydroReservoir}, ::Type{HydroWaterModelReservoir}) = false
+get_variable_upper_bound(::Type{HydroWaterVolumeSurplusVariable}, d::PSY.HydroReservoir, ::Type{HydroWaterModelReservoir}) = 0.0
+get_variable_lower_bound(::Type{HydroWaterVolumeSurplusVariable}, d::PSY.HydroReservoir, ::Type{HydroWaterModelReservoir}) = - PSY.get_storage_level_limits(d).max * M3_TO_KM3
 
 ############## BalanceShortageVariable, HydroReservoir ####################
 get_variable_binary(::Type{HydroBalanceShortageVariable}, ::Type{<:PSY.HydroReservoir}, ::Type{<:AbstractHydroFormulation}) = false
 get_variable_lower_bound(::Type{HydroBalanceShortageVariable}, d::PSY.HydroReservoir, ::Type{HydroEnergyModelReservoir}) = 0.0
-get_variable_upper_bound(::Type{HydroBalanceShortageVariable}, d::PSY.HydroReservoir, ::Type{HydroEnergyModelReservoir}) = PSY.get_storage_level_limits(d).max
+get_variable_upper_bound(::Type{HydroBalanceShortageVariable}, d::PSY.HydroReservoir, ::Type{HydroEnergyModelReservoir}) = PSY.get_storage_level_limits(d).max / PSY._get_system_base_power(d)
 
 ############## BalanceSurplusVariable, HydroReservoir ####################
 get_variable_binary(::Type{HydroBalanceSurplusVariable}, ::Type{<:PSY.HydroReservoir}, ::Type{<:AbstractHydroFormulation}) = false
 get_variable_lower_bound(::Type{HydroBalanceSurplusVariable}, d::PSY.HydroReservoir, ::Type{HydroEnergyModelReservoir}) = 0.0
-get_variable_upper_bound(::Type{HydroBalanceSurplusVariable}, d::PSY.HydroReservoir, ::Type{HydroEnergyModelReservoir}) = PSY.get_storage_level_limits(d).max
+get_variable_upper_bound(::Type{HydroBalanceSurplusVariable}, d::PSY.HydroReservoir, ::Type{HydroEnergyModelReservoir}) = PSY.get_storage_level_limits(d).max / PSY._get_system_base_power(d)
 
 ############## Reservoir level units ####################
 # PSY volume levels are m3 and `HydroReservoirVolumeVariable` is km3. Head levels and
-# `HydroReservoirHeadVariable` are m.
-_is_volume_level(d::PSY.HydroReservoir) = PSY.get_level_data_type(d) in (PSY.ReservoirDataType.USABLE_VOLUME, PSY.ReservoirDataType.TOTAL_VOLUME)
+# `HydroReservoirHeadVariable` are m. Each level kind has its own target and limit types.
+abstract type ReservoirLevelKind end
+struct HeadLevel <: ReservoirLevelKind end
+struct VolumeLevel <: ReservoirLevelKind end
 
-# Factor from the level data of `d` to its level variable: volume (km3) or head (m).
-_level_to_variable_scale(d::PSY.HydroReservoir) = _is_volume_level(d) ? M3_TO_KM3 : 1.0
+_level_kind(d::PSY.HydroReservoir) = _level_kind(d, Val(PSY.get_level_data_type(d)))
+_level_kind(::PSY.HydroReservoir, ::Val{PSY.ReservoirDataType.HEAD}) = HeadLevel()
+_level_kind(::PSY.HydroReservoir, ::Union{Val{PSY.ReservoirDataType.USABLE_VOLUME}, Val{PSY.ReservoirDataType.TOTAL_VOLUME}}) = VolumeLevel()
+_level_kind(d::PSY.HydroReservoir, ::Val) = throw(IS.ConflictingInputsError("HydroReservoir $(PSY.get_name(d)) has level data type $(PSY.get_level_data_type(d)), which is not a volume or a head."))
+_level_kind(::Type{<:Union{WaterTargetConstraint, ReservoirLevelLimitConstraint}}) = HeadLevel()
+_level_kind(::Type{<:Union{WaterVolumeTargetConstraint, ReservoirVolumeLimitConstraint}}) = VolumeLevel()
+
+_is_level_kind(::K, ::K) where {K <: ReservoirLevelKind} = true
+_is_level_kind(::ReservoirLevelKind, ::ReservoirLevelKind) = false
+
+# The reservoirs of `devices` with the level kind `kind`.
+function _level_devices(devices::Vector{V}, kind::ReservoirLevelKind) where {V <: PSY.HydroReservoir}
+    level_devices = Vector{V}()
+    for d in devices
+        _is_level_kind(_level_kind(d), kind) && push!(level_devices, d)
+    end
+    return level_devices
+end
+
+# Factor from the level data to the level variable: head (m) or volume (km3).
+_level_to_variable_scale(::HeadLevel) = 1.0
+_level_to_variable_scale(::VolumeLevel) = M3_TO_KM3
 
 # A m3 target series on the km3 volume variable gives the parameter a 1e-9 coefficient,
 # which HiGHS reads as zero. The target row of a volume reservoir is written in 1e6 m3.
-_water_target_row_scale(d::PSY.HydroReservoir) = _is_volume_level(d) ? 1e3 : 1.0
+_water_target_row_scale(::HeadLevel) = 1.0
+_water_target_row_scale(::VolumeLevel) = 1e3
+
+_level_variable(::HeadLevel) = HydroReservoirHeadVariable
+_level_variable(::VolumeLevel) = HydroReservoirVolumeVariable
+_water_target_slacks(::HeadLevel) = (HydroWaterShortageVariable, HydroWaterSurplusVariable)
+_water_target_slacks(::VolumeLevel) = (HydroWaterVolumeShortageVariable, HydroWaterVolumeSurplusVariable)
+_water_target_parameter(::HeadLevel) = WaterTargetTimeSeriesParameter
+_water_target_parameter(::VolumeLevel) = WaterVolumeTargetTimeSeriesParameter
 
 # Head to volume relation in data units: volume (m3) = slope * head (m) + constant.
 _head_to_volume_terms(d::PSY.HydroReservoir) = _head_to_volume_terms(PSY.get_head_to_volume_factor(d), d)
@@ -172,53 +207,32 @@ end
 _head_to_volume_terms(f::PSY.FunctionData, d::PSY.HydroReservoir) = throw(IS.InvalidValue("HydroReservoir $(PSY.get_name(d)) has a head_to_volume_factor of type $(nameof(typeof(f))). The water formulations support LinearFunctionData only."))
 
 # A level in the data type of `d` as a volume in km3. Energy levels are not volumes.
-function _level_to_volume_km3(d::PSY.HydroReservoir, level)
-    _is_volume_level(d) && return level * M3_TO_KM3
-    if PSY.get_level_data_type(d) == PSY.ReservoirDataType.HEAD
-        terms = _head_to_volume_terms(d)
-        return (terms.slope * level + terms.constant) * M3_TO_KM3
-    end
-    throw(IS.ConflictingInputsError("HydroReservoir $(PSY.get_name(d)) has level data type $(PSY.get_level_data_type(d)), which is not a volume or a head."))
+_level_to_volume_km3(d::PSY.HydroReservoir, level) = _level_to_volume_km3(_level_kind(d), d, level)
+_level_to_volume_km3(::VolumeLevel, ::PSY.HydroReservoir, level) = level * M3_TO_KM3
+function _level_to_volume_km3(::HeadLevel, d::PSY.HydroReservoir, level)
+    terms = _head_to_volume_terms(d)
+    return (terms.slope * level + terms.constant) * M3_TO_KM3
 end
 
 ############## HydroReservoirHeadVariable, HydroReservoir ####################
 get_variable_binary(::Type{HydroReservoirHeadVariable}, ::Type{PSY.HydroReservoir}, ::Type{<:AbstractHydroFormulation}) = false
-function get_variable_upper_bound(::Type{HydroReservoirHeadVariable}, d::PSY.HydroReservoir, ::Type{<:AbstractHydroFormulation})
-    if PSY.get_level_data_type(d) == PSY.ReservoirDataType.HEAD
-        head_limits = PSY.get_storage_level_limits(d)
-        if typeof(head_limits) <: PSY.MinMax
-            return PSY.get_storage_level_limits(d).max
-        end
-    end
-    return nothing
-end
-function get_variable_lower_bound(::Type{HydroReservoirHeadVariable}, d::PSY.HydroReservoir, ::Type{<:AbstractHydroFormulation})
-    # The head-to-volume row fixes the head of a volume reservoir; a positive constant
-    # needs heads below 0 m to reach the minimum volume.
-    _is_volume_level(d) && return nothing
-    if PSY.get_level_data_type(d) == PSY.ReservoirDataType.HEAD
-        head_limits = PSY.get_storage_level_limits(d)
-        if typeof(head_limits) <: PSY.MinMax
-            return PSY.get_storage_level_limits(d).min
-        end
-    end
-    return 0.0
-end
+get_variable_upper_bound(::Type{HydroReservoirHeadVariable}, d::PSY.HydroReservoir, ::Type{<:AbstractHydroFormulation}) = _head_upper_bound(_level_kind(d), d)
+get_variable_lower_bound(::Type{HydroReservoirHeadVariable}, d::PSY.HydroReservoir, ::Type{<:AbstractHydroFormulation}) = _head_lower_bound(_level_kind(d), d)
+_head_upper_bound(::HeadLevel, d::PSY.HydroReservoir) = PSY.get_storage_level_limits(d).max
+_head_upper_bound(::VolumeLevel, ::PSY.HydroReservoir) = nothing
+_head_lower_bound(::HeadLevel, d::PSY.HydroReservoir) = PSY.get_storage_level_limits(d).min
+# The head-to-volume row fixes the head of a volume reservoir; a positive constant
+# needs heads below 0 m to reach the minimum volume.
+_head_lower_bound(::VolumeLevel, ::PSY.HydroReservoir) = nothing
 
 ############## HydroReservoirVolumeVariable, HydroReservoir ####################
 get_variable_binary(::Type{HydroReservoirVolumeVariable}, ::Type{PSY.HydroReservoir}, ::Type{<:AbstractHydroFormulation}) = false
-function get_variable_upper_bound(::Type{HydroReservoirVolumeVariable}, d::PSY.HydroReservoir, ::Type{<:AbstractHydroFormulation})
-    if _is_volume_level(d)
-        return PSY.get_storage_level_limits(d).max * M3_TO_KM3
-    end
-    return nothing
-end
-function get_variable_lower_bound(::Type{HydroReservoirVolumeVariable}, d::PSY.HydroReservoir, ::Type{<:AbstractHydroFormulation})
-    if _is_volume_level(d)
-        return PSY.get_storage_level_limits(d).min * M3_TO_KM3
-    end
-    return 0.0
-end
+get_variable_upper_bound(::Type{HydroReservoirVolumeVariable}, d::PSY.HydroReservoir, ::Type{<:AbstractHydroFormulation}) = _volume_upper_bound(_level_kind(d), d)
+get_variable_lower_bound(::Type{HydroReservoirVolumeVariable}, d::PSY.HydroReservoir, ::Type{<:AbstractHydroFormulation}) = _volume_lower_bound(_level_kind(d), d)
+_volume_upper_bound(::VolumeLevel, d::PSY.HydroReservoir) = PSY.get_storage_level_limits(d).max * M3_TO_KM3
+_volume_upper_bound(::HeadLevel, ::PSY.HydroReservoir) = nothing
+_volume_lower_bound(::VolumeLevel, d::PSY.HydroReservoir) = PSY.get_storage_level_limits(d).min * M3_TO_KM3
+_volume_lower_bound(::HeadLevel, ::PSY.HydroReservoir) = 0.0
 
 ############## Supported reservoir level data types ####################
 supported_level_data_types(::Type{HydroEnergyModelReservoir}) =
@@ -268,18 +282,35 @@ time_series_quantity(::Type{<:TimeSeriesParameter}, ::PSY.HydroGen, ::Type{Fixed
 # FixedOutput has no default reactive series; a user-mapped one is a reactive-power series or an active-power profile scaled to max reactive power.
 time_series_quantity(::Type{ReactivePowerTimeSeriesParameter}, ::PSY.HydroGen, ::Type{FixedOutput}) = :ReactivePower
 reactive_to_active_ratio(d::PSY.HydroGen, ::Type{FixedOutput}) = _fixed_output_reactive_to_active_ratio(d)
-# A HydroGen cannot carry a water-unit series, so its inflow and outflow stay natural-unit rates (m3/s) scaled by the conversion factor to MW.
-time_series_quantity(::Type{<:Union{InflowTimeSeriesParameter, OutflowTimeSeriesParameter}}, ::PSY.HydroGen, ::Type{<:AbstractHydroFormulation}) = nothing
-get_multiplier_value(::Type{InflowTimeSeriesParameter}, d::PSY.HydroGen, ::Type{<:AbstractHydroFormulation}) = PSY.get_inflow(d) * PSY.get_conversion_factor(d)
-get_multiplier_value(::Type{OutflowTimeSeriesParameter}, d::PSY.HydroGen, ::Type{<:AbstractHydroFormulation}) = PSY.get_outflow(d) * PSY.get_conversion_factor(d)
+function time_series_quantity(
+    ::Type{<:Union{InflowTimeSeriesParameter, OutflowTimeSeriesParameter}},
+    d::PSY.HydroGen,
+    ::Type{<:AbstractHydroFormulation},
+)
+    return _reject_hydro_gen_flow(d)
+end
+function get_multiplier_value(
+    ::Type{<:Union{InflowTimeSeriesParameter, OutflowTimeSeriesParameter}},
+    d::PSY.HydroGen,
+    ::Type{<:AbstractHydroFormulation},
+)
+    return _reject_hydro_gen_flow(d)
+end
+function _reject_hydro_gen_flow(d::PSY.HydroGen)
+    throw(
+        IS.ConflictingInputsError(
+            "$(typeof(d)) \"$(PSY.get_name(d))\": only a PSY.HydroReservoir carries inflow and outflow.",
+        ),
+    )
+end
 time_series_quantity(::Type{EnergyBudgetTimeSeriesParameter}, ::PSY.HydroReservoir, ::Type{HydroEnergyModelReservoir}) = :Energy
 time_series_quantity(::Type{EnergyTargetTimeSeriesParameter}, ::PSY.HydroReservoir, ::Type{HydroEnergyModelReservoir}) = :Energy
 time_series_quantity(::Type{WaterBudgetTimeSeriesParameter}, ::PSY.HydroReservoir, ::Type{HydroWaterModelReservoir}) = :VolumeFlowRate
-# The target series is the reservoir's own level: a volume or a head.
-time_series_quantity(::Type{WaterTargetTimeSeriesParameter}, d::PSY.HydroReservoir, ::Type{HydroWaterModelReservoir}) = _is_volume_level(d) ? :Volume : :Head
-time_series_quantity(::Type{<:Union{InflowTimeSeriesParameter, OutflowTimeSeriesParameter}}, ::PSY.HydroReservoir, ::Type{<:AbstractHydroFormulation}) = :VolumeFlowRate
+time_series_quantity(::Type{WaterTargetTimeSeriesParameter}, ::PSY.HydroReservoir, ::Type{HydroWaterModelReservoir}) = :Head
+time_series_quantity(::Type{WaterVolumeTargetTimeSeriesParameter}, ::PSY.HydroReservoir, ::Type{HydroWaterModelReservoir}) = :Volume
+time_series_quantity(::Type{<:Union{InflowTimeSeriesParameter, OutflowTimeSeriesParameter}}, ::PSY.HydroReservoir, ::Type{HydroWaterModelReservoir}) = :VolumeFlowRate
 # An energy reservoir's flows are power.
-time_series_quantity(::Type{InflowTimeSeriesParameter}, ::PSY.HydroReservoir, ::Type{HydroEnergyModelReservoir}) = :ActivePower
+time_series_quantity(::Type{HydroEnergyInflowTimeSeriesParameter}, ::PSY.HydroReservoir, ::Type{HydroEnergyModelReservoir}) = :ActivePower
 # next 2 needed to avoid ambiguity errors
 # Market-bid PWL breakpoints are already expressed in system units (like every other
 # device type: PSY.Device's default and the explicit RenewableGen/ElectricLoad/Source
@@ -289,8 +320,8 @@ get_multiplier_value(::Type{<:AbstractPiecewiseLinearBreakpointParameter}, d::PS
 get_multiplier_value(::Type{<:AbstractPiecewiseLinearBreakpointParameter}, d::PSY.HydroGen, ::Type{<:AbstractHydroFormulation}) = 1.0
 
 get_parameter_multiplier(::Type{<:VariableValueParameter}, d::PSY.HydroGen, ::Type{<:AbstractHydroFormulation}) = 1.0
-# `ReservoirTargetFeedforward`/`ReservoirLimitFeedforward` build `ReservoirTargetParameter`/
-# `ReservoirLimitParameter` (both `VariableValueParameter`) against `HydroReservoir` through
+# `ReservoirTargetFeedforward`/`ReservoirLimitFeedforward` build their `VariableValueParameter`
+# (energy or volume, by source) against `HydroReservoir` through
 # the generic feedforward path in `common_models/add_parameters.jl`, which reads this.
 get_parameter_multiplier(::Type{<:VariableValueParameter}, d::PSY.HydroReservoir, ::Type{<:AbstractHydroFormulation}) = 1.0
 get_initial_parameter_value(::Type{<:VariableValueParameter}, d::PSY.HydroGen, ::Type{<:AbstractHydroFormulation}) = 1.0
@@ -386,10 +417,13 @@ proportional_cost(cost::PSY.OperationalCost, ::Type{HydroEnergySurplusVariable},
 proportional_cost(cost::PSY.OperationalCost, ::Type{HydroEnergyShortageVariable}, ::PSY.HydroGen, ::Type{<:AbstractHydroReservoirFormulation})=0.0
 proportional_cost(cost::PSY.HydroReservoirCost, ::Type{HydroEnergySurplusVariable}, ::PSY.HydroReservoir, ::Type{<:AbstractHydroReservoirFormulation})=PSY.get_level_surplus_cost(cost)
 proportional_cost(cost::PSY.HydroReservoirCost, ::Type{HydroEnergyShortageVariable}, ::PSY.HydroReservoir, ::Type{<:AbstractHydroReservoirFormulation})=PSY.get_level_shortage_cost(cost)
-# Cost data is per m (HEAD) or per m3 (volume). The slack is m or km3. Only this converts.
-proportional_cost(cost::PSY.HydroReservoirCost, ::Type{HydroWaterSurplusVariable}, d::PSY.HydroReservoir, ::Type{<:AbstractHydroReservoirFormulation})=PSY.get_level_surplus_cost(cost) / _level_to_variable_scale(d)
-proportional_cost(cost::PSY.HydroReservoirCost, ::Type{HydroWaterShortageVariable}, d::PSY.HydroReservoir, ::Type{<:AbstractHydroReservoirFormulation})=PSY.get_level_shortage_cost(cost) / _level_to_variable_scale(d)
-proportional_cost(cost::PSY.HydroReservoirCost, ::Type{WaterSpillageVariable}, ::PSY.HydroReservoir, ::Type{<:AbstractHydroReservoirFormulation})=PSY.get_spillage_cost(cost)
+# Cost data is per m (HEAD) or per m3 (volume). The head slacks are m and the volume slacks km3.
+proportional_cost(cost::PSY.HydroReservoirCost, ::Type{HydroWaterSurplusVariable}, ::PSY.HydroReservoir, ::Type{HydroWaterModelReservoir})=PSY.get_level_surplus_cost(cost)
+proportional_cost(cost::PSY.HydroReservoirCost, ::Type{HydroWaterShortageVariable}, ::PSY.HydroReservoir, ::Type{HydroWaterModelReservoir})=PSY.get_level_shortage_cost(cost)
+proportional_cost(cost::PSY.HydroReservoirCost, ::Type{HydroWaterVolumeSurplusVariable}, ::PSY.HydroReservoir, ::Type{HydroWaterModelReservoir})=PSY.get_level_surplus_cost(cost) / M3_TO_KM3
+proportional_cost(cost::PSY.HydroReservoirCost, ::Type{HydroWaterVolumeShortageVariable}, ::PSY.HydroReservoir, ::Type{HydroWaterModelReservoir})=PSY.get_level_shortage_cost(cost) / M3_TO_KM3
+proportional_cost(cost::PSY.HydroReservoirCost, ::Type{WaterSpillageVariable}, ::PSY.HydroReservoir, ::Type{HydroWaterModelReservoir})=PSY.get_spillage_cost(cost)
+proportional_cost(cost::PSY.HydroReservoirCost, ::Type{HydroEnergySpillageVariable}, ::PSY.HydroReservoir, ::Type{HydroEnergyModelReservoir})=PSY.get_spillage_cost(cost)
 
 objective_function_multiplier(::Type{ActivePowerVariable}, ::Type{<:AbstractHydroFormulation})=OBJECTIVE_FUNCTION_POSITIVE
 objective_function_multiplier(::Type{ActivePowerPumpVariable}, ::Type{<:AbstractHydroFormulation})=OBJECTIVE_FUNCTION_POSITIVE
@@ -399,9 +433,10 @@ objective_function_multiplier(::Type{HydroEnergySurplusVariable}, ::Type{<:Abstr
 objective_function_multiplier(::Type{HydroEnergyShortageVariable}, ::Type{<:AbstractHydroReservoirFormulation})=OBJECTIVE_FUNCTION_POSITIVE
 objective_function_multiplier(::Type{HydroBalanceSurplusVariable}, ::Type{<:AbstractHydroReservoirFormulation})=OBJECTIVE_FUNCTION_POSITIVE
 objective_function_multiplier(::Type{HydroBalanceShortageVariable}, ::Type{<:AbstractHydroReservoirFormulation})=OBJECTIVE_FUNCTION_POSITIVE
-objective_function_multiplier(::Type{HydroWaterSurplusVariable}, ::Type{<:AbstractHydroReservoirFormulation})=OBJECTIVE_FUNCTION_NEGATIVE
-objective_function_multiplier(::Type{HydroWaterShortageVariable}, ::Type{<:AbstractHydroReservoirFormulation})=OBJECTIVE_FUNCTION_POSITIVE
-objective_function_multiplier(::Type{WaterSpillageVariable}, ::Type{<:AbstractHydroReservoirFormulation})=OBJECTIVE_FUNCTION_POSITIVE
+objective_function_multiplier(::Type{<:Union{HydroWaterSurplusVariable, HydroWaterVolumeSurplusVariable}}, ::Type{HydroWaterModelReservoir})=OBJECTIVE_FUNCTION_NEGATIVE
+objective_function_multiplier(::Type{<:Union{HydroWaterShortageVariable, HydroWaterVolumeShortageVariable}}, ::Type{HydroWaterModelReservoir})=OBJECTIVE_FUNCTION_POSITIVE
+objective_function_multiplier(::Type{WaterSpillageVariable}, ::Type{HydroWaterModelReservoir})=OBJECTIVE_FUNCTION_POSITIVE
+objective_function_multiplier(::Type{HydroEnergySpillageVariable}, ::Type{HydroEnergyModelReservoir})=OBJECTIVE_FUNCTION_POSITIVE
 
 IOM.uses_commitment_variables(::Type{<:PSY.HydroGen}) = true
 IOM.uses_commitment_formulation(::Type{<:AbstractHydroUnitCommitment}) = true
@@ -470,6 +505,34 @@ function get_default_time_series_names(
     )
 end
 
+# Reservoir turbines create no `ActivePowerTimeSeriesParameter`: their power limit is the
+# nameplate maximum.
+_turbine_time_series_names() = Dict{Type{<:TimeSeriesParameter}, String}()
+
+get_default_time_series_names(
+    ::Type{PSY.HydroTurbine},
+    ::Type{HydroTurbineEnergyDispatch},
+) =
+    _turbine_time_series_names()
+get_default_time_series_names(
+    ::Type{PSY.HydroTurbine},
+    ::Type{HydroTurbineEnergyCommitment},
+) =
+    _turbine_time_series_names()
+get_default_time_series_names(
+    ::Type{PSY.HydroTurbine},
+    ::Type{HydroTurbineWaterLinearDispatch},
+) = _turbine_time_series_names()
+get_default_time_series_names(
+    ::Type{PSY.HydroTurbine},
+    ::Type{HydroTurbineWaterLinearCommitment},
+) = _turbine_time_series_names()
+get_default_time_series_names(
+    ::Type{PSY.HydroTurbine},
+    ::Type{HydroTurbineBilinearDispatch},
+) =
+    _turbine_time_series_names()
+
 function get_default_time_series_names(
     ::Type{PSY.HydroReservoir},
     ::Type{<:HydroWaterModelReservoir},
@@ -478,6 +541,7 @@ function get_default_time_series_names(
         InflowTimeSeriesParameter => "inflow",
         OutflowTimeSeriesParameter => "outflow",
         WaterTargetTimeSeriesParameter => "hydro_target",
+        WaterVolumeTargetTimeSeriesParameter => "hydro_target",
         WaterBudgetTimeSeriesParameter => "hydro_budget",
     )
 end
@@ -488,7 +552,7 @@ function get_default_time_series_names(
 )
     return Dict{Type{<:TimeSeriesParameter}, String}(
         EnergyTargetTimeSeriesParameter => "storage_target",
-        InflowTimeSeriesParameter => "inflow",
+        HydroEnergyInflowTimeSeriesParameter => "inflow",
         EnergyBudgetTimeSeriesParameter => "hydro_budget",
     )
 end
@@ -1208,6 +1272,8 @@ end
 """
 This function defines the constraints for the energy level for the
 [`PowerSystems.HydroReservoir`](@extref) using the [`HydroEnergyModelReservoir`](@ref) formulation.
+A reservoir in no cascade gets `EnergyBalanceConstraint` rows. Each cascade gets
+[`HydroCascadeEnergyBalanceConstraint`](@ref) rows.
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -1224,29 +1290,36 @@ function add_constraints!(
     time_steps = get_time_steps(container)
     resolution = get_resolution(container)
     fraction_of_hour = Dates.value(Dates.Minute(resolution)) / MINUTES_IN_HOUR
-    names = [PSY.get_name(x) for x in devices]
+    cascades = _energy_cascades(devices)
+    cascade_names = Set{String}()
+    for members in cascades, d in members
+        push!(cascade_names, PSY.get_name(d))
+    end
+    names = String[]
+    for d in devices
+        PSY.get_name(d) in cascade_names || push!(names, PSY.get_name(d))
+    end
     initial_conditions = get_initial_condition(container, InitialEnergyLevel(), V)
     energy_var = get_variable(container, EnergyVariable, V)
-    spillage_var = get_variable(container, WaterSpillageVariable, V)
+    spillage_var = get_variable(container, HydroEnergySpillageVariable, V)
     power_in_from_turbines =
         get_expression(container, TotalHydroPowerReservoirIncoming, V)
     power_out_to_turbines =
         get_expression(container, TotalHydroPowerReservoirOutgoing, V)
-    spillage_in_from_reservoirs =
-        get_expression(container, TotalSpillagePowerReservoirIncoming, V)
 
     constraint = add_constraints_container!(container, EnergyBalanceConstraint,
         V,
         names,
         time_steps,
     )
-    param_container = get_parameter(container, InflowTimeSeriesParameter, V)
+    param_container = get_parameter(container, HydroEnergyInflowTimeSeriesParameter, V)
     multiplier =
-        get_parameter_multiplier_array(container, InflowTimeSeriesParameter, V)
+        get_parameter_multiplier_array(container, HydroEnergyInflowTimeSeriesParameter, V)
 
     for ic in initial_conditions
         device = IOM.get_component(ic)
         name = PSY.get_name(device)
+        name in cascade_names && continue
         param = get_parameter_column_refs(param_container, name)
         if get_use_slacks(model)
             surplus_var =
@@ -1264,8 +1337,8 @@ function add_constraints!(
             get_value(ic) +
             (power_in_from_turbines[name, 1] - power_out_to_turbines[name, 1]) *
             fraction_of_hour +
-            (spillage_in_from_reservoirs[name, 1] - spillage_var[name, 1]) *
-            fraction_of_hour + param[1] * multiplier[name, 1] * fraction_of_hour
+            param[1] * multiplier[name, 1] * fraction_of_hour -
+            spillage_var[name, 1] * fraction_of_hour
         )
 
         for t in time_steps[2:end]
@@ -1276,9 +1349,7 @@ function add_constraints!(
                     energy_var[name, t - 1] +
                     param[t] * multiplier[name, t] * fraction_of_hour +
                     (power_in_from_turbines[name, t] - power_out_to_turbines[name, t]) *
-                    fraction_of_hour +
-                    (spillage_in_from_reservoirs[name, t] - spillage_var[name, t]) *
-                    fraction_of_hour
+                    fraction_of_hour - spillage_var[name, t] * fraction_of_hour
                 )
             else
                 if get_use_slacks(model)
@@ -1303,11 +1374,78 @@ function add_constraints!(
                     energy_var[name, t - 1] +
                     param[t] * multiplier[name, t] * fraction_of_hour +
                     (power_in_from_turbines[name, t] - power_out_to_turbines[name, t]) *
-                    fraction_of_hour +
-                    (spillage_in_from_reservoirs[name, t] - spillage_var[name, t]) *
-                    fraction_of_hour
+                    fraction_of_hour - spillage_var[name, t] * fraction_of_hour
                 )
             end
+        end
+    end
+    _add_cascade_energy_balance!(container, cascades, initial_conditions, model)
+    return
+end
+
+# Each row is the sum of the EnergyBalanceConstraint rows of the cascade members.
+function _add_cascade_energy_balance!(
+    container::OptimizationContainer,
+    cascades::Vector{Vector{PSY.HydroReservoir}},
+    initial_conditions::Vector{<:InitialCondition{InitialEnergyLevel}},
+    model::DeviceModel{V, W},
+) where {V <: PSY.HydroReservoir, W <: HydroEnergyModelReservoir}
+    isempty(cascades) && return
+    time_steps = get_time_steps(container)
+    resolution = get_resolution(container)
+    fraction_of_hour = Dates.value(Dates.Minute(resolution)) / MINUTES_IN_HOUR
+    initial_levels = Dict(
+        PSY.get_name(IOM.get_component(ic)) => get_value(ic) for ic in initial_conditions
+    )
+    energy_var = get_variable(container, EnergyVariable, V)
+    spillage_var = get_variable(container, HydroEnergySpillageVariable, V)
+    power_in_from_turbines =
+        get_expression(container, TotalHydroPowerReservoirIncoming, V)
+    power_out_to_turbines =
+        get_expression(container, TotalHydroPowerReservoirOutgoing, V)
+    param_container = get_parameter(container, HydroEnergyInflowTimeSeriesParameter, V)
+    multiplier =
+        get_parameter_multiplier_array(container, HydroEnergyInflowTimeSeriesParameter, V)
+    constraint = add_constraints_container!(container, HydroCascadeEnergyBalanceConstraint,
+        V,
+        _cascade_id.(cascades),
+        time_steps,
+    )
+    jump_model = get_jump_model(container)
+    slack_steps = unique([first(time_steps), last(time_steps)])
+    for members in cascades
+        level = [JuMP.AffExpr(0.0) for _ in time_steps]
+        change = [JuMP.AffExpr(0.0) for _ in time_steps]
+        for d in members
+            name = PSY.get_name(d)
+            param = get_parameter_column_refs(param_container, name)
+            JuMP.add_to_expression!(change[first(time_steps)], initial_levels[name])
+            for t in time_steps
+                JuMP.add_to_expression!(level[t], energy_var[name, t])
+                if t > first(time_steps)
+                    JuMP.add_to_expression!(change[t], energy_var[name, t - 1])
+                end
+                JuMP.add_to_expression!(
+                    change[t], power_in_from_turbines[name, t], fraction_of_hour)
+                JuMP.add_to_expression!(
+                    change[t], power_out_to_turbines[name, t], -fraction_of_hour)
+                JuMP.add_to_expression!(
+                    change[t], spillage_var[name, t], -fraction_of_hour)
+                JuMP.add_to_expression!(
+                    change[t], param[t] * multiplier[name, t] * fraction_of_hour)
+            end
+            if get_use_slacks(model)
+                shortage_var = get_variable(container, HydroBalanceShortageVariable, V)
+                surplus_var = get_variable(container, HydroBalanceSurplusVariable, V)
+                for t in slack_steps
+                    JuMP.add_to_expression!(change[t], shortage_var[name, t])
+                    JuMP.add_to_expression!(change[t], surplus_var[name, t], -1.0)
+                end
+            end
+        end
+        id = _cascade_id(members)
+        for t in time_steps
+            constraint[id, t] = JuMP.@constraint(jump_model, level[t] == change[t])
         end
     end
     return
@@ -1367,54 +1505,56 @@ end
 
 """
 Add water target constraints for [`PowerSystems.HydroReservoir`](@extref).
-The target is on the reservoir's level variable: volume (km3) for volume reservoirs, head (m) otherwise.
+[`WaterTargetConstraint`](@ref) holds the head (m) of `HEAD` reservoirs and
+[`WaterVolumeTargetConstraint`](@ref) the volume (km3) of volume reservoirs. A type with no
+reservoir gets no container.
 """
 function add_constraints!(
     container::OptimizationContainer,
-    ::Type{WaterTargetConstraint},
+    ::Type{T},
     devices::Vector{V},
     model::DeviceModel{V, W},
     ::NetworkModel{X},
 ) where {
+    T <: Union{WaterTargetConstraint, WaterVolumeTargetConstraint},
     V <: PSY.HydroReservoir,
     W <: HydroWaterModelReservoir,
     X <: AbstractNetworkModel,
 }
+    kind = _level_kind(T)
+    level_devices = _level_devices(devices, kind)
+    isempty(level_devices) && return
     time_steps = get_time_steps(container)
-    set_name = [PSY.get_name(d) for d in devices]
-    constraint = add_constraints_container!(container, WaterTargetConstraint,
+    set_name = [PSY.get_name(d) for d in level_devices]
+    constraint = add_constraints_container!(container, T,
         V,
         set_name,
         [time_steps[end]],
     )
 
-    h_var = get_variable(container, HydroReservoirHeadVariable, V)
-    v_var = get_variable(container, HydroReservoirVolumeVariable, V)
-    shortage_var = get_variable(container, HydroWaterShortageVariable, V)
-    surplus_var = get_variable(container, HydroWaterSurplusVariable, V)
-    param_container = get_parameter(container, WaterTargetTimeSeriesParameter, V)
-    multiplier =
-        get_parameter_multiplier_array(container, WaterTargetTimeSeriesParameter, V)
-    for d in devices
+    S, U = _water_target_slacks(kind)
+    P = _water_target_parameter(kind)
+    level_var = get_variable(container, _level_variable(kind), V)
+    shortage_var = get_variable(container, S, V)
+    surplus_var = get_variable(container, U, V)
+    param_container = get_parameter(container, P, V)
+    multiplier = get_parameter_multiplier_array(container, P, V)
+    row_scale = _water_target_row_scale(kind)
+    for d in level_devices
         name = PSY.get_name(d)
         cost_data = PSY.get_operation_cost(d)
         shortage_cost = PSY.get_level_shortage_cost(cost_data)
 
         if iszero(shortage_cost)
             @warn(
-                "Device $name has energy shortage cost set to 0.0, as a result the model will turnoff the EnergyShortageVariable to avoid infeasible/unbounded problem."
+                "HydroReservoir $name has a level_shortage_cost of 0.0. The model sets " *
+                "the upper bound of $(nameof(S)) to 0.0 to prevent an unbounded problem."
             )
             JuMP.delete_upper_bound.(shortage_var[name, :])
             JuMP.set_upper_bound.(shortage_var[name, :], 0.0)
         end
         param = get_parameter_column_refs(param_container, name)
         t_end = time_steps[end]
-        if _is_volume_level(d)
-            level_var = v_var
-        else
-            level_var = h_var
-        end
-        row_scale = _water_target_row_scale(d)
         constraint[name, t_end] = JuMP.@constraint(
             container.JuMPmodel,
             row_scale * (
@@ -1508,6 +1648,35 @@ function add_variables!(
     return
 end
 
+"""
+Add the water target slacks of a `HydroWaterModelReservoir`: one value per device at the
+last time step.
+"""
+function add_variables!(
+    container::OptimizationContainer,
+    ::Type{U},
+    devices::Vector{V},
+    model::DeviceModel{V, HydroWaterModelReservoir},
+) where {
+    U <: HydroWaterTargetSlackVariable,
+    V <: PSY.HydroReservoir,
+}
+    names = [PSY.get_name(d) for d in devices]
+    variable = add_variable_container!(
+        container, U, V, names, [last(get_time_steps(container))])
+    jump_model = get_jump_model(container)
+    for d in devices, t in axes(variable)[2]
+        name = PSY.get_name(d)
+        variable[name, t] = JuMP.@variable(
+            jump_model,
+            base_name = "$(nameof(U))_$(nameof(V))_{$(name), $(t)}",
+            lower_bound = get_variable_lower_bound(U, d, HydroWaterModelReservoir),
+            upper_bound = get_variable_upper_bound(U, d, HydroWaterModelReservoir),
+        )
+    end
+    return
+end
+
 _budget_slack_term(::Nothing, ::String, window) = 0.0
 _budget_slack_term(slack, name::String, window) = slack[name, last(window)]
 
@@ -1582,9 +1751,12 @@ end
 This function define the budget constraint for the
 reservoir energy budget formulation. The budget series is energy per time step, and it
 caps the water energy drawn from the reservoir (`TotalHydroPowerReservoirOutgoing`): each
-downstream turbine and pump-turbine draws `P / η`, and each pump-turbine pumping out of the
-reservoir draws `η_pump * P_pump`. The slack is energy per budget window.
-`` sum(Δt * (sum(P[u, t] / η[u]) + sum(η_pump[k] * P_pump[k, t]))) <= sum(Budget[t]) + slack ``
+downstream turbine and pump-turbine draws `P / η`. A pump-turbine that pumps water out of the
+reservoir draws `η_pump * P_pump` only when its head reservoir is not in the model. When its
+head reservoir is in the model, the two reservoirs are in one cascade and the pumping is a
+transfer in the cascade: it does not count against the budget. Spillage does not count against
+the budget. The slack is energy per budget window.
+`` sum(Δt * (sum(P[u, t] / η[u]) + sum(η_pump[k] * P_pump[k, t] for k with head outside the model))) <= sum(Budget[t]) + slack ``
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -1680,45 +1852,47 @@ function add_constraints!(
 end
 
 """
-This function define the level (head or volume) limits for the reservoir.
+This function define the level limits for the reservoir: the head (m) of `HEAD` reservoirs
+with [`ReservoirLevelLimitConstraint`](@ref) and the volume (km3) of volume reservoirs with
+[`ReservoirVolumeLimitConstraint`](@ref). A type with no reservoir gets no container.
 """
 function add_constraints!(
     container::OptimizationContainer,
-    ::Type{ReservoirLevelLimitConstraint},
+    ::Type{T},
     devices::Vector{V},
     model::DeviceModel{V, W},
     ::NetworkModel{X},
 ) where {
+    T <: Union{ReservoirLevelLimitConstraint, ReservoirVolumeLimitConstraint},
     V <: PSY.HydroReservoir,
     W <: AbstractHydroFormulation,
     X <: AbstractNetworkModel,
 }
+    kind = _level_kind(T)
+    level_devices = _level_devices(devices, kind)
+    isempty(level_devices) && return
     time_steps = get_time_steps(container)
-    names = [PSY.get_name(d) for d in devices]
+    names = [PSY.get_name(d) for d in level_devices]
     constraint_ub =
-        add_constraints_container!(container, ReservoirLevelLimitConstraint,
+        add_constraints_container!(container, T,
             V,
             names,
             time_steps;
             meta = "ub",
         )
     constraint_lb =
-        add_constraints_container!(container, ReservoirLevelLimitConstraint,
+        add_constraints_container!(container, T,
             V,
             names,
             time_steps;
             meta = "lb",
         )
+    var = get_variable(container, _level_variable(kind), V)
+    scale = _level_to_variable_scale(kind)
 
-    for d in devices
+    for d in level_devices
         name = PSY.get_name(d)
-        if _is_volume_level(d)
-            var = get_variable(container, HydroReservoirVolumeVariable, V)
-        else
-            var = get_variable(container, HydroReservoirHeadVariable, V)
-        end
         level_limits = _fixed_level_limits(PSY.get_storage_level_limits(d))
-        scale = _level_to_variable_scale(d)
         for t in time_steps
             constraint_ub[name, t] = JuMP.@constraint(
                 container.JuMPmodel,
@@ -1766,6 +1940,7 @@ function add_constraints!(
     param_container = get_parameter(container, InflowTimeSeriesParameter, V)
     multiplier = get_multiplier_array(param_container)
     param_container_outflow = get_parameter(container, OutflowTimeSeriesParameter, V)
+    multiplier_outflow = get_multiplier_array(param_container_outflow)
 
     initial_conditions = get_initial_condition(
         container,
@@ -1777,6 +1952,7 @@ function add_constraints!(
         d = IOM.get_component(ic)
         name = PSY.get_name(d)
         inflow = get_parameter_column_refs(param_container, name)
+        outflow = get_parameter_column_refs(param_container_outflow, name)
 
         constraint[name, 1] = JuMP.@constraint(
             container.JuMPmodel,
@@ -1785,7 +1961,8 @@ function add_constraints!(
             fraction_of_hour * SECONDS_IN_HOUR *
             (
                 spillage_var[name, 1] - spillage_in[name, 1] + turbine_out[name, 1] -
-                turbine_in[name, 1] - inflow[1] * multiplier[name, 1]
+                turbine_in[name, 1] - inflow[1] * multiplier[name, 1] +
+                outflow[1] * multiplier_outflow[name, 1]
             )
             * M3_TO_KM3
         )
@@ -1799,7 +1976,8 @@ function add_constraints!(
                     (
                         spillage_var[name, t] - spillage_in[name, t] +
                         turbine_out[name, t] - turbine_in[name, t] -
-                        inflow[t] * multiplier[name, t]
+                        inflow[t] * multiplier[name, t] +
+                        outflow[t] * multiplier_outflow[name, t]
                     )
                 ) * M3_TO_KM3
             )
@@ -2238,6 +2416,7 @@ function add_expressions!(
         [PSY.get_name(d) for d in devices],
         time_steps,
     )
+    heads = _turbine_heads(devices)
 
     ## Add power incoming from upstream turbines
     for d in devices
@@ -2245,6 +2424,7 @@ function add_expressions!(
             x -> PSY.get_available(x) && isa(x, PSY.HydroTurbine),
             PSY.get_upstream_turbines(d),
         )
+        turbines = _units_with_outside_heads(turbines, heads)
         isempty(turbines) && continue
         variable = get_variable(container, ActivePowerVariable, PSY.HydroTurbine)
         reservoir_name = PSY.get_name(d)
@@ -2263,6 +2443,7 @@ function add_expressions!(
             x -> PSY.get_available(x) && isa(x, PSY.HydroPumpTurbine),
             PSY.get_upstream_turbines(d),
         )
+        pumps = _units_with_outside_heads(pumps, heads)
         isempty(pumps) && continue
         turbine_power =
             get_variable(container, ActivePowerVariable, PSY.HydroPumpTurbine)
@@ -2313,6 +2494,7 @@ function add_expressions!(
         [PSY.get_name(d) for d in devices],
         time_steps,
     )
+    heads = _turbine_heads(devices)
 
     ## Add power going to downstream turbines
     for d in devices
@@ -2357,6 +2539,7 @@ function add_expressions!(
             x -> PSY.get_available(x) && isa(x, PSY.HydroPumpTurbine),
             PSY.get_upstream_turbines(d),
         )
+        pumps = _units_with_outside_heads(pumps, heads)
         isempty(pumps) && continue
         pump_power =
             get_variable(container, ActivePowerPumpVariable, PSY.HydroPumpTurbine)
@@ -2379,7 +2562,7 @@ function add_expressions!(
     devices::Vector{V},
     model::DeviceModel{V, W},
 ) where {
-    U <: Union{TotalSpillagePowerReservoirIncoming, TotalSpillageFlowRateReservoirIncoming},
+    U <: TotalSpillageFlowRateReservoirIncoming,
     V <: PSY.HydroReservoir,
     W <: AbstractHydroReservoirFormulation,
 }
@@ -2393,15 +2576,133 @@ function add_expressions!(
     variable = get_variable(container, WaterSpillageVariable, PSY.HydroReservoir)
 
     for d in devices
-        upstream_reservoirs = filter(PSY.get_available, PSY.get_upstream_reservoirs(d))
-        isempty(upstream_reservoirs) && continue
-        upstream_reservoir_names = PSY.get_name.(upstream_reservoirs)
+        upstream_reservoir_names = _spillage_source_names(d, W)
+        isempty(upstream_reservoir_names) && continue
         reservoir_name = PSY.get_name(d)
         for t in time_steps
             expression[reservoir_name, t] =
                 sum(variable[name, t] for name in upstream_reservoir_names)
         end
     end
+    return
+end
+
+function _spillage_source_names(
+    d::PSY.HydroReservoir,
+    ::Type{<:AbstractHydroReservoirFormulation},
+)
+    return PSY.get_name.(filter(PSY.get_available, PSY.get_upstream_reservoirs(d)))
+end
+
+# Under the energy model, spillage between two reservoirs of the model is a cascade link, so
+# no reservoir gets a spillage credit. An upstream reservoir outside the model has no
+# `HydroEnergySpillageVariable`, so its spillage cannot enter the model.
+function _check_spillage_sources(
+    devices::Vector{V},
+    ::DeviceModel{V, HydroEnergyModelReservoir},
+) where {V <: PSY.HydroReservoir}
+    model_names = Set(PSY.get_name(d) for d in devices)
+    for d in devices, upstream in PSY.get_upstream_reservoirs(d)
+        PSY.get_available(upstream) || continue
+        PSY.get_name(upstream) in model_names && continue
+        throw(
+            IS.ConflictingInputsError(
+                "HydroReservoir $(PSY.get_name(d)) gets spillage from the upstream \
+                 reservoir $(PSY.get_name(upstream)), which is not in the \
+                 HydroEnergyModelReservoir device model. Put $(PSY.get_name(upstream)) \
+                 in the same HydroEnergyModelReservoir device model: the spillage \
+                 variable of a reservoir exists only there.",
+            ),
+        )
+    end
+    return
+end
+
+# Turbine id => the names of its head reservoirs in `devices`.
+function _turbine_heads(devices::Vector{<:PSY.HydroReservoir})
+    heads = Dict{Int, Vector{String}}()
+    for d in devices, unit in PSY.get_downstream_turbines(d)
+        push!(get!(Vector{String}, heads, IS.get_id(unit)), PSY.get_name(d))
+    end
+    return heads
+end
+
+# A unit with a head reservoir in the model is a cascade link: the tail drops its term.
+function _units_with_outside_heads(
+    units::Vector{T},
+    heads::Dict{Int, Vector{String}},
+) where {T <: PSY.HydroUnit}
+    kept = T[]
+    for unit in units
+        haskey(heads, IS.get_id(unit)) || push!(kept, unit)
+    end
+    return kept
+end
+
+function _cascade_root(parent::Dict{String, String}, name::String)
+    root = name
+    while parent[root] != root
+        root = parent[root]
+    end
+    return root
+end
+
+function _join_cascade!(parent::Dict{String, String}, a::String, b::String)
+    parent[_cascade_root(parent, a)] = _cascade_root(parent, b)
+    return
+end
+
+"""
+Return the cascades of `devices`: the sets of two or more reservoirs that available turbines,
+pump-turbines, or spillage connect. Each cascade is sorted by name, and the cascades are sorted
+by their ids.
+"""
+function _energy_cascades(devices::Vector{PSY.HydroReservoir})
+    parent = Dict{String, String}()
+    for d in devices
+        parent[PSY.get_name(d)] = PSY.get_name(d)
+    end
+    heads = _turbine_heads(devices)
+    for d in devices
+        name = PSY.get_name(d)
+        for unit in PSY.get_upstream_turbines(d)
+            id = IS.get_id(unit)
+            (PSY.get_available(unit) && haskey(heads, id)) || continue
+            for head in heads[id]
+                _join_cascade!(parent, name, head)
+            end
+        end
+        for upstream in PSY.get_upstream_reservoirs(d)
+            upstream_name = PSY.get_name(upstream)
+            if PSY.get_available(upstream) && haskey(parent, upstream_name)
+                _join_cascade!(parent, name, upstream_name)
+            end
+        end
+    end
+    groups = Dict{String, Vector{PSY.HydroReservoir}}()
+    for d in devices
+        root = _cascade_root(parent, PSY.get_name(d))
+        push!(get!(Vector{PSY.HydroReservoir}, groups, root), d)
+    end
+    cascades = Vector{Vector{PSY.HydroReservoir}}()
+    for members in values(groups)
+        length(members) > 1 && push!(cascades, sort(members; by = PSY.get_name))
+    end
+    return sort!(cascades; by = _cascade_id)
+end
+
+function _cascade_id(members::Vector{PSY.HydroReservoir})
+    names = PSY.get_name.(members)
+    for name in names
+        occursin('+', name) || continue
+        throw(
+            IS.ConflictingInputsError(
+                "HydroReservoir \"$name\" is in an energy cascade and its name contains \"+\". " *
+                "The cascade id joins the member names with \"+\". Rename the reservoir.",
+            ),
+        )
+    end
+    return join(names, "+")
 end
 
 function add_to_balance_expression!(
@@ -2620,9 +2921,11 @@ function add_to_objective_function!(
     model::DeviceModel{T, U},
     ::Type{<:AbstractNetworkModel},
 ) where {T <: PSY.HydroReservoir, U <: HydroEnergyModelReservoir}
-    add_proportional_cost!(container, HydroEnergySurplusVariable, devices, U)
-    add_proportional_cost!(container, HydroEnergyShortageVariable, devices, U)
-    add_proportional_cost!(container, WaterSpillageVariable, devices, U)
+    if get_attribute(model, "energy_target")
+        add_proportional_cost!(container, HydroEnergySurplusVariable, devices, U)
+        add_proportional_cost!(container, HydroEnergyShortageVariable, devices, U)
+    end
+    add_proportional_cost!(container, HydroEnergySpillageVariable, devices, U)
     if get_use_slacks(model)
         add_proportional_cost!(container, HydroBalanceShortageVariable, devices, model)
         add_proportional_cost!(container, HydroBalanceSurplusVariable, devices, model)
@@ -2637,12 +2940,27 @@ end
 function add_to_objective_function!(
     container::OptimizationContainer,
     devices::Vector{T},
-    ::DeviceModel{T, U},
+    model::DeviceModel{T, U},
     ::Type{<:AbstractNetworkModel},
 ) where {T <: PSY.HydroReservoir, U <: HydroWaterModelReservoir}
-    add_proportional_cost!(container, HydroWaterSurplusVariable, devices, U)
-    add_proportional_cost!(container, HydroWaterShortageVariable, devices, U)
+    if get_attribute(model, "hydro_target")
+        _add_water_target_costs!(container, devices, HeadLevel())
+        _add_water_target_costs!(container, devices, VolumeLevel())
+    end
     add_proportional_cost!(container, WaterSpillageVariable, devices, U)
+    return
+end
+
+function _add_water_target_costs!(
+    container::OptimizationContainer,
+    devices::Vector{T},
+    kind::ReservoirLevelKind,
+) where {T <: PSY.HydroReservoir}
+    level_devices = _level_devices(devices, kind)
+    isempty(level_devices) && return
+    shortage, surplus = _water_target_slacks(kind)
+    add_proportional_cost!(container, surplus, level_devices, HydroWaterModelReservoir)
+    add_proportional_cost!(container, shortage, level_devices, HydroWaterModelReservoir)
     return
 end
 
@@ -2658,9 +2976,42 @@ function add_to_objective_function!(
     return
 end
 
-# Hydro slack/spillage variables are in per-unit; cost data is in $/MW(h), so multiplying
-# by `base_power` converts the product to $. Unlike thermal OnVariable (binary) where
-# `proportional_cost` is already a $-per-period rate, hydro rates need this scaling.
+# Energy slacks are per-unit of `base_power`, and cost data is in $/MW(h). Water slacks and
+# the water-model spillage are in natural units. `spillage_cost` is per MWh in the energy
+# model and per (m3/s)·h in the water model, so both spillage rates carry the step length.
+function _hydro_cost_scale(
+    container::OptimizationContainer,
+    ::Type{<:Union{HydroEnergySurplusVariable, HydroEnergyShortageVariable}},
+    ::Type{HydroEnergyModelReservoir},
+)
+    return get_global_normalization_constant(container)
+end
+
+function _hydro_cost_scale(
+    container::OptimizationContainer,
+    ::Type{HydroEnergySpillageVariable},
+    ::Type{HydroEnergyModelReservoir},
+)
+    return get_global_normalization_constant(container) *
+           IOM.get_resolution_in_hours(container)
+end
+
+function _hydro_cost_scale(
+    ::OptimizationContainer,
+    ::Type{<:HydroWaterTargetSlackVariable},
+    ::Type{HydroWaterModelReservoir},
+)
+    return 1.0
+end
+
+function _hydro_cost_scale(
+    container::OptimizationContainer,
+    ::Type{WaterSpillageVariable},
+    ::Type{HydroWaterModelReservoir},
+)
+    return IOM.get_resolution_in_hours(container)
+end
+
 function add_proportional_cost!(
     container::OptimizationContainer,
     ::Type{U},
@@ -2668,24 +3019,21 @@ function add_proportional_cost!(
     ::Type{V},
 ) where {
     T <: PSY.Component,
-    U <: Union{
-        HydroEnergySurplusVariable, HydroEnergyShortageVariable, WaterSpillageVariable,
-        HydroWaterSurplusVariable, HydroWaterShortageVariable,
-    },
+    U <: HydroReservoirCostVariable,
     V <: AbstractDeviceFormulation,
 }
-    base_p = get_global_normalization_constant(container)
+    scale = _hydro_cost_scale(container, U, V)
     multiplier = objective_function_multiplier(U, V)
     for d in devices
         op_cost_data = PSY.get_operation_cost(d)
         cost_term = proportional_cost(op_cost_data, U, d, V)
         iszero(cost_term) && continue
-        rate = cost_term * multiplier * base_p
+        rate = cost_term * multiplier * scale
         name = PSY.get_name(d)
-        for t in get_time_steps(container)
-            variable = get_variable(container, U, T)[name, t]
+        variable = get_variable(container, U, T)
+        for t in axes(variable)[2]
             IOM.add_cost_term_invariant!(
-                container, variable, rate, ProductionCostExpression, T, name, t,
+                container, variable[name, t], rate, ProductionCostExpression, T, name, t,
             )
         end
     end
@@ -3004,7 +3352,7 @@ function _add_hydro_served_reserve!(
     ::Type{U},
     d::V,
     model::DeviceModel{V},
-    ::ServiceModel{S},
+    service_model::ServiceModel{S},
     ::Type{R},
 ) where {
     U <: ActivePowerReserveVariable,
@@ -3012,7 +3360,10 @@ function _add_hydro_served_reserve!(
     S <: PSY.Service,
     R <: PSY.ReserveDirection,
 }
+    modeled = get_contributing_devices_map(service_model)
     for service in PSY.get_services(d)
+        # The service model builds awards only for the services in its map.
+        haskey(modeled, PSY.get_name(service)) || continue
         _add_served_award!(container, expression, U, d, model, S, R, service)
     end
     return

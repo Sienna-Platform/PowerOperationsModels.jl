@@ -278,13 +278,44 @@ _hydro_sys() =
     _schedule_outage!(sys, turbine, _out_at(3:5))
     model = _built_model(_hydro_template(), sys)
     ref = _built_model(_hydro_template(), _hydro_sys())
-    inflow = _mult(model, InflowTimeSeriesParameter, PSY.HydroReservoir)
-    ref_inflow = _mult(ref, InflowTimeSeriesParameter, PSY.HydroReservoir)
+    inflow = _mult(model, HydroEnergyInflowTimeSeriesParameter, PSY.HydroReservoir)
+    ref_inflow = _mult(ref, HydroEnergyInflowTimeSeriesParameter, PSY.HydroReservoir)
     @test axes(inflow) == axes(ref_inflow)
     @test inflow.data == ref_inflow.data
     @test any(!iszero, inflow.data)
     p = _var(model, ActivePowerVariable, PSY.HydroTurbine)
     @test all(_fixed_at_zero(p[PSY.get_name(turbine), t]) for t in 3:5)
+end
+
+function _water_hydro_template()
+    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    set_device_model!(template, HydroTurbine, HydroTurbineWaterLinearDispatch)
+    set_device_model!(template, HydroReservoir, HydroWaterModelReservoir)
+    return template
+end
+
+function _water_hydro_sys_with_turbine_out()
+    sys = deepcopy(
+        PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head"; add_forecasts = true),
+    )
+    turbine = only(PSY.get_components(PSY.HydroTurbine, sys))
+    # A minimum outflow above zero: an out turbine that keeps it cannot have zero power.
+    PSY.set_outflow_limits!(turbine, (min = 1.0, max = 30.0))
+    _schedule_outage!(sys, turbine, _out_at(3:5))
+    return sys
+end
+
+@testset "An out water turbine draws no flow at its out steps" begin
+    sys = _water_hydro_sys_with_turbine_out()
+    turbine = only(PSY.get_components(PSY.HydroTurbine, sys))
+    reservoir = only(PSY.get_components(PSY.HydroReservoir, sys))
+    model = _built_model(_water_hydro_template(), sys)
+    flow = _var(model, HydroTurbineFlowRateVariable, PSY.HydroTurbine)
+    name, res_name = PSY.get_name(turbine), PSY.get_name(reservoir)
+    for t in IOM.get_time_steps(IOM.get_optimization_container(model))
+        @test _fixed_at_zero_only_when(flow[name, res_name, t], t in 3:5)
+    end
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 end
 
 @testset "A rebuild with the unit back in service restores it" begin
@@ -1459,6 +1490,10 @@ const _APPROVED_FREE_WHILE_OUT = Dict{DataType, Set{DataType}}(
     sys = _hydro_sys()
     _schedule_outage!(sys, only(PSY.get_components(PSY.HydroTurbine, sys)), _out_at(3:5))
     _merge_free_types!(free, _built_model(_hydro_template(), sys))
+    _merge_free_types!(
+        free,
+        _built_model(_water_hydro_template(), _water_hydro_sys_with_turbine_out()),
+    )
 
     for formulation in (HVDCTwoTerminalDispatch, HVDCTwoTerminalPiecewiseLoss)
         model = _built_model(
@@ -1551,6 +1586,7 @@ const _APPROVED_FREE_WHILE_OUT = Dict{DataType, Set{DataType}}(
     @test free == _APPROVED_FREE_WHILE_OUT
     # The reservoir has no status: its spill stays free while its turbine is out.
     @test !IOM.fixed_when_inactive(POM.WaterSpillageVariable)
+    @test !IOM.fixed_when_inactive(POM.HydroEnergySpillageVariable)
 end
 
 # "available" at 0 takes a unit out of service, reserves included; "status" OFFLINE only keeps

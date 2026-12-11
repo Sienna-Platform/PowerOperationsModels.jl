@@ -705,13 +705,17 @@ per MWh, whatever the model resolution.
 
 ### On `PSY.HydroReservoir`
 
-| Formulation                 | Variables                                                                                                                                               | Constraints                                                                                                                                                                   |
-|:--------------------------- |:------------------------------------------------------------------------------------------------------------------------------------------------------- |:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `HydroEnergyModelReservoir` | `EnergyVariable`, `WaterSpillageVariable`, `HydroEnergyShortage`/`SurplusVariable`, `HydroBudgetSlackVariable` (when `use_slacks` and `"hydro_budget"`) | `EnergyBalanceConstraint`; optional `EnergyTargetConstraint`, `EnergyBudgetConstraint`                                                                                        |
-| `HydroWaterModelReservoir`  | `HydroReservoirHeadVariable`, `HydroReservoirVolumeVariable`, `WaterSpillageVariable`, water shortage/surplus                                           | `ReservoirInventoryConstraint`, `ReservoirLevelLimitConstraint` (`"ub"`/`"lb"`), `ReservoirHeadToVolumeConstraint`; optional `WaterTargetConstraint`, `WaterBudgetConstraint` |
+| Formulation                 | Variables                                                                                                                                                                                                               | Constraints                                                                                                                                                                                                                                                                           |
+|:--------------------------- |:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `HydroEnergyModelReservoir` | `EnergyVariable`, `HydroEnergySpillageVariable`, `HydroEnergyShortage`/`SurplusVariable` (with `"energy_target"`), `HydroBudgetSlackVariable` (when `use_slacks` and `"hydro_budget"`)                                  | `EnergyBalanceConstraint` (reservoirs in no cascade), `HydroCascadeEnergyBalanceConstraint` (one row for each cascade); optional `EnergyTargetConstraint`, `EnergyBudgetConstraint`                                                                                                   |
+| `HydroWaterModelReservoir`  | `HydroReservoirHeadVariable`, `HydroReservoirVolumeVariable`, `WaterSpillageVariable`; with `"hydro_target"`, `HydroWaterShortage`/`SurplusVariable` (`HEAD`) and `HydroWaterVolumeShortage`/`SurplusVariable` (volume) | `ReservoirInventoryConstraint`, `ReservoirLevelLimitConstraint` (`HEAD`) and `ReservoirVolumeLimitConstraint` (volume) (`"ub"`/`"lb"`), `ReservoirHeadToVolumeConstraint`; optional `WaterTargetConstraint` (`HEAD`), `WaterVolumeTargetConstraint` (volume), `WaterBudgetConstraint` |
 
 Under `HydroWaterModelReservoir` the volume variable is in km3, level data is in m3 (volume reservoirs) or m (`HEAD` reservoirs), and flows are in m3/s.
-`WaterTargetConstraint` targets the volume of `USABLE_VOLUME` and `TOTAL_VOLUME` reservoirs and the head of `HEAD` reservoirs.
+Each key type has one unit, so the target and limit types split by the level data type of the reservoir.
+`WaterTargetConstraint`, `ReservoirLevelLimitConstraint`, `WaterTargetTimeSeriesParameter`, and the `HydroWaterShortage`/`SurplusVariable` slacks hold the head (m) of `HEAD` reservoirs.
+`WaterVolumeTargetConstraint`, `ReservoirVolumeLimitConstraint`, `WaterVolumeTargetTimeSeriesParameter`, and the `HydroWaterVolumeShortage`/`SurplusVariable` slacks hold the volume (km3) of `USABLE_VOLUME` and `TOTAL_VOLUME` reservoirs.
+A type with no reservoir of its level data type gets no container.
+The inflow and spillage types split by formulation: `InflowTimeSeriesParameter` and `WaterSpillageVariable` are m3/s under `HydroWaterModelReservoir`; `HydroEnergyInflowTimeSeriesParameter` and `HydroEnergySpillageVariable` are power on the system base under `HydroEnergyModelReservoir`. The `spillage_cost` of a `HydroReservoirCost` is per MWh under `HydroEnergyModelReservoir` and per (m3/s)·h under `HydroWaterModelReservoir`: the cost of a spillage of 1 m3/s for one hour, not the cost per m3.
 
 ### On `PSY.HydroTurbine` / `PSY.HydroPumpTurbine`
 
@@ -727,6 +731,8 @@ withdrawal. The three water-flow turbine formulations are collected by the union
 `HydroTurbineWaterFormulation`.
 `TurbineFlowLimitConstraint` rows exist only for turbines with `outflow_limits`, so a dual on it needs at least one such turbine.
 Under `HydroTurbineBilinearDispatch`, a turbine without `outflow_limits` builds with unbounded flow variables in the bilinear power rows, which can make the solve slow or fail; the build log warns once per device model, so provide the limits. The reservoir level limits bound the head (for a volume reservoir, through the head-to-volume row).
+
+A hydro reserve award is a capacity product. It counts against the power limits of the unit, and the reservoir does not supply its deployment. Issue 573 tracks reserves limited by stored water. The water turbine formulations still reject service models. A run-of-river unit with an `ActivePowerTimeSeriesParameter` has that series as its G-1 headroom at each step; other hydro units keep their nameplate maximum.
 
 `HydroDispatchRunOfRiver`, `HydroTurbineEnergyDispatch` and `HydroPumpEnergyDispatch` add
 `RampConstraint` rows for a unit with ramp limits. With `"reservation" => true`,
@@ -747,6 +753,8 @@ so every formulation in this section supports AC networks: `HydroCommitmentRunOf
 constraint on their `<:AbstractNetworkModel` path, and the turbine water-flow formulations
 (`HydroTurbineBilinearDispatch` and `HydroTurbineWaterLinearDispatch`) have their own
 `HydroTurbine`-specific methods for both stages, so they no longer fall through to the generic `HydroDispatchRunOfRiver` methods under an AC template.
+The `ReactivePowerVariableLimitsConstraint` row is the only reactive power limit of a hydro unit.
+A hydro unit with `reactive_power_limits = nothing` gets no row, so its reactive power is free.
 
 `"hydro_budget_interval"` splits `EnergyBudgetConstraint` and `WaterBudgetConstraint` into one
 row per window; it must be a fixed period and a multiple of the model resolution, and a last
@@ -962,18 +970,18 @@ attach_feedforward!(
 )
 ```
 
-| Feedforward                   | Parameter                   | Constraint                              | Effect                                                                                                                                                                             |
-|:----------------------------- |:--------------------------- |:--------------------------------------- |:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `UpperBoundFeedforward`       | `UpperBoundValueParameter`  | `FeedforwardUpperBoundConstraint`       | ``x_t \le \text{param}_t \cdot \text{mult}_t``                                                                                                                                     |
-| `LowerBoundFeedforward`       | `LowerBoundValueParameter`  | `FeedforwardLowerBoundConstraint`       | ``x_t \ge \text{param}_t \cdot \text{mult}_t``                                                                                                                                     |
-| `SemiContinuousFeedforward`   | `OnStatusParameter`         | `FeedforwardSemiContinuousConstraint`   | commitment status from the state bounds ``x_t`` to 0 or its range                                                                                                                  |
-| `FixValueFeedforward`         | `FixValueParameter`         | `FeedforwardFixValueConstraint`         | ``x_t = \text{param}_t \cdot \text{mult}_t``                                                                                                                                       |
-| `EnergyTargetFeedforward`     | `EnergyTargetParameter`     | `FeedforwardEnergyTargetConstraint`     | ``E_T + s_T \ge \text{param}_T \cdot \text{mult}_T`` at the horizon end ``T``, with the `StorageEnergyShortageVariable` slack ``s_T`` penalized in the objective at `penalty_cost` |
-| `ReservoirTargetFeedforward`  | `ReservoirTargetParameter`  | `FeedforwardEnergyTargetConstraint`     | ``x_T + s_T \ge \text{param}_T \cdot \text{mult}_T`` at `target_period` ``T``, with the `HydroEnergyShortageVariable` slack ``s_T`` penalized in the objective at `penalty_cost`   |
-| `ReservoirLimitFeedforward`   | `ReservoirLimitParameter`   | `FeedforwardIntegralLimitConstraint`    | ``\sum_{t \in B} x_t \le \sum_{t \in B} \text{param}_t \cdot \text{mult}_t`` for each consecutive block ``B`` of `number_of_periods` steps                                         |
-| `EnergyLimitFeedforward`      | `EnergyLimitParameter`      | `FeedforwardIntegralLimitConstraint`    | ``\sum_{t \in B} x_t \le \sum_{t \in B} \text{param}_t \cdot \text{mult}_t`` for each consecutive block ``B`` of `number_of_periods` steps                                         |
-| `WaterLevelBudgetFeedforward` | `WaterLevelBudgetParameter` | `FeedForwardWaterLevelBudgetConstraint` | ``\sum_t w_t \le \sum_t \text{param}_t``, where ``w_t`` is the reservoir's `TotalHydroFlowRateReservoirOutgoing` expression, summed over the full horizon                          |
-| `HydroUsageLimitFeedforward`  | `HydroUsageLimitParameter`  | `FeedForwardHydroUsageLimitConstraint`  | ``h \sum_t p_t \le \text{param}_T`` at the horizon end ``T``, where ``h`` is the resolution as a fraction of an hour and ``p_t`` is `ActivePowerVariable`                          |
+| Feedforward                   | Parameter                                                                                                                        | Constraint                                                                            | Effect                                                                                                                                                                                                                                             |
+|:----------------------------- |:-------------------------------------------------------------------------------------------------------------------------------- |:------------------------------------------------------------------------------------- |:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `UpperBoundFeedforward`       | `UpperBoundValueParameter`                                                                                                       | `FeedforwardUpperBoundConstraint`                                                     | ``x_t \le \text{param}_t \cdot \text{mult}_t``                                                                                                                                                                                                     |
+| `LowerBoundFeedforward`       | `LowerBoundValueParameter`                                                                                                       | `FeedforwardLowerBoundConstraint`                                                     | ``x_t \ge \text{param}_t \cdot \text{mult}_t``                                                                                                                                                                                                     |
+| `SemiContinuousFeedforward`   | `OnStatusParameter`                                                                                                              | `FeedforwardSemiContinuousConstraint`                                                 | commitment status from the state bounds ``x_t`` to 0 or its range                                                                                                                                                                                  |
+| `FixValueFeedforward`         | `FixValueParameter`                                                                                                              | `FeedforwardFixValueConstraint`                                                       | ``x_t = \text{param}_t \cdot \text{mult}_t``                                                                                                                                                                                                       |
+| `EnergyTargetFeedforward`     | `EnergyTargetParameter`                                                                                                          | `FeedforwardEnergyTargetConstraint`                                                   | ``E_T + s_T \ge \text{param}_T \cdot \text{mult}_T`` at the horizon end ``T``, with the `StorageEnergyShortageVariable` slack ``s_T`` penalized in the objective at `penalty_cost`                                                                 |
+| `ReservoirTargetFeedforward`  | `ReservoirTargetParameter` (`EnergyVariable` source) or `ReservoirVolumeTargetParameter` (`HydroReservoirVolumeVariable` source) | `FeedforwardEnergyTargetConstraint` or `FeedforwardVolumeTargetConstraint`, by source | ``x_T + s_T \ge \text{param}_T \cdot \text{mult}_T`` at `target_period` ``T``, with the slack ``s_T`` (`ReservoirEnergyTargetShortageVariable` or `ReservoirVolumeTargetShortageVariable`, by source) penalized in the objective at `penalty_cost` |
+| `ReservoirLimitFeedforward`   | `ReservoirLimitParameter` (`EnergyVariable` source) or `ReservoirVolumeLimitParameter` (`HydroReservoirVolumeVariable` source)   | `FeedforwardIntegralLimitConstraint` or `FeedforwardVolumeLimitConstraint`, by source | ``\sum_{t \in B} x_t \le \sum_{t \in B} \text{param}_t \cdot \text{mult}_t`` for each consecutive block ``B`` of `number_of_periods` steps                                                                                                         |
+| `EnergyLimitFeedforward`      | `EnergyLimitParameter`                                                                                                           | `FeedforwardIntegralLimitConstraint`                                                  | ``\sum_{t \in B} x_t \le \sum_{t \in B} \text{param}_t \cdot \text{mult}_t`` for each consecutive block ``B`` of `number_of_periods` steps                                                                                                         |
+| `WaterLevelBudgetFeedforward` | `WaterLevelBudgetParameter`                                                                                                      | `FeedForwardWaterLevelBudgetConstraint`                                               | ``\sum_t w_t \le \sum_t \text{param}_t``, where ``w_t`` is the reservoir's `TotalHydroFlowRateReservoirOutgoing` expression, summed over the full horizon                                                                                          |
+| `HydroUsageLimitFeedforward`  | `HydroUsageLimitParameter`                                                                                                       | `FeedForwardHydroUsageLimitConstraint`                                                | ``h \sum_t p_t \le \text{param}_T`` at the horizon end ``T``, where ``h`` is the resolution as a fraction of an hour and ``p_t`` is `ActivePowerVariable`                                                                                          |
 
 `UpperBoundFeedforward` and `LowerBoundFeedforward` accept `add_slacks = true`, which relaxes the
 bound with a non-negative `UpperBoundFeedForwardSlack` / `LowerBoundFeedForwardSlack` penalized at
@@ -986,16 +994,23 @@ in the `ActivePowerRangeExpressionUB` / `…LB` expressions instead. Must-run th
 excluded throughout: they are never turned off, so they carry no `OnStatusParameter` entry and get
 no semicontinuous constraints.
 
-`ReservoirTargetFeedforward` and `EnergyTargetFeedforward` build the same
-`FeedforwardEnergyTargetConstraint` container, distinguished by `meta`; unlike
+The source of `ReservoirTargetFeedforward` and `ReservoirLimitFeedforward` sets the unit of the
+parameter, the slack, and the row. An `EnergyVariable` source (`HydroEnergyModelReservoir`) works in
+system base energy; a `HydroReservoirVolumeVariable` source (`HydroWaterModelReservoir`) works in
+km3, so the volume rows and their duals never mix with the energy ones. Any other source, a head
+included, is an error at build, and so is an affected value that is not the source variable. The
+feedforward slack is its own variable: its only cost is `penalty_cost`, and it does not share
+bounds or rows with the formulation's `HydroEnergyShortageVariable`.
+
+With an `EnergyVariable` source, `ReservoirTargetFeedforward` and `EnergyTargetFeedforward` build the
+same `FeedforwardEnergyTargetConstraint` container, distinguished by `meta`; unlike
 `EnergyTargetFeedforward`, `ReservoirTargetFeedforward` does not require `target_period` to be the
-horizon's last step. `ReservoirLimitFeedforward` and `EnergyLimitFeedforward` likewise share one
-`FeedforwardIntegralLimitConstraint` container, again separated by `meta`, and differ only in the
-parameter they read. `ReservoirLimitFeedforward` dispatches on any `PSY.Component`, not only
-hydro reservoirs, despite its name. `HydroUsageLimitFeedforward` reads `ActivePowerVariable`
-directly rather than an entry from `affected_values`; when the device model carries a service
-model, the sum nets in served regulation reserves (`HydroServedReserveUpExpression` /
-`…DownExpression`) before comparing to the limit.
+horizon's last step. `ReservoirLimitFeedforward` with an `EnergyVariable` source and
+`EnergyLimitFeedforward` likewise share one `FeedforwardIntegralLimitConstraint` container, again
+separated by `meta`, and differ only in the parameter they read. `HydroUsageLimitFeedforward`
+reads `ActivePowerVariable` directly rather than an entry from `affected_values`; when the device
+model carries a service model, the sum nets in served regulation reserves
+(`HydroServedReserveUpExpression` / `…DownExpression`) before comparing to the limit.
 
 !!! warning "Service feedforwards are not implemented"
     

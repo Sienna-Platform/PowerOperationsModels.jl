@@ -298,8 +298,8 @@ function add_constraints!(
         end
     end
 
-    # A static reserve gets a scalar requirement RHS; a time-varying one scales it by an
-    # attached requirement series (resolved by the model-configured name).
+    # A static reserve has the scalar `requirement` on the right-hand side. A time-varying
+    # reserve uses its requirement series, converted to the system base, in place of it.
     if _has_ts_requirement(model, service)
         if built_for_recurrent_solves(container)
             param_container =
@@ -603,6 +603,16 @@ function add_constraints!(
     jump_model = get_jump_model(container)
     for d in contributing_devices
         name = PSY.get_name(d)
+        # A must-run unit has no OnVariable and is never offline, so it sells no
+        # offline reserve.
+        if is_must_run(d)
+            for t in time_steps
+                cons[(service_name, name, t)] = JuMP.@constraint(
+                    jump_model, var_r[(service_name, name, t)] <= 0.0
+                )
+            end
+            continue
+        end
         pmax = PSY.get_active_power_limits(d, u"SU").max
         pmin = min_active_power_values(container, d)
         for t in time_steps
