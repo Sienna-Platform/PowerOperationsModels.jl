@@ -1323,6 +1323,7 @@ function _compact_uc_objective(; feedforward, fuel = false)
                 variable_operation_cost = PSY.EnergyInputCurve(;
                     value_curve = PSY.LinearCurve(17.0),
                     energy_input_units = PSY.MMBtu,
+                    energy_input_cost_units = u"USD" / PSY.MMBtu,
                     energy_input_cost = 2.5,
                 ),
                 fixed = PSY.get_fixed(cost),

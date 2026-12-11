@@ -20,6 +20,7 @@ function create_temporary_cost_function_in_system_per_unit(
         power_units = PSY.SU,
         energy_input_units = IS.get_energy_input_units(original_cost_function),
         energy_input_cost = PSY.get_energy_input_cost(original_cost_function),
+        energy_input_cost_units = PSY.get_energy_input_cost_units(original_cost_function),
         energy_input_cost_time_series = IS.get_energy_input_cost_time_series(
             original_cost_function,
         ),

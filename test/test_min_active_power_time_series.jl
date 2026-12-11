@@ -982,7 +982,7 @@ function _fuel_cost_system(
         PSY.EnergyInputCurve(;
             value_curve = PSY.LinearCurve(slope, 3.0),
             power_units = units,
-            energy_input_units = PSY.MMBtu,
+            energy_input_units = PSY.MMBtu, energy_input_cost_units = u"USD" / PSY.MMBtu,
             energy_input_cost = fuel_cost,
         ),
     )
@@ -1025,7 +1025,7 @@ end
         PSY.CostCurve(quad),
         PSY.EnergyInputCurve(;
             value_curve = quad,
-            energy_input_units = PSY.MMBtu,
+            energy_input_units = PSY.MMBtu, energy_input_cost_units = u"USD" / PSY.MMBtu,
             energy_input_cost = 2.5,
         ),
     )

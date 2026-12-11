@@ -250,6 +250,7 @@ function check_duct_firing(block::PSY.CombinedCycleBlock, ca::PSY.ThermalGen)
             ),
         )
     end
+    check_energy_input_cost_units(where_, curve)
     price = IS.get_energy_input_cost(curve)
     if !(price > 0.0)
         throw(
