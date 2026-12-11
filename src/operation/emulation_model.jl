@@ -38,7 +38,7 @@ function validate_time_series!(model::EmulationModel{<:GenericPowerEmulationProb
         IOM.set_horizon!(settings, get_resolution(settings))
     end
 
-    counts = IOM.get_time_series_counts(sys)
+    counts = PSY.get_time_series_counts(sys)
     if counts.static_time_series_count < 1
         error(
             "The system does not contain Static Time Series data. A EmulationModel can't be built.",

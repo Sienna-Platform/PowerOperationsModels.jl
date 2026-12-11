@@ -258,6 +258,8 @@ function build_test_container(
         POM._system_kwargs(sys)...,
     )
     IOM.set_time_steps!(container, time_steps)
+    # `init_optimization_container!` binds the system the build reads time series from.
+    IOM.set_system!(IOM.get_time_series_reader_cache(container), sys)
     return container
 end
 

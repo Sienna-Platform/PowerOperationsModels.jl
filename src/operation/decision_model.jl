@@ -35,7 +35,7 @@ end
 function _device_count(template::IOM.AbstractProblemTemplate, sys::PSY.System)
     return length(
         IOM.get_available_components(
-            get_network_model(template), IS.InfrastructureSystemsComponent, sys),
+            get_network_model(template), PSY.Component, sys),
     )
 end
 
@@ -401,7 +401,7 @@ function validate_time_series!(model::DecisionModel{<:GenericPowerDecisionProble
         )
     end
 
-    counts = IOM.get_time_series_counts(sys)
+    counts = PSY.get_time_series_counts(sys)
     if counts.forecast_count < 1
         error(
             "The system does not contain forecast data. A DecisionModel can't be built.",
