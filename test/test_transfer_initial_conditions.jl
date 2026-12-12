@@ -1,3 +1,12 @@
+# A parameter-valued initial condition, as in a recurrent solve, is what lets the transfer
+# change the built model.
+function _build_recurrent_target!(target)
+    IOM.get_optimization_container(target).built_for_recurrent_solves = true
+    @test build!(target; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    return target
+end
+
 @testset "transfer_initial_conditions! UC -> ED" begin
     # Use the small 5-bus UC/ED systems
     sys_uc = PSB.build_system(PSITestSystems, "c_sys5_uc")
@@ -13,8 +22,7 @@
     @test build!(uc; output_dir = output_dir) == IOM.ModelBuildStatus.BUILT
     @test solve!(uc) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 
-    @test build!(ed; output_dir = mktempdir(; cleanup = true)) ==
-          IOM.ModelBuildStatus.BUILT
+    _build_recurrent_target!(ed)
 
     # Transfer ICs from solved UC to ED
     POM.transfer_initial_conditions!(ed, uc)
@@ -61,12 +69,26 @@ end
         @test build!(source; output_dir = mktempdir(; cleanup = true)) ==
               IOM.ModelBuildStatus.BUILT
         @test solve!(source) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-        @test build!(target; output_dir = mktempdir(; cleanup = true)) ==
-              IOM.ModelBuildStatus.BUILT
+        _build_recurrent_target!(target)
 
         POM.transfer_initial_conditions!(target, source)
 
         container = IOM.get_optimization_container(target)
+        source_container = IOM.get_optimization_container(source)
+        t_last = last(IOM.get_time_steps(source_container))
+        for (ic_type, var_type) in (
+            (POM.DevicePower(), POM.ActivePowerVariable),
+            (POM.DeviceStatus(), POM.OnVariable),
+        )
+            source_values = IOM.lookup_value(source_container, var_type, ThermalStandard)
+            ics = IOM.get_initial_condition(container, ic_type, ThermalStandard)
+            @test !isempty(ics)
+            for ic in ics
+                @test IOM.get_value(ic) isa JuMP.VariableRef
+                @test IOM.jump_fixed_value(IOM.get_value(ic)) ≈
+                      source_values[IOM.get_component_name(ic), t_last]
+            end
+        end
         values = Dict{Any, Float64}()
         for key in keys(IOM.get_initial_conditions(container))
             for ic in IOM.get_initial_condition(container, key)
@@ -85,6 +107,59 @@ end
     for (k, v) in with_duals
         @test isapprox(v, without_duals[k]; atol = 1e-6)
     end
+end
+
+function _make_uc_model(name::String)
+    return DecisionModel(
+        get_template_standard_uc_simulation(),
+        PSB.build_system(PSITestSystems, "c_sys5_uc");
+        name = name,
+        optimizer = HiGHS_optimizer,
+    )
+end
+
+function _make_rebuild_uc_model(name::String)
+    return DecisionModel(
+        get_template_standard_uc_simulation(),
+        PSB.build_system(PSITestSystems, "c_sys5_uc");
+        name = name,
+        optimizer = HiGHS_optimizer,
+        rebuild_model = true,
+    )
+end
+
+# Builds a solved source and a target whose initial conditions are constants.
+function _constant_ic_target(target::DecisionModel, recurrent::Bool)
+    source = _make_uc_model("UC")
+    @test build!(source; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    @test solve!(source) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    IOM.get_optimization_container(target).built_for_recurrent_solves = recurrent
+    @test build!(target; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    return source, target
+end
+
+function _test_transfer_rejected(source, target)
+    container = IOM.get_optimization_container(target)
+    before = Dict(
+        key => IOM.get_condition.(IOM.get_initial_condition(container, key)) for
+        key in keys(IOM.get_initial_conditions(container))
+    )
+    @test !isempty(before)
+    @test_throws "recurrent" POM.transfer_initial_conditions!(target, source)
+    for (key, values) in before
+        @test IOM.get_condition.(IOM.get_initial_condition(container, key)) == values
+    end
+    return
+end
+
+@testset "transfer_initial_conditions! rejects a target not built for recurrent solves" begin
+    _test_transfer_rejected(_constant_ic_target(_make_uc_model("UC_next"), false)...)
+end
+
+@testset "transfer_initial_conditions! rejects a target built with rebuild_model" begin
+    _test_transfer_rejected(_constant_ic_target(_make_rebuild_uc_model("UC_next"), true)...)
 end
 
 function _add_hydro_copy!(sys)
@@ -110,7 +185,12 @@ function _add_hydro_copy!(sys)
 end
 
 # Builds a hydro UC (hydro modeled by `set_uc_hydro!`) and a run-of-river hydro ED.
-function _build_hydro_uc_ed(set_uc_hydro!::Function, sys; solve_uc::Bool = false)
+function _build_hydro_uc_ed(
+    set_uc_hydro!::Function,
+    sys;
+    solve_uc::Bool = false,
+    recurrent_ed::Bool = false,
+)
     template_uc = get_template_standard_uc_simulation()
     set_uc_hydro!(template_uc)
     template_ed = get_template_nomin_ed_simulation()
@@ -122,14 +202,22 @@ function _build_hydro_uc_ed(set_uc_hydro!::Function, sys; solve_uc::Bool = false
     if solve_uc
         @test solve!(uc) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     end
-    @test build!(ed; output_dir = mktempdir(; cleanup = true)) ==
-          IOM.ModelBuildStatus.BUILT
+    if recurrent_ed
+        _build_recurrent_target!(ed)
+    else
+        @test build!(ed; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+    end
     return uc, ed
 end
 
 @testset "transfer_initial_conditions! reads a FixedOutput source's parameter for DevicePower" begin
-    sys = PSB.build_system(PSITestSystems, "c_sys5_hy")
-    uc, ed = _build_hydro_uc_ed(sys; solve_uc = true) do template
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy"))
+    # The fixture has no ramp limits, so no ramp rows would carry the transferred value.
+    for h in PSY.get_components(HydroDispatch, sys)
+        PSY.set_ramp_limits!(h, (up = 0.01 * u"SU/minute", down = 0.01 * u"SU/minute"))
+    end
+    uc, ed = _build_hydro_uc_ed(sys; solve_uc = true, recurrent_ed = true) do template
         set_device_model!(template, HydroDispatch, FixedOutput)
     end
     uc_container = IOM.get_optimization_container(uc)
@@ -150,7 +238,19 @@ end
             start_time = initial_time,
             len = horizon,
         )
-        @test IOM.get_condition(ic) ≈ PSY.get_max_active_power(h, u"SU") * series[end]
+        ic_param = IOM.get_value(ic)
+        @test ic_param isa JuMP.VariableRef
+        @test IOM.jump_fixed_value(ic_param) ≈
+              PSY.get_max_active_power(h, u"SU") * series[end]
+        # The t = 1 ramp rows read the transferred parameter.
+        name = IOM.get_component_name(ic)
+        for dir in ("up", "dn")
+            rows = IOM.get_constraint(
+                ed_container,
+                IOM.ConstraintKey(RampConstraint, HydroDispatch, dir),
+            )
+            @test !iszero(JuMP.normalized_coefficient(rows[name, 1], ic_param))
+        end
     end
     # Guards against passing on the build-time default.
     @test any(
@@ -165,7 +265,7 @@ end
 
 @testset "transfer_initial_conditions! errors when the source holds no value for an IC" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_hy")
-    uc, ed = _build_hydro_uc_ed(Returns(nothing), sys)
+    uc, ed = _build_hydro_uc_ed(Returns(nothing), sys; recurrent_ed = true)
     ics = IOM.get_initial_condition(
         IOM.get_optimization_container(ed),
         POM.DevicePower(),
@@ -184,7 +284,7 @@ end
     sys = PSB.build_system(PSITestSystems, "c_sys5_hy")
     hy_copy = _add_hydro_copy!(sys)
     dropped_name = PSY.get_name(hy_copy)
-    uc, ed = _build_hydro_uc_ed(sys) do template
+    uc, ed = _build_hydro_uc_ed(sys; recurrent_ed = true) do template
         set_device_model!(
             template,
             DeviceModel(

@@ -68,6 +68,20 @@ function update_initial_conditions!(
     return
 end
 
+# Constant initial conditions would only change the record, not the built model.
+function update_initial_conditions!(
+    ics::Vector{Union{InitialCondition{T, Float64}, InitialCondition{T, Nothing}}},
+    source::OptimizationContainer,
+) where {T <: InitialConditionType}
+    throw(
+        IS.ConflictingInputsError(
+            "The $T initial conditions are constants fixed at build, so transferring them " *
+            "would not change the built model. Build the target for recurrent solves " *
+            "without rebuild_model so that its initial conditions are parameters.",
+        ),
+    )
+end
+
 # Function barrier: the source array's type is not inferable.
 function _set_ics!(
     ics::Vector{<:InitialCondition{T}},
@@ -100,6 +114,10 @@ on the target. Uses the IC-type-to-variable-type mapping to determine which vari
 to read for each IC. `DevicePower` reads `ActivePowerVariable`, or
 `ActivePowerTimeSeriesParameter` when the source holds the device as `FixedOutput`.
 A source with no value for a target IC is an error.
+
+The target must be built for recurrent solves without `rebuild_model`. Its initial conditions
+are then JuMP parameters, so the transfer changes the built model. Otherwise they are constants
+fixed at build and the transfer throws an `IS.ConflictingInputsError`.
 
 PSI handles this same thing by adding another layer of abstractions, using `SimulationState`
 and reading/writing to `ModelStore`. But it's useful to be able to do the same thing
