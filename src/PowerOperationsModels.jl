@@ -310,6 +310,8 @@ include("initial_conditions/update_initial_conditions.jl")
 # Device Models - Static Injectors
 include("static_injector_models/thermal_generation.jl")
 include("static_injector_models/thermalgeneration_constructor.jl")
+include("static_injector_models/logical_generation.jl")
+include("static_injector_models/logicalgeneration_constructor.jl")
 include("static_injector_models/renewable_generation.jl")
 include("static_injector_models/renewablegeneration_constructor.jl")
 include("static_injector_models/electric_loads.jl")
@@ -1050,6 +1052,15 @@ export ThermalMultiStartUnitCommitment
 export ThermalCompactUnitCommitment
 export ThermalBasicCompactUnitCommitment
 export ThermalCompactDispatch
+
+# Logical Generation Unit Formulations
+export AbstractLogicalUnitFormulation
+export AbstractLogicalUnitDispatch
+export AbstractLogicalUnitCommitment
+export LogicalUnitBasicDispatch
+export LogicalUnitStandardDispatch
+export LogicalUnitBasicCommitment
+export LogicalUnitStandardCommitment
 
 # Load Formulations
 export StaticPowerLoad

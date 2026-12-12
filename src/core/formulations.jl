@@ -57,6 +57,41 @@ Formulation type to enable thermal compact dispatch
 """
 struct ThermalCompactDispatch <: AbstractThermalDispatchFormulation end
 
+########################### Logical Generation Unit Formulations ###########################
+"Abstract supertype of formulations for `PSY.LogicalGenerationUnit`."
+abstract type AbstractLogicalUnitFormulation <: AbstractDeviceFormulation end
+"Abstract supertype of logical unit formulations without commitment."
+abstract type AbstractLogicalUnitDispatch <: AbstractLogicalUnitFormulation end
+"Abstract supertype of logical unit formulations with commitment."
+abstract type AbstractLogicalUnitCommitment <: AbstractLogicalUnitFormulation end
+
+"""
+`ThermalBasicDispatch` for `PSY.LogicalGenerationUnit`.
+
+A multi-stage start-up offer is not charged: dispatch has no start variable.
+"""
+struct LogicalUnitBasicDispatch <: AbstractLogicalUnitDispatch end
+"""
+`ThermalStandardDispatch` for `PSY.LogicalGenerationUnit`.
+
+A multi-stage start-up offer is not charged: dispatch has no start variable.
+"""
+struct LogicalUnitStandardDispatch <: AbstractLogicalUnitDispatch end
+"""
+`ThermalBasicUnitCommitment` for `PSY.LogicalGenerationUnit`.
+
+A multi-stage start-up offer collapses to its costliest (cold) stage per start, without the
+"Multi-start costs detected" warning thermal units log.
+"""
+struct LogicalUnitBasicCommitment <: AbstractLogicalUnitCommitment end
+"""
+`ThermalStandardUnitCommitment` for `PSY.LogicalGenerationUnit`.
+
+A multi-stage start-up offer collapses to its costliest (cold) stage per start, without the
+"Multi-start costs detected" warning thermal units log.
+"""
+struct LogicalUnitStandardCommitment <: AbstractLogicalUnitCommitment end
+
 ############################# Electric Load Formulations ###################################
 abstract type AbstractControllablePowerLoadFormulation <: AbstractLoadFormulation end
 

@@ -2824,7 +2824,10 @@ function _add_fuel_consumption_term!(
     units_scaling_multiplier::Float64,
     dt::Float64,
     time_steps,
-) where {E <: EnergyInputConsumptionExpression, C <: PSY.ThermalGen}
+) where {
+    E <: EnergyInputConsumptionExpression,
+    C <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
+}
     proportional_term = PSY.get_proportional_term(value_curve)
     prop_term_per_unit =
         get_proportional_cost_per_system_unit(proportional_term, units_scaling_multiplier)
@@ -2850,7 +2853,10 @@ function _add_fuel_consumption_term!(
     units_scaling_multiplier::Float64,
     dt::Float64,
     time_steps,
-) where {E <: EnergyInputConsumptionExpression, C <: PSY.ThermalGen}
+) where {
+    E <: EnergyInputConsumptionExpression,
+    C <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
+}
     expression = get_expression(container, E, C)
     proportional_term = PSY.get_proportional_term(value_curve)
     quadratic_term = PSY.get_quadratic_term(value_curve)
@@ -2873,17 +2879,17 @@ end
 # objective paths; no contribution to the consumption expression here.
 _add_fuel_consumption_term!(
     ::OptimizationContainer, ::Type{<:EnergyInputConsumptionExpression},
-    ::Type{<:PSY.ThermalGen}, _, ::String,
+    ::Type{<:Union{PSY.ThermalGen, PSY.LogicalGenerationUnit}}, _, ::String,
     ::PSY.PiecewisePointCurve,
     ::Float64, ::Float64, _) = nothing
 _add_fuel_consumption_term!(
     ::OptimizationContainer, ::Type{<:EnergyInputConsumptionExpression},
-    ::Type{<:PSY.ThermalGen}, _, ::String,
+    ::Type{<:Union{PSY.ThermalGen, PSY.LogicalGenerationUnit}}, _, ::String,
     ::PSY.IncrementalCurve,
     ::Float64, ::Float64, _) = nothing
 _add_fuel_consumption_term!(
     ::OptimizationContainer, ::Type{<:EnergyInputConsumptionExpression},
-    ::Type{<:PSY.ThermalGen}, _, ::String,
+    ::Type{<:Union{PSY.ThermalGen, PSY.LogicalGenerationUnit}}, _, ::String,
     ::PSY.AverageRateCurve,
     ::Float64, ::Float64, _) = nothing
 
@@ -2896,7 +2902,7 @@ function add_to_expression!(
 ) where {
     T <: EnergyInputConsumptionExpression,
     U <: ActivePowerVariable,
-    V <: PSY.ThermalGen,
+    V <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
     W <: AbstractDeviceFormulation,
 }
     variable = get_variable(container, U, V)

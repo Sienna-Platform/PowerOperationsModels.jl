@@ -601,7 +601,7 @@ wiring **both** the above-minimum variable and the commitment status into `Activ
 | `ThermalCompactUnitCommitment`                                   | as above                                                                                                                    | as above **+ `RampConstraint` + `DurationConstraint`**                                                                                                           |
 | `ThermalMultiStartUnitCommitment` (`PSY.ThermalMultiStart` only) | compact set **+ `ColdStartVariable`, `WarmStartVariable`, `HotStartVariable`**                                              | as above **+ `StartupTimeLimitTemperatureConstraint` (`"hot"`/`"warm"`), `StartTypeConstraint`, `StartupInitialConditionConstraint`, `ActiveRangeICConstraint`** |
 
-All nine implement both a `<:AbstractNetworkModel` and a `<:AbstractActivePowerModel` method, so all
+All nine thermal formulations implement both a `<:AbstractNetworkModel` and a `<:AbstractActivePowerModel` method, so all
 eleven network models are supported. The active-power method simply omits `ReactivePowerVariable`,
 the `ReactivePowerBalance` wiring, and `ReactivePowerVariableLimitsConstraint`.
 
@@ -667,6 +667,21 @@ Use `"available"` for a planned outage; `"status"` `OFFLINE` is a commitment res
 A unit under unit commitment that carries both series is off wherever either one says so, and only `"available"` removes its reserves.
 A must-run unit reads only `"available"`: it has no `OnVariable`, so it stays committed at `"status"` `OFFLINE` steps where it is available.
 The `"available"` series takes the values 0 and 1, and any other value fails the build.
+
+## [LogicalGenerationUnit Formulations](@id LogicalGenerationUnit-Formulations)
+
+Four formulations for `PSY.LogicalGenerationUnit`, each building the same model as its thermal counterpart:
+
+| Abstract                        | Concrete                        | Thermal counterpart             |
+|:------------------------------- |:------------------------------- |:------------------------------- |
+| `AbstractLogicalUnitDispatch`   | `LogicalUnitBasicDispatch`      | `ThermalBasicDispatch`          |
+| `AbstractLogicalUnitDispatch`   | `LogicalUnitStandardDispatch`   | `ThermalStandardDispatch`       |
+| `AbstractLogicalUnitCommitment` | `LogicalUnitBasicCommitment`    | `ThermalBasicUnitCommitment`    |
+| `AbstractLogicalUnitCommitment` | `LogicalUnitStandardCommitment` | `ThermalStandardUnitCommitment` |
+
+Variables, constraints, metas and network support match the thermal counterpart.
+A multi-stage start-up offer (`PSY.StartUpStages`) collapses to its costliest (cold) stage per start under the commitment formulations, and the dispatch formulations charge no start-up.
+Unlike thermal units, logical units do not log the "Multi-start costs detected" warning for such offers.
 
 ## [RenewableGen Formulations](@id PowerSystems.RenewableGen-Formulations)
 
