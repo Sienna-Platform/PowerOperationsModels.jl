@@ -214,7 +214,7 @@ function _add_compact_fuel_curve!(
     container::OptimizationContainer,
     ::Type{T},
     component::V,
-    cost_function::PSY.FuelCurve,
+    cost_function::PSY.EnergyInputCurve,
     ::Type{U},
     units_scaling_multiplier::Float64,
 ) where {
@@ -234,8 +234,8 @@ function _add_compact_fuel_curve!(
             U,
             IS.get_proportional_term(data),
             units_scaling_multiplier,
-            IS.get_fuel_cost(cost_function),
-            FuelCostExpression,
+            IS.get_energy_input_cost(cost_function),
+            IOM.energy_input_cost_expression(cost_function),
         )
     end
     return
@@ -317,7 +317,7 @@ function add_variable_cost_to_objective!(
     container::OptimizationContainer,
     ::Type{T},
     component::V,
-    cost_function::PSY.FuelCurve{IS.LinearCurve},
+    cost_function::PSY.EnergyInputCurve{IS.LinearCurve},
     ::Type{U},
     units_scaling_multiplier::Float64,
 ) where {
@@ -340,7 +340,7 @@ function add_variable_cost_to_objective!(
     container::OptimizationContainer,
     ::Type{T},
     component::V,
-    cost_function::PSY.FuelCurve{IS.QuadraticCurve},
+    cost_function::PSY.EnergyInputCurve{IS.QuadraticCurve},
     ::Type{U},
     units_scaling_multiplier::Float64,
 ) where {
@@ -583,6 +583,31 @@ function add_vom_cost_to_objective!(
     return
 end
 
+# Interim refusal until POM converts price units at ingestion (#577): an energy input price
+# must be in USD per the curve's own energy input unit.
+# Only thermal and hydro costs hold a curve that may be an `EnergyInputCurve`.
+check_energy_input_cost_units(::String, ::PSY.OperationalCost) = nothing
+check_energy_input_cost_units(owner::String, cost::PSY.ThermalGenerationCost) =
+    check_energy_input_cost_units(owner, PSY.get_variable_operation_cost(cost))
+check_energy_input_cost_units(owner::String, cost::PSY.HydroGenerationCost) =
+    check_energy_input_cost_units(owner, PSY.get_variable_operation_cost(cost))
+check_energy_input_cost_units(::String, ::PSY.ProductionVariableCostCurve) = nothing
+function check_energy_input_cost_units(owner::String, curve::PSY.EnergyInputCurve)
+    energy_input_units = PSY.get_energy_input_units(curve)
+    cost_units = PSY.get_energy_input_cost_units(curve)
+    if cost_units != IS.CommodityUnits.USD / energy_input_units
+        throw(
+            IS.ConflictingInputsError(
+                "$owner prices its energy input in $cost_units but its curve counts " *
+                "$energy_input_units; PowerOperationsModels needs USD per " *
+                "$energy_input_units until it converts price units " *
+                "(Sienna-Platform/PowerOperationsModels.jl#577)",
+            ),
+        )
+    end
+    return
+end
+
 function add_variable_cost_per_device!(
     container::OptimizationContainer,
     ::Type{U},
@@ -590,6 +615,7 @@ function add_variable_cost_per_device!(
     ::Type{V},
 ) where {U <: VariableType, V <: AbstractDeviceFormulation}
     op_cost = PSY.get_operation_cost(d)
+    check_energy_input_cost_units("$(nameof(typeof(d))) $(PSY.get_name(d))", op_cost)
     add_variable_cost_to_objective!(container, U, d, op_cost, V)
     add_vom_cost_to_objective!(container, U, d, op_cost, V)
     return

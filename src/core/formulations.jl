@@ -980,6 +980,43 @@ device of its own.
 abstract type AbstractPlantFormulation end
 
 """
+Formulation type for a `PSY.CombinedCycleBlock`. Each heat recovery steam generator (HRSG)
+of a block pools the heat recovered from the fuel of its committed combustion turbines (CT),
+and its steam turbines (CA) draw the heat their HEAT `EnergyInputCurve` needs from the
+HRSGs that feed them. A steam turbine with duct firing makes extra output from duct fuel
+that needs no recovered heat. Every row and plant variable is keyed on
+`PSY.CombinedCycleBlock`; the device models are left as built.
+
+CT, steam turbine and duct firing curves may be a `LinearCurve`, `PiecewisePointCurve` or
+`PiecewiseIncrementalCurve` with an `initial_input`. A steam turbine with duct firing needs
+a linear HEAT curve, since its heat draw is read at `p - d`. A piecewise duct firing curve
+must be convex and start at zero output with zero fuel. Every duct firing curve needs a
+positive fuel price.
+
+# Attributes
+
+  - `"exhaust_line"` (default `"max_load"`): how the exhaust follows a piecewise CT fuel
+    curve. `"max_load"` and `"min_load"` replace a convex curve with its last or first
+    segment, which never overstates the exhaust and adds no integer variables; a non-convex
+    curve needs `"piecewise"` or `"piecewise_relaxed"`. `"piecewise"` uses the curve
+    itself, with binary SOS2 rows on its breakpoint weights, so it needs an optimizer with
+    integer support and makes the problem a MILP; duals then come from the LP with those
+    binaries fixed. `"piecewise_relaxed"` drops those rows; it is exact whenever the extra
+    steam is worth less than the CT fuel it would take, and otherwise mixing far
+    breakpoints can overstate the exhaust. A linear CT curve is exact under all four.
+
+A non-convex CT curve gets solver SOS2 rows from its own piecewise cost under every
+setting, which is why `"piecewise_relaxed"` is exact for it, and which blocks duals.
+
+# Example
+
+```julia
+set_plant_model!(template, PlantModel(CombinedCycleBlock, SharedHRSGHeatBalance))
+```
+"""
+struct SharedHRSGHeatBalance <: AbstractPlantFormulation end
+
+"""
 Formulation type for a `PSY.HydroPowerPlant`. The units of each group in the plant's
 `unit_group_map` are identical, so the formulation holds the committed units of a group at
 the same loading: each one carries the group's [`UnitGroupLoadingVariable`](@ref)

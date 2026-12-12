@@ -1320,10 +1320,11 @@ function _compact_uc_objective(; feedforward, fuel = false)
         PSY.set_operation_cost!(
             unit,
             PSY.ThermalGenerationCost(;
-                variable_operation_cost = PSY.FuelCurve(;
+                variable_operation_cost = PSY.EnergyInputCurve(;
                     value_curve = PSY.LinearCurve(17.0),
-                    fuel_units = PSY.MMBtu,
-                    fuel_cost = 2.5,
+                    energy_input_units = PSY.MMBtu,
+                    energy_input_cost_units = u"USD" / PSY.MMBtu,
+                    energy_input_cost = 2.5,
                 ),
                 fixed = PSY.get_fixed(cost),
                 start_up = PSY.get_start_up(cost),

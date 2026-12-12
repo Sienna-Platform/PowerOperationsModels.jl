@@ -2812,10 +2812,11 @@ end
 # rather than a runtime branch.
 
 # LinearCurve fuel: linear in the dispatch variable. Routes through the IOM helper
-# so the propagation rules (FuelConsumptionExpression is non-ConstituentCost, so the
+# so the propagation rules (a consumption expression is non-ConstituentCost, so the
 # objective hook is skipped here) live in one place.
 function _add_fuel_consumption_term!(
     container::OptimizationContainer,
+    ::Type{E},
     ::Type{C},
     variable,
     name::String,
@@ -2823,7 +2824,7 @@ function _add_fuel_consumption_term!(
     units_scaling_multiplier::Float64,
     dt::Float64,
     time_steps,
-) where {C <: PSY.ThermalGen}
+) where {E <: EnergyInputConsumptionExpression, C <: PSY.ThermalGen}
     proportional_term = PSY.get_proportional_term(value_curve)
     prop_term_per_unit =
         get_proportional_cost_per_system_unit(proportional_term, units_scaling_multiplier)
@@ -2831,7 +2832,7 @@ function _add_fuel_consumption_term!(
     for t in time_steps
         IOM.add_cost_term_to_expression!(
             container, variable[name, t], rate,
-            FuelConsumptionExpression, C, name, t,
+            E, C, name, t,
         )
     end
     return
@@ -2841,6 +2842,7 @@ end
 # `quantity * rate` form, so the cost is built locally and added with `JuMP.add_to_expression!`.
 function _add_fuel_consumption_term!(
     container::OptimizationContainer,
+    ::Type{E},
     ::Type{C},
     variable,
     name::String,
@@ -2848,8 +2850,8 @@ function _add_fuel_consumption_term!(
     units_scaling_multiplier::Float64,
     dt::Float64,
     time_steps,
-) where {C <: PSY.ThermalGen}
-    expression = get_expression(container, FuelConsumptionExpression, C)
+) where {E <: EnergyInputConsumptionExpression, C <: PSY.ThermalGen}
+    expression = get_expression(container, E, C)
     proportional_term = PSY.get_proportional_term(value_curve)
     quadratic_term = PSY.get_quadratic_term(value_curve)
     prop_term_per_unit =
@@ -2868,17 +2870,20 @@ function _add_fuel_consumption_term!(
 end
 
 # Piecewise/incremental/average-rate value curves are populated through their own
-# objective paths; no contribution to FuelConsumptionExpression here.
+# objective paths; no contribution to the consumption expression here.
 _add_fuel_consumption_term!(
-    ::OptimizationContainer, ::Type{<:PSY.ThermalGen}, _, ::String,
+    ::OptimizationContainer, ::Type{<:EnergyInputConsumptionExpression},
+    ::Type{<:PSY.ThermalGen}, _, ::String,
     ::PSY.PiecewisePointCurve,
     ::Float64, ::Float64, _) = nothing
 _add_fuel_consumption_term!(
-    ::OptimizationContainer, ::Type{<:PSY.ThermalGen}, _, ::String,
+    ::OptimizationContainer, ::Type{<:EnergyInputConsumptionExpression},
+    ::Type{<:PSY.ThermalGen}, _, ::String,
     ::PSY.IncrementalCurve,
     ::Float64, ::Float64, _) = nothing
 _add_fuel_consumption_term!(
-    ::OptimizationContainer, ::Type{<:PSY.ThermalGen}, _, ::String,
+    ::OptimizationContainer, ::Type{<:EnergyInputConsumptionExpression},
+    ::Type{<:PSY.ThermalGen}, _, ::String,
     ::PSY.AverageRateCurve,
     ::Float64, ::Float64, _) = nothing
 
@@ -2889,7 +2894,7 @@ function add_to_expression!(
     devices::Vector{V},
     model::DeviceModel{V, W},
 ) where {
-    T <: FuelConsumptionExpression,
+    T <: EnergyInputConsumptionExpression,
     U <: ActivePowerVariable,
     V <: PSY.ThermalGen,
     W <: AbstractDeviceFormulation,
@@ -2900,13 +2905,13 @@ function add_to_expression!(
     dt = Dates.value(resolution) / MILLISECONDS_IN_HOUR
     for d in devices
         var_cost = _get_cost_if_exists(PSY.get_operation_cost(d))
-        _is_fuel_curve(var_cost) || continue
+        _fills_consumption_expression(var_cost, T) || continue
         name = PSY.get_name(d)
         value_curve = PSY.get_value_curve(var_cost)
         multiplier =
             units_scaling_multiplier(container, d, var_cost)
         _add_fuel_consumption_term!(
-            container, V, variable, name, value_curve,
+            container, T, V, variable, name, value_curve,
             multiplier, dt, time_steps,
         )
     end
@@ -2971,7 +2976,7 @@ function add_to_expression!(
     devices::Vector{V},
     model::DeviceModel{V, W},
 ) where {
-    T <: FuelConsumptionExpression,
+    T <: EnergyInputConsumptionExpression,
     U <: PowerAboveMinimumVariable,
     V <: PSY.ThermalGen,
     W <: AbstractDeviceFormulation,
@@ -2982,7 +2987,7 @@ function add_to_expression!(
     dt = Dates.value(resolution) / MILLISECONDS_IN_HOUR
     for d in devices
         var_cost = _get_cost_if_exists(PSY.get_operation_cost(d))
-        _is_fuel_curve(var_cost) || continue
+        _fills_consumption_expression(var_cost, T) || continue
         expression = get_expression(container, T, V)
         value_curve = PSY.get_value_curve(var_cost)
         multiplier =
@@ -3089,7 +3094,7 @@ function add_to_expression!(
     cost_expression::JuMPOrFloat,
     component::T,
     time_period::Int,
-) where {S <: Union{CostExpressions, FuelConsumptionExpression}, T <: PSY.Component}
+) where {S <: Union{CostExpressions, EnergyInputConsumptionExpression}, T <: PSY.Component}
     if has_container_key(container, S, T)
         device_cost_expression = get_expression(container, S, T)
         component_name = PSY.get_name(component)
