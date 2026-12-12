@@ -449,8 +449,8 @@ A horizon under two steps cannot hold a re-windowed forecast (InfraStore's own f
 run this short writes no parameter rows either, so nothing downstream depends on this cost
 sharing their grid, and the original series is copied verbatim instead. Skipping it outright
 is not an option: `sys`'s own cost still points at the original series, and every reader of the
-key map (`write_outputs_system_bundle!`'s `PSY.to_openapi` remap, `decision_model.jl`'s
-`system_to_file` path) requires an entry for every association id `sys` still references.
+key map (`write_outputs_system_bundle!`'s `PSY.to_openapi` remap, called by `solve!` and `run!`
+for every outputs artifact) requires an entry for every association id `sys` still references.
 """
 function _copy_cost_time_series!(
     store::ParameterTimeSeriesStore,
@@ -576,6 +576,12 @@ function write_outputs_system_bundle!(
 )
     mkpath(bundle_dir)
     sidecar = joinpath(bundle_dir, PSY.TIME_SERIES_FILE)
+    # A read-only load opens this catalog in place and cannot add the attribute rows that
+    # the document lists, so the catalog must already hold them.
+    IS.restore_associations!(
+        IS.SupplementalAttributeAssociations(store.store),
+        IS.list_supplemental_attribute_association_rows(sys.data),
+    )
     IS.serialize(store.store, sidecar)
     rows = parameter_association_rows(store)
     doc = PSY.to_openapi(
@@ -594,14 +600,42 @@ function write_outputs_system_bundle!(
 end
 
 """
-Build `model`'s outputs-system bundle at `sys_dir` and write it, unless one is already there —
-re-solving into an existing directory must not rewrite the bundle.
+Build `model`'s outputs-system bundle at `sys_dir`, replacing any bundle already there.
+The bundle is built in a staging directory first, so a failed build keeps the old bundle.
+The old bundle moves aside before the swap and comes back if the swap fails. A bundle left
+aside by a killed swap comes back before the next build starts.
 """
 function _write_outputs_bundle!(model, sys::PSY.System, sys_dir::AbstractString)
-    ispath(sys_dir) && return nothing
+    staging = sys_dir * ".staging"
+    old = sys_dir * ".old"
+    rm(staging; recursive = true, force = true)
+    if !ispath(sys_dir) && ispath(old)
+        mv(old, sys_dir)
+    end
+    rm(old; recursive = true, force = true)
     store, key_map = parameter_store_from_model(model)
-    write_outputs_system_bundle!(sys, store, key_map, sys_dir)
+    try
+        write_outputs_system_bundle!(sys, store, key_map, staging)
+    catch
+        close_parameter_store!(store)
+        rm(staging; recursive = true, force = true)
+        rethrow()
+    end
     close_parameter_store!(store)
+    if ispath(sys_dir)
+        mv(sys_dir, old)
+    end
+    try
+        mv(staging, sys_dir)
+    catch
+        if ispath(old)
+            # A failed `mv` can fall back to a copy and leave a partial `sys_dir`.
+            rm(sys_dir; recursive = true, force = true)
+            mv(old, sys_dir)
+        end
+        rethrow()
+    end
+    rm(old; recursive = true, force = true)
     return nothing
 end
 

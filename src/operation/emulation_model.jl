@@ -188,6 +188,7 @@ function execute_emulation!(
     kwargs...,
 )
     IOM._pre_solve_model_checks(model, optimizer)
+    _check_outputs_can_be_written(model)
     internal = get_internal(model)
     executions = IOM.get_executions(internal)
     # Temporary check. Needs better way to manage re-runs of the same model
@@ -303,14 +304,7 @@ function run!(
                     outputs = OptimizationProblemOutputs(model)
                     serialize_outputs(outputs, IOM.get_output_dir(model))
                     export_problem_outputs && export_outputs(outputs)
-                    if IOM.get_system_to_file(IOM.get_settings(model))
-                        sys = IOM.get_system(model)
-                        sys_dir = joinpath(
-                            IOM.get_output_dir(model),
-                            IOM.make_system_dirname(PSY.get_system_uuid(sys)),
-                        )
-                        _write_outputs_bundle!(model, sys, sys_dir)
-                    end
+                    _write_outputs_artifacts!(model)
                 end
                 @info "\n$(RUN_OPERATION_MODEL_TIMER)\n"
             catch e

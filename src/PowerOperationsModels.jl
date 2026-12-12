@@ -4,6 +4,7 @@ module PowerOperationsModels
 # Package imports
 #################################################################################
 import Dates
+import HDF5
 import Random
 import InfrastructureSystems
 import InfrastructureSystems: @assert_op, TableFormat
@@ -17,6 +18,7 @@ import PowerNetworkMatrices: PTDF, VirtualPTDF
 # after `using PowerOperationsModels` (re-export to POM users)
 import PowerNetworkMatrices:
     RadialReduction, DegreeTwoReduction, WardReduction, ZeroImpedanceBranchReduction
+import PowerOutputSchemas
 import PowerSystems
 import PowerSystems: get_component, @u_str, PerUnit
 import PrettyTables
@@ -260,6 +262,7 @@ include("core/problem_template.jl")
 include("core/feedforward_interface.jl")
 include("feedforward/feedforwards.jl")
 include("core/initial_conditions.jl")
+include("core/output_traits.jl")
 
 include("event_models/event_model.jl")
 include("event_models/event_traits.jl")
@@ -388,6 +391,7 @@ include("operation/build_problem.jl")
 include("operation/parameter_time_series_store.jl")
 include("initial_conditions/initialization.jl")
 include("operation/template_validation.jl")
+include("operation/outputs_hooks.jl")
 include("operation/decision_model.jl")
 include("operation/emulation_model.jl")
 

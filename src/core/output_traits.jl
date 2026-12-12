@@ -1,0 +1,454 @@
+# Output unit traits of every key type that POM defines.
+
+# `units.json` quantity kind => output unit system. Within a kind, the unit system does not change.
+const OUTPUT_KIND_UNIT_SYSTEM = Dict{String, IS.AbstractUnitSystem}(
+    "ActivePower" => IS.SU,
+    "Angle" => IS.NU,
+    "CostPerEnergy" => IS.SU,
+    "CostPerLevel" => IS.NU,
+    "CostPerVolume" => IS.NU,
+    "CurrentFlow" => IS.SU,
+    "Dimensionless" => IS.NU,
+    "ElectricalEnergy" => IS.SU,
+    "Elevation" => IS.NU,
+    "Fraction" => IS.NU,
+    "Frequency" => IS.NU,
+    "Money" => IS.NU,
+    "ReactivePower" => IS.SU,
+    "Susceptance" => IS.SU,
+    "Voltage" => IS.CU,
+    "Volume" => IS.NU,
+    "VolumeFlowRate" => IS.NU,
+)
+
+# Default natural units of the `IS.NU` kinds. Volume has none: each Volume key type gives its units.
+const OUTPUT_KIND_NATURAL_UNITS = Dict{String, String}(
+    "Angle" => "rad",
+    "CostPerLevel" => "USD/m",
+    "CostPerVolume" => "USD/m3",
+    "Dimensionless" => "1",
+    "Elevation" => "m",
+    "Fraction" => "1",
+    "Frequency" => "Hz",
+    "Money" => "USD",
+    "VolumeFlowRate" => "m3/s",
+)
+
+function _output_natural_units(T, kind::String, units::Tuple{})
+    if haskey(OUTPUT_KIND_NATURAL_UNITS, kind)
+        return OUTPUT_KIND_NATURAL_UNITS[kind]
+    end
+    error("$T: an IS.NU quantity kind needs natural units, kind \"$kind\" has no default")
+end
+
+function _output_natural_units(T, kind::String, units::Tuple{String})
+    return units[1]
+end
+
+function _natural_units_method(T, ::IS.NaturalUnit, kind::String, units::Tuple)
+    return :(IOM.natural_units(::Type{$T}) = $(_output_natural_units(T, kind, units)))
+end
+
+function _natural_units_method(
+    T,
+    unit_system::IS.AbstractUnitSystem,
+    kind::String,
+    units::Tuple,
+)
+    return _no_natural_units(T, unit_system, units)
+end
+
+function _no_natural_units(T, unit_system::IS.AbstractUnitSystem, units::Tuple{})
+    return nothing
+end
+
+function _no_natural_units(T, unit_system::IS.AbstractUnitSystem, units::Tuple{String})
+    error("$T: natural units \"$(units[1])\" are not allowed with $unit_system")
+end
+
+"""
+Define `quantity_kind`, `output_unit_system`, and (for `IS.NU` kinds) `natural_units` of the
+key type `T` from `OUTPUT_KIND_UNIT_SYSTEM`. Give `units` to replace the default natural
+units of the kind in `OUTPUT_KIND_NATURAL_UNITS`.
+"""
+macro output_kind(T, kind::String, units::String...)
+    if !haskey(OUTPUT_KIND_UNIT_SYSTEM, kind)
+        error("$T: unknown quantity kind \"$kind\"")
+    end
+    unit_system = OUTPUT_KIND_UNIT_SYSTEM[kind]
+    return esc(
+        quote
+            IOM.quantity_kind(::Type{$T}) = $kind
+            IOM.output_unit_system(::Type{$T}) = $unit_system
+            $(_natural_units_method(T, unit_system, kind, units))
+        end,
+    )
+end
+
+################################################################################
+# Variables
+################################################################################
+@output_kind ActivePowerPumpVariable "ActivePower"
+@output_kind ActivePowerReserveVariable "ActivePower"
+@output_kind AdditionalDeltaActivePowerDownVariable "ActivePower"
+@output_kind AdditionalDeltaActivePowerUpVariable "ActivePower"
+@output_kind AncillaryServiceVariableCharge "ActivePower"
+@output_kind AncillaryServiceVariableDischarge "ActivePower"
+@output_kind AreaMismatchVariable "ActivePower"
+@output_kind <:AbstractBranchCurrentVariable "CurrentFlow"
+@output_kind <:MultiStartVariable "Dimensionless"
+@output_kind ConverterACCurrentFromVariable "CurrentFlow"
+@output_kind ConverterACCurrentToVariable "CurrentFlow"
+@output_kind ConverterACCurrentVariable "CurrentFlow"
+@output_kind ConverterCurrent "CurrentFlow"
+@output_kind CosineApproximation "Dimensionless"
+@output_kind CurrentAbsoluteValueVariable "CurrentFlow"
+@output_kind DCLineCurrent "CurrentFlow"
+@output_kind DCLineCurrentFlowVariable "CurrentFlow"
+@output_kind DeltaActivePowerDownVariable "ActivePower"
+@output_kind DeltaActivePowerUpVariable "ActivePower"
+@output_kind EnergyVariable "ElectricalEnergy"
+@output_kind <:AbstractACActivePowerFlow "ActivePower"
+@output_kind <:AbstractACReactivePowerFlow "ReactivePower"
+@output_kind HVDCActivePowerReceivedFromVariable "ActivePower"
+@output_kind HVDCActivePowerReceivedToVariable "ActivePower"
+@output_kind HVDCFlowDirectionVariable "Dimensionless"
+@output_kind HVDCFromDCVoltage "Voltage"
+@output_kind HVDCInverterACCurrentVariable "CurrentFlow"
+@output_kind HVDCInverterActivePowerVariable "ActivePower"
+@output_kind HVDCInverterDCVoltageVariable "Voltage"
+@output_kind HVDCInverterExtinctionAngleVariable "Angle"
+@output_kind HVDCInverterOverlapAngleVariable "Angle"
+@output_kind HVDCInverterPowerFactorAngleVariable "Angle"
+@output_kind HVDCInverterReactivePowerVariable "ReactivePower"
+@output_kind HVDCInverterTapSettingVariable "Fraction"
+@output_kind HVDCLosses "ActivePower"
+@output_kind HVDCPiecewiseBinaryLossVariable "Dimensionless"
+@output_kind HVDCPiecewiseLossVariable "Fraction"
+@output_kind HVDCReactivePowerFromVariable "ReactivePower"
+@output_kind HVDCReactivePowerToVariable "ReactivePower"
+@output_kind HVDCRectifierACCurrentVariable "CurrentFlow"
+@output_kind HVDCRectifierActivePowerVariable "ActivePower"
+@output_kind HVDCRectifierDCVoltageVariable "Voltage"
+@output_kind HVDCRectifierDelayAngleVariable "Angle"
+@output_kind HVDCRectifierOverlapAngleVariable "Angle"
+@output_kind HVDCRectifierPowerFactorAngleVariable "Angle"
+@output_kind HVDCRectifierReactivePowerVariable "ReactivePower"
+@output_kind HVDCRectifierTapSettingVariable "Fraction"
+@output_kind HVDCToDCVoltage "Voltage"
+@output_kind HybridEnergyShortageVariable "ElectricalEnergy"
+@output_kind HybridEnergySurplusVariable "ElectricalEnergy"
+@output_kind <:HybridPCCReserveVariable "ActivePower"
+@output_kind HybridRenewableActivePower "ActivePower"
+@output_kind <:AbstractHybridReserveVariableType "ActivePower"
+@output_kind HybridStorageReservation "Dimensionless"
+@output_kind <:HybridStorageSubcomponentPower "ActivePower"
+@output_kind <:HybridStorageSubcomponentReserveVariable "ActivePower"
+@output_kind HybridThermalActivePower "ActivePower"
+@output_kind HydroBalanceShortageVariable "ElectricalEnergy"
+@output_kind HydroBalanceSurplusVariable "ElectricalEnergy"
+@output_kind HydroBudgetSlackVariable "ElectricalEnergy"
+@output_kind HydroEnergyShortageVariable "ElectricalEnergy"
+@output_kind HydroEnergySurplusVariable "ElectricalEnergy"
+@output_kind HydroReservoirHeadVariable "Elevation"
+@output_kind HydroReservoirVolumeVariable "Volume" "km3"
+@output_kind HydroTurbineFlowRateVariable "VolumeFlowRate"
+@output_kind HydroWaterShortageVariable "Elevation"
+@output_kind HydroWaterSurplusVariable "Elevation"
+@output_kind InterfaceFlowSlackDown "ActivePower"
+@output_kind InterfaceFlowSlackUp "ActivePower"
+@output_kind LiftVariable "ActivePower"
+@output_kind LowerBoundFeedForwardSlack "ActivePower"
+@output_kind PhaseShifterAngle "Angle"
+@output_kind PiecewiseLinearBlockReserveOffer "ActivePower"
+@output_kind PostContingencyDeploymentVariable "ActivePower"
+@output_kind PostContingencyDeviationVariable "ActivePower"
+@output_kind PostContingencyFlowActivePowerSlackLowerBound "ActivePower"
+@output_kind PostContingencyFlowActivePowerSlackUpperBound "ActivePower"
+@output_kind PostGeneratorContingencyFlowSlackLowerBound "ActivePower"
+@output_kind PostGeneratorContingencyFlowSlackUpperBound "ActivePower"
+@output_kind ReactivePowerVariable "ReactivePower"
+@output_kind <:RegularizationVariable "ActivePower"
+@output_kind RegulatedVoltageMagnitude "Voltage"
+@output_kind ReserveRequirementSlack "ActivePower"
+@output_kind ServiceRequirementVariable "ActivePower"
+@output_kind ShiftDownActivePowerVariable "ActivePower"
+@output_kind ShiftUpActivePowerVariable "ActivePower"
+@output_kind ShuntSusceptanceVariable "Susceptance"
+@output_kind SmoothACE "ActivePower"
+@output_kind SteadyStateFrequencyDeviation "Frequency"
+@output_kind StorageChargeCyclingSlackVariable "ElectricalEnergy"
+@output_kind StorageDischargeCyclingSlackVariable "ElectricalEnergy"
+@output_kind StorageEnergyShortageVariable "ElectricalEnergy"
+@output_kind StorageEnergySurplusVariable "ElectricalEnergy"
+@output_kind <:StorageRegularizationVariable "ActivePower"
+@output_kind SystemBalanceSlackDown "ActivePower"
+@output_kind SystemBalanceSlackUp "ActivePower"
+@output_kind TapRatioVariable "Fraction"
+@output_kind UpperBoundFeedForwardSlack "ActivePower"
+@output_kind VoltageAngle "Angle"
+@output_kind VoltageDeviation "Voltage"
+@output_kind VoltageImaginary "Voltage"
+@output_kind VoltageMagnitude "Voltage"
+@output_kind ZipVoltageMagnitude "Voltage"
+@output_kind VoltageReal "Voltage"
+# Energy-model labels for callers with no model. A HydroReservoir under HydroWaterModelReservoir
+# is a flow rate: the 3-argument traits in outputs_hooks.jl choose by formulation.
+@output_kind WaterSpillageVariable "ActivePower"
+
+################################################################################
+# Auxiliary variables
+################################################################################
+@output_kind DCLineLosses "ActivePower"
+@output_kind ZipLoadActivePower "ActivePower"
+@output_kind ZipLoadReactivePower "ReactivePower"
+@output_kind HydroEnergyOutput "ElectricalEnergy"
+@output_kind PowerFlowBranchActivePowerFromTo "ActivePower"
+@output_kind PowerFlowBranchActivePowerLoss "ActivePower"
+@output_kind PowerFlowBranchActivePowerToFrom "ActivePower"
+@output_kind PowerFlowBranchReactivePowerFromTo "ReactivePower"
+@output_kind PowerFlowBranchReactivePowerToFrom "ReactivePower"
+@output_kind PowerFlowLossFactors "Fraction"
+@output_kind PowerFlowVoltageAngle "Angle"
+@output_kind PowerFlowVoltageMagnitude "Voltage"
+@output_kind PowerFlowVoltageStabilityFactors "Fraction"
+@output_kind PowerOutput "ActivePower"
+@output_kind StorageEnergyOutput "ElectricalEnergy"
+@output_kind TimeDurationOff "Dimensionless"
+@output_kind TimeDurationOn "Dimensionless"
+
+################################################################################
+# Parameters
+################################################################################
+@output_kind ScheduledNetInterchangeParameter "ActivePower"
+@output_kind CommitmentStatusTimeSeriesParameter "Dimensionless"
+@output_kind OperationalStatusTimeSeriesParameter "Dimensionless"
+@output_kind DistributionFactorParameter "Dimensionless"
+@output_kind ReserveOfferLinkParameter "Dimensionless"
+@output_kind BranchStatusParameter "Dimensionless"
+@output_kind InjectorStatusParameter "Dimensionless"
+@output_kind ActivePowerInTimeSeriesParameter "ActivePower"
+@output_kind ActivePowerOffsetParameter "ActivePower"
+@output_kind ActivePowerOutTimeSeriesParameter "ActivePower"
+@output_kind ActivePowerTimeSeriesParameter "ActivePower"
+@output_kind AvailableStatusChangeCountdownParameter "Dimensionless"
+@output_kind AvailableStatusParameter "Dimensionless"
+@output_kind <:AbstractBranchRatingTimeSeriesParameter "ActivePower"
+@output_kind CostFunctionParameter "Money"
+@output_kind DeployedFractionParameter "Fraction"
+@output_kind EnergyBudgetTimeSeriesParameter "ElectricalEnergy"
+@output_kind EnergyCapacityTimeSeriesParameter "ElectricalEnergy"
+@output_kind EnergyLimitParameter "ElectricalEnergy"
+@output_kind EnergyTargetParameter "ElectricalEnergy"
+@output_kind EnergyTargetTimeSeriesParameter "ElectricalEnergy"
+@output_kind FromToFlowLimitParameter "ActivePower"
+@output_kind HybridElectricLoadTimeSeriesParameter "ActivePower"
+@output_kind HybridRenewableActivePowerTimeSeriesParameter "ActivePower"
+@output_kind HydroUsageLimitParameter "ElectricalEnergy"
+# Energy-model label; see WaterSpillageVariable.
+@output_kind InflowTimeSeriesParameter "ActivePower"
+@output_kind LevelTargetParameter "Volume" "m3"
+@output_kind LowerBoundValueParameter "ActivePower"
+@output_kind MaxInterfaceFlowLimitParameter "ActivePower"
+@output_kind <:AbstractMinActivePowerParameter "ActivePower"
+@output_kind MinInterfaceFlowLimitParameter "ActivePower"
+@output_kind OutflowTimeSeriesParameter "VolumeFlowRate"
+@output_kind ReactivePowerOffsetParameter "ReactivePower"
+@output_kind ReactivePowerTimeSeriesParameter "ReactivePower"
+@output_kind RequirementTimeSeriesParameter "ActivePower"
+@output_kind ReservoirLimitParameter "ElectricalEnergy"
+@output_kind ReservoirTargetParameter "ElectricalEnergy"
+@output_kind ShiftDownActivePowerTimeSeriesParameter "ActivePower"
+@output_kind ShiftUpActivePowerTimeSeriesParameter "ActivePower"
+@output_kind ToFromFlowLimitParameter "ActivePower"
+@output_kind UpperBoundValueParameter "ActivePower"
+@output_kind WaterBudgetTimeSeriesParameter "VolumeFlowRate"
+@output_kind WaterLevelBudgetParameter "VolumeFlowRate"
+@output_kind WaterTargetTimeSeriesParameter "Elevation"
+
+################################################################################
+# Expressions
+################################################################################
+@output_kind BThetaBranchFlow "ActivePower"
+@output_kind EnergyBalanceExpression "ElectricalEnergy"
+@output_kind <:HybridPCCReserveExpression "ActivePower"
+@output_kind HydroServedReserveDownExpression "ActivePower"
+@output_kind HydroServedReserveUpExpression "ActivePower"
+@output_kind InterfaceTotalFlow "ActivePower"
+@output_kind PTDFBranchFlow "ActivePower"
+@output_kind PostContingencyLocationalDeployment "ActivePower"
+@output_kind PostContingencyTotalDeployment "ActivePower"
+@output_kind RealizedShiftedLoad "ActivePower"
+@output_kind <:StorageReserveBalanceExpression "ActivePower"
+@output_kind TotalHydroFlowRateReservoirIncoming "VolumeFlowRate"
+@output_kind TotalHydroFlowRateReservoirOutgoing "VolumeFlowRate"
+@output_kind TotalHydroFlowRateTurbineOutgoing "VolumeFlowRate"
+@output_kind TotalHydroPowerReservoirIncoming "ActivePower"
+@output_kind TotalHydroPowerReservoirOutgoing "ActivePower"
+@output_kind TotalReserveOffering "ActivePower"
+@output_kind TotalSpillageFlowRateReservoirIncoming "VolumeFlowRate"
+@output_kind TotalSpillagePowerReservoirIncoming "ActivePower"
+
+################################################################################
+# Constraints (duals)
+################################################################################
+@output_kind AbsoluteValueConstraint "CostPerEnergy"
+@output_kind ActivePowerFlowControlConstraint "CostPerEnergy"
+@output_kind ActivePowerInVariableTimeSeriesLimitsConstraint "CostPerEnergy"
+@output_kind ActivePowerOutVariableTimeSeriesLimitsConstraint "CostPerEnergy"
+@output_kind ActivePowerOutageConstraint "CostPerEnergy"
+@output_kind ActivePowerPumpOutageConstraint "CostPerEnergy"
+@output_kind ActivePowerPumpReservationConstraint "CostPerEnergy"
+@output_kind ActivePowerPumpVariableLimitsConstraint "CostPerEnergy"
+@output_kind ActivePowerVariableLimitsConstraint "CostPerEnergy"
+@output_kind ActivePowerVariableTimeSeriesLimitsConstraint "CostPerEnergy"
+@output_kind ActiveRangeICConstraint "CostPerEnergy"
+@output_kind AreaParticipationAssignmentConstraint "CostPerEnergy"
+@output_kind BalanceAuxConstraint "CostPerEnergy"
+@output_kind ConverterLossConstraint "CostPerEnergy"
+@output_kind ConverterPowerCapabilityConstraint "CostPerEnergy"
+@output_kind CopperPlateBalanceConstraint "CostPerEnergy"
+@output_kind EnergyBalanceConstraint "CostPerEnergy"
+@output_kind EnergyBudgetConstraint "CostPerEnergy"
+@output_kind EnergyCapacityConstraint "CostPerEnergy"
+@output_kind EnergyCapacityTimeSeriesLimitsConstraint "CostPerEnergy"
+@output_kind EnergyLimitConstraint "CostPerEnergy"
+@output_kind EnergyOfferCapConstraint "CostPerEnergy"
+@output_kind EnergyShortageVariableLimitsConstraint "CostPerEnergy"
+@output_kind EnergyTargetConstraint "CostPerEnergy"
+@output_kind EqualityConstraint "CostPerEnergy"
+@output_kind FeedForwardHydroUsageLimitConstraint "CostPerEnergy"
+@output_kind FeedforwardEnergyTargetConstraint "CostPerEnergy"
+@output_kind FeedforwardFixValueConstraint "CostPerEnergy"
+@output_kind FeedforwardIntegralLimitConstraint "CostPerEnergy"
+@output_kind FeedforwardLowerBoundConstraint "CostPerEnergy"
+@output_kind FeedforwardSemiContinuousConstraint "CostPerEnergy"
+@output_kind FeedforwardUpperBoundConstraint "CostPerEnergy"
+@output_kind FlowLimitConstraint "CostPerEnergy"
+@output_kind FlowLimitFromToConstraint "CostPerEnergy"
+@output_kind FlowLimitToFromConstraint "CostPerEnergy"
+@output_kind FlowRateConstraint "CostPerEnergy"
+@output_kind FlowRateConstraintFromTo "CostPerEnergy"
+@output_kind FlowRateConstraintToFrom "CostPerEnergy"
+@output_kind FrequencyResponseConstraint "CostPerEnergy"
+@output_kind HVDCFlowCalculationConstraint "CostPerEnergy"
+@output_kind HVDCInverterPowerCalculationConstraint "CostPerEnergy"
+@output_kind HVDCPowerBalance "CostPerEnergy"
+@output_kind HVDCRectifierPowerCalculationConstraint "CostPerEnergy"
+@output_kind HVDCVSCApparentPowerLimitConstraint "CostPerEnergy"
+@output_kind HVDCVSCConverterPowerConstraint "CostPerEnergy"
+@output_kind HybridEnergyAssetBalanceConstraint "CostPerEnergy"
+@output_kind HybridEnergyTargetConstraint "CostPerEnergy"
+@output_kind HybridRenewableActivePowerLimitConstraint "CostPerEnergy"
+@output_kind HybridRenewableReserveLimitConstraint "CostPerEnergy"
+@output_kind HybridReserveAssignmentConstraint "CostPerEnergy"
+@output_kind HybridReserveBalanceConstraint "CostPerEnergy"
+@output_kind HybridStorageBalanceConstraint "CostPerEnergy"
+@output_kind HybridThermalReserveLimitConstraint "CostPerEnergy"
+@output_kind ImportExportBudgetConstraint "CostPerEnergy"
+@output_kind InputActivePowerVariableLimitsConstraint "CostPerEnergy"
+@output_kind InterfaceFlowLimit "CostPerEnergy"
+@output_kind LineFlowBoundConstraint "CostPerEnergy"
+@output_kind LinkedReserveOfferConstraint "CostPerEnergy"
+@output_kind NetInterchangeConstraint "CostPerEnergy"
+@output_kind NetworkFlowConstraint "CostPerEnergy"
+@output_kind NetworkLossConstraint "CostPerEnergy"
+@output_kind NodalBalanceActiveConstraint "CostPerEnergy"
+@output_kind NodalBalanceReactiveConstraint "CostPerEnergy"
+@output_kind NonAnticipativityConstraint "CostPerEnergy"
+@output_kind OfflineReserveBandConstraint "CostPerEnergy"
+@output_kind OfflineReserveOffStateConstraint "CostPerEnergy"
+@output_kind OfflineReserveShutdownConstraint "CostPerEnergy"
+@output_kind OperationalFlowLimitConstraint "CostPerEnergy"
+@output_kind OutputActivePowerVariableLimitsConstraint "CostPerEnergy"
+@output_kind ParticipationAssignmentConstraint "CostPerEnergy"
+@output_kind ParticipationFractionConstraint "CostPerEnergy"
+@output_kind PiecewiseLinearUpperBoundConstraint "CostPerEnergy"
+@output_kind PiecewiseLinearBlockCostCurveConstraint "CostPerEnergy"
+@output_kind PiecewiseLinearBlockCostCurveWidthConstraint "CostPerEnergy"
+@output_kind PiecewiseLinearBlockDecrementalOfferConstraint "CostPerEnergy"
+@output_kind PiecewiseLinearBlockDecrementalWidthConstraint "CostPerEnergy"
+@output_kind PiecewiseLinearBlockIncrementalOfferConstraint "CostPerEnergy"
+@output_kind PiecewiseLinearBlockIncrementalWidthConstraint "CostPerEnergy"
+@output_kind ReserveCompleteDeploymentPowerConstraint "CostPerEnergy"
+@output_kind ReserveDeploymentPowerConstraint "CostPerEnergy"
+@output_kind ReserveOfferBlockWidthConstraint "CostPerEnergy"
+@output_kind PostContingencyBalanceConstraint "CostPerEnergy"
+@output_kind PostContingencyDeploymentConstraint "CostPerEnergy"
+@output_kind PostContingencyFlowRateConstraint "CostPerEnergy"
+@output_kind PostContingencyGenerationConstraint "CostPerEnergy"
+@output_kind RampConstraint "CostPerEnergy"
+@output_kind RampLimitConstraint "CostPerEnergy"
+@output_kind RangeLimitConstraint "CostPerEnergy"
+@output_kind ReactivePowerFlowControlConstraint "CostPerEnergy"
+@output_kind ReactivePowerOutageConstraint "CostPerEnergy"
+@output_kind ReactivePowerVariableLimitsConstraint "CostPerEnergy"
+@output_kind RealizedShiftedLoadMinimumBoundConstraint "CostPerEnergy"
+@output_kind RegulationLimitsConstraint "CostPerEnergy"
+@output_kind RequirementConstraint "CostPerEnergy"
+@output_kind ReserveChargeConstraint "CostPerEnergy"
+@output_kind ReserveCompleteCoverageConstraint "CostPerEnergy"
+@output_kind ReserveCompleteCoverageConstraintEndOfPeriod "CostPerEnergy"
+@output_kind ReserveCoverageConstraint "CostPerEnergy"
+@output_kind ReserveCoverageConstraintEndOfPeriod "CostPerEnergy"
+@output_kind ReserveDischargeConstraint "CostPerEnergy"
+@output_kind ReserveEnergyCoverageConstraint "CostPerEnergy"
+@output_kind ReserveOfferLinkingConstraint "CostPerEnergy"
+@output_kind ReservePowerConstraint "CostPerEnergy"
+@output_kind SACEPIDAreaConstraint "CostPerEnergy"
+@output_kind ShiftDownActivePowerVariableLimitsConstraint "CostPerEnergy"
+@output_kind ShiftUpActivePowerVariableLimitsConstraint "CostPerEnergy"
+@output_kind ShiftedActivePowerBalanceConstraint "CostPerEnergy"
+@output_kind ShuntReactivePowerConstraint "CostPerEnergy"
+@output_kind StateofChargeLimitsConstraint "CostPerEnergy"
+@output_kind StateofChargeTargetConstraint "CostPerEnergy"
+@output_kind StorageCyclingCharge "CostPerEnergy"
+@output_kind StorageCyclingDischarge "CostPerEnergy"
+@output_kind StorageRegularizationConstraintCharge "CostPerEnergy"
+@output_kind StorageRegularizationConstraintDischarge "CostPerEnergy"
+@output_kind StorageTotalReserveConstraint "CostPerEnergy"
+@output_kind TurbinePowerOutputConstraint "CostPerEnergy"
+@output_kind <:HybridStatusOnConstraint "CostPerEnergy"
+@output_kind <:HybridStorageReservePowerLimitConstraint "CostPerEnergy"
+@output_kind <:HybridStorageStatusOnConstraint "CostPerEnergy"
+@output_kind <:HybridThermalOnVariableConstraint "CostPerEnergy"
+@output_kind <:RegularizationConstraint "CostPerEnergy"
+# Duals of constraints that are not energy balances: status and duration duals are money,
+# water duals are cost per volume or per level, the others are normalized.
+@output_kind AngleDifferenceConstraint "Dimensionless"
+@output_kind CommitmentConstraint "Money"
+@output_kind CommitmentStatusConstraint "Money"
+@output_kind ConverterACCurrentConstraint "Dimensionless"
+@output_kind CosineRelaxationConstraint "Dimensionless"
+@output_kind CurrentAbsoluteValueConstraint "Dimensionless"
+@output_kind CurrentLimitConstraint "Dimensionless"
+@output_kind DCLineCurrentConstraint "Dimensionless"
+@output_kind DurationConstraint "Money"
+@output_kind FeedForwardWaterLevelBudgetConstraint "CostPerVolume"
+@output_kind HVDCCableOhmsLawConstraint "Dimensionless"
+@output_kind HVDCDCControlConstraint "Dimensionless"
+@output_kind HVDCInverterACCurrentFlowConstraint "Dimensionless"
+@output_kind HVDCInverterDCLineVoltageConstraint "Dimensionless"
+@output_kind HVDCInverterOverlapAngleConstraint "Dimensionless"
+@output_kind HVDCInverterPowerFactorAngleConstraint "Dimensionless"
+@output_kind HVDCRectifierACCurrentFlowConstraint "Dimensionless"
+@output_kind HVDCRectifierDCLineVoltageConstraint "Dimensionless"
+@output_kind HVDCRectifierOverlapAngleConstraint "Dimensionless"
+@output_kind HVDCRectifierPowerFactorAngleConstraint "Dimensionless"
+@output_kind HVDCTransmissionDCLineConstraint "Dimensionless"
+@output_kind HydroPumpReservationCommitmentConstraint "Money"
+@output_kind NodalBalanceCurrentConstraint "Dimensionless"
+@output_kind OperationalStatusConstraint "Money"
+@output_kind ReferenceBusConstraint "Dimensionless"
+@output_kind RegulatedVoltageMagnitudeConstraint "Dimensionless"
+@output_kind ReservoirHeadToVolumeConstraint "CostPerVolume" "USD/km3"
+@output_kind ReservoirInventoryConstraint "CostPerVolume" "USD/km3"
+@output_kind ReservoirLevelLimitConstraint "CostPerLevel"
+@output_kind StartTypeConstraint "Money"
+@output_kind StartupInitialConditionConstraint "Money"
+@output_kind StartupTimeLimitTemperatureConstraint "Money"
+@output_kind TurbineFlowLimitConstraint "Dimensionless"
+@output_kind VoltageControlConstraint "Dimensionless"
+@output_kind VoltageMagnitudeConstraint "Dimensionless"
+@output_kind WaterBudgetConstraint "CostPerVolume"
+@output_kind WaterTargetConstraint "CostPerLevel"
