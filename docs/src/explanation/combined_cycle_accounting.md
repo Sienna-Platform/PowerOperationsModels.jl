@@ -36,6 +36,8 @@ Power outputs are in MW.
 
 The device model builds the steam turbine's `HeatConsumptionExpression` from its HEAT curve, on all of its output.
 For a linear HEAT curve ``H_s(p, u) = a_s p + b_s u``, the entry is ``a_s p_s \Delta t``.
+That is the heat at the turbine's heat rate on all of its output, duct-fired output included, without the no-load heat ``b_s u_s``: it is neither the total heat into the turbine nor the heat drawn from the HRSGs.
+A piecewise HEAT curve's entry is the full curve, no-load heat included, but a steam turbine with duct firing must have a linear HEAT curve.
 The device model does not know about the plant, so the duct-fired part ``d_s`` is in that entry too, counted at the turbine's heat rate ``a_s``.
 
 The heat rate the turbine draws from its HRSGs is set by the plant's `SteamHeatDrawConstraint`:
