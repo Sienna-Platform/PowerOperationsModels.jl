@@ -151,8 +151,21 @@ function _write_network_factors!(
     sys::PSY.System,
 )
     data = get_network_data(m)
-    matrix = has_contingency_matrix(data) ? get_network_data_contingency_matrix(data) :
-             get_matrix(data)
+    if has_contingency_matrix(data)
+        if !isempty(PNM.get_dist_slack(get_matrix(data)))
+            throw(
+                IS.ConflictingInputsError(
+                    "The network_factors attachment cannot hold a distributed slack together \
+                     with post-contingency rows: the rows are referenced to the reference \
+                     buses, and the stored factors carry one slack for all rows. Build the \
+                     VirtualPTDF without `dist_slack`.",
+                ),
+            )
+        end
+        matrix = get_network_data_contingency_matrix(data)
+    else
+        matrix = get_matrix(data)
+    end
     PNM.to_hdf5(matrix, group, sys; outages = false)
     return
 end

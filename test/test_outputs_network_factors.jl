@@ -90,3 +90,21 @@ end
     factors = IS.open_attachment(_read_factors, reader, name, "network_factors")
     @test isempty(PMC.registered_outage_ids(factors))
 end
+
+@testset "A security-constrained model with a distributed slack writes no factors" begin
+    sys = _c_sys5_uc()
+    lines = _sorted(PSY.Line, sys)
+    _add_contingency!(sys, [PSY.get_component(PSY.Line, sys, "1")], lines)
+    ybus = PNM.Ybus(sys)
+    template = _prebuilt_source_template(
+        ybus;
+        dist_slack = _uniform_slack(ybus),
+        device_model = DeviceModel(PSY.Line, SecurityConstrainedStaticBranch),
+    )
+    model = _ptdf_model(sys; template = template)
+    network = POM.get_network_model(IOM.get_template(model))
+    HDF5.h5open(joinpath(mktempdir(), "factors.h5"), "w") do file
+        group = HDF5.create_group(file, "network_factors")
+        @test_throws "distributed slack" POM._write_network_factors!(group, network, sys)
+    end
+end
