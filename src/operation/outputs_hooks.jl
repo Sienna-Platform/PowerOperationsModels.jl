@@ -194,6 +194,12 @@ function IOM.write_output_attachment!(
     return
 end
 
+"""
+Check, before a solve, that every key of `model` has the output traits its artifact needs.
+Both solves call it, because both write the artifact.
+"""
+_check_outputs_can_be_written(model::_PowerOperationModel) = IOM.check_output_traits(model)
+
 "Write the outputs-system bundle and the model outputs of a solved `model`."
 function _write_outputs_artifacts!(model::_PowerOperationModel)
     sys = IOM.get_system(model)

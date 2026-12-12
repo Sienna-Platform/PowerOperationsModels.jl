@@ -243,7 +243,7 @@ function solve!(
                 )
                 TimerOutputs.@timeit RUN_OPERATION_MODEL_TIMER "Solve" begin
                     IOM._pre_solve_model_checks(model, optimizer)
-                    IOM.check_output_traits(model)
+                    _check_outputs_can_be_written(model)
                     IOM.solve_model!(model)
                     current_time = get_initial_time(model)
                     write_outputs!(get_store(model), model, current_time, current_time)

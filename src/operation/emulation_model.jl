@@ -188,7 +188,7 @@ function execute_emulation!(
     kwargs...,
 )
     IOM._pre_solve_model_checks(model, optimizer)
-    IOM.check_output_traits(model)
+    _check_outputs_can_be_written(model)
     internal = get_internal(model)
     executions = IOM.get_executions(internal)
     # Temporary check. Needs better way to manage re-runs of the same model
