@@ -233,7 +233,7 @@ function check_duct_firing(block::PSY.CombinedCycleBlock, ca::PSY.ThermalGen)
     where_ = duct_where(block, ca)
     check_initial_input(where_, PSY.get_value_curve(curve))
     value_curve = member_value_curve(curve)
-    check_duct_curve(where_, value_curve)
+    check_duct_curve(where_, value_curve, PSY.get_active_power_limits(duct).max)
     unsupported = String[]
     iszero(PSY.get_active_power_limits(duct).min) ||
         push!(unsupported, "a positive minimum")
@@ -256,7 +256,7 @@ function check_duct_firing(block::PSY.CombinedCycleBlock, ca::PSY.ThermalGen)
         throw(
             ArgumentError(
                 "$where_ has a fuel price of $(price); SharedHRSGHeatBalance needs a " *
-                "positive duct fuel price so the duct fuel follows its curve",
+                "positive duct fuel price: duct fuel is always priced, whatever its curve",
             ),
         )
     end
@@ -281,10 +281,10 @@ _check_duct_steam_curve(
 duct_where(block::PSY.CombinedCycleBlock, ca::PSY.ThermalGen) =
     "Duct firing of steam turbine $(PSY.get_name(ca)) in block $(PSY.get_name(block))"
 
-# The duct fuel is any convex curve from zero output. Its positive price fills the segments
-# in slope order, so they need no binaries.
-check_duct_curve(::String, ::PSY.LinearCurve) = nothing
-function check_duct_curve(where_::String, curve::PSY.PiecewisePointCurve)
+# The duct fuel is any convex curve from zero output to at least the duct maximum, in MW
+# since a duct curve is in natural units. Its price fills the segments in slope order.
+check_duct_curve(::String, ::PSY.LinearCurve, ::Float64) = nothing
+function check_duct_curve(where_::String, curve::PSY.PiecewisePointCurve, duct_max::Float64)
     if !IS.is_convex(curve)
         throw(
             ArgumentError(
@@ -302,9 +302,18 @@ function check_duct_curve(where_::String, curve::PSY.PiecewisePointCurve)
             ),
         )
     end
+    x_end = last(PSY.get_x_coords(IS.get_function_data(curve)))
+    if x_end < duct_max && !isapprox(x_end, duct_max)
+        throw(
+            IS.ConflictingInputsError(
+                "$where_ has a curve that ends at $(round(x_end; digits = 3)) MW, below " *
+                "the duct maximum of $(duct_max) MW",
+            ),
+        )
+    end
     return
 end
-check_duct_curve(where_::String, curve::IS.ValueCurve) = throw(
+check_duct_curve(where_::String, curve::IS.ValueCurve, ::Float64) = throw(
     ArgumentError(
         "$where_ has a $(nameof(typeof(curve))); it must be a LinearCurve, " *
         "PiecewisePointCurve or PiecewiseIncrementalCurve",
@@ -1286,7 +1295,7 @@ end
 # fills the segments in slope order.
 function add_duct_fuel!(
     container::OptimizationContainer,
-    block::PSY.CombinedCycleBlock,
+    ::PSY.CombinedCycleBlock,
     ca::PSY.ThermalGen,
     curve::PSY.EnergyInputCurve,
     value_curve::PSY.PiecewisePointCurve,
@@ -1299,17 +1308,6 @@ function add_duct_fuel!(
         units_scaling_multiplier(container, ca, curve))
     x = PSY.get_x_coords(data)
     slopes = IS.get_slopes(data)
-    base_power = get_global_normalization_constant(container)
-    duct_max_mw = PSY.get_active_power_limits(PSY.get_duct_firing(block, ca)).max
-    if last(x) * base_power < duct_max_mw && !isapprox(last(x) * base_power, duct_max_mw)
-        throw(
-            IS.ConflictingInputsError(
-                "$(duct_where(block, ca)) has a curve that ends at " *
-                "$(round(last(x) * base_power; digits = 3)) MW, below the duct maximum of " *
-                "$(duct_max_mw) MW",
-            ),
-        )
-    end
     dt = IOM.get_resolution_in_hours(container)
     price = IS.get_energy_input_cost(curve)
     jump_model = get_jump_model(container)

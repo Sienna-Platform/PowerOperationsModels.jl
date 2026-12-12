@@ -587,6 +587,11 @@ end
             "has a fuel price of -1.0; SharedHRSGHeatBalance needs a positive duct fuel price",
         ),
         (
+            _cc_system(; duct = _cc_duct(; price = 0.0)),
+            _cc_template(),
+            "Duct firing of steam turbine Alta in block cc has a fuel price of 0.0",
+        ),
+        (
             _cc_system(; duct = _cc_duct(; price_units = u"USD/GJ")),
             _cc_template(),
             "Duct firing of steam turbine Alta in block cc prices its energy input in USD GJ^-1 but its curve counts MMBtu",
@@ -734,6 +739,15 @@ end
     PSY.set_available!(get_component(PSY.ThermalStandard, sys, "Sundance"), false)
     model = DecisionModel(_cc_template(), sys; optimizer = HiGHS_optimizer)
     @test isnothing(POM.validate_template(model))
+    # A duct curve that stops short of the duct maximum is refused at validation too.
+    short_duct = _cc_duct(;
+        curve = PSY.PiecewiseIncrementalCurve(0.0, [0.0, 4.0, 8.0], [8.0, 9.0]),
+    )
+    model = DecisionModel(
+        _cc_template(), _cc_system(; duct = short_duct); optimizer = HiGHS_optimizer)
+    @test_throws "has a curve that ends at 8.0 MW, below the duct maximum of 10.0 MW" POM.validate_template(
+        model,
+    )
 end
 
 @testset "Combined cycle under a compact unit commitment" begin
