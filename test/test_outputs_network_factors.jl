@@ -108,3 +108,20 @@ end
         @test_throws "distributed slack" POM._write_network_factors!(group, network, sys)
     end
 end
+
+struct _NoTraitVariable <: IOM.VariableType end
+
+@testset "A solve that writes outputs checks the traits of every key first" begin
+    model = _ptdf_model(_c_sys5_uc())
+    container = IOM.get_optimization_container(model)
+    @test isnothing(IOM.check_output_traits(model))
+    IOM.add_variable_container!(
+        container, _NoTraitVariable, PSY.ThermalStandard, ["x"], 1:2,
+    )
+    variables = IOM.get_variable(container, _NoTraitVariable, PSY.ThermalStandard)
+    for t in 1:2
+        variables["x", t] = JuMP.@variable(IOM.get_jump_model(container))
+    end
+    @test_throws "_NoTraitVariable" IOM.check_output_traits(model)
+    @test solve!(model) == IOM.RunStatus.FAILED
+end
