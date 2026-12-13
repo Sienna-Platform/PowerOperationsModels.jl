@@ -200,19 +200,19 @@ function onvar_cost(container::OptimizationContainer, cost::PSY.ThermalGeneratio
     return _onvar_cost(container, PSY.get_variable_operation_cost(cost), d, t)
 end
 
-function _onvar_cost(::OptimizationContainer, cost_function::PSY.EnergyInputCurve{PSY.PiecewisePointCurve}, d::PSY.ThermalGen, ::Int)
+function _onvar_cost(::OptimizationContainer, cost_function::PSY.EnergyInputCurve{PSY.PiecewisePointCurve}, d::Union{PSY.ThermalGen, PSY.LogicalGenerationUnit}, ::Int)
     # OnVariableCost is included in the Point itself for PiecewisePointCurve
     return 0.0
 end
 
-function _onvar_cost(::OptimizationContainer, cost_function::PSY.EnergyInputCurve{PSY.PiecewiseIncrementalCurve}, d::PSY.ThermalGen, ::Int)
+function _onvar_cost(::OptimizationContainer, cost_function::PSY.EnergyInputCurve{PSY.PiecewiseIncrementalCurve}, d::Union{PSY.ThermalGen, PSY.LogicalGenerationUnit}, ::Int)
     # Input at min is used to transform to InputOutputCurve
     return 0.0
 end
 
 # this one implementation is thermal-specific, and requires the component.
 # (well, really just the name of the component.)
-function _onvar_cost(container::OptimizationContainer, cost_function::Union{PSY.EnergyInputCurve{PSY.LinearCurve}, PSY.EnergyInputCurve{PSY.QuadraticCurve}}, d::T, t::Int) where {T <: PSY.ThermalGen}
+function _onvar_cost(container::OptimizationContainer, cost_function::Union{PSY.EnergyInputCurve{PSY.LinearCurve}, PSY.EnergyInputCurve{PSY.QuadraticCurve}}, d::T, t::Int) where {T <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit}}
     value_curve = PSY.get_value_curve(cost_function)
     cost_component = PSY.get_function_data(value_curve)
     # In Unit/h
@@ -888,8 +888,8 @@ function add_constraints!(
     model::DeviceModel{U, V},
     network_model::NetworkModel{X},
 ) where {
-    U <: PSY.ThermalGen,
-    V <: AbstractThermalUnitCommitment,
+    U <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
+    V <: Union{AbstractThermalUnitCommitment, AbstractLogicalUnitCommitment},
     X <: AbstractNetworkModel,
 }
     time_steps = get_time_steps(container)
@@ -1065,8 +1065,14 @@ function _read_status_series(
     container::OptimizationContainer,
     ::Type{T},
     devices::Vector{V},
-    model::DeviceModel{V, <:AbstractThermalUnitCommitment},
-) where {T <: StatusScheduleTimeSeriesParameter, V <: PSY.ThermalGen}
+    model::DeviceModel{
+        V,
+        <:Union{AbstractThermalUnitCommitment, AbstractLogicalUnitCommitment},
+    },
+) where {
+    T <: StatusScheduleTimeSeriesParameter,
+    V <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
+}
     windows = Dict{String, Vector{Tuple{Dates.DateTime, Vector{Float64}}}}()
     ts_names = get_time_series_names(model)
     haskey(ts_names, T) || return windows
@@ -1148,8 +1154,11 @@ validating every stored window. Do nothing for a series no device carries.
 function add_status_schedule_parameters!(
     container::OptimizationContainer,
     devices::Vector{V},
-    model::DeviceModel{V, <:AbstractThermalUnitCommitment},
-) where {V <: PSY.ThermalGen}
+    model::DeviceModel{
+        V,
+        <:Union{AbstractThermalUnitCommitment, AbstractLogicalUnitCommitment},
+    },
+) where {V <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit}}
     commitment_windows =
         _read_status_series(container, CommitmentStatusTimeSeriesParameter, devices, model)
     status_windows =
@@ -1315,7 +1324,7 @@ function _calculate_time_durations!(
     initial_conditions,
     ::Type{T},
     counts_on::Bool,
-) where {T <: PSY.ThermalGen}
+) where {T <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit}}
     status = get_component_statuses(container, T)
     time_steps = get_time_steps(container)
     # Without a commitment variable every unit is must-run.
@@ -2037,7 +2046,10 @@ function add_constraints!(
     ::Vector{U},
     ::DeviceModel{U, V},
     ::NetworkModel{<:AbstractNetworkModel},
-) where {U <: PSY.ThermalGen, V <: AbstractThermalUnitCommitment}
+) where {
+    U <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
+    V <: Union{AbstractThermalUnitCommitment, AbstractLogicalUnitCommitment},
+}
     parameters = built_for_recurrent_solves(container)
     resolution = get_resolution(container)
     # Use getter functions that don't require creating the keys here
@@ -2121,7 +2133,10 @@ function add_to_objective_function!(
     devices::Vector{T},
     device_model::DeviceModel{T, U},
     ::Type{<:AbstractNetworkModel},
-) where {T <: PSY.ThermalGen, U <: AbstractThermalUnitCommitment}
+) where {
+    T <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
+    U <: Union{AbstractThermalUnitCommitment, AbstractLogicalUnitCommitment},
+}
     add_variable_cost!(container, ActivePowerVariable, devices, U)
     add_start_up_cost!(container, StartVariable, devices, U)
     add_shut_down_cost!(container, StopVariable, devices, U)
@@ -2207,7 +2222,10 @@ function add_to_objective_function!(
     devices::Vector{T},
     device_model::DeviceModel{T, U},
     ::Type{<:AbstractNetworkModel},
-) where {T <: PSY.ThermalGen, U <: AbstractThermalDispatchFormulation}
+) where {
+    T <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
+    U <: Union{AbstractThermalDispatchFormulation, AbstractLogicalUnitDispatch},
+}
     add_variable_cost!(container, ActivePowerVariable, devices, U)
     if get_use_slacks(device_model)
         add_proportional_cost!(
@@ -2419,8 +2437,8 @@ function add_constraints!(
     model::DeviceModel{V, W},
     ::NetworkModel{X},
 ) where {
-    V <: PSY.ThermalGen,
-    W <: AbstractThermalUnitCommitment,
+    V <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
+    W <: Union{AbstractThermalUnitCommitment, AbstractLogicalUnitCommitment},
     X <: AbstractNetworkModel,
 }
     offline = _offline_reserve_awards(container, model, V)

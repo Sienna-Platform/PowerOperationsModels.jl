@@ -506,8 +506,12 @@ function add_proportional_cost!(
     model::DeviceModel{U, F},
 ) where {
     T <: Union{RateofChangeConstraintSlackUp, RateofChangeConstraintSlackDown},
-    U <: Union{PSY.ThermalGen, PSY.HydroGen},
-    F <: Union{AbstractThermalFormulation, AbstractHydroFormulation},
+    U <: Union{PSY.ThermalGen, PSY.HydroGen, PSY.LogicalGenerationUnit},
+    F <: Union{
+        AbstractThermalFormulation,
+        AbstractHydroFormulation,
+        AbstractLogicalUnitFormulation,
+    },
 }
     rate = get_slack_penalty(model) * IOM.get_resolution_in_hours(container)
     variable = get_variable(container, T, U)
