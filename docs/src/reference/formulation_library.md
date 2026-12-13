@@ -901,14 +901,15 @@ Every plant variable and row is keyed on `PSY.CombinedCycleBlock`.
 |:----------------------------------- |:----------------------------------------------------------------------------------------------------------------- |
 | `HRSGHeatAllocationVariable`        | ``q_{s,h,t} \ge 0``, one per HRSG and steam turbine it feeds                                                      |
 | `DuctFiringVariable`                | ``d_{s,t} \ge 0``, one per steam turbine with a `PSY.DuctFiring`                                                  |
-| `HRSGHeatBalanceConstraint`         | ``\sum_s q_{s,h,t} \le \sum_{g \in G_h} (\eta F_{g,t} - \ell u_{g,t})``                                           |
+| `HRSGHeatBalanceConstraint`         | ``\sum_s q_{s,h,t} \le \sum_{g \in G_h} (\eta F_{g,t} - \ell_0 u_{g,t} - \ell_1 p_{g,t})``                        |
 | `SteamHeatDrawConstraint`           | ``\sum_h q_{s,h,t} = H_s(p_{s,t} - d_{s,t}, u_{s,t})``                                                            |
 | `SteamHeatOnlyRangeConstraint`      | ``P^\text{min}_s u_{s,t} \le p_{s,t} - d_{s,t} \le (P^\text{max}_s - D^\text{max}_s) u_{s,t}``                    |
 | `DuctFiringLimitConstraint`         | ``d_{s,t} \le \frac{D^\text{max}_s}{N_s} \sum_g u_{g,t}``                                                         |
 | `DuctFiringSegmentConstraint`       | ``d_{s,t} = \sum_k \delta_{s,k,t}``, ``0 \le \delta_{s,k,t} \le x_{s,k+1} - x_{s,k}``, piecewise duct curves only |
 | `CombinedCycleCommitmentConstraint` | ``u_{s,t} \le \sum_g u_{g,t}``                                                                                    |
 
-``F_g`` is the CT's fuel from its FUEL curve, ``\eta`` the block's `heat_recovery_to_steam_factor` and ``\ell`` its `hrsg_heat_loss`.
+``F_g`` is the CT's fuel from its FUEL curve and ``\eta`` the block's `heat_recovery_to_steam_factor`.
+``\ell_0`` and ``\ell_1`` are the constant and proportional terms of the block's `hrsg_heat_loss`, a linear `HeatLossCurve` in the energy input units of the block's curves: the heat lost per committed CT and per MW of its output.
 ``H_s`` is the steam turbine's HEAT curve, and ``N_s`` the number of CTs mapped to the HRSGs that feed it.
 Duct fuel is priced at the duct curve's fuel price into the block's `FuelConsumptionExpression`, `FuelCostExpression` and the objective.
 A piecewise duct curve splits ``d_s`` into one `DuctFiringSegmentVariable` ``\delta_{s,k}`` per segment, each priced at its own slope; the curve must be convex, so the segments fill in order without binaries.
@@ -926,7 +927,7 @@ The rows use binaries rather than a solver SOS2 set, so requested duals still wo
 `"piecewise_relaxed"` drops the SOS2 rows.
 It is exact whenever the extra steam is worth less than the CT fuel it would take; otherwise the model can mix far breakpoints and overstate the exhaust.
 A linear CT curve is exact under all four.
-The heat recovered from a CT at its lowest output must cover the HRSG heat loss, since the heat sent to steam turbines cannot be negative; otherwise the build fails.
+The heat recovered from a CT at its lowest output must cover the HRSG heat loss at that output, since the heat sent to steam turbines cannot be negative; otherwise the build fails.
 Duct firing with a positive minimum, a no-load fuel, a VOM cost, a startup offtake or a time series price is refused.
 Template validation checks the plant model before anything is built.
 It rejects an available block member whose type has no `DeviceModel`, one that a device filter leaves out, and one under a formulation with no power variable, such as `FixedOutput`; an unavailable member is skipped.

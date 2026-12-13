@@ -214,12 +214,15 @@ function check_input_type(
 end
 
 function check_same_units(block::PSY.CombinedCycleBlock, curves)
-    units = unique(PSY.get_energy_input_units.(curves))
+    units = unique(
+        PSY.get_energy_input_units.(Any[curves..., PSY.get_hrsg_heat_loss(block)]),
+    )
     if length(units) > 1
         throw(
             ArgumentError(
                 "Combined cycle block $(PSY.get_name(block)) mixes energy input units " *
-                "$(units); its CT, steam turbine and duct firing curves must share one",
+                "$(units); its CT, steam turbine and duct firing curves and its " *
+                "hrsg_heat_loss must share one",
             ),
         )
     end
@@ -832,19 +835,19 @@ formulation_min_power(
     ::Type{ThermalDispatchNoMin},
 ) = zeros(length(get_time_steps(container)))
 
-# The CT fuel the exhaust reads at the CT's lowest output when on.
-function lowest_exhaust_fuel(
+# The CT's lowest output when on, in system base, and the fuel the exhaust reads there.
+function lowest_exhaust_point(
     container::OptimizationContainer,
     devices_template::DevicesModelContainer,
     exhaust::ExhaustLine,
     ct::PSY.ThermalGen,
 )
     curve = member_energy_input_curve(ct)
-    return lowest_exhaust_fuel(
+    return lowest_exhaust_point(
         container, devices_template, exhaust, ct, curve, member_value_curve(curve))
 end
 
-function lowest_exhaust_fuel(
+function lowest_exhaust_point(
     container::OptimizationContainer,
     devices_template::DevicesModelContainer,
     ::ExhaustLine,
@@ -854,10 +857,11 @@ function lowest_exhaust_fuel(
 ) where {D <: PSY.ThermalGen}
     formulation = get_formulation(devices_template[nameof(D)])
     pmin = minimum(formulation_min_power(container, ct, formulation))
-    return system_slope(container, ct, curve) * pmin + PSY.get_constant_term(value_curve)
+    return pmin,
+    system_slope(container, ct, curve) * pmin + PSY.get_constant_term(value_curve)
 end
 
-function lowest_exhaust_fuel(
+function lowest_exhaust_point(
     container::OptimizationContainer,
     devices_template::DevicesModelContainer,
     exhaust::ExhaustLine,
@@ -867,7 +871,7 @@ function lowest_exhaust_fuel(
 )
     data, x_low =
         lowest_breakpoint_output(container, devices_template, ct, curve, value_curve)
-    return exhaust_fuel_at(exhaust, data, x_low)
+    return x_low, exhaust_fuel_at(exhaust, data, x_low)
 end
 
 # The CT's breakpoints in system base, and its lowest output when on: the formulation's
@@ -903,6 +907,19 @@ heat_loss_hint(::MaxLoadExhaust) =
     "block's `hrsg_heat_loss`"
 
 """
+The HRSG heat loss of a committed CT, as the loss per unit of on status and per unit of the
+CT's output in system base. The block's curve is linear in MW.
+"""
+function hrsg_heat_loss_terms(
+    container::OptimizationContainer,
+    block::PSY.CombinedCycleBlock,
+)
+    curve = PSY.get_value_curve(PSY.get_hrsg_heat_loss(block))
+    base_power = get_global_normalization_constant(container)
+    return PSY.get_constant_term(curve), PSY.get_proportional_term(curve) * base_power
+end
+
+"""
 The heat the HRSG row recovers from a committed CT must cover the HRSG heat loss, since the
 heat sent to steam turbines cannot be negative. Otherwise the row keeps the CT from its low
 range, and a CT that is always on can leave the model infeasible.
@@ -914,10 +931,10 @@ function check_exhaust_covers_heat_loss(
     block::PSY.CombinedCycleBlock,
     ct::PSY.ThermalGen,
 )
-    recovered =
-        PSY.get_heat_recovery_to_steam_factor(block) *
-        lowest_exhaust_fuel(container, devices_template, exhaust, ct)
-    heat_loss = PSY.get_hrsg_heat_loss(block)
+    x_low, fuel = lowest_exhaust_point(container, devices_template, exhaust, ct)
+    recovered = PSY.get_heat_recovery_to_steam_factor(block) * fuel
+    loss_per_on, loss_per_output = hrsg_heat_loss_terms(container, block)
+    heat_loss = loss_per_on + loss_per_output * x_low
     if recovered < heat_loss
         units = PSY.get_energy_input_units(member_energy_input_curve(ct))
         throw(
@@ -1023,7 +1040,7 @@ function add_constraints!(
     for data in blocks
         block = data.block
         efficiency = PSY.get_heat_recovery_to_steam_factor(block)
-        heat_loss = PSY.get_hrsg_heat_loss(block)
+        loss_per_on, loss_per_output = hrsg_heat_loss_terms(container, block)
         for hrsg in data.hrsgs, t in time_steps
             lhs = JuMP.AffExpr(0.0)
             for ca in hrsg.cas
@@ -1037,8 +1054,10 @@ function add_constraints!(
                     -efficiency,
                     exhaust_terms(container, devices_template, exhaust, ct, power, t),
                 )
+                JuMP.add_to_expression!(lhs, loss_per_output, power)
                 JuMP.add_to_expression!(
-                    lhs, heat_loss, exhaust_on_status(container, devices_template, ct, t))
+                    lhs, loss_per_on, exhaust_on_status(container, devices_template, ct, t),
+                )
             end
             constraint[hrsg.name, t] = JuMP.@constraint(jump_model, lhs <= 0.0)
         end
