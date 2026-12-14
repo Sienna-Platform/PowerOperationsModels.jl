@@ -91,7 +91,7 @@ end
     @test isempty(PMC.registered_outage_ids(factors))
 end
 
-@testset "A security-constrained model with a distributed slack writes no factors" begin
+@testset "A security-constrained model with a distributed slack fails to build" begin
     sys = _c_sys5_uc()
     lines = _sorted(PSY.Line, sys)
     _add_contingency!(sys, [PSY.get_component(PSY.Line, sys, "1")], lines)
@@ -101,12 +101,9 @@ end
         dist_slack = _uniform_slack(ybus),
         device_model = DeviceModel(PSY.Line, SecurityConstrainedStaticBranch),
     )
-    model = _ptdf_model(sys; template = template)
-    network = POM.get_network_model(IOM.get_template(model))
-    HDF5.h5open(joinpath(mktempdir(), "factors.h5"), "w") do file
-        group = HDF5.create_group(file, "network_factors")
-        @test_throws "distributed slack" POM._write_network_factors!(group, network, sys)
-    end
+    _, status, log = _build_ptdf(sys; template = template)
+    @test status == IOM.ModelBuildStatus.FAILED
+    @test occursin("Contingencies cannot be combined with a distributed slack", log)
 end
 
 struct _NoTraitVariable <: IOM.VariableType end

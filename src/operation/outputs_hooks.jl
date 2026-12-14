@@ -152,16 +152,6 @@ function _write_network_factors!(
 )
     data = get_network_data(m)
     if has_contingency_matrix(data)
-        if !isempty(PNM.get_dist_slack(get_matrix(data)))
-            throw(
-                IS.ConflictingInputsError(
-                    "The network_factors attachment cannot hold a distributed slack together \
-                     with post-contingency rows: the rows are referenced to the reference \
-                     buses, and the stored factors carry one slack for all rows. Build the \
-                     VirtualPTDF without `dist_slack`.",
-                ),
-            )
-        end
         matrix = get_network_data_contingency_matrix(data)
     else
         matrix = get_matrix(data)
