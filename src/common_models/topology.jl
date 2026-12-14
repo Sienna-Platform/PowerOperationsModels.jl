@@ -3,8 +3,10 @@
 
 Build the `PNM.TopologySequence` of the model's time steps from the branch status
 parameters, and store it in the network model together with the post-contingency network of
-each registered contingency at every step. Every AC branch with a status of 0 at a step is
-removed at that step. Does nothing when the network model has no topology schedule.
+each registered contingency at every step. Every AC branch with a status of 0 at a step,
+from its schedule ([`BranchStatusParameter`](@ref)) or from an outage event
+([`AvailableStatusParameter`](@ref)), is removed at that step. Either one is enough. Does
+nothing when no AC branch can go out, by schedule or by event.
 
 The topology matrix keeps its caches only for the base network and the networks this
 sequence uses, so a model rebuilt for every window of a simulation holds one window's rows.
@@ -53,7 +55,7 @@ function construct_topology_sequence!(
     @assert_op first(time_steps) == 1
     removed = [Set{PSY.Component}() for _ in time_steps]
     for key in keys(IOM.get_parameters(container))
-        IOM.get_entry_type(key) === BranchStatusParameter || continue
+        _is_branch_removal_status(IOM.get_entry_type(key)) || continue
         _collect_removed!(removed, IOM.get_component_type(key), container, key, sys)
     end
     ts = PNM.TopologySequence(matrix, sys, removed)
@@ -127,6 +129,10 @@ function _store_post_contingency_network!(
     networks.changes[t] = true
     return
 end
+
+_is_branch_removal_status(::Type{<:ParameterType}) = false
+_is_branch_removal_status(::Type{BranchStatusParameter}) = true
+_is_branch_removal_status(::Type{AvailableStatusParameter}) = true
 
 _collect_removed!(
     removed::Vector{Set{PSY.Component}},
@@ -338,8 +344,8 @@ function _island_violation_message(
     reduction::PNM.NetworkReductionData,
 )
     lines = [
-        "Scheduled branch outages isolate buses that still have injectors or HVDC lines " *
-        "in service. Islands are not modeled:",
+        "Branch outages, from schedules or outage events, isolate buses that still have " *
+        "injectors or HVDC lines in service. Islands are not modeled:",
         "take each listed component out with an \"$(AVAILABLE_SCHEDULE)\" time " *
         "series that is 0 over the same steps. An injector that cannot carry that " *
         "schedule must be made unavailable, or the branch outages changed so that its " *

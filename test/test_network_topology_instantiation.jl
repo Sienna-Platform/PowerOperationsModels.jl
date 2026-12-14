@@ -47,7 +47,7 @@ end
 @testset "The topology sequence errors until it is set and after it is reset" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     ybus =
-        POM._build_ybus(POM.SystemNetworkSource(), sys, Int[], POM.ScheduledComponents())
+        POM._build_ybus(POM.SystemNetworkSource(), sys, Int[], POM.OutageComponents())
     core = PNM.VirtualFactorCore(ybus; system_uuid = PSY.get_system_uuid(sys))
     matrix = PNM.VirtualMODF(core, sys; automatically_register_outages = false)
     topology = POM.TopologySchedule(matrix, sys)
@@ -95,7 +95,7 @@ end
     set_device_model!(template, PSY.DiscreteControlledACBranch, StaticBranch)
     _, status, log = _build_ptdf(sys; template = template)
     @test status == IOM.ModelBuildStatus.FAILED
-    @test occursin("topology_schedule_components", log)
+    @test occursin("scheduled switches it leaves open", log)
 end
 
 _exempt_buses(ybus) =
@@ -106,7 +106,7 @@ _exempt_buses(ybus) =
     reduction = PNM.NetworkReduction[PNM.RadialReduction()]
     source = POM.SystemNetworkSource(reduction)
     base_axis = PNM.get_bus_axis(
-        POM._build_ybus(source, sys, Int[], POM.ScheduledComponents()),
+        POM._build_ybus(source, sys, Int[], POM.OutageComponents()),
     )
     eliminated = setdiff(PSY.get_bus_numbers(sys), base_axis)
     @test !isempty(eliminated)
@@ -119,11 +119,7 @@ _exempt_buses(ybus) =
             by = PSY.get_name,
         ),
     )
-    scheduled = POM.ScheduledComponents(
-        PSY.Component[branch],
-        PSY.DiscreteControlledACBranch[],
-        PSY.ACTransmission[branch],
-    )
+    scheduled = POM.OutageComponents([branch])
     ends = PNM.get_arc_tuple(branch)
     ybus = POM._build_ybus(source, sys, Int[], scheduled)
     @test issubset(ends, PNM.get_bus_axis(ybus))
@@ -155,15 +151,11 @@ end
 
 @testset "A prebuilt source keeping a scheduled 3WT's available windings is accepted" begin
     sys, trf = _sys_with_isolated_winding_bus()
-    scheduled = POM.ScheduledComponents(
-        PSY.Component[trf],
-        PSY.DiscreteControlledACBranch[],
-        PSY.ACTransmission[trf],
-    )
+    scheduled = POM.OutageComponents([trf])
     ybus = PNM.Ybus(
         sys;
         network_reductions = PNM.NetworkReduction[PNM.RadialReduction()],
-        irreducible_components = POM._scheduled_branch_selector(scheduled),
+        irreducible_components = POM._outage_branch_selector(scheduled),
     )
     reduction = PNM.get_network_reduction_data(ybus)
     @test 103 ∉ keys(PNM.get_bus_reduction_map(reduction))
@@ -174,7 +166,7 @@ end
 @testset "A prebuilt source built with the schedules is accepted and replayed" begin
     pattern = h -> Float64(!(h in _OUT_STEPS))
     sys, _ = _sys_with_scheduled_switch(pattern)
-    scheduled = POM.topology_schedule_components(sys)
+    scheduled = _scheduled_outages(sys)
     ybus = _scheduled_ybus(sys, scheduled)
     model = _ptdf_model(sys; template = _prebuilt_source_template(ybus))
     nm = _network_model(model)
@@ -192,7 +184,7 @@ end
     _check_flows_against_references(model, open_by_step, make_reference)
     reduction = PNM.get_network_reduction_data(ybus)
     scheduled_buses = Set{Int}()
-    for branch in POM.get_scheduled_branches(scheduled)
+    for branch in POM.get_outage_branches(scheduled)
         POM._push_component_buses!(scheduled_buses, branch)
     end
     @test !isempty(scheduled_buses)
@@ -349,7 +341,7 @@ end
 @testset "A prebuilt source closing a switch with no schedule is rejected" begin
     sys, tie = _sys_with_scheduled_switch()
     spare = _add_open_switch!(sys, "spare", PSY.get_arc(tie))
-    scheduled = POM.topology_schedule_components(sys)
+    scheduled = _scheduled_outages(sys)
     @test PSY.get_name.(POM.get_scheduled_switches(scheduled)) == ["tie"]
     ybus = _scheduled_ybus(sys, scheduled; closed_switches = [tie, spare])
     _, status, log = _build_ptdf(sys; template = _prebuilt_source_template(ybus))

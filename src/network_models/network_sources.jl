@@ -100,28 +100,28 @@ end
 
 (f::_BusNumberFilter)(bus::PSY.ACBus) = PSY.get_number(bus) in f.numbers
 
-# Selects each scheduled branch by type and name.
-_scheduled_branch_selector(scheduled::ScheduledComponents) = PSY.make_selector(
+# Selects each branch that can go out by type and name.
+_outage_branch_selector(outaged::OutageComponents) = PSY.make_selector(
     (
         PSY.make_selector(typeof(branch), PSY.get_name(branch)) for
-        branch in get_scheduled_branches(scheduled)
+        branch in get_outage_branches(outaged)
     )...,
 )
 
-# The buses PNM keeps for the scheduled branches under its `irreducible_components` rule: the
+# The buses PNM keeps for the outage branches under its `irreducible_components` rule: the
 # end buses of each available branch's arcs.
-_scheduled_branch_buses(sys::PSY.System, scheduled::ScheduledComponents) =
-    PNM.get_irreducible_bus_numbers(sys, _scheduled_branch_selector(scheduled))
+_outage_branch_buses(sys::PSY.System, outaged::OutageComponents) =
+    PNM.get_irreducible_bus_numbers(sys, _outage_branch_selector(outaged))
 
-# The irreducible buses of the build: `exceptions` and the buses of the scheduled branches,
-# which the reductions keep so each scheduled branch stays an arc. The selector drops an
+# The irreducible buses of the build: `exceptions` and the buses of the outage branches,
+# which the reductions keep so each outage branch stays an arc. The selector drops an
 # unknown bus number without a message, so check the numbers first.
 function _irreducible_component_selector(
     sys::PSY.System,
     exceptions::Vector{Int},
-    scheduled::ScheduledComponents,
+    outaged::OutageComponents,
 )
-    numbers = union!(Set{Int}(exceptions), _scheduled_branch_buses(sys, scheduled))
+    numbers = union!(Set{Int}(exceptions), _outage_branch_buses(sys, outaged))
     unmatched = setdiff(numbers, PSY.get_bus_numbers(sys))
     isempty(unmatched) || throw(
         IS.ConflictingInputsError(
@@ -137,23 +137,23 @@ function _irreducible_component_selector(
 end
 
 #=
-The scheduled components a formulation's base network reads: it closes the scheduled
-switches and keeps the buses of scheduled branches out of reductions. Only formulations that
+The outage components a formulation's base network reads: it closes the scheduled
+switches and keeps the buses of outage branches out of reductions. Only formulations that
 resolve a `PNM.TopologySequence` read them; every other formulation ignores branch
-schedules, so its base network holds each switch in its data state.
+outages, so its base network holds each switch in its data state.
 =#
-_network_scheduled_components(::Type{<:AbstractNetworkModel}, ::ScheduledComponents) =
-    ScheduledComponents()
-_network_scheduled_components(
+_network_outage_components(::Type{<:AbstractNetworkModel}, ::OutageComponents) =
+    OutageComponents()
+_network_outage_components(
     ::Type{<:Union{DCPNetworkModel, AbstractPTDFNetworkModel}},
-    scheduled::ScheduledComponents,
-) = scheduled
+    outaged::OutageComponents,
+) = outaged
 
 function _build_ybus(
     source::SystemNetworkSource,
     sys::PSY.System,
     exceptions::Vector{Int},
-    scheduled::ScheduledComponents,
+    outaged::OutageComponents,
 )
     return PNM.Ybus(
         sys;
@@ -161,9 +161,9 @@ function _build_ybus(
         irreducible_components = _irreducible_component_selector(
             sys,
             exceptions,
-            scheduled,
+            outaged,
         ),
-        closed_switches = get_scheduled_switches(scheduled),
+        closed_switches = get_scheduled_switches(outaged),
     )
 end
 
@@ -171,15 +171,15 @@ function _build_ybus(
     ::IOM.DefaultNetworkSource,
     sys::PSY.System,
     exceptions::Vector{Int},
-    scheduled::ScheduledComponents,
+    outaged::OutageComponents,
 )
     return PNM.Ybus(
         sys;
         irreducible_components = _irreducible_component_selector(
             sys,
             exceptions,
-            scheduled,
+            outaged,
         ),
-        closed_switches = get_scheduled_switches(scheduled),
+        closed_switches = get_scheduled_switches(outaged),
     )
 end

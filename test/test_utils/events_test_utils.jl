@@ -65,6 +65,32 @@ function build_outage_model(
     return model, status, event
 end
 
+function _line_event_template(sys, line_names; network = PTDFNetworkModel)
+    for name in line_names
+        attach_fixed_forced_outage!(sys, PSY.get_component(PSY.Line, sys, name))
+    end
+    event = fixed_outage_event()
+    fill_event_model!(event, sys)
+    template = get_thermal_dispatch_template_network(NetworkModel(network))
+    set_event_model!(template, event)
+    return template
+end
+
+_line_event_model(sys, line_names; network = PTDFNetworkModel) =
+    _built_model(_line_event_template(sys, line_names; network = network), sys)
+
+_line_event_status(model) =
+    IOM.get_parameter_array(_container(model), AvailableStatusParameter(), PSY.Line)
+
+function _rebuild_with_lines_out!(model, sys, line_names, steps)
+    status = _line_event_status(model)
+    for name in line_names, t in steps
+        status[name, t] = 0.0
+    end
+    _rebuild!(model, sys)
+    return model
+end
+
 # Build a `MockOperationProblem` for `device_model` with the mock's outage attached to one
 # device. Returns `(container, sys, model)`; most callers need only the first two, which a
 # two-element destructuring picks up.

@@ -32,7 +32,7 @@ _window(n) =
 function _status_error(sys, window)
     try
         POM.compute_component_statuses(
-            POM.get_scheduled_components(POM.topology_schedule_components(sys)),
+            POM.get_outage_components(_scheduled_outages(sys)),
             window,
         )
         return nothing
@@ -46,7 +46,7 @@ end
     _attach!(sys, line, _AVAILABLE, [1.0, 0.0, 0.0, 1.0])
     _attach!(sys, gen, _AVAILABLE, [1.0, 1.0, 0.0, 1.0])
     branches, injectors = POM.compute_component_statuses(
-        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
+        POM.get_outage_components(_scheduled_outages(sys)),
         _window(4),
     )
     @test branches[line] == [1.0, 0.0, 0.0, 1.0]
@@ -58,7 +58,7 @@ end
     _attach!(sys, switch, _BRANCH_STATUS, [1.0, 0.0, 1.0, 1.0])
     _attach!(sys, switch, _AVAILABLE, [1.0, 1.0, 0.0, 1.0])
     branches, _ = POM.compute_component_statuses(
-        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
+        POM.get_outage_components(_scheduled_outages(sys)),
         _window(4),
     )
     @test branches[switch] == [1.0, 0.0, 0.0, 1.0]
@@ -68,7 +68,7 @@ end
     sys, line, _, _ = _status_test_system()
     _attach!(sys, line, _BRANCH_STATUS, [0.0, 0.0])
     @test_throws IS.ConflictingInputsError POM.compute_component_statuses(
-        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
+        POM.get_outage_components(_scheduled_outages(sys)),
         _window(2),
     )
 end
@@ -78,13 +78,13 @@ end
     _attach!(sys, line, _AVAILABLE, [1.0, 1.0])
     PSY.set_available!(line, false)
     branches, injectors = POM.compute_component_statuses(
-        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
+        POM.get_outage_components(_scheduled_outages(sys)),
         _window(2),
     )
     @test isempty(branches) && isempty(injectors)
     sys2, _, _, _ = _status_test_system()
     branches2, injectors2 = POM.compute_component_statuses(
-        POM.get_scheduled_components(POM.topology_schedule_components(sys2)),
+        POM.get_outage_components(_scheduled_outages(sys2)),
         _window(2),
     )
     @test isempty(branches2) && isempty(injectors2)
@@ -156,7 +156,7 @@ _forecast_window(initial_time, len) =
 @testset "A forecast schedule shorter than the window names the series and both ranges" begin
     sys, line = _status_test_system_with_forecast()
     branches, _ = POM.compute_component_statuses(
-        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
+        POM.get_outage_components(_scheduled_outages(sys)),
         _forecast_window(_T0, 3),
     )
     @test branches[line] == ones(3)
@@ -200,7 +200,7 @@ end
     window(initial_time) = POM.StatusWindow(
         PSY.Deterministic, initial_time, 3, Dates.Hour(1), Dates.Hour(0))
     branches, _ = POM.compute_component_statuses(
-        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
+        POM.get_outage_components(_scheduled_outages(sys)),
         window(_T0),
     )
     @test branches[line] == [1.0, 0.0, 1.0]
@@ -280,7 +280,7 @@ end
     PSY.set_branch_status!(switch, PSY.DiscreteControlledBranchStatus.OPEN)
     _attach!(sys, switch, _AVAILABLE, [1.0, 0.0, 1.0])
     branches, _ = POM.compute_component_statuses(
-        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
+        POM.get_outage_components(_scheduled_outages(sys)),
         _window(3),
     )
     @test branches[switch] == [0.0, 0.0, 0.0]
@@ -289,7 +289,7 @@ end
     PSY.set_branch_status!(switch2, PSY.DiscreteControlledBranchStatus.CLOSED)
     _attach!(sys2, switch2, _AVAILABLE, [1.0, 0.0, 1.0])
     branches2, _ = POM.compute_component_statuses(
-        POM.get_scheduled_components(POM.topology_schedule_components(sys2)),
+        POM.get_outage_components(_scheduled_outages(sys2)),
         _window(3),
     )
     @test branches2[switch2] == [1.0, 0.0, 1.0]
@@ -300,7 +300,7 @@ end
     PSY.set_branch_status!(switch, PSY.DiscreteControlledBranchStatus.OPEN)
     _attach!(sys, switch, _BRANCH_STATUS, [0.0, 1.0, 0.0])
     branches, _ = POM.compute_component_statuses(
-        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
+        POM.get_outage_components(_scheduled_outages(sys)),
         _window(3),
     )
     @test branches[switch] == [0.0, 1.0, 0.0]
@@ -317,7 +317,7 @@ end
         IOM.UNSET_INTERVAL,
     )
     branches, _ = POM.compute_component_statuses(
-        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
+        POM.get_outage_components(_scheduled_outages(sys)),
         window,
     )
     @test branches[line] == [1.0, 0.0]
@@ -539,12 +539,12 @@ end
     @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.BUILT
     first_catalog = _catalog(model)
     lines = _sorted(PSY.Line, sys)
-    @test _holds(POM.get_scheduled_components(POM.scheduled_components(model)), lines[1])
+    @test _holds(POM.get_outage_components(POM.outage_components(model)), lines[1])
     _attach_forecast_schedule!(sys, lines[2], _AVAILABLE, h -> 1.0)
     PSY.set_available!(lines[1], false)
     @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.BUILT
     @test _catalog(model) !== first_catalog
-    components = POM.get_scheduled_components(POM.scheduled_components(model))
+    components = POM.get_outage_components(POM.outage_components(model))
     @test !_holds(components, lines[1])
     @test _holds(components, lines[2])
 end
@@ -768,7 +768,7 @@ end
         initial_times[2] - initial_times[1],
     )
     branches, _ = POM.compute_component_statuses(
-        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
+        POM.get_outage_components(_scheduled_outages(sys)),
         window,
     )
     expected = ones(steps)

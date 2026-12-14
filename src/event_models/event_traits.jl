@@ -16,4 +16,12 @@ supports_events(::Type{T}) where {T <: PSY.RenewableGen} = true
 supports_events(::Type{T}) where {T <: PSY.ElectricLoad} = true
 supports_events(::Type{T}) where {T <: PSY.Storage} = true
 supports_events(::Type{T}) where {T <: PSY.HydroGen} = true
+supports_events(::Type{T}) where {T <: PSY.Line} = true
+
+"""
+Whether an outage event on devices of this type removes them from the network topology. Such
+an event needs no device model; any other event acts through the constraints of one.
+"""
+_acts_through_topology(::Type{<:PSY.Component}) = false
+_acts_through_topology(::Type{<:PSY.ACTransmission}) = true
 #! format: on

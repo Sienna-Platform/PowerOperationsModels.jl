@@ -138,7 +138,7 @@ function build_initial_conditions_model!(
         model.internal.initial_conditions_model_container,
         template,
         get_system(model),
-        scheduled_components(model),
+        outage_components(model),
     )
     TimerOutputs.enable_timer!(BUILD_PROBLEMS_TIMER)
     return template

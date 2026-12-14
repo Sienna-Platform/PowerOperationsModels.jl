@@ -124,15 +124,15 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
     _check_voltage_regulation_conflicts!(template, system, network_model)
     _check_branch_rating_time_series_formulation!(template.branches, system)
     _check_lhs_time_series_types(model)
-    scheduled = _check_topology_schedules(model)
-    _resolve_lhs_rebuild!(model, scheduled)
+    _build_device_model_events!(template)
+    outaged = _check_topology_schedules(model)
+    _resolve_lhs_rebuild!(model, outaged)
     _warn_one_step_hydro_rows(template, settings)
     validate_network_model(network_model, unmodeled_branch_types, model_has_branch_filters)
     _build_device_model_outages!(template, system)
     # Must follow `_build_device_model_outages!`: that call is what fills the per-type
     # monitored-name maps this check reads.
     _check_monitored_components(template.branches, system)
-    _build_device_model_events!(template)
     return
 end
 
@@ -586,13 +586,13 @@ end
 # are allocated, so `rebuild_model` is switched on here, before any allocation.
 function _resolve_lhs_rebuild!(
     model::IOM.AbstractOptimizationModel,
-    scheduled::ScheduledComponents,
+    outaged::OutageComponents,
 )
     built_for_recurrent_solves(get_optimization_container(model)) || return
     settings = get_settings(model)
     get_rebuild_model(settings) && return
     found = _first_lhs_parameter_component(model)
-    _needs_rebuild(found, scheduled) || return
+    _needs_rebuild(found, outaged) || return
     message = _rebuild_message(found)
     @info "$message; setting rebuild_model = true so every step rebuilds the model with the \
            refreshed values." _group = IOM.LOG_GROUP_MODELS_VALIDATION
@@ -604,22 +604,18 @@ end
 # Topology schedules
 #################################################################################
 
-# Check the model's schedules against its template and return its
-# `scheduled_components`, computed once for the validation.
+# Check the model's schedules and branch outage events against its template and return its
+# `outage_components`, computed once for the validation.
 function _check_topology_schedules(model::IOM.AbstractOptimizationModel)
     template = get_template(model)
-    available = topology_schedule_components(
-        get_system(model),
-        IOM.get_candidates(IOM.get_schedule_catalog!(model)),
-    )
-    _warn_unmodeled_scheduled_injectors(template, available)
-    scheduled = scheduled_components(template, available)
+    _warn_unmodeled_scheduled_injectors(template, IOM.get_schedule_catalog!(model))
+    outaged = outage_components(model)
     _check_topology_schedule_formulation(
         template,
         get_network_model(template),
-        get_scheduled_components(scheduled),
+        get_outage_components(outaged),
     )
-    return scheduled
+    return outaged
 end
 
 function _check_topology_schedule_formulation(
@@ -628,7 +624,7 @@ function _check_topology_schedule_formulation(
     components::Vector{PSY.Component},
 )
     foreach(_check_scheduled_component, components)
-    branches = [c for c in components if _is_scheduled_branch(c)]
+    branches = [c for c in components if _is_outage_branch(c)]
     isempty(branches) && return
     _check_power_flow_evaluations(template, branches)
     _check_topology_schedule_formulation(get_network_formulation(network_model), branches)
@@ -637,12 +633,13 @@ end
 
 function _warn_unmodeled_scheduled_injectors(
     template::PowerOperationsProblemTemplate,
-    available::ScheduledComponents,
+    catalog::IOM.ScheduleCatalog,
 )
     types = sort!(
         unique(
             string(nameof(typeof(c))) for
-            c in get_scheduled_components(available) if !_reads_schedule(template, c)
+            c in IOM.get_candidates(catalog) if
+            PSY.get_available(c) && !_reads_schedule(template, c)
         ),
     )
     isempty(types) && return
@@ -652,8 +649,8 @@ function _warn_unmodeled_scheduled_injectors(
     return
 end
 
-_is_scheduled_branch(::PSY.Branch) = true
-_is_scheduled_branch(::PSY.Component) = false
+_is_outage_branch(::PSY.Branch) = true
+_is_outage_branch(::PSY.Component) = false
 
 _is_ac_transmission(::PSY.ACTransmission) = true
 _is_ac_transmission(::PSY.Component) = false
@@ -686,8 +683,8 @@ function _check_power_flow_evaluations(
     throw(
         IS.ConflictingInputsError(
             "Power flow evaluations solve the system's static network and cannot follow \
-             scheduled topology. Scheduled branches: \
-             $(join(PSY.get_name.(branches), ", "))",
+             scheduled topology or line outage events. Branches with a schedule or an \
+             outage event: $(join(PSY.get_name.(branches), ", "))",
         ),
     )
 end
@@ -708,29 +705,29 @@ function _check_topology_schedule_formulation(
     return
 end
 
-# Scheduled HVDC lines are modeled through their statuses; scheduled AC branches are not.
+# HVDC line outages are modeled through their statuses; AC branch outages are not.
 function _check_topology_schedule_formulation(::Type{T}, branches::Vector) where {T}
     ac_branches = filter(_is_ac_transmission, branches)
     isempty(ac_branches) && return
     throw(
         IS.ConflictingInputsError(
-            "Scheduled AC branch outages and switching are supported by PTDFNetworkModel, \
-             AreaPTDFNetworkModel and DCPNetworkModel; $(T) cannot model them, only \
-             injector and HVDC line schedules. Scheduled AC branches: \
-             $(join(PSY.get_name.(ac_branches), ", "))",
+            "Scheduled AC branch outages, switching and line outage events are supported by \
+             PTDFNetworkModel, AreaPTDFNetworkModel and DCPNetworkModel; $(T) cannot model \
+             them, only injector and HVDC line schedules. AC branches with a schedule or \
+             an outage event: $(join(PSY.get_name.(ac_branches), ", "))",
         ),
     )
 end
 
 # `found` is the result of `_first_lhs_parameter_component`: a component and the
 # left-hand-side parameter whose series it carries, or `nothing`.
-_needs_rebuild(found, scheduled::ScheduledComponents) =
-    !isnothing(found) || _has_status_components(scheduled)
+_needs_rebuild(found, outaged::OutageComponents) =
+    !isnothing(found) || _has_status_components(outaged)
 
 # Why the model needs a rebuild every step; called where `_needs_rebuild` is true.
 _rebuild_message(::Nothing) =
-    "The system carries availability or switch status schedules, which change the model's \
-     topology and injector availability between steps"
+    "The model has availability schedules, switch status schedules or line outage events, \
+     which change its topology and injector availability between steps"
 
 function _rebuild_message(found::Tuple)
     component, P = found
@@ -1551,8 +1548,13 @@ filled: a simulation with an emulation model fills it from the emulator's system
 outages: its outage attributes do not affect events, though they may serve other
 formulations, such as security-constrained ones. Construction applies the event to the
 outaged devices the model has.
+
+Events on AC branches are not registered on a `DeviceModel`, because they act through the
+network topology and need none (see [`outage_components`](@ref)). A network model without
+branches ignores them with a warning.
 """
 function _build_device_model_events!(template::PowerOperationsProblemTemplate)
+    branch_event_models = Dict{DataType, EventModel}()
     for event_model in get_event_models(template)
         event_type = get_event_type(event_model)
         attribute_device_map = get_attribute_device_map(event_model)
@@ -1564,11 +1566,16 @@ function _build_device_model_events!(template::PowerOperationsProblemTemplate)
                  model in such a simulation or remove the event model from the template.",
             )
         end
-        device_types = Set{DataType}()
-        for device_map in values(attribute_device_map)
-            union!(device_types, keys(device_map))
-        end
-        for device_type in device_types
+        for device_type in _event_device_types(event_model)
+            if _acts_through_topology(device_type)
+                _check_branch_event!(
+                    branch_event_models,
+                    device_type,
+                    event_model,
+                    get_network_formulation(template),
+                )
+                continue
+            end
             device_model = get_model(template, device_type)
             if device_model === nothing
                 @warn "Devices of type $device_type carry a $event_type attribute \
@@ -1614,6 +1621,28 @@ function _build_device_model_events!(template::PowerOperationsProblemTemplate)
             IOM.set_event_model!(device_model, key, event_model)
         end
     end
+    return
+end
+
+function _check_branch_event!(
+    branch_event_models::Dict{DataType, EventModel},
+    branch_type::DataType,
+    event_model::EventModel,
+    ::Type{N},
+) where {N <: AbstractNetworkModel}
+    if haskey(branch_event_models, branch_type)
+        error(
+            "Branch type $branch_type is targeted by two event models, of contingency \
+             types $(get_event_type(branch_event_models[branch_type])) and \
+             $(get_event_type(event_model)). Event parameters are keyed by device type \
+             only and would collide. Merge the event models or remove one from the \
+             template.",
+        )
+    end
+    branch_event_models[branch_type] = event_model
+    branches_modeled(N) && return
+    @warn "$N models no branches, so it ignores the line outage events on devices of type \
+           $branch_type." _group = IOM.LOG_GROUP_MODELS_VALIDATION
     return
 end
 

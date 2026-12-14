@@ -16,7 +16,7 @@ function add_parameters!(
     X <: AbstractEventCondition,
 } where {D <: PSY.Component}
     should_add_parameter(container, ParameterKey(T, D), devices, device_model) || return
-    _add_parameters!(container, T, devices, device_model, event_model)
+    _add_parameters!(container, T, devices, event_model)
     return
 end
 
@@ -24,13 +24,11 @@ function _add_parameters!(
     container::OptimizationContainer,
     ::Type{T},
     devices::Vector{U},
-    device_model::DeviceModel{U, W},
     event_model::EventModel{V, X},
 ) where {
     T <: EventParameter,
     U <: PSY.Component,
     V <: PSY.Contingency,
-    W <: AbstractDeviceFormulation,
     X <: AbstractEventCondition,
 }
     @debug "adding" T U V _group = IOM.LOG_GROUP_OPTIMIZATION_CONTAINER
@@ -135,6 +133,29 @@ function add_event_arguments!(
             device_model,
             event_model,
         )
+    end
+    return
+end
+
+"""
+    construct_branch_event_parameters!(container, template, sys)
+
+Add the event parameters of every available branch of `sys` that an event model of
+`template` can take out, with or without a device model for it. A branch outage acts through
+the network topology, so its status must exist before
+[`construct_topology_sequence!`](@ref) reads it; an injector gets its event parameters later,
+in the argument stage of its device constructor. A rebuild keeps the values already written.
+"""
+function construct_branch_event_parameters!(
+    container::OptimizationContainer,
+    template::PowerOperationsProblemTemplate,
+    sys::PSY.System,
+)
+    _for_each_event_branches(template, sys) do branches, event_model
+        for p_type in (AvailableStatusChangeCountdownParameter, AvailableStatusParameter)
+            should_add_parameter(container, ParameterKey(p_type, D)) || continue
+            _add_parameters!(container, p_type, branches, event_model)
+        end
     end
     return
 end

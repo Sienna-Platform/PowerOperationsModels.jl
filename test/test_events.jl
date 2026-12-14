@@ -37,6 +37,9 @@ end
     @test POM.supports_events(PSY.PowerLoad)
     @test POM.supports_events(PSY.HydroDispatch)
     @test POM.supports_events(PSY.EnergyReservoirStorage)
+    @test POM.supports_events(PSY.Line)
+    @test !POM.supports_events(PSY.MonitoredLine)
+    @test !POM.supports_events(PSY.TwoWindingTransformer)
     @test !POM.supports_events(PSY.Source)
 
     em = EventModel(PSY.FixedForcedOutage, ContinuousCondition())
@@ -188,12 +191,13 @@ end
 end
 
 @testset "Event discovery reads the system only" begin
-    sys = thermal_system_without()
-    alta = PSY.get_component(PSY.ThermalStandard, sys, "Alta")
-    outage = attach_fixed_forced_outage!(sys, alta)
-    line = first(PSY.get_components(PSY.Line, sys))
-    line_outage = PSY.FixedForcedOutage(; outage_status = 0.0)
-    PSY.add_supplemental_attribute!(sys, line, line_outage)
+    sys = _c_sys5_uc_pocket()
+    unit = first(_sorted(PSY.ThermalStandard, sys))
+    unit_name = PSY.get_name(unit)
+    outage = attach_fixed_forced_outage!(sys, unit)
+    transformer = PSY.get_component(PSY.TwoWindingTransformer, sys, "P")
+    transformer_outage = PSY.FixedForcedOutage(; outage_status = 0.0)
+    PSY.add_supplemental_attribute!(sys, transformer, transformer_outage)
     em = fixed_outage_event()
 
     # An outage on a device type that does not support events is not mapped.
@@ -202,7 +206,7 @@ end
             em,
             sys,
         )
-    @test map_ == Dict(IS.get_id(outage) => Dict(PSY.ThermalStandard => Set(["Alta"])))
+    @test map_ == Dict(IS.get_id(outage) => Dict(PSY.ThermalStandard => Set([unit_name])))
     @test_logs min_level = Logging.Warn discover_event_attribute_device_map(
         em,
         sys;
@@ -216,7 +220,7 @@ end
         em,
         thermal_system_without(),
     )
-    PSY.remove_supplemental_attribute!(sys, alta, outage)
+    PSY.remove_supplemental_attribute!(sys, unit, outage)
     @test_throws ErrorException discover_event_attribute_device_map(em, sys; warn = false)
 end
 
@@ -942,4 +946,255 @@ end
     row = JuMP.constraint_object(cons[name, 1])
     @test JuMP.coefficient(row.func, status[name, 1]) ≈
           get_active_power_limits(unit, u"SU").min
+end
+
+function _check_line_event_against_rebuild(network, builder, line_name)
+    sys = builder()
+    model = _line_event_model(sys, [line_name]; network = network)
+    _rebuild_with_lines_out!(model, sys, [line_name], _OUT_STEPS)
+    _check_against_rebuild(
+        network,
+        model,
+        builder,
+        _out_by_step(_n_steps(model), _OUT_STEPS, [(PSY.Line, line_name)]);
+        template = () -> get_thermal_dispatch_template_network(NetworkModel(network)),
+    )
+    return
+end
+
+@testset "Line event matches a system without it: $(net)" for net in _TOPOLOGY_NETWORKS
+    _check_line_event_against_rebuild(net, _c_sys5_uc, "1")
+    _check_line_event_against_rebuild(
+        net,
+        () -> _c_sys5_uc_with_parallel_line((30.0, 30.0)),
+        "1_copy1",
+    )
+end
+
+@testset "Idle line event keeps the optimum: $(network)" for network in _TOPOLOGY_NETWORKS
+    objectives =map((String[], ["1"])) do line_names
+        sys = _c_sys5_uc()
+        if isempty(line_names)
+            template = get_thermal_dispatch_template_network(NetworkModel(network))
+            model = _built_model(template, sys)
+        else
+            model = _line_event_model(sys, line_names; network = network)
+        end
+        @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+        return JuMP.objective_value(IOM.get_jump_model(_container(model)))
+    end
+    @test first(objectives) ≈ last(objectives) rtol = 1e-6
+end
+
+@testset "A line is out wherever its schedule or its event says so" begin
+    sys = _c_sys5_uc()
+    _schedule_outage!(sys, PSY.get_component(PSY.Line, sys, "1"), _out_at(3:5))
+    model = _line_event_model(sys, ["1"])
+    outaged = POM.outage_components(model)
+    @test PSY.get_name.(POM.get_outage_components(outaged)) == ["1"]
+    @test PSY.get_name.(POM.get_outage_branches(outaged)) == ["1"]
+    _rebuild_with_lines_out!(model, sys, ["1"], 5:8)
+    ts = POM.get_topology_sequence(_network_model(model))
+    for t in 1:_n_steps(model)
+        @test PNM.has_network_modification(ts, t) == (t in 3:8)
+    end
+end
+
+@testset "An event line without a schedule gets no branch status parameter" begin
+    sys = _c_sys5_uc()
+    model = _line_event_model(sys, ["1"])
+    outaged = POM.outage_components(model)
+    @test PSY.get_name.(POM.get_outage_components(outaged)) == ["1"]
+    @test PSY.get_name.(POM.get_outage_branches(outaged)) == ["1"]
+    @test !IOM.has_container_key(_container(model), POM.BranchStatusParameter, PSY.Line)
+    @test event_parameter_keys(_container(model), PSY.Line) == [
+        IOM.ParameterKey(AvailableStatusChangeCountdownParameter, PSY.Line),
+        IOM.ParameterKey(AvailableStatusParameter, PSY.Line),
+    ]
+end
+
+@testset "A line event takes out a line without a device model" begin
+    sys = _c_sys5_uc()
+    template = _line_event_template(sys, ["1"])
+    delete!(POM.get_branch_models(template), :Line)
+    @test isnothing(get_model(template, PSY.Line))
+    model = _built_model(template, sys)
+    _rebuild_with_lines_out!(model, sys, ["1"], _OUT_STEPS)
+    ts = POM.get_topology_sequence(_network_model(model))
+    for t in 1:_n_steps(model)
+        @test PNM.has_network_modification(ts, t) == (t in _OUT_STEPS)
+    end
+end
+
+@testset "A line event takes out a line that a filter excludes" begin
+    sys = _c_sys5_uc()
+    template = _line_event_template(sys, ["1"])
+    modeled = [n for n in PSY.get_name.(_sorted(PSY.Line, sys)) if n != "1"]
+    set_device_model!(
+        template,
+        DeviceModel(
+            PSY.Line,
+            StaticBranch;
+            attributes = Dict{String, Any}(
+                "device_filter" => PSY.make_selector(
+                    (PSY.make_selector(PSY.Line, n) for n in modeled)...,
+                ),
+            ),
+        ),
+    )
+    model = _built_model(template, sys)
+    @test sort(collect(axes(_flows(model, PSY.Line), 1))) == modeled
+    _rebuild_with_lines_out!(model, sys, ["1"], _OUT_STEPS)
+    _check_flows_against_rebuild(
+        model,
+        _c_sys5_uc,
+        _out_by_step(_n_steps(model), _OUT_STEPS, [(PSY.Line, "1")]),
+    )
+end
+
+@testset "Two event models on lines cannot be built" begin
+    sys = _c_sys5_uc()
+    template = _line_event_template(sys, ["1"])
+    second = fixed_outage_event()
+    fill_event_model!(second, sys)
+    set_event_model!(template, second)
+    @test_throws r"targeted by two event models" POM._build_device_model_events!(template)
+end
+
+@testset "A recurrent model with a line event rebuilds and keeps the written status" begin
+    sys = _c_sys5_uc()
+    template = _line_event_template(sys, ["1"])
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    _container(model).built_for_recurrent_solves = true
+    @test !IOM.get_rebuild_model(IOM.get_settings(model))
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    @test IOM.get_rebuild_model(IOM.get_settings(model))
+    status = _line_event_status(model)
+    @test all(isone, status.data)
+    status["1", 2] = 0.0
+    IOM.rebuild_model!(model; initial_time = IOM.get_initial_time(model))
+    @test iszero(_line_event_status(model)["1", 2])
+    ts = POM.get_topology_sequence(_network_model(model))
+    for t in 1:_n_steps(model)
+        @test PNM.has_network_modification(ts, t) == (t == 2)
+    end
+end
+
+@testset "Security-constrained lines follow a line outage event" begin
+    sys = _c_sys5_uc()
+    lines = _sorted(PSY.Line, sys)
+    event_line = PSY.get_name(lines[1])
+    _add_contingency!(sys, [lines[2]], [lines[3]])
+    emulator_sys = _c_sys5_uc()
+    PSY.add_supplemental_attribute!(
+        emulator_sys,
+        PSY.get_component(PSY.Line, emulator_sys, event_line),
+        PSY.GeometricDistributionForcedOutage(;
+            mean_time_to_recovery = 60.0,
+            outage_transition_probability = 0.5,
+        ),
+    )
+    event = EventModel(PSY.GeometricDistributionForcedOutage, ContinuousCondition())
+    fill_event_model!(event, emulator_sys)
+    template = _sc_template()
+    set_event_model!(template, event)
+    model = _built_model(template, sys)
+    _rebuild_with_lines_out!(model, sys, [event_line], _OUT_STEPS)
+    _check_flows_against_rebuild(
+        model,
+        _c_sys5_uc,
+        _out_by_step(_n_steps(model), _OUT_STEPS, [(PSY.Line, event_line)]),
+    )
+end
+
+@testset "A line event under ACP fails the build" begin
+    sys = _c_sys5_uc()
+    template = _line_event_template(sys, ["1"]; network = ACPNetworkModel)
+    model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
+    @test _build_for_log(model) == IOM.ModelBuildStatus.FAILED
+    log_text = _read_build_log(model)
+    @test occursin("cannot model them", log_text)
+    @test occursin("line outage events", log_text)
+end
+
+@testset "A line event under CopperPlate is ignored with a warning" begin
+    sys = _c_sys5_uc()
+    template = _line_event_template(sys, ["1"]; network = CopperPlateNetworkModel)
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test _build_for_log(model) == IOM.ModelBuildStatus.BUILT
+    @test occursin("line outage events", _read_build_log(model))
+    @test isempty(event_parameter_keys(_container(model), PSY.Line))
+end
+
+@testset "Line events that isolate an in-service load fail the rebuild" begin
+    sys = _c_sys5_uc()
+    load = first(
+        d for d in _sorted(PSY.PowerLoad, sys) if
+        PSY.get_bustype(PSY.get_bus(d)) != PSY.ACBusTypes.REF
+    )
+    bus = PSY.get_bus(load)
+    line_names = [
+        PSY.get_name(l) for l in _sorted(PSY.Line, sys) if
+        bus in (PSY.get_from(PSY.get_arc(l)), PSY.get_to(PSY.get_arc(l)))
+    ]
+    model = _line_event_model(sys, line_names)
+    @test_throws r"Islands are not modeled" _rebuild_with_lines_out!(
+        model,
+        sys,
+        line_names,
+        _OUT_STEPS,
+    )
+end
+
+@testset "Fixed and geometric outages take a line out at the same steps" begin
+    sys = _c_sys5_uc()
+    model = _line_event_model(sys, ["1"])
+    n_steps = _n_steps(model)
+    line = PSY.get_component(PSY.Line, sys, "1")
+    profile = zeros(n_steps)
+    profile[_OUT_STEPS] .= 1.0
+    fixed = attach_fixed_forced_outage!(sys, line; outage_profile = profile)
+    geometric = PSY.GeometricDistributionForcedOutage(;
+        mean_time_to_recovery = 60.0 * length(_OUT_STEPS),
+        outage_transition_probability = 1.0,
+    )
+    PSY.add_supplemental_attribute!(sys, line, geometric)
+    resolution = first(PSY.get_time_series_resolutions(sys))
+    @test Dates.Minute(resolution) == Dates.Minute(60)
+    t0 = PSY.get_forecast_initial_timestamp(sys)
+    starts = t0 + (first(_OUT_STEPS) - 2) * resolution
+    cases = (
+        (outage = fixed, event = fixed_outage_event()),
+        (
+            outage = geometric,
+            event = EventModel(
+                PSY.GeometricDistributionForcedOutage,
+                PresetTimeCondition([starts]),
+            ),
+        ),
+    )
+    for case in cases
+        status = _line_event_status(model)
+        status["1", 1] = 1.0
+        countdown = 0.0
+        for t in 1:(n_steps - 1)
+            now = t0 + (t - 1) * resolution
+            step_values = event_step_values(
+                case.outage,
+                case.event,
+                now,
+                countdown;
+                resolution = resolution,
+                rng = Random.MersenneTwister(1234),
+                may_start = is_triggered(POM.get_event_condition(case.event), now),
+            )
+            countdown = step_values.countdown
+            status["1", t + 1] = step_values.availability
+        end
+        _rebuild!(model, sys)
+        ts = POM.get_topology_sequence(_network_model(model))
+        @test [t for t in 1:n_steps if PNM.has_network_modification(ts, t)] ==
+              collect(_OUT_STEPS)
+    end
 end

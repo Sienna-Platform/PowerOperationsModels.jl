@@ -64,7 +64,7 @@ end
         container,
         IOM.get_template(model),
         sys,
-        POM.scheduled_components(model),
+        POM.outage_components(model),
     )
     main_ts = POM.get_topology_sequence(nm)
     @test main_ts !== ic_ts

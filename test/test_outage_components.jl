@@ -44,59 +44,59 @@ end
 
 @testset "Scheduled components, switches and branches" begin
     sys, switch, lines = _sys_with_schedules()
-    r = POM.topology_schedule_components(sys)
-    @test _same_components(POM.get_scheduled_components(r), [switch, lines[1], lines[2]])
+    r = _scheduled_outages(sys)
+    @test _same_components(POM.get_outage_components(r), [switch, lines[1], lines[2]])
     @test POM.get_scheduled_switches(r) == [switch]
-    @test POM.get_scheduled_branches(r) isa Vector{PSY.ACTransmission}
-    @test _same_components(POM.get_scheduled_branches(r), [switch, lines[1], lines[2]])
+    @test POM.get_outage_branches(r) isa Vector{PSY.ACTransmission}
+    @test _same_components(POM.get_outage_branches(r), [switch, lines[1], lines[2]])
 end
 
 @testset "A switch with both schedule types is still a scheduled switch" begin
     sys, switch, lines = _sys_with_schedules()
     _add_schedule!(sys, switch, POM.AVAILABLE_SCHEDULE)
-    r = POM.topology_schedule_components(sys)
+    r = _scheduled_outages(sys)
     @test POM.get_scheduled_switches(r) == [switch]
-    @test count(c -> c === switch, POM.get_scheduled_components(r)) == 1
-    @test count(c -> c === switch, POM.get_scheduled_branches(r)) == 1
+    @test count(c -> c === switch, POM.get_outage_components(r)) == 1
+    @test count(c -> c === switch, POM.get_outage_branches(r)) == 1
 end
 
 @testset "Unavailable scheduled components are excluded" begin
     sys, switch, lines = _sys_with_schedules()
     PSY.set_available!(switch, false)
     PSY.set_available!(lines[1], false)
-    r = POM.topology_schedule_components(sys)
-    @test PSY.get_name.(POM.get_scheduled_components(r)) == [PSY.get_name(lines[2])]
+    r = _scheduled_outages(sys)
+    @test PSY.get_name.(POM.get_outage_components(r)) == [PSY.get_name(lines[2])]
     @test isempty(POM.get_scheduled_switches(r))
-    @test POM.get_scheduled_branches(r) == [lines[2]]
+    @test POM.get_outage_branches(r) == [lines[2]]
 end
 
 @testset "An availability schedule on a generator is no scheduled branch" begin
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"))
     gen = first(PSY.get_components(PSY.ThermalStandard, sys))
     _add_schedule!(sys, gen, POM.AVAILABLE_SCHEDULE)
-    r = POM.topology_schedule_components(sys)
-    @test POM.get_scheduled_components(r) == [gen]
+    r = _scheduled_outages(sys)
+    @test POM.get_outage_components(r) == [gen]
     @test isempty(POM.get_scheduled_switches(r))
-    @test isempty(POM.get_scheduled_branches(r))
+    @test isempty(POM.get_outage_branches(r))
 end
 
 @testset "No schedules means nothing is scheduled" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     @test isempty(IOM.schedule_candidates(sys))
-    r = POM.topology_schedule_components(sys)
-    @test isempty(POM.get_scheduled_components(r))
+    r = _scheduled_outages(sys)
+    @test isempty(POM.get_outage_components(r))
     @test isempty(POM.get_scheduled_switches(r))
-    @test isempty(POM.get_scheduled_branches(r))
+    @test isempty(POM.get_outage_branches(r))
 end
 
 @testset "A scheduled ThreeWindingTransformer is a scheduled branch" begin
     sys = _sys5_with_3w()
     transformer = PSY.get_component(PSY.ThreeWindingTransformer, sys, T3W_NAME)
     _add_schedule!(sys, transformer, POM.AVAILABLE_SCHEDULE)
-    r = POM.topology_schedule_components(sys)
-    @test POM.get_scheduled_components(r) == [transformer]
+    r = _scheduled_outages(sys)
+    @test POM.get_outage_components(r) == [transformer]
     @test isempty(POM.get_scheduled_switches(r))
-    @test POM.get_scheduled_branches(r) == [transformer]
+    @test POM.get_outage_branches(r) == [transformer]
 end
 
 @testset "A scheduled two-terminal HVDC line is no scheduled branch" begin
@@ -117,42 +117,29 @@ end
     )
     PSY.add_component!(sys, hvdc)
     _add_schedule!(sys, hvdc, POM.AVAILABLE_SCHEDULE)
-    r = POM.topology_schedule_components(sys)
-    @test POM.get_scheduled_components(r) == [hvdc]
+    r = _scheduled_outages(sys)
+    @test POM.get_outage_components(r) == [hvdc]
     @test isempty(POM.get_scheduled_switches(r))
-    @test isempty(POM.get_scheduled_branches(r))
-end
-
-@testset "A branch_status series on a device other than a switch is rejected" begin
-    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"))
-    line = first(PSY.get_components(PSY.Line, sys))
-    _add_schedule!(sys, line, POM.BRANCH_STATUS_SCHEDULE)
-    @test_throws r"Line .* carries a .*branch_status.* time series" POM.topology_schedule_components(
-        sys,
-    )
+    @test isempty(POM.get_outage_branches(r))
 end
 
 function _test_same_schedule(a, b)
-    @test POM.get_scheduled_components(a) == POM.get_scheduled_components(b)
+    @test POM.get_outage_components(a) == POM.get_outage_components(b)
     @test POM.get_scheduled_switches(a) == POM.get_scheduled_switches(b)
-    @test POM.get_scheduled_branches(a) == POM.get_scheduled_branches(b)
+    @test POM.get_outage_branches(a) == POM.get_outage_branches(b)
     return
 end
 
-@testset "Schedule candidates give the same components as a full scan" begin
+@testset "A stored catalog follows availability changes without a new scan" begin
     sys, switch, lines = _sys_with_schedules()
-    candidates = IOM.schedule_candidates(sys)
-    @test candidates isa Vector{IS.InfrastructureSystemsComponent}
-    _test_same_schedule(
-        POM.topology_schedule_components(sys, candidates),
-        POM.topology_schedule_components(sys),
-    )
+    catalog = _schedule_catalog(sys)
+    _test_same_schedule(_scheduled_outages(sys, catalog), _scheduled_outages(sys))
     PSY.set_available!(lines[1], false)
     @test any(c -> c === lines[1], IOM.schedule_candidates(sys))
-    r = POM.topology_schedule_components(sys, candidates)
-    @test !any(c -> c === lines[1], POM.get_scheduled_components(r))
-    @test !any(c -> c === lines[1], POM.get_scheduled_branches(r))
-    _test_same_schedule(r, POM.topology_schedule_components(sys))
+    r = _scheduled_outages(sys, catalog)
+    @test !any(c -> c === lines[1], POM.get_outage_components(r))
+    @test !any(c -> c === lines[1], POM.get_outage_branches(r))
+    _test_same_schedule(r, _scheduled_outages(sys))
 end
 
 @testset "Schedule candidates reject a branch_status series on a device other than a switch" begin
