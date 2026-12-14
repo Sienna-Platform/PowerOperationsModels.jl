@@ -80,15 +80,15 @@ end
 # Called `build_impl!(model)` in PSI (lived in emulation_model.jl).
 function build_model!(model::EmulationModel{<:AbstractPowerEmulationProblem})
     build_pre_step!(model)
-    outaged = outage_components(model)
+    scheduled = scheduled_components(model)
     @info "Instantiating Network Model"
-    _instantiate_network_model!(model, outaged)
+    _instantiate_network_model!(model, scheduled)
     handle_initial_conditions!(model)
     build_problem!(
         get_optimization_container(model),
         get_template(model),
         get_system(model),
-        outaged,
+        scheduled,
     )
     _log_post_contingency_islands(
         get_optimization_container(model),

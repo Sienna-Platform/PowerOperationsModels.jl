@@ -276,10 +276,10 @@ end
 _schedule_catalog(sys) =
     IOM.ScheduleCatalog(PSY.get_system_uuid(sys), IOM.schedule_candidates(sys))
 
-# The outage components of `sys` under a template that models every device type the schedule
-# tests use and has no event models.
+# The scheduled components of `sys` under a template that models every device type the
+# schedule tests use and has no event models.
 _scheduled_outages(sys, catalog = _schedule_catalog(sys)) =
-    POM.outage_components(get_thermal_dispatch_template_network(), sys, catalog)
+    POM.scheduled_components(get_thermal_dispatch_template_network(), sys, catalog)
 
 # The Ybus of `sys` with `closed_switches` closed and the buses of the scheduled branches kept,
 # as a prebuilt source built with the schedules has them.
@@ -291,7 +291,7 @@ function _scheduled_ybus(
     return PNM.Ybus(
         sys;
         closed_switches = closed_switches,
-        irreducible_components = POM._outage_branch_selector(scheduled),
+        irreducible_components = POM._scheduled_branch_selector(scheduled),
     )
 end
 

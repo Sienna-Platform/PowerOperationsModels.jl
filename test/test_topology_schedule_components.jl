@@ -45,10 +45,10 @@ end
 @testset "Scheduled components, switches and branches" begin
     sys, switch, lines = _sys_with_schedules()
     r = _scheduled_outages(sys)
-    @test _same_components(POM.get_outage_components(r), [switch, lines[1], lines[2]])
+    @test _same_components(POM.get_scheduled_components(r), [switch, lines[1], lines[2]])
     @test POM.get_scheduled_switches(r) == [switch]
-    @test POM.get_outage_branches(r) isa Vector{PSY.ACTransmission}
-    @test _same_components(POM.get_outage_branches(r), [switch, lines[1], lines[2]])
+    @test POM.get_scheduled_branches(r) isa Vector{PSY.ACTransmission}
+    @test _same_components(POM.get_scheduled_branches(r), [switch, lines[1], lines[2]])
 end
 
 @testset "A switch with both schedule types is still a scheduled switch" begin
@@ -56,8 +56,8 @@ end
     _add_schedule!(sys, switch, POM.AVAILABLE_SCHEDULE)
     r = _scheduled_outages(sys)
     @test POM.get_scheduled_switches(r) == [switch]
-    @test count(c -> c === switch, POM.get_outage_components(r)) == 1
-    @test count(c -> c === switch, POM.get_outage_branches(r)) == 1
+    @test count(c -> c === switch, POM.get_scheduled_components(r)) == 1
+    @test count(c -> c === switch, POM.get_scheduled_branches(r)) == 1
 end
 
 @testset "Unavailable scheduled components are excluded" begin
@@ -65,9 +65,9 @@ end
     PSY.set_available!(switch, false)
     PSY.set_available!(lines[1], false)
     r = _scheduled_outages(sys)
-    @test PSY.get_name.(POM.get_outage_components(r)) == [PSY.get_name(lines[2])]
+    @test PSY.get_name.(POM.get_scheduled_components(r)) == [PSY.get_name(lines[2])]
     @test isempty(POM.get_scheduled_switches(r))
-    @test POM.get_outage_branches(r) == [lines[2]]
+    @test POM.get_scheduled_branches(r) == [lines[2]]
 end
 
 @testset "An availability schedule on a generator is no scheduled branch" begin
@@ -75,18 +75,18 @@ end
     gen = first(PSY.get_components(PSY.ThermalStandard, sys))
     _add_schedule!(sys, gen, POM.AVAILABLE_SCHEDULE)
     r = _scheduled_outages(sys)
-    @test POM.get_outage_components(r) == [gen]
+    @test POM.get_scheduled_components(r) == [gen]
     @test isempty(POM.get_scheduled_switches(r))
-    @test isempty(POM.get_outage_branches(r))
+    @test isempty(POM.get_scheduled_branches(r))
 end
 
 @testset "No schedules means nothing is scheduled" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     @test isempty(IOM.schedule_candidates(sys))
     r = _scheduled_outages(sys)
-    @test isempty(POM.get_outage_components(r))
+    @test isempty(POM.get_scheduled_components(r))
     @test isempty(POM.get_scheduled_switches(r))
-    @test isempty(POM.get_outage_branches(r))
+    @test isempty(POM.get_scheduled_branches(r))
 end
 
 @testset "A scheduled ThreeWindingTransformer is a scheduled branch" begin
@@ -94,9 +94,9 @@ end
     transformer = PSY.get_component(PSY.ThreeWindingTransformer, sys, T3W_NAME)
     _add_schedule!(sys, transformer, POM.AVAILABLE_SCHEDULE)
     r = _scheduled_outages(sys)
-    @test POM.get_outage_components(r) == [transformer]
+    @test POM.get_scheduled_components(r) == [transformer]
     @test isempty(POM.get_scheduled_switches(r))
-    @test POM.get_outage_branches(r) == [transformer]
+    @test POM.get_scheduled_branches(r) == [transformer]
 end
 
 @testset "A scheduled two-terminal HVDC line is no scheduled branch" begin
@@ -118,15 +118,15 @@ end
     PSY.add_component!(sys, hvdc)
     _add_schedule!(sys, hvdc, POM.AVAILABLE_SCHEDULE)
     r = _scheduled_outages(sys)
-    @test POM.get_outage_components(r) == [hvdc]
+    @test POM.get_scheduled_components(r) == [hvdc]
     @test isempty(POM.get_scheduled_switches(r))
-    @test isempty(POM.get_outage_branches(r))
+    @test isempty(POM.get_scheduled_branches(r))
 end
 
 function _test_same_schedule(a, b)
-    @test POM.get_outage_components(a) == POM.get_outage_components(b)
+    @test POM.get_scheduled_components(a) == POM.get_scheduled_components(b)
     @test POM.get_scheduled_switches(a) == POM.get_scheduled_switches(b)
-    @test POM.get_outage_branches(a) == POM.get_outage_branches(b)
+    @test POM.get_scheduled_branches(a) == POM.get_scheduled_branches(b)
     return
 end
 
@@ -137,8 +137,8 @@ end
     PSY.set_available!(lines[1], false)
     @test any(c -> c === lines[1], IOM.schedule_candidates(sys))
     r = _scheduled_outages(sys, catalog)
-    @test !any(c -> c === lines[1], POM.get_outage_components(r))
-    @test !any(c -> c === lines[1], POM.get_outage_branches(r))
+    @test !any(c -> c === lines[1], POM.get_scheduled_components(r))
+    @test !any(c -> c === lines[1], POM.get_scheduled_branches(r))
     _test_same_schedule(r, _scheduled_outages(sys))
 end
 

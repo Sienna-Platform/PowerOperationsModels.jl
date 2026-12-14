@@ -1063,7 +1063,7 @@ function _build_through_initialization!(model, between)
     IOM.set_output_dir!(model, mktempdir(; cleanup = true))
     Logging.with_logger(Logging.NullLogger()) do
         POM.build_pre_step!(model)
-        POM._instantiate_network_model!(model, POM.outage_components(model))
+        POM._instantiate_network_model!(model, POM.scheduled_components(model))
         between(model)
         POM.handle_initial_conditions!(model)
     end

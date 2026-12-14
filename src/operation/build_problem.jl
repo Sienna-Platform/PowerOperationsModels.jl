@@ -80,22 +80,22 @@ function build_problem!(
     sys::PSY.System,
     catalog::IOM.ScheduleCatalog,
 )
-    build_problem!(container, template, sys, outage_components(template, sys, catalog))
+    build_problem!(container, template, sys, scheduled_components(template, sys, catalog))
     _log_post_contingency_islands(container, template, sys)
     return
 end
 
 """
-    build_problem!(container, template, sys, outaged)
+    build_problem!(container, template, sys, scheduled)
 
-Build the problem `template` describes for `sys` into `container`. `outaged` is the
-model's [`outage_components`](@ref) result, computed once by the caller for this build.
+Build the problem `template` describes for `sys` into `container`. `scheduled` is the
+model's [`scheduled_components`](@ref) result, computed once by the caller for this build.
 """
 function build_problem!(
     container::OptimizationContainer,
     template::PowerOperationsProblemTemplate,
     sys::PSY.System,
-    outaged::OutageComponents,
+    scheduled::ScheduledComponents,
 )
     transmission = get_network_formulation(template)
     transmission_model = get_network_model(template)
@@ -123,7 +123,7 @@ function build_problem!(
     )
 
     construct_lhs_parameters!(container, template, sys)
-    construct_component_status_parameters!(container, outaged)
+    construct_component_status_parameters!(container, scheduled)
     construct_branch_event_parameters!(container, template, sys)
     construct_topology_sequence!(container, template, transmission_model, sys)
     # The balance writers add to these containers.

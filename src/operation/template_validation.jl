@@ -125,8 +125,8 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
     _check_branch_rating_time_series_formulation!(template.branches, system)
     _check_lhs_time_series_types(model)
     _build_device_model_events!(template)
-    outaged = _check_topology_schedules(model)
-    _resolve_lhs_rebuild!(model, outaged)
+    scheduled = _check_topology_schedules(model)
+    _resolve_lhs_rebuild!(model, scheduled)
     _warn_one_step_hydro_rows(template, settings)
     validate_network_model(network_model, unmodeled_branch_types, model_has_branch_filters)
     _build_device_model_outages!(template, system)
@@ -586,13 +586,13 @@ end
 # are allocated, so `rebuild_model` is switched on here, before any allocation.
 function _resolve_lhs_rebuild!(
     model::IOM.AbstractOptimizationModel,
-    outaged::OutageComponents,
+    scheduled::ScheduledComponents,
 )
     built_for_recurrent_solves(get_optimization_container(model)) || return
     settings = get_settings(model)
     get_rebuild_model(settings) && return
     found = _first_lhs_parameter_component(model)
-    _needs_rebuild(found, outaged) || return
+    _needs_rebuild(found, scheduled) || return
     message = _rebuild_message(found)
     @info "$message; setting rebuild_model = true so every step rebuilds the model with the \
            refreshed values." _group = IOM.LOG_GROUP_MODELS_VALIDATION
@@ -605,17 +605,17 @@ end
 #################################################################################
 
 # Check the model's schedules and branch outage events against its template and return its
-# `outage_components`, computed once for the validation.
+# `scheduled_components`, computed once for the validation.
 function _check_topology_schedules(model::IOM.AbstractOptimizationModel)
     template = get_template(model)
     _warn_unmodeled_scheduled_injectors(template, IOM.get_schedule_catalog!(model))
-    outaged = outage_components(model)
+    scheduled = scheduled_components(model)
     _check_topology_schedule_formulation(
         template,
         get_network_model(template),
-        get_outage_components(outaged),
+        get_scheduled_components(scheduled),
     )
-    return outaged
+    return scheduled
 end
 
 function _check_topology_schedule_formulation(
@@ -624,7 +624,7 @@ function _check_topology_schedule_formulation(
     components::Vector{PSY.Component},
 )
     foreach(_check_scheduled_component, components)
-    branches = [c for c in components if _is_outage_branch(c)]
+    branches = [c for c in components if _is_scheduled_branch(c)]
     isempty(branches) && return
     _check_power_flow_evaluations(template, branches)
     _check_topology_schedule_formulation(get_network_formulation(network_model), branches)
@@ -649,8 +649,8 @@ function _warn_unmodeled_scheduled_injectors(
     return
 end
 
-_is_outage_branch(::PSY.Branch) = true
-_is_outage_branch(::PSY.Component) = false
+_is_scheduled_branch(::PSY.Branch) = true
+_is_scheduled_branch(::PSY.Component) = false
 
 _is_ac_transmission(::PSY.ACTransmission) = true
 _is_ac_transmission(::PSY.Component) = false
@@ -721,8 +721,8 @@ end
 
 # `found` is the result of `_first_lhs_parameter_component`: a component and the
 # left-hand-side parameter whose series it carries, or `nothing`.
-_needs_rebuild(found, outaged::OutageComponents) =
-    !isnothing(found) || _has_status_components(outaged)
+_needs_rebuild(found, scheduled::ScheduledComponents) =
+    !isnothing(found) || _has_status_components(scheduled)
 
 # Why the model needs a rebuild every step; called where `_needs_rebuild` is true.
 _rebuild_message(::Nothing) =
@@ -1550,7 +1550,7 @@ formulations, such as security-constrained ones. Construction applies the event 
 outaged devices the model has.
 
 Events on AC branches are not registered on a `DeviceModel`, because they act through the
-network topology and need none (see [`outage_components`](@ref)). A network model without
+network topology and need none (see [`scheduled_components`](@ref)). A network model without
 branches ignores them with a warning.
 """
 function _build_device_model_events!(template::PowerOperationsProblemTemplate)

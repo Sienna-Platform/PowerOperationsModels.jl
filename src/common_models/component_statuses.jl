@@ -18,7 +18,7 @@ IOM.get_system_uuid(sys::PSY.System) = PSY.get_system_uuid(sys)
 Every device of `sys`, available or not, that carries an [`AVAILABLE_SCHEDULE`](@ref) time
 series or, for switches, a [`BRANCH_STATUS_SCHEDULE`](@ref) time series; the series' values
 are never read. A model keeps the result in its `IOM.ScheduleCatalog`, from which
-[`outage_components`](@ref) selects the devices available at the time of its call.
+[`scheduled_components`](@ref) selects the devices available at the time of its call.
 
 A `BRANCH_STATUS_SCHEDULE` series on a device that is not a switch is an error.
 """
@@ -34,23 +34,23 @@ _carries_schedule(device::PSY.Device) =
     _has_branch_status_schedule(device) || PSY.has_time_series(device, AVAILABLE_SCHEDULE)
 
 """
-    outage_components(model)
+    scheduled_components(model)
 
-The components of the model's system whose status can change over the time steps, as an
-[`OutageComponents`](@ref): the available components that carry a schedule, from the model's
-`IOM.ScheduleCatalog`, and the available branches that an event model of the template can
-take out. Leaves out the static injectors and HVDC lines whose type has no device model in
+The components of the model's system whose status can change over the time steps, as a
+[`ScheduledComponents`](@ref): the available components that carry a schedule, from the
+model's `IOM.ScheduleCatalog`, and the available branches that an event model of the template
+can take out. Leaves out the static injectors and HVDC lines whose type has no device model in
 the model's template, so their schedules are never read. An AC branch is included with or
 without a device model, because its outage acts on the network.
 """
-outage_components(model::IOM.AbstractOptimizationModel) = outage_components(
+scheduled_components(model::IOM.AbstractOptimizationModel) = scheduled_components(
     get_template(model),
     get_system(model),
     IOM.get_schedule_catalog!(model),
 )
 
-# The outage components of `sys`, with the schedules from the candidates of `catalog`.
-function outage_components(
+# The scheduled components of `sys`, with the schedules from the candidates of `catalog`.
+function scheduled_components(
     template::PowerOperationsProblemTemplate,
     sys::PSY.System,
     catalog::IOM.ScheduleCatalog,
@@ -62,11 +62,11 @@ function outage_components(
     _for_each_event_branches(template, sys) do branches, _
         append!(components, branches)
     end
-    return OutageComponents(components)
+    return ScheduledComponents(components)
 end
 
-_push_outage_branch!(_, ::PSY.Component) = nothing
-_push_outage_branch!(branches, branch::PSY.ACTransmission) = push!(branches, branch)
+_push_scheduled_branch!(_, ::PSY.Component) = nothing
+_push_scheduled_branch!(branches, branch::PSY.ACTransmission) = push!(branches, branch)
 
 _push_scheduled_switch!(_, ::PSY.Component) = nothing
 
@@ -590,7 +590,7 @@ function IOM.update_model_parameters!(
     _has_status_parameters(container) || return
     fill_component_status_parameters!(
         container,
-        get_outage_components(outage_components(model)),
+        get_scheduled_components(scheduled_components(model)),
         IOM.get_current_time(model),
     )
     return
@@ -603,28 +603,29 @@ _is_status_parameter_key(::ParameterKey{<:ComponentStatusParameter}) = true
 _is_status_parameter_key(::IOM.OptimizationContainerKey) = false
 
 """
-Add the component status parameters of the members of `outaged`, an
-[`outage_components`](@ref) result, that carry a schedule, at build time. On a rebuild the containers already hold the values written for the new
-window by `IOM.update_model_parameters!`, so they are left as they are.
+Add the component status parameters of the members of `scheduled`, a
+[`scheduled_components`](@ref) result, that carry a schedule, at build time. On a rebuild
+the containers already hold the values written for the new window by `IOM.update_model_parameters!`,
+so they are left as they are.
 """
 function construct_component_status_parameters!(
     container::OptimizationContainer,
-    outaged::OutageComponents,
+    scheduled::ScheduledComponents,
 )
-    _has_status_components(outaged) || return
+    _has_status_components(scheduled) || return
     # Statuses are stored in vectors indexed by the step itself.
     @assert_op first(get_time_steps(container)) == 1
     _has_status_parameters(container) && return
     fill_component_status_parameters!(
         container,
-        get_outage_components(outaged),
+        get_scheduled_components(scheduled),
         get_initial_time(get_settings(container)),
     )
     return
 end
 
-_has_status_components(outaged::OutageComponents) =
-    any(_is_status_component, get_outage_components(outaged))
+_has_status_components(scheduled::ScheduledComponents) =
+    any(_is_status_component, get_scheduled_components(scheduled))
 
 _is_status_component(::PSY.Branch) = true
 _is_status_component(::PSY.StaticInjection) = true

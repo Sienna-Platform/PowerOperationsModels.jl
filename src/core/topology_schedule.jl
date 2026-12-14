@@ -1,46 +1,47 @@
 """
-    OutageComponents(components)
+    ScheduledComponents(components)
 
 The available components whose status can change over the time steps, collected once per
-build by [`outage_components`](@ref). A component is here because it carries an
+build by [`scheduled_components`](@ref). A component is here because it carries an
 [`AVAILABLE_SCHEDULE`](@ref) or a [`BRANCH_STATUS_SCHEDULE`](@ref) series, or because an
 outage event can take it out. The constructor derives the last two fields from `components`:
 - `components`: each such component once
 - `scheduled_switches`: the switches among them that carry a `BRANCH_STATUS_SCHEDULE` series
-- `outage_branches`: the `PSY.ACTransmission` branches among them
+- `scheduled_branches`: the `PSY.ACTransmission` branches among them
 
 A branch with an outage event is included whether or not the event ever takes it out: the
 network is instantiated once, before the simulation draws any outage, and a branch can only
 be removed later if the reductions kept it. It stays in service while its status is 1.
 
 PNM never reads these series. Only the DCP and PTDF network formulations read the two
-network fields: `scheduled_switches` and the buses of `outage_branches` are the
+network fields: `scheduled_switches` and the buses of `scheduled_branches` are the
 `closed_switches` and `irreducible_components` inputs of `PNM.Ybus`. Every other formulation gets
-the empty `OutageComponents()`. PNM records what it built:
+the empty `ScheduledComponents()`. PNM records what it built:
 `PNM.get_closed_switches(PNM.get_reductions(reduction))` lists the switches it closed.
 """
-struct OutageComponents
+struct ScheduledComponents
+    # TODO(acostarelli): this now included unplanned Line outages, so name should change.
     components::Vector{PSY.Component}
     scheduled_switches::Vector{PSY.DiscreteControlledACBranch}
-    outage_branches::Vector{PSY.ACTransmission}
+    scheduled_branches::Vector{PSY.ACTransmission}
 
-    function OutageComponents(components::AbstractVector{<:PSY.Component})
+    function ScheduledComponents(components::AbstractVector{<:PSY.Component})
         unique_components = unique(objectid, components)
         scheduled_switches = PSY.DiscreteControlledACBranch[]
-        outage_branches = PSY.ACTransmission[]
+        scheduled_branches = PSY.ACTransmission[]
         for component in unique_components
             _push_scheduled_switch!(scheduled_switches, component)
-            _push_outage_branch!(outage_branches, component)
+            _push_scheduled_branch!(scheduled_branches, component)
         end
-        return new(unique_components, scheduled_switches, outage_branches)
+        return new(unique_components, scheduled_switches, scheduled_branches)
     end
 end
 
-OutageComponents() = OutageComponents(PSY.Component[])
+ScheduledComponents() = ScheduledComponents(PSY.Component[])
 
-get_outage_components(s::OutageComponents) = s.components
-get_scheduled_switches(s::OutageComponents) = s.scheduled_switches
-get_outage_branches(s::OutageComponents) = s.outage_branches
+get_scheduled_components(s::ScheduledComponents) = s.components
+get_scheduled_switches(s::ScheduledComponents) = s.scheduled_switches
+get_scheduled_branches(s::ScheduledComponents) = s.scheduled_branches
 
 # How a network model's topology varies over the time steps, fixed when the network model
 # is instantiated: `NoTopologySchedule` or `TopologySchedule`. Code that differs between the

@@ -47,7 +47,7 @@ end
 @testset "The topology sequence errors until it is set and after it is reset" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     ybus =
-        POM._build_ybus(POM.SystemNetworkSource(), sys, Int[], POM.OutageComponents())
+        POM._build_ybus(POM.SystemNetworkSource(), sys, Int[], POM.ScheduledComponents())
     core = PNM.VirtualFactorCore(ybus; system_uuid = PSY.get_system_uuid(sys))
     matrix = PNM.VirtualMODF(core, sys; automatically_register_outages = false)
     topology = POM.TopologySchedule(matrix, sys)
@@ -106,7 +106,7 @@ _exempt_buses(ybus) =
     reduction = PNM.NetworkReduction[PNM.RadialReduction()]
     source = POM.SystemNetworkSource(reduction)
     base_axis = PNM.get_bus_axis(
-        POM._build_ybus(source, sys, Int[], POM.OutageComponents()),
+        POM._build_ybus(source, sys, Int[], POM.ScheduledComponents()),
     )
     eliminated = setdiff(PSY.get_bus_numbers(sys), base_axis)
     @test !isempty(eliminated)
@@ -119,7 +119,7 @@ _exempt_buses(ybus) =
             by = PSY.get_name,
         ),
     )
-    scheduled = POM.OutageComponents([branch])
+    scheduled = POM.ScheduledComponents([branch])
     ends = PNM.get_arc_tuple(branch)
     ybus = POM._build_ybus(source, sys, Int[], scheduled)
     @test issubset(ends, PNM.get_bus_axis(ybus))
@@ -151,11 +151,11 @@ end
 
 @testset "A prebuilt source keeping a scheduled 3WT's available windings is accepted" begin
     sys, trf = _sys_with_isolated_winding_bus()
-    scheduled = POM.OutageComponents([trf])
+    scheduled = POM.ScheduledComponents([trf])
     ybus = PNM.Ybus(
         sys;
         network_reductions = PNM.NetworkReduction[PNM.RadialReduction()],
-        irreducible_components = POM._outage_branch_selector(scheduled),
+        irreducible_components = POM._scheduled_branch_selector(scheduled),
     )
     reduction = PNM.get_network_reduction_data(ybus)
     @test 103 ∉ keys(PNM.get_bus_reduction_map(reduction))
@@ -184,7 +184,7 @@ end
     _check_flows_against_references(model, open_by_step, make_reference)
     reduction = PNM.get_network_reduction_data(ybus)
     scheduled_buses = Set{Int}()
-    for branch in POM.get_outage_branches(scheduled)
+    for branch in POM.get_scheduled_branches(scheduled)
         POM._push_component_buses!(scheduled_buses, branch)
     end
     @test !isempty(scheduled_buses)
