@@ -972,7 +972,7 @@ end
 end
 
 @testset "Idle line event keeps the optimum: $(network)" for network in _TOPOLOGY_NETWORKS
-    objectives =map((String[], ["1"])) do line_names
+    objectives = map((String[], ["1"])) do line_names
         sys = _c_sys5_uc()
         if isempty(line_names)
             template = get_thermal_dispatch_template_network(NetworkModel(network))
