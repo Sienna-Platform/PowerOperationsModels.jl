@@ -242,14 +242,23 @@ end
         @test ic_param isa JuMP.VariableRef
         @test IOM.jump_fixed_value(ic_param) ≈
               PSY.get_max_active_power(h, u"SU") * series[end]
-        # The t = 1 ramp rows read the transferred parameter.
+        # The t = 1 ramp rows: p - ic <= r_up * dt and ic - p <= r_dn * dt.
         name = IOM.get_component_name(ic)
-        for dir in ("up", "dn")
-            rows = IOM.get_constraint(
+        p = IOM.get_variable(ed_container, ActivePowerVariable, HydroDispatch)[name, 1]
+        limits = PSY.get_ramp_limits(h, u"SU/minute")
+        minutes = Dates.value(Dates.Minute(IOM.get_resolution(ed_container)))
+        for (dir, ic_coefficient, limit) in
+            (("up", -1.0, limits.up), ("dn", 1.0, limits.down))
+            row = IOM.get_constraint(
                 ed_container,
                 IOM.ConstraintKey(RampConstraint, HydroDispatch, dir),
-            )
-            @test !iszero(JuMP.normalized_coefficient(rows[name, 1], ic_param))
+            )[
+                name,
+                1,
+            ]
+            @test JuMP.normalized_coefficient(row, ic_param) == ic_coefficient
+            @test JuMP.normalized_coefficient(row, p) == -ic_coefficient
+            @test JuMP.normalized_rhs(row) ≈ limit * minutes
         end
     end
     # Guards against passing on the build-time default.
