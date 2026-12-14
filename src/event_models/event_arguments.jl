@@ -153,7 +153,8 @@ function construct_branch_event_parameters!(
 )
     _for_each_event_branches(template, sys) do branches, event_model
         for p_type in (AvailableStatusChangeCountdownParameter, AvailableStatusParameter)
-            should_add_parameter(container, ParameterKey(p_type, D)) || continue
+            should_add_parameter(container, ParameterKey(p_type, eltype(branches))) ||
+                continue
             _add_parameters!(container, p_type, branches, event_model)
         end
     end
