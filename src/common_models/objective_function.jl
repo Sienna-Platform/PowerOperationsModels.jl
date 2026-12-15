@@ -361,7 +361,7 @@ end
 
 #################################################################################
 # Curtailment cost for renewable generation
-# Renewables, and the renewable unit of a HybridSystem, can specify a `curtailment_cost`
+# Renewables can specify a `curtailment_cost`
 # field on their operation cost. It is the dollar value of available power that is not
 # dispatched in each time step:
 #     cost(t) = price * dt * (offer_max(t) - dispatch(t))
@@ -371,10 +371,7 @@ end
 #################################################################################
 
 _curtailment_unit(d::PSY.RenewableGen) = d
-_curtailment_unit(d::PSY.HybridSystem) = PSY.get_renewable_unit(d)
 _availability_parameter(::Type{<:PSY.RenewableGen}) = ActivePowerTimeSeriesParameter
-_availability_parameter(::Type{<:PSY.HybridSystem}) =
-    HybridRenewableActivePowerTimeSeriesParameter
 
 # Resolve the operating-point upper bound for a renewable at time t. Falls back to the
 # static max_active_power when no time-series parameter has been registered.
@@ -383,7 +380,7 @@ function _renewable_offer_max(
     component::C,
     name::String,
     t::Int,
-) where {C <: Union{PSY.RenewableGen, PSY.HybridSystem}}
+) where {C <: PSY.RenewableGen}
     unit = _curtailment_unit(component)
     P = _availability_parameter(C)
     has_container_key(container, P, C) ||
@@ -408,7 +405,7 @@ function _add_curtailment_cost!(
     ::Type{U},
 ) where {
     T <: VariableType,
-    C <: Union{PSY.RenewableGen, PSY.HybridSystem},
+    C <: PSY.RenewableGen,
     U <: AbstractDeviceFormulation,
 }
     value_curve = PSY.get_value_curve(cost_function)
@@ -445,7 +442,7 @@ end
 # treat as no-op rather than erroring so renewables with PWL/other costs still build.
 _add_curtailment_cost!(
     ::OptimizationContainer, ::Type{<:VariableType},
-    ::Union{PSY.RenewableGen, PSY.HybridSystem},
+    ::PSY.RenewableGen,
     ::PSY.OperationalCost, ::Type{<:AbstractDeviceFormulation}) = nothing
 
 #################################################################################
@@ -470,9 +467,9 @@ add_proportional_cost!(
 } = add_proportional_cost_maybe_time_variant!(container, U, devices, V)
 
 """
-Iterate the device set and route the `curtailment_cost` of each renewable, or of each
-hybrid renewable unit, into `CurtailmentCostExpression`. Devices whose operation cost has no `curtailment_cost`
-field, or where the field is `nothing`, are skipped.
+Iterate the device set and route the `curtailment_cost` of each renewable into
+`CurtailmentCostExpression`. Devices whose operation cost has no `curtailment_cost` field, or
+where the field is `nothing`, are skipped.
 """
 function add_curtailment_cost!(
     container::OptimizationContainer,
@@ -481,7 +478,7 @@ function add_curtailment_cost!(
     ::Type{U},
 ) where {
     T <: VariableType,
-    V <: Union{PSY.RenewableGen, PSY.HybridSystem},
+    V <: PSY.RenewableGen,
     U <: AbstractDeviceFormulation,
 }
     for d in devices
@@ -558,22 +555,6 @@ function IOM.add_variable_cost_to_objective!(
     add_pwl_cost_term!(
         CostCurveSense(), container, component, T, U, curve, units_scaling_multiplier)
     return
-end
-
-# The subcomponents of a hybrid system share one block container, keyed (name, k, t). The
-# hybrid constructor does not call the parameter step, so the objective step rejects it.
-function IOM.add_variable_cost_to_objective!(
-    ::OptimizationContainer,
-    ::Type{<:VariableType},
-    component::PSY.HybridSystem,
-    ::PSY.CostCurve{<:PSY.TimeSeriesPiecewiseIncrementalCurve},
-    ::Type{<:AbstractDeviceFormulation},
-    ::Float64,
-)
-    _throw_unsupported_ts_cost_curve(
-        component,
-        "the subcomponents share one block container.",
-    )
 end
 
 function add_vom_cost_to_objective!(

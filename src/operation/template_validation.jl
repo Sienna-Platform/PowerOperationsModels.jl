@@ -79,6 +79,7 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
     check_combined_cycle_plant_model(
         system, get_plant_models(template), get_device_models(template))
     warn_unmodeled_unit_groups(system, get_plant_models(template))
+    warn_unmodeled_hybrid_plants(system, get_plant_models(template))
     for plant_model in values(get_plant_models(template))
         validate_plant_model(plant_model, system, get_device_models(template))
     end
@@ -671,15 +672,6 @@ function _check_scheduled_component(converter::PSY.InterconnectingConverter)
         IS.ConflictingInputsError(
             "InterconnectingConverter $(PSY.get_name(converter)) carries a schedule, but \
              converter formulations are not covered by injector statuses.",
-        ),
-    )
-end
-
-function _check_scheduled_component(hybrid::PSY.HybridSystem)
-    throw(
-        IS.ConflictingInputsError(
-            "HybridSystem $(PSY.get_name(hybrid)) carries a schedule, but hybrid \
-             subcomponents are not covered by injector statuses.",
         ),
     )
 end

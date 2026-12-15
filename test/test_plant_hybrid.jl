@@ -1,5 +1,5 @@
-# EXPLORATION (not for merge): the hybrid as a plant formulation on PSY.HybridPowerPlant,
-# compared against the HybridSystem device model on the same data.
+# The SharedInterconnection plant formulation on PSY.HybridPowerPlant. The reference
+# objectives in HYBRID_PLANT_REGRESSION come from the hybrid device model on the same data.
 
 const _PLANT_HORIZON = Hour(6)
 const _PLANT_SKIP_RESERVES = ("Spin_Up_R1", "Spin_Up_R2")
@@ -23,24 +23,6 @@ _hybrid_reserves(sys) = [
 ]
 
 # limits in MW; the RTS system base is 100 MVA.
-# The device model refuses a load subcomponent whose series is in component base, as the
-# RTS load series are, so the comparisons leave the load out of both forms.
-function _device_system(; thermal, reserves, out_max, in_max, deployed = 0.0)
-    sys = _rts_for_hybrid()
-    _set_deployed!(sys, deployed)
-    hybrid = add_hybrid_to_chuhsi_bus!(sys; with_thermal = thermal, with_load = false)
-    PSY.set_output_active_power_limits!(
-        hybrid, (min = 0.0 * u"SU", max = out_max / 100.0 * u"SU"))
-    PSY.set_input_active_power_limits!(
-        hybrid, (min = 0.0 * u"SU", max = in_max / 100.0 * u"SU"))
-    if reserves
-        for s in _hybrid_reserves(sys)
-            PSY.add_service!(hybrid, s, sys)
-        end
-    end
-    return sys
-end
-
 function _plant_system(;
     thermal, reserves, out_max, in_max, load = false, must_run = false,
     efficiency = nothing, deployed = 0.0)
@@ -64,8 +46,8 @@ function _plant_system(;
     plant = PSY.HybridPowerPlant(;
         name = string(PSY.get_number(bus)) * "_Hybrid",
         bus = bus,
-        output_active_power_limits = (min = 0.0, max = out_max),
-        input_active_power_limits = (min = 0.0, max = in_max),
+        output_active_power_limits = _plant_limits(out_max),
+        input_active_power_limits = _plant_limits(in_max),
         interconnection_efficiency = efficiency,
     )
     for member in members
@@ -79,6 +61,9 @@ function _plant_system(;
     end
     return sys, plant
 end
+
+_plant_limits(::Nothing) = nothing
+_plant_limits(max::Float64) = (min = 0.0, max = max)
 
 function _set_deployed!(sys, deployed)
     for s in _hybrid_reserves(sys)
@@ -103,12 +88,6 @@ function _template(network, reserves_sys)
             POM.set_service_model!(template, POM.ServiceModel(T, POM.RangeReserve))
         end
     end
-    return template
-end
-
-function _device_template(network, sys; reserves)
-    template = _template(network, reserves ? sys : nothing)
-    POM.set_device_model!(template, PSY.HybridSystem, POM.HybridDispatchWithReserves)
     return template
 end
 
@@ -143,24 +122,13 @@ function _net_flow(model, ::Type{P}) where {P}
     return [JuMP.value(p_out[name, t]) - JuMP.value(p_in[name, t]) for t in axes(p_out)[2]]
 end
 
-function _compare(
+"Solve the plant form of a case; return its objective and its net interconnection flow."
+function _solve_case(
     label, network; thermal, reserves, out_max, in_max, must_run = false, deployed = 0.0)
-    kwargs = (thermal = thermal, reserves = reserves, out_max = out_max, in_max = in_max,
-        deployed = deployed)
-    device_sys = _device_system(; kwargs...)
-    device = _solve(_device_template(network, device_sys; reserves = reserves), device_sys)
-    plant_sys, _ = _plant_system(; must_run = must_run, kwargs...)
-    plant = _solve(_plant_template(network, plant_sys; reserves = reserves), plant_sys)
-    device_flow = _net_flow(device, PSY.HybridSystem)
-    plant_flow = _net_flow(plant, PSY.HybridPowerPlant)
-    println("COMPARE ", label, " | device ", _objective(device), " | plant ",
-        _objective(plant),
-        " | device flow ", round.(device_flow; digits = 3), " | plant flow ",
-        round.(plant_flow; digits = 3))
-    if haskey(HYBRID_PLANT_REGRESSION, label)
-        @test isapprox(_objective(device), HYBRID_PLANT_REGRESSION[label]; rtol = 1e-6)
-    end
-    return _objective(device), _objective(plant), device_flow, plant_flow
+    sys, _ = _plant_system(; thermal = thermal, reserves = reserves, out_max = out_max,
+        in_max = in_max, must_run = must_run, deployed = deployed)
+    model = _solve(_plant_template(network, sys; reserves = reserves), sys)
+    return _objective(model), _net_flow(model, PSY.HybridPowerPlant)
 end
 
 @testset "Plant formulation matches the device model: renewable and storage" begin
@@ -169,84 +137,57 @@ end
         ("copper plate, tight limits", POM.CopperPlateNetworkModel, 150.0, 150.0),
         ("PTDF, tight limits", POM.PTDFNetworkModel, 150.0, 150.0),
     )
-        device_obj, plant_obj, device_flow, plant_flow = _compare(
+        objective, flow = _solve_case(
             label, network; thermal = false, reserves = false, out_max = out_max,
             in_max = in_max)
-        @test isapprox(device_obj, plant_obj; rtol = 1e-6)
-        @test maximum(abs.(plant_flow)) <= out_max / 100.0 + 1e-6
+        @test isapprox(objective, HYBRID_PLANT_REGRESSION[label]; rtol = 1e-6)
+        @test maximum(abs.(flow)) <= out_max / 100.0 + 1e-6
     end
 end
 
 # Tight limits make the split of each award between the two interconnection sides bind.
-@testset "Plant formulation matches the device model with reserves" begin
-    for (label, network, out_max, in_max) in (
-        (
-            "reserves, copper plate, loose limits",
-            POM.CopperPlateNetworkModel,
-            1000.0,
-            1000.0,
-        ),
-        ("reserves, copper plate, tight limits", POM.CopperPlateNetworkModel, 150.0, 150.0),
-        ("reserves, copper plate, no input", POM.CopperPlateNetworkModel, 400.0, 0.0),
-        ("reserves, PTDF, tight limits", POM.PTDFNetworkModel, 150.0, 150.0),
-    )
-        device_obj, plant_obj, _, _ = _compare(
-            label, network; thermal = false, reserves = true, out_max = out_max,
-            in_max = in_max)
-        @test isapprox(device_obj, plant_obj; rtol = 1e-6)
-    end
-end
-
 # A deployed fraction puts each award's deployed share in the interconnection balance.
-@testset "Plant formulation matches the device model with deployed reserves" begin
-    for (label, network, out_max, in_max) in (
-        (
-            "deployed 0.3, copper plate, loose limits",
-            POM.CopperPlateNetworkModel,
-            1000.0,
-            1000.0,
-        ),
-        (
-            "deployed 0.3, copper plate, tight limits",
-            POM.CopperPlateNetworkModel,
-            150.0,
-            150.0,
-        ),
-        ("deployed 0.3, copper plate, no input", POM.CopperPlateNetworkModel, 400.0, 0.0),
-        ("deployed 0.3, PTDF, tight limits", POM.PTDFNetworkModel, 150.0, 150.0),
-    )
-        device_obj, plant_obj, _, _ = _compare(
+@testset "Plant formulation matches the device model with reserves" begin
+    for (prefix, deployed) in (("reserves", 0.0), ("deployed 0.3", 0.3)),
+        (case, network, out_max, in_max) in (
+            ("copper plate, loose limits", POM.CopperPlateNetworkModel, 1000.0, 1000.0),
+            ("copper plate, tight limits", POM.CopperPlateNetworkModel, 150.0, 150.0),
+            ("copper plate, no input", POM.CopperPlateNetworkModel, 400.0, 0.0),
+            ("PTDF, tight limits", POM.PTDFNetworkModel, 150.0, 150.0),
+        )
+
+        label = prefix * ", " * case
+        objective, _ = _solve_case(
             label, network; thermal = false, reserves = true, out_max = out_max,
-            in_max = in_max, deployed = 0.3)
-        @test isapprox(device_obj, plant_obj; rtol = 1e-6)
+            in_max = in_max, deployed = deployed)
+        @test isapprox(objective, HYBRID_PLANT_REGRESSION[label]; rtol = 1e-6)
     end
 end
 
-# The device model keeps its thermal subunit on: the weights of the unit's piecewise fuel
-# curve sum to 1, not to the commitment variable. A must-run member reproduces it; a member
-# free to commit can turn off, which only lowers the cost.
+# The reference objectives are those of a must-run member. A member free to commit can
+# turn off, which only lowers the cost.
 @testset "Plant formulation with a thermal member" begin
     for reserves in (false, true)
         label = reserves ? "thermal member and reserves" : "thermal member"
-        device_obj, held_on, _, _ = _compare(
-            label * ", held on", POM.CopperPlateNetworkModel; thermal = true,
-            reserves = reserves, out_max = 1000.0, in_max = 1000.0, must_run = true)
-        _, free, _, _ = _compare(
-            label * ", free to commit", POM.CopperPlateNetworkModel; thermal = true,
-            reserves = reserves, out_max = 1000.0, in_max = 1000.0)
-        reserves || @test isapprox(device_obj, held_on; rtol = 1e-6)
+        held_on, _ = _solve_case(
+            label, POM.CopperPlateNetworkModel; thermal = true, reserves = reserves,
+            out_max = 1000.0, in_max = 1000.0, must_run = true)
+        free, _ = _solve_case(
+            label, POM.CopperPlateNetworkModel; thermal = true, reserves = reserves,
+            out_max = 1000.0, in_max = 1000.0)
+        @test isapprox(held_on, HYBRID_PLANT_REGRESSION[label * ", held on"]; rtol = 1e-6)
         @test free <= held_on + 1e-6
     end
 end
 
-# 318_CC_1 sits on bus 318 and the plant on bus 317 (Chuhsi): the device model injects the
-# whole hybrid at 317, so the plant form has to move the member's injection there.
+# 318_CC_1 sits on bus 318 and the plant on bus 317 (Chuhsi): the member's injection has to
+# reach the network at the plant bus.
 @testset "A member on another bus injects at the interconnection bus" begin
-    device_obj, plant_obj, _, _ = _compare(
-        "PTDF, thermal member on another bus, held on", POM.PTDFNetworkModel;
-        thermal = true, reserves = false, out_max = 1000.0, in_max = 1000.0,
-        must_run = true)
-    @test isapprox(device_obj, plant_obj; rtol = 1e-6)
+    label = "PTDF, thermal member on another bus, held on"
+    objective, _ = _solve_case(
+        label, POM.PTDFNetworkModel; thermal = true, reserves = false, out_max = 1000.0,
+        in_max = 1000.0, must_run = true)
+    @test isapprox(objective, HYBRID_PLANT_REGRESSION[label]; rtol = 1e-6)
 end
 
 @testset "Interconnection rows carry the efficiency and the reserve awards" begin
@@ -273,6 +214,14 @@ end
     @test JuMP.coefficient(balance.func, wind) == 1.0
     @test JuMP.coefficient(balance.func, p_out) ≈ -1 / 0.9
     @test JuMP.coefficient(balance.func, p_in) ≈ 0.95
+    # The load enters the balance as its forecast, with no variable.
+    load_parameter =
+        IOM.get_parameter(container, POM.ActivePowerTimeSeriesParameter, PSY.PowerLoad)
+    load_forecast =
+        IOM.get_multiplier_array(load_parameter)[_PLANT_MEMBER_NAMES.load, 1] *
+        IOM.get_parameter_column_refs(load_parameter, _PLANT_MEMBER_NAMES.load)[1]
+    @test load_forecast < 0.0
+    @test balance.set.value ≈ -load_forecast
     # Each award is held on the two sides, and each side's row carries its own share.
     held_out =
         IOM.get_variable(container, POM.HybridPCCReserveVariable{POM.DischargeSide}, P)
@@ -307,7 +256,8 @@ end
             ).func
         @test JuMP.coefficient(split, r_out) == 1.0
         @test JuMP.coefficient(split, r_in) == 1.0
-        @test length(JuMP.linear_terms(split)) > 2
+        # The two interconnection sides, the wind award and the battery award.
+        @test length(JuMP.linear_terms(split)) == 4
     end
     @test POM.solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 end
@@ -336,4 +286,263 @@ end
           IOM.ModelBuildStatus.FAILED
     @test_throws "Currently MarketBidCost is not supported for Hybrid Plants" POM.validate_plant_model(
         only(values(POM.get_plant_models(template))), sys, POM.get_device_models(template))
+end
+
+_plant_model(template) = only(values(POM.get_plant_models(template)))
+
+function _build(template, sys)
+    model =
+        POM.DecisionModel(template, sys; optimizer = _PLANT_EXACT, horizon = _PLANT_HORIZON,
+            system_to_file = false)
+    return model, POM.build!(model; output_dir = mktempdir(; cleanup = true))
+end
+
+struct _UnknownRenewableFormulation <: POM.AbstractRenewableDispatchFormulation end
+
+@testset "Only member formulations the plant can move are accepted" begin
+    @test POM.supported_member_formulation(POM.ThermalStandardUnitCommitment)
+    @test POM.supported_member_formulation(POM.RenewableFullDispatch)
+    @test POM.supported_member_formulation(POM.StorageDispatchWithReserves)
+    @test POM.supported_member_formulation(POM.StaticPowerLoad)
+    @test !POM.supported_member_formulation(POM.FixedOutput)
+    @test !POM.supported_member_formulation(POM.PowerLoadDispatch)
+    @test !POM.supported_member_formulation(_UnknownRenewableFormulation)
+
+    sys, _ = _plant_system(; thermal = false, reserves = false, out_max = 1000.0,
+        in_max = 1000.0)
+    template = _plant_template(POM.CopperPlateNetworkModel, sys; reserves = false)
+    POM.set_device_model!(template, PSY.RenewableDispatch, _UnknownRenewableFormulation)
+    @test_throws r"317_WIND_1.*_UnknownRenewableFormulation" POM.validate_plant_model(
+        _plant_model(template), sys, POM.get_device_models(template))
+end
+
+# A member that is in a service under a formulation with no award never reaches the plant:
+# the template refuses it, so the split never waits for an award that does not exist.
+@testset "A member in a service without an award is refused by the template" begin
+    sys, _ = _plant_system(; thermal = false, reserves = true, load = true,
+        out_max = 300.0, in_max = 200.0)
+    load = PSY.get_component(PSY.PowerLoad, sys, _PLANT_MEMBER_NAMES.load)
+    for s in _hybrid_reserves(sys)
+        PSY.add_service!(load, s, sys)
+    end
+    template = _plant_template(POM.CopperPlateNetworkModel, sys; reserves = true)
+    @test_throws "StaticPowerLoad, which cannot bound a reserve award" POM.DecisionModel(
+        template, sys; optimizer = _PLANT_EXACT, horizon = _PLANT_HORIZON,
+        system_to_file = false)
+end
+
+@testset "Hybrid plants without a plant model are warned about" begin
+    sys, plant = _plant_system(; thermal = false, reserves = false, out_max = 1000.0,
+        in_max = 1000.0)
+    template = _template(POM.CopperPlateNetworkModel, nothing)
+    @test_logs (:warn, Regex(PSY.get_name(plant))) match_mode = :any POM.warn_unmodeled_hybrid_plants(
+        sys, POM.get_plant_models(template))
+    modeled = _plant_template(POM.CopperPlateNetworkModel, sys; reserves = false)
+    @test_logs POM.warn_unmodeled_hybrid_plants(sys, POM.get_plant_models(modeled))
+end
+
+@testset "An unavailable member drops out of the plant" begin
+    sys, plant = _plant_system(; thermal = false, reserves = false, out_max = 1000.0,
+        in_max = 1000.0)
+    wind = PSY.get_component(PSY.RenewableDispatch, sys, _PLANT_MEMBER_NAMES.renewable)
+    PSY.set_available!(wind, false)
+    model = _solve(_plant_template(POM.CopperPlateNetworkModel, sys; reserves = false), sys)
+    container = IOM.get_optimization_container(model)
+    balance =
+        JuMP.constraint_object(
+            IOM.get_constraint(
+                container, POM.InterconnectionBalanceConstraint, PSY.HybridPowerPlant)[
+                PSY.get_name(plant), 1],
+        ).func
+    # Battery discharge and charge, and the two interconnection flows.
+    @test length(JuMP.linear_terms(balance)) == 4
+end
+
+@testset "A member outside the plant bus's area is refused under an area balance" begin
+    sys, plant = _plant_system(; thermal = false, reserves = false, out_max = 1000.0,
+        in_max = 1000.0)
+    template = _plant_template(POM.AreaBalanceNetworkModel, sys; reserves = false)
+    _, status = _build(template, sys)
+    @test status == IOM.ModelBuildStatus.BUILT
+
+    plant_area = PSY.get_area(PSY.get_bus(sys, plant))
+    outsider = first(
+        g for g in PSY.get_components(PSY.ThermalStandard, sys) if
+        PSY.get_area(PSY.get_bus(g)) != plant_area
+    )
+    PSY.clear_services!(outsider)
+    PSY.add_supplemental_attribute!(sys, outsider, plant)
+    model, status =
+        _build(_plant_template(POM.AreaBalanceNetworkModel, sys; reserves = false), sys)
+    @test status == IOM.ModelBuildStatus.FAILED
+    @test occursin(
+        "$(PSY.get_name(outsider)) of HybridPowerPlant $(PSY.get_name(plant)) is outside",
+        read(IOM.get_log_file(model), String))
+end
+
+@testset "A side without a limit takes its bound from the members" begin
+    sys, plant = _plant_system(; thermal = false, reserves = false, out_max = nothing,
+        in_max = nothing, efficiency = (in = 0.8, out = 1.0))
+    model, status = _build(
+        _plant_template(POM.CopperPlateNetworkModel, sys; reserves = false), sys)
+    @test status == IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    P = PSY.HybridPowerPlant
+    name = PSY.get_name(plant)
+    wind = PSY.get_component(PSY.RenewableDispatch, sys, _PLANT_MEMBER_NAMES.renewable)
+    battery = only(PSY.get_components(PSY.get_available, PSY.EnergyReservoirStorage, sys))
+    range =
+        PSY.get_max_active_power(wind, u"SU") +
+        PSY.get_output_active_power_limits(battery, u"SU").max +
+        PSY.get_input_active_power_limits(battery, u"SU").max
+    status_var = IOM.get_variable(container, POM.ReservationVariable, P)[name, 1]
+    row(meta) =
+        JuMP.constraint_object(
+            IOM.get_constraint(container, POM.InterconnectionStatusConstraint, P, meta)[
+                name,
+                1,
+            ],
+        ).func
+    # Dispatch, held reserve and deployed reserve can each reach the members' range.
+    @test JuMP.coefficient(row("out_ub"), status_var) ≈ -3 * range
+    @test JuMP.coefficient(row("in_ub"), status_var) ≈ 3 * range / 0.8
+end
+
+@testset "SharedInterconnection duals" begin
+    sys, _ = _plant_system(; thermal = false, reserves = false, out_max = 1000.0,
+        in_max = 1000.0)
+    template = _template(POM.CopperPlateNetworkModel, nothing)
+    POM.set_device_model!(
+        template,
+        PSY.EnergyReservoirStorage,
+        POM.StorageDispatchWithReserves,
+    )
+    POM.set_plant_model!(
+        template,
+        POM.PlantModel(PSY.HybridPowerPlant, POM.SharedInterconnection;
+            duals = [POM.InterconnectionBalanceConstraint]),
+    )
+    model, status = _build(template, sys)
+    @test status == IOM.ModelBuildStatus.BUILT
+    key = IOM.ConstraintKey(POM.InterconnectionBalanceConstraint, PSY.HybridPowerPlant)
+    @test haskey(IOM.get_duals(IOM.get_optimization_container(model)), key)
+end
+
+@testset "A plant with no limits is not bound by its interconnection" begin
+    unlimited, _ = _solve_case(
+        "no limits", POM.CopperPlateNetworkModel; thermal = false, reserves = true,
+        out_max = nothing, in_max = nothing, deployed = 0.3)
+    wide, _ = _solve_case(
+        "wide limits", POM.CopperPlateNetworkModel; thermal = false, reserves = true,
+        out_max = 1e5, in_max = 1e5, deployed = 0.3)
+    @test isapprox(unlimited, wide; rtol = 1e-8)
+end
+
+@testset "Member injections leave their bus and enter at the plant bus" begin
+    sys, plant = _plant_system(; thermal = true, reserves = false, out_max = 1000.0,
+        in_max = 1000.0, must_run = true)
+    model, status =
+        _build(_plant_template(POM.PTDFNetworkModel, sys; reserves = false), sys)
+    @test status == IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    nodal = IOM.get_expression(container, POM.ActivePowerBalance, PSY.ACBus)
+    P = PSY.HybridPowerPlant
+    name = PSY.get_name(plant)
+    plant_bus = PSY.get_number(PSY.get_bus(sys, plant))
+    thermal = PSY.get_component(PSY.ThermalStandard, sys, _PLANT_MEMBER_NAMES.thermal)
+    thermal_bus = PSY.get_number(PSY.get_bus(thermal))
+    @test thermal_bus != plant_bus
+    p_thermal = IOM.get_variable(container, POM.ActivePowerVariable, PSY.ThermalStandard)[
+        _PLANT_MEMBER_NAMES.thermal, 1]
+    p_wind = IOM.get_variable(container, POM.ActivePowerVariable, PSY.RenewableDispatch)[
+        _PLANT_MEMBER_NAMES.renewable, 1]
+    battery = only(PSY.get_components(PSY.get_available, PSY.EnergyReservoirStorage, sys))
+    discharge = IOM.get_variable(
+        container, POM.ActivePowerOutVariable, PSY.EnergyReservoirStorage)[
+        PSY.get_name(battery), 1]
+    charge = IOM.get_variable(
+        container, POM.ActivePowerInVariable, PSY.EnergyReservoirStorage)[
+        PSY.get_name(battery), 1]
+    @test JuMP.coefficient(nodal[thermal_bus, 1], p_thermal) == 0.0
+    for variable in (p_wind, discharge, charge)
+        @test JuMP.coefficient(nodal[plant_bus, 1], variable) == 0.0
+    end
+    @test JuMP.coefficient(
+        nodal[plant_bus, 1],
+        IOM.get_variable(container, POM.ActivePowerOutVariable, P)[name, 1]) == 1.0
+    @test JuMP.coefficient(
+        nodal[plant_bus, 1],
+        IOM.get_variable(container, POM.ActivePowerInVariable, P)[name, 1]) == -1.0
+end
+
+@testset "A nodal network model moves the injections as the PTDF model does" begin
+    label = "PTDF, thermal member on another bus, held on"
+    objective, _ = _solve_case(
+        label, POM.DCPNetworkModel; thermal = true, reserves = false, out_max = 1000.0,
+        in_max = 1000.0, must_run = true)
+    @test isapprox(objective, HYBRID_PLANT_REGRESSION[label]; rtol = 1e-5)
+end
+
+@testset "Load members are PowerLoad units with a time series" begin
+    @test POM.supported_member(PSY.PowerLoad(nothing))
+    @test !POM.supported_member(PSY.StandardLoad(nothing))
+    @test !POM.supported_member(PSY.MotorLoad(nothing))
+    sys, plant = _plant_system(; thermal = false, reserves = false, out_max = 1000.0,
+        in_max = 1000.0)
+    bare =
+        PSY.PowerLoad("bare_load", true, PSY.get_bus(sys, plant), 0.1, 0.0, 100.0, 0.1, 0.0)
+    PSY.add_component!(sys, bare)
+    PSY.add_supplemental_attribute!(sys, bare, plant)
+    template = _plant_template(POM.CopperPlateNetworkModel, sys; reserves = false)
+    @test_throws r"bare_load.*time series" POM.validate_plant_model(
+        _plant_model(template), sys, POM.get_device_models(template))
+end
+
+# The test battery has no reactive limits, which an AC network model needs.
+function _set_battery_reactive_limits!(sys)
+    battery = only(PSY.get_components(PSY.get_available, PSY.EnergyReservoirStorage, sys))
+    PSY.set_reactive_power_limits!(battery, (min = -1.0 * u"SU", max = 1.0 * u"SU"))
+    return
+end
+
+# HiGHS cannot take the AC rows, so both builds fail; only the off-bus one fails in the plant.
+@testset "A member on another bus is refused when the network has reactive power" begin
+    refusal = "of HybridPowerPlant 317_Hybrid is on another bus"
+    on_bus, _ = _plant_system(; thermal = false, reserves = false, out_max = 1000.0,
+        in_max = 1000.0)
+    _set_battery_reactive_limits!(on_bus)
+    model, _ =
+        _build(_plant_template(POM.ACPNetworkModel, on_bus; reserves = false), on_bus)
+    @test !occursin(refusal, read(IOM.get_log_file(model), String))
+    off_bus, _ = _plant_system(; thermal = true, reserves = false, out_max = 1000.0,
+        in_max = 1000.0)
+    _set_battery_reactive_limits!(off_bus)
+    model, status =
+        _build(_plant_template(POM.ACPNetworkModel, off_bus; reserves = false), off_bus)
+    @test status == IOM.ModelBuildStatus.FAILED
+    @test occursin(
+        _PLANT_MEMBER_NAMES.thermal * " " * refusal,
+        read(IOM.get_log_file(model), String))
+end
+
+@testset "Duals of the sparse reserve split are refused by name" begin
+    sys, _ = _plant_system(; thermal = false, reserves = true, out_max = 1000.0,
+        in_max = 1000.0)
+    template = _plant_template(POM.CopperPlateNetworkModel, sys; reserves = true)
+    POM.set_plant_model!(
+        template,
+        POM.PlantModel(PSY.HybridPowerPlant, POM.SharedInterconnection;
+            duals = [POM.InterconnectionReserveConstraint]),
+    )
+    model, status = _build(template, sys)
+    @test status == IOM.ModelBuildStatus.FAILED
+    @test occursin(
+        "Duals of InterconnectionReserveConstraint are not available",
+        read(IOM.get_log_file(model), String))
+end
+
+@testset "Held reserve is written in natural units" begin
+    for side in (POM.DischargeSide, POM.ChargeSide)
+        @test POM.convert_output_to_natural_units(POM.HybridPCCReserveVariable{side})
+    end
 end

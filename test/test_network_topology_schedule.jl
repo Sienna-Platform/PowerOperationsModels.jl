@@ -285,13 +285,13 @@ end
     violations = POM._IslandViolations(
         [3, 4] => Dict(
             POM._IsolatedInjector(("ThermalStandard", "g", true)) => [3, 4, 5],
-            POM._IsolatedInjector(("HybridSystem", "h", false)) => [4],
+            POM._IsolatedInjector(("Source", "h", false)) => [4],
         ),
     )
     message = POM._island_violation_message(violations, reduction)
     @test occursin("Island [3, 4] (with the buses reduced into it: [7, 8]): ", message)
     @test occursin(
-        "HybridSystem \"h\" at steps 4 (cannot carry an availability schedule)",
+        "Source \"h\" at steps 4 (cannot carry an availability schedule)",
         message,
     )
     @test occursin("ThermalStandard \"g\" at steps 3-5", message)

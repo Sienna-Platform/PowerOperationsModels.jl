@@ -1,35 +1,3 @@
-# EXPLORATION (not for merge): the hybrid device model as a plant formulation on
-# PSY.HybridPowerPlant (SiennaSchemas #141). Members keep their own device models; the
-# plant adds the interconnection variables and rows.
-
-"""
-Formulation type for a `PSY.HybridPowerPlant`. The members exchange power with the grid
-only through the plant's interconnection at `bus`: the plant's `ActivePowerOutVariable`
-and `ActivePowerInVariable` replace the members' own bus injections, within the
-interconnection limits, rating and efficiency. The members keep their reserve awards; the
-plant holds each award on the giving or the taking side of the interconnection, and the
-deployed share of each award enters the interconnection balance.
-
-# Attributes
-
-  - `"reservation"` (default `true`): a binary keeps the plant from giving and taking
-    power in the same step.
-"""
-struct SharedInterconnection <: AbstractPlantFormulation end
-
-"""
-Member net output plus the deployed reserve equals the interconnection flows, with the
-interconnection efficiency.
-"""
-struct InterconnectionBalanceConstraint <: ConstraintType end
-"""
-Interconnection flow of one side, with the reserve held on that side, against its limit and
-the reservation status. `meta` is the side and the bound: `out_ub`, `out_lb`, `in_ub`, `in_lb`.
-"""
-struct InterconnectionStatusConstraint <: ConstraintType end
-"The members' awards in one service equal the reserve held on the two interconnection sides."
-struct InterconnectionReserveConstraint <: ConstraintType end
-
 get_default_attributes(::Type{PSY.HybridPowerPlant}, ::Type{SharedInterconnection}) =
     Dict{String, Any}("reservation" => true)
 
@@ -45,21 +13,6 @@ hybrid_members(sys::PSY.System, plant::PSY.HybridPowerPlant) = sort!(
     [m for m in PSY.get_associated_components(sys, plant) if PSY.get_available(m)];
     by = PSY.get_name,
 )
-
-function interconnection_bus(sys::PSY.System, plant::PSY.HybridPowerPlant)
-    id = PSY.get_bus(plant)
-    # ponytail: linear scan per plant, index buses by id if plants get numerous
-    buses = collect(PSY.get_components(b -> IS.get_id(b) == id, PSY.ACBus, sys))
-    if length(buses) != 1
-        throw(
-            IS.ConflictingInputsError(
-                "HybridPowerPlant $(PSY.get_name(plant)) names bus id $(id), which is " *
-                "not an ACBus of the system.",
-            ),
-        )
-    end
-    return only(buses)
-end
 
 natural_limits(::Nothing) = HYBRID_PLANT_UNLIMITED
 natural_limits(limits::NamedTuple) = limits
@@ -81,6 +34,28 @@ function interconnection_limits(
         out = (min = out.min / base_power, max = min(out.max, rating) / base_power),
         in = (min = in_.min / base_power, max = min(in_.max, rating) / base_power),
     )
+end
+
+"The largest power a member can move, in system base: its output plus what it can take."
+member_power_range(member::PSY.StaticInjection) = PSY.get_max_active_power(member, u"SU")
+member_power_range(member::PSY.Storage) =
+    PSY.get_output_active_power_limits(member, u"SU").max +
+    PSY.get_input_active_power_limits(member, u"SU").max
+
+# The dispatch, the reserve held on a side and the deployed reserve can each reach the
+# members' power range, so three times the range never binds.
+const UNLIMITED_SIDE_RANGE_FACTOR = 3.0
+
+"""
+The bound of one interconnection side: its limit, or for a side with no limit a multiple of
+the members' power range, seen from the grid side of the interconnection, that cannot bind.
+"""
+function side_bound(limit::Float64, members::Vector, efficiency::Float64)
+    if isfinite(limit)
+        return limit
+    end
+    range = sum(member_power_range, members; init = 0.0)
+    return UNLIMITED_SIDE_RANGE_FACTOR * range / efficiency
 end
 
 ################################ Member net output #########################################
@@ -227,90 +202,6 @@ plant_service_name(entry::PlantService) = _service_container_meta(entry.service)
 
 is_up(entry::PlantService) = _reserve_direction(entry.service) == PSY.ReserveUp
 
-################################### Validation #############################################
-
-supported_member(::Union{PSY.ThermalGen, PSY.RenewableGen, PSY.Storage, PSY.ElectricLoad}) =
-    true
-supported_member(::PSY.Component) = false
-
-check_load_formulation(::PSY.Component, _, _) = nothing
-check_load_formulation(::PSY.ElectricLoad, ::Type{StaticPowerLoad}, _) = nothing
-check_load_formulation(member::PSY.ElectricLoad, formulation, plant) = throw(
-    IS.ConflictingInputsError(
-        "Load $(PSY.get_name(member)) of HybridPowerPlant $(PSY.get_name(plant)) is " *
-        "modeled with $(formulation); this exploration reads StaticPowerLoad only.",
-    ),
-)
-
-function validate_plant_model(
-    ::HybridPlantModel,
-    sys::PSY.System,
-    devices_template::DevicesModelContainer,
-)
-    owners = Dict{Int, String}()
-    for plant in sorted_hybrid_plants(sys)
-        plant_name = PSY.get_name(plant)
-        bus = interconnection_bus(sys, plant)
-        efficiency = plant_efficiency(PSY.get_interconnection_efficiency(plant))
-        if !(0.0 < efficiency.in <= 1.0 && 0.0 < efficiency.out <= 1.0)
-            throw(
-                IS.ConflictingInputsError(
-                    "HybridPowerPlant $(plant_name) has interconnection_efficiency " *
-                    "$(efficiency); both values must be in (0, 1].",
-                ),
-            )
-        end
-        if !isnothing(PSY.get_operation_cost(plant))
-            throw(
-                IS.ConflictingInputsError(
-                    "Currently MarketBidCost is not supported for Hybrid Plants: " *
-                    "HybridPowerPlant $(plant_name) has an operation_cost.",
-                ),
-            )
-        end
-        for member in hybrid_members(sys, plant)
-            name = PSY.get_name(member)
-            D = typeof(member)
-            if !supported_member(member)
-                throw(
-                    IS.ConflictingInputsError(
-                        "Member $(name) of HybridPowerPlant $(plant_name) is a " *
-                        "$(nameof(D)); members are thermal units, renewable units, " *
-                        "storage and loads.",
-                    ),
-                )
-            end
-            if haskey(owners, IS.get_id(member))
-                throw(
-                    IS.ConflictingInputsError(
-                        "$(name) is a member of HybridPowerPlant " *
-                        "$(owners[IS.get_id(member)]) and of $(plant_name).",
-                    ),
-                )
-            end
-            owners[IS.get_id(member)] = plant_name
-            member_bus = PSY.get_bus(member)
-            if IS.get_id(member_bus) != IS.get_id(bus)
-                @warn "Member $(name) of HybridPowerPlant $(plant_name) is at bus " *
-                      "$(PSY.get_name(member_bus)); its injection is moved to the plant " *
-                      "bus $(PSY.get_name(bus))."
-            end
-            if !haskey(devices_template, nameof(D))
-                throw(
-                    IS.ConflictingInputsError(
-                        "Member $(name) of HybridPowerPlant $(plant_name) is a " *
-                        "$(nameof(D)), which has no device model in the template.",
-                    ),
-                )
-            end
-            formulation = get_formulation(devices_template[nameof(D)])
-            check_member_formulation(formulation, name, "HybridPowerPlant $(plant_name)")
-            check_load_formulation(member, formulation, plant)
-        end
-    end
-    return
-end
-
 ################################### Variables ##############################################
 
 function add_interconnection_variables!(
@@ -351,6 +242,66 @@ function add_interconnection_variables!(
     return
 end
 
+"The system balance a bus belongs to: its area under an area model, else its subnetwork."
+function balance_region(
+    network_model::NetworkModel{<:AbstractNetworkModel},
+    bus::PSY.ACBus,
+)
+    number = PNM.get_mapped_bus_number(get_network_reduction(network_model), bus)
+    for (reference, buses) in get_subnetworks(network_model)
+        if number in buses
+            return reference
+        end
+    end
+    throw(
+        IS.ConflictingInputsError(
+            "Bus $(PSY.get_name(bus)) is in no subnetwork of the network model.",
+        ),
+    )
+end
+balance_region(::NetworkModel{AreaBalanceNetworkModel}, bus::PSY.ACBus) =
+    PSY.get_name(PSY.get_area(bus))
+balance_region(::NetworkModel{AreaPTDFNetworkModel}, bus::PSY.ACBus) =
+    PSY.get_name(PSY.get_area(bus))
+
+"""
+Moving a member's injection to the plant bus must not move it to another system balance.
+Only active power is moved, so under a network model with reactive power every member has
+to sit on the plant bus.
+"""
+function check_members_in_region(
+    network_model::NetworkModel{T},
+    plant::PSY.HybridPowerPlant,
+    bus::PSY.ACBus,
+    members::Vector,
+) where {T <: AbstractNetworkModel}
+    region = balance_region(network_model, bus)
+    for member in members
+        member_bus = PSY.get_bus(member)
+        if balance_region(network_model, member_bus) != region
+            throw(
+                IS.ConflictingInputsError(
+                    "Member $(PSY.get_name(member)) of HybridPowerPlant " *
+                    "$(PSY.get_name(plant)) is outside the area or subnetwork of the plant " *
+                    "bus $(PSY.get_name(bus)): it is on bus $(PSY.get_name(member_bus)).",
+                ),
+            )
+        end
+        if network_has_reactive_power(T) && member_bus !== bus
+            throw(
+                IS.ConflictingInputsError(
+                    "Member $(PSY.get_name(member)) of HybridPowerPlant " *
+                    "$(PSY.get_name(plant)) is on another bus " *
+                    "($(PSY.get_name(member_bus))) than the plant bus " *
+                    "$(PSY.get_name(bus)). SharedInterconnection moves active power " *
+                    "only, so under $(nameof(T)) every member must sit on the plant bus.",
+                ),
+            )
+        end
+    end
+    return
+end
+
 """
 Move the members' injections to the interconnection bus: cancel each member's own injection
 at its bus and inject the plant's net flow at `bus`.
@@ -367,7 +318,8 @@ function move_injections_to_interconnection!(
     p_in = get_variable(container, ActivePowerInVariable, P)
     for plant in plants
         name = PSY.get_name(plant)
-        bus = interconnection_bus(sys, plant)
+        bus = PSY.get_bus(sys, plant)
+        check_members_in_region(network_model, plant, bus, hybrid_members(sys, plant))
         plant_targets =
             _bus_balance_targets(container, ActivePowerBalance, network_model, bus)
         for t in get_time_steps(container)
@@ -391,9 +343,9 @@ end
 
 ################################### Constraints ############################################
 
-# The device model splits the plant's reserve between the side that gives power and the
-# side that takes it. Up reserve is held as more output or as less input, down reserve as
-# less output or as more input, so an award can never push a side below zero.
+# Each award is split between the side that gives power and the side that takes it. Up
+# reserve is held as more output or as less input, down reserve as less output or as more
+# input, so an award can never push a side below zero.
 function add_interconnection_reserve_variables!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -459,9 +411,8 @@ function add_interconnection_constraints!(
         services = plant_services(container, devices_template, members)
         efficiency = plant_efficiency(PSY.get_interconnection_efficiency(plant))
         limits = interconnection_limits(container, plant)
-        # An unlimited side has no big-M of its own.
-        out_max = isfinite(limits.out.max) ? limits.out.max : HYBRID_PLANT_BIG_M
-        in_max = isfinite(limits.in.max) ? limits.in.max : HYBRID_PLANT_BIG_M
+        out_max = side_bound(limits.out.max, members, 1.0)
+        in_max = side_bound(limits.in.max, members, efficiency.in)
         for t in time_steps
             net = member_net_output(container, devices_template, members, t)
             out_up, out_down = JuMP.AffExpr(0.0), JuMP.AffExpr(0.0)
@@ -477,8 +428,7 @@ function add_interconnection_constraints!(
                 end
                 split[name, service_name, t] =
                     JuMP.@constraint(jump_model, r_out + r_in == awarded)
-                # Deployed share, with the device model's signs: + out up, + in down,
-                # - out down, - in up.
+                # Deployed share: + out up, + in down, - out down, - in up.
                 deployed = entry.deployed_fractions[t]
                 if is_up(entry)
                     JuMP.add_to_expression!(out_up, r_out)
@@ -523,47 +473,42 @@ function side_status(
     status = get_variable(container, ReservationVariable, PSY.HybridPowerPlant)[name, t]
     return status, 1.0 - status
 end
-
-# ponytail: fixed big-M (system base) for a plant with no limit on a side; derive it from
-# the members' ratings if such plants show up in real data.
-const HYBRID_PLANT_BIG_M = 1e3
-
-################################### Constructor ############################################
-
-reservation_flag(model::HybridPlantModel) = IOM.get_attribute(model, "reservation")::Bool
-
-function construct_plant!(
-    container::OptimizationContainer,
-    sys::PSY.System,
-    ::ArgumentConstructStage,
-    model::HybridPlantModel,
-    devices_template::DevicesModelContainer,
-    network_model::NetworkModel{<:AbstractNetworkModel},
+check_dual_support(::Type{<:ConstraintType}) = nothing
+check_dual_support(::Type{InterconnectionReserveConstraint}) = throw(
+    IS.InvalidValue(
+        "Duals of InterconnectionReserveConstraint are not available: its rows are " *
+        "sparse, one per plant, service and step.",
+    ),
 )
-    plants = sorted_hybrid_plants(sys)
-    if isempty(plants)
-        return
-    end
-    add_interconnection_variables!(container, plants, reservation_flag(model))
-    add_interconnection_reserve_variables!(container, sys, plants, devices_template)
-    move_injections_to_interconnection!(
-        container, sys, plants, devices_template, network_model)
-    return
-end
 
-function construct_plant!(
+function add_constraint_dual!(
     container::OptimizationContainer,
-    sys::PSY.System,
-    ::ModelConstructStage,
+    ::PSY.System,
     model::HybridPlantModel,
-    devices_template::DevicesModelContainer,
-    ::NetworkModel{<:AbstractNetworkModel},
 )
-    plants = sorted_hybrid_plants(sys)
-    if isempty(plants)
-        return
+    for constraint_type in get_duals(model)
+        check_dual_support(constraint_type)
+        constraint_keys = filter(
+            k ->
+                get_entry_type(k) === constraint_type &&
+                    get_component_type(k) === PSY.HybridPowerPlant,
+            IOM.get_constraint_keys(container),
+        )
+        if isempty(constraint_keys)
+            throw(
+                IS.InvalidValue(
+                    "No constraint of type $(nameof(constraint_type)) is stored for " *
+                    "HybridPowerPlant; cannot assign a dual variable.",
+                ),
+            )
+        end
+        for key in constraint_keys
+            add_dual_container!(
+                container, constraint_type, PSY.HybridPowerPlant,
+                axes(get_constraint(container, key))[1], get_time_steps(container);
+                meta = key.meta,
+            )
+        end
     end
-    add_interconnection_constraints!(
-        container, sys, plants, devices_template, reservation_flag(model))
     return
 end

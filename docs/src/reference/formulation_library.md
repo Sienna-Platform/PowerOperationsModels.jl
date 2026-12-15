@@ -785,9 +785,10 @@ one warning per device model that sets these attributes. A target with zero shor
 hard and can make a step infeasible: give the reservoir a nonzero `level_shortage_cost`, set
 the attribute to `false`, or pass the limit with a feedforward.
 
-## Storage and Hybrid Formulations
+## Storage Formulations
 
-There is exactly one concrete storage formulation and one concrete hybrid formulation.
+There is exactly one concrete storage formulation.
+A hybrid plant is a plant formulation, [`SharedInterconnection`](@ref plant_formulations), on top of the device models of its members.
 
 ### [`StorageDispatchWithReserves`](@id storage_math_model)
 
@@ -805,24 +806,16 @@ problem from the initial storage level in its data.
 | Argument | `ActivePowerInVariable`, `ActivePowerOutVariable`, `EnergyVariable`, `StorageEnergyOutput` (aux), `ReactivePowerVariable` (AC only); `ReservationVariable` if reserving; energy-target and cycling slacks if enabled; `InitialEnergyLevel` initial condition; `ActivePowerBalance ← ActivePowerOutVariable` (+1) and `← ActivePowerInVariable` (−1) |
 | Model    | `Output`/`InputActivePowerVariableLimitsConstraint`, `StateofChargeLimitsConstraint`, `EnergyBalanceConstraint`; optional `StateofChargeTargetConstraint`, `StorageCyclingCharge`/`Discharge`, regularization constraints; with services, the reserve coverage / charge / discharge constraints                                                     |
 
-### `HybridDispatchWithReserves`
-
-A single PCC with optional thermal, renewable, storage and load subcomponents. Attributes:
-`"reservation"`, `"storage_reservation"` (both default `true`), `"energy_target"`,
-`"regularization"` (default `false`). One constructor pair covers all eleven network models; the
-reactive-power pieces are added conditionally.
-
 ### The reserve trait axes
 
-Storage and hybrid reserve *expressions* are parametrized on three axes rather than duplicated as
+Storage reserve *expressions* are parametrized on three axes rather than duplicated as
 sibling singletons:
 
   - **Direction** — `PSY.ReserveUp` / `PSY.ReserveDown`
   - **Scale** — [`UnscaledReserve`](@ref) (raw multiplier) / [`DeployedReserve`](@ref) (scaled by `deployed_fraction`). Attach a `"deployed_fraction"` profile to the reserve to make the fraction vary over the horizon; the scalar field then scales that profile, and the profile alone applies no scaling until the scalar is set. The profile is a left-hand-side parameter ([`DeployedFractionParameter`](@ref)), written into constraints as fixed coefficients, so a simulation rebuilds the model every step: `rebuild_model` is switched to `true` with a warning.
   - **Side** — [`DischargeSide`](@ref) / [`ChargeSide`](@ref)
 
-giving eight instantiations each of `StorageReserveBalanceExpression{D,S,Sd}` and
-`HybridPCCReserveExpression{D,S,Sd}`. `Unscaled` is used for *assignment* constraints (what may be
+giving eight instantiations of `StorageReserveBalanceExpression{D,S,Sd}`. `Unscaled` is used for *assignment* constraints (what may be
 offered); `Deployed` for *energy-affecting* constraints (state-of-charge balance, cycling,
 regularization).
 
@@ -948,6 +941,43 @@ Template validation checks the plant model before anything is built.
 It rejects an available block member whose type has no `DeviceModel`, one that a device filter leaves out, and one under a formulation with no power variable, such as `FixedOutput`; an unavailable member is skipped.
 A block whose steam turbine takes HEAT, with no plant model in the template, fails validation too.
 
+### `SharedInterconnection`
+
+`SharedInterconnection` models a `PSY.HybridPowerPlant`: thermal units, renewable units, storage and loads behind one interconnection at the plant `bus`.
+Attach it with `set_plant_model!(template, HybridPowerPlant, SharedInterconnection)`.
+The members exchange power with the grid only through the interconnection, so the plant cancels each member's injection at its own bus and injects ``p^\text{out}_t - p^\text{in}_t`` at the plant bus.
+A member on another bus gets a warning at template validation.
+Every plant variable and row is keyed on `PSY.HybridPowerPlant`.
+
+| Piece                              | Rows                                                                                                                                                                                                                            |
+|:---------------------------------- |:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ActivePowerOutVariable`           | ``p^\text{out}_t \ge 0``, power given to the grid                                                                                                                                                                               |
+| `ActivePowerInVariable`            | ``p^\text{in}_t \ge 0``, power taken from the grid                                                                                                                                                                              |
+| `ReservationVariable`              | ``u_t \in \{0, 1\}``, 1 when the plant gives power; only with `"reservation"`                                                                                                                                                   |
+| `HybridPCCReserveVariable`         | ``r^\text{out}_{s,t}, r^\text{in}_{s,t} \ge 0``, the reserve of service ``s`` held on each side                                                                                                                                 |
+| `InterconnectionBalanceConstraint` | ``N_t + \sum_{s \in \text{up}} f_{s,t} (r^\text{out}_{s,t} - r^\text{in}_{s,t}) + \sum_{s \in \text{down}} f_{s,t} (r^\text{in}_{s,t} - r^\text{out}_{s,t}) = p^\text{out}_t / \eta^\text{out} - \eta^\text{in} p^\text{in}_t`` |
+| `InterconnectionReserveConstraint` | ``r^\text{out}_{s,t} + r^\text{in}_{s,t} = \sum_m r_{s,m,t}``, the members' awards in ``s``                                                                                                                                     |
+| `InterconnectionStatusConstraint`  | `out_ub`: ``p^\text{out}_t + \sum_{s \in \text{up}} r^\text{out}_{s,t} \le P^\text{out} u_t``; `out_lb`: ``p^\text{out}_t - \sum_{s \in \text{down}} r^\text{out}_{s,t} \ge P^\text{out,min} u_t``                              |
+|                                    | `in_ub`: ``p^\text{in}_t + \sum_{s \in \text{down}} r^\text{in}_{s,t} \le P^\text{in} (1 - u_t)``; `in_lb`: ``p^\text{in}_t - \sum_{s \in \text{up}} r^\text{in}_{s,t} \ge P^\text{in,min} (1 - u_t)``                          |
+
+``N_t`` is the members' net output: generation plus storage discharge, less storage charge and load.
+``f_{s,t}`` is the deployed fraction of service ``s``.
+``P^\text{out}`` and ``P^\text{in}`` are the plant's `output_active_power_limits` and `input_active_power_limits`, capped by its `interconnection_rating`; a side with no limit takes a bound that cannot bind, three times the members' power range (maximum output plus what storage can take), divided by ``\eta^\text{in}`` on the taking side.
+Each ``r^\\text{out}_{s,t}`` and ``r^\\text{in}_{s,t}`` is at most the service's `max_output_fraction` times that side's limit.
+``\eta`` is the plant's `interconnection_efficiency`.
+
+The members keep their reserve awards: each member is a contributing device of its services under its own device model, and the plant only decides on which interconnection side each award is held.
+Up reserve is held as more output or as less input, and down reserve as less output or as more input, so an award never moves a side below zero.
+The storage rows for reserves stay in `StorageDispatchWithReserves`.
+
+The `"reservation"` attribute (default `true`) adds ``u_t``; without it both sides use their limit at every step.
+Template validation refuses a plant with an `operation_cost`, an `interconnection_efficiency` outside ``(0, 1]``, a member of an unsupported type (loads must be `PowerLoad` units with a time series), a member in two hybrid plants, a member whose type has no `DeviceModel`, and a member under a formulation whose injection the plant cannot move.
+The supported member formulations are the thermal formulations, `RenewableFullDispatch`, `RenewableConstantPowerFactor`, `StorageDispatchWithReserves` and `StaticPowerLoad`.
+The build fails when a member's bus is in another area or subnetwork than the plant bus.
+Only active power is moved, so under a network model with reactive power the build also fails for a member that is not on the plant bus.
+Duals are available for the balance and status rows, not for the sparse reserve split.
+A system with hybrid plants and no plant model for them in the template gets a warning: its members are then dispatched with no interconnection limit.
+
 ## [Service Formulations](@id service_formulations)
 
 | Formulation                                            | Service type                | Argument stage                                                                                           | Model stage                                                |
@@ -976,7 +1006,7 @@ Reserve contributions reach a device through `get_expression_type_for_reserve`: 
 renewable and hydro an up-reserve enters `ActivePowerRangeExpressionUB` (+1) and a down-reserve
 `ActivePowerRangeExpressionLB` (−1); a controllable load is the inverse (an up-reserve is committed
 shed, entering `ActivePowerRangeExpressionLB` with −1, and a down-reserve is committed extra
-consumption, entering `ActivePowerRangeExpressionUB` with +1); storage and hybrid instead route
+consumption, entering `ActivePowerRangeExpressionUB` with +1); storage instead routes
 everything into `TotalReserveOffering`. Any other device type hits an error — sources, condensers and shunts
 cannot contribute to a reserve.
 
@@ -1107,7 +1137,7 @@ side of storage, the import side of a `Source`, and controllable loads use `Decr
 willingness-to-pay curve is concave. A plain time series `CostCurve` that is not an offer uses
 `CostCurveSense` and the `PiecewiseLinearBlockCostCurve` variables. Only the dispatch
 formulations of thermal, renewable and hydro units support it; unit commitment, controllable
-loads, `StorageCost` and `HybridSystem` throw an `ArgumentError`.
+loads and `StorageCost` throw an `ArgumentError`.
 
 ## [When to use `meta` versus a new key type](@id meta_vs_key_type)
 
@@ -1150,7 +1180,7 @@ Most metas fall into a small number of families:
 | Terminal                    | `"from"`, `"to"`                                                                                                      | `HVDCDCControlConstraint`, `CurrentLimitConstraint`, `HVDCVSCApparentPowerLimitConstraint`, `RegulatedVoltageMagnitude` on VSC/LCC                                                  |
 | Voltage coordinate          | `"va"`, `"vm"` (ACP); `"vi"`, `"vr"` (ACR/IVR)                                                                        | `ReferenceBusConstraint`                                                                                                                                                            |
 | Active vs reactive          | `"P"`, `"Q"`                                                                                                          | `SystemBalanceSlackUp` / `SystemBalanceSlackDown` on the AC models (positional)                                                                                                     |
-| Per-instance                | `meta = get_service_name(model)`, `"$(typeof(service))_$(name)"`                                                      | Services, and the storage/hybrid reserve families — these are **not** a fixed vocabulary                                                                                            |
+| Per-instance                | `meta = get_service_name(model)`, `"$(typeof(service))_$(name)"`                                                      | Services, and the storage and hybrid plant reserve families — these are **not** a fixed vocabulary                                                                                  |
 
 !!! note "`HVDCPowerBalance` is two different types"
     

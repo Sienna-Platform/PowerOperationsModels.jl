@@ -1,5 +1,5 @@
-# Objectives of the HybridSystem device model (HybridDispatchWithReserves), recorded on
-# 2026-12-14 before its removal: RTS-GMLC, six hourly steps, HiGHS with a zero MIP gap.
+# Objectives of the HybridSystem device model (HybridDispatchWithReserves at POM 63efddbc),
+# recorded on 2026-12-14: RTS-GMLC, six hourly steps, HiGHS with a zero MIP gap.
 # Keys are the case labels of test_plant_hybrid.jl.
 const HYBRID_PLANT_REGRESSION = Dict{String, Float64}(
     "copper plate, loose limits" => 149406.23052100078,
