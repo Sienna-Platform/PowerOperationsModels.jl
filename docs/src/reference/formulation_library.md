@@ -887,6 +887,24 @@ The parameter values are constant within a single build; updating them across so
 sampling, countdown projection) is simulation-runtime functionality that lives outside this
 package.
 
+### Line outages
+
+An outage event on a `PSY.Line` gets the same two parameters but no outage constraint.
+A line whose [`AvailableStatusParameter`](@ref) is 0 at a step is removed from the network topology at that step, so the flows on the other branches reroute.
+A line that also carries an `"available"` series is out wherever either one says so.
+As with a schedule, the outage applies whether or not the template has a device model for the line, and also when a `device_filter` excludes it.
+
+| Network model                                                 | Line outage events                  |
+|:------------------------------------------------------------- |:----------------------------------- |
+| `PTDFNetworkModel`, `AreaPTDFNetworkModel`, `DCPNetworkModel` | Supported                           |
+| `CopperPlateNetworkModel`, `AreaBalanceNetworkModel`          | Ignored with a warning              |
+| Every other network model                                     | Rejected with an error at the build |
+
+  - A model built for recurrent solves sets `rebuild_model = true`, because an outage changes the shape of the model. The simulation must write the event parameters of a step before it rebuilds the model for that step.
+  - Islands are not modeled. An outage that cuts in-service injectors or HVDC lines off from every reference bus fails the rebuild with an error that lists them. An outage event on those injectors does not prevent the error; an `"available"` series that is 0 at the same steps does.
+  - Power flow evaluations cannot be combined with line outage events.
+  - An event model applies to every outage attribute of its contingency type in the emulator's system, including those attached to lines as security-constrained contingencies. Use a different contingency type to keep the two apart.
+
 ## [Service Formulations](@id service_formulations)
 
 | Formulation                                            | Service type                | Argument stage                                                                                           | Model stage                                                |

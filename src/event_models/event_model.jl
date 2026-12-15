@@ -123,7 +123,8 @@ and time-series mapping. Attach to a template with
 Outage events are applied by a simulation with an emulation model. The simulation fills
 `attribute_device_map` (outage attribute id → device type → device names) from the
 emulator's system with [`discover_event_attribute_device_map`](@ref) before any model is
-built; each model's build then distributes the event to the matching `DeviceModel`s.
+built; each model's build then distributes the event to the matching `DeviceModel`s. An event
+on a line needs no `DeviceModel`: it removes the line from the network topology.
 Events take their outages from the emulator's system only: outage attributes in a decision
 model's own system do not affect events (they may serve other formulations, such as
 security-constrained ones).
@@ -223,6 +224,35 @@ function _for_each_event_devices(f::Function, devices, device_model::DeviceModel
         devices_with_attributes = [d for d in devices if PSY.get_name(d) in names]
         isempty(devices_with_attributes) && continue
         f(devices_with_attributes, event_model)
+    end
+    return
+end
+
+function _event_device_types(event_model::EventModel)
+    device_types = Set{DataType}()
+    for per_type in values(get_attribute_device_map(event_model))
+        union!(device_types, keys(per_type))
+    end
+    return device_types
+end
+
+function _for_each_event_branches(
+    f::Function,
+    template::PowerOperationsProblemTemplate,
+    sys::PSY.System,
+)
+    branches_modeled(get_network_formulation(template)) || return
+    for event_model in get_event_models(template)
+        for D in filter(_acts_through_topology, _event_device_types(event_model))
+            key = EventKey(get_event_type(event_model), D)
+            names = _event_device_names(key, event_model)
+            branches = D[
+                b for b in PSY.get_available_components(D, sys) if
+                PSY.get_name(b) in names
+            ]
+            isempty(branches) && continue
+            f(branches, event_model)
+        end
     end
     return
 end

@@ -273,11 +273,19 @@ function _build_ptdf(
     return model, status, log
 end
 
+_schedule_catalog(sys) =
+    IOM.ScheduleCatalog(PSY.get_system_uuid(sys), IOM.schedule_candidates(sys))
+
+# The scheduled components of `sys` under a template that models every device type the
+# schedule tests use and has no event models.
+_scheduled_outages(sys, catalog = _schedule_catalog(sys)) =
+    POM.scheduled_components(get_thermal_dispatch_template_network(), sys, catalog)
+
 # The Ybus of `sys` with `closed_switches` closed and the buses of the scheduled branches kept,
 # as a prebuilt source built with the schedules has them.
 function _scheduled_ybus(
     sys,
-    scheduled = POM.topology_schedule_components(sys);
+    scheduled = _scheduled_outages(sys);
     closed_switches = POM.get_scheduled_switches(scheduled),
 )
     return PNM.Ybus(

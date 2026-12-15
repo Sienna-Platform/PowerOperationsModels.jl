@@ -140,7 +140,7 @@ end
 The scheduled components a formulation's base network reads: it closes the scheduled
 switches and keeps the buses of scheduled branches out of reductions. Only formulations that
 resolve a `PNM.TopologySequence` read them; every other formulation ignores branch
-schedules, so its base network holds each switch in its data state.
+outages, so its base network holds each switch in its data state.
 =#
 _network_scheduled_components(::Type{<:AbstractNetworkModel}, ::ScheduledComponents) =
     ScheduledComponents()

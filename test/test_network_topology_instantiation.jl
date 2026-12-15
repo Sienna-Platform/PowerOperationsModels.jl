@@ -95,7 +95,7 @@ end
     set_device_model!(template, PSY.DiscreteControlledACBranch, StaticBranch)
     _, status, log = _build_ptdf(sys; template = template)
     @test status == IOM.ModelBuildStatus.FAILED
-    @test occursin("topology_schedule_components", log)
+    @test occursin("scheduled switches it leaves open", log)
 end
 
 _exempt_buses(ybus) =
@@ -119,11 +119,7 @@ _exempt_buses(ybus) =
             by = PSY.get_name,
         ),
     )
-    scheduled = POM.ScheduledComponents(
-        PSY.Component[branch],
-        PSY.DiscreteControlledACBranch[],
-        PSY.ACTransmission[branch],
-    )
+    scheduled = POM.ScheduledComponents([branch])
     ends = PNM.get_arc_tuple(branch)
     ybus = POM._build_ybus(source, sys, Int[], scheduled)
     @test issubset(ends, PNM.get_bus_axis(ybus))
@@ -155,11 +151,7 @@ end
 
 @testset "A prebuilt source keeping a scheduled 3WT's available windings is accepted" begin
     sys, trf = _sys_with_isolated_winding_bus()
-    scheduled = POM.ScheduledComponents(
-        PSY.Component[trf],
-        PSY.DiscreteControlledACBranch[],
-        PSY.ACTransmission[trf],
-    )
+    scheduled = POM.ScheduledComponents([trf])
     ybus = PNM.Ybus(
         sys;
         network_reductions = PNM.NetworkReduction[PNM.RadialReduction()],
@@ -174,7 +166,7 @@ end
 @testset "A prebuilt source built with the schedules is accepted and replayed" begin
     pattern = h -> Float64(!(h in _OUT_STEPS))
     sys, _ = _sys_with_scheduled_switch(pattern)
-    scheduled = POM.topology_schedule_components(sys)
+    scheduled = _scheduled_outages(sys)
     ybus = _scheduled_ybus(sys, scheduled)
     model = _ptdf_model(sys; template = _prebuilt_source_template(ybus))
     nm = _network_model(model)
@@ -349,7 +341,7 @@ end
 @testset "A prebuilt source closing a switch with no schedule is rejected" begin
     sys, tie = _sys_with_scheduled_switch()
     spare = _add_open_switch!(sys, "spare", PSY.get_arc(tie))
-    scheduled = POM.topology_schedule_components(sys)
+    scheduled = _scheduled_outages(sys)
     @test PSY.get_name.(POM.get_scheduled_switches(scheduled)) == ["tie"]
     ybus = _scheduled_ybus(sys, scheduled; closed_switches = [tie, spare])
     _, status, log = _build_ptdf(sys; template = _prebuilt_source_template(ybus))

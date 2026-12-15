@@ -17,64 +17,31 @@ IOM.get_system_uuid(sys::PSY.System) = PSY.get_system_uuid(sys)
 
 Every device of `sys`, available or not, that carries an [`AVAILABLE_SCHEDULE`](@ref) time
 series or, for switches, a [`BRANCH_STATUS_SCHEDULE`](@ref) time series; the series' values
-are never read. A model keeps the result in its `IOM.ScheduleCatalog`; pass it to
-[`topology_schedule_components`](@ref) to derive the scheduled components without probing
-the time series store again, for instance after availabilities change.
+are never read. A model keeps the result in its `IOM.ScheduleCatalog`, from which
+[`scheduled_components`](@ref) selects the devices available at the time of its call.
 
-A `BRANCH_STATUS_SCHEDULE` series on a device that is not a switch is an error raised by
-this scan; the `candidates` form of [`topology_schedule_components`](@ref) does not check
-for it.
+A `BRANCH_STATUS_SCHEDULE` series on a device that is not a switch is an error.
 """
 function IOM.schedule_candidates(sys::PSY.System)
     candidates = IS.InfrastructureSystemsComponent[]
     for device in PSY.get_components(PSY.Device, sys)
-        if _has_branch_status_schedule(device) ||
-           PSY.has_time_series(device, AVAILABLE_SCHEDULE)
-            push!(candidates, device)
-        end
+        _carries_schedule(device) && push!(candidates, device)
     end
     return candidates
 end
 
-"""
-    topology_schedule_components(sys::PSY.System)
-    topology_schedule_components(sys::PSY.System, candidates)
-
-Collect the scheduled components of `sys`: the available members of `candidates`, which
-default to `IOM.schedule_candidates(sys)`. With `candidates` given, the time series
-store is probed only to tell which candidate switches carry a branch status series;
-availabilities are read at the time of the call.
-
-Returns a [`ScheduledComponents`](@ref) holding every available candidate.
-
-A `BRANCH_STATUS_SCHEDULE` series on a device that is not a switch is an error.
-"""
-topology_schedule_components(sys::PSY.System) =
-    topology_schedule_components(sys, IOM.schedule_candidates(sys))
-
-function topology_schedule_components(
-    ::PSY.System,
-    candidates::AbstractVector{<:IS.InfrastructureSystemsComponent},
-)
-    components = PSY.Component[]
-    scheduled_switches = PSY.DiscreteControlledACBranch[]
-    scheduled_branches = PSY.ACTransmission[]
-    for device in candidates
-        PSY.get_available(device) || continue
-        push!(components, device)
-        _push_scheduled_branch!(scheduled_branches, device)
-        _push_scheduled_switch!(scheduled_switches, device)
-    end
-    return ScheduledComponents(components, scheduled_switches, scheduled_branches)
-end
+_carries_schedule(device::PSY.Device) =
+    _has_branch_status_schedule(device) || PSY.has_time_series(device, AVAILABLE_SCHEDULE)
 
 """
     scheduled_components(model)
 
-[`topology_schedule_components`](@ref) of the model's system from the model's
-`IOM.ScheduleCatalog`: the scheduled components available now, the scheduled switches and
-the scheduled branches. `components` leaves out the static injectors whose type has no
-device model in the model's template, so their schedules are never read.
+The components of the model's system whose status can change over the time steps, as a
+[`ScheduledComponents`](@ref): the available components that carry a schedule, from the
+model's `IOM.ScheduleCatalog`, and the available branches that an event model of the template
+can take out. Leaves out the static injectors and HVDC lines whose type has no device model in
+the model's template, so their schedules are never read. An AC branch is included with or
+without a device model, because its outage acts on the network.
 """
 scheduled_components(model::IOM.AbstractOptimizationModel) = scheduled_components(
     get_template(model),
@@ -82,34 +49,26 @@ scheduled_components(model::IOM.AbstractOptimizationModel) = scheduled_component
     IOM.get_schedule_catalog!(model),
 )
 
-# The scheduled components of `sys` from the candidates of `catalog`, available now and read
-# by `template`.
-scheduled_components(
+# The scheduled components of `sys`, with the schedules from the candidates of `catalog`.
+function scheduled_components(
     template::PowerOperationsProblemTemplate,
     sys::PSY.System,
     catalog::IOM.ScheduleCatalog,
-) = scheduled_components(
-    template,
-    topology_schedule_components(sys, IOM.get_candidates(catalog)),
 )
-
-# The members of `available`, a `topology_schedule_components` result, whose schedules
-# `template` reads.
-function scheduled_components(
-    template::PowerOperationsProblemTemplate,
-    available::ScheduledComponents,
-)
-    return ScheduledComponents(
-        filter(c -> _reads_schedule(template, c), get_scheduled_components(available)),
-        get_scheduled_switches(available),
-        get_scheduled_branches(available),
-    )
+    components = PSY.Component[
+        c for c in IOM.get_candidates(catalog) if
+        PSY.get_available(c) && _reads_schedule(template, c)
+    ]
+    _for_each_event_branches(template, sys) do branches, _
+        append!(components, branches)
+    end
+    return ScheduledComponents(components)
 end
 
-_push_scheduled_branch!(_, ::IS.InfrastructureSystemsComponent) = nothing
+_push_scheduled_branch!(_, ::PSY.Component) = nothing
 _push_scheduled_branch!(branches, branch::PSY.ACTransmission) = push!(branches, branch)
 
-_push_scheduled_switch!(_, ::IS.InfrastructureSystemsComponent) = nothing
+_push_scheduled_switch!(_, ::PSY.Component) = nothing
 
 function _push_scheduled_switch!(switches, switch::PSY.DiscreteControlledACBranch)
     _has_branch_status_schedule(switch) && push!(switches, switch)
@@ -560,8 +519,10 @@ function fill_component_status_parameters!(
     components::Vector{PSY.Component},
     initial_time::Dates.DateTime,
 )
-    branches, injectors =
-        compute_component_statuses(components, status_window(container, initial_time))
+    branches, injectors = compute_component_statuses(
+        filter(_carries_schedule, components),
+        status_window(container, initial_time),
+    )
     _write_status_parameters!(container, BranchStatusParameter, branches)
     _write_status_parameters!(container, InjectorStatusParameter, injectors)
     return
@@ -642,9 +603,10 @@ _is_status_parameter_key(::ParameterKey{<:ComponentStatusParameter}) = true
 _is_status_parameter_key(::IOM.OptimizationContainerKey) = false
 
 """
-Add the component status parameters of `scheduled`, a [`scheduled_components`](@ref) result,
-at build time. On a rebuild the containers already hold the values written for the new
-window by `IOM.update_model_parameters!`, so they are left as they are.
+Add the component status parameters of the members of `scheduled`, a
+[`scheduled_components`](@ref) result, that carry a schedule, at build time. On a rebuild
+the containers already hold the values written for the new window by `IOM.update_model_parameters!`,
+so they are left as they are.
 """
 function construct_component_status_parameters!(
     container::OptimizationContainer,

@@ -2,9 +2,8 @@
 Concrete implementations of `instantiate_network_model!` for specific network formulations.
 
 A POM model instantiates its network through `_instantiate_network_model!`, passing the
-[`scheduled_components`](@ref) derived from the model's `IOM.ScheduleCatalog`. IOM's
-`instantiate_network_model!(network_model, branch_models, service_models, number_of_steps, sys)`
-remains available and scans the system itself. Each `_instantiate_network_model!` method
+[`scheduled_components`](@ref) derived from the model's `IOM.ScheduleCatalog` and the event
+models of its template. Each `_instantiate_network_model!` method
 handles the formulation-specific setup: computing PTDF/MODF matrices,
 discovering subnetworks, applying network reductions, etc.
 """
@@ -313,8 +312,8 @@ function _validate_prebuilt_exceptions(
 end
 
 # Scheduled topology changes are resolved against the base network, so a prebuilt source
-# must close exactly the switches the build closes, the scheduled ones, and keep every bus a
-# scheduled branch touches; otherwise the scheduled rows would be computed on a different
+# must close exactly the switches the build closes, the scheduled ones, and keep every bus of
+# a branch that can go out; otherwise the rows of its outages would be computed on a different
 # network. A switch closed in the source but not scheduled would conduct at every step
 # although its data leaves it open.
 function _validate_prebuilt_topology(
@@ -336,10 +335,11 @@ function _validate_prebuilt_topology(
             "The prebuilt network source was not built on the network this model follows \
              (scheduled switches it leaves open: $(missing_switches); switches it closes \
              without a branch status schedule this model follows: $(extra_switches); buses of \
-             scheduled branches it reduced away: $(missing_buses)). Build its Ybus with \
-             `PNM.Ybus(sys; closed_switches, irreducible_components)` from \
-             `topology_schedule_components(sys)`: close its scheduled switches, select its \
-             scheduled branches as irreducible buses, and close no other switch.",
+             branches with a schedule or an outage event it reduced away: $(missing_buses)). \
+             Build its Ybus with `PNM.Ybus(sys; closed_switches, irreducible_components)`: \
+             close the available switches that carry a \"$(BRANCH_STATUS_SCHEDULE)\" time \
+             series and no other switch, and select the available AC branches with a \
+             schedule or an outage event as irreducible components.",
         ),
     )
 end
@@ -406,11 +406,11 @@ function _derive_contingency_matrix(
     return modf
 end
 
-# HVDC line schedules act on the lines' own variables, so only AC branches change the topology.
+# HVDC line outages act on the lines' own variables, so only AC branches change the topology.
 _has_scheduled_branches(scheduled::ScheduledComponents) =
     !isempty(get_scheduled_branches(scheduled))
 
-# The low-rank matrix scheduled topologies are resolved on: the contingency matrix when the
+# The low-rank matrix the step topologies are resolved on: the contingency matrix when the
 # model has one, so both share their factorization and row caches.
 _topology_matrix(core, sys, contingency_matrix::PNM.VirtualMODF) = contingency_matrix
 _topology_matrix(core, sys, ::NoContingencyMatrix) =
@@ -485,24 +485,6 @@ function _instantiate_network_model!(
         get_service_models(template),
         get_system(model),
         scheduled,
-    )
-    return
-end
-
-# Without a model there is no schedule catalog, so the system is scanned here.
-function IOM.instantiate_network_model!(
-    model::NetworkModel,
-    branch_models::BranchModelContainer,
-    service_models::ServicesModelContainer,
-    ::Int,
-    sys::PSY.System,
-)
-    _instantiate_network_model!(
-        model,
-        branch_models,
-        service_models,
-        sys,
-        topology_schedule_components(sys),
     )
     return
 end
@@ -645,9 +627,9 @@ function _ptdf_network_data(
     if _has_scheduled_branches(scheduled) && !isempty(PNM.get_dist_slack(matrix))
         throw(
             IS.ConflictingInputsError(
-                "Branch schedules cannot be combined with a distributed slack: rows for \
-                 scheduled topologies are referenced to the reference buses. Build the \
-                 VirtualPTDF without `dist_slack`.",
+                "Branch schedules and line outage events cannot be combined with a \
+                 distributed slack: rows for the resulting topologies are referenced to \
+                 the reference buses. Build the VirtualPTDF without `dist_slack`.",
             ),
         )
     end
