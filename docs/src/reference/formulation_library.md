@@ -955,13 +955,14 @@ Every plant variable and row is keyed on `PSY.HybridPowerPlant`.
 | `ActivePowerInVariable`            | ``p^\text{in}_t \ge 0``, power taken from the grid                                                                                                                                                                              |
 | `ReservationVariable`              | ``u_t \in \{0, 1\}``, 1 when the plant gives power; only with `"reservation"`                                                                                                                                                   |
 | `HybridPCCReserveVariable`         | ``r^\text{out}_{s,t}, r^\text{in}_{s,t} \ge 0``, the reserve of service ``s`` held on each side                                                                                                                                 |
-| `InterconnectionBalanceConstraint` | ``N_t + \sum_{s \in \text{up}} f_{s,t} (r^\text{out}_{s,t} - r^\text{in}_{s,t}) + \sum_{s \in \text{down}} f_{s,t} (r^\text{in}_{s,t} - r^\text{out}_{s,t}) = p^\text{out}_t / \eta^\text{out} - \eta^\text{in} p^\text{in}_t`` |
+| `InterconnectionBalanceConstraint` | ``N_t + \sum_{s \in \text{up}} f_{s,t} (r^\text{out}_{s,t} + r^\text{in}_{s,t}) - \sum_{s \in \text{down}} f_{s,t} (r^\text{out}_{s,t} + r^\text{in}_{s,t}) = p^\text{out}_t / \eta^\text{out} - \eta^\text{in} p^\text{in}_t`` |
 | `InterconnectionReserveConstraint` | ``r^\text{out}_{s,t} + r^\text{in}_{s,t} = \sum_m r_{s,m,t}``, the members' awards in ``s``                                                                                                                                     |
 | `InterconnectionStatusConstraint`  | `out_ub`: ``p^\text{out}_t + \sum_{s \in \text{up}} r^\text{out}_{s,t} \le P^\text{out} u_t``; `out_lb`: ``p^\text{out}_t - \sum_{s \in \text{down}} r^\text{out}_{s,t} \ge P^\text{out,min} u_t``                              |
 |                                    | `in_ub`: ``p^\text{in}_t + \sum_{s \in \text{down}} r^\text{in}_{s,t} \le P^\text{in} (1 - u_t)``; `in_lb`: ``p^\text{in}_t - \sum_{s \in \text{up}} r^\text{in}_{s,t} \ge P^\text{in,min} (1 - u_t)``                          |
 
 ``N_t`` is the members' net output: generation plus storage discharge, less storage charge and load.
-``f_{s,t}`` is the deployed fraction of service ``s``.
+``f_{s,t}`` is the deployed fraction of service ``s``: the share of each award expected to be called.
+A called up award raises the net output on either side, as more output or as less input, and a called down award lowers it.
 ``P^\text{out}`` and ``P^\text{in}`` are the plant's `output_active_power_limits` and `input_active_power_limits`, capped by its `interconnection_rating`; a side with no limit takes a bound that cannot bind, three times the members' power range (maximum output plus what storage can take), divided by ``\eta^\text{in}`` on the taking side.
 Each ``r^\\text{out}_{s,t}`` and ``r^\\text{in}_{s,t}`` is at most the service's `max_output_fraction` times that side's limit.
 ``\eta`` is the plant's `interconnection_efficiency`.

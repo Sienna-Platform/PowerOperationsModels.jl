@@ -25,16 +25,19 @@ _hybrid_reserves(sys) = [
 # limits in MW; the RTS system base is 100 MVA.
 function _plant_system(;
     thermal, reserves, out_max, in_max, load = false, must_run = false,
-    efficiency = nothing, deployed = 0.0)
+    efficiency = nothing, deployed = 0.0, renewable = true)
     sys = _rts_for_hybrid()
     _set_deployed!(sys, deployed)
     bus = PSY.get_component(PSY.ACBus, sys, "Chuhsi")
     battery = _build_hybrid_storage(bus, 4.0, 2.0, 0.93, 0.93)
     PSY.add_component!(sys, battery)
-    members = PSY.Component[
-        battery,
-        PSY.get_component(PSY.StaticInjection, sys, _PLANT_MEMBER_NAMES.renewable),
-    ]
+    members = PSY.Component[battery]
+    if renewable
+        push!(
+            members,
+            PSY.get_component(PSY.StaticInjection, sys, _PLANT_MEMBER_NAMES.renewable),
+        )
+    end
     if load
         push!(members, PSY.get_component(PSY.PowerLoad, sys, _PLANT_MEMBER_NAMES.load))
     end
@@ -248,7 +251,7 @@ end
         @test JuMP.coefficient(rows["out_lb"], r_out) == (up ? 0.0 : -1.0)
         @test JuMP.coefficient(rows["in_ub"], r_in) == (up ? 0.0 : 1.0)
         @test JuMP.coefficient(balance.func, r_out) ≈ (up ? 0.25 : -0.25)
-        @test JuMP.coefficient(balance.func, r_in) ≈ (up ? -0.25 : 0.25)
+        @test JuMP.coefficient(balance.func, r_in) ≈ (up ? 0.25 : -0.25)
         split =
             JuMP.constraint_object(
                 IOM.get_constraint(container, POM.InterconnectionReserveConstraint, P)[
@@ -260,6 +263,50 @@ end
         @test length(JuMP.linear_terms(split)) == 4
     end
     @test POM.solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+end
+
+# A battery and a load: the plant takes power, so its awards are held on the in side. The
+# reference is the battery's own deployed reserve, from the storage formulation.
+@testset "Deployed reserve moves the interconnection flow as it moves the members" begin
+    sys, plant = _plant_system(; thermal = false, renewable = false, reserves = true,
+        load = true, out_max = 1000.0, in_max = 1000.0, deployed = 0.3)
+    model = _solve(_plant_template(POM.CopperPlateNetworkModel, sys; reserves = true), sys)
+    container = IOM.get_optimization_container(model)
+    P, S = PSY.HybridPowerPlant, PSY.EnergyReservoirStorage
+    name = PSY.get_name(plant)
+    battery =
+        PSY.get_name(only(PSY.get_associated_components(sys, plant; component_type = S)))
+    p_out = IOM.get_variable(container, POM.ActivePowerOutVariable, P)
+    p_in = IOM.get_variable(container, POM.ActivePowerInVariable, P)
+    discharge = IOM.get_variable(container, POM.ActivePowerOutVariable, S)
+    charge = IOM.get_variable(container, POM.ActivePowerInVariable, S)
+    deployed(direction, side) = IOM.get_expression(
+        container,
+        POM.StorageReserveBalanceExpression{direction, POM.DeployedReserve, side},
+        S)
+    up_out = deployed(PSY.ReserveUp, POM.DischargeSide)
+    down_out = deployed(PSY.ReserveDown, POM.DischargeSide)
+    up_in = deployed(PSY.ReserveUp, POM.ChargeSide)
+    down_in = deployed(PSY.ReserveDown, POM.ChargeSide)
+    load_parameter =
+        IOM.get_parameter(container, POM.ActivePowerTimeSeriesParameter, PSY.PowerLoad)
+    load_refs = IOM.get_parameter_column_refs(load_parameter, _PLANT_MEMBER_NAMES.load)
+    load_multiplier = IOM.get_multiplier_array(load_parameter)
+    held_in = IOM.get_variable(container, POM.HybridPCCReserveVariable{POM.ChargeSide}, P)
+    takes_with_reserve = false
+    for t in axes(p_out)[2]
+        gives = JuMP.value(
+            discharge[battery, t] + up_out[battery, t] - down_out[battery, t])
+        takes = JuMP.value(charge[battery, t] + down_in[battery, t] - up_in[battery, t])
+        load = load_multiplier[_PLANT_MEMBER_NAMES.load, t] * load_refs[t]
+        flow = JuMP.value(p_out[name, t]) - JuMP.value(p_in[name, t])
+        @test isapprox(flow, gives - takes + load; atol = 1e-6)
+        held = sum(
+            (JuMP.value(v) for (k, v) in held_in.data if k[1] == name && k[3] == t);
+            init = 0.0)
+        takes_with_reserve |= JuMP.value(p_in[name, t]) > 1e-3 && held > 1e-3
+    end
+    @test takes_with_reserve
 end
 
 @testset "A member on another bus is warned about" begin

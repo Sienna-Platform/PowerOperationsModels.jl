@@ -428,18 +428,19 @@ function add_interconnection_constraints!(
                 end
                 split[name, service_name, t] =
                     JuMP.@constraint(jump_model, r_out + r_in == awarded)
-                # Deployed share: + out up, + in down, - out down, - in up.
+                # A deployed up award raises the net output on either side: more output
+                # or less input. A down award lowers it.
                 deployed = entry.deployed_fractions[t]
                 if is_up(entry)
                     JuMP.add_to_expression!(out_up, r_out)
                     JuMP.add_to_expression!(in_up, r_in)
                     JuMP.add_to_expression!(net, deployed, r_out)
-                    JuMP.add_to_expression!(net, -deployed, r_in)
+                    JuMP.add_to_expression!(net, deployed, r_in)
                 else
                     JuMP.add_to_expression!(out_down, r_out)
                     JuMP.add_to_expression!(in_down, r_in)
                     JuMP.add_to_expression!(net, -deployed, r_out)
-                    JuMP.add_to_expression!(net, deployed, r_in)
+                    JuMP.add_to_expression!(net, -deployed, r_in)
                 end
             end
             balance[name, t] = JuMP.@constraint(
