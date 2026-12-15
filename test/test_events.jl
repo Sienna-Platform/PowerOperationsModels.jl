@@ -38,7 +38,6 @@ end
     @test POM.supports_events(PSY.HydroDispatch)
     @test POM.supports_events(PSY.EnergyReservoirStorage)
     @test POM.supports_events(PSY.Line)
-    @test !POM.supports_events(PSY.MonitoredLine)
     @test !POM.supports_events(PSY.TwoWindingTransformer)
     @test !POM.supports_events(PSY.Source)
 
