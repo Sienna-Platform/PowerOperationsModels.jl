@@ -127,6 +127,8 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
     _check_contributing_devices(template)
     _check_security_constrained_network(template.branches, network_model)
     _check_security_constrained_reserves(get_service_models(template), network_model)
+    check_hybrid_members_in_contingency_reserves(
+        system, get_plant_models(template), get_service_models(template))
     _check_security_constrained_phase_control(template.branches, network_model)
     _check_voltage_regulation_conflicts!(template, system, network_model)
     _check_branch_rating_time_series_formulation!(template.branches, system)

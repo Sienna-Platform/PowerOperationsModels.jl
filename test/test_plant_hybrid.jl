@@ -25,7 +25,7 @@ _hybrid_reserves(sys) = [
 # limits in MW; the RTS system base is 100 MVA.
 function _plant_system(;
     thermal, reserves, out_max, in_max, load = false, must_run = false,
-    efficiency = nothing, deployed = 0.0, renewable = true)
+    efficiency = nothing, deployed = 0.0, renewable = true, reactive_limits = nothing)
     sys = _rts_for_hybrid()
     _set_deployed!(sys, deployed)
     bus = PSY.get_component(PSY.ACBus, sys, "Chuhsi")
@@ -52,6 +52,7 @@ function _plant_system(;
         output_active_power_limits = _plant_limits(out_max),
         input_active_power_limits = _plant_limits(in_max),
         interconnection_efficiency = efficiency,
+        reactive_power_limits = reactive_limits,
     )
     for member in members
         PSY.clear_services!(member)
@@ -543,6 +544,114 @@ end
     template = _plant_template(POM.CopperPlateNetworkModel, sys; reserves = false)
     @test_throws r"bare_load.*time series" POM.validate_plant_model(
         _plant_model(template), sys, POM.get_device_models(template))
+
+    # Any series is not enough: the plant reads the one the device model names.
+    sys, _ = _plant_system(; thermal = false, reserves = false, load = true,
+        out_max = 1000.0, in_max = 1000.0)
+    template = _plant_template(POM.CopperPlateNetworkModel, sys; reserves = false)
+    POM.set_device_model!(
+        template,
+        POM.DeviceModel(PSY.PowerLoad, POM.StaticPowerLoad;
+            time_series_names = Dict(
+                POM.ActivePowerTimeSeriesParameter => "another_series"),
+        ),
+    )
+    @test_throws r"Clark.*another_series" POM.validate_plant_model(
+        _plant_model(template), sys, POM.get_device_models(template))
+end
+
+@testset "A member its device model filters out is refused" begin
+    sys, _ = _plant_system(; thermal = false, reserves = false, out_max = 1000.0,
+        in_max = 1000.0)
+    template = _plant_template(POM.CopperPlateNetworkModel, sys; reserves = false)
+    POM.set_device_model!(
+        template,
+        POM.DeviceModel(PSY.RenewableDispatch, POM.RenewableFullDispatch;
+            attributes = Dict(
+                "device_filter" => make_selector(
+                    x -> PSY.get_name(x) != _PLANT_MEMBER_NAMES.renewable,
+                    PSY.RenewableDispatch),
+            ),
+        ),
+    )
+    @test_throws r"317_WIND_1.*not among the components of its DeviceModel" POM.validate_plant_model(
+        _plant_model(template), sys, POM.get_device_models(template))
+end
+
+@testset "Hybrid plants that share a name are refused" begin
+    sys, plant = _plant_system(; thermal = false, reserves = false, out_max = 1000.0,
+        in_max = 1000.0)
+    twin = PSY.HybridPowerPlant(; name = PSY.get_name(plant), bus = PSY.get_bus(plant))
+    thermal = PSY.get_component(PSY.StaticInjection, sys, _PLANT_MEMBER_NAMES.thermal)
+    PSY.add_supplemental_attribute!(sys, thermal, twin)
+    template = _plant_template(POM.CopperPlateNetworkModel, sys; reserves = false)
+    @test_throws r"317_Hybrid.*not unique" POM.validate_plant_model(
+        _plant_model(template), sys, POM.get_device_models(template))
+end
+
+@testset "Interconnection limits that cannot hold are refused" begin
+    sys = _rts_for_hybrid()
+    bus = PSY.get_component(PSY.ACBus, sys, "Chuhsi")
+    wind = PSY.get_component(PSY.StaticInjection, sys, _PLANT_MEMBER_NAMES.renewable)
+    template = _plant_template(POM.CopperPlateNetworkModel, sys; reserves = false)
+    for limits in (
+        (; interconnection_rating = NaN),
+        (; interconnection_rating = -1.0),
+        (; output_active_power_limits = (min = 50.0, max = 10.0)),
+        (; input_active_power_limits = (min = 0.0, max = -5.0)),
+        (; interconnection_rating = 20.0,
+            output_active_power_limits = (min = 50.0, max = 100.0)),
+    )
+        plant = PSY.HybridPowerPlant(; name = "bad_limits", bus = bus, limits...)
+        PSY.add_supplemental_attribute!(sys, wind, plant)
+        @test_throws r"bad_limits.*interconnection_rating" POM.validate_plant_model(
+            _plant_model(template), sys, POM.get_device_models(template))
+        PSY.remove_supplemental_attribute!(sys, wind, plant)
+    end
+end
+
+# The post-contingency rows read a device at its own bus, outside the interconnection.
+function _contingency_template(sys)
+    template = _template(POM.PTDFNetworkModel, nothing)
+    POM.set_device_model!(
+        template,
+        PSY.EnergyReservoirStorage,
+        POM.StorageDispatchWithReserves,
+    )
+    POM.set_plant_model!(template, PSY.HybridPowerPlant, POM.SharedInterconnection)
+    POM.set_service_model!(
+        template,
+        POM.ServiceModel(
+            PSY.OnlineReserve{PSY.ReserveUp}, POM.SecurityConstrainedContingencyReserve),
+    )
+    return template
+end
+
+_up_reserve(sys) = first(
+    s for s in PSY.get_components(PSY.OnlineReserve{PSY.ReserveUp}, sys) if
+    !any(occursin(p, PSY.get_name(s)) for p in _PLANT_SKIP_RESERVES)
+)
+
+@testset "A member in a security-constrained reserve is refused" begin
+    contributor, _ = _plant_system(; thermal = false, reserves = true, out_max = 1000.0,
+        in_max = 1000.0)
+    model, status = _build(_contingency_template(contributor), contributor)
+    @test status == IOM.ModelBuildStatus.FAILED
+    @test occursin(
+        r"of HybridPowerPlant 317_Hybrid contributes to .*SecurityConstrainedContingencyReserve",
+        read(IOM.get_log_file(model), String))
+
+    outaged, _ = _plant_system(; thermal = false, reserves = false, out_max = 1000.0,
+        in_max = 1000.0)
+    wind = PSY.get_component(PSY.StaticInjection, outaged, _PLANT_MEMBER_NAMES.renewable)
+    outage = PSY.FixedForcedOutage(; outage_status = 1.0)
+    PSY.add_supplemental_attribute!(outaged, wind, outage)
+    PSY.add_supplemental_attribute!(outaged, _up_reserve(outaged), outage)
+    model, status = _build(_contingency_template(outaged), outaged)
+    @test status == IOM.ModelBuildStatus.FAILED
+    @test occursin(
+        r"317_WIND_1 of HybridPowerPlant 317_Hybrid is outaged in .*SecurityConstrainedContingencyReserve",
+        read(IOM.get_log_file(model), String))
 end
 
 # The test battery has no reactive limits, which an AC network model needs.
@@ -555,12 +664,17 @@ end
 # HiGHS cannot take the AC rows, so both builds fail; only the off-bus one fails in the plant.
 @testset "A member on another bus is refused when the network has reactive power" begin
     refusal = "of HybridPowerPlant 317_Hybrid is on another bus"
-    on_bus, _ = _plant_system(; thermal = false, reserves = false, out_max = 1000.0,
-        in_max = 1000.0)
+    on_bus, on_bus_plant = _plant_system(; thermal = false, reserves = false,
+        out_max = 1000.0, in_max = 1000.0)
     _set_battery_reactive_limits!(on_bus)
     model, _ =
         _build(_plant_template(POM.ACPNetworkModel, on_bus; reserves = false), on_bus)
     @test !occursin(refusal, read(IOM.get_log_file(model), String))
+    @test isnothing(
+        POM.check_members_in_region(
+            POM.get_network_model(POM.get_template(model)), on_bus_plant,
+            PSY.get_bus(on_bus_plant), POM.hybrid_members(on_bus, on_bus_plant)),
+    )
     off_bus, _ = _plant_system(; thermal = true, reserves = false, out_max = 1000.0,
         in_max = 1000.0)
     _set_battery_reactive_limits!(off_bus)
@@ -570,6 +684,23 @@ end
     @test occursin(
         _PLANT_MEMBER_NAMES.thermal * " " * refusal,
         read(IOM.get_log_file(model), String))
+end
+
+@testset "Plant reactive power limits are refused when the network has reactive power" begin
+    limits = (min = -10.0, max = 10.0)
+    sys, _ = _plant_system(; thermal = false, reserves = false, out_max = 1000.0,
+        in_max = 1000.0, reactive_limits = limits)
+    _set_battery_reactive_limits!(sys)
+    model, status =
+        _build(_plant_template(POM.ACPNetworkModel, sys; reserves = false), sys)
+    @test status == IOM.ModelBuildStatus.FAILED
+    @test occursin(
+        "HybridPowerPlant 317_Hybrid has reactive_power_limits",
+        read(IOM.get_log_file(model), String))
+    # Without reactive power in the network the limits bound nothing and the plant builds.
+    _, status =
+        _build(_plant_template(POM.CopperPlateNetworkModel, sys; reserves = false), sys)
+    @test status == IOM.ModelBuildStatus.BUILT
 end
 
 @testset "Duals of the sparse reserve split are refused by name" begin

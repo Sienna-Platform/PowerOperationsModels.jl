@@ -302,6 +302,25 @@ function check_members_in_region(
     return
 end
 
+# The plant has no reactive power variable to bound.
+function check_plant_reactive_limits(
+    ::NetworkModel{T},
+    plant::PSY.HybridPowerPlant,
+) where {T <: AbstractNetworkModel}
+    limits = PSY.get_reactive_power_limits(plant)
+    if network_has_reactive_power(T) && !isnothing(limits)
+        throw(
+            IS.ConflictingInputsError(
+                "HybridPowerPlant $(PSY.get_name(plant)) has reactive_power_limits " *
+                "$(limits), which SharedInterconnection does not enforce under " *
+                "$(nameof(T)). Bound the members' reactive power and remove the " *
+                "plant limits.",
+            ),
+        )
+    end
+    return
+end
+
 """
 Move the members' injections to the interconnection bus: cancel each member's own injection
 at its bus and inject the plant's net flow at `bus`.
@@ -319,6 +338,7 @@ function move_injections_to_interconnection!(
     for plant in plants
         name = PSY.get_name(plant)
         bus = PSY.get_bus(plant)
+        check_plant_reactive_limits(network_model, plant)
         check_members_in_region(network_model, plant, bus, hybrid_members(sys, plant))
         plant_targets =
             _bus_balance_targets(container, ActivePowerBalance, network_model, bus)

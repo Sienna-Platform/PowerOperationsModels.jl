@@ -964,7 +964,7 @@ Every plant variable and row is keyed on `PSY.HybridPowerPlant`.
 ``f_{s,t}`` is the deployed fraction of service ``s``: the share of each award expected to be called.
 A called up award raises the net output on either side, as more output or as less input, and a called down award lowers it.
 ``P^\text{out}`` and ``P^\text{in}`` are the plant's `output_active_power_limits` and `input_active_power_limits`, capped by its `interconnection_rating`; a side with no limit takes a bound that cannot bind, three times the members' power range (maximum output plus what storage can take), divided by ``\eta^\text{in}`` on the taking side.
-Each ``r^\\text{out}_{s,t}`` and ``r^\\text{in}_{s,t}`` is at most the service's `max_output_fraction` times that side's limit.
+Each ``r^\text{out}_{s,t}`` and ``r^\text{in}_{s,t}`` is at most the service's `max_output_fraction` times that side's limit.
 ``\eta`` is the plant's `interconnection_efficiency`.
 
 The members keep their reserve awards: each member is a contributing device of its services under its own device model, and the plant only decides on which interconnection side each award is held.
@@ -972,10 +972,13 @@ Up reserve is held as more output or as less input, and down reserve as less out
 The storage rows for reserves stay in `StorageDispatchWithReserves`.
 
 The `"reservation"` attribute (default `true`) adds ``u_t``; without it both sides use their limit at every step.
-Template validation refuses a plant with an `operation_cost`, an `interconnection_efficiency` outside ``(0, 1]``, a member of an unsupported type (loads must be `PowerLoad` units with a time series), a member in two hybrid plants, a member whose type has no `DeviceModel`, and a member under a formulation whose injection the plant cannot move.
+Template validation refuses a plant with an `operation_cost`, an `interconnection_efficiency` outside ``(0, 1]``, a negative or NaN `interconnection_rating`, a side whose limits do not satisfy ``0 \le P^\text{min} \le P`` after the rating cap, and plants that share a name.
+It also refuses a member of an unsupported type (loads must be `PowerLoad` units with the active power time series of their device model), a member in two hybrid plants, a member whose type has no `DeviceModel` or that its `DeviceModel` does not select (a device filter or subsystem excludes it), and a member under a formulation whose injection the plant cannot move.
+A member that contributes to a security-constrained reserve, or that one of its outages removes, is refused: the post-contingency rows read a device at its own bus and outside the interconnection limits.
 The supported member formulations are the thermal formulations, `RenewableFullDispatch`, `RenewableConstantPowerFactor`, `StorageDispatchWithReserves` and `StaticPowerLoad`.
 The build fails when a member's bus is in another area or subnetwork than the plant bus.
-Only active power is moved, so under a network model with reactive power the build also fails for a member that is not on the plant bus.
+Only active power is moved, so under a network model with reactive power the build also fails for a member that is not on the plant bus and for a plant with `reactive_power_limits`, which the plant has no variable to bound.
+The `interconnection_rating` caps active power only.
 Duals are available for the balance and status rows, not for the sparse reserve split.
 A system with hybrid plants and no plant model for them in the template gets a warning: its members are then dispatched with no interconnection limit.
 
