@@ -318,7 +318,7 @@ function move_injections_to_interconnection!(
     p_in = get_variable(container, ActivePowerInVariable, P)
     for plant in plants
         name = PSY.get_name(plant)
-        bus = PSY.get_bus(sys, plant)
+        bus = PSY.get_bus(plant)
         check_members_in_region(network_model, plant, bus, hybrid_members(sys, plant))
         plant_targets =
             _bus_balance_targets(container, ActivePowerBalance, network_model, bus)

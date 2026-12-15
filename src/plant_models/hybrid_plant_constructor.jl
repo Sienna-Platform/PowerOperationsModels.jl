@@ -59,7 +59,7 @@ function validate_plant_model(
     owners = Dict{Int, String}()
     for plant in sorted_hybrid_plants(sys)
         plant_name = PSY.get_name(plant)
-        bus = PSY.get_bus(sys, plant)
+        bus = PSY.get_bus(plant)
         efficiency = plant_efficiency(PSY.get_interconnection_efficiency(plant))
         if !(0.0 < efficiency.in <= 1.0 && 0.0 < efficiency.out <= 1.0)
             throw(

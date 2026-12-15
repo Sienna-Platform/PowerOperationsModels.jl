@@ -365,7 +365,7 @@ end
     _, status = _build(template, sys)
     @test status == IOM.ModelBuildStatus.BUILT
 
-    plant_area = PSY.get_area(PSY.get_bus(sys, plant))
+    plant_area = PSY.get_area(PSY.get_bus(plant))
     outsider = first(
         g for g in PSY.get_components(PSY.ThermalStandard, sys) if
         PSY.get_area(PSY.get_bus(g)) != plant_area
@@ -448,7 +448,7 @@ end
     nodal = IOM.get_expression(container, POM.ActivePowerBalance, PSY.ACBus)
     P = PSY.HybridPowerPlant
     name = PSY.get_name(plant)
-    plant_bus = PSY.get_number(PSY.get_bus(sys, plant))
+    plant_bus = PSY.get_number(PSY.get_bus(plant))
     thermal = PSY.get_component(PSY.ThermalStandard, sys, _PLANT_MEMBER_NAMES.thermal)
     thermal_bus = PSY.get_number(PSY.get_bus(thermal))
     @test thermal_bus != plant_bus
@@ -490,7 +490,7 @@ end
     sys, plant = _plant_system(; thermal = false, reserves = false, out_max = 1000.0,
         in_max = 1000.0)
     bare =
-        PSY.PowerLoad("bare_load", true, PSY.get_bus(sys, plant), 0.1, 0.0, 100.0, 0.1, 0.0)
+        PSY.PowerLoad("bare_load", true, PSY.get_bus(plant), 0.1, 0.0, 100.0, 0.1, 0.0)
     PSY.add_component!(sys, bare)
     PSY.add_supplemental_attribute!(sys, bare, plant)
     template = _plant_template(POM.CopperPlateNetworkModel, sys; reserves = false)
