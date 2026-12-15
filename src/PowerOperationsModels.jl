@@ -330,6 +330,7 @@ include("plant_models/hydro_plant.jl")
 include("plant_models/hydro_plant_constructor.jl")
 include("plant_models/combined_cycle.jl")
 include("plant_models/combined_cycle_constructor.jl")
+include("plant_models/hybrid_plant.jl")
 
 # Energy Storage Models
 include("energy_storage_models/storage_models.jl")
@@ -995,6 +996,9 @@ export DuctFiringLimitConstraint
 export DuctFiringSegmentConstraint
 export CombinedCycleCommitmentConstraint
 export EqualUnitLoading
+export SharedInterconnection
+export InterconnectionBalanceConstraint,
+    InterconnectionStatusConstraint, InterconnectionReserveConstraint
 export FuelConsumptionExpression
 export HeatConsumptionExpression
 export HeatCostExpression
