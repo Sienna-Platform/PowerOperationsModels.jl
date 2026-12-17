@@ -1,3 +1,19 @@
+# The `allowed_units` of the quantity kinds that an `IS.NU` key type of POM can have, copied
+# from SiennaSchemas `Core/units.json`: the test environment has no path to that file.
+const ALLOWED_OUTPUT_UNITS = Dict{String, Vector{String}}(
+    "Angle" => ["rad", "deg"],
+    "CostPerEnergy" => ["USD/MWh"],
+    "CostPerLevel" => ["USD/m"],
+    "CostPerVolume" => ["USD/m3"],
+    "Dimensionless" => ["1"],
+    "Elevation" => ["m"],
+    "Fraction" => ["1"],
+    "Frequency" => ["Hz"],
+    "Money" => ["USD"],
+    "Volume" => ["m3"],
+    "VolumeFlowRate" => ["m3/s"],
+)
+
 function _unit_failures(::Type{T}) where {T}
     failures = String[]
     try
@@ -5,8 +21,13 @@ function _unit_failures(::Type{T}) where {T}
         kind = IOM.quantity_kind(T)
         haskey(POM.OUTPUT_KIND_UNIT_SYSTEM, kind) ||
             push!(failures, "$T: unknown kind $kind")
+        factor = IOM.output_value_factor(T)
+        (isfinite(factor) && factor > 0) ||
+            push!(failures, "$T: output_value_factor $factor")
         if unit_system === IS.NU
-            IOM.natural_units(T)
+            units = IOM.natural_units(T)
+            units in get(ALLOWED_OUTPUT_UNITS, kind, String[]) ||
+                push!(failures, "$T: label $units is not an allowed unit of $kind")
         end
     catch err
         push!(failures, "$T: $(sprint(showerror, err))")
@@ -69,14 +90,17 @@ const _PER_KEY_DUAL_TYPES = (
         @test IOM.output_unit_system(T) === IS.SU
         @test IOM.quantity_kind(T) == "CostPerEnergy"
     end
-    for (T, kind, units) in ((POM.DurationConstraint, "Money", "USD"),
-        (POM.ReservoirInventoryConstraint, "CostPerVolume", "USD/km3"),
-        (POM.ReservoirHeadToVolumeConstraint, "CostPerVolume", "USD/km3"),
-        (POM.ReservoirLevelLimitConstraint, "CostPerLevel", "USD/m"),
-        (POM.AngleDifferenceConstraint, "Dimensionless", "1"))
+    for (T, kind, units, factor) in ((POM.DurationConstraint, "Money", "USD", 1.0),
+        (POM.ReservoirInventoryConstraint, "CostPerVolume", "USD/m3", 1e-9),
+        (POM.ReservoirHeadToVolumeConstraint, "CostPerVolume", "USD/m3", 1e-9),
+        (POM.WaterBudgetConstraint, "CostPerVolume", "USD/m3", 1 / 3600),
+        (POM.FeedForwardWaterLevelBudgetConstraint, "CostPerVolume", "USD/m3", 1 / 3600),
+        (POM.ReservoirLevelLimitConstraint, "CostPerLevel", "USD/m", 1.0),
+        (POM.AngleDifferenceConstraint, "Dimensionless", "1", 1.0))
         @test IOM.output_unit_system(T) === IS.NU
         @test IOM.quantity_kind(T) == kind
         @test IOM.natural_units(T) == units
+        @test IOM.output_value_factor(T) == factor
     end
 end
 
@@ -88,7 +112,8 @@ end
     end
     @test IOM.output_unit_system(POM.VoltageAngle) === IS.NU
     @test IOM.natural_units(POM.VoltageAngle) == "rad"
-    @test IOM.natural_units(POM.HydroReservoirVolumeVariable) == "km3"
+    @test IOM.natural_units(POM.HydroReservoirVolumeVariable) == "m3"
+    @test IOM.output_value_factor(POM.HydroReservoirVolumeVariable) == 1e9
     @test IOM.quantity_kind(POM.BranchStatusParameter) == "Dimensionless"
 end
 
@@ -303,11 +328,11 @@ end
 # unit of it at its step.
 @testset "a feedforward dual follows the variable that the row holds" begin
     model = _feedforward_dual_model()
-    for (key, per_step, kind, unit_system, units) in (
+    for (key, per_step, kind, unit_system, units, factor) in (
         (
             IOM.ConstraintKey(
                 FeedforwardUpperBoundConstraint, ThermalStandard, "ActivePowerVariableub"),
-            true, "CostPerEnergy", IS.SU, "",
+            true, "CostPerEnergy", IS.SU, "", 1.0,
         ),
         (
             IOM.ConstraintKey(
@@ -315,17 +340,17 @@ end
                 ThermalMultiStart,
                 "ActivePowerVariable_ub",
             ),
-            true, "CostPerEnergy", IS.SU, "",
+            true, "CostPerEnergy", IS.SU, "", 1.0,
         ),
         (
             IOM.ConstraintKey(
                 FeedforwardFixValueConstraint, EnergyReservoirStorage, "EnergyVariable"),
-            false, "CostPerEnergy", IS.SU, "",
+            false, "CostPerEnergy", IS.SU, "", 1.0,
         ),
         (
             IOM.ConstraintKey(
                 FeedforwardLowerBoundConstraint, ThermalStandard, "OnVariablelb"),
-            false, "Money", IS.NU, "USD",
+            false, "Money", IS.NU, "USD", 1.0,
         ),
         (
             IOM.ConstraintKey(
@@ -333,15 +358,17 @@ end
                 HydroReservoir,
                 "HydroReservoirVolumeVariable",
             ),
-            false, "CostPerVolume", IS.NU, "USD/km3",
+            false, "CostPerVolume", IS.NU, "USD/m3", 1e-9,
         ),
     )
         @testset "$(IOM.encode_key_as_string(key))" begin
             @test IOM.dual_scales_with_resolution(key, model) == per_step
             @test IOM.quantity_kind(key, model) == kind
             @test IOM.output_unit_system(key, model) === unit_system
+            @test IOM.output_value_factor(key, model) == factor
             if unit_system === IS.NU
                 @test IOM.natural_units(key, model) == units
+                @test units in ALLOWED_OUTPUT_UNITS[kind]
             end
             @test isnothing(IOM.check_output_traits([key], model))
         end
@@ -357,6 +384,7 @@ end
         IOM.quantity_kind,
         IOM.output_unit_system,
         IOM.natural_units,
+        IOM.output_value_factor,
     )
         thrown = @test_throws ArgumentError trait(key, model)
         @test occursin("ReactivePower", sprint(showerror, thrown.value))
@@ -396,4 +424,53 @@ end
     @test solve!(model) == IOM.RunStatus.FAILED
     jump_model = IOM.get_jump_model(IOM.get_optimization_container(model))
     @test JuMP.termination_status(jump_model) == JuMP.OPTIMIZE_NOT_CALLED
+end
+
+# A key type for each way `@output_kind` takes a declared unit.
+struct DeclaredVolumeKm3 <: IOM.VariableType end
+struct DeclaredVolumeM3 <: IOM.VariableType end
+struct DeclaredCostPerKm3 <: IOM.ConstraintType end
+struct DeclaredCostPerRateHour <: IOM.ConstraintType end
+struct DeclaredCostPerM3 <: IOM.ConstraintType end
+POM.@output_kind DeclaredVolumeKm3 "Volume" "km3"
+POM.@output_kind DeclaredVolumeM3 "Volume" "m3"
+POM.@output_kind DeclaredCostPerKm3 "CostPerVolume" "USD/km3"
+POM.@output_kind DeclaredCostPerRateHour "CostPerVolume" "USD/(m3/s*h)"
+POM.@output_kind DeclaredCostPerM3 "CostPerVolume" "USD/m3"
+
+function _expansion_error(ex)
+    try
+        macroexpand(@__MODULE__, ex)
+    catch e
+        return sprint(showerror, e)
+    end
+    return ""
+end
+
+@testset "@output_kind turns a declared unit into the label and the factor" begin
+    for (T, label, factor) in (
+        (DeclaredVolumeKm3, "m3", 1e9),
+        (DeclaredVolumeM3, "m3", 1.0),
+        (DeclaredCostPerKm3, "USD/m3", 1e-9),
+        (DeclaredCostPerRateHour, "USD/m3", 1 / 3600),
+        (DeclaredCostPerM3, "USD/m3", 1.0),
+        (POM.ActivePowerVariable, nothing, 1.0),
+        (POM.OnVariable, "1", 1.0),
+    )
+        @test IOM.output_value_factor(T) == factor
+        if !isnothing(label)
+            @test IOM.natural_units(T) == label
+        end
+    end
+end
+
+@testset "@output_kind rejects a unit outside the vocabulary and the conversions" begin
+    message = _expansion_error(:(POM.@output_kind BadUnitVariable "Volume" "gal"))
+    @test occursin("BadUnitVariable", message)
+    @test occursin("Volume", message)
+    @test occursin("gal", message)
+    # A conversion applies only to the kind whose vocabulary unit it gives.
+    message = _expansion_error(:(POM.@output_kind BadKindVariable "Money" "km3"))
+    @test occursin("BadKindVariable", message)
+    @test occursin("km3", message)
 end

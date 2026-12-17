@@ -21,7 +21,8 @@ const OUTPUT_KIND_UNIT_SYSTEM = Dict{String, IS.AbstractUnitSystem}(
     "VolumeFlowRate" => IS.NU,
 )
 
-# Default natural units of the `IS.NU` kinds. Volume has none: each Volume key type gives its units.
+# The vocabulary unit of each `IS.NU` kind: the `allowed_units` entry of `units.json` that the
+# outputs file labels it with.
 const OUTPUT_KIND_NATURAL_UNITS = Dict{String, String}(
     "Angle" => "rad",
     "CostPerLevel" => "USD/m",
@@ -31,22 +32,50 @@ const OUTPUT_KIND_NATURAL_UNITS = Dict{String, String}(
     "Fraction" => "1",
     "Frequency" => "Hz",
     "Money" => "USD",
+    "Volume" => "m3",
     "VolumeFlowRate" => "m3/s",
 )
 
-function _output_natural_units(T, kind::String, units::Tuple{})
+# The units that a key type may declare besides the vocabulary unit of its kind: the unit of
+# the store values => the vocabulary unit of the label and the factor that turns a store value
+# into it. USD per (m3/s for one hour) is the unit of a water-budget dual after the outputs
+# writer divides it by the step length in hours.
+const OUTPUT_UNIT_CONVERSIONS = Dict{String, Tuple{String, Float64}}(
+    "km3" => ("m3", 1e9),
+    "USD/km3" => ("USD/m3", 1e-9),
+    "USD/(m3/s*h)" => ("USD/m3", 1 / 3600),
+)
+
+# The label and the factor of the values of the key type `T` of the kind `kind`, from the
+# declared units `units`.
+function _output_label_and_factor(T, kind::String, units::Tuple{})
     if haskey(OUTPUT_KIND_NATURAL_UNITS, kind)
-        return OUTPUT_KIND_NATURAL_UNITS[kind]
+        return (OUTPUT_KIND_NATURAL_UNITS[kind], 1.0)
     end
     error("$T: an IS.NU quantity kind needs natural units, kind \"$kind\" has no default")
 end
 
-function _output_natural_units(T, kind::String, units::Tuple{String})
-    return units[1]
+function _output_label_and_factor(T, kind::String, units::Tuple{String})
+    unit = units[1]
+    vocabulary_unit = get(OUTPUT_KIND_NATURAL_UNITS, kind, nothing)
+    if unit == vocabulary_unit
+        return (unit, 1.0)
+    end
+    if haskey(OUTPUT_UNIT_CONVERSIONS, unit)
+        (label, factor) = OUTPUT_UNIT_CONVERSIONS[unit]
+        if label == vocabulary_unit
+            return (label, factor)
+        end
+    end
+    error(
+        "$T: unit \"$unit\" is neither the vocabulary unit \"$(something(vocabulary_unit, "none"))\" " *
+        "of kind \"$kind\" nor a unit in OUTPUT_UNIT_CONVERSIONS that converts to it",
+    )
 end
 
 function _natural_units_method(T, ::IS.NaturalUnit, kind::String, units::Tuple)
-    return :(IOM.natural_units(::Type{$T}) = $(_output_natural_units(T, kind, units)))
+    label = first(_output_label_and_factor(T, kind, units))
+    return :(IOM.natural_units(::Type{$T}) = $label)
 end
 
 function _natural_units_method(
@@ -66,10 +95,17 @@ function _no_natural_units(T, unit_system::IS.AbstractUnitSystem, units::Tuple{S
     error("$T: natural units \"$(units[1])\" are not allowed with $unit_system")
 end
 
+_value_factor(T, ::IS.NaturalUnit, kind::String, units::Tuple) =
+    last(_output_label_and_factor(T, kind, units))
+_value_factor(T, ::IS.AbstractUnitSystem, kind::String, units::Tuple) = 1.0
+
 """
-Define `quantity_kind`, `output_unit_system`, and (for `IS.NU` kinds) `natural_units` of the
-key type `T` from `OUTPUT_KIND_UNIT_SYSTEM`. Give `units` to replace the default natural
-units of the kind in `OUTPUT_KIND_NATURAL_UNITS`.
+Define `quantity_kind`, `output_unit_system`, `output_value_factor`, and (for `IS.NU` kinds)
+`natural_units` of the key type `T` from `OUTPUT_KIND_UNIT_SYSTEM`. The label is the
+vocabulary unit of the kind in `OUTPUT_KIND_NATURAL_UNITS`. Give `units` when the store holds
+another unit: it must be the vocabulary unit, or a key of `OUTPUT_UNIT_CONVERSIONS` that
+converts to it, whose factor `output_value_factor` then returns. Any other unit is an error
+when the macro expands.
 """
 macro output_kind(T, kind::String, units::String...)
     if !haskey(OUTPUT_KIND_UNIT_SYSTEM, kind)
@@ -80,6 +116,8 @@ macro output_kind(T, kind::String, units::String...)
         quote
             IOM.quantity_kind(::Type{$T}) = $kind
             IOM.output_unit_system(::Type{$T}) = $unit_system
+            IOM.output_value_factor(::Type{$T}) =
+                $(_value_factor(T, unit_system, kind, units))
             $(_natural_units_method(T, unit_system, kind, units))
         end,
     )
@@ -422,7 +460,7 @@ end
 @output_kind CurrentLimitConstraint "Dimensionless"
 @output_kind DCLineCurrentConstraint "Dimensionless"
 @output_kind DurationConstraint "Money"
-@output_kind FeedForwardWaterLevelBudgetConstraint "CostPerVolume"
+@output_kind FeedForwardWaterLevelBudgetConstraint "CostPerVolume" "USD/(m3/s*h)"
 @output_kind HVDCCableOhmsLawConstraint "Dimensionless"
 @output_kind HVDCDCControlConstraint "Dimensionless"
 @output_kind HVDCInverterACCurrentFlowConstraint "Dimensionless"
@@ -448,7 +486,7 @@ end
 @output_kind TurbineFlowLimitConstraint "Dimensionless"
 @output_kind VoltageControlConstraint "Dimensionless"
 @output_kind VoltageMagnitudeConstraint "Dimensionless"
-@output_kind WaterBudgetConstraint "CostPerVolume"
+@output_kind WaterBudgetConstraint "CostPerVolume" "USD/(m3/s*h)"
 @output_kind WaterTargetConstraint "CostPerLevel"
 
 ################################################################################

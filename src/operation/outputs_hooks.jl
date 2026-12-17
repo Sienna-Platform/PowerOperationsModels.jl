@@ -67,7 +67,7 @@ function IOM.natural_units(
     ::IOM.OptimizationContainerKey{T, PSY.HydroReservoir},
     model::_PowerOperationModel,
 ) where {T <: _ReservoirFlowKey}
-    return _output_natural_units(T, _reservoir_flow_kind(T, model), ())
+    return first(_output_label_and_factor(T, _reservoir_flow_kind(T, model), ()))
 end
 
 # The bus-level balance slacks carry both balances: the "Q" key is reactive power.
@@ -132,8 +132,9 @@ function _feedforward_dual_kind(model::_PowerOperationModel, key::IOM.Constraint
     return _FEEDFORWARD_DUAL_KINDS[variable_kind]
 end
 
-# A cost per unit of the affected variable: USD over its natural units, or USD for a
-# dimensionless variable.
+# A cost per unit of the affected variable: USD over the label of its values, or USD for a
+# dimensionless variable. The dual of a row is per unit of the stored value, and the variable's
+# values are written times their factor, so the dual is written divided by that factor.
 function _feedforward_dual_natural_units(
     model::_PowerOperationModel,
     key::IOM.ConstraintKey,
@@ -144,6 +145,11 @@ function _feedforward_dual_natural_units(
         return "USD"
     end
     return "USD/$(variable_units)"
+end
+
+function _feedforward_dual_factor(model::_PowerOperationModel, key::IOM.ConstraintKey)
+    _feedforward_dual_kind(model, key)
+    return 1 / IOM.output_value_factor(_feedforward_name(model, key).key, model)
 end
 
 for T in (
@@ -163,6 +169,8 @@ for T in (
             OUTPUT_KIND_UNIT_SYSTEM[last(_feedforward_dual_kind(model, key))]
         IOM.natural_units(key::IOM.ConstraintKey{$T}, model::_PowerOperationModel) =
             _feedforward_dual_natural_units(model, key)
+        IOM.output_value_factor(key::IOM.ConstraintKey{$T}, model::_PowerOperationModel) =
+            _feedforward_dual_factor(model, key)
     end
 end
 

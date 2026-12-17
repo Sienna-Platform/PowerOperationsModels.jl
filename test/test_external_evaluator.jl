@@ -24,6 +24,7 @@ struct CountingAux <: IOM.AuxVariableType end
 IOM.output_unit_system(::Type{CountingAux}) = IS.NU
 IOM.quantity_kind(::Type{CountingAux}) = "Dimensionless"
 IOM.natural_units(::Type{CountingAux}) = "1"
+IOM.output_value_factor(::Type{CountingAux}) = 1.0
 IOM.is_from_evaluator(::Type{CountingAux}) = true
 
 function IOM.add_evaluator_aux_variables!(
@@ -142,6 +143,7 @@ struct NetworkMatrixProbe <: IOM.AuxVariableType end
 IOM.output_unit_system(::Type{NetworkMatrixProbe}) = IS.NU
 IOM.quantity_kind(::Type{NetworkMatrixProbe}) = "Dimensionless"
 IOM.natural_units(::Type{NetworkMatrixProbe}) = "1"
+IOM.output_value_factor(::Type{NetworkMatrixProbe}) = 1.0
 
 const PROBED_NETWORK_MATRIX = Ref{Any}(nothing)
 
