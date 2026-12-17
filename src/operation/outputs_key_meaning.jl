@@ -176,6 +176,7 @@ function IOM.output_key_meaning(
     T <: Union{
         ReserveCoverageConstraint,
         ReserveCoverageConstraintEndOfPeriod,
+        ReserveCoverageConstraintPerStep,
         ReserveDeploymentPowerConstraint,
     },
 }
@@ -521,6 +522,7 @@ IOM.output_key_meaning(
     T <: Union{
         ReserveCompleteCoverageConstraint,
         ReserveCompleteCoverageConstraintEndOfPeriod,
+        ReserveCompleteCoverageConstraintPerStep,
         ReserveCompleteDeploymentPowerConstraint,
     },
 } = _table_meaning(key, _COMPLETE_COVERAGE_METAS)

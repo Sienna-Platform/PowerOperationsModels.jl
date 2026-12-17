@@ -1169,10 +1169,19 @@ The specified constraints are formulated as:
 \\end{align*}
 ```
 
-For `StorageDispatchWithReserves` with `reservation = false`, a device can charge and discharge in
-the same step, so both awards of
-a product deliver it. The rows then cover each award over its whole deployment of ``N_p`` steps,
-at every step boundary the deployment reaches and at its end, ``j = 1, \\dots, \\lceil N_p \\rceil``:
+For `StorageDispatchWithReserves`, added only with `reservation = true`; without the binary,
+[`ReserveCoverageConstraintPerStep`](@ref) checks every step boundary a deployment reaches.
+"""
+struct ReserveCoverageConstraint <: ConstraintType end
+
+"""
+Struct to specify the individual product ancillary service coverage of `StorageDispatchWithReserves`
+over the whole deployment of each award, used with `reservation = false`.
+
+Without the reservation binary a device can charge and discharge in the same step, so both
+awards of a product deliver it. The rows cover each award over its whole deployment of ``N_p``
+steps, at every step boundary the deployment reaches and at its end,
+``j = 1, \\dots, \\lceil N_p \\rceil``:
 
 ```math
 \\begin{align*}
@@ -1185,12 +1194,15 @@ Energy at a point inside a step is interpolated between its boundaries, and boun
 horizon hold ``e^{st}_T``. The schedule enters only through ``e^{st}``, so each step's charging
 and discharging is counted once, for the steps the deployment spans. ``e^{st}`` includes the
 expected deployment of all awards, scaled by their deployed fraction.
+
+The containers are keyed by service and deployment side with axes `(name, t, j)`.
 """
-struct ReserveCoverageConstraint <: ConstraintType end
+struct ReserveCoverageConstraintPerStep <: ConstraintType end
+
 """
 Struct to specify the individual product ancillary service coverage at the end of the period for charge and discharge variables.
 For `StorageDispatchWithReserves`, added only with `reservation = true`; without the binary,
-[`ReserveCoverageConstraint`](@ref) checks every step boundary a deployment reaches.
+[`ReserveCoverageConstraintPerStep`](@ref) checks every step boundary a deployment reaches.
 
 The specified constraints are formulated as:
 
@@ -1218,8 +1230,17 @@ The specified constraints are formulated as:
 \\end{align*}
 ```
 
-For `StorageDispatchWithReserves` with `reservation = false`, all awards of a direction deploy together from the start of step
-``t``, each over its own ``N_p`` steps. The rows check the planned energy, less (up) or plus
+For `StorageDispatchWithReserves`, added only with `reservation = true`; without the binary,
+[`ReserveCompleteCoverageConstraintPerStep`](@ref) checks every point of the deployment.
+"""
+struct ReserveCompleteCoverageConstraint <: ConstraintType end
+
+"""
+Struct to specify all products ancillary service coverage of `StorageDispatchWithReserves` over
+the whole deployment, used with `reservation = false` and `complete_coverage = true`.
+
+All awards of a direction deploy together from the start of step ``t``, each over its own
+``N_p`` steps. The rows check the planned energy, less (up) or plus
 (down) the energy deployed so far, at every step boundary inside the longest deployment and at
 the end of each deployment, ``\\tau \\in \\mathcal{K}``:
 
@@ -1235,12 +1256,12 @@ The containers are keyed by direction (`"discharge"` for up, `"charge"` for down
 past the horizon hold ``e^{st}_T``. A device whose products end before a point repeats the row
 at its own longest deployment.
 """
-struct ReserveCompleteCoverageConstraint <: ConstraintType end
+struct ReserveCompleteCoverageConstraintPerStep <: ConstraintType end
 
 """
 Struct to specify all products ancillary service coverage at the end of the period for charge and discharge variables.
 Used when the attributes `complete_coverage = true` and `reservation = true`; without the binary,
-[`ReserveCompleteCoverageConstraint`](@ref) checks every point of the deployment.
+[`ReserveCompleteCoverageConstraintPerStep`](@ref) checks every point of the deployment.
 
 The specified constraints are formulated as:
 

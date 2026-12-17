@@ -218,6 +218,8 @@ end
             "Reserve4" => _km_q(),
         IOM.ConstraintKey(ReserveCoverageConstraint, H, "$(down)_charge") =>
             "Reserve4" => _km_q(),
+        IOM.ConstraintKey(ReserveCoverageConstraintPerStep, S, "$(up)_discharge") =>
+            "Reserve3" => _km_q(),
         IOM.ConstraintKey(ReserveDeploymentPowerConstraint, S, "$(up)_discharge") =>
             "Reserve3" => _km_q(),
         IOM.ConstraintKey(StorageTotalReserveConstraint, S, down) =>
@@ -377,6 +379,8 @@ end
         IOM.ConstraintKey(ReserveCompleteCoverageConstraint, S, "discharge") =>
             _km_q("reserve_direction" => "up"),
         IOM.ConstraintKey(ReserveCompleteCoverageConstraintEndOfPeriod, S, "charge") =>
+            _km_q("reserve_direction" => "down"),
+        IOM.ConstraintKey(ReserveCompleteCoverageConstraintPerStep, S, "charge") =>
             _km_q("reserve_direction" => "down"),
         IOM.ConstraintKey(ReserveCompleteDeploymentPowerConstraint, S, "discharge") =>
             _km_q("reserve_direction" => "up"),

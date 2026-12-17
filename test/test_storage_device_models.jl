@@ -309,7 +309,7 @@ end
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           ModelBuildStatus.BUILT
     # Without the binary, complete coverage adds no ReserveCompleteCoverageConstraintEndOfPeriod
-    # rows. Each 60 s product has one deployment point, so ReserveCompleteCoverageConstraint
+    # rows. Each 60 s product has one deployment point, so ReserveCompleteCoverageConstraintPerStep
     # adds 24 up rows (>=) and 24 down rows (<=). The one-sided rows it replaced were 96 (<=):
     # 2 directions x 2 period ends x 24 steps. LessThan: 406 - 96 + 24 = 334. GreaterThan:
     # 334 + 24 = 358. The coefficient testsets below check the row math.
@@ -440,7 +440,12 @@ end
         @test !IOM.has_container_key(
             container, ReserveCoverageConstraintEndOfPeriod, V, "$(meta)_$(side)")
         rows =
-            IOM.get_constraint(container, ReserveCoverageConstraint(), V, "$(meta)_$(side)")
+            IOM.get_constraint(
+                container,
+                ReserveCoverageConstraintPerStep(),
+                V,
+                "$(meta)_$(side)",
+            )
         n_steps = get_sustained_time(service) / 3600
         @test axes(rows)[3] == 1:ceil(Int, n_steps)
         for t in time_steps, j in axes(rows)[3]
@@ -490,7 +495,12 @@ end
     energy = IOM.get_variable(container, EnergyVariable, V)
     r_dis = IOM.get_variable(container, AncillaryServiceVariableDischarge, V, meta)
     rows =
-        IOM.get_constraint(container, ReserveCoverageConstraint(), V, "$(meta)_discharge")
+        IOM.get_constraint(
+            container,
+            ReserveCoverageConstraintPerStep(),
+            V,
+            "$(meta)_discharge",
+        )
     soc = _soc_limits(bat)
     span = soc.max - soc.min
     plan = Dict(
@@ -657,11 +667,21 @@ end
     end
     # Down has one product, Reserve4 (1.5 steps), so each complete row equals its
     # per-product row.
-    rows = IOM.get_constraint(container, ReserveCompleteCoverageConstraint(), V, "charge")
+    rows = IOM.get_constraint(
+        container,
+        ReserveCompleteCoverageConstraintPerStep(),
+        V,
+        "charge",
+    )
     @test axes(rows)[3] == 1:2
     meta4 = POM._service_container_meta(reserve4)
     single =
-        IOM.get_constraint(container, ReserveCoverageConstraint(), V, "$(meta4)_charge")
+        IOM.get_constraint(
+            container,
+            ReserveCoverageConstraintPerStep(),
+            V,
+            "$(meta4)_charge",
+        )
     for t in (1, 2, horizon), j in 1:2
         f = JuMP.constraint_object(rows[name, t, j])
         g = JuMP.constraint_object(single[name, t, j])
@@ -679,7 +699,12 @@ end
     # Up has two products, Reserve3 (4 steps) and ORDC1 (60 s), deployed together. The points
     # are the end of ORDC1 and the four step boundaries of Reserve3.
     rows =
-        IOM.get_constraint(container, ReserveCompleteCoverageConstraint(), V, "discharge")
+        IOM.get_constraint(
+            container,
+            ReserveCompleteCoverageConstraintPerStep(),
+            V,
+            "discharge",
+        )
     @test axes(rows)[3] == 1:5
     meta3 = POM._service_container_meta(reserve3)
     meta1 = POM._service_container_meta(ordc1)

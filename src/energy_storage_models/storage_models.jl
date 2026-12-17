@@ -1119,7 +1119,7 @@ function _add_deployment_coverage!(
     for service in services_set
         n_steps = PSY.get_sustained_time(service) / step_seconds
         meta = _service_coverage_meta(service)
-        add_constraints_container!(container, ReserveCoverageConstraint, V, names,
+        add_constraints_container!(container, ReserveCoverageConstraintPerStep, V, names,
             time_steps, 1:ceil(Int, n_steps); meta = meta)
         if ceil(Int, n_steps) > 1
             add_constraints_container!(container, ReserveDeploymentPowerConstraint, V,
@@ -1146,7 +1146,7 @@ function _add_deployment_coverage!(
                 get_variable(container, AncillaryServiceVariableDischarge, V, meta)
             reserve_charge =
                 get_variable(container, AncillaryServiceVariableCharge, V, meta)
-            rows = get_constraint(container, ReserveCoverageConstraint(), V,
+            rows = get_constraint(container, ReserveCoverageConstraintPerStep(), V,
                 _service_coverage_meta(service))
             _add_deployment_rows!(rows, service, jump_model, energy_var,
                 reserve_discharge, reserve_charge, initial_energy, efficiency, soc_limits,
@@ -1248,7 +1248,7 @@ end
 
 """
 Coverage rows for all the reserve awards of one direction deployed together, used when the
-reservation binary is off. See [`ReserveCompleteCoverageConstraint`](@ref).
+reservation binary is off. See [`ReserveCompleteCoverageConstraintPerStep`](@ref).
 
 Row `(name, t, j)` of the `side` container checks the `j`-th deployment point of the direction. A device whose
 products all end before that point repeats the row at its own longest deployment.
@@ -1274,7 +1274,8 @@ function _add_complete_deployment_coverage!(
     for (side, durations) in durations_by_side
         points = _complete_deployment_points(durations)
         points_by_side[side] = points
-        add_constraints_container!(container, ReserveCompleteCoverageConstraint, V, names,
+        add_constraints_container!(container, ReserveCompleteCoverageConstraintPerStep, V,
+            names,
             time_steps, 1:length(points); meta = side)
         longest_steps = ceil(Int, maximum(durations))
         if longest_steps > 1
@@ -1318,7 +1319,12 @@ function _add_complete_deployment_coverage!(
                         reserve_charge[name, t] => 1.0)
                 end
             end
-            rows = get_constraint(container, ReserveCompleteCoverageConstraint(), V, side)
+            rows = get_constraint(
+                container,
+                ReserveCompleteCoverageConstraintPerStep(),
+                V,
+                side,
+            )
             _add_complete_deployment_rows!(rows, first(services), jump_model, energy_var,
                 rates, durations, points_by_side[side], get_value(ic), soc_limits, name,
                 time_steps, step_hours)

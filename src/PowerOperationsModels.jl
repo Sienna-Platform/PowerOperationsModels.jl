@@ -393,6 +393,7 @@ include("initial_conditions/initialization.jl")
 include("operation/template_validation.jl")
 include("operation/outputs_hooks.jl")
 include("operation/outputs_key_meaning.jl")
+include("operation/outputs_index.jl")
 include("operation/decision_model.jl")
 include("operation/emulation_model.jl")
 
@@ -815,8 +816,10 @@ export StorageCyclingDischarge
 export StorageRegularizationConstraintCharge
 export StorageRegularizationConstraintDischarge
 export ReserveCoverageConstraint
+export ReserveCoverageConstraintPerStep
 export ReserveCoverageConstraintEndOfPeriod
 export ReserveCompleteCoverageConstraint
+export ReserveCompleteCoverageConstraintPerStep
 export ReserveCompleteCoverageConstraintEndOfPeriod
 export ReserveDeploymentPowerConstraint
 export ReserveCompleteDeploymentPowerConstraint
