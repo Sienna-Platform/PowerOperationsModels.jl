@@ -68,15 +68,41 @@ function _timeseries_name(event_model::EventModel, key::Symbol)
     return event_model.timeseries_mapping[key]
 end
 
-"""
-    outage_occurred(event, event_model, current_time; rng)
+# The value at `time` of the `SingleTimeSeries` named `name` of `event`, read through the
+# container's reader at the container's resolution.
+_event_value_at(
+    container::OptimizationContainer,
+    event::PSY.Contingency,
+    name::String,
+    time::Dates.DateTime,
+) = _event_value_at(
+    IOM.get_time_series_reader!(container, IS.SingleTimeSeries, name),
+    event,
+    time,
+)
 
-Whether an outage begins at `current_time`.
+function _event_value_at(
+    reader::IS.StaticTimeSeriesReader,
+    event::PSY.Contingency,
+    time::Dates.DateTime,
+)
+    IS.read_static_time_series_values!(reader, time)
+    index = IS.get_static_time_series_entry_index(reader, event)
+    return Float64(IS.get_static_time_series_value(reader, index))
+end
+
+"""
+    outage_occurred(container, event, event_model, current_time; rng)
+
+Whether an outage begins at `current_time`. Series values are read through the time series
+readers of `container`, the emulation model's container, so attributes whose series share
+stored data read it once per step.
 
   - `PSY.FixedForcedOutage`: deterministic, read from the `:outage_status` series
     attached to the attribute. The value read is the one *following* `current_time`,
     matching PSI: the runtime decides at the end of a step what the next step looks
-    like. A series with no following value reads as no outage.
+    like. A series with no following value reads as no outage. Every `:outage_status`
+    series must share the container's resolution and one time grid.
   - `PSY.GeometricDistributionForcedOutage`: a Bernoulli draw from `rng` with the
     attribute's `outage_transition_probability`, or the value of the time series named
     by `:outage_transition_probability` when the event model maps one.
@@ -85,6 +111,7 @@ Whether an outage begins at `current_time`.
 runtime can call this uniformly.
 """
 function outage_occurred(
+    container::OptimizationContainer,
     event::PSY.FixedForcedOutage,
     event_model::EventModel,
     current_time::Dates.DateTime;
@@ -93,19 +120,20 @@ function outage_occurred(
     _has_timeseries_name(event_model, :outage_status) || error(
         "The event model for $(typeof(event)) has no :outage_status time series mapping",
     )
-    name = _timeseries_name(event_model, :outage_status)
-    values = IS.get_time_series_values(
+    reader = IOM.get_time_series_reader!(
+        container,
         IS.SingleTimeSeries,
-        event,
-        name;
-        start_time = current_time,
-        len = 2,
+        _timeseries_name(event_model, :outage_status),
     )
-    length(values) < 2 && return false
-    return !iszero(values[2])
+    grid = IS.get_static_time_series_reader_grid(reader)
+    next_time = current_time + grid.resolution
+    next_time > grid.initial_timestamp + (grid.length - 1) * grid.resolution &&
+        return false
+    return !iszero(_event_value_at(reader, event, next_time))
 end
 
 function outage_occurred(
+    container::OptimizationContainer,
     event::PSY.GeometricDistributionForcedOutage,
     event_model::EventModel,
     current_time::Dates.DateTime;
@@ -114,15 +142,11 @@ function outage_occurred(
     isnothing(rng) &&
         error("$(typeof(event)) is stochastic: pass the simulation's rng")
     λ = if _has_timeseries_name(event_model, :outage_transition_probability)
-        name = _timeseries_name(event_model, :outage_transition_probability)
-        only(
-            IS.get_time_series_values(
-                IS.SingleTimeSeries,
-                event,
-                name;
-                start_time = current_time,
-                len = 1,
-            ),
+        _event_value_at(
+            container,
+            event,
+            _timeseries_name(event_model, :outage_transition_probability),
+            current_time,
         )
     else
         PSY.get_outage_transition_probability(event)
@@ -131,15 +155,17 @@ function outage_occurred(
 end
 
 """
-    time_to_recover(event, event_model, current_time; mttr_units = Dates.Minute)
+    time_to_recover(container, event, event_model, current_time; mttr_units = Dates.Minute)
 
 How long the outage beginning at `current_time` lasts, as a `Dates.Period`.
 
   - `PSY.FixedForcedOutage`: the distance to the next available step in the
     `:outage_status` series. A series that never returns to available counts as out for
-    its full remaining length.
+    its full remaining length. This scan reads the attribute's series directly, once per
+    outage, rather than one reader step at a time.
   - `PSY.GeometricDistributionForcedOutage`: `mean_time_to_recovery` from the attribute,
-    or from the series named by `:mean_time_to_recovery` when the event model maps one.
+    or from the series named by `:mean_time_to_recovery` when the event model maps one,
+    read through the readers of `container`.
 
 !!! warning
     `mttr_units` exists because the unit of `mean_time_to_recovery` is not settled
@@ -148,6 +174,7 @@ How long the outage beginning at `current_time` lasts, as a `Dates.Period`.
     PowerSystems docstring. Pass `Dates.Hour` to reproduce PSI's behavior.
 """
 function time_to_recover(
+    ::OptimizationContainer,
     event::PSY.FixedForcedOutage,
     event_model::EventModel,
     current_time::Dates.DateTime;
@@ -172,21 +199,18 @@ function time_to_recover(
 end
 
 function time_to_recover(
+    container::OptimizationContainer,
     event::PSY.GeometricDistributionForcedOutage,
     event_model::EventModel,
     current_time::Dates.DateTime;
     mttr_units = Dates.Minute,
 )
     mttr = if _has_timeseries_name(event_model, :mean_time_to_recovery)
-        name = _timeseries_name(event_model, :mean_time_to_recovery)
-        only(
-            IS.get_time_series_values(
-                IS.SingleTimeSeries,
-                event,
-                name;
-                start_time = current_time,
-                len = 1,
-            ),
+        _event_value_at(
+            container,
+            event,
+            _timeseries_name(event_model, :mean_time_to_recovery),
+            current_time,
         )
     else
         PSY.get_mean_time_to_recovery(event)
@@ -296,12 +320,14 @@ outage_power_offset(countdown::Real, injection::Real) =
     end
 
 """
-    event_step_values(event, event_model, current_time, previous_countdown; kwargs...)
+    event_step_values(container, event, event_model, current_time, previous_countdown; kwargs...)
 
 Everything one runtime step needs for one device, as a named tuple of `occurred`,
 `countdown`, `availability`, `active_power_offset` and `reactive_power_offset`.
 
-`resolution` is the runtime's state resolution, which sets what a countdown step means.
+`container` is the emulation model's container, whose time series readers the event's
+series are read through. `resolution` is the runtime's state resolution, which sets what a
+countdown step means.
 `active_power_injection` / `reactive_power_injection` are the device's own time-series
 contributions to the balance, needed only for devices that carry offset parameters;
 they default to zero, which is what a device bounded by an outage constraint wants.
@@ -312,6 +338,7 @@ a runtime calls this once per device per step rather than skipping it when the c
 does not hold — skipping would freeze the outage instead of letting it recover.
 """
 function event_step_values(
+    container::OptimizationContainer,
     event::PSY.Contingency,
     event_model::EventModel,
     current_time::Dates.DateTime,
@@ -326,10 +353,11 @@ function event_step_values(
     occurred = false
     duration_steps = 0
     if may_start && previous_countdown <= 0
-        occurred = outage_occurred(event, event_model, current_time; rng = rng)
+        occurred = outage_occurred(container, event, event_model, current_time; rng = rng)
         if occurred
             duration_steps = countdown_steps(
                 time_to_recover(
+                    container,
                     event,
                     event_model,
                     current_time;

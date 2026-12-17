@@ -32,6 +32,7 @@ _window(n) =
 function _status_error(sys, window)
     try
         POM.compute_component_statuses(
+            build_test_container(sys, 1:24),
             POM.get_scheduled_components(POM.topology_schedule_components(sys)),
             window,
         )
@@ -46,6 +47,7 @@ end
     _attach!(sys, line, _AVAILABLE, [1.0, 0.0, 0.0, 1.0])
     _attach!(sys, gen, _AVAILABLE, [1.0, 1.0, 0.0, 1.0])
     branches, injectors = POM.compute_component_statuses(
+        build_test_container(sys, 1:24),
         POM.get_scheduled_components(POM.topology_schedule_components(sys)),
         _window(4),
     )
@@ -58,6 +60,7 @@ end
     _attach!(sys, switch, _BRANCH_STATUS, [1.0, 0.0, 1.0, 1.0])
     _attach!(sys, switch, _AVAILABLE, [1.0, 1.0, 0.0, 1.0])
     branches, _ = POM.compute_component_statuses(
+        build_test_container(sys, 1:24),
         POM.get_scheduled_components(POM.topology_schedule_components(sys)),
         _window(4),
     )
@@ -68,6 +71,7 @@ end
     sys, line, _, _ = _status_test_system()
     _attach!(sys, line, _BRANCH_STATUS, [0.0, 0.0])
     @test_throws IS.ConflictingInputsError POM.compute_component_statuses(
+        build_test_container(sys, 1:24),
         POM.get_scheduled_components(POM.topology_schedule_components(sys)),
         _window(2),
     )
@@ -78,12 +82,14 @@ end
     _attach!(sys, line, _AVAILABLE, [1.0, 1.0])
     PSY.set_available!(line, false)
     branches, injectors = POM.compute_component_statuses(
+        build_test_container(sys, 1:24),
         POM.get_scheduled_components(POM.topology_schedule_components(sys)),
         _window(2),
     )
     @test isempty(branches) && isempty(injectors)
     sys2, _, _, _ = _status_test_system()
     branches2, injectors2 = POM.compute_component_statuses(
+        build_test_container(sys2, 1:24),
         POM.get_scheduled_components(POM.topology_schedule_components(sys2)),
         _window(2),
     )
@@ -156,6 +162,7 @@ _forecast_window(initial_time, len) =
 @testset "A forecast schedule shorter than the window names the series and both ranges" begin
     sys, line = _status_test_system_with_forecast()
     branches, _ = POM.compute_component_statuses(
+        build_test_container(sys, 1:24),
         POM.get_scheduled_components(POM.topology_schedule_components(sys)),
         _forecast_window(_T0, 3),
     )
@@ -200,6 +207,7 @@ end
     window(initial_time) = POM.StatusWindow(
         PSY.Deterministic, initial_time, 3, Dates.Hour(1), Dates.Hour(0))
     branches, _ = POM.compute_component_statuses(
+        build_test_container(sys, 1:24),
         POM.get_scheduled_components(POM.topology_schedule_components(sys)),
         window(_T0),
     )
@@ -280,6 +288,7 @@ end
     PSY.set_branch_status!(switch, PSY.DiscreteControlledBranchStatus.OPEN)
     _attach!(sys, switch, _AVAILABLE, [1.0, 0.0, 1.0])
     branches, _ = POM.compute_component_statuses(
+        build_test_container(sys, 1:24),
         POM.get_scheduled_components(POM.topology_schedule_components(sys)),
         _window(3),
     )
@@ -289,6 +298,7 @@ end
     PSY.set_branch_status!(switch2, PSY.DiscreteControlledBranchStatus.CLOSED)
     _attach!(sys2, switch2, _AVAILABLE, [1.0, 0.0, 1.0])
     branches2, _ = POM.compute_component_statuses(
+        build_test_container(sys2, 1:24),
         POM.get_scheduled_components(POM.topology_schedule_components(sys2)),
         _window(3),
     )
@@ -300,6 +310,7 @@ end
     PSY.set_branch_status!(switch, PSY.DiscreteControlledBranchStatus.OPEN)
     _attach!(sys, switch, _BRANCH_STATUS, [0.0, 1.0, 0.0])
     branches, _ = POM.compute_component_statuses(
+        build_test_container(sys, 1:24),
         POM.get_scheduled_components(POM.topology_schedule_components(sys)),
         _window(3),
     )
@@ -317,6 +328,7 @@ end
         IOM.UNSET_INTERVAL,
     )
     branches, _ = POM.compute_component_statuses(
+        build_test_container(sys, 1:24),
         POM.get_scheduled_components(POM.topology_schedule_components(sys)),
         window,
     )
@@ -768,6 +780,7 @@ end
         initial_times[2] - initial_times[1],
     )
     branches, _ = POM.compute_component_statuses(
+        build_test_container(sys, 1:24),
         POM.get_scheduled_components(POM.topology_schedule_components(sys)),
         window,
     )
