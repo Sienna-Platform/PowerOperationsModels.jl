@@ -35,13 +35,13 @@ InfrastructureOutputSchemas = "4c5cfe00-742f-4387-a1ed-0db451bc13e6"
 PowerFlows = "94fada2c-fd9a-4e89-8d82-81405f5cb4f6"
 
 [sources]
-InfrastructureSystems = {url = "https://github.com/Sienna-Platform/InfrastructureSystems.jl.git", rev = "jd/outputs-network-factors"}
-InfrastructureOptimizationModels = {rev = "jd/outputs-network-factors", url = "https://github.com/Sienna-Platform/InfrastructureOptimizationModels.jl"}
+InfrastructureSystems = {url = "https://github.com/Sienna-Platform/InfrastructureSystems.jl.git", rev = "mb/generic-outputs-schema"}
+InfrastructureOptimizationModels = {path = "/Users/mbossart/sienna/psy6/InfrastructureOptimizationModels.jl-generic-outputs"}
 PowerSystems = {url = "https://github.com/Sienna-Platform/PowerSystems.jl.git", rev = "jd/outputs-network-factors"}
 PowerNetworkMatrices = {rev = "jd/outputs-network-factors", url = "https://github.com/Sienna-Platform/PowerNetworkMatrices.jl", subdir = "PowerNetworkMatrices.jl"}
 PowerMatricesCore = {rev = "jd/outputs-network-factors", url = "https://github.com/Sienna-Platform/PowerNetworkMatrices.jl", subdir = "PowerMatricesCore.jl"}
-PowerOutputSchemas = {url = "https://github.com/Sienna-Platform/PowerAnalytics.jl", rev = "jd/outputs-network-factors", subdir = "PowerOutputSchemas.jl"}
-InfrastructureOutputSchemas = {url = "https://github.com/Sienna-Platform/PowerAnalytics.jl", rev = "jd/outputs-network-factors", subdir = "InfrastructureOutputSchemas.jl"}
+PowerOutputSchemas = {path = "/Users/mbossart/sienna/psy6/PowerAnalytics.jl-generic-outputs/PowerOutputSchemas.jl"}
+InfrastructureOutputSchemas = {path = "/Users/mbossart/sienna/psy6/PowerAnalytics.jl-generic-outputs/InfrastructureOutputSchemas.jl"}
 
 [extensions]
 PowerFlowsExt = "PowerFlows"

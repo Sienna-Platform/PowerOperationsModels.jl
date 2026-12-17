@@ -102,18 +102,22 @@ end
     water = _reservoir_model(
         "c_sys5_hy_turbine_head", HydroTurbineBilinearDispatch, HydroWaterModelReservoir,
     )
-    for T in (POM.WaterSpillageVariable, POM.InflowTimeSeriesParameter)
-        @test IOM.quantity_kind(T, PSY.HydroReservoir, energy) == "ActivePower"
-        @test IOM.output_unit_system(T, PSY.HydroReservoir, energy) === IS.SU
-        @test IOM.quantity_kind(T, PSY.HydroReservoir, water) == "VolumeFlowRate"
-        @test IOM.output_unit_system(T, PSY.HydroReservoir, water) === IS.NU
-        @test IOM.natural_units(T, PSY.HydroReservoir, water) == "m3/s"
+    keys = (
+        IOM.VariableKey(POM.WaterSpillageVariable, PSY.HydroReservoir),
+        IOM.ParameterKey(POM.InflowTimeSeriesParameter, PSY.HydroReservoir),
+    )
+    for key in keys
+        @test IOM.quantity_kind(key, energy) == "ActivePower"
+        @test IOM.output_unit_system(key, energy) === IS.SU
+        @test IOM.quantity_kind(key, water) == "VolumeFlowRate"
+        @test IOM.output_unit_system(key, water) === IS.NU
+        @test IOM.natural_units(key, water) == "m3/s"
         # The 1-argument traits are the energy-model labels.
-        @test IOM.quantity_kind(T) == "ActivePower"
+        @test IOM.quantity_kind(IOM.get_entry_type(key)) == "ActivePower"
     end
     # Other component types keep the 1-argument traits.
-    @test IOM.quantity_kind(POM.InflowTimeSeriesParameter, PSY.HydroTurbine, water) ==
-          "ActivePower"
+    turbine_key = IOM.ParameterKey(POM.InflowTimeSeriesParameter, PSY.HydroTurbine)
+    @test IOM.quantity_kind(turbine_key, water) == "ActivePower"
 end
 
 @testset "test_reservoir_flow_traits_reject_unknown_formulation" begin
@@ -123,7 +127,7 @@ end
         PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy"),
     )
     err = @test_throws ArgumentError IOM.quantity_kind(
-        POM.WaterSpillageVariable, PSY.HydroReservoir, model,
+        IOM.VariableKey(POM.WaterSpillageVariable, PSY.HydroReservoir), model,
     )
     @test occursin("HydroReservoir", sprint(showerror, err.value))
     err = @test_throws ArgumentError POM._reservoir_flow_kind(

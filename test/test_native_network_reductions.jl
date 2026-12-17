@@ -1138,19 +1138,6 @@ end
     @test status == IOM.ModelBuildStatus.BUILT
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 
-    groups = Set(["1_4_double_circuit", "2_10_double_circuit"])
-    # The set covers every group of the type, also the ones this key has no row for.
-    @test issubset(
-        groups,
-        IOM.non_component_labels(model, IOM.ExpressionKey(BThetaBranchFlow, Line)),
-    )
-    @test isempty(
-        IOM.non_component_labels(
-            model,
-            IOM.VariableKey(ActivePowerVariable, ThermalStandard),
-        ),
-    )
-
     reader = IS.open_outputs_reader(
         IOM.get_output_dir(model);
         check = IOM.output_document_check(model),

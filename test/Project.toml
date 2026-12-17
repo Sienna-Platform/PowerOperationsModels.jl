@@ -41,15 +41,15 @@ TimerOutputs = "a759f4b9-e2f1-59dc-863e-4aeb61b1ea8f"
 UUIDs = "cf7118a7-6976-5b1a-9a39-7adc72f591a4"
 
 [sources]
-InfrastructureOptimizationModels = {rev = "jd/outputs-network-factors", url = "https://github.com/Sienna-Platform/InfrastructureOptimizationModels.jl"}
-InfrastructureOutputSchemas = {rev = "jd/outputs-network-factors", subdir = "InfrastructureOutputSchemas.jl", url = "https://github.com/Sienna-Platform/PowerAnalytics.jl"}
-InfrastructureSystems = {rev = "jd/outputs-network-factors", url = "https://github.com/Sienna-Platform/InfrastructureSystems.jl.git"}
+InfrastructureOptimizationModels = {path = "/Users/mbossart/sienna/psy6/InfrastructureOptimizationModels.jl-generic-outputs"}
+InfrastructureOutputSchemas = {path = "/Users/mbossart/sienna/psy6/PowerAnalytics.jl-generic-outputs/InfrastructureOutputSchemas.jl"}
+InfrastructureSystems = {url = "https://github.com/Sienna-Platform/InfrastructureSystems.jl.git", rev = "mb/generic-outputs-schema"}
 PowerFlowFileParser = {rev = "psy6", url = "https://github.com/Sienna-Platform/PowerFlowFileParser.jl.git"}
 PowerFlows = {rev = "psy6", url = "https://github.com/Sienna-Platform/PowerFlows.jl"}
 PowerMatricesCore = {rev = "jd/outputs-network-factors", subdir = "PowerMatricesCore.jl", url = "https://github.com/Sienna-Platform/PowerNetworkMatrices.jl"}
 PowerNetworkMatrices = {rev = "jd/outputs-network-factors", subdir = "PowerNetworkMatrices.jl", url = "https://github.com/Sienna-Platform/PowerNetworkMatrices.jl"}
 PowerOperationsModels = {path = ".."}
-PowerOutputSchemas = {url = "https://github.com/Sienna-Platform/PowerAnalytics.jl", rev = "jd/outputs-network-factors", subdir = "PowerOutputSchemas.jl"}
+PowerOutputSchemas = {path = "/Users/mbossart/sienna/psy6/PowerAnalytics.jl-generic-outputs/PowerOutputSchemas.jl"}
 PowerSystemCaseBuilder = {rev = "psy6", url = "https://github.com/Sienna-Platform/PowerSystemCaseBuilder.jl.git"}
 PowerSystems = {rev = "jd/outputs-network-factors", url = "https://github.com/Sienna-Platform/PowerSystems.jl.git"}
 PowerTableDataParser = {rev = "psy6", url = "https://github.com/NLR-Sienna/PowerTableDataParser.jl.git"}

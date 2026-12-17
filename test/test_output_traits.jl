@@ -148,3 +148,20 @@ end
     isempty(missing_types) || println(missing_types)
     @test isempty(missing_types)
 end
+
+@testset "the Q balance slacks are reactive power" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5")
+    template = get_thermal_dispatch_template_network(NetworkModel(DCPNetworkModel))
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir()) == IOM.ModelBuildStatus.BUILT
+    for T in (SystemBalanceSlackUp, SystemBalanceSlackDown)
+        @test IOM.quantity_kind(IOM.VariableKey(T, PSY.ACBus, "Q"), model) ==
+              "ReactivePower"
+        @test IOM.quantity_kind(IOM.VariableKey(T, PSY.ACBus, "P"), model) ==
+              "ActivePower"
+    end
+    @test IOM.output_unit_system(
+        IOM.VariableKey(SystemBalanceSlackUp, PSY.ACBus, "Q"),
+        model,
+    ) === IS.SU
+end
