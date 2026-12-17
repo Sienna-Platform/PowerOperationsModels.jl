@@ -1,5 +1,5 @@
 function _oi_storage_model(; storage_duals = DataType[], optimizer = nothing)
-    sys = PSB.build_system(PSITestSystems, "c_sys5_bat"; add_reserves = true)
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_bat"; add_reserves = true))
     for r in PSY.get_components(PSY.has_demand_curve, PSY.OnlineReserve, sys)
         PSY.set_available!(r, false)
     end
@@ -49,6 +49,7 @@ end
     S = PSY.EnergyReservoirStorage
     O = PSY.UnplannedOutage
     step = IOM.LabelPosition("step")
+    deployment_point = IOM.LabelPosition("deployment_point")
     block = IOM.LabelPosition("block")
     branch_contingency = IOM.OutputIndex((O, PSY.ACTransmission), 3)
     system = IOM.OutputIndex((IOM.AggregatePosition(),), 2)
@@ -102,8 +103,8 @@ end
             IOM.OutputIndex((S, step), 2),
         IOM.ConstraintKey(ReserveDeploymentPowerConstraint, S, "s_discharge") =>
             IOM.OutputIndex((S, step), 2),
-        IOM.ConstraintKey(ReserveCompleteCoverageConstraintPerStep, S, "charge") =>
-            IOM.OutputIndex((S, step), 2),
+        IOM.ConstraintKey(ReserveCompleteCoverageConstraintPerPoint, S, "charge") =>
+            IOM.OutputIndex((S, deployment_point), 2),
         IOM.ConstraintKey(ReserveCompleteDeploymentPowerConstraint, S, "discharge") =>
             IOM.OutputIndex((S, step), 2),
         IOM.ConstraintKey(ReserveCoverageConstraint, S, "s_discharge") =>
@@ -145,11 +146,22 @@ end
         IOM.ParameterKey(DecrementalPiecewiseLinearBreakpointParameter, R) =>
             IOM.OutputIndex((R, IOM.LabelPosition("breakpoint")), 3),
     ]
+    model = _oi_storage_model()
     for (key, expected) in rows
         @testset "$(IOM.encode_key_as_string(key))" begin
-            @test IOM.output_index(key) == expected
+            @test IOM.output_index(model, key) == expected
         end
     end
+end
+
+@testset "the System index covers only the System keys that POM writes" begin
+    model = _oi_storage_model()
+    written = IOM.ExpressionKey(ActivePowerBalance, PSY.System)
+    @test IOM.output_index(model, written) ==
+          IOM.OutputIndex((IOM.AggregatePosition(),), 2)
+    @test IOM.output_index(written) == IOM.OutputIndex((PSY.System,), 2)
+    unwritten = IOM.ExpressionKey(POM.EnergyBalanceExpression, PSY.System)
+    @test IOM.output_index(model, unwritten) == IOM.OutputIndex((PSY.System,), 2)
 end
 
 @testset "left-hand-side coefficient parameters are not written" begin
@@ -162,7 +174,7 @@ end
 end
 
 @testset "outage concrete types" begin
-    sys = PSB.build_system(PSITestSystems, "c_sys5")
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"))
     line1 = PSY.get_component(PSY.Line, sys, "1")
     line2 = PSY.get_component(PSY.Line, sys, "2")
     fixed = PSY.FixedForcedOutage(; outage_status = 1.0, monitored_components = [line1])
@@ -222,8 +234,10 @@ end
         console_level = Logging.Error,
     ) == IOM.ModelBuildStatus.BUILT
     key = IOM.ExpressionKey(PostContingencyBranchFlow, PSY.Line)
-    @test IOM.output_concrete_types(model, key, 2, ["4-5-i_1", "9-5-i_1"]) ==
-          [PSY.Line, PSY.TwoWindingTransformer]
+    labels = ["4-5-i_1", "9-5-i_1"]
+    expected = [typeof(PSY.get_component(PSY.ACTransmission, sys, l)) for l in labels]
+    @test allunique(expected)
+    @test IOM.output_concrete_types(model, key, 2, labels) == expected
 
     message = _oi_error_message(
         () -> IOM.output_concrete_types(model, key, 2, ["1_4_double_circuit"]),

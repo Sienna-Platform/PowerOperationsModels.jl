@@ -1231,7 +1231,7 @@ The specified constraints are formulated as:
 ```
 
 For `StorageDispatchWithReserves`, added only with `reservation = true`; without the binary,
-[`ReserveCompleteCoverageConstraintPerStep`](@ref) checks every point of the deployment.
+[`ReserveCompleteCoverageConstraintPerPoint`](@ref) checks every point of the deployment.
 """
 struct ReserveCompleteCoverageConstraint <: ConstraintType end
 
@@ -1252,16 +1252,17 @@ the end of each deployment, ``\\tau \\in \\mathcal{K}``:
 ```
 
 The containers are keyed by direction (`"discharge"` for up, `"charge"` for down) with axes
-`(name, t, j)`. Energy inside a step is interpolated between its boundaries, and boundaries
-past the horizon hold ``e^{st}_T``. A device whose products end before a point repeats the row
+`(name, t, j)`, where `j` numbers the deployment points ``\\mathcal{K}`` in ascending order; a
+point can fall inside a step. Energy inside a step is interpolated between its boundaries, and
+boundaries past the horizon hold ``e^{st}_T``. A device whose products end before a point repeats the row
 at its own longest deployment.
 """
-struct ReserveCompleteCoverageConstraintPerStep <: ConstraintType end
+struct ReserveCompleteCoverageConstraintPerPoint <: ConstraintType end
 
 """
 Struct to specify all products ancillary service coverage at the end of the period for charge and discharge variables.
 Used when the attributes `complete_coverage = true` and `reservation = true`; without the binary,
-[`ReserveCompleteCoverageConstraintPerStep`](@ref) checks every point of the deployment.
+[`ReserveCompleteCoverageConstraintPerPoint`](@ref) checks every point of the deployment.
 
 The specified constraints are formulated as:
 

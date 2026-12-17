@@ -309,7 +309,7 @@ end
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           ModelBuildStatus.BUILT
     # Without the binary, complete coverage adds no ReserveCompleteCoverageConstraintEndOfPeriod
-    # rows. Each 60 s product has one deployment point, so ReserveCompleteCoverageConstraintPerStep
+    # rows. Each 60 s product has one deployment point, so ReserveCompleteCoverageConstraintPerPoint
     # adds 24 up rows (>=) and 24 down rows (<=). The one-sided rows it replaced were 96 (<=):
     # 2 directions x 2 period ends x 24 steps. LessThan: 406 - 96 + 24 = 334. GreaterThan:
     # 334 + 24 = 358. The coefficient testsets below check the row math.
@@ -669,7 +669,7 @@ end
     # per-product row.
     rows = IOM.get_constraint(
         container,
-        ReserveCompleteCoverageConstraintPerStep(),
+        ReserveCompleteCoverageConstraintPerPoint(),
         V,
         "charge",
     )
@@ -701,7 +701,7 @@ end
     rows =
         IOM.get_constraint(
             container,
-            ReserveCompleteCoverageConstraintPerStep(),
+            ReserveCompleteCoverageConstraintPerPoint(),
             V,
             "discharge",
         )

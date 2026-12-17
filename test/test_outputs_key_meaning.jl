@@ -380,7 +380,7 @@ end
             _km_q("reserve_direction" => "up"),
         IOM.ConstraintKey(ReserveCompleteCoverageConstraintEndOfPeriod, S, "charge") =>
             _km_q("reserve_direction" => "down"),
-        IOM.ConstraintKey(ReserveCompleteCoverageConstraintPerStep, S, "charge") =>
+        IOM.ConstraintKey(ReserveCompleteCoverageConstraintPerPoint, S, "charge") =>
             _km_q("reserve_direction" => "down"),
         IOM.ConstraintKey(ReserveCompleteDeploymentPowerConstraint, S, "discharge") =>
             _km_q("reserve_direction" => "up"),

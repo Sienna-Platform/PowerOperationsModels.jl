@@ -1248,7 +1248,7 @@ end
 
 """
 Coverage rows for all the reserve awards of one direction deployed together, used when the
-reservation binary is off. See [`ReserveCompleteCoverageConstraintPerStep`](@ref).
+reservation binary is off. See [`ReserveCompleteCoverageConstraintPerPoint`](@ref).
 
 Row `(name, t, j)` of the `side` container checks the `j`-th deployment point of the direction. A device whose
 products all end before that point repeats the row at its own longest deployment.
@@ -1274,7 +1274,7 @@ function _add_complete_deployment_coverage!(
     for (side, durations) in durations_by_side
         points = _complete_deployment_points(durations)
         points_by_side[side] = points
-        add_constraints_container!(container, ReserveCompleteCoverageConstraintPerStep, V,
+        add_constraints_container!(container, ReserveCompleteCoverageConstraintPerPoint, V,
             names,
             time_steps, 1:length(points); meta = side)
         longest_steps = ceil(Int, maximum(durations))
@@ -1321,7 +1321,7 @@ function _add_complete_deployment_coverage!(
             end
             rows = get_constraint(
                 container,
-                ReserveCompleteCoverageConstraintPerStep(),
+                ReserveCompleteCoverageConstraintPerPoint(),
                 V,
                 side,
             )

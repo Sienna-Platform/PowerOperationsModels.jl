@@ -7,6 +7,7 @@
 #################################################################################
 
 const _STEP_POSITION = IOM.LabelPosition("step")
+const _DEPLOYMENT_POINT_POSITION = IOM.LabelPosition("deployment_point")
 const _BLOCK_POSITION = IOM.LabelPosition("block")
 const _BOUND_POSITION =
     IOM.RenamedLabelPosition("bound", Dict("1" => "lower", "2" => "upper"))
@@ -14,25 +15,40 @@ const _START_STAGE_POSITION =
     IOM.RenamedLabelPosition("start_stage", Dict("1" => "hot", "2" => "warm"))
 
 # A `System` key has one row per subnetwork, named by its reference bus.
-IOM.output_index(::IOM.OptimizationContainerKey{T, PSY.System}) where {T} =
-    IOM.OutputIndex((IOM.AggregatePosition(),), 2)
+IOM.output_index(
+    ::_PowerOperationModel,
+    ::IOM.OptimizationContainerKey{T, PSY.System},
+) where {
+    T <: Union{
+        ActivePowerBalance,
+        CopperPlateBalanceConstraint,
+        SystemBalanceSlackUp,
+        SystemBalanceSlackDown,
+        EnergyBalanceConstraint,
+    },
+} = IOM.OutputIndex((IOM.AggregatePosition(),), 2)
 
 #################################################################################
 # Post-contingency keys
 #################################################################################
 
 IOM.output_index(
+    ::_PowerOperationModel,
     ::IOM.VariableKey{PostContingencyDeploymentVariable, IOM.ComponentPairKey{D, R}},
 ) where {D, R} = IOM.OutputIndex((R, D, PSY.UnplannedOutage), 4)
 
 IOM.output_index(
+    ::_PowerOperationModel,
     ::IOM.ConstraintKey{PostContingencyDeploymentConstraint, IOM.ComponentPairKey{D, R}},
 ) where {D, R} = IOM.OutputIndex((R, D, PSY.UnplannedOutage), 4)
 
-IOM.output_index(::IOM.VariableKey{PostContingencyDeviationVariable, PSY.AreaInterchange}) =
-    IOM.OutputIndex((PSY.AreaInterchange, PSY.UnplannedOutage), 3)
+IOM.output_index(
+    ::_PowerOperationModel,
+    ::IOM.VariableKey{PostContingencyDeviationVariable, PSY.AreaInterchange},
+) = IOM.OutputIndex((PSY.AreaInterchange, PSY.UnplannedOutage), 3)
 
 IOM.output_index(
+    ::_PowerOperationModel,
     ::IOM.VariableKey{T, V},
 ) where {
     T <: Union{
@@ -43,16 +59,22 @@ IOM.output_index(
 } = IOM.OutputIndex((V, PSY.UnplannedOutage), 3)
 
 IOM.output_index(
+    ::_PowerOperationModel,
     ::IOM.ConstraintKey{PostContingencyGenerationConstraint, D},
 ) where {D <: PSY.Component} = IOM.OutputIndex((D, PSY.UnplannedOutage), 3)
 
-IOM.output_index(::IOM.ConstraintKey{PostContingencyBalanceConstraint, PSY.System}) =
-    IOM.OutputIndex((PSY.UnplannedOutage,), 2)
-
-IOM.output_index(::IOM.ConstraintKey{PostContingencyBalanceConstraint, PSY.Area}) =
-    IOM.OutputIndex((PSY.Area, PSY.UnplannedOutage), 3)
+IOM.output_index(
+    ::_PowerOperationModel,
+    ::IOM.ConstraintKey{PostContingencyBalanceConstraint, PSY.System},
+) = IOM.OutputIndex((PSY.UnplannedOutage,), 2)
 
 IOM.output_index(
+    ::_PowerOperationModel,
+    ::IOM.ConstraintKey{PostContingencyBalanceConstraint, PSY.Area},
+) = IOM.OutputIndex((PSY.Area, PSY.UnplannedOutage), 3)
+
+IOM.output_index(
+    ::_PowerOperationModel,
     ::IOM.VariableKey{T, V},
 ) where {
     T <: Union{
@@ -91,10 +113,12 @@ function _post_contingency_index(
 end
 
 IOM.output_index(
+    ::_PowerOperationModel,
     key::IOM.ExpressionKey{PostContingencyBranchFlow, V},
 ) where {V <: PSY.Component} = _post_contingency_index(key, _POST_CONTINGENCY_FLOW_METAS)
 
 IOM.output_index(
+    ::_PowerOperationModel,
     key::IOM.ConstraintKey{PostContingencyFlowRateConstraint, V},
 ) where {V <: PSY.Component} = _post_contingency_index(key, _POST_CONTINGENCY_RATING_METAS)
 
@@ -103,36 +127,48 @@ IOM.output_index(
 #################################################################################
 
 IOM.output_index(
+    ::_PowerOperationModel,
     ::IOM.ConstraintKey{VoltageControlConstraint, T},
 ) where {T <: _TRANSFORMERS} = IOM.OutputIndex((T, _BOUND_POSITION), 3)
 
-# Row `(name, t, j)` covers the deployment that starts at step `t` up to its `j`-th point.
+# Row `(name, t, j)` covers the deployment that starts at step `t` up to its `j`-th step.
 IOM.output_index(
+    ::_PowerOperationModel,
     ::IOM.ConstraintKey{T, V},
 ) where {
     T <: Union{
         ReserveCoverageConstraintPerStep,
         ReserveDeploymentPowerConstraint,
-        ReserveCompleteCoverageConstraintPerStep,
         ReserveCompleteDeploymentPowerConstraint,
     },
     V <: PSY.Storage,
 } = IOM.OutputIndex((V, _STEP_POSITION), 2)
 
+# Row `(name, t, j)` covers the deployment that starts at step `t` up to its `j`-th
+# deployment point, which can fall inside a step.
 IOM.output_index(
+    ::_PowerOperationModel,
+    ::IOM.ConstraintKey{ReserveCompleteCoverageConstraintPerPoint, V},
+) where {V <: PSY.Storage} = IOM.OutputIndex((V, _DEPLOYMENT_POINT_POSITION), 2)
+
+IOM.output_index(
+    ::_PowerOperationModel,
     ::IOM.ConstraintKey{StartupInitialConditionConstraint, T},
 ) where {T <: PSY.ThermalMultiStart} = IOM.OutputIndex((T, _START_STAGE_POSITION), 3)
 
 IOM.output_index(
+    ::_PowerOperationModel,
     ::IOM.ConstraintKey{LinkedReserveOfferConstraint, D},
 ) where {D <: PSY.Component} = IOM.OutputIndex((D, _BLOCK_POSITION), 3)
 
 # The key names the offering device type; every service of the rows is a reserve.
 IOM.output_index(
+    ::_PowerOperationModel,
     ::IOM.ConstraintKey{ReserveOfferLinkingConstraint, D},
 ) where {D <: PSY.Component} = IOM.OutputIndex((PSY.AbstractReserve, D), 3)
 
 IOM.output_index(
+    ::_PowerOperationModel,
     ::IOM.ConstraintKey{ReserveOfferBlockWidthConstraint, D},
 ) where {D <: PSY.Component} =
     IOM.OutputIndex((PSY.AbstractReserve, D, _BLOCK_POSITION), 4)
@@ -147,7 +183,7 @@ function IOM.output_concrete_types(
     position::Int,
     labels::Vector{String},
 )
-    position_type = IOM.output_index(key).positions[position]
+    position_type = IOM.output_index(model, key).positions[position]
     return _label_concrete_types(position_type, model, key, position, labels)
 end
 

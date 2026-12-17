@@ -522,7 +522,7 @@ IOM.output_key_meaning(
     T <: Union{
         ReserveCompleteCoverageConstraint,
         ReserveCompleteCoverageConstraintEndOfPeriod,
-        ReserveCompleteCoverageConstraintPerStep,
+        ReserveCompleteCoverageConstraintPerPoint,
         ReserveCompleteDeploymentPowerConstraint,
     },
 } = _table_meaning(key, _COMPLETE_COVERAGE_METAS)

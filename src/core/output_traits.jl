@@ -389,7 +389,7 @@ end
 @output_kind ReserveChargeConstraint "CostPerEnergy"
 @output_kind ReserveCompleteCoverageConstraint "CostPerEnergy"
 @output_kind ReserveCompleteCoverageConstraintEndOfPeriod "CostPerEnergy"
-@output_kind ReserveCompleteCoverageConstraintPerStep "CostPerEnergy"
+@output_kind ReserveCompleteCoverageConstraintPerPoint "CostPerEnergy"
 @output_kind ReserveCoverageConstraint "CostPerEnergy"
 @output_kind ReserveCoverageConstraintEndOfPeriod "CostPerEnergy"
 @output_kind ReserveCoverageConstraintPerStep "CostPerEnergy"
