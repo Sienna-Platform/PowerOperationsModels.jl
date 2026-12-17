@@ -1,12 +1,13 @@
-function _dataset_entry(entry, entry_type, component_type)
-    entries = IS.OutputDataset[]
-    for d in IS.get_datasets(entry)
-        if IS.get_entry_type(d) == entry_type && IS.get_component_type(d) == component_type
-            push!(entries, d)
-        end
-    end
-    return only(entries)
+function _dataset_entry(entry, dataset_name, entry_type, axis_names)
+    dataset = IS.get_dataset(entry, dataset_name)
+    @test IS.get_entry_type(dataset) == entry_type
+    @test IS.get_axis_names(dataset) == axis_names
+    return dataset
 end
+
+# The labels of the rows of the dataset's entity axis, in stored order.
+_row_labels(a, model_name, axis_name) =
+    vec(IS.get_labels(IS.read_axis_data(a, model_name, axis_name)))
 
 @testset "Emulation outputs artifact round trip" begin
     path = mktempdir(; cleanup = true)
@@ -28,22 +29,32 @@ end
     @test IS.get_settings(entry)["base_power"] == PSY.get_base_power(sys, u"NU")
     @test IS.get_settings(entry)["network_resolution"] == "system"
 
-    (values, axis_names) =
-        IS.read_dataset(a, name, "ActivePowerVariable", "ThermalStandard")
+    (values, axis_names) = IS.read_dataset(a, name, "ActivePowerVariable__ThermalStandard")
     raw = IOM.read_outputs(store, IOM.VariableKey(ActivePowerVariable, ThermalStandard))
-    @test axis_names[end] == "time"
+    @test axis_names == ["ThermalStandard", "time"]
     @test size(values) == (length(PSY.get_components(ThermalStandard, sys)), 2)
-    @test values ≈ raw.data
+    @test values ≈ raw[_row_labels(a, name, "ThermalStandard"), :].data
     @test !any(isnan, values)
 
-    dataset = _dataset_entry(entry, "ActivePowerVariable", "ThermalStandard")
+    dataset = _dataset_entry(
+        entry,
+        "ActivePowerVariable__ThermalStandard",
+        "ActivePowerVariable",
+        ["time", "ThermalStandard"],
+    )
     @test IS.get_unit_system(dataset) === IS.SU
     @test IS.get_quantity_kind(dataset) == "ActivePower"
 
-    (duals, _) = IS.read_dataset(a, name, "CopperPlateBalanceConstraint", "System")
+    _dataset_entry(
+        entry,
+        "CopperPlateBalanceConstraint__System",
+        "CopperPlateBalanceConstraint",
+        ["time", "subnetworks"],
+    )
+    (duals, _) = IS.read_dataset(a, name, "CopperPlateBalanceConstraint__System")
     raw_duals =
         IOM.read_outputs(store, IOM.ConstraintKey(CopperPlateBalanceConstraint, PSY.System))
-    @test vec(duals) ≈ vec(raw_duals.data)
+    @test duals ≈ raw_duals[_row_labels(a, name, "subnetworks"), :].data
 
     @test IS.validate_components(a, name, sys.data) === nothing
     @test IS.read_table(a, name, "optimizer_stats").execution == [1, 2]

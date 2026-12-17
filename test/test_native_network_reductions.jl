@@ -1114,7 +1114,7 @@ end
     @test !allunique(priced)
 end
 
-@testset "outputs: parallel groups go to the groups dataset, real branches keep ids" begin
+@testset "outputs: parallel groups go to the aggregate dataset, real branches keep ids" begin
     model, status = _solve_case11_native(DCPNetworkModel, HiGHS_optimizer; reduce = true)
     @test status == IOM.ModelBuildStatus.BUILT
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
@@ -1125,24 +1125,20 @@ end
     )
     name = string(IOM.get_name(model))
     entry = IS.get_model(reader, name)
-    line_datasets = filter(
-        d ->
-            IS.get_component_type(d) == "Line" &&
-                IS.get_entry_type(d) == "BThetaBranchFlow",
-        IS.get_datasets(entry),
+    sys = IOM.get_system(model)
+
+    groups = IS.get_dataset(entry, "BThetaBranchFlow__Line__aggregates")
+    group_data = IS.read_axis_data(reader, name, IS.get_axis_names(groups)[2])
+    group_labels = IS.get_labels(group_data)
+    @test all(endswith("_double_circuit"), group_labels)
+    row = findfirst(==("1_4_double_circuit"), group_labels)
+    @test !isnothing(row)
+    @test Set(IS.get_member_ids(group_data, row)) == Set(
+        IS.get_id(PSY.get_component(PSY.Line, sys, n)) for n in ("1-4-i_1", "1-4-i_2")
     )
-    group_sets = filter(d -> endswith(IS.get_meta(d), "groups"), line_datasets)
-    component_sets = filter(d -> !endswith(IS.get_meta(d), "groups"), line_datasets)
-    @test length(group_sets) == 1
-    @test length(component_sets) == 1
 
-    group_data = IS.read_axis_data(reader, name, IS.get_axis_names(only(group_sets))[2])
-    @test "1_4_double_circuit" in vec(IS.get_labels(group_data))
-    @test all(endswith("_double_circuit"), vec(IS.get_labels(group_data)))
-    @test isempty(IS.get_ids(group_data))
-
-    line_data =
-        IS.read_axis_data(reader, name, IS.get_axis_names(only(component_sets))[2])
+    lines = IS.get_dataset(entry, "BThetaBranchFlow__Line")
+    line_data = IS.read_axis_data(reader, name, IS.get_axis_names(lines)[2])
     @test !any(endswith("_double_circuit"), vec(IS.get_labels(line_data)))
     @test length(IS.get_ids(line_data)) == length(IS.get_labels(line_data)) > 0
 end

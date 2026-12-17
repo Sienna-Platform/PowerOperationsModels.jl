@@ -13,11 +13,6 @@ function producer_info()
     )
 end
 
-const _PowerOperationModel = Union{
-    DecisionModel{<:AbstractPowerDecisionProblem},
-    EmulationModel{<:AbstractPowerEmulationProblem},
-}
-
 function IOM.output_settings(model::_PowerOperationModel)
     return Dict{String, Any}(
         "network_resolution" =>
@@ -107,6 +102,211 @@ function IOM.quantity_kind(
         return _FLOW_SLACK_KINDS[key.meta]
     end
     return IOM.quantity_kind(T)
+end
+
+#################################################################################
+# Rows that are not one component
+#
+# A branch key has a row per name its branch type has in the branch catalog. A parallel
+# group is one row of its branches. A series chain's constraint row constrains the whole
+# chain, while the chain's other rows are one per segment, because a lossless chain carries
+# its flow through every segment. A winding of a three-winding transformer is a row about
+# part of the transformer. A `System` key has a row per subnetwork.
+#################################################################################
+
+const _BRANCH_AGGREGATES_AXIS = "branch_aggregates"
+const _SUBNETWORKS_AXIS = "subnetworks"
+const _WINDING_AXIS = "winding"
+const _WINDING_LABELS = ["primary", "secondary", "tertiary"]
+
+const _AggregateMembers = Dict{String, Vector{IS.InfrastructureSystemsType}}
+const _PartEntities = Dict{String, Tuple{IS.InfrastructureSystemsType, Int}}
+
+struct _BranchRows
+    aggregates::_AggregateMembers
+    parts::_PartEntities
+end
+
+function _BranchRows()
+    return _BranchRows(_AggregateMembers(), _PartEntities())
+end
+
+# The name-to-arc maps of the branch types a position holds: its own type's, or every type's
+# for the abstract monitored position.
+_name_to_arc_maps(catalog::PNM.BranchCatalog, ::Type{T}) where {T <: PSY.ACTransmission} =
+    (PNM.get_name_to_arc_map(catalog, T),)
+_name_to_arc_maps(catalog::PNM.BranchCatalog, ::Type{PSY.ACTransmission}) =
+    values(PNM.get_name_to_arc_maps(catalog))
+
+# The entry that the row `name` on `arc` of the branch catalog stands for: a constraint row
+# stands for the entry of its arc, and another row of a series chain for the segment that the
+# catalog files under `name`.
+_row_entry(
+    ::_PowerOperationModel,
+    ::IOM.ConstraintKey,
+    catalog::PNM.BranchCatalog,
+    ::String,
+    arc::Tuple{Int, Int},
+) = PNM.get_reduction_entry(catalog, arc)
+
+_row_entry(
+    model::_PowerOperationModel,
+    key::IOM.OptimizationContainerKey,
+    catalog::PNM.BranchCatalog,
+    name::String,
+    arc::Tuple{Int, Int},
+) = _segment_entry(PNM.get_reduction_entry(catalog, arc), model, key, name)
+
+_segment_entry(
+    entry::PSY.ACTransmission,
+    ::_PowerOperationModel,
+    ::IOM.OptimizationContainerKey,
+    ::String,
+) = entry
+
+function _segment_entry(
+    chain::PNM.BranchesSeries,
+    model::_PowerOperationModel,
+    key::IOM.OptimizationContainerKey,
+    name::String,
+)
+    for segment in chain
+        if PNM.get_name(segment) == name
+            return segment
+        end
+    end
+    throw(
+        ArgumentError(
+            "Model $(IOM.get_name(model)), key $(IOM.encode_key_as_string(key)), row " *
+            "\"$name\": the branch catalog files the row under the series chain " *
+            "$(PNM.get_name(chain)), which has no segment of that name.",
+        ),
+    )
+end
+
+# A member is a component, so a winding stands for its transformer.
+_member_component(branch::PSY.ACTransmission) = branch
+_member_component(circuit::PNM.ThreeWindingTransformerCircuit) =
+    PNM.get_transformer(circuit)
+
+function _aggregate_members(aggregate::PNM.AbstractReductionAggregate)
+    members = IS.InfrastructureSystemsType[]
+    for leaf in PNM.leaf_components(aggregate)
+        member = _member_component(leaf)
+        if !any(m -> m === member, members)
+            push!(members, member)
+        end
+    end
+    return members
+end
+
+_add_branch_row!(::_BranchRows, ::PSY.ACTransmission, ::String) = nothing
+
+function _add_branch_row!(
+    rows::_BranchRows,
+    aggregate::PNM.AbstractReductionAggregate,
+    name::String,
+)
+    rows.aggregates[name] = _aggregate_members(aggregate)
+    return
+end
+
+function _add_branch_row!(
+    rows::_BranchRows,
+    circuit::PNM.ThreeWindingTransformerCircuit,
+    name::String,
+)
+    rows.parts[name] = (PNM.get_transformer(circuit), PNM.get_winding_number(circuit))
+    return
+end
+
+function _branch_rows(
+    ::Type{T},
+    model::_PowerOperationModel,
+    key::IOM.OptimizationContainerKey,
+) where {T <: PSY.ACTransmission}
+    catalog = get_branch_catalog(get_network_model(get_template(model)))
+    rows = _BranchRows()
+    for name_to_arc in _name_to_arc_maps(catalog, T), (name, arc) in name_to_arc
+        _add_branch_row!(rows, _row_entry(model, key, catalog, name, arc), name)
+    end
+    return rows
+end
+
+function IOM.output_aggregate_rows(
+    model::_PowerOperationModel,
+    key::IOM.OptimizationContainerKey,
+    position::Int,
+)
+    return _aggregate_rows(IOM.output_index(model, key).positions[position], model, key)
+end
+
+_aggregate_rows(::Any, ::_PowerOperationModel, ::IOM.OptimizationContainerKey) =
+    IOM.AggregateRows("", _AggregateMembers())
+
+function _aggregate_rows(
+    ::Type{T},
+    model::_PowerOperationModel,
+    key::IOM.OptimizationContainerKey,
+) where {T <: PSY.ACTransmission}
+    return IOM.AggregateRows(
+        _BRANCH_AGGREGATES_AXIS,
+        _branch_rows(T, model, key).aggregates,
+    )
+end
+
+# A subnetwork row is labeled by its reference bus number.
+function _aggregate_rows(
+    ::IOM.AggregatePosition,
+    model::_PowerOperationModel,
+    key::IOM.OptimizationContainerKey{T, PSY.System},
+) where {T <: IOM.OptimizationKeyType}
+    bus_by_number = Dict{Int, PSY.ACBus}(
+        PSY.get_number(bus) => bus for
+        bus in PSY.get_components(PSY.ACBus, IOM.get_system(model))
+    )
+    members = _AggregateMembers()
+    for (reference, numbers) in
+        IOM.get_subnetworks(get_network_model(get_template(model)))
+        label = string(reference)
+        unknown = sort!([n for n in numbers if !haskey(bus_by_number, n)])
+        if !isempty(unknown)
+            throw(
+                ArgumentError(
+                    "Model $(IOM.get_name(model)), key " *
+                    "$(IOM.encode_key_as_string(key)), subnetwork row \"$label\": no " *
+                    "ACBus of the System has the bus numbers $unknown.",
+                ),
+            )
+        end
+        members[label] = IS.InfrastructureSystemsType[
+            bus_by_number[n] for n in sort!(collect(numbers))
+        ]
+    end
+    return IOM.AggregateRows(_SUBNETWORKS_AXIS, members)
+end
+
+function IOM.output_part_rows(
+    model::_PowerOperationModel,
+    key::IOM.OptimizationContainerKey,
+    position::Int,
+)
+    return _part_rows(IOM.output_index(model, key).positions[position], model, key)
+end
+
+_part_rows(::Any, ::_PowerOperationModel, ::IOM.OptimizationContainerKey) =
+    IOM.PartRows("", String[], _PartEntities())
+
+function _part_rows(
+    ::Type{T},
+    model::_PowerOperationModel,
+    key::IOM.OptimizationContainerKey,
+) where {T <: PSY.ACTransmission}
+    return IOM.PartRows(
+        _WINDING_AXIS,
+        copy(_WINDING_LABELS),
+        _branch_rows(T, model, key).parts,
+    )
 end
 
 const NETWORK_FACTORS_ATTACHMENT = "network_factors"

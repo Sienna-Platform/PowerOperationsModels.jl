@@ -304,9 +304,9 @@ function _label_concrete_types(
     catalog = get_branch_catalog(get_network_model(get_template(model)))
     wanted = Set(labels)
     types_by_label = Dict{String, Vector{DataType}}()
-    for arc_map in values(PNM.get_name_to_arc_maps(catalog)), (name, arc) in arc_map
+    for arc_map in _name_to_arc_maps(catalog, PSY.ACTransmission), (name, arc) in arc_map
         name in wanted || continue
-        entry = PNM.get_reduction_entry(catalog, arc)
+        entry = _row_entry(model, key, catalog, name, arc)
         _push_label_type!(
             types_by_label,
             name,

@@ -465,11 +465,6 @@ end
 # Entry points
 #################################################################################
 
-const _PowerOperationModel = Union{
-    DecisionModel{<:AbstractPowerOperationProblem},
-    EmulationModel{<:AbstractPowerOperationProblem},
-}
-
 IOM.instantiate_network_model!(model::_PowerOperationModel) =
     _instantiate_network_model!(model, scheduled_components(model))
 

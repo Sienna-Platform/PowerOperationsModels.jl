@@ -566,39 +566,25 @@ end
     @test any(contains.(exported, "ProductionCostExpression"))
 end
 
-_reshape_column(raw) = reshape(vec(raw), :, 1)
-
-function _artifact_matches(
-    a,
-    store,
-    model_name,
-    key,
-    entry_type,
-    component_type,
-    initial_time;
-    shape = permutedims,
-)
-    (values, _) = IS.read_dataset(a, model_name, entry_type, component_type; execution = 1)
-    raw = IOM.read_outputs(store, key; index = initial_time).data
-    return values ≈ shape(raw)
+# Execution 1 of `dataset_name` equals the store's values of `key`, matched by row label.
+function _artifact_matches(a, store, model_name, dataset_name, key, initial_time)
+    (values, axis_names) = IS.read_dataset(a, model_name, dataset_name; execution = 1)
+    rows = vec(IS.get_labels(IS.read_axis_data(a, model_name, axis_names[2])))
+    raw = IOM.read_outputs(store, key; index = initial_time)
+    return values ≈ permutedims(raw[rows, :].data)
 end
 
-function _dataset_entry(a, model_name, entry_type, component_type)
-    entry = IS.get_model(a, model_name)
-    entries = IS.OutputDataset[]
-    for d in IS.get_datasets(entry)
-        if IS.get_entry_type(d) == entry_type && IS.get_component_type(d) == component_type
-            push!(entries, d)
-        end
-    end
-    @test length(entries) == 1
-    return only(entries)
+function _dataset_entry(a, model_name, dataset_name, entry_type, entity_axis)
+    d = IS.get_dataset(IS.get_model(a, model_name), dataset_name)
+    @test IS.get_entry_type(d) == entry_type
+    @test IS.get_axis_names(d) == ["execution", entity_axis, "horizon"]
+    return d
 end
 
 function _test_dataset_units(
-    a, model_name, entry_type, component_type, unit_system, quantity_kind, units,
+    a, model_name, dataset_name, entry_type, entity_axis, unit_system, quantity_kind, units,
 )
-    d = _dataset_entry(a, model_name, entry_type, component_type)
+    d = _dataset_entry(a, model_name, dataset_name, entry_type, entity_axis)
     @test IS.get_unit_system(d) === unit_system
     @test IS.get_quantity_kind(d) == quantity_kind
     @test IS.get_units(d) == units
@@ -628,39 +614,35 @@ end
     @test IS.get_settings(entry)["network_resolution"] == "system"
     @test isempty(IS.get_attachments(entry))
     @test _artifact_matches(
-        a, store, name, power_key, "ActivePowerVariable", "ThermalStandard", initial_time,
+        a, store, name, "ActivePowerVariable__ThermalStandard", power_key, initial_time,
     )
     @test _artifact_matches(
-        a, store, name,
-        IOM.ConstraintKey(CopperPlateBalanceConstraint, PSY.System),
-        "CopperPlateBalanceConstraint", "System", initial_time;
-        shape = _reshape_column,
+        a, store, name, "CopperPlateBalanceConstraint__System",
+        IOM.ConstraintKey(CopperPlateBalanceConstraint, PSY.System), initial_time,
     )
     @test _artifact_matches(
-        a, store, name,
-        IOM.ParameterKey(ActivePowerTimeSeriesParameter, PowerLoad),
-        "ActivePowerTimeSeriesParameter", "PowerLoad", initial_time,
+        a, store, name, "ActivePowerTimeSeriesParameter__PowerLoad",
+        IOM.ParameterKey(ActivePowerTimeSeriesParameter, PowerLoad), initial_time,
     )
     @test _artifact_matches(
-        a, store, name,
-        IOM.ExpressionKey(ProductionCostExpression, ThermalStandard),
-        "ProductionCostExpression", "ThermalStandard", initial_time,
+        a, store, name, "ProductionCostExpression__ThermalStandard",
+        IOM.ExpressionKey(ProductionCostExpression, ThermalStandard), initial_time,
     )
     _test_dataset_units(
-        a, name, "ActivePowerVariable", "ThermalStandard",
-        IS.SU, "ActivePower", "pu",
+        a, name, "ActivePowerVariable__ThermalStandard", "ActivePowerVariable",
+        "ThermalStandard", IS.SU, "ActivePower", "pu",
     )
     _test_dataset_units(
-        a, name, "CopperPlateBalanceConstraint", "System",
-        IS.SU, "CostPerEnergy", "pu",
+        a, name, "CopperPlateBalanceConstraint__System", "CopperPlateBalanceConstraint",
+        "subnetworks", IS.SU, "CostPerEnergy", "pu",
     )
     _test_dataset_units(
-        a, name, "ActivePowerTimeSeriesParameter", "PowerLoad",
-        IS.SU, "ActivePower", "pu",
+        a, name, "ActivePowerTimeSeriesParameter__PowerLoad",
+        "ActivePowerTimeSeriesParameter", "PowerLoad", IS.SU, "ActivePower", "pu",
     )
     _test_dataset_units(
-        a, name, "ProductionCostExpression", "ThermalStandard",
-        IS.NU, "Money", "USD",
+        a, name, "ProductionCostExpression__ThermalStandard", "ProductionCostExpression",
+        "ThermalStandard", IS.NU, "Money", "USD",
     )
     @test IS.validate_components(a, name, sys.data) === nothing
     @test IS.read_table(a, name, "optimizer_stats").execution == [1]
@@ -669,8 +651,8 @@ end
     a2 = IS.open_outputs_reader(IOM.get_output_dir(model))
     @test IS.list_models(a2) == [name]
     @test _artifact_matches(
-        a2, IOM.get_store(model), name, power_key,
-        "ActivePowerVariable", "ThermalStandard", initial_time,
+        a2, IOM.get_store(model), name, "ActivePowerVariable__ThermalStandard", power_key,
+        initial_time,
     )
     @test IS.read_table(a2, name, "optimizer_stats").execution == [1]
 end
@@ -1293,12 +1275,12 @@ end
     reader_nr = IS.open_outputs_reader(output_dir_nr)
     @test IS.list_models(reader_nr) == [name_nr]
     bus_axis = IS.get_axis(reader_nr, name_nr, "ACBus")
-    @test IS.get_has_ids(only(IS.get_columns(bus_axis)))
+    @test IS.get_component_type(only(IS.get_columns(bus_axis))) == "ACBus"
     reduction_nr =
         POM.get_network_reduction(POM.get_network_model(POM.get_template(model_nr)))
     retained = sort(collect(keys(PNM.get_bus_reduction_map(reduction_nr))))
     bus_data = IS.read_axis_data(reader_nr, name_nr, "ACBus")
-    @test !isempty(IS.get_ids(bus_data))
+    @test vec(IS.get_ids(bus_data)) == [IS.get_id(PSY.get_bus(sys, n)) for n in retained]
     @test vec(IS.get_labels(bus_data)) == _bus_names(sys, retained)
     restored_nr = PSY.from_file(
         joinpath(output_dir_nr, IOM.make_system_dirname(PSY.get_system_uuid(sys)));
