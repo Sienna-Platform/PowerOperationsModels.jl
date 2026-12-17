@@ -40,11 +40,25 @@ end
     @test isempty(failures)
 end
 
+# The rows that a feedforward adds on its affected variable declare their dual units per key:
+# the units follow the quantity kind of that variable.
+const _PER_KEY_DUAL_TYPES = (
+    POM.FeedforwardFixValueConstraint,
+    POM.FeedforwardLowerBoundConstraint,
+    POM.FeedforwardSemiContinuousConstraint,
+    POM.FeedforwardUpperBoundConstraint,
+)
+
 @testset "test_every_constraint_type_declares_dual_units" begin
     failures = String[]
     constraint_types = _pom_concrete_subtypes(IOM.ConstraintType)
     @test length(constraint_types) > 100
     for T in constraint_types
+        if T in _PER_KEY_DUAL_TYPES
+            @test_throws ArgumentError IOM.quantity_kind(T)
+            @test_throws ArgumentError IOM.output_unit_system(T)
+            continue
+        end
         append!(failures, _unit_failures(T))
     end
     isempty(failures) || println(join(failures, "\n"))
@@ -156,6 +170,10 @@ end
     )
     failures = String[]
     for T in constraint_types
+        if T in _PER_KEY_DUAL_TYPES
+            @test_throws ArgumentError IOM.dual_scales_with_resolution(T)
+            continue
+        end
         try
             IOM.dual_scales_with_resolution(T)::Bool
         catch err
@@ -219,4 +237,163 @@ end
         @test IOM.quantity_kind(key, model) == kind
         @test IOM.output_unit_system(key, model) === IS.SU
     end
+end
+
+# A template with a feedforward on an affected variable of each quantity kind. The traits of a
+# feedforward key read the template only, so the model is not built.
+function _feedforward_dual_model()
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    thermal = DeviceModel(ThermalStandard, ThermalBasicUnitCommitment)
+    for ff in (
+        UpperBoundFeedforward(;
+            component_type = ThermalStandard,
+            source = ActivePowerVariable,
+            affected_values = [ActivePowerVariable],
+        ),
+        LowerBoundFeedforward(;
+            component_type = ThermalStandard,
+            source = OnVariable,
+            affected_values = [OnVariable],
+        ),
+        FixValueFeedforward(;
+            component_type = ThermalStandard,
+            source = ReactivePowerVariable,
+            affected_values = [ReactivePowerVariable],
+        ),
+    )
+        attach_feedforward!(thermal, ff)
+    end
+    set_device_model!(template, thermal)
+    multi_start = DeviceModel(ThermalMultiStart, ThermalStandardUnitCommitment)
+    attach_feedforward!(
+        multi_start,
+        SemiContinuousFeedforward(;
+            component_type = ThermalMultiStart,
+            source = OnVariable,
+            affected_values = [ActivePowerVariable],
+        ),
+    )
+    set_device_model!(template, multi_start)
+    storage = DeviceModel(EnergyReservoirStorage, StorageDispatchWithReserves)
+    attach_feedforward!(
+        storage,
+        FixValueFeedforward(;
+            component_type = EnergyReservoirStorage,
+            source = EnergyVariable,
+            affected_values = [EnergyVariable],
+        ),
+    )
+    set_device_model!(template, storage)
+    reservoir = DeviceModel(HydroReservoir, HydroWaterModelReservoir)
+    attach_feedforward!(
+        reservoir,
+        FixValueFeedforward(;
+            component_type = HydroReservoir,
+            source = HydroReservoirVolumeVariable,
+            affected_values = [HydroReservoirVolumeVariable],
+        ),
+    )
+    set_device_model!(template, reservoir)
+    sys = PSB.build_system(PSITestSystems, "c_sys5")
+    return DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+end
+
+# A feedforward row holds its affected variable, so its dual is a cost per unit of that
+# variable. A row on a power is per model step. A row on a stored quantity or on a status is per
+# unit of it at its step.
+@testset "a feedforward dual follows the variable that the row holds" begin
+    model = _feedforward_dual_model()
+    for (key, per_step, kind, unit_system, units) in (
+        (
+            IOM.ConstraintKey(
+                FeedforwardUpperBoundConstraint, ThermalStandard, "ActivePowerVariableub"),
+            true, "CostPerEnergy", IS.SU, "",
+        ),
+        (
+            IOM.ConstraintKey(
+                FeedforwardSemiContinuousConstraint,
+                ThermalMultiStart,
+                "ActivePowerVariable_ub",
+            ),
+            true, "CostPerEnergy", IS.SU, "",
+        ),
+        (
+            IOM.ConstraintKey(
+                FeedforwardFixValueConstraint, EnergyReservoirStorage, "EnergyVariable"),
+            false, "CostPerEnergy", IS.SU, "",
+        ),
+        (
+            IOM.ConstraintKey(
+                FeedforwardLowerBoundConstraint, ThermalStandard, "OnVariablelb"),
+            false, "Money", IS.NU, "USD",
+        ),
+        (
+            IOM.ConstraintKey(
+                FeedforwardFixValueConstraint,
+                HydroReservoir,
+                "HydroReservoirVolumeVariable",
+            ),
+            false, "CostPerVolume", IS.NU, "USD/km3",
+        ),
+    )
+        @testset "$(IOM.encode_key_as_string(key))" begin
+            @test IOM.dual_scales_with_resolution(key, model) == per_step
+            @test IOM.quantity_kind(key, model) == kind
+            @test IOM.output_unit_system(key, model) === unit_system
+            if unit_system === IS.NU
+                @test IOM.natural_units(key, model) == units
+            end
+            @test isnothing(IOM.check_output_traits([key], model))
+        end
+    end
+end
+
+@testset "a feedforward dual on a variable of another kind fails the trait check" begin
+    model = _feedforward_dual_model()
+    key = IOM.ConstraintKey(
+        FeedforwardFixValueConstraint, ThermalStandard, "ReactivePowerVariable")
+    for trait in (
+        IOM.dual_scales_with_resolution,
+        IOM.quantity_kind,
+        IOM.output_unit_system,
+        IOM.natural_units,
+    )
+        thrown = @test_throws ArgumentError trait(key, model)
+        @test occursin("ReactivePower", sprint(showerror, thrown.value))
+    end
+    thrown = @test_throws ArgumentError IOM.check_output_traits([key], model)
+    message = sprint(showerror, thrown.value)
+    @test occursin("dual_scales_with_resolution", message)
+    @test occursin(IOM.encode_key_as_string(key), message)
+end
+
+@testset "a requested feedforward dual of undeclared units fails before the solve" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5")
+    template = PowerOperationsProblemTemplate(NetworkModel(ACPNetworkModel))
+    thermal = DeviceModel(
+        ThermalStandard,
+        ThermalBasicDispatch;
+        duals = [FeedforwardUpperBoundConstraint],
+    )
+    attach_feedforward!(
+        thermal,
+        UpperBoundFeedforward(;
+            component_type = ThermalStandard,
+            source = ReactivePowerVariable,
+            affected_values = [ReactivePowerVariable],
+        ),
+    )
+    set_device_model!(template, thermal)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    set_device_model!(template, Line, StaticBranchUnbounded)
+    model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    key = IOM.ConstraintKey(
+        FeedforwardUpperBoundConstraint, ThermalStandard, "ReactivePowerVariableub")
+    thrown = @test_throws ArgumentError IOM.check_output_traits(model)
+    @test occursin(IOM.encode_key_as_string(key), sprint(showerror, thrown.value))
+    @test solve!(model) == IOM.RunStatus.FAILED
+    jump_model = IOM.get_jump_model(IOM.get_optimization_container(model))
+    @test JuMP.termination_status(jump_model) == JuMP.OPTIMIZE_NOT_CALLED
 end

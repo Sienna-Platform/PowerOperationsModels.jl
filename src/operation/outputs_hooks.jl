@@ -104,6 +104,68 @@ function IOM.quantity_kind(
     return IOM.quantity_kind(T)
 end
 
+# A feedforward row holds its affected variable, so its dual is a cost per unit of that
+# variable. By the quantity kind of the variable: whether the dual is per model step, and the
+# quantity kind of the dual. A power is per step, like every row in power. A stored quantity or
+# a dimensionless one, such as a status, is per unit of it at its step.
+const _FEEDFORWARD_DUAL_KINDS = Dict{String, Tuple{Bool, String}}(
+    "ActivePower" => (true, "CostPerEnergy"),
+    "Dimensionless" => (false, "Money"),
+    "ElectricalEnergy" => (false, "CostPerEnergy"),
+    "Elevation" => (false, "CostPerLevel"),
+    "Volume" => (false, "CostPerVolume"),
+)
+
+function _feedforward_dual_kind(model::_PowerOperationModel, key::IOM.ConstraintKey)
+    affected = _feedforward_name(model, key).key
+    variable_kind = IOM.quantity_kind(affected, model)
+    if !haskey(_FEEDFORWARD_DUAL_KINDS, variable_kind)
+        throw(
+            ArgumentError(
+                "Model $(IOM.get_name(model)), key $(IOM.encode_key_as_string(key)): the " *
+                "row holds $(IOM.encode_key_as_string(affected)), a $variable_kind " *
+                "variable, and a feedforward dual has declared units only on " *
+                "$(join(sort!(collect(keys(_FEEDFORWARD_DUAL_KINDS))), ", ")) variables.",
+            ),
+        )
+    end
+    return _FEEDFORWARD_DUAL_KINDS[variable_kind]
+end
+
+# A cost per unit of the affected variable: USD over its natural units, or USD for a
+# dimensionless variable.
+function _feedforward_dual_natural_units(
+    model::_PowerOperationModel,
+    key::IOM.ConstraintKey,
+)
+    _feedforward_dual_kind(model, key)
+    variable_units = IOM.natural_units(_feedforward_name(model, key).key, model)
+    if variable_units == "1"
+        return "USD"
+    end
+    return "USD/$(variable_units)"
+end
+
+for T in (
+    FeedforwardFixValueConstraint,
+    FeedforwardLowerBoundConstraint,
+    FeedforwardSemiContinuousConstraint,
+    FeedforwardUpperBoundConstraint,
+)
+    @eval begin
+        IOM.dual_scales_with_resolution(
+            key::IOM.ConstraintKey{$T},
+            model::_PowerOperationModel,
+        ) = first(_feedforward_dual_kind(model, key))
+        IOM.quantity_kind(key::IOM.ConstraintKey{$T}, model::_PowerOperationModel) =
+            last(_feedforward_dual_kind(model, key))
+        IOM.output_unit_system(key::IOM.ConstraintKey{$T}, model::_PowerOperationModel) =
+            OUTPUT_KIND_UNIT_SYSTEM[last(_feedforward_dual_kind(model, key))]
+        IOM.natural_units(key::IOM.ConstraintKey{$T}, model::_PowerOperationModel) =
+            _feedforward_dual_natural_units(model, key)
+    end
+end
+
 #################################################################################
 # Rows that are not one component
 #

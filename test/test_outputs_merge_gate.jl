@@ -324,8 +324,9 @@ end
 
 # The merge-gate loads and costs with no reserve or outage, the limit of the line out of the
 # cheapest unit's bus tightened so that it binds, and a battery that holds less energy than it
-# can discharge over the horizon, so that its energy balance binds.
-function _mg_binding_model()
+# can discharge over the horizon, so that its energy balance binds. `feedforwards` pairs each
+# device type with the feedforwards to attach to its model and the duals to request.
+function _mg_binding_model(feedforwards = Dict{DataType, Tuple}())
     sys = _case11_with_forecast()
     _set_merge_gate_loads!(sys)
     _set_merge_gate_costs!(sys)
@@ -354,28 +355,32 @@ function _mg_binding_model()
     template = PowerOperationsProblemTemplate(
         NetworkModel(PTDFNetworkModel; duals = [CopperPlateBalanceConstraint]),
     )
-    set_device_model!(template, PSY.ThermalStandard, ThermalBasicDispatch)
+    (thermal_ffs, thermal_duals) = get(feedforwards, PSY.ThermalStandard, ((), DataType[]))
+    thermal = DeviceModel(PSY.ThermalStandard, ThermalBasicDispatch; duals = thermal_duals)
+    foreach(ff -> attach_feedforward!(thermal, ff), thermal_ffs)
+    set_device_model!(template, thermal)
     set_device_model!(template, PSY.StandardLoad, StaticPowerLoad)
     set_device_model!(
         template,
         DeviceModel(PSY.Line, StaticBranch; duals = [FlowRateConstraint]),
     )
     set_device_model!(template, PSY.TwoWindingTransformer, StaticBranch)
-    set_device_model!(
-        template,
-        DeviceModel(
-            PSY.EnergyReservoirStorage,
-            StorageDispatchWithReserves;
-            attributes = Dict{String, Any}(
-                "reservation" => false,
-                "cycling_limits" => false,
-                "energy_target" => false,
-                "complete_coverage" => false,
-                "regularization" => false,
-            ),
-            duals = [EnergyBalanceConstraint],
+    (storage_ffs, storage_duals) =
+        get(feedforwards, PSY.EnergyReservoirStorage, ((), DataType[]))
+    storage = DeviceModel(
+        PSY.EnergyReservoirStorage,
+        StorageDispatchWithReserves;
+        attributes = Dict{String, Any}(
+            "reservation" => false,
+            "cycling_limits" => false,
+            "energy_target" => false,
+            "complete_coverage" => false,
+            "regularization" => false,
         ),
+        duals = vcat([EnergyBalanceConstraint], storage_duals),
     )
+    foreach(ff -> attach_feedforward!(storage, ff), storage_ffs)
+    set_device_model!(template, storage)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(
         model;
@@ -399,5 +404,46 @@ end
     balance = IOM.ConstraintKey(CopperPlateBalanceConstraint, PSY.System)
     @test _mg_test_written_duals(model, balance, step_hours) > 0
     energy = IOM.ConstraintKey(EnergyBalanceConstraint, PSY.EnergyReservoirStorage)
+    @test _mg_test_written_duals(model, energy, 1.0) > 0
+end
+
+# A feedforward row is written with the step division of the variable it holds: a row that pins
+# a unit's power is per hour, a row that bounds the battery's energy is as it is. Both are a
+# cost per energy on the system base.
+@testset "a feedforward dual is written per the variable that the row holds" begin
+    unit = PSY.make_selector(PSY.ThermalStandard, "generator-1-1")
+    model = _mg_binding_model(
+        Dict{DataType, Tuple}(
+            PSY.ThermalStandard => (
+                (
+                    FixValueFeedforward(;
+                        component_type = PSY.ThermalStandard,
+                        source = ActivePowerVariable,
+                        affected_values = [ActivePowerVariable],
+                        components = unit,
+                    ),
+                ),
+                [FeedforwardFixValueConstraint],
+            ),
+            PSY.EnergyReservoirStorage => (
+                (
+                    LowerBoundFeedforward(;
+                        component_type = PSY.EnergyReservoirStorage,
+                        source = EnergyVariable,
+                        affected_values = [EnergyVariable],
+                    ),
+                ),
+                [FeedforwardLowerBoundConstraint],
+            ),
+        ),
+    )
+    step_hours = IOM.get_resolution(model) / Dates.Hour(1)
+    @test step_hours ≈ 5 / 60
+    power = IOM.ConstraintKey(
+        FeedforwardFixValueConstraint, PSY.ThermalStandard, "ActivePowerVariable")
+    @test _mg_test_written_duals(model, power, step_hours) > 0
+    energy = IOM.ConstraintKey(
+        FeedforwardLowerBoundConstraint, PSY.EnergyReservoirStorage, "EnergyVariablelb",
+    )
     @test _mg_test_written_duals(model, energy, 1.0) > 0
 end

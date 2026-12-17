@@ -708,12 +708,10 @@ _with_qualifiers(meaning::IOM.KeyEntityQualifiers, qualifiers::Dict{String, Stri
     IOM.KeyEntityQualifiers(meaning.entity, qualifiers)
 
 """
-Return the meaning of a feedforward key: the qualifiers of the one feedforward of its device
-model that names its `meta`, merged with the meaning of the key that the feedforward reads or
-constrains. Throw an `ArgumentError` when no feedforward or more than one names the `meta`, or
-when both give one qualifier.
+Return the `_FeedforwardName` of the one feedforward of the device model of `key` that names
+its `meta`. Throw an `ArgumentError` when no feedforward or more than one names the `meta`.
 """
-function _feedforward_meaning(
+function _feedforward_name(
     model::_PowerOperationModel,
     key::IOM.OptimizationContainerKey{T, U},
 ) where {T, U}
@@ -734,7 +732,20 @@ function _feedforward_meaning(
             ),
         )
     end
-    name = only(found)
+    return only(found)
+end
+
+"""
+Return the meaning of a feedforward key: the qualifiers of the one feedforward of its device
+model that names its `meta`, merged with the meaning of the key that the feedforward reads or
+constrains. Throw an `ArgumentError` when no feedforward or more than one names the `meta`, or
+when both give one qualifier.
+"""
+function _feedforward_meaning(
+    model::_PowerOperationModel,
+    key::IOM.OptimizationContainerKey,
+)
+    name = _feedforward_name(model, key)
     named = IOM.output_key_meaning(model, name.key)
     context =
         "Model $(IOM.get_name(model)): the key $(IOM.encode_key_as_string(key)) and the " *
