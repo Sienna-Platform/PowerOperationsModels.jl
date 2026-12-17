@@ -54,11 +54,17 @@ pf_input_keys(::PFS.PSSEExporter) = [
     :voltage_angle_export,
     :voltage_magnitude_export,
 ]
-# The two-terminal HVDC flows feed every `PowerFlowData` solve. They go to `bus_hvdc_net_power`
-# (see `pf_contribution` in pf_data_update.jl). `update_pf_data!` clears that array before it
-# writes.
+# The two-terminal HVDC flows feed every `PowerFlowData` solve. They go to the HVDC array of
+# their type (see `pf_contribution` in pf_data_update.jl). `update_pf_data!` clears those arrays
+# before it writes.
 pf_input_keys_hvdc_pst(::PFS.PowerFlowData) =
     [:active_power_hvdc_pst_from_to, :active_power_hvdc_pst_to_from]
+
+# The two-terminal HVDC types whose optimized flows a power flow takes as fixed bus injections.
+# The AC solve models LCC and VSC lines itself, so AC data takes only the generic lines.
+_pf_hvdc_injection_types(::PFS.ACPowerFlowData) = (PSY.TwoTerminalGenericHVDCLine,)
+_pf_hvdc_injection_types(::PFS.PowerFlowData{<:PFS.AbstractDCPowerFlow}) =
+    (PSY.TwoTerminalHVDC,)
 
 _get_component_bus_for_map(component::PSY.Branch, ::Val{:from}) =
     PSY.get_from_bus(component)
@@ -214,7 +220,8 @@ _add_two_terminal_elements_map!(
 """
 Adds mappings for two-terminal elements (HVDC components) that connect the power flow
 outputs (from → to, to → from) to the mappings for all component types. Their outputs are
-added as bus injections in the `PowerFlowData` as a simplified representation.
+added as bus injections in the `PowerFlowData` as a simplified representation. AC data maps
+only the generic lines, because the AC solve models LCC and VSC lines itself.
 """
 function _add_two_terminal_elements_map!(
     sys::PSY.System,
@@ -222,7 +229,7 @@ function _add_two_terminal_elements_map!(
     available_keys::Vector{Pair{OptimizationContainerKey, Any}},
     input_key_map::Dict{Symbol, <:Dict{OptimizationContainerKey, <:Dict}},
 )
-    for element_type in (PSY.TwoTerminalHVDC,)
+    for element_type in _pf_hvdc_injection_types(pf_data)
         # A two-terminal element whose from and to resolve to one bus would collapse its
         # from_to/to_from injections onto the same row; guard against that here.
         for comp in PSY.get_available_components(element_type, sys)

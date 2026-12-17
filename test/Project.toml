@@ -45,7 +45,7 @@ InfrastructureOptimizationModels = {path = "/Users/mbossart/sienna/psy6/Infrastr
 InfrastructureOutputSchemas = {path = "/Users/mbossart/sienna/psy6/PowerAnalytics.jl-generic-outputs/InfrastructureOutputSchemas.jl"}
 InfrastructureSystems = {url = "https://github.com/Sienna-Platform/InfrastructureSystems.jl.git", rev = "mb/generic-outputs-schema"}
 PowerFlowFileParser = {rev = "psy6", url = "https://github.com/Sienna-Platform/PowerFlowFileParser.jl.git"}
-PowerFlows = {rev = "psy6", url = "https://github.com/Sienna-Platform/PowerFlows.jl"}
+PowerFlows = {path = "/Users/mbossart/sienna/psy6/PowerFlows.jl-generic-outputs"}
 PowerMatricesCore = {rev = "jd/outputs-network-factors", subdir = "PowerMatricesCore.jl", url = "https://github.com/Sienna-Platform/PowerNetworkMatrices.jl"}
 PowerNetworkMatrices = {rev = "jd/outputs-network-factors", subdir = "PowerNetworkMatrices.jl", url = "https://github.com/Sienna-Platform/PowerNetworkMatrices.jl"}
 PowerOperationsModels = {path = ".."}
