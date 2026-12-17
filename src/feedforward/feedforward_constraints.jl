@@ -56,6 +56,16 @@ end
 #
 # `status` (see `_fixed_variable_statuses`) scales the multiplier, so at a step where the
 # device is out of service and its variable is fixed to zero the row bounds it by zero.
+# Metas of the constraints a feedforward adds on its affected variable `var`. The output
+# key meanings find a feedforward's constraint through these.
+_semicontinuous_meta(var::OptimizationContainerKey, dir::IOM.BoundDirection) =
+    "$(nameof(get_entry_type(var)))_$(IOM.constraint_meta(dir))"
+_feedforward_bound_meta(var::OptimizationContainerKey, dir::IOM.BoundDirection) =
+    "$(nameof(get_entry_type(var)))$(IOM.constraint_meta(dir))"
+_energy_target_meta(var::OptimizationContainerKey) = "$(nameof(get_entry_type(var)))target"
+_integral_limit_meta(var::OptimizationContainerKey) =
+    "$(nameof(get_entry_type(var)))integral"
+
 _multiplier_at(m::JuMPFloatArray, name, t) = m[name, t]
 _multiplier_at(m::Real, ::Any, ::Any) = m
 _multiplier_at(m::AbstractDict, name, ::Any) = m[name]
@@ -95,7 +105,7 @@ function _add_sc_feedforward_constraints!(
     container::OptimizationContainer,
     ::Type{T},
     ::Type{P},
-    ::VariableKey{U, V},
+    key::VariableKey{U, V},
     devices::Vector{V},
     ::DeviceModel{V, W},
 ) where {
@@ -123,7 +133,7 @@ function _add_sc_feedforward_constraints!(
             V,
             names,
             time_steps;
-            meta = "$(nameof(U))_$(IOM.constraint_meta(dir))",
+            meta = _semicontinuous_meta(key, dir),
         )
         _feedforward_bound_range_with_parameter!(
             dir,
@@ -178,7 +188,7 @@ function _add_sc_feedforward_constraints!(
             V,
             names,
             time_steps;
-            meta = "$(nameof(U))_$(IOM.constraint_meta(dir))",
+            meta = _semicontinuous_meta(key, dir),
         )
         # The bound is constant across time for a given device, so a `Dict` keyed by name
         # stands in for the multiplier without repeating it into a device x time matrix.
@@ -268,14 +278,13 @@ function _add_bound_feedforward_constraints!(
         device_name_set = _check_device_time_axes(variable, devices_names, time_steps)
         status = _fixed_variable_statuses(container, var)
 
-        var_type = get_entry_type(var)
         constraint = add_constraints_container!(
             container,
             _feedforward_constraint_type(dir),
             T,
             device_name_set,
             time_steps;
-            meta = "$(nameof(var_type))$(IOM.constraint_meta(dir))",
+            meta = _feedforward_bound_meta(var, dir),
         )
         # NOTE (deviation from PowerSimulations): PSI allocates the slack when
         # `add_slacks = true` but never references it in this constraint, so the slack
@@ -285,7 +294,7 @@ function _add_bound_feedforward_constraints!(
                 container,
                 _feedforward_slack_type(dir),
                 T,
-                "$(nameof(var_type))",
+                _feedforward_slack_meta(var),
             )
         end
         for name in device_name_set
@@ -490,14 +499,13 @@ function _add_energy_target_constraints!(
     for var in get_affected_values(ff)
         variable = get_variable(container, var)
         device_name_set = _check_device_time_axes(variable, devices_names, time_steps)
-        var_type = get_entry_type(var)
         con = add_constraints_container!(
             container,
             FeedforwardEnergyTargetConstraint,
             T,
             device_name_set,
             ["horizon"];
-            meta = "$(nameof(var_type))target",
+            meta = _energy_target_meta(var),
         )
         for name in device_name_set
             con[name, "horizon"] = JuMP.@constraint(
@@ -583,14 +591,13 @@ function _add_integral_limit_constraints!(
             )
         end
         no_trenches = time_steps[end] ÷ affected_periods
-        var_type = get_entry_type(var)
         con = add_constraints_container!(
             container,
             FeedforwardIntegralLimitConstraint,
             T,
             device_name_set,
             1:no_trenches;
-            meta = "$(nameof(var_type))integral",
+            meta = _integral_limit_meta(var),
         )
         for name in device_name_set, i in 1:no_trenches
             block = (1 + (i - 1) * affected_periods):(i * affected_periods)

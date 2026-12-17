@@ -88,6 +88,27 @@ function IOM.quantity_kind(
     return IOM.quantity_kind(T)
 end
 
+# A flow slack has the quantity of the row it relaxes: the reactive power and the current
+# definition rows are not active power.
+const _FLOW_SLACK_KINDS = Dict{String, String}(
+    "q_ft" => "ReactivePower",
+    "q_tf" => "ReactivePower",
+    "cr_fr" => "CurrentFlow",
+    "ci_fr" => "CurrentFlow",
+    "cr_to" => "CurrentFlow",
+    "ci_to" => "CurrentFlow",
+)
+
+function IOM.quantity_kind(
+    key::IOM.VariableKey{T},
+    ::_PowerOperationModel,
+) where {T <: Union{FlowActivePowerSlackUpperBound, FlowActivePowerSlackLowerBound}}
+    if haskey(_FLOW_SLACK_KINDS, key.meta)
+        return _FLOW_SLACK_KINDS[key.meta]
+    end
+    return IOM.quantity_kind(T)
+end
+
 const NETWORK_FACTORS_ATTACHMENT = "network_factors"
 
 function network_factors_attachment()

@@ -145,10 +145,11 @@ Meta string identifying one service inside the device-side reserve containers
 (ancillary-service variables, `TotalReserveOffering` expressions, coverage constraints).
 Always derive it from the service INSTANCE: a `ServiceModel`'s type parameter can be
 partially applied (`OnlineReserve{ReserveUp}`, a `UnionAll`) while the containers are
-written with the fully concrete instance type, and the two spellings do not match.
+written with the fully concrete instance type, and the two spellings do not match. The type
+is printed without module names, so the meta does not depend on the caller's imports.
 """
 _service_container_meta(service::PSY.Service) =
-    "$(typeof(service))_$(PSY.get_name(service))"
+    "$(IS.strip_module_name(typeof(service)))_$(PSY.get_name(service))"
 
 """
 Whether a reserve type is an offline (non-spinning) product. Trait form of the

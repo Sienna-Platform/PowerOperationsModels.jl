@@ -15,8 +15,8 @@
 #   - pinned to the setpoint by `fix_regulated_voltage!` only when the device's
 #     control objective for that tag's terminal is VOLTAGE.
 #
-# The `tag` is a caller-supplied string that names the terminal being regulated:
-# "1" for single-bus devices (shunt, tap); "from"/"to" for two-terminal VSCs.
+# The `tag` is a caller-supplied string that names the terminal being regulated: the empty
+# meta for single-bus devices (shunt, tap); "from"/"to" for two-terminal VSCs.
 #
 # Count-invariance: the aux variable and its defining constraint are created for
 # EVERY (component, tag) pair regardless of control objective, so a

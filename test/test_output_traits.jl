@@ -165,3 +165,27 @@ end
         model,
     ) === IS.SU
 end
+
+@testset "a flow slack has the quantity of the row it relaxes" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5")
+    template = get_thermal_dispatch_template_network(NetworkModel(DCPNetworkModel))
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    for T in (FlowActivePowerSlackUpperBound, FlowActivePowerSlackLowerBound),
+        (meta, kind) in (
+            ("", "ActivePower"),
+            ("p_ft", "ActivePower"),
+            ("p_tf", "ActivePower"),
+            ("ofl_ft", "ActivePower"),
+            ("q_ft", "ReactivePower"),
+            ("q_tf", "ReactivePower"),
+            ("cr_fr", "CurrentFlow"),
+            ("ci_fr", "CurrentFlow"),
+            ("cr_to", "CurrentFlow"),
+            ("ci_to", "CurrentFlow"),
+        )
+
+        key = IOM.VariableKey(T, PSY.Line, meta)
+        @test IOM.quantity_kind(key, model) == kind
+        @test IOM.output_unit_system(key, model) === IS.SU
+    end
+end
