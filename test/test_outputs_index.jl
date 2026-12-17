@@ -296,4 +296,16 @@ end
     ]
     @test values[:, :, :, 1] ≈ duals
     @test any(!iszero, duals)
+    # The store keeps the rows with time last, so `read_dual` labels each value with its
+    # device, its step (`name2`), and its time.
+    read = Dict(
+        (row.name, row.name2, row.time_index) => row.value for
+        row in eachrow(IOM.read_dual(model, key))
+    )
+    expected = Dict(
+        (device, j, t) => JuMP.dual(rows[device, t, j]) for device in devices,
+        t in time_steps, j in axes(rows, 3)
+    )
+    @test keys(read) == keys(expected)
+    @test all(read[k] ≈ expected[k] for k in keys(expected))
 end

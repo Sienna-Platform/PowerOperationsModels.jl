@@ -899,13 +899,17 @@ end
     constraints = IOM.get_constraints(model)
     jump_model = IOM.get_jump_model(model)
     model_rows = JuMP.all_constraints(jump_model, JuMP.AffExpr, MOI.LessThan{Float64})
+    # The coefficient of an up award is the energy it takes from Bat: 1 / out-efficiency times
+    # the sustained hours. Bat's out-efficiency is 0.9, Reserve3 is sustained for 60 s and NSPIN
+    # for 3600 s.
     up_awards = [
         IOM.get_variable(
             container,
             AncillaryServiceVariableDischarge,
             EnergyReservoirStorage,
             POM._service_container_meta(get_component(Service, sys, name)),
-        ) for name in ("Reserve3", "NSPIN")
+        ) => coefficient for
+        (name, coefficient) in (("Reserve3", (1 / 0.9) * (60 / 3600)), ("NSPIN", 1 / 0.9))
     ]
     for T in (
         POM.ReserveCompleteCoverageConstraint,
@@ -920,8 +924,9 @@ end
         rows = constraints[IOM.ConstraintKey(T, EnergyReservoirStorage, "discharge")]
         for t in (2, 24)
             row = JuMP.constraint_object(rows["Bat", t])
-            for award in up_awards
-                @test JuMP.normalized_coefficient(rows["Bat", t], award["Bat", t]) > 0.0
+            for (award, coefficient) in up_awards
+                @test JuMP.normalized_coefficient(rows["Bat", t], award["Bat", t]) ≈
+                      coefficient
             end
             @test count(model_rows) do c
                 other = JuMP.constraint_object(c)

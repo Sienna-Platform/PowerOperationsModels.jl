@@ -885,6 +885,81 @@ end
     @test isapprox(_total_hvdc_power(data), generic .+ lcc_vsc; atol = 1e-9)
 end
 
+# The 14-bus HVDC fixture under power flow in the loop, with a model for each HVDC type in
+# `hvdc_types` besides the generic line. Return the model and its output directory.
+function _hvdc_types_pf_build(sys, pf, hvdc_types)
+    template = get_template_dispatch_with_network(
+        NetworkModel(PTDFNetworkModel);
+        evaluations = power_flow_evaluations(pf),
+    )
+    for T in hvdc_types
+        set_device_model!(template, DeviceModel(T, HVDCTwoTerminalLossless))
+    end
+    model = DecisionModel(
+        template, sys; name = "ED", optimizer = HiGHS_optimizer,
+        horizon = _SHORT_HORIZON,
+    )
+    output_dir = mktempdir()
+    status = build!(model; output_dir = output_dir, console_level = Logging.AboveMaxLevel)
+    return model, status, output_dir
+end
+
+@testset "DC PF in the loop keeps the System power of unmodeled LCC and VSC lines" begin
+    sys = _sys14_with_hvdc_types()
+    model, status, _ = _hvdc_types_pf_build(sys, DCPowerFlow(), ())
+    @test status == ModelBuildStatus.BUILT
+    @test solve!(model) == RunStatus.SUCCESSFULLY_FINALIZED
+    data = _pf_hvdc_data(get_optimization_container(model))
+    reference = PFS.PowerFlowData(
+        DCPowerFlow(; time_steps = size(PFS.get_bus_angles(data), 2)), sys)
+    @test PFS.get_bus_lookup(reference) == PFS.get_bus_lookup(data)
+    @test any(!iszero, PFS.get_bus_lcc_vsc_power(reference))
+    @test PFS.get_bus_lcc_vsc_power(data) == PFS.get_bus_lcc_vsc_power(reference)
+end
+
+@testset "DC PF in the loop rejects an LCC/VSC array with an unmodeled line" begin
+    sys = _sys14_with_hvdc_types()
+    model, status, output_dir =
+        _hvdc_types_pf_build(sys, DCPowerFlow(), (TwoTerminalVSCLine,))
+    @test status == ModelBuildStatus.FAILED
+    log = read(joinpath(output_dir, "operation_problem.log"), String)
+    lcc = get_name(only(get_components(TwoTerminalLCCLine, sys)))
+    @test occursin("TwoTerminalLCCLine $lcc", log)
+end
+
+@testset "AC PF in the loop warns once that it does not use LCC and VSC flows" begin
+    sys = _sys14_with_hvdc_types()
+    _, status, output_dir =
+        _hvdc_types_pf_build(sys, ACPowerFlow(), (TwoTerminalLCCLine, TwoTerminalVSCLine))
+    @test status == ModelBuildStatus.BUILT
+    log = read(joinpath(output_dir, "operation_problem.log"), String)
+    message = "does not use their optimized flows"
+    @test count(message, log) == 1
+    line = only(l for l in split(log, "\n") if occursin(message, l))
+    @test occursin("TwoTerminalLCCLine", line)
+    @test occursin("TwoTerminalVSCLine", line)
+    @test !occursin("TwoTerminalGenericHVDCLine", line)
+end
+
+struct _UnroutedTwoTerminalHVDC <: PSY.TwoTerminalHVDC end
+
+@testset "an HVDC type with no power-flow role fails loudly" begin
+    ext = Base.get_extension(PowerOperationsModels, :PowerFlowsExt)
+    thrown = @test_throws ArgumentError ext._hvdc_role(_UnroutedTwoTerminalHVDC)
+    @test occursin("_UnroutedTwoTerminalHVDC", sprint(showerror, thrown.value))
+    sys = build_system(PSITestSystems, "c_sys5")
+    ac = PFS.PowerFlowData(ACPowerFlow(), sys)
+    dc = PFS.PowerFlowData(DCPowerFlow(), sys)
+    for data in (ac, dc)
+        @test_throws ArgumentError ext._pf_takes_hvdc_flow(data, _UnroutedTwoTerminalHVDC)
+        @test ext._pf_takes_hvdc_flow(data, TwoTerminalGenericHVDCLine)
+    end
+    for T in (TwoTerminalLCCLine, TwoTerminalVSCLine)
+        @test !ext._pf_takes_hvdc_flow(ac, T)
+        @test ext._pf_takes_hvdc_flow(dc, T)
+    end
+end
+
 @testset "AC Power Flow in the loop: Fast Decoupled (FDNR) matches Newton-Raphson" begin
     function pf_data_for(pf_eval)
         system = build_system(PSITestSystems, "c_sys5_uc")

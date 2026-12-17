@@ -54,6 +54,25 @@ pf_contribution(
 _hvdc_role(::Type{PSY.TwoTerminalGenericHVDCLine}) = PFGenericHVDCRole()
 _hvdc_role(::Type{PSY.TwoTerminalLCCLine}) = PFLCCVSCRole()
 _hvdc_role(::Type{PSY.TwoTerminalVSCLine}) = PFLCCVSCRole()
+_hvdc_role(::Type{T}) where {T <: PSY.TwoTerminalHVDC} = throw(
+    ArgumentError(
+        "Power flow in the loop has no HVDC array for $T: define `_hvdc_role` for it.",
+    ),
+)
+
+# A power flow takes the optimized flow of an HVDC line as a fixed bus injection, except that
+# the AC solve models LCC and VSC lines itself.
+_pf_takes_hvdc_injection(::PFS.PowerFlowData, ::PFGenericHVDCRole) = true
+_pf_takes_hvdc_injection(::PFS.ACPowerFlowData, ::PFLCCVSCRole) = false
+_pf_takes_hvdc_injection(
+    ::PFS.PowerFlowData{<:PFS.AbstractDCPowerFlow},
+    ::PFLCCVSCRole,
+) = true
+
+_pf_takes_hvdc_flow(
+    pf_data::PFS.PowerFlowData,
+    ::Type{T},
+) where {T <: PSY.TwoTerminalHVDC} = _pf_takes_hvdc_injection(pf_data, _hvdc_role(T))
 
 pf_contribution(
     ::Val{:active_power_hvdc_pst_from_to},
@@ -94,7 +113,7 @@ _pf_writes_voltage(::PFMagnitudeQuantity) = true
 _pf_array(pfd::PFS.PowerFlowData, ::PFActiveQuantity, ::PFGenericHVDCRole) =
     PFS.get_bus_generic_hvdc_power(pfd)
 # Only DC data holds LCC and VSC lines as fixed injections; AC data maps no LCC or VSC flow
-# (`_pf_hvdc_injection_types`).
+# (`_pf_takes_hvdc_injection`).
 _pf_array(
     pfd::PFS.PowerFlowData{<:PFS.AbstractDCPowerFlow},
     ::PFActiveQuantity,
@@ -281,15 +300,19 @@ function _write_pf_array!(
 end
 
 # PowerFlows builds the HVDC arrays from the System. The optimized flows replace that power, so
-# each array that they write starts from zero.
-function _clear_hvdc_power!(pf_data::PFS.ACPowerFlowData)
-    fill!(PFS.get_bus_generic_hvdc_power(pf_data), 0.0)
-    return
-end
-
-function _clear_hvdc_power!(pf_data::PFS.PowerFlowData{<:PFS.AbstractDCPowerFlow})
-    fill!(PFS.get_bus_generic_hvdc_power(pf_data), 0.0)
-    fill!(PFS.get_bus_lcc_vsc_power(pf_data), 0.0)
+# each array that they write starts from zero; an array they do not write keeps the System power.
+# `_check_hvdc_arrays_fully_written` makes sure that every line of a written array has a flow.
+function _clear_hvdc_power!(pf_data::PFS.PowerFlowData, input_map)
+    roles = Set{PFRole}()
+    for category in pf_input_keys_hvdc_pst(pf_data)
+        haskey(input_map, category) || continue
+        for key in keys(input_map[category])
+            push!(roles, _hvdc_role(get_component_type(key)))
+        end
+    end
+    for role in roles
+        fill!(_pf_array(pf_data, PFActiveQuantity(), role), 0.0)
+    end
     return
 end
 
@@ -370,10 +393,10 @@ function update_pf_data!(
     for sc in PSY.get_available_components(PSY.SynchronousCondenser, sys)
         PFS.add_active_power_losses!(pf_data, sc)
     end
-    # `clear_injection_data!` does not reset the HVDC arrays. Zero them here, next to the write
-    # of the optimized HVDC flows below, so that the System power is not counted a second time.
-    isempty(pf_input_keys_hvdc_pst(pf_data)) || _clear_hvdc_power!(pf_data)
     input_map = get_input_key_map(pf_e_data)
+    # `clear_injection_data!` does not reset the HVDC arrays. Zero the ones that the optimized
+    # HVDC flows below write, so that the System power is not counted a second time.
+    _clear_hvdc_power!(pf_data, input_map)
     for (category, inputs) in input_map
         @debug "Writing $category to $(nameof(typeof(pf_data)))"
         for (key, component_map) in inputs

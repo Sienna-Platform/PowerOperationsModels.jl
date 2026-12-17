@@ -149,6 +149,37 @@ end
     @test isempty(missing_types)
 end
 
+@testset "every constraint type declares whether its dual is per model step" begin
+    constraint_types = vcat(
+        _pom_concrete_subtypes(IOM.ConstraintType),
+        [T for T in PARAMETRIC_KEY_TYPES if T <: IOM.ConstraintType],
+    )
+    failures = String[]
+    for T in constraint_types
+        try
+            IOM.dual_scales_with_resolution(T)::Bool
+        catch err
+            push!(failures, "$T: $(sprint(showerror, err))")
+        end
+    end
+    isempty(failures) || println(join(failures, "\n"))
+    @test isempty(failures)
+    # Rows at one step in power, current, voltage, or angle.
+    for T in (POM.CopperPlateBalanceConstraint, POM.FlowRateConstraint,
+        POM.PostContingencyFlowRateConstraint, POM.ActivePowerVariableLimitsConstraint,
+        POM.RequirementConstraint, POM.AngleDifferenceConstraint,
+        POM.HybridStatusOnConstraint{POM.ChargeSide})
+        @test IOM.dual_scales_with_resolution(T)
+    end
+    # Rows in energy, volume, or level, and status rows.
+    for T in (POM.EnergyBalanceConstraint, POM.ReserveCoverageConstraintPerStep,
+        POM.StateofChargeLimitsConstraint, POM.EnergyBudgetConstraint,
+        POM.ReservoirInventoryConstraint, POM.ReservoirLevelLimitConstraint,
+        POM.DurationConstraint)
+        @test !IOM.dual_scales_with_resolution(T)
+    end
+end
+
 @testset "the Q balance slacks are reactive power" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     template = get_thermal_dispatch_template_network(NetworkModel(DCPNetworkModel))

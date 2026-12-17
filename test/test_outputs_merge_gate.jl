@@ -23,8 +23,13 @@ _mg_contingency_keys(::Type{T}) where {T <: PSY.ACTransmission} = (
 _mg_entries(key::IOM.ExpressionKey) = IOM.get_expressions(_MG_CONTAINER)[key]
 _mg_entries(key::IOM.ConstraintKey) = IOM.get_constraints(_MG_CONTAINER)[key]
 
-_mg_solved(expression::JuMP.AbstractJuMPScalar) = JuMP.value(expression)
-_mg_solved(constraint::JuMP.ConstraintRef) = JuMP.dual(constraint)
+# The step length of the model in hours.
+const _MG_STEP_HOURS = IOM.get_resolution(_MG_MODEL) / Dates.Hour(1)
+
+# The value the file holds for an entry. The duals of the merge-gate constraints are per model
+# step and in SU, so the file holds the JuMP dual divided by the step hours, not by base power.
+_mg_written(expression::JuMP.AbstractJuMPScalar) = JuMP.value(expression)
+_mg_written(constraint::JuMP.ConstraintRef) = JuMP.dual(constraint) / _MG_STEP_HOURS
 
 _mg_datasets(prefix::String) =
     [d for d in IS.get_datasets(_MG_OUTPUTS) if startswith(IS.get_name(d), prefix)]
@@ -209,7 +214,9 @@ end
                     outage_id == IS.get_id(fixed) || continue
                     written[monitored] = get(written, monitored, 0) + 1
                     @test row_cells ≈ [
-                        _mg_solved(_mg_entries(transformer_key)[fixed_label, monitored, t])
+                        _mg_written(
+                            _mg_entries(transformer_key)[fixed_label, monitored, t],
+                        )
                         for t in time_steps
                     ]
                 end
@@ -264,4 +271,133 @@ end
             @test written[row] == members
         end
     end
+end
+
+# The labels of the rows of a one-column component axis or of an aggregate axis.
+_mg_row_labels(data::IS.AggregateAxisData) = IS.get_labels(data)
+_mg_row_labels(data::IS.AxisData) = IS.get_labels(data)[1, :]
+
+# The row of `constraints` whose label is written as `label`.
+_mg_row(constraints, label::String) =
+    only(r for r in axes(constraints, 1) if string(r) == label)
+
+# Test that every dataset of the dual of `key` in the outputs file of `model` holds the JuMP
+# duals divided by `divisor`, in SU and as a cost per energy. Return the count of nonzero duals.
+function _mg_test_written_duals(model, key::IOM.ConstraintKey, divisor::Float64)
+    name = string(IOM.get_name(model))
+    reader = IS.open_outputs_reader(IOM.get_output_dir(model))
+    container = IOM.get_optimization_container(model)
+    constraints = IOM.get_constraints(container)[key]
+    time_steps = IOM.get_time_steps(container)
+    prefix = IOM.encode_key_as_string(key)
+    datasets = [
+        d for d in IS.get_datasets(IS.get_model(reader, name)) if
+        IS.get_name(d) == prefix || startswith(IS.get_name(d), prefix * "__")
+    ]
+    @test !isempty(datasets)
+    nonzero = 0
+    for dataset in datasets
+        @test IS.get_quantity_kind(dataset) == "CostPerEnergy"
+        @test IS.get_unit_system(dataset) === IS.SU
+        (cells, _) = IS.read_dataset(reader, name, IS.get_name(dataset); execution = 1)
+        row_axis = only(IS.get_axis_names(dataset)[2:(end - 1)])
+        for (r, label) in
+            enumerate(_mg_row_labels(IS.read_axis_data(reader, name, row_axis)))
+            row = _mg_row(constraints, label)
+            duals = [JuMP.dual(constraints[row, t]) for t in time_steps]
+            @test cells[:, r] ≈ duals ./ divisor
+            nonzero += count(!iszero, duals)
+        end
+    end
+    return nonzero
+end
+
+@testset "a dual per model step is written per hour" begin
+    @test _MG_STEP_HOURS ≈ 5 / 60
+    balance = IOM.ConstraintKey(CopperPlateBalanceConstraint, PSY.System)
+    @test _mg_test_written_duals(_MG_MODEL, balance, _MG_STEP_HOURS) > 0
+    for T in (PSY.Line, PSY.TwoWindingTransformer), meta in ("lb", "ub")
+        key = IOM.ConstraintKey(FlowRateConstraint, T, meta)
+        _mg_test_written_duals(_MG_MODEL, key, _MG_STEP_HOURS)
+    end
+end
+
+# The merge-gate loads and costs with no reserve or outage, the limit of the line out of the
+# cheapest unit's bus tightened so that it binds, and a battery that holds less energy than it
+# can discharge over the horizon, so that its energy balance binds.
+function _mg_binding_model()
+    sys = _case11_with_forecast()
+    _set_merge_gate_loads!(sys)
+    _set_merge_gate_costs!(sys)
+    line = PSY.get_component(PSY.Line, sys, MERGE_GATE_GEOMETRIC_LINE)
+    PSY.set_rating!(line, 0.1 * u"SU")
+    battery = PSY.EnergyReservoirStorage(;
+        name = "battery",
+        available = true,
+        bus = PSY.get_bus(PSY.get_component(PSY.ThermalStandard, sys, "generator-1-1")),
+        prime_mover_type = PSY.PrimeMovers.BA,
+        storage_technology_type = PSY.StorageTech.OTHER_CHEM,
+        storage_capacity = 0.1,
+        storage_level_limits = (min = 0.0, max = 1.0),
+        initial_storage_capacity_level = 0.5,
+        rating = 2.0,
+        active_power = 0.0,
+        input_active_power_limits = (min = 0.0, max = 2.0),
+        output_active_power_limits = (min = 0.0, max = 2.0),
+        efficiency = (in = 0.9, out = 0.9),
+        reactive_power = 0.0,
+        reactive_power_limits = (min = -2.0, max = 2.0),
+        base_power = 100.0,
+        input_basis = u"CU",
+    )
+    PSY.add_component!(sys, battery)
+    template = PowerOperationsProblemTemplate(
+        NetworkModel(PTDFNetworkModel; duals = [CopperPlateBalanceConstraint]),
+    )
+    set_device_model!(template, PSY.ThermalStandard, ThermalBasicDispatch)
+    set_device_model!(template, PSY.StandardLoad, StaticPowerLoad)
+    set_device_model!(
+        template,
+        DeviceModel(PSY.Line, StaticBranch; duals = [FlowRateConstraint]),
+    )
+    set_device_model!(template, PSY.TwoWindingTransformer, StaticBranch)
+    set_device_model!(
+        template,
+        DeviceModel(
+            PSY.EnergyReservoirStorage,
+            StorageDispatchWithReserves;
+            attributes = Dict{String, Any}(
+                "reservation" => false,
+                "cycling_limits" => false,
+                "energy_target" => false,
+                "complete_coverage" => false,
+                "regularization" => false,
+            ),
+            duals = [EnergyBalanceConstraint],
+        ),
+    )
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(
+        model;
+        output_dir = mktempdir(; cleanup = true),
+        console_level = Logging.Error,
+    ) == IOM.ModelBuildStatus.BUILT
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    return model
+end
+
+@testset "a binding flow limit is written per hour, a storage energy balance as it is" begin
+    model = _mg_binding_model()
+    step_hours = IOM.get_resolution(model) / Dates.Hour(1)
+    @test step_hours ≈ 5 / 60
+    flow_nonzero = sum(
+        _mg_test_written_duals(model,
+            IOM.ConstraintKey(FlowRateConstraint, PSY.Line, m),
+            step_hours) for m in ("lb", "ub")
+    )
+    @test flow_nonzero > 0
+    balance = IOM.ConstraintKey(CopperPlateBalanceConstraint, PSY.System)
+    @test _mg_test_written_duals(model, balance, step_hours) > 0
+    energy = IOM.ConstraintKey(EnergyBalanceConstraint, PSY.EnergyReservoirStorage)
+    @test _mg_test_written_duals(model, energy, 1.0) > 0
 end

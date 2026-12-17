@@ -454,3 +454,187 @@ end
 @output_kind VoltageMagnitudeConstraint "Dimensionless"
 @output_kind WaterBudgetConstraint "CostPerVolume"
 @output_kind WaterTargetConstraint "CostPerLevel"
+
+################################################################################
+# Constraints (duals): per model step
+################################################################################
+# `IOM.dual_scales_with_resolution`. The objective weighs the cost of each step by the step
+# length in hours, so the dual of a row at one step, or of a sum of such rows without the step
+# length, is per step: the outputs writer divides it by the step length in hours. A row that
+# multiplies power or flow by the step length, or that bounds a stored quantity, has a dual per
+# unit of energy, volume, or level: the step cancels.
+
+# Rows at one step in power, and sums of them over steps without the step length.
+for T in (
+    AbsoluteValueConstraint,
+    ActivePowerPumpReservationConstraint,
+    ActivePowerPumpVariableLimitsConstraint,
+    ActiveRangeICConstraint,
+    AreaParticipationAssignmentConstraint,
+    BalanceAuxConstraint,
+    ConverterLossConstraint,
+    ConverterPowerCapabilityConstraint,
+    CopperPlateBalanceConstraint,
+    EnergyOfferCapConstraint,
+    EqualityConstraint,
+    EventConstraint,
+    FeedForwardWaterLevelBudgetConstraint,
+    FeedforwardFixValueConstraint,
+    FeedforwardIntegralLimitConstraint,
+    FeedforwardLowerBoundConstraint,
+    FeedforwardSemiContinuousConstraint,
+    FeedforwardUpperBoundConstraint,
+    FlowLimitConstraint,
+    FlowLimitFromToConstraint,
+    FlowLimitToFromConstraint,
+    FlowRateConstraint,
+    FlowRateConstraintFromTo,
+    FlowRateConstraintToFrom,
+    FrequencyResponseConstraint,
+    HVDCFlowCalculationConstraint,
+    HVDCInverterPowerCalculationConstraint,
+    HVDCPowerBalance,
+    HVDCRectifierPowerCalculationConstraint,
+    HVDCVSCApparentPowerLimitConstraint,
+    HVDCVSCConverterPowerConstraint,
+    HybridEnergyAssetBalanceConstraint,
+    HybridRenewableActivePowerLimitConstraint,
+    HybridRenewableReserveLimitConstraint,
+    HybridReserveAssignmentConstraint,
+    HybridReserveBalanceConstraint,
+    HybridStatusOnConstraint,
+    HybridStorageReservePowerLimitConstraint,
+    HybridStorageStatusOnConstraint,
+    HybridThermalOnVariableConstraint,
+    HybridThermalReserveLimitConstraint,
+    InterfaceFlowLimit,
+    LineFlowBoundConstraint,
+    LinkedReserveOfferConstraint,
+    NetInterchangeConstraint,
+    NetworkFlowConstraint,
+    NetworkLossConstraint,
+    NodalBalanceActiveConstraint,
+    NodalBalanceReactiveConstraint,
+    NonAnticipativityConstraint,
+    OfflineReserveBandConstraint,
+    OfflineReserveOffStateConstraint,
+    OfflineReserveShutdownConstraint,
+    OperationalFlowLimitConstraint,
+    ParticipationAssignmentConstraint,
+    ParticipationFractionConstraint,
+    PiecewiseLinearBlockCostCurveConstraint,
+    PiecewiseLinearBlockCostCurveWidthConstraint,
+    PiecewiseLinearBlockDecrementalOfferConstraint,
+    PiecewiseLinearBlockDecrementalWidthConstraint,
+    PiecewiseLinearBlockIncrementalOfferConstraint,
+    PiecewiseLinearBlockIncrementalWidthConstraint,
+    PiecewiseLinearUpperBoundConstraint,
+    PostContingencyBalanceConstraint,
+    PostContingencyConstraintType,
+    PostContingencyDeploymentConstraint,
+    PostContingencyGenerationConstraint,
+    PowerVariableLimitsConstraint,
+    RampConstraint,
+    RampLimitConstraint,
+    RangeLimitConstraint,
+    RealizedShiftedLoadMinimumBoundConstraint,
+    RegularizationConstraint,
+    RegulationLimitsConstraint,
+    RequirementConstraint,
+    ReserveChargeConstraint,
+    ReserveCompleteDeploymentPowerConstraint,
+    ReserveDeploymentPowerConstraint,
+    ReserveDischargeConstraint,
+    ReserveOfferBlockWidthConstraint,
+    ReserveOfferLinkingConstraint,
+    ReservePowerConstraint,
+    SACEPIDAreaConstraint,
+    ShiftedActivePowerBalanceConstraint,
+    ShuntReactivePowerConstraint,
+    StorageRegularizationConstraintCharge,
+    StorageRegularizationConstraintDischarge,
+    StorageTotalReserveConstraint,
+    TransformerControlConstraint,
+    TurbinePowerOutputConstraint,
+    WaterBudgetConstraint,
+)
+    @eval IOM.dual_scales_with_resolution(::Type{<:$T}) = true
+end
+
+# Rows at one step in current, voltage, angle, or flow rate. Their dual is per step as well; the
+# division keeps it the same at any resolution, and their `Dimensionless` label holds either way.
+for T in (
+    AngleDifferenceConstraint,
+    ConverterACCurrentConstraint,
+    CosineRelaxationConstraint,
+    CurrentAbsoluteValueConstraint,
+    CurrentLimitConstraint,
+    DCLineCurrentConstraint,
+    HVDCCableOhmsLawConstraint,
+    HVDCDCControlConstraint,
+    HVDCInverterACCurrentFlowConstraint,
+    HVDCInverterDCLineVoltageConstraint,
+    HVDCInverterOverlapAngleConstraint,
+    HVDCInverterPowerFactorAngleConstraint,
+    HVDCRectifierACCurrentFlowConstraint,
+    HVDCRectifierDCLineVoltageConstraint,
+    HVDCRectifierOverlapAngleConstraint,
+    HVDCRectifierPowerFactorAngleConstraint,
+    HVDCTransmissionDCLineConstraint,
+    NodalBalanceCurrentConstraint,
+    ReferenceBusConstraint,
+    RegulatedVoltageMagnitudeConstraint,
+    TurbineFlowLimitConstraint,
+    VoltageMagnitudeConstraint,
+)
+    @eval IOM.dual_scales_with_resolution(::Type{<:$T}) = true
+end
+
+# Rows in energy, volume, or level: balances and budgets that multiply power or flow by the step
+# length, and limits and targets of a stored quantity.
+for T in (
+    EnergyBalanceConstraint,
+    EnergyBudgetConstraint,
+    EnergyCapacityConstraint,
+    EnergyCapacityTimeSeriesLimitsConstraint,
+    EnergyLimitConstraint,
+    EnergyShortageVariableLimitsConstraint,
+    EnergyTargetConstraint,
+    FeedForwardHydroUsageLimitConstraint,
+    FeedforwardEnergyTargetConstraint,
+    HybridEnergyTargetConstraint,
+    HybridStorageBalanceConstraint,
+    ImportExportBudgetConstraint,
+    ReserveCompleteCoverageConstraint,
+    ReserveCompleteCoverageConstraintEndOfPeriod,
+    ReserveCompleteCoverageConstraintPerPoint,
+    ReserveCoverageConstraint,
+    ReserveCoverageConstraintEndOfPeriod,
+    ReserveCoverageConstraintPerStep,
+    ReserveEnergyCoverageConstraint,
+    ReservoirHeadToVolumeConstraint,
+    ReservoirInventoryConstraint,
+    ReservoirLevelLimitConstraint,
+    StateofChargeLimitsConstraint,
+    StateofChargeTargetConstraint,
+    StorageCyclingCharge,
+    StorageCyclingDischarge,
+    WaterTargetConstraint,
+)
+    @eval IOM.dual_scales_with_resolution(::Type{<:$T}) = false
+end
+
+# Commitment status rows. Start-up and shut-down costs price a unit of status per event, not
+# per step, and the `Money` label holds for the dual as it is.
+for T in (
+    CommitmentConstraint,
+    CommitmentStatusConstraint,
+    DurationConstraint,
+    HydroPumpReservationCommitmentConstraint,
+    OperationalStatusConstraint,
+    StartTypeConstraint,
+    StartupInitialConditionConstraint,
+    StartupTimeLimitTemperatureConstraint,
+)
+    @eval IOM.dual_scales_with_resolution(::Type{<:$T}) = false
+end
