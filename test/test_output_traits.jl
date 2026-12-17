@@ -569,17 +569,42 @@ end
     log = read(joinpath(output_dir, "operation_problem.log"), String)
     @test occursin("DeviceModel{HydroDispatch, HydroDispatchRunOfRiver}", log)
     @test occursin("EnergyBudgetConstraint__HydroDispatch", log)
-    @test occursin("no time axis", log)
-    @test occursin("per-step dual", log)
+    @test occursin("axes after its rows are [", log)
+    @test occursin("horizon", log)
+    @test occursin("The model has 24 time steps", log)
+    @test occursin("writes a dual per model time step", log)
 end
 
-@testset "a requested dual on a budget row with a window axis builds" begin
+@testset "a requested dual on a budget row with a window shorter than the horizon fails the build" begin
     model = _budget_dual_model(
         Dict{String, Any}("hydro_budget" => true, "hydro_budget_interval" => Hour(12)),
     )
+    output_dir = mktempdir(; cleanup = true)
+    @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.FAILED
+    log = read(joinpath(output_dir, "operation_problem.log"), String)
+    @test occursin("DeviceModel{HydroDispatch, HydroDispatchRunOfRiver}", log)
+    @test occursin("EnergyBudgetConstraint__HydroDispatch", log)
+    @test occursin("axes after its rows are [1, 2]", log)
+    @test occursin("The model has 24 time steps", log)
+    @test occursin("writes a dual per model time step", log)
+end
+
+@testset "a requested dual on a budget row with one-step windows is written" begin
+    model = _budget_dual_model(
+        Dict{String, Any}("hydro_budget" => true, "hydro_budget_interval" => Hour(1)),
+    )
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
-    duals = IOM.get_duals(IOM.get_optimization_container(model))
-    @test axes(duals[IOM.ConstraintKey(EnergyBudgetConstraint, HydroDispatch)], 2) ==
-          [1, 2]
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    key = IOM.ConstraintKey(EnergyBudgetConstraint, HydroDispatch)
+    @test collect(axes(IOM.get_duals(IOM.get_optimization_container(model))[key], 2)) ==
+          collect(1:24)
+    reader = IS.open_outputs_reader(
+        IOM.get_output_dir(model);
+        check = IOM.output_document_check(model),
+    )
+    outputs = IS.get_model(reader, string(IOM.get_name(model)))
+    @test any(
+        IS.get_name(d) == IOM.encode_key_as_string(key) for d in IS.get_datasets(outputs)
+    )
 end

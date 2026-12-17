@@ -51,26 +51,6 @@ function _resample!(sys, component, ts, resolution, repeats)
     return
 end
 
-function _write_budget_dual!(model, reservoirs)
-    container = IOM.get_optimization_container(model)
-    IOM.assign_dual_variable!(
-        container,
-        WaterBudgetConstraint,
-        reservoirs,
-        HydroWaterModelReservoir,
-    )
-    name = get_name(only(reservoirs))
-    budget = IOM.get_constraint(container, WaterBudgetConstraint, HydroReservoir)
-    raw = [JuMP.dual(budget[name, t]) for t in axes(budget)[2]]
-    IOM.get_store(model).duals[IOM.ConstraintKey(WaterBudgetConstraint, HydroReservoir)] =
-        IOM.OrderedDict(
-            IOM.get_initial_time(model) =>
-                DenseAxisArray(reshape(raw, 1, :), [name], collect(axes(budget)[2])),
-        )
-    IOM.write_model_outputs!(model, POM.producer_info())
-    return
-end
-
 function _water_units_model(resolution::Dates.Period; hydro_budget::Bool = true)
     sys, res = _water_units_system(resolution)
     template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
@@ -85,7 +65,7 @@ function _water_units_model(resolution::Dates.Period; hydro_budget::Bool = true)
             attributes = Dict(
                 "hydro_target" => false,
                 "hydro_budget" => hydro_budget,
-                "hydro_budget_interval" => Hour(24),
+                "hydro_budget_interval" => resolution,
             ),
         ),
     )
@@ -93,9 +73,9 @@ function _water_units_model(resolution::Dates.Period; hydro_budget::Bool = true)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     # The constructor of HydroWaterModelReservoir does not assign requested duals, so the
-    # test assigns the dual of the inventory row to the built row. The dual of the budget row
-    # cannot go through `solve!`: its two-axis dual array fails in the store's dual copy. The
-    # test copies the JuMP duals of that row into the store and writes the outputs again.
+    # test assigns the duals of the inventory and budget rows to the built rows. A budget
+    # window of one step gives the budget row the model's time steps as its last axis, so
+    # its dual goes through `solve!` like any other.
     container = IOM.get_optimization_container(model)
     reservoirs = collect(get_components(HydroReservoir, sys))
     IOM.assign_dual_variable!(
@@ -104,10 +84,15 @@ function _water_units_model(resolution::Dates.Period; hydro_budget::Bool = true)
         reservoirs,
         HydroWaterModelReservoir,
     )
-    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     if hydro_budget
-        _write_budget_dual!(model, reservoirs)
+        IOM.assign_dual_variable!(
+            container,
+            WaterBudgetConstraint,
+            reservoirs,
+            HydroWaterModelReservoir,
+        )
     end
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     return model, get_name(res)
 end
 
