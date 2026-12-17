@@ -82,7 +82,11 @@ function _water_units_model(resolution::Dates.Period; hydro_budget::Bool = true)
         DeviceModel(
             HydroReservoir,
             HydroWaterModelReservoir;
-            attributes = Dict("hydro_target" => false, "hydro_budget" => hydro_budget),
+            attributes = Dict(
+                "hydro_target" => false,
+                "hydro_budget" => hydro_budget,
+                "hydro_budget_interval" => Hour(24),
+            ),
         ),
     )
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)

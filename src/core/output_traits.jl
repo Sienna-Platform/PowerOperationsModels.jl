@@ -356,8 +356,6 @@ end
 @output_kind EnergyTargetConstraint "CostPerEnergy"
 @output_kind EqualityConstraint "CostPerEnergy"
 @output_kind FeedForwardHydroUsageLimitConstraint "CostPerEnergy"
-@output_kind FeedforwardEnergyTargetConstraint "CostPerEnergy"
-@output_kind FeedforwardIntegralLimitConstraint "CostPerEnergy"
 @output_kind FlowLimitConstraint "CostPerEnergy"
 @output_kind FlowLimitFromToConstraint "CostPerEnergy"
 @output_kind FlowLimitToFromConstraint "CostPerEnergy"
@@ -513,7 +511,6 @@ for T in (
     EqualityConstraint,
     EventConstraint,
     FeedForwardWaterLevelBudgetConstraint,
-    FeedforwardIntegralLimitConstraint,
     FlowLimitConstraint,
     FlowLimitFromToConstraint,
     FlowLimitToFromConstraint,
@@ -631,7 +628,6 @@ for T in (
     EnergyShortageVariableLimitsConstraint,
     EnergyTargetConstraint,
     FeedForwardHydroUsageLimitConstraint,
-    FeedforwardEnergyTargetConstraint,
     HybridEnergyTargetConstraint,
     HybridStorageBalanceConstraint,
     ImportExportBudgetConstraint,

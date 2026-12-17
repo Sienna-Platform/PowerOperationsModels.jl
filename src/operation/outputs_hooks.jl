@@ -153,7 +153,9 @@ function _feedforward_dual_factor(model::_PowerOperationModel, key::IOM.Constrai
 end
 
 for T in (
+    FeedforwardEnergyTargetConstraint,
     FeedforwardFixValueConstraint,
+    FeedforwardIntegralLimitConstraint,
     FeedforwardLowerBoundConstraint,
     FeedforwardSemiContinuousConstraint,
     FeedforwardUpperBoundConstraint,

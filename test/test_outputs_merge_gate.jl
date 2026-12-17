@@ -326,7 +326,10 @@ end
 # cheapest unit's bus tightened so that it binds, and a battery that holds less energy than it
 # can discharge over the horizon, so that its energy balance binds. `feedforwards` pairs each
 # device type with the feedforwards to attach to its model and the duals to request.
-function _mg_binding_model(feedforwards = Dict{DataType, Tuple}())
+function _mg_binding_model(
+    feedforwards = Dict{DataType, Tuple}();
+    before_solve! = _ -> nothing,
+)
     sys = _case11_with_forecast()
     _set_merge_gate_loads!(sys)
     _set_merge_gate_costs!(sys)
@@ -387,6 +390,7 @@ function _mg_binding_model(feedforwards = Dict{DataType, Tuple}())
         output_dir = mktempdir(; cleanup = true),
         console_level = Logging.Error,
     ) == IOM.ModelBuildStatus.BUILT
+    before_solve!(model)
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     return model
 end
@@ -446,4 +450,64 @@ end
         FeedforwardLowerBoundConstraint, PSY.EnergyReservoirStorage, "EnergyVariablelb",
     )
     @test _mg_test_written_duals(model, energy, 1.0) > 0
+end
+
+# The integral-limit row sums its variable and has no step length in it, so its dual follows
+# the variable like the other feedforward rows. A block of one step makes one row per step.
+function _mg_integral_limit_model(
+    variable::Type{<:VariableType};
+    before_solve! = _ -> nothing,
+)
+    return _mg_binding_model(
+        Dict{DataType, Tuple}(
+            PSY.EnergyReservoirStorage => (
+                (
+                    EnergyLimitFeedforward(;
+                        component_type = PSY.EnergyReservoirStorage,
+                        source = variable,
+                        affected_values = [variable],
+                        number_of_periods = 1,
+                    ),
+                ),
+                [FeedforwardIntegralLimitConstraint],
+            ),
+        );
+        before_solve!,
+    )
+end
+
+function _mg_integral_limit_key(variable::Type{<:VariableType})
+    return IOM.ConstraintKey(
+        FeedforwardIntegralLimitConstraint,
+        PSY.EnergyReservoirStorage,
+        "$(nameof(variable))integral",
+    )
+end
+
+@testset "an integral-limit dual on a power is written per hour" begin
+    model = _mg_integral_limit_model(ActivePowerOutVariable)
+    step_hours = IOM.get_resolution(model) / Dates.Hour(1)
+    @test step_hours ≈ 5 / 60
+    key = _mg_integral_limit_key(ActivePowerOutVariable)
+    @test _mg_test_written_duals(model, key, step_hours) > 0
+end
+
+# The battery has no reason to hold energy, so the test rewards the stored energy in the
+# objective: it then fills to its limit and the limit rows bind.
+@testset "an integral-limit dual on a stored quantity is written as it is" begin
+    reward_energy!(model) = begin
+        container = IOM.get_optimization_container(model)
+        energy = IOM.get_variable(container, EnergyVariable, PSY.EnergyReservoirStorage)
+        for variable in energy
+            JuMP.set_objective_coefficient(
+                IOM.get_jump_model(container),
+                variable,
+                -1.0e3,
+            )
+        end
+    end
+    model = _mg_integral_limit_model(EnergyVariable; before_solve! = reward_energy!)
+    @test IOM.get_resolution(model) / Dates.Hour(1) ≈ 5 / 60
+    key = _mg_integral_limit_key(EnergyVariable)
+    @test _mg_test_written_duals(model, key, 1.0) > 0
 end

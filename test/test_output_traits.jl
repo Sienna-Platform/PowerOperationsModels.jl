@@ -64,7 +64,9 @@ end
 # The rows that a feedforward adds on its affected variable declare their dual units per key:
 # the units follow the quantity kind of that variable.
 const _PER_KEY_DUAL_TYPES = (
+    POM.FeedforwardEnergyTargetConstraint,
     POM.FeedforwardFixValueConstraint,
+    POM.FeedforwardIntegralLimitConstraint,
     POM.FeedforwardLowerBoundConstraint,
     POM.FeedforwardSemiContinuousConstraint,
     POM.FeedforwardUpperBoundConstraint,
@@ -308,6 +310,25 @@ function _feedforward_dual_model()
             affected_values = [EnergyVariable],
         ),
     )
+    attach_feedforward!(
+        storage,
+        EnergyLimitFeedforward(;
+            component_type = EnergyReservoirStorage,
+            source = ActivePowerOutVariable,
+            affected_values = [ActivePowerOutVariable],
+            number_of_periods = 1,
+        ),
+    )
+    attach_feedforward!(
+        storage,
+        EnergyTargetFeedforward(;
+            component_type = EnergyReservoirStorage,
+            source = EnergyVariable,
+            affected_values = [EnergyVariable],
+            target_period = 1,
+            penalty_cost = 1e5,
+        ),
+    )
     set_device_model!(template, storage)
     reservoir = DeviceModel(HydroReservoir, HydroWaterModelReservoir)
     attach_feedforward!(
@@ -316,6 +337,15 @@ function _feedforward_dual_model()
             component_type = HydroReservoir,
             source = HydroReservoirVolumeVariable,
             affected_values = [HydroReservoirVolumeVariable],
+        ),
+    )
+    attach_feedforward!(
+        reservoir,
+        ReservoirLimitFeedforward(;
+            component_type = HydroReservoir,
+            source = HydroReservoirVolumeVariable,
+            affected_values = [HydroReservoirVolumeVariable],
+            number_of_periods = 1,
         ),
     )
     set_device_model!(template, reservoir)
@@ -359,6 +389,30 @@ end
                 "HydroReservoirVolumeVariable",
             ),
             false, "CostPerVolume", IS.NU, "USD/m3", 1e-9,
+        ),
+        (
+            IOM.ConstraintKey(
+                FeedforwardIntegralLimitConstraint,
+                EnergyReservoirStorage,
+                "ActivePowerOutVariableintegral",
+            ),
+            true, "CostPerEnergy", IS.SU, "", 1.0,
+        ),
+        (
+            IOM.ConstraintKey(
+                FeedforwardIntegralLimitConstraint,
+                HydroReservoir,
+                "HydroReservoirVolumeVariableintegral",
+            ),
+            false, "CostPerVolume", IS.NU, "USD/m3", 1e-9,
+        ),
+        (
+            IOM.ConstraintKey(
+                FeedforwardEnergyTargetConstraint,
+                EnergyReservoirStorage,
+                "EnergyVariabletarget",
+            ),
+            false, "CostPerEnergy", IS.SU, "", 1.0,
         ),
     )
         @testset "$(IOM.encode_key_as_string(key))" begin
@@ -473,4 +527,59 @@ end
     message = _expansion_error(:(POM.@output_kind BadKindVariable "Money" "km3"))
     @test occursin("BadKindVariable", message)
     @test occursin("km3", message)
+end
+
+# The hydro-dispatch model that holds the run-of-river energy budget of `c_sys5_hy`, with the
+# dual of the budget row requested and the budget window as given.
+function _budget_dual_model(attributes::Dict{String, Any})
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hy"; add_single_time_series = true)
+    hydro = only(get_components(HydroDispatch, sys))
+    tstamp = range(DateTime("2024-01-01T00:00:00"); step = Dates.Hour(1), length = 48)
+    add_time_series!(
+        sys,
+        hydro,
+        SingleTimeSeries(
+            "hydro_budget",
+            TimeArray(tstamp, ones(length(tstamp)));
+            PSB.natural_units("energy", "MW*hr")...,
+        ),
+    )
+    transform_single_time_series!(sys, Hour(24), Hour(24))
+    template = PowerOperationsProblemTemplate()
+    set_device_model!(template, ThermalStandard, ThermalStandardUnitCommitment)
+    set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    set_device_model!(template, RenewableNonDispatch, FixedOutput)
+    set_device_model!(
+        template,
+        DeviceModel(
+            HydroDispatch,
+            HydroDispatchRunOfRiver;
+            attributes = attributes,
+            duals = [EnergyBudgetConstraint],
+        ),
+    )
+    return DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+end
+
+@testset "a requested dual on a budget row with no time axis fails the build" begin
+    model = _budget_dual_model(Dict{String, Any}("hydro_budget" => true))
+    output_dir = mktempdir(; cleanup = true)
+    @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.FAILED
+    log = read(joinpath(output_dir, "operation_problem.log"), String)
+    @test occursin("DeviceModel{HydroDispatch, HydroDispatchRunOfRiver}", log)
+    @test occursin("EnergyBudgetConstraint__HydroDispatch", log)
+    @test occursin("no time axis", log)
+    @test occursin("per-step dual", log)
+end
+
+@testset "a requested dual on a budget row with a window axis builds" begin
+    model = _budget_dual_model(
+        Dict{String, Any}("hydro_budget" => true, "hydro_budget_interval" => Hour(12)),
+    )
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    duals = IOM.get_duals(IOM.get_optimization_container(model))
+    @test axes(duals[IOM.ConstraintKey(EnergyBudgetConstraint, HydroDispatch)], 2) ==
+          [1, 2]
 end
