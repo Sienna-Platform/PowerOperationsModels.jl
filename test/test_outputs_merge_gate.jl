@@ -1,0 +1,267 @@
+import PowerOutputSchemas
+
+const _MG_MODEL, _MG_OUTPUT_DIR = merge_gate_model()
+const _MG_SYSTEM = IOM.get_system(_MG_MODEL)
+const _MG_NAME = string(IOM.get_name(_MG_MODEL))
+const _MG_CONTAINER = IOM.get_optimization_container(_MG_MODEL)
+const _MG_READER =
+    IS.open_outputs_reader(_MG_OUTPUT_DIR; check = IOM.output_document_check(_MG_MODEL))
+const _MG_OUTPUTS = IS.get_model(_MG_READER, _MG_NAME)
+const _MG_CATALOG =
+    POM.get_branch_catalog(IOM.get_network_model(IOM.get_template(_MG_MODEL)))
+
+const _MG_OUTAGE_TYPES = ["FixedForcedOutage", "GeometricDistributionForcedOutage"]
+const _MG_MONITORED_SPLITS = ["Line", "TwoWindingTransformer", "aggregates"]
+
+# The post-contingency keys of each branch type: the flow and both bounds of its limit.
+_mg_contingency_keys(::Type{T}) where {T <: PSY.ACTransmission} = (
+    IOM.ExpressionKey(PostContingencyBranchFlow, T),
+    IOM.ConstraintKey(PostContingencyFlowRateConstraint, T, "lb"),
+    IOM.ConstraintKey(PostContingencyFlowRateConstraint, T, "ub"),
+)
+
+_mg_entries(key::IOM.ExpressionKey) = IOM.get_expressions(_MG_CONTAINER)[key]
+_mg_entries(key::IOM.ConstraintKey) = IOM.get_constraints(_MG_CONTAINER)[key]
+
+_mg_solved(expression::JuMP.AbstractJuMPScalar) = JuMP.value(expression)
+_mg_solved(constraint::JuMP.ConstraintRef) = JuMP.dual(constraint)
+
+_mg_datasets(prefix::String) =
+    [d for d in IS.get_datasets(_MG_OUTPUTS) if startswith(IS.get_name(d), prefix)]
+
+_mg_ids(::Type{T}, names) where {T <: PSY.Component} =
+    Set(IS.get_id(PSY.get_component(T, _MG_SYSTEM, name)) for name in names)
+
+_mg_column_types(axis::IS.ComponentAxis) =
+    [IS.get_component_type(column) for column in IS.get_columns(axis)]
+_mg_column_types(::IS.OutputAxis) = String[]
+
+function _mg_column_types(dataset::IS.OutputDataset)
+    return [
+        t for name in IS.get_axis_names(dataset) for
+        t in _mg_column_types(IS.get_axis(_MG_READER, _MG_NAME, name))
+    ]
+end
+
+_mg_axis_data(name::String) = IS.read_axis_data(_MG_READER, _MG_NAME, name)
+
+_mg_is_aggregate(::IS.AggregateAxisData) = true
+_mg_is_aggregate(::IS.AbstractAxisData) = false
+
+# The member ids of each row of the aggregate axis of `dataset_name`, by row label.
+function _mg_aggregate_rows(dataset_name::String)
+    dataset = IS.get_dataset(_MG_OUTPUTS, dataset_name)
+    data = only(
+        d for d in _mg_axis_data.(IS.get_axis_names(dataset)) if _mg_is_aggregate(d)
+    )
+    return Dict(
+        label => Set(IS.get_member_ids(data, row)) for
+        (row, label) in enumerate(IS.get_labels(data))
+    )
+end
+
+# The rows of an outage-indexed dataset at execution 1, as (outage id, monitored label) =>
+# the values over the horizon. The monitored label is the branch name or the aggregate label.
+function _mg_contingency_rows(dataset_name::String)
+    dataset = IS.get_dataset(_MG_OUTPUTS, dataset_name)
+    (cells, _) = IS.read_dataset(_MG_READER, _MG_NAME, dataset_name; execution = 1)
+    entity_axes = IS.get_axis_names(dataset)[2:(end - 1)]
+    return _mg_rows(cells, _mg_axis_data.(entity_axes)...)
+end
+
+# One component axis whose columns are the outage and the monitored branch.
+function _mg_rows(cells::Matrix{Float64}, rows::IS.AxisData)
+    ids = IS.get_ids(rows)
+    labels = IS.get_labels(rows)
+    return Dict(
+        (ids[1, row], labels[2, row]) => cells[:, row] for row in axes(ids, 2)
+    )
+end
+
+# An outage component axis and an aggregate axis of monitored groups.
+function _mg_rows(
+    cells::Array{Float64, 3},
+    outages::IS.AxisData,
+    groups::IS.AggregateAxisData,
+)
+    ids = IS.get_ids(outages)
+    labels = IS.get_labels(groups)
+    return Dict(
+        (ids[1, o], labels[g]) => cells[:, g, o] for o in axes(ids, 2),
+        g in eachindex(labels)
+    )
+end
+
+@testset "the merge-gate file is valid" begin
+    path = joinpath(_MG_OUTPUT_DIR, "outputs.json")
+    @test IS.validate_document(IS.read_outputs_document(path)) === nothing
+    @test PowerOutputSchemas.check_power_convention(JSON.parsefile(path)) === nothing
+    @test IS.validate_components(_MG_READER, _MG_NAME, _MG_SYSTEM.data) === nothing
+end
+
+@testset "reserve awards equal read_variable, matched by ids" begin
+    key = only(
+        k for k in keys(IOM.get_variables(_MG_CONTAINER)) if
+        IOM.get_entry_type(k) === ActivePowerReserveVariable
+    )
+    dataset = only(
+        d for d in IS.get_datasets(_MG_OUTPUTS) if
+        IS.get_entry_type(d) == "ActivePowerReserveVariable"
+    )
+    @test startswith(IS.get_name(dataset), IOM.encode_key_as_string(key))
+    @test IS.get_unit_system(dataset) === IS.SU
+    row_axis = IS.get_axis_names(dataset)[2]
+    @test _mg_column_types(IS.get_axis(_MG_READER, _MG_NAME, row_axis)) ==
+          ["OnlineReserve", "ThermalStandard"]
+    ids = IS.get_ids(_mg_axis_data(row_axis))
+    (cells, _) =
+        IS.read_dataset(_MG_READER, _MG_NAME, IS.get_name(dataset); execution = 1)
+    base_power = IS.get_settings(_MG_OUTPUTS)["base_power"]
+
+    outputs = IOM.OptimizationProblemOutputs(_MG_MODEL)
+    awards = read_variable(outputs, IOM.encode_key_as_string(key))
+    timestamps = IOM.get_timestamps(outputs)
+    @test size(cells) ==
+          (length(timestamps), length(PSY.get_components(PSY.ThermalStandard, _MG_SYSTEM)))
+    for row in axes(ids, 2)
+        service = PSY.get_component(_MG_SYSTEM, ids[1, row])
+        unit = PSY.get_component(_MG_SYSTEM, ids[2, row])
+        @test PSY.get_name(service) == MERGE_GATE_RESERVE
+        @test unit ===
+              PSY.get_component(PSY.ThermalStandard, _MG_SYSTEM, PSY.get_name(unit))
+        column = PSY.get_name(service) * "__" * PSY.get_name(unit)
+        expected = [
+            only(awards[(awards.name .== column) .& (awards.DateTime .== ts), :value])
+            for ts in timestamps
+        ]
+        @test cells[:, row] .* base_power ≈ expected
+    end
+    @test any(!iszero, cells)
+end
+
+@testset "each outage-indexed entry has one dataset per outage concrete type" begin
+    outages = Dict(
+        string(nameof(typeof(o))) => o for
+        o in PSY.get_supplemental_attributes(PSY.UnplannedOutage, _MG_SYSTEM)
+    )
+    @test sort!(collect(keys(outages))) == _MG_OUTAGE_TYPES
+    stored_keys = vcat(
+        collect(keys(IOM.get_variables(_MG_CONTAINER))),
+        collect(keys(IOM.get_expressions(_MG_CONTAINER))),
+        collect(keys(IOM.get_duals(_MG_CONTAINER))),
+        collect(keys(IOM.get_parameters(_MG_CONTAINER))),
+    )
+    outage_indexed = Set(
+        key for key in stored_keys if
+        PSY.UnplannedOutage in IOM.output_index(_MG_MODEL, key).positions
+    )
+    # The TwoWindingTransformer keys hold only the shared outage's rows, which the Line keys
+    # write.
+    @test outage_indexed == Set([
+        _mg_contingency_keys(PSY.Line)...,
+        _mg_contingency_keys(PSY.TwoWindingTransformer)...,
+    ])
+    for key in _mg_contingency_keys(PSY.Line)
+        prefix = IOM.encode_key_as_string(key) * "__"
+        @testset "$prefix" begin
+            by_outage_type = Dict{String, Vector{String}}()
+            for dataset in _mg_datasets(prefix)
+                outage_type = only(intersect(_mg_column_types(dataset), _MG_OUTAGE_TYPES))
+                push!(
+                    get!(Vector{String}, by_outage_type, outage_type),
+                    IS.get_name(dataset),
+                )
+                outage_ids = Set(
+                    first(row) for row in keys(_mg_contingency_rows(IS.get_name(dataset)))
+                )
+                @test outage_ids == Set([IS.get_id(outages[outage_type])])
+            end
+            @test sort!(collect(keys(by_outage_type))) == _MG_OUTAGE_TYPES
+            for (outage_type, names) in by_outage_type
+                @test sort(names) ==
+                      sort([prefix * outage_type * "__" * m for m in _MG_MONITORED_SPLITS])
+            end
+        end
+    end
+end
+
+@testset "the shared outage's rows appear once" begin
+    fixed = only(PSY.get_supplemental_attributes(PSY.FixedForcedOutage, _MG_SYSTEM))
+    fixed_label = IS.output_label(fixed)
+    time_steps = IOM.get_time_steps(_MG_CONTAINER)
+    for (line_key, transformer_key) in
+        zip(_mg_contingency_keys(PSY.Line), _mg_contingency_keys(PSY.TwoWindingTransformer))
+        @testset "$(IOM.encode_key_as_string(transformer_key))" begin
+            shared = Dict(
+                key => Set(
+                    m for (o, m, _) in keys(_mg_entries(key).data) if o == fixed_label
+                )
+                for key in (line_key, transformer_key)
+            )
+            @test !isempty(shared[transformer_key])
+            @test shared[line_key] == shared[transformer_key]
+            # The later key in key-string order writes none of the rows.
+            @test isempty(_mg_datasets(IOM.encode_key_as_string(transformer_key)))
+            written = Dict{String, Int}()
+            for dataset in _mg_datasets(IOM.encode_key_as_string(line_key) * "__")
+                for ((outage_id, monitored), row_cells) in
+                    _mg_contingency_rows(IS.get_name(dataset))
+                    outage_id == IS.get_id(fixed) || continue
+                    written[monitored] = get(written, monitored, 0) + 1
+                    @test row_cells ≈ [
+                        _mg_solved(_mg_entries(transformer_key)[fixed_label, monitored, t])
+                        for t in time_steps
+                    ]
+                end
+            end
+            @test Set(keys(written)) == shared[transformer_key]
+            @test all(==(1), values(written))
+        end
+    end
+end
+
+@testset "a parallel group row's members are the System's components" begin
+    written = _mg_aggregate_rows("PTDFBranchFlow__Line__aggregates")
+    @test written["1_4_double_circuit"] == _mg_ids(PSY.Line, ["1-4-i_1", "1-4-i_2"])
+end
+
+@testset "a monitored parallel group's post-contingency rows have the System's components" begin
+    for outage in PSY.get_supplemental_attributes(PSY.UnplannedOutage, _MG_SYSTEM),
+        key in _mg_contingency_keys(PSY.Line)
+
+        dataset_name = join(
+            [IOM.encode_key_as_string(key), string(nameof(typeof(outage))), "aggregates"],
+            "__",
+        )
+        @testset "$dataset_name" begin
+            axis_names = IS.get_axis_names(IS.get_dataset(_MG_OUTPUTS, dataset_name))
+            @test vec(IS.get_ids(_mg_axis_data(axis_names[2]))) == [IS.get_id(outage)]
+            @test _mg_aggregate_rows(dataset_name) == Dict(
+                "1_4_double_circuit" => _mg_ids(PSY.Line, ["1-4-i_1", "1-4-i_2"]),
+            )
+        end
+    end
+end
+
+@testset "a series chain's constraint row has the System's components" begin
+    arc_of = PNM.get_name_to_arc_map(_MG_CATALOG, PSY.Line)
+    # The chain from bus 2 to bus 3 holds the parallel group 2_10_double_circuit; the chain
+    # from bus 3 to bus 4 holds a parallel group of transformers.
+    chains = (
+        "2_10_double_circuit" =>
+            _mg_ids(PSY.Line, ["2-10-i_1", "2-10-i_2", "10-3-i_1"]),
+        "3-11-i_1" => union(
+            _mg_ids(PSY.Line, ["3-11-i_1"]),
+            _mg_ids(PSY.TwoWindingTransformer, ["11-4-i_1", "11-4-i_2"]),
+        ),
+    )
+    for meta in ("lb", "ub")
+        key = IOM.ConstraintKey(FlowRateConstraint, PSY.Line, meta)
+        written = _mg_aggregate_rows(IOM.encode_key_as_string(key) * "__aggregates")
+        labels = axes(IOM.get_constraints(_MG_CONTAINER)[key])[1]
+        for (segment, members) in chains
+            row = only(l for l in labels if arc_of[l] == arc_of[segment])
+            @test written[row] == members
+        end
+    end
+end

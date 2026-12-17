@@ -204,20 +204,22 @@ function _oh_aggregate_rows(reader, model_name, dataset_name)
     axis
 end
 
-_oh_ids(members) = Set(IS.get_id(m) for m in members)
+# The ids of the System's components of type `T` named `names`.
+_oh_system_ids(sys, ::Type{T}, names) where {T <: PSY.Component} =
+    Set(IS.get_id(PSY.get_component(T, sys, name)) for name in names)
 
 const _OH_REDUCED_CASE11 = _oh_reduced_case11_model()
 const _OH_REDUCED_CASE11_SOLVED =
     solve!(_OH_REDUCED_CASE11) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 
+# The Line flow key that PTDF builds for `StaticBranch`.
+const _OH_LINE_FLOW = IOM.ExpressionKey(PTDFBranchFlow, PSY.Line)
+
 @testset "parallel groups are aggregate rows" begin
     model = _OH_REDUCED_CASE11
     sys = IOM.get_system(model)
-    rows = IOM.output_aggregate_rows(
-        model,
-        IOM.VariableKey(FlowActivePowerVariable, PSY.Line),
-        1,
-    )
+    @test haskey(IOM.get_expressions(IOM.get_optimization_container(model)), _OH_LINE_FLOW)
+    rows = IOM.output_aggregate_rows(model, _OH_LINE_FLOW, 1)
     @test rows.axis == "branch_aggregates"
     @test _oh_names(_oh_members(rows, "1_4_double_circuit")) ==
           Set(["1-4-i_1", "1-4-i_2"])
@@ -236,9 +238,10 @@ const _OH_REDUCED_CASE11_SOLVED =
     written, axis =
         _oh_aggregate_rows(reader, name, "PTDFBranchFlow__Line__aggregates")
     @test startswith(axis, "branch_aggregates")
-    @test written["1_4_double_circuit"] == _oh_ids(_oh_members(rows, "1_4_double_circuit"))
+    @test written["1_4_double_circuit"] ==
+          _oh_system_ids(sys, PSY.Line, ["1-4-i_1", "1-4-i_2"])
     @test written["2_10_double_circuit"] ==
-          _oh_ids(_oh_members(rows, "2_10_double_circuit"))
+          _oh_system_ids(sys, PSY.Line, ["2-10-i_1", "2-10-i_2"])
 end
 
 @testset "a series chain's constraint row is an aggregate row" begin
@@ -246,15 +249,12 @@ end
     key = IOM.ConstraintKey(FlowRateConstraint, PSY.Line, "ub")
     row = _oh_row_on_arc(model, key, (1, 2))
     rows = IOM.output_aggregate_rows(model, key, 1)
-    @test _oh_names(_oh_members(rows, row)) == Set(["1-6-i_1", "6-7-i_1", "7-2-i_1"])
+    chain = ["1-6-i_1", "6-7-i_1", "7-2-i_1"]
+    @test _oh_names(_oh_members(rows, row)) == Set(chain)
 
-    variable_rows = IOM.output_aggregate_rows(
-        model,
-        IOM.VariableKey(FlowActivePowerVariable, PSY.Line),
-        1,
-    )
-    for branch in ("1-6-i_1", "6-7-i_1", "7-2-i_1")
-        @test !haskey(variable_rows.members, branch)
+    flow_rows = IOM.output_aggregate_rows(model, _OH_LINE_FLOW, 1)
+    for branch in chain
+        @test !haskey(flow_rows.members, branch)
     end
 
     @test _OH_REDUCED_CASE11_SOLVED
@@ -262,7 +262,7 @@ end
     name = string(IOM.get_name(model))
     dataset_name = IOM.encode_key_as_string(key) * "__aggregates"
     written, _ = _oh_aggregate_rows(reader, name, dataset_name)
-    @test written[row] == _oh_ids(_oh_members(rows, row))
+    @test written[row] == _oh_system_ids(IOM.get_system(model), PSY.Line, chain)
     # The chain's flows stay rows of its branches.
     flows = IS.get_dataset(IS.get_model(reader, name), "PTDFBranchFlow__Line")
     flow_rows = IS.read_axis_data(reader, name, IS.get_axis_names(flows)[2])
@@ -317,14 +317,49 @@ end
     @test _OH_REDUCED_CASE11_SOLVED
     reader = _oh_reader(model)
     name = string(IOM.get_name(model))
+    bus_ids = Set(
+        IS.get_id(bus) for bus in PSY.get_components(PSY.ACBus, sys) if
+        PSY.get_number(bus) in subnetworks[reference]
+    )
     for dataset_name in (
         "ActivePowerBalance__System",
         "CopperPlateBalanceConstraint__System",
     )
         written, axis = _oh_aggregate_rows(reader, name, dataset_name)
         @test axis == "subnetworks"
-        @test written == Dict(string(reference) => _oh_ids(members))
+        @test written == Dict(string(reference) => bus_ids)
     end
+end
+
+@testset "a subnetwork bus that the System lacks throws" begin
+    model = _ptdf_model(_c_sys5_uc())
+    subnetworks = IOM.get_subnetworks(IOM.get_network_model(IOM.get_template(model)))
+    reference = only(keys(subnetworks))
+    push!(subnetworks[reference], 999_999)
+    key = IOM.ExpressionKey(ActivePowerBalance, PSY.System)
+    err = @test_throws ArgumentError IOM.output_aggregate_rows(model, key, 1)
+    message = sprint(showerror, err.value)
+    @test occursin(string(IOM.get_name(model)), message)
+    @test occursin(IOM.encode_key_as_string(key), message)
+    @test occursin("\"$reference\"", message)
+    @test occursin("[999999]", message)
+end
+
+@testset "a row filed under a chain without that segment throws" begin
+    model = _OH_REDUCED_CASE11
+    catalog = POM.get_branch_catalog(IOM.get_network_model(IOM.get_template(model)))
+    arc = PNM.get_name_to_arc_map(catalog, PSY.Line)["6-7-i_1"]
+    chain = PNM.get_reduction_entry(catalog, arc)
+    @test POM._row_entry(model, _OH_LINE_FLOW, catalog, "6-7-i_1", arc) ===
+          PSY.get_component(PSY.Line, IOM.get_system(model), "6-7-i_1")
+    err = @test_throws ArgumentError POM._row_entry(
+        model, _OH_LINE_FLOW, catalog, "no-such-segment", arc,
+    )
+    message = sprint(showerror, err.value)
+    @test occursin(string(IOM.get_name(model)), message)
+    @test occursin(IOM.encode_key_as_string(_OH_LINE_FLOW), message)
+    @test occursin("\"no-such-segment\"", message)
+    @test occursin(PNM.get_name(chain), message)
 end
 
 _oh_is_mixed_group(::PNM.MixedBranchesParallel) = true
@@ -391,13 +426,18 @@ end
             @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
             reader = _oh_reader(model)
             name = string(IOM.get_name(model))
+            sys = IOM.get_system(model)
+            member_ids = union(
+                _oh_system_ids(sys, PSY.Line, ["2"]),
+                _oh_system_ids(sys, PSY.TwoWindingTransformer, ["2_copy"]),
+            )
             holders = Dict{String, Vector{String}}()
             for dataset in IS.get_datasets(IS.get_model(reader, name))
                 dataset_name = IS.get_name(dataset)
                 endswith(dataset_name, "__aggregates") || continue
                 written, _ = _oh_aggregate_rows(reader, name, dataset_name)
                 haskey(written, group) || continue
-                @test written[group] == _oh_ids(members)
+                @test written[group] == member_ids
                 push!(get!(holders, IS.get_entry_type(dataset), String[]), dataset_name)
             end
             @test haskey(holders, string(nameof(flow)))

@@ -109,7 +109,7 @@ function _controlled_sys14(
     control_limits = _default_control_limits(objective),
     alpha = nothing,
 )
-    sys = PSB.build_system(PSITestSystems, "c_sys14")
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys14"))
     name = TRANSFORMER_NAMES[circuit_index]
     transformer = PSY.get_component(PSY.TwoWindingTransformer, sys, name)
     circuit = PSY.get_circuit(transformer)
@@ -150,7 +150,7 @@ reactive flow to the load value whatever the tap does — no reactive control ob
 would be satisfiable.
 """
 function _sys5_with_3w()
-    sys = PSB.build_system(PSITestSystems, "c_sys5_ml")
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_ml"))
     busD = PSY.get_component(PSY.ACBus, sys, "nodeD")
     PSY.set_voltage_limits!(busD, (min = 0.9 * u"CU", max = 1.1 * u"CU"))
 
