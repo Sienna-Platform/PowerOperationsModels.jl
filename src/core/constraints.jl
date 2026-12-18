@@ -1644,6 +1644,73 @@ See [`SecurityConstrainedContingencyReserve`](@ref).
 struct PostContingencyDeploymentConstraint <: ConstraintType end
 
 """
+Heat pool of one HRSG of a `PSY.CombinedCycleBlock`: the heat it allocates to its steam
+turbines cannot exceed the recovery factor times the fuel of its CTs, less the block's heat
+loss for each committed CT. One row per `"<block>__hrsg<N>"`, keyed on
+`PSY.CombinedCycleBlock`.
+
+```math
+\\sum_{s} q_{s,h,t} \\le \\sum_{g \\in G_h} \\left( \\eta F_{g,t} - \\ell u_{g,t} \\right)
+```
+"""
+struct HRSGHeatBalanceConstraint <: ConstraintType end
+
+"""
+Heat draw of one steam turbine (CA) of a `PSY.CombinedCycleBlock`: the heat its HRSGs
+allocate to it equals the heat its HEAT `EnergyInputCurve` needs for the output it makes
+from recovered heat, `p - d` when it has duct firing. One row per steam turbine, keyed on
+`PSY.CombinedCycleBlock`.
+
+```math
+\\sum_{h} q_{s,h,t} = H_s(p_{s,t} - d_{s,t}, u_{s,t})
+```
+"""
+struct SteamHeatDrawConstraint <: ConstraintType end
+
+"""
+Range of the output a steam turbine (CA) with duct firing makes from recovered heat: at
+least its minimum and at most its maximum less the duct firing maximum. Rows `"lb"` and
+`"ub"`, keyed on `PSY.CombinedCycleBlock`.
+
+```math
+P^\\text{min}_s u_{s,t} \\le p_{s,t} - d_{s,t} \\le (P^\\text{max}_s - D^\\text{max}_s) u_{s,t}
+```
+"""
+struct SteamHeatOnlyRangeConstraint <: ConstraintType end
+
+"""
+Duct firing limit of a steam turbine (CA): each of the ``N_s`` CTs mapped to the HRSGs
+feeding it opens its share of the duct firing maximum when it is committed. Keyed on
+`PSY.CombinedCycleBlock`.
+
+```math
+d_{s,t} \\le \\frac{D^\\text{max}_s}{N_s} \\sum_{g} u_{g,t}
+```
+"""
+struct DuctFiringLimitConstraint <: ConstraintType end
+
+"""
+Duct firing of a steam turbine (CA) with a piecewise duct curve, split into one
+[`DuctFiringSegmentVariable`](@ref) per segment of the curve. Keyed on
+`PSY.CombinedCycleBlock`.
+
+```math
+d_{s,t} = \\sum_k \\delta_{s,k,t}, \\quad 0 \\le \\delta_{s,k,t} \\le x_{s,k+1} - x_{s,k}
+```
+"""
+struct DuctFiringSegmentConstraint <: ConstraintType end
+
+"""
+Commitment link of a steam turbine (CA) of a `PSY.CombinedCycleBlock`: it can only be on
+when at least one CT of the HRSGs that feed it is on. Keyed on `PSY.CombinedCycleBlock`.
+
+```math
+u_{s,t} \\le \\sum_{g} u_{g,t}
+```
+"""
+struct CombinedCycleCommitmentConstraint <: ConstraintType end
+
+"""
 Commitment order of a unit group of a `PSY.HydroPowerPlant`: a unit can only be on when
 every available unit before it in the group's priority order is on, so the committed units
 are a prefix of the available ones. One row per pair ``i < j`` of that order, named
