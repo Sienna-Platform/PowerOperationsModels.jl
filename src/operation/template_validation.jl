@@ -76,6 +76,8 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
     foreach(_check_converter_ac_control, values(template.devices))
     foreach(m -> _check_reservoir_level_data_types(m, system), values(template.devices))
     foreach(m -> _check_hydro_subsystem_links(m, system), values(template.devices))
+    check_combined_cycle_plant_model(
+        system, get_plant_models(template), get_device_models(template))
     warn_unmodeled_unit_groups(system, get_plant_models(template))
     for plant_model in values(get_plant_models(template))
         validate_plant_model(plant_model, system, get_device_models(template))

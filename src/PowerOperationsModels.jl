@@ -221,13 +221,16 @@ using InfrastructureOptimizationModels # TODO: use explicit imports.
 import InfrastructureOptimizationModels:
     ProductionCostExpression,
     FuelConsumptionExpression,
+    HeatConsumptionExpression,
+    EnergyInputConsumptionExpression,
     ConstituentCostExpression,
     FuelCostExpression,
     StartUpCostExpression,
     ShutDownCostExpression,
     FixedCostExpression,
     VOMCostExpression,
-    CurtailmentCostExpression
+    CurtailmentCostExpression,
+    HeatCostExpression
 
 # Note: add_feedforward_arguments!, add_feedforward_constraints!,
 # get_default_on_variable, get_default_off_variable are defined in POM, not IOM
@@ -307,6 +310,8 @@ include("initial_conditions/update_initial_conditions.jl")
 # Device Models - Static Injectors
 include("static_injector_models/thermal_generation.jl")
 include("static_injector_models/thermalgeneration_constructor.jl")
+include("static_injector_models/logical_generation.jl")
+include("static_injector_models/logicalgeneration_constructor.jl")
 include("static_injector_models/renewable_generation.jl")
 include("static_injector_models/renewablegeneration_constructor.jl")
 include("static_injector_models/electric_loads.jl")
@@ -323,6 +328,8 @@ include("static_injector_models/hydrogeneration_constructor.jl")
 include("plant_models/plant_constructor.jl")
 include("plant_models/hydro_plant.jl")
 include("plant_models/hydro_plant_constructor.jl")
+include("plant_models/combined_cycle.jl")
+include("plant_models/combined_cycle_constructor.jl")
 
 # Energy Storage Models
 include("energy_storage_models/storage_models.jl")
@@ -977,8 +984,20 @@ export set_plant_model!
 export get_plant_models
 export construct_plant!
 export AbstractPlantFormulation
+export SharedHRSGHeatBalance
+export HRSGHeatAllocationVariable
+export DuctFiringVariable
+export DuctFiringSegmentVariable
+export HRSGHeatBalanceConstraint
+export SteamHeatDrawConstraint
+export SteamHeatOnlyRangeConstraint
+export DuctFiringLimitConstraint
+export DuctFiringSegmentConstraint
+export CombinedCycleCommitmentConstraint
 export EqualUnitLoading
 export FuelConsumptionExpression
+export HeatConsumptionExpression
+export HeatCostExpression
 export ActivePowerRangeExpressionLB
 export ActivePowerRangeExpressionUB
 export PostContingencyBranchFlow
@@ -1033,6 +1052,15 @@ export ThermalMultiStartUnitCommitment
 export ThermalCompactUnitCommitment
 export ThermalBasicCompactUnitCommitment
 export ThermalCompactDispatch
+
+# Logical Generation Unit Formulations
+export AbstractLogicalUnitFormulation
+export AbstractLogicalUnitDispatch
+export AbstractLogicalUnitCommitment
+export LogicalUnitBasicDispatch
+export LogicalUnitStandardDispatch
+export LogicalUnitBasicCommitment
+export LogicalUnitStandardCommitment
 
 # Load Formulations
 export StaticPowerLoad
