@@ -791,11 +791,11 @@ end
 
 # While the controlled transformer is out, the Ward equivalent on its arc carries the arc's
 # flow. The transformer's target band does not apply to that flow: the rows hold no flow term
-# and their band holds zero, so they cannot bind, and the solved Ward flow, about 0.1 at
-# those steps, leaves the band [0.15, 0.25].
+# and their band holds zero, so they cannot bind, and the solved Ward flow, about 0.21 at
+# those steps, leaves the band [0.25, 0.35].
 @testset "Flow-control rows leave the flow of a Ward equivalent on the arc free" begin
     study = [1, 2, 3, 4, 5, 9]
-    band_limits = (min = 0.15, max = 0.25)
+    band_limits = (min = 0.25, max = 0.35)
     sys, pst = _pst_out_sys14(; quantity_limits = band_limits)
     template = _controlled_template(
         PTDFNetworkModel,
