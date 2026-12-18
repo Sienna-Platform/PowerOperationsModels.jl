@@ -403,6 +403,9 @@ end
 
 _set_comp_quantity!(comp::PSY.SynchronousCondenser, q::PFActiveQuantity, v::Float64) =
     _reject_nonzero_quantity(comp, q, v)
+# The converter holds no AC active power field; its dc_power_setpoint is a control-mode input.
+_set_comp_quantity!(comp::PSY.InterconnectingConverter, q::PFActiveQuantity, v::Float64) =
+    _reject_nonzero_quantity(comp, q, v)
 _set_comp_quantity!(comp::PSY.InterconnectingConverter, q::PFReactiveQuantity, v::Float64) =
     _reject_nonzero_quantity(comp, q, v)
 _set_comp_quantity!(comp::PSY.SwitchedAdmittance, q::PFActiveQuantity, v::Float64) =

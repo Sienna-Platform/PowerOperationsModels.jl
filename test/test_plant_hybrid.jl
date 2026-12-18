@@ -601,6 +601,7 @@ end
         (; input_active_power_limits = (min = 0.0, max = -5.0)),
         (; interconnection_rating = 20.0,
             output_active_power_limits = (min = 50.0, max = 100.0)),
+        (; output_active_power_limits = (min = Inf, max = Inf)),
     )
         plant = PSY.HybridPowerPlant(; name = "bad_limits", bus = bus, limits...)
         PSY.add_supplemental_attribute!(sys, wind, plant)
@@ -723,4 +724,54 @@ end
     for side in (POM.DischargeSide, POM.ChargeSide)
         @test POM.convert_output_to_natural_units(POM.HybridPCCReserveVariable{side})
     end
+end
+
+@testset "A side minimum the members cannot move is refused" begin
+    sys = _rts_for_hybrid()
+    bus = PSY.get_component(PSY.ACBus, sys, "Chuhsi")
+    wind = PSY.get_component(PSY.StaticInjection, sys, _PLANT_MEMBER_NAMES.renewable)
+    template = _plant_template(POM.CopperPlateNetworkModel, sys; reserves = false)
+    # A side with no limit is bound at three times the members' range.
+    reach = POM.UNLIMITED_SIDE_RANGE_FACTOR * PSY.get_max_active_power(wind, u"NU")
+    plant = PSY.HybridPowerPlant(; name = "far_min", bus = bus,
+        output_active_power_limits = (min = 2 * reach, max = Inf))
+    PSY.add_supplemental_attribute!(sys, wind, plant)
+    @test_throws r"far_min has a minimum output" POM.validate_plant_model(
+        _plant_model(template), sys, POM.get_device_models(template))
+end
+
+function _build_failure_log(template, sys)
+    model = POM.DecisionModel(template, sys; optimizer = _PLANT_EXACT,
+        horizon = _PLANT_HORIZON, system_to_file = false)
+    output_dir = mktempdir(; cleanup = true)
+    status = POM.build!(model; output_dir = output_dir)
+    return status, read(joinpath(output_dir, "operation_problem.log"), String)
+end
+
+@testset "A load member that the load parameter skips is refused at build" begin
+    sys, _ = _plant_system(; thermal = false, reserves = false, load = true,
+        out_max = 1000.0, in_max = 1000.0)
+    load = PSY.get_component(PSY.PowerLoad, sys, _PLANT_MEMBER_NAMES.load)
+    # The name check passes on the remaining SingleTimeSeries, but the parameter reads the
+    # model's forecast type and skips this load.
+    PSY.remove_time_series!(
+        sys, PSY.DeterministicSingleTimeSeries, load, "max_active_power")
+    template = _plant_template(POM.CopperPlateNetworkModel, sys; reserves = false)
+    status, log = _build_failure_log(template, sys)
+    @test status == IOM.ModelBuildStatus.FAILED
+    @test occursin("Clark of a HybridPowerPlant has no column", log)
+end
+
+@testset "An outage event on a load member is refused at build" begin
+    sys, _ = _plant_system(; thermal = false, reserves = false, load = true,
+        out_max = 1000.0, in_max = 1000.0)
+    load = PSY.get_component(PSY.PowerLoad, sys, _PLANT_MEMBER_NAMES.load)
+    attach_fixed_forced_outage!(sys, load)
+    template = _plant_template(POM.CopperPlateNetworkModel, sys; reserves = false)
+    event_model = fixed_outage_event()
+    set_event_model!(template, event_model)
+    fill_event_model!(event_model, sys)
+    status, log = _build_failure_log(template, sys)
+    @test status == IOM.ModelBuildStatus.FAILED
+    @test occursin("Clark of a HybridPowerPlant has an outage event model", log)
 end

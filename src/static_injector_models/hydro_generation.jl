@@ -388,12 +388,25 @@ function initial_condition_default(
     return _clamp_initial_power(d, p_min, limits.max)
 end
 
-# Clamps the data power into the t = 1 range and warns when that changes it.
+# Clamps the initial power into the t = 1 range. A setpoint outside the range is a data
+# issue and warns; the in-bounds fallback of a unit without a setpoint clamps quietly.
 function _clamp_initial_power(d::PSY.HydroGen, lower::Float64, upper::Float64)
-    value = initial_active_power(d)
-    clamped = clamp(value, lower, upper)
-    if !isapprox(clamped, value; atol = ABSOLUTE_TOLERANCE)
-        @warn "The initial power of $(nameof(typeof(d))) $(PSY.get_name(d)) is $value SU, " *
+    return _clamp_initial_power(PSY.get_active_power_setpoint(d, u"SU"), d, lower, upper)
+end
+
+function _clamp_initial_power(::Nothing, d::PSY.HydroGen, lower::Float64, upper::Float64)
+    return clamp(initial_active_power(d), lower, upper)
+end
+
+function _clamp_initial_power(
+    setpoint::Float64,
+    d::PSY.HydroGen,
+    lower::Float64,
+    upper::Float64,
+)
+    clamped = clamp(setpoint, lower, upper)
+    if !isapprox(clamped, setpoint; atol = ABSOLUTE_TOLERANCE)
+        @warn "The initial power of $(nameof(typeof(d))) $(PSY.get_name(d)) is $setpoint SU, " *
               "outside its t = 1 range [$lower, $upper] SU. The ramp rows start from " *
               "$clamped SU."
     end

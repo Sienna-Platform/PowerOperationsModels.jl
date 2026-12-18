@@ -1565,11 +1565,12 @@ struct PostContingencyDeploymentConstraint <: ConstraintType end
 """
 Heat pool of one HRSG of a `PSY.CombinedCycleBlock`: the heat it allocates to its steam
 turbines cannot exceed the recovery factor times the fuel of its CTs, less the block's heat
-loss for each committed CT. One row per `"<block>__hrsg<N>"`, keyed on
+loss for each committed CT: a constant ``\\ell_0`` per committed CT plus ``\\ell_1`` per unit of
+its output, the terms of `hrsg_heat_loss`. One row per `"<block>__hrsg<N>"`, keyed on
 `PSY.CombinedCycleBlock`.
 
 ```math
-\\sum_{s} q_{s,h,t} \\le \\sum_{g \\in G_h} \\left( \\eta F_{g,t} - \\ell u_{g,t} \\right)
+\\sum_{s} q_{s,h,t} \\le \\sum_{g \\in G_h} \\left( \\eta F_{g,t} - \\ell_0 u_{g,t} - \\ell_1 p_{g,t} \\right)
 ```
 """
 struct HRSGHeatBalanceConstraint <: ConstraintType end

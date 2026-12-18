@@ -558,7 +558,7 @@ end
     from = get_from(get_arc(hvdc))
     to = get_to(get_arc(hvdc))
     set_loss!(hvdc, PSY.LossCurve(LinearCurve(0.0), PSY.CU))
-    set_active_power_flow!(hvdc, 0.5 * u"SU")   # a stale system seed the optimization won't reproduce
+    set_active_power_setpoint!(hvdc, 0.5 * u"SU")   # a stale system seed the optimization won't reproduce
 
     template = PowerOperationsProblemTemplate(
         NetworkModel(PTDFNetworkModel);
@@ -609,7 +609,7 @@ function _build_rts_hvdc_acpf_model(hvdc_formulation; loss = nothing, stored_flo
     from = get_from(get_arc(hvdc))
     to = get_to(get_arc(hvdc))
     isnothing(loss) || set_loss!(hvdc, loss)
-    isnothing(stored_flow) || set_active_power_flow!(hvdc, stored_flow * u"SU")
+    isnothing(stored_flow) || set_active_power_setpoint!(hvdc, stored_flow * u"SU")
     # remove components that impact total bus power at the HVDC line buses.
     injectors = collect(
         get_components(
@@ -903,6 +903,10 @@ end
     @test isempty(IOM.get_bound_aux_var_keys(container, typeof(last(evaluators))))
 end
 
+# The exporter writes a generator's power to its setpoint and a load's to its active power.
+_exported_active_power(d::ThermalStandard) = get_active_power_setpoint(d, u"SU")
+_exported_active_power(d::PowerLoad) = get_active_power(d, u"SU")
+
 @testset "The PSS/E export System gets the optimized power of each device" begin
     system = build_system(PSITestSystems, "c_sys5_uc")
     # A device base that differs from the system base exercises the unit conversion.
@@ -934,7 +938,7 @@ end
         for name in axes(contribution, 1)
             device = get_component(device_type, export_system, name)
             @test isapprox(
-                get_active_power(device, u"SU"),
+                _exported_active_power(device),
                 sign * contribution[name, last_step];
                 atol = 1e-8,
             )
@@ -1066,7 +1070,7 @@ end
         ext._write_contribution!(
             container, shunt, ext.PFReactiveQuantity(), 0.0, 100.0, t,
         )
-        @test get_solved_admittance(shunt) ≈ susceptance["shunt_cap", t]
+        @test get_admittance_setting(shunt) ≈ susceptance["shunt_cap", t]
     end
 end
 

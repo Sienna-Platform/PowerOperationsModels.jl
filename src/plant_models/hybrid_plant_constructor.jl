@@ -53,8 +53,10 @@ function check_unique_plant_names(plants::Vector{PSY.HybridPowerPlant})
     return
 end
 
-side_limits_hold(limits::NamedTuple, rating::Float64) =
-    0.0 <= limits.min <= min(limits.max, rating)
+# An infinite minimum would enter the lower-bound rows as an infinite coefficient.
+function side_limits_hold(limits::NamedTuple, rating::Float64)
+    return isfinite(limits.min) && 0.0 <= limits.min <= min(limits.max, rating)
+end
 
 # A NaN fails every comparison, so it is refused here and never read as "no limit".
 function check_interconnection_limits(plant::PSY.HybridPowerPlant)
@@ -67,9 +69,39 @@ function check_interconnection_limits(plant::PSY.HybridPowerPlant)
                 "HybridPowerPlant $(PSY.get_name(plant)) has interconnection_rating " *
                 "$(rating), output_active_power_limits $(out) and " *
                 "input_active_power_limits $(in_). The rating cannot be negative, and " *
-                "each side needs 0 <= min <= max with min within the rating.",
+                "each side needs a finite min with 0 <= min <= max and min within " *
+                "the rating.",
             ),
         )
+    end
+    return
+end
+
+# A side with no limit gets a bound from the members' power range (`side_bound`). A side
+# minimum above that bound is a power the members cannot move, so the rows would conflict.
+function check_side_minima_reachable(
+    sys::PSY.System,
+    plant::PSY.HybridPowerPlant,
+    efficiency::NamedTuple,
+)
+    base_power = PSY.get_base_power(sys)
+    rating = natural_rating(PSY.get_interconnection_rating(plant))
+    members = hybrid_members(sys, plant)
+    sides = (
+        ("output", natural_limits(PSY.get_output_active_power_limits(plant)), 1.0),
+        ("input", natural_limits(PSY.get_input_active_power_limits(plant)), efficiency.in),
+    )
+    for (side, limits, side_efficiency) in sides
+        bound = side_bound(min(limits.max, rating) / base_power, members, side_efficiency)
+        if limits.min / base_power > bound
+            throw(
+                IS.ConflictingInputsError(
+                    "HybridPowerPlant $(PSY.get_name(plant)) has a minimum $(side) of " *
+                    "$(limits.min) MW, above the $(bound * base_power) MW that its " *
+                    "members can move. Lower the minimum or add members.",
+                ),
+            )
+        end
     end
     return
 end
@@ -124,6 +156,7 @@ function validate_plant_model(
                 ),
             )
         end
+        check_side_minima_reachable(sys, plant, efficiency)
         if !isnothing(PSY.get_operation_cost(plant))
             throw(
                 IS.ConflictingInputsError(

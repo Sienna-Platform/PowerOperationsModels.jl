@@ -105,6 +105,49 @@ function add_member_power!(
     return
 end
 
+# The parameter skips a load whose series has another type than the model's, and a load with
+# a zero max_active_power. The plant cannot read such a load.
+function member_load_parameter(
+    container::OptimizationContainer,
+    ::Type{D},
+    name::String,
+) where {D <: PSY.ElectricLoad}
+    if has_container_key(container, ActivePowerTimeSeriesParameter, D)
+        parameter = get_parameter(container, ActivePowerTimeSeriesParameter, D)
+        if name in IOM.get_component_names(IOM.get_attributes(parameter))
+            return parameter
+        end
+    end
+    throw(
+        IS.ConflictingInputsError(
+            "Load $(name) of a HybridPowerPlant has no column in the " *
+            "ActivePowerTimeSeriesParameter of $(nameof(D)). SharedInterconnection reads " *
+            "a load member from that parameter. Give the load a time series of the " *
+            "model's time series type, with a nonzero max_active_power.",
+        ),
+    )
+end
+
+# An outage event adds an offset to the load's own bus balance. The plant moves only the
+# forecast term to the interconnection, so the offset of a member would stay at its bus.
+function check_no_event_offset(
+    container::OptimizationContainer,
+    ::Type{D},
+    name::String,
+) where {D <: PSY.ElectricLoad}
+    if has_container_key(container, ActivePowerOffsetParameter, D) &&
+       name in axes(get_parameter_array(container, ActivePowerOffsetParameter(), D), 1)
+        throw(
+            IS.ConflictingInputsError(
+                "Load $(name) of a HybridPowerPlant has an outage event model. " *
+                "SharedInterconnection does not move the event offset to the " *
+                "interconnection yet. Remove the event model from the load.",
+            ),
+        )
+    end
+    return
+end
+
 # A static load: its time series parameter, whose multiplier already carries the minus sign.
 function add_member_power!(
     expr::JuMP.AffExpr,
@@ -115,7 +158,8 @@ function add_member_power!(
     sign::Float64,
 ) where {D <: PSY.ElectricLoad}
     name = PSY.get_name(member)
-    parameter = get_parameter(container, ActivePowerTimeSeriesParameter, D)
+    check_no_event_offset(container, D, name)
+    parameter = member_load_parameter(container, D, name)
     multiplier = get_multiplier_array(parameter)
     status = get_component_status(get_component_statuses(container, D), name, t)
     add_proportional_to_jump_expression!(
