@@ -154,12 +154,12 @@ function _bus_by_name(sys::PSY.System)
     )
 end
 
-# Reference buses pin the voltage magnitude to the bus setpoint (`magnitude`). If that
+# Reference buses pin the voltage magnitude to the bus `voltage_setpoint`. If that
 # setpoint lies outside the bus voltage limits, the pin is infeasible against the bounded
 # voltage variable (ACP) or the magnitude constraint (ACR/IVR) — a silent infeasibility.
 # Fail loudly with context instead.
 function _assert_reference_voltage_within_limits(bus::PSY.ACBus)
-    v_set = PSY.get_magnitude(bus, u"CU")
+    v_set = reference_voltage_magnitude(bus)
     # bus voltage limits are already per-unit
     vlim = PSY.get_voltage_limits(bus, u"CU")
     if !(vlim.min <= v_set <= vlim.max)

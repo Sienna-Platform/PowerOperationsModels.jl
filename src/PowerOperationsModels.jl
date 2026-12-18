@@ -280,6 +280,7 @@ include("common_models/objective_function.jl")
 # add_param_container.jl: moved into IOM
 include("common_models/add_parameters.jl")
 include("common_models/lhs_parameters.jl")
+include("common_models/initial_values.jl")
 include("common_models/min_active_power.jl")
 include("common_models/component_statuses.jl")
 include("common_models/topology.jl")
@@ -330,6 +331,8 @@ include("plant_models/hydro_plant.jl")
 include("plant_models/hydro_plant_constructor.jl")
 include("plant_models/combined_cycle.jl")
 include("plant_models/combined_cycle_constructor.jl")
+include("plant_models/hybrid_plant.jl")
+include("plant_models/hybrid_plant_constructor.jl")
 
 # Energy Storage Models
 include("energy_storage_models/storage_models.jl")
@@ -373,10 +376,6 @@ include("services_models/reserve_group.jl")
 include("services_models/transmission_interface.jl")
 include("services_models/services_constructor.jl")
 include("services_models/security_constrained_injectors.jl")
-
-# Hybrid System Models (after services_models since they share reserve infrastructure)
-include("hybrid_system_models/hybrid_systems.jl")
-include("hybrid_system_models/hybridsystem_constructor.jl")
 
 # Two-Terminal HVDC Models
 include("twoterminal_hvdc_models/TwoTerminalDC_branches.jl")
@@ -830,7 +829,6 @@ export EnergyBalanceConstraint
 export HydroCascadeEnergyBalanceConstraint
 export StateofChargeLimitsConstraint
 export StateofChargeTargetConstraint
-export HybridEnergyTargetConstraint
 export StorageCyclingCharge
 export StorageCyclingDischarge
 export StorageRegularizationConstraintCharge
@@ -854,38 +852,12 @@ export TotalReserveOffering
 export EnergyLimitParameter
 export EnergyTargetParameter
 
-######## Hybrid System Formulations ########
-export AbstractHybridFormulation
-export AbstractHybridFormulationWithReserves
-export HybridDispatchWithReserves
-
-# Reserve / constraint marker traits used to parametrize hybrid + storage families.
+# Reserve marker traits used to parametrize the storage and hybrid plant families.
 export ReserveScale, UnscaledReserve, DeployedReserve
 export ReserveSide, DischargeSide, ChargeSide
 
-# variables
-export HybridEnergyShortageVariable
-export HybridEnergySurplusVariable
-export HybridRenewableActivePower
-export HybridRenewableReserveVariable
-export HybridStorageReservation
-export HybridThermalActivePower
-export HybridThermalReserveVariable
-
-# expressions
-
-# constraints
-export HybridEnergyAssetBalanceConstraint
-export HybridRenewableActivePowerLimitConstraint
-export HybridRenewableReserveLimitConstraint
-export HybridReserveAssignmentConstraint
-export HybridReserveBalanceConstraint
-export HybridStorageBalanceConstraint
-export HybridThermalReserveLimitConstraint
-
-# parameters
-export HybridElectricLoadTimeSeriesParameter
-export HybridRenewableActivePowerTimeSeriesParameter
+######## Hybrid Plant ########
+export HybridPCCReserveVariable
 
 #################################################################################
 # Exports - Constraint Types (defined in core/constraints.jl)
@@ -995,6 +967,9 @@ export DuctFiringLimitConstraint
 export DuctFiringSegmentConstraint
 export CombinedCycleCommitmentConstraint
 export EqualUnitLoading
+export SharedInterconnection
+export InterconnectionBalanceConstraint,
+    InterconnectionStatusConstraint, InterconnectionReserveConstraint
 export FuelConsumptionExpression
 export HeatConsumptionExpression
 export HeatCostExpression

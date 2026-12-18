@@ -18,7 +18,7 @@
     @test isapprox(lim.min, 0.0; atol = 1e-10)
     @test isapprox(lim.max, 0.15; atol = 1e-10)
     @test isapprox(POM._fixed_shunt_susceptance(sa), 0.10; atol = 1e-10)
-    PSY.set_solved_admittance!(sa, 0.12)
+    PSY.set_admittance_setting!(sa, 0.12)
     @test isapprox(POM._fixed_shunt_susceptance(sa), 0.12; atol = 1e-10)
 end
 
@@ -376,7 +376,9 @@ end
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 end
 
-@testset "FixedShuntAdmittance builds+solves on LPACC (FACTS)" begin
+@testset "FixedShuntAdmittance refuses a FACTS device on LPACC" begin
+    # The data has no reactive power setpoint for a FACTS device, so the fixed
+    # susceptance is undefined and the build fails with the device name.
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     bus = PSY.get_component(PSY.ACBus, sys, "nodeA")
     PSY.set_voltage_setpoint!(bus, 1.0)
@@ -386,42 +388,17 @@ end
         max_shunt_current = 100.0,
         input_basis = u"CU",
     )
-    PSY.set_reactive_power_required!(facts, 10.0)
     PSY.add_component!(sys, facts)
-    b_nominal = PSY.get_reactive_power_required(facts) / PSY.get_base_power(facts)
 
     template = get_thermal_dispatch_template_network(NetworkModel(LPACCNetworkModel))
     set_device_model!(template, PSY.FACTSControlDevice, FixedShuntAdmittance)
-    model = DecisionModel(
-        template, sys; optimizer = ipopt_optimizer, store_variable_names = true,
+    model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
+    output_dir = mktempdir(; cleanup = true)
+    @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.FAILED
+    @test occursin(
+        "FACTSControlDevice facts_lpacc_fixed has no reactive power setpoint",
+        read(joinpath(output_dir, "operation_problem.log"), String),
     )
-    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
-          IOM.ModelBuildStatus.BUILT
-
-    container = IOM.get_optimization_container(model)
-    q = IOM.get_variable(container, ReactivePowerVariable, PSY.FACTSControlDevice)
-    phi = IOM.get_variable(container, POM.VoltageDeviation, PSY.ACBus)
-    cons = IOM.get_constraint(
-        container, POM.ShuntReactivePowerConstraint, PSY.FACTSControlDevice,
-    )
-    @test length(cons) > 0
-    bus_name = PSY.get_name(bus)
-    for t in IOM.get_time_steps(container)
-        f = JuMP.constraint_object(cons["facts_lpacc_fixed", t]).func
-        @test JuMP.coefficient(f, q["facts_lpacc_fixed", t]) == 1.0
-        @test isapprox(
-            JuMP.coefficient(f, phi[bus_name, t]),
-            -2.0 * b_nominal;
-            atol = 1e-12,
-        )
-        @test isapprox(
-            JuMP.normalized_rhs(cons["facts_lpacc_fixed", t]),
-            b_nominal;
-            atol = 1e-12,
-        )
-    end
-
-    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 end
 
 @testset "FixedShuntAdmittance builds+solves on ACPNetworkModel (SwitchedAdmittance)" begin

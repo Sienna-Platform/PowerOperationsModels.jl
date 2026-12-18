@@ -98,7 +98,7 @@ get_device_name(c::StateVariableValueCondition) = get_device_name(c.target)
 # Qualified: `get_value` is IOM's generic (`get_value(::InitialCondition)`); a bare
 # definition here would silently create a separate local `get_value` in POM's namespace
 # (since it was only ever `using`'d, not `import`ed) and shadow IOM's method for every
-# other unqualified `get_value(ic)` call across the package (storage, hybrid, thermal
+# other unqualified `get_value(ic)` call across the package (storage, thermal
 # generation, AGC initial-condition consumers).
 IOM.get_value(c::StateVariableValueCondition) = c.value
 

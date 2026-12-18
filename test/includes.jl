@@ -56,6 +56,7 @@ include("test_utils/mbc_problem_utils.jl")
 include("test_utils/iec_test_systems.jl")
 include("test_utils/hydro_testing_utils.jl")
 include("test_utils/hybrid_test_utils.jl")
+include("test_utils/hybrid_plant_regression.jl")
 include("test_utils/transformer_utils.jl")
 include("test_utils/events_test_utils.jl")
 include("test_utils/reserve_offer_systems.jl")
@@ -65,3 +66,7 @@ ENV["RUNNING_SIENNA_TESTS"] = "true"
 ENV["SIENNA_RANDOM_SEED"] = 1234  # Set a fixed seed for reproducibility in tests
 
 const _SHORT_HORIZON = Hour(2)
+
+# PowerFlows does not run on the PowerSystems 0.6.0 data model yet (PowerFlows.jl#563). The
+# testsets that solve a power flow wait for that port; set this to true to run them.
+const RUN_POWER_FLOW_TESTS = false

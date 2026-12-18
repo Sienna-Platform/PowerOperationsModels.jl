@@ -233,10 +233,7 @@ function _isolated_buses(islands, reference_islands)
     return isolated
 end
 
-# Injector statuses do not reach the subcomponents of a hybrid system, so it cannot be
-# scheduled out.
 _can_carry_planned_outage(::PSY.Component) = true
-_can_carry_planned_outage(::PSY.HybridSystem) = false
 
 _collect_island_violations!(
     violations::_IslandViolations,

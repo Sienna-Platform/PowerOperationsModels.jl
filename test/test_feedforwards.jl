@@ -622,7 +622,7 @@ function _gated_hydro_ramp_model(online::Bool)
     unit = first(PSY.get_components(PSY.HydroDispatch, sys))
     PSY.set_active_power_limits!(unit, (min = 0.2 * u"SU", max = 1.5 * u"SU"))
     PSY.set_ramp_limits!(unit, (up = 0.001 * u"SU/minute", down = 0.001 * u"SU/minute"))
-    PSY.set_active_power!(unit, 0.0 * u"SU")
+    PSY.set_active_power_setpoint!(unit, 0.0 * u"SU")
     if online
         PSY.set_status!(unit, PSY.OperationalStates.ONLINE)
     else

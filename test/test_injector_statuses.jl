@@ -1281,32 +1281,34 @@ function _pf_model(sys)
     return model
 end
 
-@testset "Power flow in the loop and the outputs see an out load as out" begin
-    sys = _c_sys5_uc()
-    load = first(_sorted(PSY.PowerLoad, sys))
-    name = PSY.get_name(load)
-    _schedule_outage!(sys, load, _out_at(3:5))
-    model = _pf_model(sys)
-    container = _container(model)
-    key = IOM.ParameterKey(ActivePowerTimeSeriesParameter, PSY.PowerLoad)
-    demand = IOM.lookup_value(container, key)
-    outputs = IOM.read_parameter(
-        IOM.OptimizationProblemOutputs(model),
-        "ActivePowerTimeSeriesParameter__PowerLoad";
-        table_format = TableFormat.WIDE,
-    )[
-        !,
-        name,
-    ]
-    for t in 1:_n_steps(model)
-        out = t in 3:5
-        @test iszero(demand[name, t]) == out
-        @test iszero(outputs[t]) == out
-    end
-    pf = IOM.get_aux_variable(container, POM.PowerFlowBranchActivePowerFromTo, PSY.Line)
-    flows = IOM.lookup_value(container, IOM.ExpressionKey(POM.PTDFBranchFlow, PSY.Line))
-    for t in 1:_n_steps(model)
-        @test maximum(abs(pf[n, t] - flows[n, t]) for n in axes(pf, 1)) < 1e-9
+if RUN_POWER_FLOW_TESTS
+    @testset "Power flow in the loop and the outputs see an out load as out" begin
+        sys = _c_sys5_uc()
+        load = first(_sorted(PSY.PowerLoad, sys))
+        name = PSY.get_name(load)
+        _schedule_outage!(sys, load, _out_at(3:5))
+        model = _pf_model(sys)
+        container = _container(model)
+        key = IOM.ParameterKey(ActivePowerTimeSeriesParameter, PSY.PowerLoad)
+        demand = IOM.lookup_value(container, key)
+        outputs = IOM.read_parameter(
+            IOM.OptimizationProblemOutputs(model),
+            "ActivePowerTimeSeriesParameter__PowerLoad";
+            table_format = TableFormat.WIDE,
+        )[
+            !,
+            name,
+        ]
+        for t in 1:_n_steps(model)
+            out = t in 3:5
+            @test iszero(demand[name, t]) == out
+            @test iszero(outputs[t]) == out
+        end
+        pf = IOM.get_aux_variable(container, POM.PowerFlowBranchActivePowerFromTo, PSY.Line)
+        flows = IOM.lookup_value(container, IOM.ExpressionKey(POM.PTDFBranchFlow, PSY.Line))
+        for t in 1:_n_steps(model)
+            @test maximum(abs(pf[n, t] - flows[n, t]) for n in axes(pf, 1)) < 1e-9
+        end
     end
 end
 

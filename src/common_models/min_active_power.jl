@@ -409,7 +409,7 @@ function _set_min_power_variable_bounds!(
         name = PSY.get_name(d)
         pmin = min_active_power_values(container, d)
         upper = PSY.get_active_power_limits(d, u"SU").max - minimum(pmin)
-        start = max(0.0, PSY.get_active_power(d, u"SU") - first(pmin))
+        start = max(0.0, initial_active_power(d) - first(pmin))
         for t in time_steps
             JuMP.set_upper_bound(variable[name, t], upper)
             IOM.set_start_value!(container, variable[name, t], start)
@@ -576,7 +576,7 @@ function _status_before_horizon(
 end
 
 function _status_from_initial_power(d::PSY.Component)
-    if PSY.get_active_power(d, u"SU") > 0.0
+    if initial_active_power(d) > 0.0
         return 1.0
     end
     return 0.0

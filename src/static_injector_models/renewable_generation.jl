@@ -25,11 +25,11 @@ reactive_to_active_ratio(d::PSY.RenewableGen, ::Type{FixedOutput}) = _reactive_t
 time_series_quantity(::Type{<:TimeSeriesParameter}, ::PSY.RenewableGen, ::Type{<:AbstractRenewableFormulation}) = :ActivePower
 
 function _reactive_to_active_ratio(d::PSY.RenewableGen)
-    pf = PSY.get_power_factor(d)
+    pf = _mode_setpoint(PSY.get_power_factor_setpoint(d), "power_factor_setpoint", d)
     if !_is_valid_power_factor(pf)
         throw(
             IS.ConflictingInputsError(
-                "$(nameof(typeof(d))) $(PSY.get_name(d)) has power_factor = $(pf), so \
+                "$(nameof(typeof(d))) $(PSY.get_name(d)) has power_factor_setpoint = $(pf), so \
                 its reactive-to-active power ratio is undefined. The power factor must \
                 be nonzero and in [-1, 1].",
             ),

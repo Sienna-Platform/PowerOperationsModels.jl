@@ -206,10 +206,16 @@ _static_cost(curve) = PSY.ThermalGenerationCost(;
                 PSY.LinearCurve(1.0, 5.0),
                 PSY.MMBtu,
                 keys[1],
-                u"USD" / PSY.MMBtu,
+                u"USD" / PSY.MMBtu, PSY.EnergyInputType.FUEL,
             )
         else
-            PSY.EnergyInputCurve(PSY.LinearCurve(1.0, 5.0), PSY.MMBtu, 4.0, u"USD" / PSY.MMBtu)
+            PSY.EnergyInputCurve(
+                PSY.LinearCurve(1.0, 5.0),
+                PSY.MMBtu,
+                4.0,
+                u"USD" / PSY.MMBtu,
+                PSY.EnergyInputType.FUEL,
+            )
         end
         PSY.set_operation_cost!(units[1], _static_cost(first_cost))
         PSY.set_operation_cost!(
@@ -219,7 +225,7 @@ _static_cost(curve) = PSY.ThermalGenerationCost(;
                     PSY.LinearCurve(1.0, 5.0),
                     PSY.MMBtu,
                     3.0,
-                    u"USD" / PSY.MMBtu,
+                    u"USD" / PSY.MMBtu, PSY.EnergyInputType.FUEL,
                 ),
             ),
         )
@@ -303,7 +309,13 @@ end
         else
             price = 3.0
         end
-        curve = PSY.EnergyInputCurve(PSY.LinearCurve(9.0, 5.0), PSY.MMBtu, price, u"USD/GJ")
+        curve = PSY.EnergyInputCurve(
+            PSY.LinearCurve(9.0, 5.0),
+            PSY.MMBtu,
+            price,
+            u"USD/GJ",
+            PSY.EnergyInputType.FUEL,
+        )
         PSY.set_operation_cost!(unit, _static_cost(curve))
         output_dir = mktempdir(; cleanup = true)
         model = DecisionModel(
@@ -1810,7 +1822,7 @@ function _bind_startup_ramp!(sys::PSY.System)
     unit = get_component(ThermalStandard, sys, "Test Unit")
     set_status!(unit, OperationalStates.OFFLINE)
     set_time_at_status!(unit, 600.0)
-    set_active_power!(unit, 0.0 * u"SU")
+    set_active_power_setpoint!(unit, 0.0 * u"SU")
     # 0.12 SU/h is less than P_min = 0.5 SU, so the start-up and shut-down ramps bind.
     set_ramp_limits!(unit, (up = 0.002 * u"SU/minute", down = 0.002 * u"SU/minute"))
     return

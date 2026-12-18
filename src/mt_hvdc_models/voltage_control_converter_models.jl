@@ -106,7 +106,9 @@ function _ic_dc_setpoint(d::PSY.InterconnectingConverter)
     if PSY.get_dc_control(d) == PSY.VSCDCControlModes.DC_POWER
         return _mode_setpoint(PSY.get_dc_power_setpoint(d, u"SU"), "dc_power_setpoint", d)
     end
-    kv = _mode_setpoint(PSY.get_dc_voltage_setpoint(d), "dc_voltage_setpoint", d)
+    kv = _mode_setpoint(
+        PSY.get_voltage_setpoint(PSY.get_dc_bus(d), u"NU"), "dc_bus voltage_setpoint", d,
+    )
     return _kv_to_su(kv, _bus_base_voltage(PSY.get_dc_bus(d)))
 end
 

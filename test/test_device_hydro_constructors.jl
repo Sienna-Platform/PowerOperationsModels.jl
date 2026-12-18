@@ -1559,8 +1559,8 @@ end
         name = "HydroDispatchNoBudget",
         available = true,
         bus = get_bus(hy),
-        active_power = get_active_power(hy, u"SU"),
-        reactive_power = get_reactive_power(hy, u"SU"),
+        active_power_setpoint = get_active_power_setpoint(hy, u"SU"),
+        reactive_power_setpoint = get_reactive_power_setpoint(hy, u"SU"),
         rating = get_rating(hy, u"SU"),
         prime_mover_type = get_prime_mover_type(hy),
         active_power_limits = get_active_power_limits(hy, u"SU"),
@@ -1691,8 +1691,8 @@ end
         name = "HydroDispatchCopy",
         available = get_available(hy),
         bus = get_bus(hy),
-        active_power = get_active_power(hy, u"SU"),
-        reactive_power = get_reactive_power(hy, u"SU"),
+        active_power_setpoint = get_active_power_setpoint(hy, u"SU"),
+        reactive_power_setpoint = get_reactive_power_setpoint(hy, u"SU"),
         rating = get_rating(hy, u"SU"),
         prime_mover_type = get_prime_mover_type(hy),
         active_power_limits = get_active_power_limits(hy, u"SU"),
@@ -2418,8 +2418,8 @@ function _energy_pair_b(res_a, turb_a)
         name = "Turbine_B",
         available = true,
         bus = get_bus(turb_a),
-        active_power = 0.0,
-        reactive_power = 0.0,
+        active_power_setpoint = 0.0,
+        reactive_power_setpoint = 0.0,
         rating = 1.0,
         active_power_limits = (min = 0.0, max = 1.0),
         reactive_power_limits = (min = -1.0, max = 1.0),
@@ -2448,8 +2448,8 @@ function _water_pair_b(res_a, turb_a)
         name = "Turbine_B",
         available = true,
         bus = get_bus(turb_a),
-        active_power = 0.0,
-        reactive_power = 0.0,
+        active_power_setpoint = 0.0,
+        reactive_power_setpoint = 0.0,
         rating = get_rating(turb_a, u"CU"),
         active_power_limits = get_active_power_limits(turb_a, u"CU"),
         reactive_power_limits = get_reactive_power_limits(turb_a, u"CU"),
@@ -4520,7 +4520,7 @@ end
     lb_sys = PSY.System(100.0)
     lb_bus =
         PSY.ACBus(; input_basis = u"CU", number = 1, name = "LB_B1", available = true,
-            bustype = PSY.ACBusTypes.REF, angle = 0.0, magnitude = 1.0,
+            bustype = PSY.ACBusTypes.REF, voltage_setpoint = 1.0,
             voltage_limits = (min = 0.9, max = 1.1), base_voltage = 345.0)
     PSY.add_component!(lb_sys, lb_bus)
     PSY.set_bus!(demo_hydro, lb_bus)
@@ -4845,8 +4845,8 @@ end
             name = "HydroLimited",
             available = true,
             bus = get_bus(hydro),
-            active_power = 0.0,
-            reactive_power = 0.0,
+            active_power_setpoint = 0.0,
+            reactive_power_setpoint = 0.0,
             rating = 1.0,
             prime_mover_type = PrimeMovers.HY,
             active_power_limits = (min = 0.0, max = 1.0),
@@ -5112,7 +5112,7 @@ function _hydro_ramp_system(case, rate::Float64)
     unit = first(PSY.get_components(case.device, sys))
     set_ramp_limits!(unit, (up = rate * u"SU/minute", down = rate * u"SU/minute"))
     # The t = 1 ramp rows read this initial power.
-    set_active_power!(unit, 0.0 * u"SU")
+    set_active_power_setpoint!(unit, 0.0 * u"SU")
     return sys, unit
 end
 
@@ -5184,7 +5184,7 @@ end
     unit = first(PSY.get_components(HydroPumpTurbine, sys))
     set_ramp_limits!(unit, (up = 0.001 * u"SU/minute", down = 0.001 * u"SU/minute"))
     limits = PSY.get_active_power_limits(unit, u"SU")
-    @test PSY.get_active_power(unit, u"SU") > limits.max
+    @test PSY.get_active_power_setpoint(unit, u"SU") > limits.max
     model = _build_hydro_ramp_model(case, sys, DeviceModel(case.device, case.formulation))
     container = IOM.get_optimization_container(model)
     ics = IOM.get_initial_condition(container, DevicePower(), HydroPumpTurbine)
@@ -5206,7 +5206,7 @@ end
     case = first(_HYDRO_RAMP_CASES)
     sys, unit = _hydro_ramp_system(case, 0.05)
     p_max = PSY.get_active_power_limits(unit, u"SU").max
-    set_active_power!(unit, p_max * u"SU")
+    set_active_power_setpoint!(unit, p_max * u"SU")
     series = PSY.get_time_series_array(Deterministic, unit, "max_active_power")
     upper_1 = first(values(series)) * PSY.get_max_active_power(unit, u"SU")
     @test upper_1 < p_max - 3.0
@@ -5228,8 +5228,8 @@ end
         name = "HydroDispatchNoSeries",
         available = true,
         bus = get_bus(hy),
-        active_power = get_active_power(hy, u"SU"),
-        reactive_power = get_reactive_power(hy, u"SU"),
+        active_power_setpoint = get_active_power_setpoint(hy, u"SU"),
+        reactive_power_setpoint = get_reactive_power_setpoint(hy, u"SU"),
         rating = get_rating(hy, u"SU"),
         prime_mover_type = get_prime_mover_type(hy),
         active_power_limits = get_active_power_limits(hy, u"SU"),
@@ -5240,7 +5240,10 @@ end
         input_basis = u"CU",
     )
     add_component!(sys, no_series)
-    set_active_power!(no_series, PSY.get_active_power_limits(hy, u"SU").max * u"SU")
+    set_active_power_setpoint!(
+        no_series,
+        PSY.get_active_power_limits(hy, u"SU").max * u"SU",
+    )
     model = _build_hydro_ramp_model(case, sys, DeviceModel(case.device, case.formulation))
     container = IOM.get_optimization_container(model)
     ics = IOM.get_initial_condition(container, DevicePower(), HydroDispatch)
@@ -5285,7 +5288,10 @@ end
         (true, IOM.RunStatus.SUCCESSFULLY_FINALIZED),
     )
         sys, unit = _hydro_ramp_system(case, 0.001)
-        set_active_power!(unit, PSY.get_active_power_limits(unit, u"SU").max * u"SU")
+        set_active_power_setpoint!(
+            unit,
+            PSY.get_active_power_limits(unit, u"SU").max * u"SU",
+        )
         device_model = DeviceModel(case.device, case.formulation; use_slacks = use_slacks)
         model = _build_hydro_ramp_model(case, sys, device_model)
         @test solve!(model) == status
@@ -5377,7 +5383,7 @@ end
 @testset "Pump ramp row t = 1 with a reservation reads the initial power" begin
     case = last(_HYDRO_RAMP_CASES)
     sys, unit = _hydro_ramp_system(case, 0.01)
-    set_active_power!(unit, 1.0 * u"SU")
+    set_active_power_setpoint!(unit, 1.0 * u"SU")
     name = PSY.get_name(unit)
     p_max = PSY.get_active_power_limits(unit, u"SU").max
     model = _build_hydro_ramp_model(case, sys, _PUMP_RESERVATION_MODEL)

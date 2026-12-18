@@ -2261,8 +2261,8 @@ end
     chain_line = PSY.get_component(PSY.Line, sys, "2")
     function add_switch!(name, rating, rating_b)
         switch = PSY.DiscreteControlledACBranch(;
-            name = name, available = true, active_power_flow = 0.0,
-            reactive_power_flow = 0.0, arc = PSY.get_arc(line), r = 0.0, x = 1e-4,
+            name = name, available = true,
+            arc = PSY.get_arc(line), r = 0.0, x = 1e-4,
             rating = rating, rating_b = rating_b, input_basis = u"CU",
         )
         PSY.add_component!(sys, switch; skip_validation = true)

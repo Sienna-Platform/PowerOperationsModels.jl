@@ -259,7 +259,7 @@ end
     # IPC-nodeD sits on the REF bus, whose ACP reference constraint pins vm to the bus
     # magnitude. Match the magnitudes to the setpoint so the two pins agree.
     for ic in get_components(InterconnectingConverter, sys)
-        set_magnitude!(get_bus(ic), setpoint * u"SU")
+        set_voltage_setpoint!(get_bus(ic), setpoint)
     end
     template = _ic_reactive_template(ACPNetworkModel)
     model = DecisionModel(

@@ -202,7 +202,10 @@ end
     sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
     alta = get_component(ThermalStandard, sys, "Alta")
     PSY.set_status!(alta, OS.ONLINE)
-    PSY.set_active_power!(alta, PSY.get_active_power_limits(alta, u"SU").min * u"SU")
+    PSY.set_active_power_setpoint!(
+        alta,
+        PSY.get_active_power_limits(alta, u"SU").min * u"SU",
+    )
     _add_outage!(sys, alta, 1:3)
     # The initialization solve would see the outage and start Alta off; read its PSY
     # status instead.

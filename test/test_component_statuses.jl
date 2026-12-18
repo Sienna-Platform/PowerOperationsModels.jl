@@ -855,29 +855,6 @@ end
     @test _build_for_log(injector_model) == IOM.ModelBuildStatus.BUILT
 end
 
-@testset "A schedule on a hybrid system is rejected" begin
-    sys = deepcopy(PSB.build_system(PSB.PSITestSystems, "test_RTS_GMLC_sys"))
-    hybrid = add_hybrid_to_chuhsi_bus!(sys)
-    load = first(PSY.get_components(PSY.PowerLoad, sys))
-    stamps = TimeSeries.timestamp(
-        PSY.get_time_series_array(PSY.SingleTimeSeries, load, "max_active_power"),
-    )
-    PSY.add_time_series!(
-        sys,
-        hybrid,
-        PSY.SingleTimeSeries(
-            _AVAILABLE,
-            TimeSeries.TimeArray(stamps, ones(length(stamps))),
-        ),
-    )
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
-    set_device_model!(template, PSY.HybridSystem, HybridDispatchWithReserves)
-    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer, horizon = Hour(3))
-    @test_throws r"HybridSystem .* not covered by injector statuses" POM.validate_template(
-        model,
-    )
-end
-
 function _thermal_load_template(injector_models...)
     template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
     set_device_model!(template, ThermalStandard, ThermalBasicDispatch)

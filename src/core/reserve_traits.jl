@@ -1,4 +1,4 @@
-# Marker singleton trait types used to parametrize hybrid/storage reserve variable,
+# Marker singleton trait types used to parametrize storage and hybrid plant reserve variable,
 # expression, and constraint families. These eliminate the need for paired sibling
 # singletons across the codebase: a single parametric struct is used instead of
 # every (Charge/Discharge) and (Unscaled/Deployed) sibling pair.
