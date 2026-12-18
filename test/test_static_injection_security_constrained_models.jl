@@ -819,7 +819,7 @@ end
 end
 
 @testset "unsupported contributor types are rejected" begin
-    @test !POM._supports_post_contingency_deployment(PSY.HybridSystem)
+    @test !POM._supports_post_contingency_deployment(PSY.PowerLoad)
     @test POM._supports_post_contingency_deployment(PSY.ThermalStandard)
     @test POM._supports_post_contingency_deployment(PSY.EnergyReservoirStorage)
 end

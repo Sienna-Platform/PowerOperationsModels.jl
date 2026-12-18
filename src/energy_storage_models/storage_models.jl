@@ -1933,8 +1933,7 @@ end
 
 # Trait stubs for the unified Charge/Discharge regularization body. Sign
 # convention for net injection: charge nets to (p − r_up + r_dn); discharge
-# nets to (p + r_up − r_dn). Mirrors the hybrid pair in
-# src/hybrid_system_models/hybrid_systems.jl.
+# nets to (p + r_up − r_dn).
 _storage_reg_slack_var(::Type{StorageRegularizationConstraintCharge}) =
     StorageRegularizationVariableCharge
 _storage_reg_slack_var(::Type{StorageRegularizationConstraintDischarge}) =

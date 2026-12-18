@@ -49,7 +49,6 @@ was never a bare 1D container — no fix needed, just easy to misread as one):
 |:---------------------------------------------------------------------------- |:-------------------------------------------- |:--------------------------------------------------- |:------------------------------------------------------------------------------------------------------------------------ |
 | `StorageEnergyShortageVariable` / `StorageEnergySurplusVariable`             | `energy_storage_models/storage_models.jl`    | `last_time_range = time_steps[end]:time_steps[end]` | End-of-horizon energy-target slack variables.                                                                            |
 | `StorageChargeCyclingSlackVariable` / `StorageDischargeCyclingSlackVariable` | `energy_storage_models/storage_models.jl`    | `last_time_range = time_steps[end]:time_steps[end]` | End-of-horizon cycling slack variables (paired with `StorageCyclingCharge`/`StorageCyclingDischarge` above).             |
-| `HybridEnergyShortageVariable` / `HybridEnergySurplusVariable`               | `hybrid_system_models/hybrid_systems.jl`     | `last_time_range = time_steps[end]:time_steps[end]` | Mirrors the storage slack variables above, keyed by `HybridSystem`.                                                      |
 | `EnergyTargetConstraint`                                                     | `static_injector_models/hydro_generation.jl` | `[time_steps[end]]`                                 | End-of-horizon reservoir energy target.                                                                                  |
 | `WaterTargetConstraint`                                                      | `static_injector_models/hydro_generation.jl` | `[time_steps[end]]`                                 | End-of-horizon head target of `HEAD` reservoirs.                                                                         |
 | `WaterVolumeTargetConstraint`                                                | `static_injector_models/hydro_generation.jl` | `[time_steps[end]]`                                 | End-of-horizon volume target of volume reservoirs.                                                                       |
@@ -119,7 +118,7 @@ encoded columns, e.g. `ActivePowerReserveVariable__<ServiceType>` with
 `"service_name__device_name"` columns (WIDE), mirroring the PWL block-offer flattening
 above. The transmission-interface flow-limit parameters and slacks and the reserve demand
 curve (`StepwiseCostReserve`) piecewise cost parameters are likewise **dense** per-type containers
-with empty `meta`, built once over all the type's services/interfaces. The storage/hybrid
+with empty `meta`, built once over all the type's services/interfaces. The storage
 reserve sub-containers are the remaining `meta`-keyed service containers.
 
 ## Everything else is 2D

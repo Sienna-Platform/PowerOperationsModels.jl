@@ -337,8 +337,6 @@ covers only components with an `operation_cost`; never `isa`/`hasfield` on `Comp
 _cost_time_series_keys(::PSY.Component) = IS.TimeSeriesKey[]
 _cost_time_series_keys(c::PSY.Storage) =
     PSY.get_time_series_keys(PSY.get_operation_cost(c))
-_cost_time_series_keys(c::PSY.StaticInjectionSubsystem) =
-    PSY.get_time_series_keys(PSY.get_operation_cost(c))
 _cost_time_series_keys(c::PSY.ControllableLoad) =
     PSY.get_time_series_keys(PSY.get_operation_cost(c))
 _cost_time_series_keys(c::PSY.ThermalGen) =

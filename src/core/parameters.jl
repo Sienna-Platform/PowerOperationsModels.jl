@@ -353,21 +353,6 @@ Parameter to record that the component changed in the availability status
 struct AvailableStatusChangeCountdownParameter <: EventParameter end
 
 #################################################################################
-# Hybrid System Parameters
-#################################################################################
-
-"Time-series parameter for the maximum active power available from a hybrid system's
-renewable subcomponent. The series is labeled active power, in MW or `SU`. The model rejects
-a series in `CU`."
-struct HybridRenewableActivePowerTimeSeriesParameter <: TimeSeriesParameter end
-IOM.scaled_by_component_status(::Type{HybridRenewableActivePowerTimeSeriesParameter}) = true
-
-"Time-series parameter for a hybrid system's electric-load subcomponent demand. The series
-is labeled active power, in MW or `SU`. The model rejects a series in `CU`."
-struct HybridElectricLoadTimeSeriesParameter <: TimeSeriesParameter end
-IOM.scaled_by_component_status(::Type{HybridElectricLoadTimeSeriesParameter}) = true
-
-#################################################################################
 # Component Status Parameters
 #################################################################################
 
@@ -426,6 +411,3 @@ convert_output_to_natural_units(::Type{EnergyBudgetTimeSeriesParameter}) = true
 convert_output_to_natural_units(::Type{InflowTimeSeriesParameter}) = false
 convert_output_to_natural_units(::Type{HydroEnergyInflowTimeSeriesParameter}) = true
 convert_output_to_natural_units(::Type{OutflowTimeSeriesParameter}) = false
-convert_output_to_natural_units(::Type{HybridRenewableActivePowerTimeSeriesParameter}) =
-    true
-convert_output_to_natural_units(::Type{HybridElectricLoadTimeSeriesParameter}) = true

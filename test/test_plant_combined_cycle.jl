@@ -33,10 +33,13 @@ _cc_duct(;
 """
 `c_sys5_uc` with a 2x1 combined cycle block: CTs "Park City" (HRSG 1) and "Sundance"
 (HRSG 2) both feed the steam turbine "Alta". `steam` adds more steam turbines to HRSG 1.
+Each committed CT loses `heat_loss` plus `heat_loss_rate` per MW of its output.
 """
 function _cc_system(;
     duct = _cc_duct(),
     heat_loss = 5.0,
+    heat_loss_rate = 0.0,
+    heat_loss_units = PSY.MMBtu,
     ct_curve = PSY.LinearCurve(9.0, 50.0),
     ct_price = 3.0,
     steam = String[],
@@ -47,7 +50,9 @@ function _cc_system(;
         name = "cc",
         configuration = PSY.CombinedCycleConfiguration.DoubleCombustionOneSteam,
         heat_recovery_to_steam_factor = 0.3,
-        hrsg_heat_loss = heat_loss,
+        hrsg_heat_loss = PSY.HeatLossCurve(
+            PSY.LinearCurve(heat_loss_rate, heat_loss), PSY.NaturalUnit(),
+            heat_loss_units),
     )
     for (name, hrsg) in (("Park City", 1), ("Sundance", 2))
         ct = get_component(PSY.ThermalStandard, sys, name)
@@ -162,6 +167,19 @@ _cc_coef(con, var) = JuMP.normalized_coefficient(con, var)
         @test _cc_coef(row, u["Alta", t]) ≈ 1.0
         @test _cc_coef(row, u["Park City", t]) ≈ -1.0
         @test _cc_coef(row, u["Sundance", t]) ≈ -1.0
+    end
+
+    # A loss of 0.4 MMBtu/h per MW of CT output adds 0.4 * 100 per unit of output.
+    model, status, _ = _cc_build(_cc_system(; heat_loss_rate = 0.4), _cc_template())
+    @test status == IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    p = IOM.get_variable(container, ActivePowerVariable, PSY.ThermalStandard)
+    u = IOM.get_variable(container, OnVariable, PSY.ThermalStandard)
+    balance = IOM.get_constraint(container, HRSGHeatBalanceConstraint, B)
+    for t in IOM.get_time_steps(container)
+        row = balance["cc__hrsg1", t]
+        @test _cc_coef(row, p["Park City", t]) ≈ -0.3 * 900.0 + 0.4 * 100.0
+        @test _cc_coef(row, u["Park City", t]) ≈ -0.3 * 50.0 + 5.0
     end
     # Every plant entry is keyed on the block, never on a member's device type.
     plant_types = (
@@ -626,6 +644,17 @@ end
             _cc_system(; heat_loss = 1000.0),
             _cc_template(),
             "CT Park City in block cc recovers 190.5 MMBtu/h at its lowest output, below the HRSG heat loss of 1000.0 MMBtu/h",
+        ),
+        # At 65 MW the loss is 100 + 1.5 * 65 MMBtu/h, above the 190.5 recovered.
+        (
+            _cc_system(; heat_loss = 100.0, heat_loss_rate = 1.5),
+            _cc_template(),
+            "recovers 190.5 MMBtu/h at its lowest output, below the HRSG heat loss of 197.5 MMBtu/h",
+        ),
+        (
+            _cc_system(; heat_loss_units = u"GJ"),
+            _cc_template(),
+            "mixes energy input units",
         ),
         # The last segment, 17.14 MMBtu/MWh through (100, 500), is -100 at Park City's 65 MW.
         (
