@@ -670,3 +670,55 @@ _vsc_milp(attrs...) = DeviceModel(
     TwoTerminalVSCLine, HVDCTwoTerminalVSC;
     attributes = Dict{String, Any}("bilinear_approximation" => "bin2", attrs...),
 )
+
+"""
+Add `n - 1` copies of the system's only `HydroTurbine` on its bus and reservoirs, and group
+all `n` units in one `HydroPowerPlant`: one penstock and unit group 1, in creation order.
+Returns the units in that priority order.
+"""
+function add_identical_hydro_units!(sys::PSY.System; n::Int = 2, plant_name = "dam")
+    unit = only(get_components(HydroTurbine, sys))
+    units = [unit]
+    for i in 2:n
+        twin = HydroTurbine(;
+            name = "$(get_name(unit))_$(i)",
+            available = true,
+            bus = get_bus(unit),
+            active_power = get_active_power(unit, u"CU"),
+            reactive_power = get_reactive_power(unit, u"CU"),
+            rating = get_rating(unit, u"CU"),
+            active_power_limits = get_active_power_limits(unit, u"CU"),
+            reactive_power_limits = get_reactive_power_limits(unit, u"CU"),
+            base_power = get_base_power(unit),
+            status = get_status(unit),
+            operation_cost = deepcopy(get_operation_cost(unit)),
+            powerhouse_elevation = get_powerhouse_elevation(unit),
+            ramp_limits = get_ramp_limits(unit, u"CU"),
+            time_limits = get_time_limits(unit),
+            outflow_limits = get_outflow_limits(unit),
+            efficiency = get_efficiency(unit),
+            turbine_type = get_turbine_type(unit),
+            conversion_factor = get_conversion_factor(unit),
+            input_basis = u"CU",
+        )
+        add_component!(sys, twin)
+        copy_time_series!(twin, unit)
+        for reservoir in get_components(HydroReservoir, sys)
+            if PSY.has_downstream_turbine(reservoir, unit)
+                PSY.set_downstream_turbines!(
+                    reservoir, vcat(get_downstream_turbines(reservoir), [twin]))
+            end
+            if PSY.has_upstream_turbine(reservoir, unit)
+                PSY.set_upstream_turbines!(
+                    reservoir, vcat(get_upstream_turbines(reservoir), [twin]))
+            end
+        end
+        push!(units, twin)
+    end
+    plant = HydroPowerPlant(; name = plant_name)
+    for u in units
+        add_supplemental_attribute!(sys, u, plant, 1)
+        set_unit_group!(sys, u, plant, 1)
+    end
+    return units
+end
