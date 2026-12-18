@@ -12,7 +12,7 @@ end
     container::OptimizationContainer,
     devices::Vector{T},
     model::DeviceModel{T},
-) where {T <: PSY.ThermalGen}
+) where {T <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit}}
     add_min_active_power_parameters!(
         container,
         MinActivePowerTimeSeriesParameter,
