@@ -601,7 +601,7 @@ wiring **both** the above-minimum variable and the commitment status into `Activ
 | `ThermalCompactUnitCommitment`                                   | as above                                                                                                                    | as above **+ `RampConstraint` + `DurationConstraint`**                                                                                                           |
 | `ThermalMultiStartUnitCommitment` (`PSY.ThermalMultiStart` only) | compact set **+ `ColdStartVariable`, `WarmStartVariable`, `HotStartVariable`**                                              | as above **+ `StartupTimeLimitTemperatureConstraint` (`"hot"`/`"warm"`), `StartTypeConstraint`, `StartupInitialConditionConstraint`, `ActiveRangeICConstraint`** |
 
-All nine implement both a `<:AbstractNetworkModel` and a `<:AbstractActivePowerModel` method, so all
+All nine thermal formulations implement both a `<:AbstractNetworkModel` and a `<:AbstractActivePowerModel` method, so all
 eleven network models are supported. The active-power method simply omits `ReactivePowerVariable`,
 the `ReactivePowerBalance` wiring, and `ReactivePowerVariableLimitsConstraint`.
 
@@ -667,6 +667,21 @@ Use `"available"` for a planned outage; `"status"` `OFFLINE` is a commitment res
 A unit under unit commitment that carries both series is off wherever either one says so, and only `"available"` removes its reserves.
 A must-run unit reads only `"available"`: it has no `OnVariable`, so it stays committed at `"status"` `OFFLINE` steps where it is available.
 The `"available"` series takes the values 0 and 1, and any other value fails the build.
+
+## [LogicalGenerationUnit Formulations](@id LogicalGenerationUnit-Formulations)
+
+Four formulations for `PSY.LogicalGenerationUnit`, each building the same model as its thermal counterpart:
+
+| Abstract                        | Concrete                        | Thermal counterpart             |
+|:------------------------------- |:------------------------------- |:------------------------------- |
+| `AbstractLogicalUnitDispatch`   | `LogicalUnitBasicDispatch`      | `ThermalBasicDispatch`          |
+| `AbstractLogicalUnitDispatch`   | `LogicalUnitStandardDispatch`   | `ThermalStandardDispatch`       |
+| `AbstractLogicalUnitCommitment` | `LogicalUnitBasicCommitment`    | `ThermalBasicUnitCommitment`    |
+| `AbstractLogicalUnitCommitment` | `LogicalUnitStandardCommitment` | `ThermalStandardUnitCommitment` |
+
+Variables, constraints, metas and network support match the thermal counterpart.
+A multi-stage start-up offer (`PSY.StartUpStages`) collapses to its costliest (cold) stage per start under the commitment formulations, and the dispatch formulations charge no start-up.
+Unlike thermal units, logical units do not log the "Multi-start costs detected" warning for such offers.
 
 ## [RenewableGen Formulations](@id PowerSystems.RenewableGen-Formulations)
 
@@ -886,6 +901,51 @@ variable ([`ActivePowerOutageConstraint`](@ref)) and the pump variable
 The parameter values are constant within a single build; updating them across solves (outage
 sampling, countdown projection) is simulation-runtime functionality that lives outside this
 package.
+
+## [Plant Formulations](@id plant_formulations)
+
+A plant formulation couples the devices a `PSY.PowerPlant` supplemental attribute groups.
+It owns no device: the device models build as they always do, and the plant adds its own variables and rows on top.
+Attach one with `set_plant_model!(template, CombinedCycleBlock, SharedHRSGHeatBalance)`.
+
+`SharedHRSGHeatBalance` models a `PSY.CombinedCycleBlock`.
+Each HRSG pools the heat recovered from the fuel of its committed CTs, and each steam turbine (CA) draws the heat its HEAT `EnergyInputCurve` needs from the HRSGs that feed it.
+Every plant variable and row is keyed on `PSY.CombinedCycleBlock`.
+
+| Piece                               | Rows                                                                                                              |
+|:----------------------------------- |:----------------------------------------------------------------------------------------------------------------- |
+| `HRSGHeatAllocationVariable`        | ``q_{s,h,t} \ge 0``, one per HRSG and steam turbine it feeds                                                      |
+| `DuctFiringVariable`                | ``d_{s,t} \ge 0``, one per steam turbine with a `PSY.DuctFiring`                                                  |
+| `HRSGHeatBalanceConstraint`         | ``\sum_s q_{s,h,t} \le \sum_{g \in G_h} (\eta F_{g,t} - \ell u_{g,t})``                                           |
+| `SteamHeatDrawConstraint`           | ``\sum_h q_{s,h,t} = H_s(p_{s,t} - d_{s,t}, u_{s,t})``                                                            |
+| `SteamHeatOnlyRangeConstraint`      | ``P^\text{min}_s u_{s,t} \le p_{s,t} - d_{s,t} \le (P^\text{max}_s - D^\text{max}_s) u_{s,t}``                    |
+| `DuctFiringLimitConstraint`         | ``d_{s,t} \le \frac{D^\text{max}_s}{N_s} \sum_g u_{g,t}``                                                         |
+| `DuctFiringSegmentConstraint`       | ``d_{s,t} = \sum_k \delta_{s,k,t}``, ``0 \le \delta_{s,k,t} \le x_{s,k+1} - x_{s,k}``, piecewise duct curves only |
+| `CombinedCycleCommitmentConstraint` | ``u_{s,t} \le \sum_g u_{g,t}``                                                                                    |
+
+``F_g`` is the CT's fuel from its FUEL curve, ``\eta`` the block's `heat_recovery_to_steam_factor` and ``\ell`` its `hrsg_heat_loss`.
+``H_s`` is the steam turbine's HEAT curve, and ``N_s`` the number of CTs mapped to the HRSGs that feed it.
+Duct fuel is priced at the duct curve's fuel price into the block's `FuelConsumptionExpression`, `FuelCostExpression` and the objective.
+A piecewise duct curve splits ``d_s`` into one `DuctFiringSegmentVariable` ``\delta_{s,k}`` per segment, each priced at its own slope; the curve must be convex, so the segments fill in order without binaries.
+
+A steam turbine in the block must have a zero heat price, since its CTs' fuel already pays for its heat.
+Its own `HeatConsumptionExpression` counts all its output, duct-fired or not; see [Combined Cycle Accounting](@ref combined_cycle_accounting) for what each output counts and how to get plant totals.
+Each CT feeds a single HRSG, which `PSY.CombinedCycleBlock` enforces.
+CT and steam turbine curves must be linear or piecewise point curves, and a steam turbine with duct firing needs a linear HEAT curve.
+The `"exhaust_line"` attribute sets how the exhaust follows a piecewise CT curve.
+With the default `"max_load"`, and with `"min_load"`, a convex curve is replaced by its last or first segment, extended over the whole range, which never overstates the exhaust and adds no integer variables.
+A non-convex curve needs `"piecewise"` or `"piecewise_relaxed"`; both are exact for it, since its piecewise cost already adds solver SOS2 rows on the same breakpoint weights.
+Those solver SOS2 rows also mean a model with a non-convex CT curve cannot return duals under any `"exhaust_line"`.
+`"piecewise"` adds binary SOS2 rows on the curve's breakpoint weights, so the exhaust follows the curve; this needs an optimizer with integer support and makes the problem a MILP.
+The rows use binaries rather than a solver SOS2 set, so requested duals still work: they come from the LP with the binaries fixed.
+`"piecewise_relaxed"` drops the SOS2 rows.
+It is exact whenever the extra steam is worth less than the CT fuel it would take; otherwise the model can mix far breakpoints and overstate the exhaust.
+A linear CT curve is exact under all four.
+The heat recovered from a CT at its lowest output must cover the HRSG heat loss, since the heat sent to steam turbines cannot be negative; otherwise the build fails.
+Duct firing with a positive minimum, a no-load fuel, a VOM cost, a startup offtake or a time series price is refused.
+Template validation checks the plant model before anything is built.
+It rejects an available block member whose type has no `DeviceModel`, one that a device filter leaves out, and one under a formulation with no power variable, such as `FixedOutput`; an unavailable member is skipped.
+A block whose steam turbine takes HEAT, with no plant model in the template, fails validation too.
 
 ## [Service Formulations](@id service_formulations)
 
