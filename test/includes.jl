@@ -66,3 +66,7 @@ ENV["RUNNING_SIENNA_TESTS"] = "true"
 ENV["SIENNA_RANDOM_SEED"] = 1234  # Set a fixed seed for reproducibility in tests
 
 const _SHORT_HORIZON = Hour(2)
+
+# PowerFlows does not run on the PowerSystems 0.6.0 data model yet (PowerFlows.jl#563). The
+# testsets that solve a power flow wait for that port; set this to true to run them.
+const RUN_POWER_FLOW_TESTS = false

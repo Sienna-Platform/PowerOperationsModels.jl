@@ -20,7 +20,9 @@ const TEST_DIR = @__DIR__
 # helpers, and `test_data/` are shared infrastructure, not standalone testsets — they
 # must not be run as tests (ParallelTestRunner's default discovery would pick them up).
 
-const DISABLED_TESTS = Set{String}()
+# Every testset in this file solves a power flow, which waits for the PowerFlows port to
+# the PowerSystems 0.6.0 data model (PowerFlows.jl#563). See RUN_POWER_FLOW_TESTS.
+const DISABLED_TESTS = Set{String}(["test_power_flow_in_the_loop"])
 
 testsuite = Dict{String, Expr}(
     splitext(f)[1] => :(include($(joinpath(TEST_DIR, f)))) for
