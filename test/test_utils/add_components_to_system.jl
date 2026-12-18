@@ -4,8 +4,6 @@ function get_copied_line(
     copied_line = Line(;
         name = PSY.get_name(line) * "_copy",
         available = PSY.get_available(line),
-        active_power_flow = PSY.get_active_power_flow(line, u"SU"),
-        reactive_power_flow = PSY.get_reactive_power_flow(line, u"SU"),
         arc = PSY.get_arc(line),
         r = PSY.get_r(line, u"SU"),
         x = PSY.get_x(line, u"SU"),
@@ -31,8 +29,7 @@ function get_copied_bus(
         name = PSY.get_name(bus) * "_copy",
         available = PSY.get_available(bus),
         bustype = ACBusTypes.PQ,
-        angle = PSY.get_angle(bus),
-        magnitude = PSY.get_magnitude(bus, u"CU"),
+        voltage_setpoint = PSY.get_voltage_setpoint(bus),
         voltage_limits = PSY.get_voltage_limits(bus, u"CU"),
         base_voltage = PSY.get_base_voltage(bus),
         area = PSY.get_area(bus),
@@ -188,9 +185,9 @@ end
 # Under AC_REACTIVE_POWER the AC setpoint is `reactive_power_<side>` in system per unit.
 # The DC voltage setpoint is per unit of `rated_dc_voltage`.
 function _vsc_setpoint_kwargs(side, ac_control, ac_setpoint, dc_control, dc_setpoint)
-    q_field = Symbol("reactive_power_", side)
+    q_field = Symbol("reactive_power_setpoint_", side)
     if ac_control == VSCACControlModes.AC_VOLTAGE
-        ac = (q_field => 0.0,)
+        ac = ()
     else
         # PSY requires power_factor_setpoint_<side> in this mode; POM ignores it.
         ac = (q_field => ac_setpoint, Symbol("power_factor_setpoint_", side) => 1.0)
@@ -237,10 +234,8 @@ function _build_vsc_reactive_sys(;
         name = get_name(line),
         available = true,
         arc = get_arc(line),
-        active_power_flow = 0.0,
         rating = rating,
         g = 50.0 * s_base / v_dc^2,
-        dc_current = 0.0,
         dc_control_from = dc_control_from,
         ac_control_from = ac_control_from,
         _vsc_setpoint_kwargs(
@@ -288,11 +283,11 @@ function _set_ic_setpoints!(ic, ac_control, ac_setpoint, dc_control, dc_setpoint
         set_power_factor_setpoint!(ic, 1.0)
     end
     if dc_control == VSCDCControlModes.DC_POWER
-        set_dc_voltage_setpoint!(ic, nothing)
+        set_voltage_setpoint!(get_dc_bus(ic), nothing)
         set_dc_power_setpoint!(ic, dc_setpoint * u"SU")
     else
         set_dc_power_setpoint!(ic, nothing)
-        set_dc_voltage_setpoint!(ic, dc_setpoint * get_base_voltage(get_dc_bus(ic)))
+        set_voltage_setpoint!(get_dc_bus(ic), dc_setpoint * u"CU")
     end
     return
 end
@@ -605,11 +600,9 @@ function _generate_test_vsc_sys(;
         name = get_name(line),
         available = true,
         arc = get_arc(line),
-        active_power_flow = 0.0,
         rating = max(rating_from, rating_to),
         g = g * s_base / v_dc^2,
-        dc_current = 0.0,
-        reactive_power_from = 0.0,
+        reactive_power_setpoint_from = 0.0,
         dc_control_from = VSCDCControlModes.DC_VOLTAGE,
         ac_control_from = VSCACControlModes.AC_VOLTAGE,
         dc_voltage_setpoint_from = 1.0,
@@ -625,7 +618,7 @@ function _generate_test_vsc_sys(;
             max = voltage_limits_from.max * v_dc,
         ),
         dc_voltage_droop_from = 0.0,
-        reactive_power_to = 0.0,
+        reactive_power_setpoint_to = 0.0,
         dc_control_to = VSCDCControlModes.DC_POWER,
         ac_control_to = VSCACControlModes.AC_REACTIVE_POWER,
         dc_power_setpoint_to = 0.0,
@@ -684,8 +677,8 @@ function add_identical_hydro_units!(sys::PSY.System; n::Int = 2, plant_name = "d
             name = "$(get_name(unit))_$(i)",
             available = true,
             bus = get_bus(unit),
-            active_power = get_active_power(unit, u"CU"),
-            reactive_power = get_reactive_power(unit, u"CU"),
+            active_power_setpoint = get_active_power_setpoint(unit, u"CU"),
+            reactive_power_setpoint = get_reactive_power_setpoint(unit, u"CU"),
             rating = get_rating(unit, u"CU"),
             active_power_limits = get_active_power_limits(unit, u"CU"),
             reactive_power_limits = get_reactive_power_limits(unit, u"CU"),

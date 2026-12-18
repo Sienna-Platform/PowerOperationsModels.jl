@@ -56,7 +56,7 @@ end
     vsc = get_component(TwoTerminalVSCLine, sys, "1")
     # 30 MVAr on the 100 MVA system base is 0.3 pu.
     @test get_base_power(sys) == 100.0
-    set_reactive_power_from!(vsc, 30.0 * u"MVAr")
+    set_reactive_power_setpoint_from!(vsc, 30.0 * u"MVAr")
     template = _vsc_reactive_template(ACPNetworkModel)
     model = DecisionModel(
         template, sys; store_variable_names = true, optimizer = ipopt_optimizer,
@@ -71,13 +71,16 @@ end
     end
 
     # A setpoint outside reactive_power_limits_from (±2.0 pu) is a build error.
-    set_reactive_power_from!(vsc, 250.0 * u"MVAr")
+    set_reactive_power_setpoint_from!(vsc, 250.0 * u"MVAr")
     model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
     out = mktempdir(; cleanup = true)
     @test build!(model; output_dir = out, console_level = Logging.AboveMaxLevel) ==
           IOM.ModelBuildStatus.FAILED
     log = read(joinpath(out, "operation_problem.log"), String)
-    @test occursin("reactive_power_from = 2.5 pu, outside reactive_power_limits_from", log)
+    @test occursin(
+        "reactive_power_setpoint_from = 2.5 pu, outside reactive_power_limits_from",
+        log,
+    )
 end
 
 @testset "VoltageControlVSC is count-invariant across AC control modes" begin

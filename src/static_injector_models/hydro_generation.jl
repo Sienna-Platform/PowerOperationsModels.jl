@@ -334,9 +334,9 @@ get_expression_multiplier(::Type{OnStatusParameter}, ::Type{ActivePowerRangeExpr
 # The status before the first step, read by OfflineReserveShutdownConstraint and the gated ramp rows.
 initial_condition_default(::DeviceStatus, d::PSY.HydroGen, ::AbstractHydroFormulation) = Float64(is_online(d))
 initial_condition_variable(::DeviceStatus, d::PSY.HydroGen, ::AbstractHydroFormulation) = OnVariable()
-initial_condition_default(::DeviceReservationStatus, d::PSY.HydroPumpTurbine, ::HydroPumpEnergyDispatch) = Float64(PSY.get_active_power(d, u"SU") > 0.0)
+initial_condition_default(::DeviceReservationStatus, d::PSY.HydroPumpTurbine, ::HydroPumpEnergyDispatch) = Float64(initial_active_power(d) > 0.0)
 initial_condition_variable(::DeviceReservationStatus, d::PSY.HydroPumpTurbine, ::HydroPumpEnergyDispatch) = ReservationVariable()
-initial_condition_default(::DevicePower, d::PSY.HydroGen, ::AbstractHydroFormulation) = PSY.get_active_power(d, u"SU")
+initial_condition_default(::DevicePower, d::PSY.HydroGen, ::AbstractHydroFormulation) = initial_active_power(d)
 # The t = 1 ramp row reads this value. Data outside the power range at t = 1 makes that row
 # infeasible. A min active power series sets the minimum at t = 1.
 function initial_condition_default(
@@ -382,7 +382,7 @@ function initial_condition_default(
     limits = PSY.get_active_power_limits(d, u"SU")
     p_min = first(min_active_power_values(container, d))
     # A pump at 0 does not generate, which is not a data error.
-    if PSY.get_active_power(d, u"SU") <= 0.0
+    if initial_active_power(d) <= 0.0
         return p_min
     end
     return _clamp_initial_power(d, p_min, limits.max)
@@ -390,7 +390,7 @@ end
 
 # Clamps the data power into the t = 1 range and warns when that changes it.
 function _clamp_initial_power(d::PSY.HydroGen, lower::Float64, upper::Float64)
-    value = PSY.get_active_power(d, u"SU")
+    value = initial_active_power(d)
     clamped = clamp(value, lower, upper)
     if !isapprox(clamped, value; atol = ABSOLUTE_TOLERANCE)
         @warn "The initial power of $(nameof(typeof(d))) $(PSY.get_name(d)) is $value SU, " *

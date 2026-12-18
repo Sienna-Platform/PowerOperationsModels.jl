@@ -280,6 +280,7 @@ include("common_models/objective_function.jl")
 # add_param_container.jl: moved into IOM
 include("common_models/add_parameters.jl")
 include("common_models/lhs_parameters.jl")
+include("common_models/initial_values.jl")
 include("common_models/min_active_power.jl")
 include("common_models/component_statuses.jl")
 include("common_models/topology.jl")

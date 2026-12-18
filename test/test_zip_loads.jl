@@ -96,10 +96,10 @@ function _power_flow_voltages(sys, model, res, magnitudes)
     p = read_variable(res, "ActivePowerVariable__ThermalStandard";
         table_format = TableFormat.WIDE)
     for gen in get_components(ThermalStandard, sys)
-        set_active_power!(gen, p[1, get_name(gen)] / base_power * u"SU")
+        set_active_power_setpoint!(gen, p[1, get_name(gen)] / base_power * u"SU")
     end
     for bus in get_components(ACBus, sys)
-        set_magnitude!(bus, magnitudes[get_name(bus)] * u"CU")
+        set_voltage_setpoint!(bus, magnitudes[get_name(bus)])
     end
     results = PFS.solve_power_flow(PFS.ACPowerFlow(), sys)
     return results["bus_results"]

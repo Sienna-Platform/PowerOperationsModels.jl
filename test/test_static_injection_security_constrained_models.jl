@@ -30,8 +30,8 @@ end
 function _add_parallel_interchange!(sys::PSY.System)
     interchange = AreaInterchange(;
         name = "1_2_b",
+        scheduled_transfer = 0.0,
         available = true,
-        active_power_flow = 0.0,
         from_area = get_component(Area, sys, "Area1"),
         to_area = get_component(Area, sys, "Area2"),
         flow_limits = (from_to = 1.5, to_from = 1.5),

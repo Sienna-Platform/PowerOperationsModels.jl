@@ -79,7 +79,7 @@ function add_regulated_voltage_magnitude!(
                     "voltage_limits ($(lo), $(hi)); cannot bound RegulatedVoltageMagnitude",
                 )
             end
-            v0 = PSY.get_magnitude(bus, u"CU")
+            v0 = initial_voltage_magnitude(bus)
             for t in time_steps
                 var[name, t] = JuMP.@variable(
                     jm,

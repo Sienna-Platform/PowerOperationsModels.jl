@@ -199,7 +199,7 @@ get_variable_warm_start_value(
     ::Type{ReactivePowerVariable},
     d::PSY.LogicalGenerationUnit,
     ::Type{<:AbstractLogicalUnitFormulation},
-) = PSY.get_reactive_power(d, u"SU")
+) = initial_reactive_power(d)
 
 # From static_injector_models/thermal_generation.jl
 get_variable_lower_bound(
@@ -244,7 +244,7 @@ initial_condition_default(
     d::PSY.LogicalGenerationUnit,
     ::AbstractLogicalUnitFormulation,
     container::OptimizationContainer,
-) = max(0.0, PSY.get_active_power(d, u"SU") - first(ramp_minimum_values(container, d)))
+) = max(0.0, initial_active_power(d) - first(ramp_minimum_values(container, d)))
 
 # From static_injector_models/thermal_generation.jl
 IOM.uses_commitment_variables(::Type{<:PSY.LogicalGenerationUnit}) = true
@@ -481,7 +481,7 @@ get_variable_warm_start_value(
     ::Type{ActivePowerVariable},
     d::PSY.LogicalGenerationUnit,
     ::Type{<:AbstractLogicalUnitFormulation},
-) = PSY.get_active_power(d, u"SU")
+) = initial_active_power(d)
 get_variable_lower_bound(
     ::Type{ActivePowerVariable},
     d::PSY.LogicalGenerationUnit,
@@ -602,7 +602,7 @@ initial_condition_default(
     ::DevicePower,
     d::PSY.LogicalGenerationUnit,
     ::AbstractLogicalUnitFormulation,
-) = PSY.get_active_power(d, u"SU")
+) = initial_active_power(d)
 initial_condition_variable(
     ::DevicePower,
     d::PSY.LogicalGenerationUnit,

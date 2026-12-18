@@ -376,12 +376,21 @@ _pf_to_comp(
 # Set the signed quantity on the component's field. A ZIP load has three fields per quantity,
 # so `_write_contribution!` handles it.
 _set_comp_quantity!(comp::PSY.Component, ::PFActiveQuantity, v::Float64) =
-    (comp.active_power = v)
+    (comp.active_power_setpoint = v)
 _set_comp_quantity!(comp::PSY.Component, ::PFReactiveQuantity, v::Float64) =
+    (comp.reactive_power_setpoint = v)
+_set_comp_quantity!(comp::PSY.ElectricLoad, ::PFActiveQuantity, v::Float64) =
+    (comp.active_power = v)
+_set_comp_quantity!(comp::PSY.ElectricLoad, ::PFReactiveQuantity, v::Float64) =
     (comp.reactive_power = v)
-_set_comp_quantity!(comp::PSY.ACBus, ::PFAngleQuantity, v::Float64) = (comp.angle = v)
+# The data model holds no solved bus angle; the power flow starts from a flat angle.
+_set_comp_quantity!(::PSY.ACBus, ::PFAngleQuantity, ::Float64) = nothing
+# Only a regulated bus has a voltage target. A solved magnitude on any other bus is an
+# output, not an input.
 _set_comp_quantity!(comp::PSY.ACBus, ::PFMagnitudeQuantity, v::Float64) =
-    (comp.magnitude = v)
+    _set_voltage_target!(comp, PSY.get_voltage_setpoint(comp), v)
+_set_voltage_target!(bus::PSY.ACBus, ::Float64, v::Float64) = (bus.voltage_setpoint = v)
+_set_voltage_target!(::PSY.ACBus, ::Nothing, ::Float64) = nothing
 
 # A type with no field for a quantity accepts only a zero value.
 function _reject_nonzero_quantity(comp::PSY.Component, quantity::PFQuantity, v::Float64)
@@ -518,7 +527,7 @@ function _write_contribution!(
     return
 end
 
-# The susceptance variable is the solved admittance. A shunt with a fixed admittance has no
+# The susceptance variable is the admittance setting. A shunt with a fixed admittance has no
 # variable, and its System admittance is the value that the model uses.
 function _write_contribution!(
     container::OptimizationContainer,
@@ -533,7 +542,7 @@ function _write_contribution!(
             container,
             VariableKey(POM.ShuntSusceptanceVariable, PSY.SwitchedAdmittance),
         )
-        shunt.solved_admittance = susceptance[PSY.get_name(shunt), time_step]
+        shunt.admittance_setting = susceptance[PSY.get_name(shunt), time_step]
     end
     return
 end

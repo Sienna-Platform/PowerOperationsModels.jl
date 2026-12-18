@@ -466,7 +466,7 @@ end
     @test build!(model; output_dir = mktempdir(; cleanup = true)) == ModelBuildStatus.BUILT
     container = IOM.get_optimization_container(model)
     pmax = PSY.get_max_active_power(unit, u"SU")
-    p0 = PSY.get_active_power(unit, u"SU")
+    p0 = PSY.get_active_power_setpoint(unit, u"SU")
     pmin_1 = pmax * MIN_POWER_VALUES[1]
     dp = IOM.get_variable(container, PowerAboveMinimumVariable, ThermalStandard)
     @test JuMP.upper_bound(dp["Brighton", 5]) ≈ pmax - pmax * minimum(MIN_POWER_VALUES)
@@ -1314,7 +1314,7 @@ function _slow_must_run_model(
         unit,
         (up = ramp_up(pmin) * u"SU/minute", down = ramp_down * pmin / 60 * u"SU/minute"),
     )
-    PSY.set_active_power!(unit, initial_power(pmin) * u"SU")
+    PSY.set_active_power_setpoint!(unit, initial_power(pmin) * u"SU")
     data = SortedDict{Dates.DateTime, Vector{Float64}}(
         t0 => [1.0 - pattern(t0, h) for h in 1:24] for
         t0 in PSY.get_forecast_initial_times(sys)
@@ -2118,7 +2118,7 @@ _pump_rows(container, ::Type{T}, meta) where {T} =
     sys, pump = _pump_system()
     gen_max = PSY.get_max_active_power(pump, u"SU")
     set_active_power_limits!(pump, (min = 0.5 * gen_max * u"SU", max = gen_max * u"SU"))
-    set_active_power!(pump, 0.0 * u"SU")
+    set_active_power_setpoint!(pump, 0.0 * u"SU")
     template = get_thermal_dispatch_template_network()
     set_device_model!(
         template,

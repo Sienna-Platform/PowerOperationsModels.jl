@@ -168,8 +168,8 @@ function _add_hydro_copy!(sys)
         name = "HydroDispatchCopy",
         available = PSY.get_available(hy),
         bus = PSY.get_bus(hy),
-        active_power = PSY.get_active_power(hy, u"SU"),
-        reactive_power = PSY.get_reactive_power(hy, u"SU"),
+        active_power_setpoint = PSY.get_active_power_setpoint(hy, u"SU"),
+        reactive_power_setpoint = PSY.get_reactive_power_setpoint(hy, u"SU"),
         rating = PSY.get_rating(hy, u"SU"),
         prime_mover_type = PSY.get_prime_mover_type(hy),
         active_power_limits = PSY.get_active_power_limits(hy, u"SU"),
@@ -265,7 +265,7 @@ end
     @test any(
         !isapprox(
             IOM.get_condition(ic),
-            PSY.get_active_power(IOM.get_component(ic), u"SU"),
+            POM.initial_active_power(IOM.get_component(ic)),
         )
         for ic in ics
     )

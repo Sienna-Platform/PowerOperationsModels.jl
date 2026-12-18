@@ -82,8 +82,6 @@ function _two_area_ac_interchange_system(; include_reverse_tie = true)
         line = Line(;
             name = "reverse_tie",
             available = true,
-            active_power_flow = 0.0,
-            reactive_power_flow = 0.0,
             arc = arc,
             r = 0.003,
             x = 0.03,
@@ -108,7 +106,7 @@ function _add_inter_area_hvdc_tie!(sys)
     hvdc = TwoTerminalGenericHVDCLine(;
         name = "hvdc_tie",
         available = true,
-        active_power_flow = 0.0,
+        active_power_setpoint = 0.0,
         rating = 2.0,
         rating_from = 2.0,
         rating_to = 2.0,
@@ -320,7 +318,7 @@ function _add_intra_area_hvdc_line!(sys)
     hvdc = TwoTerminalGenericHVDCLine(;
         name = "hvdc_intra",
         available = true,
-        active_power_flow = 0.0,
+        active_power_setpoint = 0.0,
         rating = 2.0,
         rating_from = 2.0,
         rating_to = 2.0,

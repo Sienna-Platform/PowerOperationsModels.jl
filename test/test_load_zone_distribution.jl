@@ -299,7 +299,7 @@ function _build_leaf_zone_system()
     leaf = PSY.ACBus(;
         input_basis = u"CU",
         number = 99, name = "leaf", available = true, bustype = PSY.ACBusTypes.PQ,
-        angle = 0.0, magnitude = 1.0, voltage_limits = (min = 0.9, max = 1.1),
+        voltage_setpoint = 1.0, voltage_limits = (min = 0.9, max = 1.1),
         base_voltage = PSY.get_base_voltage(zone_buses[1]),
         area = PSY.get_area(zone_buses[1]), load_zone = zone,
     )
@@ -307,8 +307,8 @@ function _build_leaf_zone_system()
     arc = PSY.Arc(; from = zone_buses[1], to = leaf)
     PSY.add_component!(sys, arc)
     line = PSY.Line(;
-        name = "leaf_line", available = true, active_power_flow = 0.0,
-        reactive_power_flow = 0.0, arc = arc,
+        name = "leaf_line", available = true,
+        arc = arc,
         r = 0.001, x = 0.01, b = (from = 0.0, to = 0.0), rating = 1.0,
         angle_limits = (min = -1.0, max = 1.0), input_basis = u"CU",
     )
@@ -358,7 +358,7 @@ function _build_mid_bus_zone_system(; mid::Symbol)
     mid_bus = PSY.ACBus(;
         input_basis = u"CU",
         number = 99, name = "mid", available = true, bustype = PSY.ACBusTypes.PQ,
-        angle = 0.0, magnitude = 1.0, voltage_limits = (min = 0.9, max = 1.1),
+        voltage_setpoint = 1.0, voltage_limits = (min = 0.9, max = 1.1),
         base_voltage = PSY.get_base_voltage(first_bus),
         area = PSY.get_area(first_bus), load_zone = mid_zone,
     )
@@ -367,8 +367,8 @@ function _build_mid_bus_zone_system(; mid::Symbol)
         arc = PSY.Arc(; from = from, to = to)
         PSY.add_component!(sys, arc)
         line = PSY.Line(;
-            name = name, available = true, active_power_flow = 0.0,
-            reactive_power_flow = 0.0, arc = arc,
+            name = name, available = true,
+            arc = arc,
             r = 0.001, x = 0.01, b = (from = 0.0, to = 0.0), rating = 1.0,
             angle_limits = (min = -1.0, max = 1.0), input_basis = u"CU",
         )

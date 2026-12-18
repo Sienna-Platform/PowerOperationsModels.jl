@@ -206,8 +206,7 @@ end
             name = "UnavailableBus",
             available = false,
             bustype = ACBusTypes.PQ,
-            angle = 0.0,
-            magnitude = 1.0,
+            voltage_setpoint = 1.0,
             voltage_limits = (min = 0.95, max = 1.05),
             base_voltage = 230.0,
             area = get_area(reference_bus),
@@ -338,7 +337,7 @@ function _make_hvdc_area_system(; same_area, loss_factor)
     hvdc = TwoTerminalGenericHVDCLine(;
         name = "test_hvdc",
         available = true,
-        active_power_flow = 0.0,
+        active_power_setpoint = 0.0,
         arc = arc,
         rating = 200.0,
         rating_from = 200.0,

@@ -88,12 +88,12 @@ _vsc_regulated_bus_to(d::PSY.TwoTerminalVSCLine) = _regulated_or_terminal(
 # Setpoint of the quantity a terminal controls, in the model's per-unit. The AC voltage
 # setpoint is the `voltage_setpoint` of the regulated bus, per unit of its base voltage.
 # AC_REACTIVE_POWER holds the terminal's
-# `reactive_power_*` field (injection into the bus, system base) as the setpoint. The DC
+# `reactive_power_setpoint_*` field (injection into the bus, system base) as the setpoint. The DC
 # voltage setpoint is per unit of `rated_dc_voltage`, which is the VSC DC voltage base.
 function _vsc_ac_setpoint(
     d::PSY.TwoTerminalVSCLine,
     mode::PSY.VSCACControlModes.Value,
-    reactive_power::Float64,
+    reactive_setpoint::Union{Nothing, Float64},
     reactive_limits::PSY.MinMax,
     bus::PSY.ACBus,
     side::String,
@@ -101,10 +101,12 @@ function _vsc_ac_setpoint(
     if mode == PSY.VSCACControlModes.AC_VOLTAGE
         return _bus_voltage_setpoint(bus, d)
     end
+    reactive_power =
+        _mode_setpoint(reactive_setpoint, "reactive_power_setpoint_$(side)", d)
     if reactive_power < reactive_limits.min || reactive_power > reactive_limits.max
         error(
             "TwoTerminalVSCLine $(PSY.get_name(d)): AC_REACTIVE_POWER on the $(side) " *
-            "converter holds reactive_power_$(side) = $(reactive_power) pu, outside " *
+            "converter holds reactive_power_setpoint_$(side) = $(reactive_power) pu, outside " *
             "reactive_power_limits_$(side) = ($(reactive_limits.min), " *
             "$(reactive_limits.max)) pu.",
         )
@@ -113,11 +115,11 @@ function _vsc_ac_setpoint(
 end
 
 _vsc_ac_setpoint_from(d::PSY.TwoTerminalVSCLine) = _vsc_ac_setpoint(
-    d, PSY.get_ac_control_from(d), PSY.get_reactive_power_from(d, u"SU"),
+    d, PSY.get_ac_control_from(d), PSY.get_reactive_power_setpoint_from(d, u"SU"),
     PSY.get_reactive_power_limits_from(d, u"SU"), _vsc_regulated_bus_from(d), "from",
 )
 _vsc_ac_setpoint_to(d::PSY.TwoTerminalVSCLine) = _vsc_ac_setpoint(
-    d, PSY.get_ac_control_to(d), PSY.get_reactive_power_to(d, u"SU"),
+    d, PSY.get_ac_control_to(d), PSY.get_reactive_power_setpoint_to(d, u"SU"),
     PSY.get_reactive_power_limits_to(d, u"SU"), _vsc_regulated_bus_to(d), "to",
 )
 
