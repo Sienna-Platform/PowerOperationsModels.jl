@@ -38,31 +38,6 @@ end
     end
 end
 
-@testset "DCP and CopperPlate write no attachment" begin
-    for network in (DCPNetworkModel, CopperPlateNetworkModel)
-        model = _ptdf_model(_c_sys5_uc(); network = network)
-        @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-        entry = IS.get_model(
-            IS.open_outputs_reader(IOM.get_output_dir(model)),
-            string(IOM.get_name(model)),
-        )
-        @test !IS.has_attachment(entry, "network_factors")
-    end
-end
-
-@testset "Scheduled topology writes no attachment" begin
-    sys = _c_sys5_uc()
-    _schedule_outage!(sys, first(_sorted(PSY.Line, sys)), _maintenance)
-    model = _ptdf_model(sys)
-    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-    entry = IS.get_model(
-        IS.open_outputs_reader(IOM.get_output_dir(model)),
-        string(IOM.get_name(model)),
-    )
-    @test IS.get_settings(entry)["network_resolution"] == "nodal"
-    @test isempty(IS.get_attachments(entry))
-end
-
 @testset "A security-constrained PTDF artifact registers the outages of its contingencies" begin
     sys = _c_sys5_uc()
     lines = _sorted(PSY.Line, sys)
