@@ -34,8 +34,7 @@ _mg_written(constraint::JuMP.ConstraintRef) = JuMP.dual(constraint) / _MG_STEP_H
 _mg_datasets(prefix::String) =
     [d for d in IS.get_datasets(_MG_OUTPUTS) if startswith(IS.get_name(d), prefix)]
 
-_mg_ids(::Type{T}, names) where {T <: PSY.Component} =
-    Set(IS.get_id(PSY.get_component(T, _MG_SYSTEM, name)) for name in names)
+_mg_ids(::Type{T}, names) where {T <: PSY.Component} = component_ids(_MG_SYSTEM, T, names)
 
 _mg_column_types(axis::IS.ComponentAxis) =
     [IS.get_component_type(column) for column in IS.get_columns(axis)]
@@ -50,20 +49,20 @@ end
 
 _mg_axis_data(name::String) = IS.read_axis_data(_MG_READER, _MG_NAME, name)
 
-_mg_is_aggregate(::IS.AggregateAxisData) = true
-_mg_is_aggregate(::IS.AbstractAxisData) = false
+_mg_aggregate_rows(dataset_name::String) =
+    written_aggregate_rows(_MG_READER, _MG_NAME, dataset_name)
 
-# The member ids of each row of the aggregate axis of `dataset_name`, by row label.
-function _mg_aggregate_rows(dataset_name::String)
-    dataset = IS.get_dataset(_MG_OUTPUTS, dataset_name)
-    data = only(
-        d for d in _mg_axis_data.(IS.get_axis_names(dataset)) if _mg_is_aggregate(d)
-    )
-    return Dict(
-        label => Set(IS.get_member_ids(data, row)) for
-        (row, label) in enumerate(IS.get_labels(data))
-    )
+_mg_names(members) = Set(PSY.get_name(m) for m in members)
+_mg_typed_names(members) = Set((typeof(m), PSY.get_name(m)) for m in members)
+
+# The label of the row of the constraint `key` that sits on `arc` of the branch catalog.
+function _mg_row_on_arc(key::IOM.ConstraintKey, arc)
+    arc_of = PNM.get_name_to_arc_map(_MG_CATALOG, IOM.get_component_type(key))
+    return only(l for l in axes(_mg_entries(key))[1] if arc_of[l] == arc)
 end
+
+# The Line flow key that PTDF builds.
+const _MG_LINE_FLOW = IOM.ExpressionKey(PTDFBranchFlow, PSY.Line)
 
 # The rows of an outage-indexed dataset at execution 1, as (outage id, monitored label) =>
 # the values over the horizon. The monitored label is the branch name or the aggregate label.
@@ -228,6 +227,14 @@ end
 end
 
 @testset "a parallel group row's members are the System's components" begin
+    rows = IOM.output_aggregate_rows(_MG_MODEL, _MG_LINE_FLOW, 1)
+    @test rows.axis == "branch_aggregates"
+    members = aggregate_members(rows, "1_4_double_circuit")
+    @test _mg_names(members) == Set(["1-4-i_1", "1-4-i_2"])
+    @test all(m -> m === PSY.get_component(PSY.Line, _MG_SYSTEM, PSY.get_name(m)), members)
+    # A parallel group that is one segment of a series chain has its own branches only.
+    @test _mg_names(aggregate_members(rows, "2_10_double_circuit")) ==
+          Set(["2-10-i_1", "2-10-i_2"])
     written = _mg_aggregate_rows("PTDFBranchFlow__Line__aggregates")
     @test written["1_4_double_circuit"] == _mg_ids(PSY.Line, ["1-4-i_1", "1-4-i_2"])
 end
@@ -251,13 +258,11 @@ end
 end
 
 @testset "a series chain's constraint row has the System's components" begin
-    arc_of = PNM.get_name_to_arc_map(_MG_CATALOG, PSY.Line)
     # The chain from bus 2 to bus 3 holds the parallel group 2_10_double_circuit; the chain
     # from bus 3 to bus 4 holds a parallel group of transformers.
     chains = (
-        "2_10_double_circuit" =>
-            _mg_ids(PSY.Line, ["2-10-i_1", "2-10-i_2", "10-3-i_1"]),
-        "3-11-i_1" => union(
+        (2, 3) => _mg_ids(PSY.Line, ["2-10-i_1", "2-10-i_2", "10-3-i_1"]),
+        (3, 4) => union(
             _mg_ids(PSY.Line, ["3-11-i_1"]),
             _mg_ids(PSY.TwoWindingTransformer, ["11-4-i_1", "11-4-i_2"]),
         ),
@@ -265,11 +270,77 @@ end
     for meta in ("lb", "ub")
         key = IOM.ConstraintKey(FlowRateConstraint, PSY.Line, meta)
         written = _mg_aggregate_rows(IOM.encode_key_as_string(key) * "__aggregates")
-        labels = axes(IOM.get_constraints(_MG_CONTAINER)[key])[1]
-        for (segment, members) in chains
-            row = only(l for l in labels if arc_of[l] == arc_of[segment])
-            @test written[row] == members
+        for (arc, members) in chains
+            @test written[_mg_row_on_arc(key, arc)] == members
         end
+    end
+    key = IOM.ConstraintKey(FlowRateConstraint, PSY.Line, "ub")
+    rows = IOM.output_aggregate_rows(_MG_MODEL, key, 1)
+    @test _mg_typed_names(aggregate_members(rows, _mg_row_on_arc(key, (3, 4)))) == Set([
+        (PSY.Line, "3-11-i_1"),
+        (PSY.TwoWindingTransformer, "11-4-i_1"),
+        (PSY.TwoWindingTransformer, "11-4-i_2"),
+    ])
+    # The branches of a chain stay rows of the flow, not aggregate rows.
+    chain = ["6-7-i_1", "7-2-i_1"]
+    @test _mg_names(aggregate_members(rows, _mg_row_on_arc(key, (2, 6)))) == Set(chain)
+    flow_rows = IOM.output_aggregate_rows(_MG_MODEL, _MG_LINE_FLOW, 1)
+    @test !any(haskey(flow_rows.members, branch) for branch in chain)
+end
+
+@testset "monitored rows of every branch type follow the same rules" begin
+    flow = IOM.ExpressionKey(PostContingencyBranchFlow, PSY.Line)
+    rating = IOM.ConstraintKey(PostContingencyFlowRateConstraint, PSY.Line, "ub")
+    monitored = 2
+    flow_rows = IOM.output_aggregate_rows(_MG_MODEL, flow, monitored)
+    @test _mg_names(aggregate_members(flow_rows, "1_4_double_circuit")) ==
+          Set(["1-4-i_1", "1-4-i_2"])
+    @test _mg_names(aggregate_members(flow_rows, "11_4_double_circuit")) ==
+          Set(["11-4-i_1", "11-4-i_2"])
+    @test !haskey(flow_rows.members, "6-7-i_1")
+    # A segment of a series chain is the branch it names.
+    @test IOM.output_concrete_types(_MG_MODEL, flow, monitored, ["6-7-i_1", "9-5-i_1"]) ==
+          [PSY.Line, PSY.TwoWindingTransformer]
+    rating_rows = IOM.output_aggregate_rows(_MG_MODEL, rating, monitored)
+    @test _mg_names(aggregate_members(rating_rows, "6-7-i_1")) ==
+          Set(["6-7-i_1", "7-2-i_1"])
+end
+
+@testset "a row filed under a chain without that segment throws" begin
+    arc = PNM.get_name_to_arc_map(_MG_CATALOG, PSY.Line)["6-7-i_1"]
+    chain = PNM.get_reduction_entry(_MG_CATALOG, arc)
+    @test POM._row_entry(_MG_MODEL, _MG_LINE_FLOW, _MG_CATALOG, "6-7-i_1", arc) ===
+          PSY.get_component(PSY.Line, _MG_SYSTEM, "6-7-i_1")
+    err = @test_throws ArgumentError POM._row_entry(
+        _MG_MODEL, _MG_LINE_FLOW, _MG_CATALOG, "no-such-segment", arc,
+    )
+    message = sprint(showerror, err.value)
+    @test occursin(_MG_NAME, message)
+    @test occursin(IOM.encode_key_as_string(_MG_LINE_FLOW), message)
+    @test occursin("\"no-such-segment\"", message)
+    @test occursin(PNM.get_name(chain), message)
+end
+
+@testset "subnetwork rows" begin
+    subnetworks = IOM.get_subnetworks(IOM.get_network_model(IOM.get_template(_MG_MODEL)))
+    reference = only(keys(subnetworks))
+    # The reductions eliminate buses, which are not members.
+    buses = PSY.get_components(PSY.ACBus, _MG_SYSTEM)
+    @test length(subnetworks[reference]) < length(buses)
+    key = IOM.ExpressionKey(ActivePowerBalance, PSY.System)
+    rows = IOM.output_aggregate_rows(_MG_MODEL, key, 1)
+    @test rows.axis == "subnetworks"
+    @test collect(keys(rows.members)) == [string(reference)]
+    members = aggregate_members(rows, string(reference))
+    @test Set(typeof.(members)) == Set([PSY.ACBus])
+    @test Set(PSY.get_number.(members)) == subnetworks[reference]
+    bus_ids = Set(
+        IS.get_id(bus) for bus in buses if PSY.get_number(bus) in subnetworks[reference]
+    )
+    for dataset_name in
+        ("ActivePowerBalance__System", "CopperPlateBalanceConstraint__System")
+        @test "subnetworks" in IS.get_axis_names(IS.get_dataset(_MG_OUTPUTS, dataset_name))
+        @test _mg_aggregate_rows(dataset_name) == Dict(string(reference) => bus_ids)
     end
 end
 

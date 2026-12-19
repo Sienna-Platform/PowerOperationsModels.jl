@@ -42,3 +42,29 @@ function storage_reserve_model(;
     set_service_model!(template, ServiceModel(OnlineReserve{ReserveDown}, RangeReserve))
     return DecisionModel(template, sys; optimizer = optimizer)
 end
+
+"Return the members of the row `label` of `rows`, or none when it is not an aggregate row."
+aggregate_members(rows::IOM.AggregateRows, label::String) =
+    get(rows.members, label, IS.InfrastructureSystemsType[])
+
+"Return the ids of the components of type `T` of `sys` named `names`."
+component_ids(sys::PSY.System, ::Type{T}, names) where {T <: PSY.Component} =
+    Set(IS.get_id(PSY.get_component(T, sys, name)) for name in names)
+
+_is_aggregate_axis(::IS.AggregateAxisData) = true
+_is_aggregate_axis(::IS.AbstractAxisData) = false
+
+"""
+Return the member ids of each row of the aggregate axis of the dataset `dataset_name`, by row
+label.
+"""
+function written_aggregate_rows(reader, model_name::String, dataset_name::String)
+    dataset = IS.get_dataset(IS.get_model(reader, model_name), dataset_name)
+    axis_data =
+        [IS.read_axis_data(reader, model_name, a) for a in IS.get_axis_names(dataset)]
+    data = only(filter(_is_aggregate_axis, axis_data))
+    return Dict(
+        label => Set(IS.get_member_ids(data, row)) for
+        (row, label) in enumerate(IS.get_labels(data))
+    )
+end
