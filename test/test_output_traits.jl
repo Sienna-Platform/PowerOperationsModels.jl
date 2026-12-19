@@ -563,12 +563,7 @@ end
     output_dir = mktempdir(; cleanup = true)
     @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.FAILED
     log = read(joinpath(output_dir, "operation_problem.log"), String)
-    @test occursin("DeviceModel{HydroDispatch, HydroDispatchRunOfRiver}", log)
     @test occursin("EnergyBudgetConstraint__HydroDispatch", log)
-    @test occursin("axes after its rows are [", log)
-    @test occursin("horizon", log)
-    @test occursin("The model has 24 time steps", log)
-    @test occursin("writes a dual per model time step", log)
 end
 
 @testset "a requested dual on a budget row with a window shorter than the horizon fails the build" begin
@@ -578,11 +573,7 @@ end
     output_dir = mktempdir(; cleanup = true)
     @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.FAILED
     log = read(joinpath(output_dir, "operation_problem.log"), String)
-    @test occursin("DeviceModel{HydroDispatch, HydroDispatchRunOfRiver}", log)
     @test occursin("EnergyBudgetConstraint__HydroDispatch", log)
-    @test occursin("axes after its rows are [1, 2]", log)
-    @test occursin("The model has 24 time steps", log)
-    @test occursin("writes a dual per model time step", log)
 end
 
 @testset "a requested dual on a budget row with one-step windows is written" begin

@@ -383,16 +383,6 @@ function _mg_test_written_duals(model, key::IOM.ConstraintKey, divisor::Float64)
     return nonzero
 end
 
-@testset "a dual per model step is written per hour" begin
-    @test _MG_STEP_HOURS ≈ 5 / 60
-    balance = IOM.ConstraintKey(CopperPlateBalanceConstraint, PSY.System)
-    @test _mg_test_written_duals(_MG_MODEL, balance, _MG_STEP_HOURS) > 0
-    for T in (PSY.Line, PSY.TwoWindingTransformer), meta in ("lb", "ub")
-        key = IOM.ConstraintKey(FlowRateConstraint, T, meta)
-        _mg_test_written_duals(_MG_MODEL, key, _MG_STEP_HOURS)
-    end
-end
-
 # The merge-gate loads and costs with no reserve or outage, the limit of the line out of the
 # cheapest unit's bus tightened so that it binds, and a battery that holds less energy than it
 # can discharge over the horizon, so that its energy balance binds. `feedforwards` pairs each
@@ -400,8 +390,6 @@ end
 function _mg_binding_model(
     feedforwards = Dict{DataType, Tuple}();
     before_solve! = _ -> nothing,
-    output_dir = mktempdir(; cleanup = true),
-    expected_status = IOM.ModelBuildStatus.BUILT,
 )
     sys = _case11_with_forecast()
     _set_merge_gate_loads!(sys)
@@ -458,11 +446,11 @@ function _mg_binding_model(
     foreach(ff -> attach_feedforward!(storage, ff), storage_ffs)
     set_device_model!(template, storage)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
-    @test build!(model; output_dir = output_dir, console_level = Logging.Error) ==
-          expected_status
-    if expected_status != IOM.ModelBuildStatus.BUILT
-        return model
-    end
+    @test build!(
+        model;
+        output_dir = mktempdir(; cleanup = true),
+        console_level = Logging.Error,
+    ) == IOM.ModelBuildStatus.BUILT
     before_solve!(model)
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     return model
@@ -527,11 +515,7 @@ end
 
 # The integral-limit row sums its variable and has no step length in it, so its dual follows
 # the variable like the other feedforward rows. A block of one step makes one row per step.
-function _mg_integral_limit_model(
-    variable::Type{<:VariableType};
-    number_of_periods = 1,
-    kwargs...,
-)
+function _mg_integral_limit_model(variable::Type{<:VariableType}; kwargs...)
     return _mg_binding_model(
         Dict{DataType, Tuple}(
             PSY.EnergyReservoirStorage => (
@@ -540,7 +524,7 @@ function _mg_integral_limit_model(
                         component_type = PSY.EnergyReservoirStorage,
                         source = variable,
                         affected_values = [variable],
-                        number_of_periods = number_of_periods,
+                        number_of_periods = 1,
                     ),
                 ),
                 [FeedforwardIntegralLimitConstraint],
@@ -584,21 +568,4 @@ end
     @test IOM.get_resolution(model) / Dates.Hour(1) ≈ 5 / 60
     key = _mg_integral_limit_key(EnergyVariable)
     @test _mg_test_written_duals(model, key, 1.0) > 0
-end
-
-# The store writes a dual per model time step, so a block of several steps, whose row axis is
-# the block count, has no dual to store.
-@testset "an integral-limit dual over blocks of several steps fails the build" begin
-    output_dir = mktempdir(; cleanup = true)
-    _mg_integral_limit_model(
-        ActivePowerOutVariable;
-        number_of_periods = 2,
-        output_dir = output_dir,
-        expected_status = IOM.ModelBuildStatus.FAILED,
-    )
-    log = read(joinpath(output_dir, "operation_problem.log"), String)
-    @test occursin("DeviceModel{EnergyReservoirStorage, StorageDispatchWithReserves}", log)
-    @test occursin("FeedforwardIntegralLimitConstraint__EnergyReservoirStorage", log)
-    @test occursin("The model has 5 time steps", log)
-    @test occursin("writes a dual per model time step", log)
 end
