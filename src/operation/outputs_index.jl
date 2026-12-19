@@ -301,6 +301,15 @@ function _push_label_type!(
     return
 end
 
+# The concrete types of `entities`, by the label that `label` gives each.
+function _types_by_label(entities, label::Function)
+    types_by_label = Dict{String, Vector{DataType}}()
+    for entity in entities
+        _push_label_type!(types_by_label, label(entity), typeof(entity))
+    end
+    return types_by_label
+end
+
 # A service label is the service name.
 function _label_concrete_types(
     ::Type{S},
@@ -309,13 +318,8 @@ function _label_concrete_types(
     position::Int,
     labels::Vector{String},
 ) where {S <: PSY.Service}
-    types_by_label = Dict{String, Vector{DataType}}()
-    for service in PSY.get_components(S, IOM.get_system(model))
-        _push_label_type!(types_by_label, PSY.get_name(service), typeof(service))
-    end
-    return _resolved_label_types(
-        types_by_label, model, key, position, labels, "services of type $S",
-    )
+    types = _types_by_label(PSY.get_components(S, IOM.get_system(model)), PSY.get_name)
+    return _resolved_label_types(types, model, key, position, labels, "services of type $S")
 end
 
 function _label_concrete_types(
@@ -325,13 +329,9 @@ function _label_concrete_types(
     position::Int,
     labels::Vector{String},
 ) where {U <: PSY.UnplannedOutage}
-    types_by_label = Dict{String, Vector{DataType}}()
-    for outage in PSY.get_supplemental_attributes(U, IOM.get_system(model))
-        _push_label_type!(types_by_label, IS.output_label(outage), typeof(outage))
-    end
-    return _resolved_label_types(
-        types_by_label, model, key, position, labels, "outages of type $U",
-    )
+    outages = PSY.get_supplemental_attributes(U, IOM.get_system(model))
+    types = _types_by_label(outages, IS.output_label)
+    return _resolved_label_types(types, model, key, position, labels, "outages of type $U")
 end
 
 # A combined cycle unit label is the unit name.
@@ -342,13 +342,9 @@ function _label_concrete_types(
     position::Int,
     labels::Vector{String},
 )
-    types_by_label = Dict{String, Vector{DataType}}()
-    for unit in PSY.get_components(PSY.ThermalGen, IOM.get_system(model))
-        _push_label_type!(types_by_label, PSY.get_name(unit), typeof(unit))
-    end
-    return _resolved_label_types(
-        types_by_label, model, key, position, labels, "thermal units",
-    )
+    units = PSY.get_components(PSY.ThermalGen, IOM.get_system(model))
+    types = _types_by_label(units, PSY.get_name)
+    return _resolved_label_types(types, model, key, position, labels, "thermal units")
 end
 
 # A monitored branch label is the name of a branch catalog entry.
