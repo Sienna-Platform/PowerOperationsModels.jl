@@ -47,7 +47,7 @@ Every device/service/network formulation implements `construct_device!` (or `con
 ## Source layout — the non-obvious parts
 
 `src/` is organized by device family (`static_injector_models/`, `energy_storage_models/`,
-`ac_transmission_models/`, `twoterminal_hvdc_models/`, `mt_hvdc_models/`, `hybrid_system_models/`,
+`ac_transmission_models/`, `twoterminal_hvdc_models/`, `mt_hvdc_models/`, `plant_models/`,
 `services_models/`, `network_models/`), each pairing a model file with a `*_constructor.jl`. `core/`
 holds type definitions only; `common_models/` the shared builders; `operation/` the build and model
 drivers. What you can't see from `ls`:

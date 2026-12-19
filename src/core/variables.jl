@@ -643,25 +643,59 @@ struct LowerBoundFeedForwardSlack <: VariableType end
 #################################################################################
 
 """
-Struct to dispatch the creation of energy (water) spillage variable representing energy released from a storage/reservoir not injected into the network
+Abstract type for the reservoir variables that get a proportional cost from the
+`HydroReservoirCost` of the reservoir: the target slacks and the spillage.
+"""
+abstract type HydroReservoirCostVariable <: VariableType end
+
+"""
+Abstract type for the water target slacks of a [`HydroWaterModelReservoir`](@ref). The model
+adds them at the last time step only.
+"""
+abstract type HydroWaterTargetSlackVariable <: HydroReservoirCostVariable end
+
+"""
+Struct to dispatch the creation of the water spillage variable of a reservoir under
+[`HydroWaterModelReservoir`](@ref): the water released from the reservoir that does not go
+through a turbine, in m3/s. See [`HydroEnergySpillageVariable`](@ref) for
+[`HydroEnergyModelReservoir`](@ref).
+
+Its cost is the `spillage_cost` of the `PowerSystems.HydroReservoirCost`, per (m3/s)·h: the
+cost of a spillage of 1 m3/s for one hour, not the cost per m3.
 
 Docs abbreviation: ``s``
 """
-struct WaterSpillageVariable <: VariableType end
+struct WaterSpillageVariable <: HydroReservoirCostVariable end
+
+"""
+Struct to dispatch the creation of the spillage variable of a reservoir under
+[`HydroEnergyModelReservoir`](@ref): the energy released from the reservoir that does not go
+through a turbine, as power on the system base. See [`WaterSpillageVariable`](@ref) for
+[`HydroWaterModelReservoir`](@ref).
+
+Its cost is the `spillage_cost` of the `PowerSystems.HydroReservoirCost`, per MWh.
+
+Docs abbreviation: ``s``
+"""
+struct HydroEnergySpillageVariable <: HydroReservoirCostVariable end
 
 """
 Struct to dispatch the creation of a slack variable for energy storage levels < target storage levels
+of a [`HydroEnergyModelReservoir`](@ref). The model adds it only when the `"energy_target"`
+attribute is `true`.
 
 Docs abbreviation: ``e^\\text{shortage}``
 """
-struct HydroEnergyShortageVariable <: VariableType end
+struct HydroEnergyShortageVariable <: HydroReservoirCostVariable end
 
 """
 Struct to dispatch the creation of a slack variable for energy storage levels > target storage levels
+of a [`HydroEnergyModelReservoir`](@ref). The model adds it only when the `"energy_target"`
+attribute is `true`.
 
 Docs abbreviation: ``e^\\text{surplus}``
 """
-struct HydroEnergySurplusVariable <: VariableType end
+struct HydroEnergySurplusVariable <: HydroReservoirCostVariable end
 
 """
 Struct to dispatch the creation of a slack variable for shortage on balance constraints
@@ -689,27 +723,73 @@ Docs abbreviation: ``e^\\text{budget}``
 struct HydroBudgetSlackVariable <: VariableType end
 
 """
-Struct to dispatch the creation of a slack variable for water storage levels < target storage levels.
-The slack is in the unit of the reservoir's level variable: m for `HEAD` reservoirs, km3 for volume reservoirs.
-`level_shortage_cost` is per m or per m3 of level data.
+Struct to dispatch the creation of a slack variable for head levels < target head levels of
+`HEAD` reservoirs, in m. `level_shortage_cost` is per m. See
+[`HydroWaterVolumeShortageVariable`](@ref) for volume reservoirs.
 
 Docs abbreviation: ``l^\\text{shortage}``
 """
-struct HydroWaterShortageVariable <: VariableType end
+struct HydroWaterShortageVariable <: HydroWaterTargetSlackVariable end
 
 """
-Struct to dispatch the creation of a slack variable for water storage levels > target storage levels.
-The slack is in the unit of the reservoir's level variable: m for `HEAD` reservoirs, km3 for volume reservoirs.
-`level_surplus_cost` is per m or per m3 of level data.
+Struct to dispatch the creation of a slack variable for head levels > target head levels of
+`HEAD` reservoirs, in m. `level_surplus_cost` is per m. See
+[`HydroWaterVolumeSurplusVariable`](@ref) for volume reservoirs.
 
 Docs abbreviation: ``l^\\text{surplus}``
 """
-struct HydroWaterSurplusVariable <: VariableType end
+struct HydroWaterSurplusVariable <: HydroWaterTargetSlackVariable end
+
+"""
+Struct to dispatch the creation of a slack variable for volumes < target volumes of
+`USABLE_VOLUME` and `TOTAL_VOLUME` reservoirs, in km3. `level_shortage_cost` is per m3. See
+[`HydroWaterShortageVariable`](@ref) for `HEAD` reservoirs.
+
+Docs abbreviation: ``v^\\text{shortage}``
+"""
+struct HydroWaterVolumeShortageVariable <: HydroWaterTargetSlackVariable end
+
+"""
+Struct to dispatch the creation of a slack variable for volumes > target volumes of
+`USABLE_VOLUME` and `TOTAL_VOLUME` reservoirs, in km3. `level_surplus_cost` is per m3. See
+[`HydroWaterSurplusVariable`](@ref) for `HEAD` reservoirs.
+
+Docs abbreviation: ``v^\\text{surplus}``
+"""
+struct HydroWaterVolumeSurplusVariable <: HydroWaterTargetSlackVariable end
+
+"""
+Struct to dispatch the creation of the slack variable of a
+[`ReservoirTargetFeedforward`](@ref) with a `HydroReservoirVolumeVariable` source: volume <
+target volume, in km3. The feedforward `penalty_cost` is per km3.
+
+Docs abbreviation: ``v^\\text{ff,shortage}``
+"""
+struct ReservoirVolumeTargetShortageVariable <: VariableType end
+
+"""
+Struct to dispatch the creation of the slack variable of a
+[`ReservoirTargetFeedforward`](@ref) with an `EnergyVariable` source: energy < target energy,
+in system base energy. It is separate from the formulation's
+[`HydroEnergyShortageVariable`](@ref), so its only cost is the feedforward `penalty_cost`.
+
+Docs abbreviation: ``e^\\text{ff,shortage}``
+"""
+struct ReservoirEnergyTargetShortageVariable <: VariableType end
 
 """
 Struct to dispatch the creation of a variable for turbined flow rate (in m3/s).
 """
 struct HydroTurbineFlowRateVariable <: VariableType end
+
+"""
+Struct to dispatch the creation of the common loading of a unit group of a
+`PSY.HydroPowerPlant`: the output every committed unit of the group carries. One variable
+per group, named `"<plant>__g<N>"`, keyed on `PSY.HydroPowerPlant`.
+
+See [`EqualUnitLoading`](@ref).
+"""
+struct UnitGroupLoadingVariable <: VariableType end
 IOM.fixed_when_inactive(::Type{HydroTurbineFlowRateVariable}) = true
 # Sparse entries are indexed (turbine, reservoir, t).
 IOM.component_axis(::Type{HydroTurbineFlowRateVariable}, ::SparseAxisArray) = 1
@@ -810,88 +890,15 @@ Auxiliary Variable for Storage Models that solve for total energy output
 struct StorageEnergyOutput <: AuxVariableType end
 
 #################################################################################
-# Hybrid System Variables
-#
-# Paired sibling variable types are parametric on `ReserveSide` (Discharge / Charge).
+# Hybrid Plant Variables
 #################################################################################
 
 """
-Abstract type for variables representing flows internal to a `PSY.HybridSystem`.
+Reserve held on one side of a `PSY.HybridPowerPlant` interconnection, per service.
+Parametric on [`ReserveSide`](@ref): `DischargeSide` is the side that gives power to the
+grid and `ChargeSide` the side that takes it.
 """
-abstract type AbstractHybridSubcomponentVariableType <: VariableType end
-
-"Active power dispatched by the thermal subcomponent of a hybrid system."
-struct HybridThermalActivePower <: AbstractHybridSubcomponentVariableType end
-
-"Active power dispatched by the renewable subcomponent of a hybrid system."
-struct HybridRenewableActivePower <: AbstractHybridSubcomponentVariableType end
-
-"""
-Active power on the storage subcomponent of a hybrid system. Parametric on
-[`ReserveSide`](@ref).
-"""
-struct HybridStorageSubcomponentPower{Sd <: ReserveSide} <:
-       AbstractHybridSubcomponentVariableType end
-
-"Binary reservation variable for the storage subcomponent of a hybrid system."
-struct HybridStorageReservation <: AbstractHybridSubcomponentVariableType end
-
-"""
-Non-negative slack variable bounding the absolute step change in charge or discharge
-power between consecutive time steps. Carried into the objective with a small fixed
-penalty when the hybrid `\"regularization\"` attribute is set.
-"""
-struct RegularizationVariable{Sd <: ReserveSide} <: AbstractHybridSubcomponentVariableType end
-
-"""
-Slack variable for the storage energy of a hybrid system being below its end-of-period
-target. Added when the hybrid `\"energy_target\"` attribute is set and penalized in the
-objective by the storage subcomponent's `energy_shortage_cost`.
-
-Docs abbreviation: ``e^{st-}``
-"""
-struct HybridEnergyShortageVariable <: VariableType end
-
-"""
-Slack variable for the storage energy of a hybrid system being above its end-of-period
-target. Added when the hybrid `\"energy_target\"` attribute is set and penalized in the
-objective by the storage subcomponent's `energy_surplus_cost`.
-
-Docs abbreviation: ``e^{st+}``
-"""
-struct HybridEnergySurplusVariable <: VariableType end
-
-"""
-Abstract type for hybrid reserve variables (both PCC-boundary and subcomponent).
-"""
-abstract type AbstractHybridReserveVariableType <: VariableType end
-
-"""
-Reserve quantity offered to the grid through one side of a hybrid PCC. Parametric on
-[`ReserveSide`](@ref).
-"""
-struct HybridPCCReserveVariable{Sd <: ReserveSide} <: AbstractHybridReserveVariableType end
-
-"""
-Abstract type for per-subcomponent reserve allocations inside a hybrid system
-that do not have a Discharge/Charge axis (thermal and renewable subcomponents).
-"""
-abstract type AbstractHybridSubcomponentInjectorReserveVariableType <:
-              AbstractHybridReserveVariableType end
-
-"Reserve allocated to the thermal subcomponent of a hybrid system."
-struct HybridThermalReserveVariable <: AbstractHybridSubcomponentInjectorReserveVariableType end
-
-"Reserve allocated to the renewable subcomponent of a hybrid system."
-struct HybridRenewableReserveVariable <:
-       AbstractHybridSubcomponentInjectorReserveVariableType end
-
-"""
-Reserve allocated to one side of a hybrid system's storage subcomponent. Parametric on
-[`ReserveSide`](@ref).
-"""
-struct HybridStorageSubcomponentReserveVariable{Sd <: ReserveSide} <:
-       AbstractHybridReserveVariableType end
+struct HybridPCCReserveVariable{Sd <: ReserveSide} <: VariableType end
 
 #################################################################################
 # G-1 Variables
@@ -950,11 +957,19 @@ should_write_resulting_value(::Type{HydroTurbineFlowRateVariable}) = false
 
 convert_output_to_natural_units(::Type{ActivePowerVariable}) = true
 convert_output_to_natural_units(::Type{PowerAboveMinimumVariable}) = true
+convert_output_to_natural_units(::Type{UnitGroupLoadingVariable}) = true
 convert_output_to_natural_units(::Type{ActivePowerInVariable}) = true
 convert_output_to_natural_units(::Type{ActivePowerOutVariable}) = true
+convert_output_to_natural_units(::Type{<:HybridPCCReserveVariable}) = true
 convert_output_to_natural_units(::Type{EnergyVariable}) = true
+convert_output_to_natural_units(::Type{HydroEnergySpillageVariable}) = true
+convert_output_to_natural_units(::Type{HydroEnergyShortageVariable}) = true
+convert_output_to_natural_units(::Type{HydroEnergySurplusVariable}) = true
+convert_output_to_natural_units(::Type{HydroBalanceShortageVariable}) = true
+convert_output_to_natural_units(::Type{HydroBalanceSurplusVariable}) = true
 # A budget slack is energy on the system base.
 convert_output_to_natural_units(::Type{HydroBudgetSlackVariable}) = true
+convert_output_to_natural_units(::Type{ReservoirEnergyTargetShortageVariable}) = true
 convert_output_to_natural_units(::Type{ReactivePowerVariable}) = true
 convert_output_to_natural_units(::Type{ActivePowerReserveVariable}) = true
 convert_output_to_natural_units(::Type{ServiceRequirementVariable}) = true
@@ -988,3 +1003,30 @@ convert_output_to_natural_units(::Type{InterfaceFlowSlackDown}) = true
 convert_output_to_natural_units(::Type{ActivePowerPumpVariable}) = true
 convert_output_to_natural_units(::Type{PostContingencyDeploymentVariable}) = true
 convert_output_to_natural_units(::Type{PostContingencyDeviationVariable}) = true
+
+"""
+Heat one HRSG of a `PSY.CombinedCycleBlock` allocates to one of its steam turbines (CA), in
+the block's energy input units per hour, with lower bound zero. Keyed on
+`PSY.CombinedCycleBlock`, one row per `"<block>__hrsg<N>__<steam turbine>"`. Created by
+[`SharedHRSGHeatBalance`](@ref).
+"""
+struct HRSGHeatAllocationVariable <: VariableType end
+
+"""
+Extra output a steam turbine (CA) of a `PSY.CombinedCycleBlock` makes from duct firing, in
+system base, with lower bound zero. Keyed on `PSY.CombinedCycleBlock`, one row per steam
+turbine with a `PSY.DuctFiring`. Created by [`SharedHRSGHeatBalance`](@ref).
+"""
+struct DuctFiringVariable <: VariableType end
+
+convert_output_to_natural_units(::Type{DuctFiringVariable}) = true
+
+"""
+One segment of a piecewise duct firing curve, in system base, between zero and the
+segment's width. Keyed on `PSY.CombinedCycleBlock` by `(steam turbine, segment, time)`;
+the segments sum to the [`DuctFiringVariable`](@ref). Created by
+[`SharedHRSGHeatBalance`](@ref).
+"""
+struct DuctFiringSegmentVariable <: SparseVariableType end
+
+should_write_resulting_value(::Type{DuctFiringSegmentVariable}) = false

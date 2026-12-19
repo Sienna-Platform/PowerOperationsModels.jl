@@ -188,7 +188,6 @@ end
     up = _km_meta(model, "Reserve3")
     down = _km_meta(model, "Reserve4")
     S = PSY.EnergyReservoirStorage
-    H = PSY.HybridSystem
     VSC = PSY.TwoTerminalVSCLine
     rows = [
         # A. One service.
@@ -196,27 +195,9 @@ end
         IOM.VariableKey(AncillaryServiceVariableDischarge, S, down) =>
             "Reserve4" => _km_q(),
         IOM.ExpressionKey(TotalReserveOffering, S, up) => "Reserve3" => _km_q(),
-        IOM.ExpressionKey(TotalReserveOffering, H, down) => "Reserve4" => _km_q(),
-        IOM.VariableKey(POM.HybridPCCReserveVariable{DischargeSide}, H, up) =>
-            "Reserve3" => _km_q("reserve_side" => "discharge"),
-        IOM.VariableKey(
-            POM.HybridStorageSubcomponentReserveVariable{ChargeSide},
-            H,
-            down,
-        ) =>
-            "Reserve4" => _km_q("reserve_side" => "charge"),
-        IOM.VariableKey(HybridThermalReserveVariable, H, up) => "Reserve3" => _km_q(),
-        IOM.VariableKey(HybridRenewableReserveVariable, H, down) =>
-            "Reserve4" => _km_q(),
-        IOM.ConstraintKey(HybridReserveAssignmentConstraint, H, up) =>
-            "Reserve3" => _km_q(),
-        IOM.ConstraintKey(HybridReserveBalanceConstraint, H, down) =>
-            "Reserve4" => _km_q(),
         IOM.ConstraintKey(ReserveCoverageConstraint, S, "$(up)_discharge") =>
             "Reserve3" => _km_q(),
         IOM.ConstraintKey(ReserveCoverageConstraintEndOfPeriod, S, "$(down)_charge") =>
-            "Reserve4" => _km_q(),
-        IOM.ConstraintKey(ReserveCoverageConstraint, H, "$(down)_charge") =>
             "Reserve4" => _km_q(),
         IOM.ConstraintKey(ReserveCoverageConstraintPerStep, S, "$(up)_discharge") =>
             "Reserve3" => _km_q(),
@@ -226,34 +207,17 @@ end
             "Reserve4" => _km_q(),
         # B. Reserve aggregation expressions.
         IOM.ExpressionKey(
-            POM.HybridPCCReserveExpression{PSY.ReserveDown, DeployedReserve, ChargeSide},
-            H,
+            POM.StorageReserveBalanceExpression{
+                PSY.ReserveDown,
+                DeployedReserve,
+                ChargeSide,
+            },
+            S,
         ) => _km_q(
             "reserve_direction" => "down",
             "reserve_scale" => "deployed",
             "reserve_side" => "charge",
         ),
-        # C. Hybrid types parametric on a side or a bound.
-        IOM.VariableKey(POM.HybridStorageSubcomponentPower{ChargeSide}, H) =>
-            _km_q("reserve_side" => "charge"),
-        IOM.VariableKey(POM.RegularizationVariable{DischargeSide}, H) =>
-            _km_q("reserve_side" => "discharge"),
-        IOM.ConstraintKey(POM.HybridStatusOnConstraint{DischargeSide}, H) =>
-            _km_q("reserve_side" => "discharge"),
-        IOM.ConstraintKey(POM.HybridStatusOnConstraint{ChargeSide}, H, "lb") =>
-            _km_q("reserve_side" => "charge", "bound" => "lower"),
-        IOM.ConstraintKey(POM.HybridStorageStatusOnConstraint{ChargeSide}, H) =>
-            _km_q("reserve_side" => "charge"),
-        IOM.ConstraintKey(
-            POM.HybridStorageReservePowerLimitConstraint{DischargeSide},
-            H,
-            "ub",
-        ) =>
-            _km_q("reserve_side" => "discharge", "bound" => "upper"),
-        IOM.ConstraintKey(POM.RegularizationConstraint{ChargeSide}, H, "lb") =>
-            _km_q("reserve_side" => "charge", "bound" => "lower"),
-        IOM.ConstraintKey(POM.HybridThermalOnVariableConstraint{IOM.UpperBound}, H) =>
-            _km_q("bound" => "upper"),
         # D. Network, branch, and converter keys.
         IOM.VariableKey(SystemBalanceSlackDown, PSY.ACBus, "P") =>
             _km_q("power" => "active"),

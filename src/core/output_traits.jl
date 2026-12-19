@@ -174,15 +174,7 @@ end
 @output_kind HVDCRectifierReactivePowerVariable "ReactivePower"
 @output_kind HVDCRectifierTapSettingVariable "Fraction"
 @output_kind HVDCToDCVoltage "Voltage"
-@output_kind HybridEnergyShortageVariable "ElectricalEnergy"
-@output_kind HybridEnergySurplusVariable "ElectricalEnergy"
 @output_kind <:HybridPCCReserveVariable "ActivePower"
-@output_kind HybridRenewableActivePower "ActivePower"
-@output_kind <:AbstractHybridReserveVariableType "ActivePower"
-@output_kind HybridStorageReservation "Dimensionless"
-@output_kind <:HybridStorageSubcomponentPower "ActivePower"
-@output_kind <:HybridStorageSubcomponentReserveVariable "ActivePower"
-@output_kind HybridThermalActivePower "ActivePower"
 @output_kind HydroBalanceShortageVariable "ElectricalEnergy"
 @output_kind HydroBalanceSurplusVariable "ElectricalEnergy"
 @output_kind HydroBudgetSlackVariable "ElectricalEnergy"
@@ -206,7 +198,6 @@ end
 @output_kind PostGeneratorContingencyFlowSlackLowerBound "ActivePower"
 @output_kind PostGeneratorContingencyFlowSlackUpperBound "ActivePower"
 @output_kind ReactivePowerVariable "ReactivePower"
-@output_kind <:RegularizationVariable "ActivePower"
 @output_kind RegulatedVoltageMagnitude "Voltage"
 @output_kind ReserveRequirementSlack "ActivePower"
 @output_kind ServiceRequirementVariable "ActivePower"
@@ -275,13 +266,10 @@ end
 @output_kind CostFunctionParameter "Money"
 @output_kind DeployedFractionParameter "Fraction"
 @output_kind EnergyBudgetTimeSeriesParameter "ElectricalEnergy"
-@output_kind EnergyCapacityTimeSeriesParameter "ElectricalEnergy"
 @output_kind EnergyLimitParameter "ElectricalEnergy"
 @output_kind EnergyTargetParameter "ElectricalEnergy"
 @output_kind EnergyTargetTimeSeriesParameter "ElectricalEnergy"
 @output_kind FromToFlowLimitParameter "ActivePower"
-@output_kind HybridElectricLoadTimeSeriesParameter "ActivePower"
-@output_kind HybridRenewableActivePowerTimeSeriesParameter "ActivePower"
 @output_kind HydroUsageLimitParameter "ElectricalEnergy"
 # Energy-model label; see WaterSpillageVariable.
 @output_kind InflowTimeSeriesParameter "ActivePower"
@@ -309,7 +297,6 @@ end
 ################################################################################
 @output_kind BThetaBranchFlow "ActivePower"
 @output_kind EnergyBalanceExpression "ElectricalEnergy"
-@output_kind <:HybridPCCReserveExpression "ActivePower"
 @output_kind HydroServedReserveDownExpression "ActivePower"
 @output_kind HydroServedReserveUpExpression "ActivePower"
 @output_kind InterfaceTotalFlow "ActivePower"
@@ -325,7 +312,6 @@ end
 @output_kind TotalHydroPowerReservoirOutgoing "ActivePower"
 @output_kind TotalReserveOffering "ActivePower"
 @output_kind TotalSpillageFlowRateReservoirIncoming "VolumeFlowRate"
-@output_kind TotalSpillagePowerReservoirIncoming "ActivePower"
 
 ################################################################################
 # Constraints (duals)
@@ -369,14 +355,6 @@ end
 @output_kind HVDCRectifierPowerCalculationConstraint "CostPerEnergy"
 @output_kind HVDCVSCApparentPowerLimitConstraint "CostPerEnergy"
 @output_kind HVDCVSCConverterPowerConstraint "CostPerEnergy"
-@output_kind HybridEnergyAssetBalanceConstraint "CostPerEnergy"
-@output_kind HybridEnergyTargetConstraint "CostPerEnergy"
-@output_kind HybridRenewableActivePowerLimitConstraint "CostPerEnergy"
-@output_kind HybridRenewableReserveLimitConstraint "CostPerEnergy"
-@output_kind HybridReserveAssignmentConstraint "CostPerEnergy"
-@output_kind HybridReserveBalanceConstraint "CostPerEnergy"
-@output_kind HybridStorageBalanceConstraint "CostPerEnergy"
-@output_kind HybridThermalReserveLimitConstraint "CostPerEnergy"
 @output_kind ImportExportBudgetConstraint "CostPerEnergy"
 @output_kind InputActivePowerVariableLimitsConstraint "CostPerEnergy"
 @output_kind InterfaceFlowLimit "CostPerEnergy"
@@ -442,11 +420,6 @@ end
 @output_kind StorageRegularizationConstraintDischarge "CostPerEnergy"
 @output_kind StorageTotalReserveConstraint "CostPerEnergy"
 @output_kind TurbinePowerOutputConstraint "CostPerEnergy"
-@output_kind <:HybridStatusOnConstraint "CostPerEnergy"
-@output_kind <:HybridStorageReservePowerLimitConstraint "CostPerEnergy"
-@output_kind <:HybridStorageStatusOnConstraint "CostPerEnergy"
-@output_kind <:HybridThermalOnVariableConstraint "CostPerEnergy"
-@output_kind <:RegularizationConstraint "CostPerEnergy"
 # Duals of constraints that are not energy balances: status and duration duals are money,
 # water duals are cost per volume or per level, the others are normalized.
 @output_kind AngleDifferenceConstraint "Dimensionless"
@@ -524,16 +497,6 @@ for T in (
     HVDCRectifierPowerCalculationConstraint,
     HVDCVSCApparentPowerLimitConstraint,
     HVDCVSCConverterPowerConstraint,
-    HybridEnergyAssetBalanceConstraint,
-    HybridRenewableActivePowerLimitConstraint,
-    HybridRenewableReserveLimitConstraint,
-    HybridReserveAssignmentConstraint,
-    HybridReserveBalanceConstraint,
-    HybridStatusOnConstraint,
-    HybridStorageReservePowerLimitConstraint,
-    HybridStorageStatusOnConstraint,
-    HybridThermalOnVariableConstraint,
-    HybridThermalReserveLimitConstraint,
     InterfaceFlowLimit,
     LineFlowBoundConstraint,
     LinkedReserveOfferConstraint,
@@ -565,7 +528,6 @@ for T in (
     RampLimitConstraint,
     RangeLimitConstraint,
     RealizedShiftedLoadMinimumBoundConstraint,
-    RegularizationConstraint,
     RegulationLimitsConstraint,
     RequirementConstraint,
     ReserveChargeConstraint,
@@ -628,8 +590,6 @@ for T in (
     EnergyShortageVariableLimitsConstraint,
     EnergyTargetConstraint,
     FeedForwardHydroUsageLimitConstraint,
-    HybridEnergyTargetConstraint,
-    HybridStorageBalanceConstraint,
     ImportExportBudgetConstraint,
     ReserveCompleteCoverageConstraint,
     ReserveCompleteCoverageConstraintEndOfPeriod,

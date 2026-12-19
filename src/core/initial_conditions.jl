@@ -34,8 +34,7 @@ The simulation update reads `TimeDurationOff`.
 """
 struct InitialTimeDurationOff <: InitialConditionType end
 """
-Initial condition for the energy level of a storage device, a hybrid system, or a hydro
-reservoir. The model build takes the level from the component data. The simulation update
+Initial condition for the energy level of a storage device or a hydro reservoir. The model build takes the level from the component data. The simulation update
 reads `EnergyVariable`.
 """
 struct InitialEnergyLevel <: InitialConditionType end

@@ -41,34 +41,25 @@ function _shunt_susceptance_limits(d::PSY.FACTSControlDevice)
 end
 
 # Non-dispatched susceptance (pu, system base) for FixedShuntAdmittance.
-# SwitchedAdmittance: the engaged susceptance, `solved_admittance` when the solved case
-# carries one and the engaged blocks otherwise. FACTSControlDevice: the reactive-power
-# setpoint at unity voltage (Q = b·V² = b at V = 1 pu), converted to system base like the
-# max_shunt_current band.
+# SwitchedAdmittance: the engaged susceptance, `admittance_setting` when the data carries one
+# and the engaged blocks otherwise. FACTSControlDevice: no fixed value, since the data has
+# no reactive power setpoint.
 function _fixed_shunt_susceptance(d::PSY.SwitchedAdmittance)
-    solved = PSY.get_solved_admittance(d)
-    solved === nothing || return solved
+    setting = PSY.get_admittance_setting(d)
+    setting === nothing || return setting
     engaged = PSY.get_number_engaged(d)
     incr = PSY.get_Y_increase(d)
     return sum(engaged[i] * imag(incr[i]) for i in eachindex(engaged); init = 0.0)
 end
 
 function _fixed_shunt_susceptance(d::PSY.FACTSControlDevice)
-    s_base = PSY.get_base_power(d)
-    if !isfinite(s_base) || iszero(s_base)
-        error(
-            "FACTSControlDevice $(PSY.get_name(d)) has zero/invalid system base power; ",
-            "cannot convert the reactive-power setpoint to per unit",
-        )
-    end
-    b = PSY.get_reactive_power_required(d) / s_base
-    if !isfinite(b)
-        error(
-            "FACTSControlDevice $(PSY.get_name(d)) has a non-finite reactive-power ",
-            "setpoint; cannot fix its susceptance",
-        )
-    end
-    return b
+    throw(
+        IS.ConflictingInputsError(
+            "FACTSControlDevice $(PSY.get_name(d)) has no reactive power setpoint in the " *
+            "data, so a fixed susceptance is undefined. Use a formulation with a " *
+            "susceptance variable.",
+        ),
+    )
 end
 
 #################################################################################

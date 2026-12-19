@@ -30,6 +30,40 @@ function _per_step_minimum(
     return values.data .* get_multiplier_array(param_container)[name, :].data
 end
 
+# One step of `_per_step_minimum`, without building the whole horizon.
+function _step_minimum(
+    container::OptimizationContainer,
+    ::Type{P},
+    d::V,
+    static_min::Float64,
+    t::Int,
+)::Float64 where {P <: AbstractMinActivePowerParameter, V <: PSY.Component}
+    has_container_key(container, P, V) || return static_min
+    param_container = get_parameter(container, P, V)
+    name = PSY.get_name(d)
+    haskey(get_attributes(param_container).component_name_to_ts_uuid, name) ||
+        return static_min
+    return get_parameter_column_refs(param_container, name)[t] *
+           get_multiplier_array(param_container)[name, t]
+end
+
+"""
+Minimum active power of `d` at time step `t`, read like [`min_active_power_values`](@ref).
+"""
+function min_active_power_value(
+    container::OptimizationContainer,
+    d::PSY.Component,
+    t::Int,
+)::Float64
+    return _step_minimum(
+        container,
+        MinActivePowerTimeSeriesParameter,
+        d,
+        PSY.get_active_power_limits(d, u"SU").min,
+        t,
+    )
+end
+
 """
 Minimum active power of `d` at each time step. The value comes from the
 [`MinActivePowerTimeSeriesParameter`](@ref) series when `d` has one. Otherwise it is the
@@ -375,7 +409,7 @@ function _set_min_power_variable_bounds!(
         name = PSY.get_name(d)
         pmin = min_active_power_values(container, d)
         upper = PSY.get_active_power_limits(d, u"SU").max - minimum(pmin)
-        start = max(0.0, PSY.get_active_power(d, u"SU") - first(pmin))
+        start = max(0.0, initial_active_power(d) - first(pmin))
         for t in time_steps
             JuMP.set_upper_bound(variable[name, t], upper)
             IOM.set_start_value!(container, variable[name, t], start)
@@ -542,7 +576,7 @@ function _status_before_horizon(
 end
 
 function _status_from_initial_power(d::PSY.Component)
-    if PSY.get_active_power(d, u"SU") > 0.0
+    if initial_active_power(d) > 0.0
         return 1.0
     end
     return 0.0
@@ -699,7 +733,11 @@ function check_first_step_shutdown!(
     ::Type{T},
     devices::Vector{V},
     model::DeviceModel{V, W},
-) where {T <: RampConstraint, V <: PSY.ThermalGen, W <: AbstractThermalUnitCommitment}
+) where {
+    T <: RampConstraint,
+    V <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
+    W <: Union{AbstractThermalUnitCommitment, AbstractLogicalUnitCommitment},
+}
     get_use_slacks(model) && return
     has_container_key(container, InjectorStatusParameter, V) || return
     has_container_key(container, T, V, "dn") || return

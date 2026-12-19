@@ -1313,42 +1313,4 @@ end
             log,
         )
     end
-
-    # A hybrid build does not run the parameter step, so the test calls the objective hook
-    # directly. The method throws before it reads the container.
-    @testset "hybrid subcomponent" begin
-        sys = PSB.build_system(PSITestSystems, "c_sys5")
-        _, curve = _thermal_with_plain_curve!(sys)
-        bus = first(PSY.get_components(PSY.ACBus, sys))
-        hybrid = PSY.HybridSystem(;
-            name = "plain_hybrid",
-            available = true,
-            status = PSY.OperationalStates.ONLINE,
-            bus = bus,
-            active_power = 1.0,
-            reactive_power = 0.0,
-            base_power = 100.0,
-            operation_cost = PSY.MarketBidCost(nothing),
-            storage = _build_hybrid_storage(bus, 4.0, 2.0, 0.93, 0.93),
-            interconnection_impedance = 0.0 + 0.0im,
-            interconnection_rating = nothing,
-            input_active_power_limits = (min = 0.0, max = 10.0),
-            output_active_power_limits = (min = 0.0, max = 10.0),
-            reactive_power_limits = nothing,
-            input_basis = u"CU",
-        )
-        error_message = try
-            IOM.add_variable_cost_to_objective!(
-                build_test_container(sys, 1:1), POM.HybridRenewableActivePower, hybrid,
-                curve, POM.HybridDispatchWithReserves, 1.0)
-            ""
-        catch err
-            sprint(showerror, err)
-        end
-        @test occursin("ArgumentError", error_message)
-        @test occursin(
-            "not supported for HybridSystem $(PSY.get_name(hybrid)): the subcomponents",
-            error_message,
-        )
-    end
 end

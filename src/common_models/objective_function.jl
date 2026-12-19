@@ -214,7 +214,7 @@ function _add_compact_fuel_curve!(
     container::OptimizationContainer,
     ::Type{T},
     component::V,
-    cost_function::PSY.FuelCurve,
+    cost_function::PSY.EnergyInputCurve,
     ::Type{U},
     units_scaling_multiplier::Float64,
 ) where {
@@ -234,8 +234,8 @@ function _add_compact_fuel_curve!(
             U,
             IS.get_proportional_term(data),
             units_scaling_multiplier,
-            IS.get_fuel_cost(cost_function),
-            FuelCostExpression,
+            IS.get_energy_input_cost(cost_function),
+            IOM.energy_input_cost_expression(cost_function),
         )
     end
     return
@@ -317,7 +317,7 @@ function add_variable_cost_to_objective!(
     container::OptimizationContainer,
     ::Type{T},
     component::V,
-    cost_function::PSY.FuelCurve{IS.LinearCurve},
+    cost_function::PSY.EnergyInputCurve{IS.LinearCurve},
     ::Type{U},
     units_scaling_multiplier::Float64,
 ) where {
@@ -340,7 +340,7 @@ function add_variable_cost_to_objective!(
     container::OptimizationContainer,
     ::Type{T},
     component::V,
-    cost_function::PSY.FuelCurve{IS.QuadraticCurve},
+    cost_function::PSY.EnergyInputCurve{IS.QuadraticCurve},
     ::Type{U},
     units_scaling_multiplier::Float64,
 ) where {
@@ -361,7 +361,7 @@ end
 
 #################################################################################
 # Curtailment cost for renewable generation
-# Renewables, and the renewable unit of a HybridSystem, can specify a `curtailment_cost`
+# Renewables can specify a `curtailment_cost`
 # field on their operation cost. It is the dollar value of available power that is not
 # dispatched in each time step:
 #     cost(t) = price * dt * (offer_max(t) - dispatch(t))
@@ -371,10 +371,7 @@ end
 #################################################################################
 
 _curtailment_unit(d::PSY.RenewableGen) = d
-_curtailment_unit(d::PSY.HybridSystem) = PSY.get_renewable_unit(d)
 _availability_parameter(::Type{<:PSY.RenewableGen}) = ActivePowerTimeSeriesParameter
-_availability_parameter(::Type{<:PSY.HybridSystem}) =
-    HybridRenewableActivePowerTimeSeriesParameter
 
 # Resolve the operating-point upper bound for a renewable at time t. Falls back to the
 # static max_active_power when no time-series parameter has been registered.
@@ -383,7 +380,7 @@ function _renewable_offer_max(
     component::C,
     name::String,
     t::Int,
-) where {C <: Union{PSY.RenewableGen, PSY.HybridSystem}}
+) where {C <: PSY.RenewableGen}
     unit = _curtailment_unit(component)
     P = _availability_parameter(C)
     has_container_key(container, P, C) ||
@@ -408,7 +405,7 @@ function _add_curtailment_cost!(
     ::Type{U},
 ) where {
     T <: VariableType,
-    C <: Union{PSY.RenewableGen, PSY.HybridSystem},
+    C <: PSY.RenewableGen,
     U <: AbstractDeviceFormulation,
 }
     value_curve = PSY.get_value_curve(cost_function)
@@ -445,7 +442,7 @@ end
 # treat as no-op rather than erroring so renewables with PWL/other costs still build.
 _add_curtailment_cost!(
     ::OptimizationContainer, ::Type{<:VariableType},
-    ::Union{PSY.RenewableGen, PSY.HybridSystem},
+    ::PSY.RenewableGen,
     ::PSY.OperationalCost, ::Type{<:AbstractDeviceFormulation}) = nothing
 
 #################################################################################
@@ -470,9 +467,9 @@ add_proportional_cost!(
 } = add_proportional_cost_maybe_time_variant!(container, U, devices, V)
 
 """
-Iterate the device set and route the `curtailment_cost` of each renewable, or of each
-hybrid renewable unit, into `CurtailmentCostExpression`. Devices whose operation cost has no `curtailment_cost`
-field, or where the field is `nothing`, are skipped.
+Iterate the device set and route the `curtailment_cost` of each renewable into
+`CurtailmentCostExpression`. Devices whose operation cost has no `curtailment_cost` field, or
+where the field is `nothing`, are skipped.
 """
 function add_curtailment_cost!(
     container::OptimizationContainer,
@@ -481,7 +478,7 @@ function add_curtailment_cost!(
     ::Type{U},
 ) where {
     T <: VariableType,
-    V <: Union{PSY.RenewableGen, PSY.HybridSystem},
+    V <: PSY.RenewableGen,
     U <: AbstractDeviceFormulation,
 }
     for d in devices
@@ -506,8 +503,12 @@ function add_proportional_cost!(
     model::DeviceModel{U, F},
 ) where {
     T <: Union{RateofChangeConstraintSlackUp, RateofChangeConstraintSlackDown},
-    U <: Union{PSY.ThermalGen, PSY.HydroGen},
-    F <: Union{AbstractThermalFormulation, AbstractHydroFormulation},
+    U <: Union{PSY.ThermalGen, PSY.HydroGen, PSY.LogicalGenerationUnit},
+    F <: Union{
+        AbstractThermalFormulation,
+        AbstractHydroFormulation,
+        AbstractLogicalUnitFormulation,
+    },
 }
     rate = get_slack_penalty(model) * IOM.get_resolution_in_hours(container)
     variable = get_variable(container, T, U)
@@ -556,22 +557,6 @@ function IOM.add_variable_cost_to_objective!(
     return
 end
 
-# The subcomponents of a hybrid system share one block container, keyed (name, k, t). The
-# hybrid constructor does not call the parameter step, so the objective step rejects it.
-function IOM.add_variable_cost_to_objective!(
-    ::OptimizationContainer,
-    ::Type{<:VariableType},
-    component::PSY.HybridSystem,
-    ::PSY.CostCurve{<:PSY.TimeSeriesPiecewiseIncrementalCurve},
-    ::Type{<:AbstractDeviceFormulation},
-    ::Float64,
-)
-    _throw_unsupported_ts_cost_curve(
-        component,
-        "the subcomponents share one block container.",
-    )
-end
-
 function add_vom_cost_to_objective!(
     container::OptimizationContainer,
     ::Type{T},
@@ -583,6 +568,31 @@ function add_vom_cost_to_objective!(
     return
 end
 
+# Interim refusal until POM converts price units at ingestion (#577): an energy input price
+# must be in USD per the curve's own energy input unit.
+# Only thermal and hydro costs hold a curve that may be an `EnergyInputCurve`.
+check_energy_input_cost_units(::String, ::PSY.OperationalCost) = nothing
+check_energy_input_cost_units(owner::String, cost::PSY.ThermalGenerationCost) =
+    check_energy_input_cost_units(owner, PSY.get_variable_operation_cost(cost))
+check_energy_input_cost_units(owner::String, cost::PSY.HydroGenerationCost) =
+    check_energy_input_cost_units(owner, PSY.get_variable_operation_cost(cost))
+check_energy_input_cost_units(::String, ::PSY.ProductionVariableCostCurve) = nothing
+function check_energy_input_cost_units(owner::String, curve::PSY.EnergyInputCurve)
+    energy_input_units = PSY.get_energy_input_units(curve)
+    cost_units = PSY.get_energy_input_cost_units(curve)
+    if cost_units != IS.CommodityUnits.USD / energy_input_units
+        throw(
+            IS.ConflictingInputsError(
+                "$owner prices its energy input in $cost_units but its curve counts " *
+                "$energy_input_units; PowerOperationsModels needs USD per " *
+                "$energy_input_units until it converts price units " *
+                "(Sienna-Platform/PowerOperationsModels.jl#577)",
+            ),
+        )
+    end
+    return
+end
+
 function add_variable_cost_per_device!(
     container::OptimizationContainer,
     ::Type{U},
@@ -590,6 +600,7 @@ function add_variable_cost_per_device!(
     ::Type{V},
 ) where {U <: VariableType, V <: AbstractDeviceFormulation}
     op_cost = PSY.get_operation_cost(d)
+    check_energy_input_cost_units("$(nameof(typeof(d))) $(PSY.get_name(d))", op_cost)
     add_variable_cost_to_objective!(container, U, d, op_cost, V)
     add_vom_cost_to_objective!(container, U, d, op_cost, V)
     return

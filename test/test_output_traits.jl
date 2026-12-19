@@ -121,29 +121,12 @@ end
 
 # `get_all_concrete_subtypes` skips parametric key types: instantiate them per side.
 const PARAMETRIC_KEY_TYPES = [
-    POM.HybridStorageSubcomponentPower{POM.DischargeSide},
-    POM.HybridStorageSubcomponentPower{POM.ChargeSide},
-    POM.RegularizationVariable{POM.DischargeSide},
-    POM.RegularizationVariable{POM.ChargeSide},
     POM.HybridPCCReserveVariable{POM.DischargeSide},
     POM.HybridPCCReserveVariable{POM.ChargeSide},
-    POM.HybridStorageSubcomponentReserveVariable{POM.DischargeSide},
-    POM.HybridStorageSubcomponentReserveVariable{POM.ChargeSide},
-    POM.HybridStatusOnConstraint{POM.DischargeSide},
-    POM.HybridStatusOnConstraint{POM.ChargeSide},
-    POM.HybridThermalOnVariableConstraint{IOM.UpperBound},
-    POM.HybridThermalOnVariableConstraint{IOM.LowerBound},
-    POM.HybridStorageStatusOnConstraint{POM.DischargeSide},
-    POM.HybridStorageStatusOnConstraint{POM.ChargeSide},
-    POM.HybridStorageReservePowerLimitConstraint{POM.DischargeSide},
-    POM.HybridStorageReservePowerLimitConstraint{POM.ChargeSide},
-    POM.RegularizationConstraint{POM.DischargeSide},
-    POM.RegularizationConstraint{POM.ChargeSide},
 ]
 
 # Families that declare their traits on the `UnionAll` (`Type{<:...}`).
-const PARAMETRIC_KEY_FAMILIES =
-    [POM.HybridPCCReserveExpression, POM.StorageReserveBalanceExpression]
+const PARAMETRIC_KEY_FAMILIES = [POM.StorageReserveBalanceExpression]
 
 _is_parametric(::UnionAll) = true
 _is_parametric(::DataType) = false
@@ -212,8 +195,7 @@ end
     # Rows at one step in power, current, voltage, or angle.
     for T in (POM.CopperPlateBalanceConstraint, POM.FlowRateConstraint,
         POM.PostContingencyFlowRateConstraint, POM.ActivePowerVariableLimitsConstraint,
-        POM.RequirementConstraint, POM.AngleDifferenceConstraint,
-        POM.HybridStatusOnConstraint{POM.ChargeSide})
+        POM.RequirementConstraint, POM.AngleDifferenceConstraint)
         @test IOM.dual_scales_with_resolution(T)
     end
     # Rows in energy, volume, or level, and status rows.

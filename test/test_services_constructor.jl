@@ -1430,8 +1430,8 @@ end
     transform_single_time_series!(sys_rts_da, Hour(24), Hour(1))
     interchange1 = AreaInterchange(;
         name = "interchange1_2",
+        scheduled_transfer = 100.0,
         available = true,
-        active_power_flow = 100.0,
         flow_limits = (from_to = 1.0, to_from = 1.0),
         from_area = get_component(Area, sys_rts_da, "1"),
         to_area = get_component(Area, sys_rts_da, "2"),
@@ -1439,8 +1439,8 @@ end
     )
     interchange2 = AreaInterchange(;
         name = "interchange1_3",
+        scheduled_transfer = 100.0,
         available = true,
-        active_power_flow = 100.0,
         flow_limits = (from_to = 1.0, to_from = 1.0),
         from_area = get_component(Area, sys_rts_da, "1"),
         to_area = get_component(Area, sys_rts_da, "3"),
@@ -1448,8 +1448,8 @@ end
     )
     interchange3 = AreaInterchange(;
         name = "interchange3_2",
+        scheduled_transfer = 100.0,
         available = true,
-        active_power_flow = 100.0,
         flow_limits = (from_to = 1.0, to_from = 1.0),
         from_area = get_component(Area, sys_rts_da, "3"),
         to_area = get_component(Area, sys_rts_da, "2"),
@@ -1526,8 +1526,8 @@ end
     transform_single_time_series!(sys_rts_da, Hour(24), Hour(1))
     interchange1 = AreaInterchange(;
         name = "interchange1_2",
+        scheduled_transfer = 100.0,
         available = true,
-        active_power_flow = 100.0,
         flow_limits = (from_to = 1.0, to_from = 1.0),
         from_area = get_component(Area, sys_rts_da, "1"),
         to_area = get_component(Area, sys_rts_da, "2"),
@@ -1535,8 +1535,8 @@ end
     )
     interchange2 = AreaInterchange(;
         name = "interchange1_3",
+        scheduled_transfer = 100.0,
         available = true,
-        active_power_flow = 100.0,
         flow_limits = (from_to = 1.0, to_from = 1.0),
         from_area = get_component(Area, sys_rts_da, "1"),
         to_area = get_component(Area, sys_rts_da, "3"),
@@ -1544,8 +1544,8 @@ end
     )
     interchange3 = AreaInterchange(;
         name = "interchange3_2",
+        scheduled_transfer = 100.0,
         available = true,
-        active_power_flow = 100.0,
         flow_limits = (from_to = 1.0, to_from = 1.0),
         from_area = get_component(Area, sys_rts_da, "3"),
         to_area = get_component(Area, sys_rts_da, "2"),
@@ -2589,8 +2589,8 @@ end
     transform_single_time_series!(sys_rts_da, Hour(24), Hour(1))
     interchange1 = AreaInterchange(;
         name = "interchange1_2",
+        scheduled_transfer = 100.0,
         available = true,
-        active_power_flow = 100.0,
         flow_limits = (from_to = 1.0, to_from = 1.0),
         from_area = get_component(Area, sys_rts_da, "1"),
         to_area = get_component(Area, sys_rts_da, "2"),
@@ -2598,8 +2598,8 @@ end
     )
     interchange2 = AreaInterchange(;
         name = "interchange1_3",
+        scheduled_transfer = 100.0,
         available = true,
-        active_power_flow = 100.0,
         flow_limits = (from_to = 1.0, to_from = 1.0),
         from_area = get_component(Area, sys_rts_da, "1"),
         to_area = get_component(Area, sys_rts_da, "3"),

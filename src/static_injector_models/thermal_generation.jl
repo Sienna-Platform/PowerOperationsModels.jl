@@ -10,19 +10,23 @@ function create_temporary_cost_function_in_system_per_unit(
 end
 
 function create_temporary_cost_function_in_system_per_unit(
-    original_cost_function::PSY.FuelCurve,
+    original_cost_function::PSY.EnergyInputCurve,
     new_data::PSY.PiecewiseLinearData,
 )
     # Keyword form: the fixed and time-series fuel cost are separate, mutually
     # exclusive fields, so carry both through unchanged.
-    return PSY.FuelCurve(;
+    return PSY.EnergyInputCurve(;
         value_curve = PSY.PiecewisePointCurve(new_data),
         power_units = PSY.SU,
-        fuel_units = IS.get_fuel_units(original_cost_function),
-        fuel_cost = PSY.get_fuel_cost(original_cost_function),
-        fuel_cost_time_series = IS.get_fuel_cost_time_series(original_cost_function),
-        startup_fuel_offtake = IS.LinearCurve(0.0),  # default of 0
+        energy_input_units = IS.get_energy_input_units(original_cost_function),
+        energy_input_cost = PSY.get_energy_input_cost(original_cost_function),
+        energy_input_cost_units = PSY.get_energy_input_cost_units(original_cost_function),
+        energy_input_cost_time_series = IS.get_energy_input_cost_time_series(
+            original_cost_function,
+        ),
+        startup_energy_input_offtake = IS.LinearCurve(0.0),  # default of 0
         vom_cost = PSY.get_vom_cost(original_cost_function),
+        energy_input_type = IS.get_energy_input_type(original_cost_function),
     )
 end
 
@@ -47,20 +51,20 @@ offline_reserve_in_range_ub(::Type{<:AbstractThermalUnitCommitment}) = false
 
 ############## ActivePowerVariable, ThermalGen ####################
 get_variable_binary(::Type{ActivePowerVariable}, ::Type{<:PSY.ThermalGen}, ::Type{<:AbstractThermalFormulation}) = false
-get_variable_warm_start_value(::Type{ActivePowerVariable}, d::PSY.ThermalGen, ::Type{<:AbstractThermalFormulation}) = PSY.get_active_power(d, u"SU")
+get_variable_warm_start_value(::Type{ActivePowerVariable}, d::PSY.ThermalGen, ::Type{<:AbstractThermalFormulation}) = initial_active_power(d)
 get_variable_lower_bound(::Type{ActivePowerVariable}, d::PSY.ThermalGen, ::Type{<:AbstractThermalFormulation}) = is_must_run(d) ? PSY.get_active_power_limits(d, u"SU").min : 0.0
 get_variable_upper_bound(::Type{ActivePowerVariable}, d::PSY.ThermalGen, ::Type{<:AbstractThermalFormulation}) = PSY.get_active_power_limits(d, u"SU").max
 get_variable_lower_bound(::Type{ActivePowerVariable}, d::PSY.ThermalGen, ::Type{ThermalDispatchNoMin}) = 0.0
 
 ############## PowerAboveMinimumVariable, ThermalGen ####################
 get_variable_binary(::Type{PowerAboveMinimumVariable}, ::Type{<:PSY.ThermalGen}, ::Type{<:AbstractThermalFormulation}) = false
-get_variable_warm_start_value(::Type{PowerAboveMinimumVariable}, d::PSY.ThermalGen, ::Type{<:AbstractCompactUnitCommitment}) = max(0.0, PSY.get_active_power(d, u"SU") - PSY.get_active_power_limits(d, u"SU").min)
+get_variable_warm_start_value(::Type{PowerAboveMinimumVariable}, d::PSY.ThermalGen, ::Type{<:AbstractCompactUnitCommitment}) = max(0.0, initial_active_power(d) - PSY.get_active_power_limits(d, u"SU").min)
 get_variable_lower_bound(::Type{PowerAboveMinimumVariable}, d::PSY.ThermalGen, ::Type{<:AbstractThermalFormulation}) = 0.0
 get_variable_upper_bound(::Type{PowerAboveMinimumVariable}, d::PSY.ThermalGen, ::Type{<:AbstractThermalFormulation}) = PSY.get_active_power_limits(d, u"SU").max - PSY.get_active_power_limits(d, u"SU").min
 
 ############## ReactivePowerVariable, ThermalGen ####################
 get_variable_binary(::Type{ReactivePowerVariable}, ::Type{<:PSY.ThermalGen}, ::Type{<:AbstractThermalFormulation}) = false
-get_variable_warm_start_value(::Type{ReactivePowerVariable}, d::PSY.ThermalGen, ::Type{<:AbstractThermalFormulation}) = PSY.get_reactive_power(d, u"SU")
+get_variable_warm_start_value(::Type{ReactivePowerVariable}, d::PSY.ThermalGen, ::Type{<:AbstractThermalFormulation}) = initial_reactive_power(d)
 get_variable_lower_bound(::Type{ReactivePowerVariable}, d::PSY.ThermalGen, ::Type{<:AbstractThermalFormulation}) = PSY.get_reactive_power_limits(d, u"SU").min
 get_variable_upper_bound(::Type{ReactivePowerVariable}, d::PSY.ThermalGen, ::Type{<:AbstractThermalFormulation}) = PSY.get_reactive_power_limits(d, u"SU").max
 
@@ -117,11 +121,11 @@ get_expression_multiplier(::Type{OnStatusParameter}, ::Type{ActivePowerBalance},
 #################### Initial Conditions for models ###############
 initial_condition_default(::DeviceStatus, d::PSY.ThermalGen, ::AbstractThermalFormulation) = is_online(d) ? 1.0 : 0.0
 initial_condition_variable(::DeviceStatus, d::PSY.ThermalGen, ::AbstractThermalFormulation) = OnVariable()
-initial_condition_default(::DevicePower, d::PSY.ThermalGen, ::AbstractThermalFormulation) = PSY.get_active_power(d, u"SU")
+initial_condition_default(::DevicePower, d::PSY.ThermalGen, ::AbstractThermalFormulation) = initial_active_power(d)
 initial_condition_variable(::DevicePower, d::PSY.ThermalGen, ::AbstractThermalFormulation) = ActivePowerVariable()
 # The initial power above the minimum uses the first minimum of the ramp rows: the minimum of
 # the first step, or the first in-service minimum when the unit is out at the first step.
-initial_condition_default(::DeviceAboveMinPower, d::PSY.ThermalGen, ::AbstractThermalFormulation, container::OptimizationContainer) = max(0.0, PSY.get_active_power(d, u"SU") - first(ramp_minimum_values(container, d)))
+initial_condition_default(::DeviceAboveMinPower, d::PSY.ThermalGen, ::AbstractThermalFormulation, container::OptimizationContainer) = max(0.0, initial_active_power(d) - first(ramp_minimum_values(container, d)))
 initial_condition_variable(::DeviceAboveMinPower, d::PSY.ThermalGen, ::AbstractCompactUnitCommitment) = PowerAboveMinimumVariable()
 initial_condition_variable(::DeviceAboveMinPower, d::PSY.ThermalGen, ::ThermalCompactDispatch) = PowerAboveMinimumVariable()
 initial_condition_variable(::InitialTimeDurationOn, d::PSY.ThermalGen, ::AbstractThermalFormulation) = OnVariable()
@@ -134,7 +138,7 @@ function proportional_cost(container::OptimizationContainer, cost::PSY.ThermalGe
 end
 # Is the OnVariable proportional term's *rate* time-varying? For ThermalGenerationCost
 # that rate is `onvar_cost + vom_constant + fixed`; only `onvar_cost` can vary, and
-# only for FuelCurve{Linear/Quadratic} (static or TS), where it equals
+# only for EnergyInputCurve{Linear/Quadratic} (static or TS), where it equals
 # `constant_term * fuel_cost_at_t`. PWL FuelCurves have `onvar_cost ≡ 0`, and
 # CostCurves have no `_onvar_cost` overload — both statically invariant here.
 IOM.is_time_variant_proportional(cost::PSY.ThermalGenerationCost) =
@@ -142,18 +146,18 @@ IOM.is_time_variant_proportional(cost::PSY.ThermalGenerationCost) =
 
 _onvar_is_time_variant(::PSY.ProductionVariableCostCurve) = false
 _onvar_is_time_variant(
-    curve::PSY.FuelCurve{<:Union{
+    curve::PSY.EnergyInputCurve{<:Union{
         PSY.LinearCurve, PSY.QuadraticCurve,
         PSY.TimeSeriesLinearCurve, PSY.TimeSeriesQuadraticCurve,
     }},
 ) = IS.is_time_series_backed(curve)
 
-# Only a time-series-backed `FuelCurve` reads `FuelCostParameter`, so only its unit gets a row.
+# Only a time-series-backed `EnergyInputCurve` reads `FuelCostParameter`, so only its unit gets a row.
 _reads_fuel_cost_parameter(d::PSY.ThermalGen) =
     _reads_fuel_cost_parameter(PSY.get_operation_cost(d))
 _reads_fuel_cost_parameter(cost::PSY.ThermalGenerationCost) =
     _reads_fuel_cost_parameter(PSY.get_variable_operation_cost(cost))
-_reads_fuel_cost_parameter(curve::PSY.FuelCurve) = IS.is_time_series_backed(curve)
+_reads_fuel_cost_parameter(curve::PSY.EnergyInputCurve) = IS.is_time_series_backed(curve)
 _reads_fuel_cost_parameter(::PSY.ProductionVariableCostCurve) = false
 _reads_fuel_cost_parameter(::PSY.OperationalCost) = false
 
@@ -196,19 +200,19 @@ function onvar_cost(container::OptimizationContainer, cost::PSY.ThermalGeneratio
     return _onvar_cost(container, PSY.get_variable_operation_cost(cost), d, t)
 end
 
-function _onvar_cost(::OptimizationContainer, cost_function::PSY.FuelCurve{PSY.PiecewisePointCurve}, d::PSY.ThermalGen, ::Int)
+function _onvar_cost(::OptimizationContainer, cost_function::PSY.EnergyInputCurve{PSY.PiecewisePointCurve}, d::Union{PSY.ThermalGen, PSY.LogicalGenerationUnit}, ::Int)
     # OnVariableCost is included in the Point itself for PiecewisePointCurve
     return 0.0
 end
 
-function _onvar_cost(::OptimizationContainer, cost_function::PSY.FuelCurve{PSY.PiecewiseIncrementalCurve}, d::PSY.ThermalGen, ::Int)
+function _onvar_cost(::OptimizationContainer, cost_function::PSY.EnergyInputCurve{PSY.PiecewiseIncrementalCurve}, d::Union{PSY.ThermalGen, PSY.LogicalGenerationUnit}, ::Int)
     # Input at min is used to transform to InputOutputCurve
     return 0.0
 end
 
 # this one implementation is thermal-specific, and requires the component.
 # (well, really just the name of the component.)
-function _onvar_cost(container::OptimizationContainer, cost_function::Union{PSY.FuelCurve{PSY.LinearCurve}, PSY.FuelCurve{PSY.QuadraticCurve}}, d::T, t::Int) where {T <: PSY.ThermalGen}
+function _onvar_cost(container::OptimizationContainer, cost_function::Union{PSY.EnergyInputCurve{PSY.LinearCurve}, PSY.EnergyInputCurve{PSY.QuadraticCurve}}, d::T, t::Int) where {T <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit}}
     value_curve = PSY.get_value_curve(cost_function)
     cost_component = PSY.get_function_data(value_curve)
     # In Unit/h
@@ -220,7 +224,7 @@ function _onvar_cost(container::OptimizationContainer, cost_function::Union{PSY.
         name = PSY.get_name(d)
         return constant_term * parameter_array[name, t] * parameter_multiplier[name, t]
     else
-        return constant_term * PSY.get_fuel_cost(cost_function)
+        return constant_term * PSY.get_energy_input_cost(cost_function)
     end
 end
 
@@ -884,8 +888,8 @@ function add_constraints!(
     model::DeviceModel{U, V},
     network_model::NetworkModel{X},
 ) where {
-    U <: PSY.ThermalGen,
-    V <: AbstractThermalUnitCommitment,
+    U <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
+    V <: Union{AbstractThermalUnitCommitment, AbstractLogicalUnitCommitment},
     X <: AbstractNetworkModel,
 }
     time_steps = get_time_steps(container)
@@ -1061,8 +1065,14 @@ function _read_status_series(
     container::OptimizationContainer,
     ::Type{T},
     devices::Vector{V},
-    model::DeviceModel{V, <:AbstractThermalUnitCommitment},
-) where {T <: StatusScheduleTimeSeriesParameter, V <: PSY.ThermalGen}
+    model::DeviceModel{
+        V,
+        <:Union{AbstractThermalUnitCommitment, AbstractLogicalUnitCommitment},
+    },
+) where {
+    T <: StatusScheduleTimeSeriesParameter,
+    V <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
+}
     windows = Dict{String, Vector{Tuple{Dates.DateTime, Vector{Float64}}}}()
     ts_names = get_time_series_names(model)
     haskey(ts_names, T) || return windows
@@ -1144,8 +1154,11 @@ validating every stored window. Do nothing for a series no device carries.
 function add_status_schedule_parameters!(
     container::OptimizationContainer,
     devices::Vector{V},
-    model::DeviceModel{V, <:AbstractThermalUnitCommitment},
-) where {V <: PSY.ThermalGen}
+    model::DeviceModel{
+        V,
+        <:Union{AbstractThermalUnitCommitment, AbstractLogicalUnitCommitment},
+    },
+) where {V <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit}}
     commitment_windows =
         _read_status_series(container, CommitmentStatusTimeSeriesParameter, devices, model)
     status_windows =
@@ -1311,7 +1324,7 @@ function _calculate_time_durations!(
     initial_conditions,
     ::Type{T},
     counts_on::Bool,
-) where {T <: PSY.ThermalGen}
+) where {T <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit}}
     status = get_component_statuses(container, T)
     time_steps = get_time_steps(container)
     # Without a commitment variable every unit is must-run.
@@ -2033,7 +2046,10 @@ function add_constraints!(
     ::Vector{U},
     ::DeviceModel{U, V},
     ::NetworkModel{<:AbstractNetworkModel},
-) where {U <: PSY.ThermalGen, V <: AbstractThermalUnitCommitment}
+) where {
+    U <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
+    V <: Union{AbstractThermalUnitCommitment, AbstractLogicalUnitCommitment},
+}
     parameters = built_for_recurrent_solves(container)
     resolution = get_resolution(container)
     # Use getter functions that don't require creating the keys here
@@ -2117,7 +2133,10 @@ function add_to_objective_function!(
     devices::Vector{T},
     device_model::DeviceModel{T, U},
     ::Type{<:AbstractNetworkModel},
-) where {T <: PSY.ThermalGen, U <: AbstractThermalUnitCommitment}
+) where {
+    T <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
+    U <: Union{AbstractThermalUnitCommitment, AbstractLogicalUnitCommitment},
+}
     add_variable_cost!(container, ActivePowerVariable, devices, U)
     add_start_up_cost!(container, StartVariable, devices, U)
     add_shut_down_cost!(container, StopVariable, devices, U)
@@ -2203,7 +2222,10 @@ function add_to_objective_function!(
     devices::Vector{T},
     device_model::DeviceModel{T, U},
     ::Type{<:AbstractNetworkModel},
-) where {T <: PSY.ThermalGen, U <: AbstractThermalDispatchFormulation}
+) where {
+    T <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
+    U <: Union{AbstractThermalDispatchFormulation, AbstractLogicalUnitDispatch},
+}
     add_variable_cost!(container, ActivePowerVariable, devices, U)
     if get_use_slacks(device_model)
         add_proportional_cost!(
@@ -2262,6 +2284,46 @@ function add_to_objective_function!(
 end
 
 """
+The breakpoints a thermal unit's piecewise weights are built on under formulation `F`: the
+curve's own points. See the `ThermalDispatchNoMin` method.
+"""
+pwl_breakpoints(
+    data::PSY.PiecewiseLinearData,
+    ::String,
+    ::Type{<:AbstractDeviceFormulation},
+) = data
+
+"""
+`ThermalDispatchNoMin` lets a unit run down to zero output, so a curve that starts above
+zero gets a first point at zero output, on the extension of its first segment.
+"""
+function pwl_breakpoints(
+    data::PSY.PiecewiseLinearData,
+    name::String,
+    ::Type{ThermalDispatchNoMin},
+)
+    if iszero(first(PSY.get_x_coords(data)))
+        return data
+    end
+    y_zero = zero_output_value(data)
+    if y_zero < 0.0
+        error(
+            "Added zero intercept has negative cost for generator $(name). Consider using other formulation or improve data.",
+        )
+    end
+    intercept_point = (x = 0.0, y = y_zero + IOM.COST_EPSILON)
+    breakpoints = PSY.PiecewiseLinearData(vcat(intercept_point, PSY.get_points(data)))
+    @assert PSY.is_convex(breakpoints)
+    return breakpoints
+end
+
+# The value at zero output on the extension of the first segment.
+function zero_output_value(data::PSY.PiecewiseLinearData)
+    x_first = first(PSY.get_x_coords(data))
+    return first(PSY.get_y_coords(data)) - first(PSY.get_slopes(data)) * x_first
+end
+
+"""
 Add PWL cost terms for ThermalDispatchNoMin formulation.
 Rejects non-convex or negative-slope PWL data since ThermalDispatchNoMin
 cannot use SOS-2 formulations.
@@ -2271,7 +2333,7 @@ function IOM.add_pwl_term_lambda!(
     component::T,
     cost_function::Union{
         PSY.CostCurve{PSY.PiecewisePointCurve},
-        PSY.FuelCurve{PSY.PiecewisePointCurve},
+        PSY.EnergyInputCurve{PSY.PiecewisePointCurve},
     },
     ::Type{U},
     ::Type{V},
@@ -2301,19 +2363,12 @@ function IOM.add_pwl_term_lambda!(
         x_first = round(x_coords[1]; digits = 3)
         y_first = round(y_coords[1]; digits = 3)
         slope_first = round(slopes[1]; digits = 3)
-        guess_y_zero = y_coords[1] - slopes[1] * x_coords[1]
+        y_zero = round(zero_output_value(data); digits = 3)
         @warn(
-            "PWL has no 0.0 intercept for generator $(name). First point is given at (x = $(x_first), y = $(y_first)). Adding a first intercept at (x = 0.0, y = $(round(guess_y_zero, digits = 3)) to have equal initial slope $(slope_first)"
+            "PWL has no 0.0 intercept for generator $(name). First point is given at (x = $(x_first), y = $(y_first)). Adding a first intercept at (x = 0.0, y = $(y_zero)) to have equal initial slope $(slope_first)"
         )
-        if guess_y_zero < 0.0
-            error(
-                "Added zero intercept has negative cost for generator $(name). Consider using other formulation or improve data.",
-            )
-        end
-        intercept_point = (x = 0.0, y = guess_y_zero + IOM.COST_EPSILON)
-        data = PSY.PiecewiseLinearData(vcat(intercept_point, PSY.get_points(data)))
-        @assert PSY.is_convex(data)
     end
+    data = pwl_breakpoints(data, name, V)
 
     time_steps = IOM.get_time_steps(container)
     pwl_cost_expressions = Vector{JuMP.AffExpr}(undef, time_steps[end])
@@ -2382,8 +2437,8 @@ function add_constraints!(
     model::DeviceModel{V, W},
     ::NetworkModel{X},
 ) where {
-    V <: PSY.ThermalGen,
-    W <: AbstractThermalUnitCommitment,
+    V <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
+    W <: Union{AbstractThermalUnitCommitment, AbstractLogicalUnitCommitment},
     X <: AbstractNetworkModel,
 }
     offline = _offline_reserve_awards(container, model, V)

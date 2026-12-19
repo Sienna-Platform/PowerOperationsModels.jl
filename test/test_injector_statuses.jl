@@ -278,8 +278,8 @@ _hydro_sys() =
     _schedule_outage!(sys, turbine, _out_at(3:5))
     model = _built_model(_hydro_template(), sys)
     ref = _built_model(_hydro_template(), _hydro_sys())
-    inflow = _mult(model, InflowTimeSeriesParameter, PSY.HydroReservoir)
-    ref_inflow = _mult(ref, InflowTimeSeriesParameter, PSY.HydroReservoir)
+    inflow = _mult(model, HydroEnergyInflowTimeSeriesParameter, PSY.HydroReservoir)
+    ref_inflow = _mult(ref, HydroEnergyInflowTimeSeriesParameter, PSY.HydroReservoir)
     @test axes(inflow) == axes(ref_inflow)
     @test inflow.data == ref_inflow.data
     @test any(!iszero, inflow.data)
@@ -1281,32 +1281,34 @@ function _pf_model(sys)
     return model
 end
 
-@testset "Power flow in the loop and the outputs see an out load as out" begin
-    sys = _c_sys5_uc()
-    load = first(_sorted(PSY.PowerLoad, sys))
-    name = PSY.get_name(load)
-    _schedule_outage!(sys, load, _out_at(3:5))
-    model = _pf_model(sys)
-    container = _container(model)
-    key = IOM.ParameterKey(ActivePowerTimeSeriesParameter, PSY.PowerLoad)
-    demand = IOM.lookup_value(container, key)
-    outputs = IOM.read_parameter(
-        IOM.OptimizationProblemOutputs(model),
-        "ActivePowerTimeSeriesParameter__PowerLoad";
-        table_format = TableFormat.WIDE,
-    )[
-        !,
-        name,
-    ]
-    for t in 1:_n_steps(model)
-        out = t in 3:5
-        @test iszero(demand[name, t]) == out
-        @test iszero(outputs[t]) == out
-    end
-    pf = IOM.get_aux_variable(container, POM.PowerFlowBranchActivePowerFromTo, PSY.Line)
-    flows = IOM.lookup_value(container, IOM.ExpressionKey(POM.PTDFBranchFlow, PSY.Line))
-    for t in 1:_n_steps(model)
-        @test maximum(abs(pf[n, t] - flows[n, t]) for n in axes(pf, 1)) < 1e-9
+if RUN_POWER_FLOW_TESTS
+    @testset "Power flow in the loop and the outputs see an out load as out" begin
+        sys = _c_sys5_uc()
+        load = first(_sorted(PSY.PowerLoad, sys))
+        name = PSY.get_name(load)
+        _schedule_outage!(sys, load, _out_at(3:5))
+        model = _pf_model(sys)
+        container = _container(model)
+        key = IOM.ParameterKey(ActivePowerTimeSeriesParameter, PSY.PowerLoad)
+        demand = IOM.lookup_value(container, key)
+        outputs = IOM.read_parameter(
+            IOM.OptimizationProblemOutputs(model),
+            "ActivePowerTimeSeriesParameter__PowerLoad";
+            table_format = TableFormat.WIDE,
+        )[
+            !,
+            name,
+        ]
+        for t in 1:_n_steps(model)
+            out = t in 3:5
+            @test iszero(demand[name, t]) == out
+            @test iszero(outputs[t]) == out
+        end
+        pf = IOM.get_aux_variable(container, POM.PowerFlowBranchActivePowerFromTo, PSY.Line)
+        flows = IOM.lookup_value(container, IOM.ExpressionKey(POM.PTDFBranchFlow, PSY.Line))
+        for t in 1:_n_steps(model)
+            @test maximum(abs(pf[n, t] - flows[n, t]) for n in axes(pf, 1)) < 1e-9
+        end
     end
 end
 
@@ -1320,10 +1322,11 @@ function _compact_uc_objective(; feedforward, fuel = false)
         PSY.set_operation_cost!(
             unit,
             PSY.ThermalGenerationCost(;
-                variable_operation_cost = PSY.FuelCurve(;
+                variable_operation_cost = PSY.EnergyInputCurve(;
                     value_curve = PSY.LinearCurve(17.0),
-                    fuel_units = PSY.MMBtu,
-                    fuel_cost = 2.5,
+                    energy_input_units = PSY.MMBtu,
+                    energy_input_cost_units = u"USD" / PSY.MMBtu,
+                    energy_input_cost = 2.5,
                 ),
                 fixed = PSY.get_fixed(cost),
                 start_up = PSY.get_start_up(cost),
@@ -1586,6 +1589,7 @@ const _APPROVED_FREE_WHILE_OUT = Dict{DataType, Set{DataType}}(
     @test free == _APPROVED_FREE_WHILE_OUT
     # The reservoir has no status: its spill stays free while its turbine is out.
     @test !IOM.fixed_when_inactive(POM.WaterSpillageVariable)
+    @test !IOM.fixed_when_inactive(POM.HydroEnergySpillageVariable)
 end
 
 # "available" at 0 takes a unit out of service, reserves included; "status" OFFLINE only keeps

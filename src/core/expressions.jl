@@ -81,12 +81,6 @@ turbine's output is divided by its efficiency, so the reservoir gives up more th
 struct TotalHydroPowerReservoirOutgoing <: ExpressionType end
 
 """
-Expression for [`PowerSystems.HydroReservoir](@extref) that keep track
-of total spillage power into a reservoir, from all the upstream reservoirs connected to it
-"""
-struct TotalSpillagePowerReservoirIncoming <: ExpressionType end
-
-"""
 Expression for [`PowerSystems.HydroReservoir`](@extref) that keep track
 of total water flow turbined into a reservoir, from all the upstream turbines connected to it
 """
@@ -117,24 +111,20 @@ of the energy balance for the system in medium term planning
 struct EnergyBalanceExpression <: ExpressionType end
 
 #################################################################################
-# Energy Storage / Hybrid Reserve Aggregation Expressions
+# Energy Storage Reserve Aggregation Expressions
 #
-# A single parametric family covers both the hybrid PCC boundary aggregation
-# (HybridPCCReserveExpression) and the storage-subcomponent balance aggregation
-# (StorageReserveBalanceExpression). The three axes are:
+# The storage balance aggregation (StorageReserveBalanceExpression) has three axes:
 #   D <: ReserveDirection : Up | Down
 #   S <: ReserveScale     : UnscaledReserve (multiplier 1.0)
 #                         | DeployedReserve (multiplier = get_deployed_fraction(s))
-#   Sd <: ReserveSide     : DischargeSide   (PCC "Out" / storage "Discharge")
-#                         | ChargeSide      (PCC "In"  / storage "Charge")
+#   Sd <: ReserveSide     : DischargeSide | ChargeSide
 #################################################################################
 
 """
-Per-device, per-service aggregation of the reserve quantity offered by a storage device
-(or the storage subcomponent of a hybrid system). One container is created per service
-participated in, and the per-component reserve variables (charging + discharging) are
-summed into it. Consumed by [`HybridReserveBalanceConstraint`](@ref) and used as the
-right-hand side of the system-level reserve balance.
+Per-device, per-service aggregation of the reserve quantity offered by a storage device. One
+container is created per service participated in, and the per-component reserve variables
+(charging + discharging) are summed into it. Used as the right-hand side of the system-level
+reserve balance.
 """
 struct TotalReserveOffering <: ExpressionType end
 
@@ -145,15 +135,7 @@ abstract type ReserveAggregationExpression{
 } <: ExpressionType end
 
 """
-Hybrid-boundary aggregation of reserve quantities offered through the discharge (out) and
-charge (in) sides of a `PSY.HybridSystem`.
-"""
-struct HybridPCCReserveExpression{D, S, Sd} <:
-       ReserveAggregationExpression{D, S, Sd} end
-
-"""
-Aggregation of reserve variables allocated to the storage subcomponent of a hybrid system
-(or a standalone storage device).
+Aggregation of reserve variables allocated to a storage device.
 """
 struct StorageReserveBalanceExpression{D, S, Sd} <:
        ReserveAggregationExpression{D, S, Sd} end
@@ -193,9 +175,6 @@ should_write_resulting_value(::Type{TotalHydroFlowRateReservoirOutgoing}) = true
 should_write_resulting_value(::Type{TotalHydroFlowRateTurbineOutgoing}) = true
 
 should_write_resulting_value(::Type{<:StorageReserveBalanceExpression}) = true
-should_write_resulting_value(
-    ::Type{HybridPCCReserveExpression{D, DeployedReserve, Sd}},
-) where {D <: PSY.ReserveDirection, Sd <: ReserveSide} = true
 
 # Method extensions for unit conversion
 convert_output_to_natural_units(::Type{InterfaceTotalFlow}) = true

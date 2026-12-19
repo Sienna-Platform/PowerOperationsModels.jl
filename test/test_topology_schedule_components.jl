@@ -105,7 +105,7 @@ end
     hvdc = PSY.TwoTerminalGenericHVDCLine(;
         name = "hvdc_tie",
         available = true,
-        active_power_flow = 0.0,
+        active_power_setpoint = 0.0,
         rating = 2.0,
         rating_from = 2.0,
         rating_to = 2.0,

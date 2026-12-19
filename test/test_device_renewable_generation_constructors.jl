@@ -265,7 +265,7 @@ end
 @testset "Renewable FixedOutput reactive power follows power factor (issue #381)" begin
     c_sys5_re = PSB.build_system(PSITestSystems, "c_sys5_re")
     wind = get_component(RenewableDispatch, c_sys5_re, "WindBusA")
-    set_power_factor!(wind, 0.8)
+    set_power_factor_setpoint!(wind, 0.8)
     device_model = DeviceModel(RenewableDispatch, FixedOutput)
     model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_re)
     mock_construct_device!(model, device_model)
@@ -284,7 +284,7 @@ end
 @testset "Renewable constant power factor uses tan(acos(pf)) (issue #381)" begin
     c_sys5_re = PSB.build_system(PSITestSystems, "c_sys5_re")
     wind = get_component(RenewableDispatch, c_sys5_re, "WindBusA")
-    set_power_factor!(wind, 0.8)
+    set_power_factor_setpoint!(wind, 0.8)
     device_model = DeviceModel(RenewableDispatch, RenewableConstantPowerFactor)
     model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_re)
     mock_construct_device!(model, device_model)
@@ -297,9 +297,12 @@ end
 @testset "Renewable reactive power errors on power factor 0" begin
     for formulation in (FixedOutput, RenewableConstantPowerFactor)
         c_sys5_re = PSB.build_system(PSITestSystems, "c_sys5_re")
-        set_power_factor!(get_component(RenewableDispatch, c_sys5_re, "WindBusA"), 0.0)
+        set_power_factor_setpoint!(
+            get_component(RenewableDispatch, c_sys5_re, "WindBusA"),
+            0.0,
+        )
         model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_re)
-        @test_throws r"WindBusA has power_factor = 0" mock_construct_device!(
+        @test_throws r"WindBusA has power_factor_setpoint = 0" mock_construct_device!(
             model,
             DeviceModel(RenewableDispatch, formulation),
         )

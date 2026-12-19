@@ -601,7 +601,7 @@ wiring **both** the above-minimum variable and the commitment status into `Activ
 | `ThermalCompactUnitCommitment`                                   | as above                                                                                                                    | as above **+ `RampConstraint` + `DurationConstraint`**                                                                                                           |
 | `ThermalMultiStartUnitCommitment` (`PSY.ThermalMultiStart` only) | compact set **+ `ColdStartVariable`, `WarmStartVariable`, `HotStartVariable`**                                              | as above **+ `StartupTimeLimitTemperatureConstraint` (`"hot"`/`"warm"`), `StartTypeConstraint`, `StartupInitialConditionConstraint`, `ActiveRangeICConstraint`** |
 
-All nine implement both a `<:AbstractNetworkModel` and a `<:AbstractActivePowerModel` method, so all
+All nine thermal formulations implement both a `<:AbstractNetworkModel` and a `<:AbstractActivePowerModel` method, so all
 eleven network models are supported. The active-power method simply omits `ReactivePowerVariable`,
 the `ReactivePowerBalance` wiring, and `ReactivePowerVariableLimitsConstraint`.
 
@@ -668,6 +668,21 @@ A unit under unit commitment that carries both series is off wherever either one
 A must-run unit reads only `"available"`: it has no `OnVariable`, so it stays committed at `"status"` `OFFLINE` steps where it is available.
 The `"available"` series takes the values 0 and 1, and any other value fails the build.
 
+## [LogicalGenerationUnit Formulations](@id LogicalGenerationUnit-Formulations)
+
+Four formulations for `PSY.LogicalGenerationUnit`, each building the same model as its thermal counterpart:
+
+| Abstract                        | Concrete                        | Thermal counterpart             |
+|:------------------------------- |:------------------------------- |:------------------------------- |
+| `AbstractLogicalUnitDispatch`   | `LogicalUnitBasicDispatch`      | `ThermalBasicDispatch`          |
+| `AbstractLogicalUnitDispatch`   | `LogicalUnitStandardDispatch`   | `ThermalStandardDispatch`       |
+| `AbstractLogicalUnitCommitment` | `LogicalUnitBasicCommitment`    | `ThermalBasicUnitCommitment`    |
+| `AbstractLogicalUnitCommitment` | `LogicalUnitStandardCommitment` | `ThermalStandardUnitCommitment` |
+
+Variables, constraints, metas and network support match the thermal counterpart.
+A multi-stage start-up offer (`PSY.StartUpStages`) collapses to its costliest (cold) stage per start under the commitment formulations, and the dispatch formulations charge no start-up.
+Unlike thermal units, logical units do not log the "Multi-start costs detected" warning for such offers.
+
 ## [RenewableGen Formulations](@id PowerSystems.RenewableGen-Formulations)
 
 | Formulation                    | Variables                                      | Constraints                                                                                                                                                                                                 |
@@ -705,13 +720,17 @@ per MWh, whatever the model resolution.
 
 ### On `PSY.HydroReservoir`
 
-| Formulation                 | Variables                                                                                                                                               | Constraints                                                                                                                                                                   |
-|:--------------------------- |:------------------------------------------------------------------------------------------------------------------------------------------------------- |:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `HydroEnergyModelReservoir` | `EnergyVariable`, `WaterSpillageVariable`, `HydroEnergyShortage`/`SurplusVariable`, `HydroBudgetSlackVariable` (when `use_slacks` and `"hydro_budget"`) | `EnergyBalanceConstraint`; optional `EnergyTargetConstraint`, `EnergyBudgetConstraint`                                                                                        |
-| `HydroWaterModelReservoir`  | `HydroReservoirHeadVariable`, `HydroReservoirVolumeVariable`, `WaterSpillageVariable`, water shortage/surplus                                           | `ReservoirInventoryConstraint`, `ReservoirLevelLimitConstraint` (`"ub"`/`"lb"`), `ReservoirHeadToVolumeConstraint`; optional `WaterTargetConstraint`, `WaterBudgetConstraint` |
+| Formulation                 | Variables                                                                                                                                                                                                               | Constraints                                                                                                                                                                                                                                                                           |
+|:--------------------------- |:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `HydroEnergyModelReservoir` | `EnergyVariable`, `HydroEnergySpillageVariable`, `HydroEnergyShortage`/`SurplusVariable` (with `"energy_target"`), `HydroBudgetSlackVariable` (when `use_slacks` and `"hydro_budget"`)                                  | `EnergyBalanceConstraint` (reservoirs in no cascade), `HydroCascadeEnergyBalanceConstraint` (one row for each cascade); optional `EnergyTargetConstraint`, `EnergyBudgetConstraint`                                                                                                   |
+| `HydroWaterModelReservoir`  | `HydroReservoirHeadVariable`, `HydroReservoirVolumeVariable`, `WaterSpillageVariable`; with `"hydro_target"`, `HydroWaterShortage`/`SurplusVariable` (`HEAD`) and `HydroWaterVolumeShortage`/`SurplusVariable` (volume) | `ReservoirInventoryConstraint`, `ReservoirLevelLimitConstraint` (`HEAD`) and `ReservoirVolumeLimitConstraint` (volume) (`"ub"`/`"lb"`), `ReservoirHeadToVolumeConstraint`; optional `WaterTargetConstraint` (`HEAD`), `WaterVolumeTargetConstraint` (volume), `WaterBudgetConstraint` |
 
 Under `HydroWaterModelReservoir` the volume variable is in km3, level data is in m3 (volume reservoirs) or m (`HEAD` reservoirs), and flows are in m3/s.
-`WaterTargetConstraint` targets the volume of `USABLE_VOLUME` and `TOTAL_VOLUME` reservoirs and the head of `HEAD` reservoirs.
+Each key type has one unit, so the target and limit types split by the level data type of the reservoir.
+`WaterTargetConstraint`, `ReservoirLevelLimitConstraint`, `WaterTargetTimeSeriesParameter`, and the `HydroWaterShortage`/`SurplusVariable` slacks hold the head (m) of `HEAD` reservoirs.
+`WaterVolumeTargetConstraint`, `ReservoirVolumeLimitConstraint`, `WaterVolumeTargetTimeSeriesParameter`, and the `HydroWaterVolumeShortage`/`SurplusVariable` slacks hold the volume (km3) of `USABLE_VOLUME` and `TOTAL_VOLUME` reservoirs.
+A type with no reservoir of its level data type gets no container.
+The inflow and spillage types split by formulation: `InflowTimeSeriesParameter` and `WaterSpillageVariable` are m3/s under `HydroWaterModelReservoir`; `HydroEnergyInflowTimeSeriesParameter` and `HydroEnergySpillageVariable` are power on the system base under `HydroEnergyModelReservoir`. The `spillage_cost` of a `HydroReservoirCost` is per MWh under `HydroEnergyModelReservoir` and per (m3/s)·h under `HydroWaterModelReservoir`: the cost of a spillage of 1 m3/s for one hour, not the cost per m3.
 
 ### On `PSY.HydroTurbine` / `PSY.HydroPumpTurbine`
 
@@ -727,6 +746,8 @@ withdrawal. The three water-flow turbine formulations are collected by the union
 `HydroTurbineWaterFormulation`.
 `TurbineFlowLimitConstraint` rows exist only for turbines with `outflow_limits`, so a dual on it needs at least one such turbine.
 Under `HydroTurbineBilinearDispatch`, a turbine without `outflow_limits` builds with unbounded flow variables in the bilinear power rows, which can make the solve slow or fail; the build log warns once per device model, so provide the limits. The reservoir level limits bound the head (for a volume reservoir, through the head-to-volume row).
+
+A hydro reserve award is a capacity product. It counts against the power limits of the unit, and the reservoir does not supply its deployment. Issue 573 tracks reserves limited by stored water. The water turbine formulations still reject service models. A run-of-river unit with an `ActivePowerTimeSeriesParameter` has that series as its G-1 headroom at each step; other hydro units keep their nameplate maximum.
 
 `HydroDispatchRunOfRiver`, `HydroTurbineEnergyDispatch` and `HydroPumpEnergyDispatch` add
 `RampConstraint` rows for a unit with ramp limits. With `"reservation" => true`,
@@ -764,9 +785,10 @@ one warning per device model that sets these attributes. A target with zero shor
 hard and can make a step infeasible: give the reservoir a nonzero `level_shortage_cost`, set
 the attribute to `false`, or pass the limit with a feedforward.
 
-## Storage and Hybrid Formulations
+## Storage Formulations
 
-There is exactly one concrete storage formulation and one concrete hybrid formulation.
+There is exactly one concrete storage formulation.
+A hybrid plant is a plant formulation, [`SharedInterconnection`](@ref plant_formulations), on top of the device models of its members.
 
 ### [`StorageDispatchWithReserves`](@id storage_math_model)
 
@@ -784,24 +806,16 @@ problem from the initial storage level in its data.
 | Argument | `ActivePowerInVariable`, `ActivePowerOutVariable`, `EnergyVariable`, `StorageEnergyOutput` (aux), `ReactivePowerVariable` (AC only); `ReservationVariable` if reserving; energy-target and cycling slacks if enabled; `InitialEnergyLevel` initial condition; `ActivePowerBalance ← ActivePowerOutVariable` (+1) and `← ActivePowerInVariable` (−1) |
 | Model    | `Output`/`InputActivePowerVariableLimitsConstraint`, `StateofChargeLimitsConstraint`, `EnergyBalanceConstraint`; optional `StateofChargeTargetConstraint`, `StorageCyclingCharge`/`Discharge`, regularization constraints; with services, the reserve coverage / charge / discharge constraints                                                     |
 
-### `HybridDispatchWithReserves`
-
-A single PCC with optional thermal, renewable, storage and load subcomponents. Attributes:
-`"reservation"`, `"storage_reservation"` (both default `true`), `"energy_target"`,
-`"regularization"` (default `false`). One constructor pair covers all eleven network models; the
-reactive-power pieces are added conditionally.
-
 ### The reserve trait axes
 
-Storage and hybrid reserve *expressions* are parametrized on three axes rather than duplicated as
+Storage reserve *expressions* are parametrized on three axes rather than duplicated as
 sibling singletons:
 
   - **Direction** — `PSY.ReserveUp` / `PSY.ReserveDown`
   - **Scale** — [`UnscaledReserve`](@ref) (raw multiplier) / [`DeployedReserve`](@ref) (scaled by `deployed_fraction`). Attach a `"deployed_fraction"` profile to the reserve to make the fraction vary over the horizon; the scalar field then scales that profile, and the profile alone applies no scaling until the scalar is set. The profile is a left-hand-side parameter ([`DeployedFractionParameter`](@ref)), written into constraints as fixed coefficients, so a simulation rebuilds the model every step: `rebuild_model` is switched to `true` with a warning.
   - **Side** — [`DischargeSide`](@ref) / [`ChargeSide`](@ref)
 
-giving eight instantiations each of `StorageReserveBalanceExpression{D,S,Sd}` and
-`HybridPCCReserveExpression{D,S,Sd}`. `Unscaled` is used for *assignment* constraints (what may be
+giving eight instantiations of `StorageReserveBalanceExpression{D,S,Sd}`. `Unscaled` is used for *assignment* constraints (what may be
 offered); `Deployed` for *energy-affecting* constraints (state-of-charge balance, cycling,
 regularization).
 
@@ -881,6 +895,93 @@ The parameter values are constant within a single build; updating them across so
 sampling, countdown projection) is simulation-runtime functionality that lives outside this
 package.
 
+## [Plant Formulations](@id plant_formulations)
+
+A plant formulation couples the devices a `PSY.PowerPlant` supplemental attribute groups.
+It owns no device: the device models build as they always do, and the plant adds its own variables and rows on top.
+Attach one with `set_plant_model!(template, CombinedCycleBlock, SharedHRSGHeatBalance)`.
+
+`SharedHRSGHeatBalance` models a `PSY.CombinedCycleBlock`.
+Each HRSG pools the heat recovered from the fuel of its committed CTs, and each steam turbine (CA) draws the heat its HEAT `EnergyInputCurve` needs from the HRSGs that feed it.
+Every plant variable and row is keyed on `PSY.CombinedCycleBlock`.
+
+| Piece                               | Rows                                                                                                              |
+|:----------------------------------- |:----------------------------------------------------------------------------------------------------------------- |
+| `HRSGHeatAllocationVariable`        | ``q_{s,h,t} \ge 0``, one per HRSG and steam turbine it feeds                                                      |
+| `DuctFiringVariable`                | ``d_{s,t} \ge 0``, one per steam turbine with a `PSY.DuctFiring`                                                  |
+| `HRSGHeatBalanceConstraint`         | ``\sum_s q_{s,h,t} \le \sum_{g \in G_h} (\eta F_{g,t} - \ell_0 u_{g,t} - \ell_1 p_{g,t})``                        |
+| `SteamHeatDrawConstraint`           | ``\sum_h q_{s,h,t} = H_s(p_{s,t} - d_{s,t}, u_{s,t})``                                                            |
+| `SteamHeatOnlyRangeConstraint`      | ``P^\text{min}_s u_{s,t} \le p_{s,t} - d_{s,t} \le (P^\text{max}_s - D^\text{max}_s) u_{s,t}``                    |
+| `DuctFiringLimitConstraint`         | ``d_{s,t} \le \frac{D^\text{max}_s}{N_s} \sum_g u_{g,t}``                                                         |
+| `DuctFiringSegmentConstraint`       | ``d_{s,t} = \sum_k \delta_{s,k,t}``, ``0 \le \delta_{s,k,t} \le x_{s,k+1} - x_{s,k}``, piecewise duct curves only |
+| `CombinedCycleCommitmentConstraint` | ``u_{s,t} \le \sum_g u_{g,t}``                                                                                    |
+
+``F_g`` is the CT's fuel from its FUEL curve and ``\eta`` the block's `heat_recovery_to_steam_factor`.
+``\ell_0`` and ``\ell_1`` are the constant and proportional terms of the block's `hrsg_heat_loss`, a linear `HeatLossCurve` in the energy input units of the block's curves: the heat lost per committed CT and per MW of its output.
+``H_s`` is the steam turbine's HEAT curve, and ``N_s`` the number of CTs mapped to the HRSGs that feed it.
+Duct fuel is priced at the duct curve's fuel price into the block's `FuelConsumptionExpression`, `FuelCostExpression` and the objective.
+A piecewise duct curve splits ``d_s`` into one `DuctFiringSegmentVariable` ``\delta_{s,k}`` per segment, each priced at its own slope; the curve must be convex, so the segments fill in order without binaries.
+
+A steam turbine in the block must have a zero heat price, since its CTs' fuel already pays for its heat.
+Its own `HeatConsumptionExpression` counts all its output, duct-fired or not; see [Combined Cycle Accounting](@ref combined_cycle_accounting) for what each output counts and how to get plant totals.
+Each CT feeds a single HRSG, which `PSY.CombinedCycleBlock` enforces.
+CT and steam turbine curves must be linear or piecewise point curves, and a steam turbine with duct firing needs a linear HEAT curve.
+The `"exhaust_line"` attribute sets how the exhaust follows a piecewise CT curve.
+With the default `"max_load"`, and with `"min_load"`, a convex curve is replaced by its last or first segment, extended over the whole range, which never overstates the exhaust and adds no integer variables.
+A non-convex curve needs `"piecewise"` or `"piecewise_relaxed"`; both are exact for it, since its piecewise cost already adds solver SOS2 rows on the same breakpoint weights.
+Those solver SOS2 rows also mean a model with a non-convex CT curve cannot return duals under any `"exhaust_line"`.
+`"piecewise"` adds binary SOS2 rows on the curve's breakpoint weights, so the exhaust follows the curve; this needs an optimizer with integer support and makes the problem a MILP.
+The rows use binaries rather than a solver SOS2 set, so requested duals still work: they come from the LP with the binaries fixed.
+`"piecewise_relaxed"` drops the SOS2 rows.
+It is exact whenever the extra steam is worth less than the CT fuel it would take; otherwise the model can mix far breakpoints and overstate the exhaust.
+A linear CT curve is exact under all four.
+The heat recovered from a CT at its lowest output must cover the HRSG heat loss at that output, since the heat sent to steam turbines cannot be negative; otherwise the build fails.
+Duct firing with a positive minimum, a no-load fuel, a VOM cost, a startup offtake or a time series price is refused.
+Template validation checks the plant model before anything is built.
+It rejects an available block member whose type has no `DeviceModel`, one that a device filter leaves out, and one under a formulation with no power variable, such as `FixedOutput`; an unavailable member is skipped.
+A block whose steam turbine takes HEAT, with no plant model in the template, fails validation too.
+
+### `SharedInterconnection`
+
+`SharedInterconnection` models a `PSY.HybridPowerPlant`: thermal units, renewable units, storage and loads behind one interconnection at the plant `bus`.
+Attach it with `set_plant_model!(template, HybridPowerPlant, SharedInterconnection)`.
+The members exchange power with the grid only through the interconnection, so the plant cancels each member's injection at its own bus and injects ``p^\text{out}_t - p^\text{in}_t`` at the plant bus.
+A member on another bus gets a warning at template validation.
+Every plant variable and row is keyed on `PSY.HybridPowerPlant`.
+
+| Piece                              | Rows                                                                                                                                                                                                                            |
+|:---------------------------------- |:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ActivePowerOutVariable`           | ``p^\text{out}_t \ge 0``, power given to the grid                                                                                                                                                                               |
+| `ActivePowerInVariable`            | ``p^\text{in}_t \ge 0``, power taken from the grid                                                                                                                                                                              |
+| `ReservationVariable`              | ``u_t \in \{0, 1\}``, 1 when the plant gives power; only with `"reservation"`                                                                                                                                                   |
+| `HybridPCCReserveVariable`         | ``r^\text{out}_{s,t}, r^\text{in}_{s,t} \ge 0``, the reserve of service ``s`` held on each side                                                                                                                                 |
+| `InterconnectionBalanceConstraint` | ``N_t + \sum_{s \in \text{up}} f_{s,t} (r^\text{out}_{s,t} + r^\text{in}_{s,t}) - \sum_{s \in \text{down}} f_{s,t} (r^\text{out}_{s,t} + r^\text{in}_{s,t}) = p^\text{out}_t / \eta^\text{out} - \eta^\text{in} p^\text{in}_t`` |
+| `InterconnectionReserveConstraint` | ``r^\text{out}_{s,t} + r^\text{in}_{s,t} = \sum_m r_{s,m,t}``, the members' awards in ``s``                                                                                                                                     |
+| `InterconnectionStatusConstraint`  | `out_ub`: ``p^\text{out}_t + \sum_{s \in \text{up}} r^\text{out}_{s,t} \le P^\text{out} u_t``; `out_lb`: ``p^\text{out}_t - \sum_{s \in \text{down}} r^\text{out}_{s,t} \ge P^\text{out,min} u_t``                              |
+|                                    | `in_ub`: ``p^\text{in}_t + \sum_{s \in \text{down}} r^\text{in}_{s,t} \le P^\text{in} (1 - u_t)``; `in_lb`: ``p^\text{in}_t - \sum_{s \in \text{up}} r^\text{in}_{s,t} \ge P^\text{in,min} (1 - u_t)``                          |
+
+``N_t`` is the members' net output: generation plus storage discharge, less storage charge and load.
+``f_{s,t}`` is the deployed fraction of service ``s``: the share of each award expected to be called.
+A called up award raises the net output on either side, as more output or as less input, and a called down award lowers it.
+``P^\text{out}`` and ``P^\text{in}`` are the plant's `output_active_power_limits` and `input_active_power_limits`, capped by its `interconnection_rating`; a side with no limit takes a bound that cannot bind, three times the members' power range (maximum output plus what storage can take), divided by ``\eta^\text{in}`` on the taking side.
+Each ``r^\text{out}_{s,t}`` and ``r^\text{in}_{s,t}`` is at most the service's `max_output_fraction` times that side's limit.
+``\eta`` is the plant's `interconnection_efficiency`.
+
+The members keep their reserve awards: each member is a contributing device of its services under its own device model, and the plant only decides on which interconnection side each award is held.
+Up reserve is held as more output or as less input, and down reserve as less output or as more input, so an award never moves a side below zero.
+The storage rows for reserves stay in `StorageDispatchWithReserves`.
+
+The `"reservation"` attribute (default `true`) adds ``u_t``; without it both sides use their limit at every step.
+Template validation refuses a plant with an `operation_cost`, an `interconnection_efficiency` outside ``(0, 1]``, a negative or NaN `interconnection_rating`, a side whose limits do not satisfy ``0 \le P^\text{min} \le P`` after the rating cap, and plants that share a name.
+It also refuses a member of an unsupported type (loads must be `PowerLoad` units with the active power time series of their device model), a member in two hybrid plants, a member whose type has no `DeviceModel` or that its `DeviceModel` does not select (a device filter or subsystem excludes it), and a member under a formulation whose injection the plant cannot move.
+A member that contributes to a security-constrained reserve, or that one of its outages removes, is refused: the post-contingency rows read a device at its own bus and outside the interconnection limits.
+The supported member formulations are the thermal formulations, `RenewableFullDispatch`, `RenewableConstantPowerFactor`, `StorageDispatchWithReserves` and `StaticPowerLoad`.
+The build fails when a member's bus is in another area or subnetwork than the plant bus.
+Only active power is moved, so under a network model with reactive power the build also fails for a member that is not on the plant bus and for a plant with `reactive_power_limits`, which the plant has no variable to bound.
+The `interconnection_rating` caps active power only.
+Duals are available for the balance and status rows, not for the sparse reserve split.
+A system with hybrid plants and no plant model for them in the template gets a warning: its members are then dispatched with no interconnection limit.
+
 ## [Service Formulations](@id service_formulations)
 
 | Formulation                                            | Service type                | Argument stage                                                                                           | Model stage                                                |
@@ -909,7 +1010,7 @@ Reserve contributions reach a device through `get_expression_type_for_reserve`: 
 renewable and hydro an up-reserve enters `ActivePowerRangeExpressionUB` (+1) and a down-reserve
 `ActivePowerRangeExpressionLB` (−1); a controllable load is the inverse (an up-reserve is committed
 shed, entering `ActivePowerRangeExpressionLB` with −1, and a down-reserve is committed extra
-consumption, entering `ActivePowerRangeExpressionUB` with +1); storage and hybrid instead route
+consumption, entering `ActivePowerRangeExpressionUB` with +1); storage instead routes
 everything into `TotalReserveOffering`. Any other device type hits an error — sources, condensers and shunts
 cannot contribute to a reserve.
 
@@ -964,18 +1065,18 @@ attach_feedforward!(
 )
 ```
 
-| Feedforward                   | Parameter                   | Constraint                              | Effect                                                                                                                                                                             |
-|:----------------------------- |:--------------------------- |:--------------------------------------- |:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `UpperBoundFeedforward`       | `UpperBoundValueParameter`  | `FeedforwardUpperBoundConstraint`       | ``x_t \le \text{param}_t \cdot \text{mult}_t``                                                                                                                                     |
-| `LowerBoundFeedforward`       | `LowerBoundValueParameter`  | `FeedforwardLowerBoundConstraint`       | ``x_t \ge \text{param}_t \cdot \text{mult}_t``                                                                                                                                     |
-| `SemiContinuousFeedforward`   | `OnStatusParameter`         | `FeedforwardSemiContinuousConstraint`   | commitment status from the state bounds ``x_t`` to 0 or its range                                                                                                                  |
-| `FixValueFeedforward`         | `FixValueParameter`         | `FeedforwardFixValueConstraint`         | ``x_t = \text{param}_t \cdot \text{mult}_t``                                                                                                                                       |
-| `EnergyTargetFeedforward`     | `EnergyTargetParameter`     | `FeedforwardEnergyTargetConstraint`     | ``E_T + s_T \ge \text{param}_T \cdot \text{mult}_T`` at the horizon end ``T``, with the `StorageEnergyShortageVariable` slack ``s_T`` penalized in the objective at `penalty_cost` |
-| `ReservoirTargetFeedforward`  | `ReservoirTargetParameter`  | `FeedforwardEnergyTargetConstraint`     | ``x_T + s_T \ge \text{param}_T \cdot \text{mult}_T`` at `target_period` ``T``, with the `HydroEnergyShortageVariable` slack ``s_T`` penalized in the objective at `penalty_cost`   |
-| `ReservoirLimitFeedforward`   | `ReservoirLimitParameter`   | `FeedforwardIntegralLimitConstraint`    | ``\sum_{t \in B} x_t \le \sum_{t \in B} \text{param}_t \cdot \text{mult}_t`` for each consecutive block ``B`` of `number_of_periods` steps                                         |
-| `EnergyLimitFeedforward`      | `EnergyLimitParameter`      | `FeedforwardIntegralLimitConstraint`    | ``\sum_{t \in B} x_t \le \sum_{t \in B} \text{param}_t \cdot \text{mult}_t`` for each consecutive block ``B`` of `number_of_periods` steps                                         |
-| `WaterLevelBudgetFeedforward` | `WaterLevelBudgetParameter` | `FeedForwardWaterLevelBudgetConstraint` | ``\sum_t w_t \le \sum_t \text{param}_t``, where ``w_t`` is the reservoir's `TotalHydroFlowRateReservoirOutgoing` expression, summed over the full horizon                          |
-| `HydroUsageLimitFeedforward`  | `HydroUsageLimitParameter`  | `FeedForwardHydroUsageLimitConstraint`  | ``h \sum_t p_t \le \text{param}_T`` at the horizon end ``T``, where ``h`` is the resolution as a fraction of an hour and ``p_t`` is `ActivePowerVariable`                          |
+| Feedforward                   | Parameter                                                                                                                        | Constraint                                                                            | Effect                                                                                                                                                                                                                                             |
+|:----------------------------- |:-------------------------------------------------------------------------------------------------------------------------------- |:------------------------------------------------------------------------------------- |:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `UpperBoundFeedforward`       | `UpperBoundValueParameter`                                                                                                       | `FeedforwardUpperBoundConstraint`                                                     | ``x_t \le \text{param}_t \cdot \text{mult}_t``                                                                                                                                                                                                     |
+| `LowerBoundFeedforward`       | `LowerBoundValueParameter`                                                                                                       | `FeedforwardLowerBoundConstraint`                                                     | ``x_t \ge \text{param}_t \cdot \text{mult}_t``                                                                                                                                                                                                     |
+| `SemiContinuousFeedforward`   | `OnStatusParameter`                                                                                                              | `FeedforwardSemiContinuousConstraint`                                                 | commitment status from the state bounds ``x_t`` to 0 or its range                                                                                                                                                                                  |
+| `FixValueFeedforward`         | `FixValueParameter`                                                                                                              | `FeedforwardFixValueConstraint`                                                       | ``x_t = \text{param}_t \cdot \text{mult}_t``                                                                                                                                                                                                       |
+| `EnergyTargetFeedforward`     | `EnergyTargetParameter`                                                                                                          | `FeedforwardEnergyTargetConstraint`                                                   | ``E_T + s_T \ge \text{param}_T \cdot \text{mult}_T`` at the horizon end ``T``, with the `StorageEnergyShortageVariable` slack ``s_T`` penalized in the objective at `penalty_cost`                                                                 |
+| `ReservoirTargetFeedforward`  | `ReservoirTargetParameter` (`EnergyVariable` source) or `ReservoirVolumeTargetParameter` (`HydroReservoirVolumeVariable` source) | `FeedforwardEnergyTargetConstraint` or `FeedforwardVolumeTargetConstraint`, by source | ``x_T + s_T \ge \text{param}_T \cdot \text{mult}_T`` at `target_period` ``T``, with the slack ``s_T`` (`ReservoirEnergyTargetShortageVariable` or `ReservoirVolumeTargetShortageVariable`, by source) penalized in the objective at `penalty_cost` |
+| `ReservoirLimitFeedforward`   | `ReservoirLimitParameter` (`EnergyVariable` source) or `ReservoirVolumeLimitParameter` (`HydroReservoirVolumeVariable` source)   | `FeedforwardIntegralLimitConstraint` or `FeedforwardVolumeLimitConstraint`, by source | ``\sum_{t \in B} x_t \le \sum_{t \in B} \text{param}_t \cdot \text{mult}_t`` for each consecutive block ``B`` of `number_of_periods` steps                                                                                                         |
+| `EnergyLimitFeedforward`      | `EnergyLimitParameter`                                                                                                           | `FeedforwardIntegralLimitConstraint`                                                  | ``\sum_{t \in B} x_t \le \sum_{t \in B} \text{param}_t \cdot \text{mult}_t`` for each consecutive block ``B`` of `number_of_periods` steps                                                                                                         |
+| `WaterLevelBudgetFeedforward` | `WaterLevelBudgetParameter`                                                                                                      | `FeedForwardWaterLevelBudgetConstraint`                                               | ``\sum_t w_t \le \sum_t \text{param}_t``, where ``w_t`` is the reservoir's `TotalHydroFlowRateReservoirOutgoing` expression, summed over the full horizon                                                                                          |
+| `HydroUsageLimitFeedforward`  | `HydroUsageLimitParameter`                                                                                                       | `FeedForwardHydroUsageLimitConstraint`                                                | ``h \sum_t p_t \le \text{param}_T`` at the horizon end ``T``, where ``h`` is the resolution as a fraction of an hour and ``p_t`` is `ActivePowerVariable`                                                                                          |
 
 `UpperBoundFeedforward` and `LowerBoundFeedforward` accept `add_slacks = true`, which relaxes the
 bound with a non-negative `UpperBoundFeedForwardSlack` / `LowerBoundFeedForwardSlack` penalized at
@@ -988,16 +1089,23 @@ in the `ActivePowerRangeExpressionUB` / `…LB` expressions instead. Must-run th
 excluded throughout: they are never turned off, so they carry no `OnStatusParameter` entry and get
 no semicontinuous constraints.
 
-`ReservoirTargetFeedforward` and `EnergyTargetFeedforward` build the same
-`FeedforwardEnergyTargetConstraint` container, distinguished by `meta`; unlike
+The source of `ReservoirTargetFeedforward` and `ReservoirLimitFeedforward` sets the unit of the
+parameter, the slack, and the row. An `EnergyVariable` source (`HydroEnergyModelReservoir`) works in
+system base energy; a `HydroReservoirVolumeVariable` source (`HydroWaterModelReservoir`) works in
+km3, so the volume rows and their duals never mix with the energy ones. Any other source, a head
+included, is an error at build, and so is an affected value that is not the source variable. The
+feedforward slack is its own variable: its only cost is `penalty_cost`, and it does not share
+bounds or rows with the formulation's `HydroEnergyShortageVariable`.
+
+With an `EnergyVariable` source, `ReservoirTargetFeedforward` and `EnergyTargetFeedforward` build the
+same `FeedforwardEnergyTargetConstraint` container, distinguished by `meta`; unlike
 `EnergyTargetFeedforward`, `ReservoirTargetFeedforward` does not require `target_period` to be the
-horizon's last step. `ReservoirLimitFeedforward` and `EnergyLimitFeedforward` likewise share one
-`FeedforwardIntegralLimitConstraint` container, again separated by `meta`, and differ only in the
-parameter they read. `ReservoirLimitFeedforward` dispatches on any `PSY.Component`, not only
-hydro reservoirs, despite its name. `HydroUsageLimitFeedforward` reads `ActivePowerVariable`
-directly rather than an entry from `affected_values`; when the device model carries a service
-model, the sum nets in served regulation reserves (`HydroServedReserveUpExpression` /
-`…DownExpression`) before comparing to the limit.
+horizon's last step. `ReservoirLimitFeedforward` with an `EnergyVariable` source and
+`EnergyLimitFeedforward` likewise share one `FeedforwardIntegralLimitConstraint` container, again
+separated by `meta`, and differ only in the parameter they read. `HydroUsageLimitFeedforward`
+reads `ActivePowerVariable` directly rather than an entry from `affected_values`; when the device
+model carries a service model, the sum nets in served regulation reserves
+(`HydroServedReserveUpExpression` / `…DownExpression`) before comparing to the limit.
 
 !!! warning "Service feedforwards are not implemented"
     
@@ -1033,7 +1141,7 @@ side of storage, the import side of a `Source`, and controllable loads use `Decr
 willingness-to-pay curve is concave. A plain time series `CostCurve` that is not an offer uses
 `CostCurveSense` and the `PiecewiseLinearBlockCostCurve` variables. Only the dispatch
 formulations of thermal, renewable and hydro units support it; unit commitment, controllable
-loads, `StorageCost` and `HybridSystem` throw an `ArgumentError`.
+loads and `StorageCost` throw an `ArgumentError`.
 
 ## [When to use `meta` versus a new key type](@id meta_vs_key_type)
 
@@ -1076,7 +1184,7 @@ Most metas fall into a small number of families:
 | Terminal                    | `"from"`, `"to"`                                                                                                      | `HVDCDCControlConstraint`, `CurrentLimitConstraint`, `HVDCVSCApparentPowerLimitConstraint`, `RegulatedVoltageMagnitude` on VSC/LCC                                                  |
 | Voltage coordinate          | `"va"`, `"vm"` (ACP); `"vi"`, `"vr"` (ACR/IVR)                                                                        | `ReferenceBusConstraint`                                                                                                                                                            |
 | Active vs reactive          | `"P"`, `"Q"`                                                                                                          | `SystemBalanceSlackUp` / `SystemBalanceSlackDown` on the AC models (positional)                                                                                                     |
-| Per-instance                | `meta = get_service_name(model)`, `"$(typeof(service))_$(name)"`                                                      | Services, and the storage/hybrid reserve families — these are **not** a fixed vocabulary                                                                                            |
+| Per-instance                | `meta = get_service_name(model)`, `"$(typeof(service))_$(name)"`                                                      | Services, and the storage and hybrid plant reserve families — these are **not** a fixed vocabulary                                                                                  |
 
 !!! note "`HVDCPowerBalance` is two different types"
     

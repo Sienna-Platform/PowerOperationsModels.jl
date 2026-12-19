@@ -26,7 +26,7 @@ end
 get_variable_binary(::Type{<:Union{VoltageReal, VoltageImaginary}}, ::Type{PSY.ACBus}, ::Type{<:_RectangularVoltageNetworks}) = false
 get_variable_lower_bound(::Type{<:Union{VoltageReal, VoltageImaginary}}, bus::PSY.ACBus, ::Type{<:_RectangularVoltageNetworks}) = -PSY.get_voltage_limits(bus, u"CU").max
 get_variable_upper_bound(::Type{<:Union{VoltageReal, VoltageImaginary}}, bus::PSY.ACBus, ::Type{<:_RectangularVoltageNetworks}) = PSY.get_voltage_limits(bus, u"CU").max
-get_variable_warm_start_value(::Type{VoltageReal}, bus::PSY.ACBus, ::Type{<:_RectangularVoltageNetworks}) = PSY.get_magnitude(bus, u"CU")
+get_variable_warm_start_value(::Type{VoltageReal}, bus::PSY.ACBus, ::Type{<:_RectangularVoltageNetworks}) = initial_voltage_magnitude(bus)
 get_variable_warm_start_value(::Type{VoltageImaginary}, ::PSY.ACBus, ::Type{<:_RectangularVoltageNetworks}) = 0.0
 #! format: on
 
@@ -68,7 +68,7 @@ function add_constraints!(
         ref_name = number_to_name[k]
         ref_bus = PSY.get_component(PSY.ACBus, sys, ref_name)
         _assert_reference_voltage_within_limits(ref_bus)
-        v_set = PSY.get_magnitude(ref_bus, u"CU")
+        v_set = reference_voltage_magnitude(ref_bus)
         for t in time_steps
             cons_vi[k, t] =
                 JuMP.@constraint(get_jump_model(container), vi[ref_name, t] == 0.0)
@@ -150,7 +150,7 @@ function add_zip_voltage_magnitude!(
                 lower_bound = vlim.min,
                 upper_bound = vlim.max,
             )
-            set_start_value!(container, vm[name, t], PSY.get_magnitude(bus, u"CU"))
+            set_start_value!(container, vm[name, t], initial_voltage_magnitude(bus))
             cons[name, t] = JuMP.@constraint(
                 jump_model,
                 vm[name, t]^2 == vr[name, t]^2 + vi[name, t]^2,

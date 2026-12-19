@@ -384,11 +384,15 @@ end
     container = IOM.get_optimization_container(model)
     ic_data = IOM.get_initial_conditions_data(container)
     @test IOM.has_initial_condition_value(ic_data, OnVariable, ThermalStandard)
-    @test !IOM.has_initial_condition_value(ic_data, ReservoirLimitParameter, HydroReservoir)
+    @test !IOM.has_initial_condition_value(
+        ic_data,
+        ReservoirVolumeLimitParameter,
+        HydroReservoir,
+    )
     @test haskey(
         IOM.get_constraints(container),
         IOM.ConstraintKey(
-            FeedforwardIntegralLimitConstraint,
+            FeedforwardVolumeLimitConstraint,
             HydroReservoir,
             "HydroReservoirVolumeVariableintegral",
         ),
