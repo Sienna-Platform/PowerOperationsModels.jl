@@ -35,13 +35,12 @@ IOM.output_index(
 
 IOM.output_index(
     ::_PowerOperationModel,
-    ::IOM.VariableKey{PostContingencyDeploymentVariable, IOM.ComponentPairKey{D, R}},
-) where {D, R} = IOM.OutputIndex((R, D, PSY.UnplannedOutage), 4)
-
-IOM.output_index(
-    ::_PowerOperationModel,
-    ::IOM.ConstraintKey{PostContingencyDeploymentConstraint, IOM.ComponentPairKey{D, R}},
-) where {D, R} = IOM.OutputIndex((R, D, PSY.UnplannedOutage), 4)
+    ::IOM.OptimizationContainerKey{T, IOM.ComponentPairKey{D, R}},
+) where {
+    T <: Union{PostContingencyDeploymentVariable, PostContingencyDeploymentConstraint},
+    D,
+    R,
+} = IOM.OutputIndex((R, D, PSY.UnplannedOutage), 4)
 
 IOM.output_index(
     ::_PowerOperationModel,
@@ -50,19 +49,15 @@ IOM.output_index(
 
 IOM.output_index(
     ::_PowerOperationModel,
-    ::IOM.VariableKey{T, V},
+    ::IOM.OptimizationContainerKey{T, V},
 ) where {
     T <: Union{
         PostGeneratorContingencyFlowSlackUpperBound,
         PostGeneratorContingencyFlowSlackLowerBound,
+        PostContingencyGenerationConstraint,
     },
     V <: PSY.Component,
 } = IOM.OutputIndex((V, PSY.UnplannedOutage), 3)
-
-IOM.output_index(
-    ::_PowerOperationModel,
-    ::IOM.ConstraintKey{PostContingencyGenerationConstraint, D},
-) where {D <: PSY.Component} = IOM.OutputIndex((D, PSY.UnplannedOutage), 3)
 
 IOM.output_index(
     ::_PowerOperationModel,
