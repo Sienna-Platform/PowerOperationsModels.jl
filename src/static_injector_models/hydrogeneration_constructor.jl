@@ -38,7 +38,7 @@ function _handle_pump_min_active_power_parameters!(
 end
 
 """
-Construct model for [`PowerSystems.HydroGen``](@extref) with [`PowerSimulations.FixedOutput`](@extref) Formulation
+Construct model for [`PowerSystems.HydroGen`](@extref) with `FixedOutput` Formulation
 """
 function construct_device!(
     container::OptimizationContainer,

@@ -102,17 +102,18 @@ function build_model!(model::DecisionModel{<:AbstractPowerDecisionProblem})
 end
 
 """
-Build the Decision Model based on the specified AbstractPowerDecisionProblem.
+Build the [`DecisionModel`](@ref) based on the specified
+[`AbstractPowerDecisionProblem`](@ref).
 
 # Arguments
 
-  - `model::DecisionModel{<:AbstractPowerDecisionProblem}`: DecisionModel object
+  - `model::DecisionModel{<:AbstractPowerDecisionProblem}`: [`DecisionModel`](@ref) object
   - `output_dir::String`: Output directory for outputs
   - `recorders::Vector{Symbol} = []`: recorder names to register
-  - `console_level = Logging.Error`:
-  - `file_level = Logging.Info`:
-  - `disable_timer_outputs = false` : Enable/Disable timing outputs
-  - `store_system_in_outputs::Bool = true`: If true, stores the system as JSON in the outputs HDF5 file.
+  - `console_level = Logging.Error`: console logging level
+  - `file_level = Logging.Info`: file logging level
+  - `disable_timer_outputs = false`: enable/disable timing outputs
+  - `store_system_in_outputs::Bool = true`: if true, stores the system as JSON in the outputs HDF5 file.
 """
 function build!(
     model::DecisionModel{<:AbstractPowerDecisionProblem};
@@ -182,20 +183,21 @@ end
 
 """
 Default solve method for models that conform to the requirements of
-DecisionModel{<: AbstractPowerDecisionProblem}.
+[`DecisionModel`](@ref)`{<:`[`AbstractPowerDecisionProblem`](@ref)`}`.
 
-This will call `build!` on the model if it is not already built. It will forward all
-keyword arguments to that function.
+This will call [`build!`](@ref) on the model if it is not already built. It will forward
+all keyword arguments to that function.
 
 # Arguments
 
   - `model::IOM.AbstractOptimizationModel = model`: operation model
-  - `export_problem_outputs::Bool = false`: If true, export OptimizationProblemOutputs DataFrames to CSV files.
-  - `console_level = Logging.Error`:
-  - `file_level = Logging.Info`:
-  - `disable_timer_outputs = false` : Enable/Disable timing outputs
-  - `export_optimization_problem::Bool = true`: If true, serialize the model to a file to allow re-execution later.
-  - `store_system_in_outputs::Bool = true`: If true, stores the system as JSON in the outputs HDF5 file.
+  - `export_problem_outputs::Bool = false`: if true, export
+    [`OptimizationProblemOutputs`](@ref) DataFrames to CSV files.
+  - `console_level = Logging.Error`: console logging level
+  - `file_level = Logging.Info`: file logging level
+  - `disable_timer_outputs = false`: enable/disable timing outputs
+  - `export_optimization_problem::Bool = true`: if true, serialize the model to a file to allow re-execution later.
+  - `store_system_in_outputs::Bool = true`: if true, stores the system as JSON in the outputs HDF5 file.
 
 # Examples
 

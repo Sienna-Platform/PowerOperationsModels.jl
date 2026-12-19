@@ -63,6 +63,10 @@ const ABSOLUTE_TOLERANCE = 1.0e-3
 # Per unit of the bounded variable per step, never scaled: feedforward slacks on a
 # variable that is not a power (a commitment status, a stored energy).
 const FEEDFORWARD_SLACK_COST = 1e6
+"""
+Small cost perturbation (`1e-3`) added when constructing piecewise-linear thermal cost
+intercepts to avoid degenerate zero-slope or zero-intercept segments.
+"""
 const COST_EPSILON = 1e-3
 # Structural-zero filter: a PTDF/MODF entry at or below this magnitude contributes no
 # JuMP term to a flow expression. Unrelated to the sparsification cutoff a derived
@@ -73,6 +77,10 @@ const MISSING_INITIAL_CONDITIONS_TIME_COUNT = 999.0
 const MAX_START_STAGES = 3
 const OBJECTIVE_FUNCTION_POSITIVE = 1.0
 const OBJECTIVE_FUNCTION_NEGATIVE = -1.0
+"""
+Default number of time steps (`3`) used to set the horizon of an initialization problem
+(`init_horizon = INITIALIZATION_PROBLEM_HORIZON_COUNT * resolution`).
+"""
 const INITIALIZATION_PROBLEM_HORIZON_COUNT = 3
 # The DEFAULT_RESERVE_COST value is used to avoid degeneracy of the solutions, reserve cost isn't provided.
 const DEFAULT_RESERVE_COST = 1.0

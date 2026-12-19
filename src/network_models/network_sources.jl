@@ -9,14 +9,15 @@ Build the network from the system, applying `reductions`, honoring the build's
 reduction exceptions, and sparsifying the derived sensitivity matrices at `tolerance`.
 The two are independent knobs on the same construction step.
 
-`tolerance` is the per-row sparsification cutoff handed to `PNM.VirtualFactorCore`: a
-`Float64` is an absolute cutoff, a `PNM.AutoTolerance` a relative, size-adaptive one.
-It reaches every matrix wrapping that core — PTDF and MODF alike. The default is PNM's
-own auto rule, so POM does not second-guess it with a fixed cutoff of its own.
+`tolerance` is the per-row sparsification cutoff handed to
+[`PowerNetworkMatrices.VirtualFactorCore`](@extref): a `Float64` is an absolute cutoff, a
+[`PowerNetworkMatrices.AutoTolerance`](@extref) a relative, size-adaptive one. It reaches
+every matrix wrapping that core — PTDF and MODF alike. The default is PNM's own auto rule,
+so POM does not second-guess it with a fixed cutoff of its own.
 
 A zero-impedance branch reduction is always applied first. Include a
-`ZeroImpedanceBranchReduction` to override its parameters; it replaces that step rather than
-adding one, so its position in the vector is irrelevant. More than one errors.
+[`PowerNetworkMatrices.ZeroImpedanceBranchReduction`](@extref) to override its parameters; it replaces that step
+rather than adding one, so its position in the vector is irrelevant. More than one errors.
 """
 struct SystemNetworkSource <: IOM.AbstractNetworkSource
     reductions::Vector{PNM.NetworkReduction}
@@ -41,12 +42,12 @@ SystemNetworkSource(
 )
 
 """
-Reuse a `VirtualPTDF` the caller already built, including its populated row cache.
+Reuse a [`PowerNetworkMatrices.VirtualPTDF`](@extref) the caller already built, including its populated row cache.
 Its own reduction becomes the build's reduction; the reduction exceptions derived
 from the template are not applied, because the matrix already exists.
 
-Only a `VirtualPTDF` is accepted: it carries the factorization core, so a MODF
-sharing its reduction can be derived from it. A dense `PNM.PTDF` carries no core and
+Only a [`PowerNetworkMatrices.VirtualPTDF`](@extref) is accepted: it carries the factorization core, so a MODF
+sharing its reduction can be derived from it. A dense [`PowerNetworkMatrices.PTDF`](@extref) carries no core and
 is deliberately not a valid source.
 """
 struct PrebuiltMatrixSource{M <: PNM.VirtualPTDF} <: IOM.AbstractNetworkSource
@@ -54,8 +55,9 @@ struct PrebuiltMatrixSource{M <: PNM.VirtualPTDF} <: IOM.AbstractNetworkSource
 end
 
 """
-Reuse a factorization core the caller already built — the cheapest reuse, since the
-PTDF and MODF wrappers are derived from it without re-factorizing the ABA matrix.
+Reuse a [`PowerNetworkMatrices.VirtualFactorCore`](@extref) factorization core the caller
+already built — the cheapest reuse, since the PTDF and MODF wrappers are derived from it
+without re-factorizing the ABA matrix.
 """
 struct PrebuiltCoreSource{C <: PNM.VirtualFactorCore} <: IOM.AbstractNetworkSource
     core::C

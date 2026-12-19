@@ -36,16 +36,34 @@ import OrderedCollections: OrderedDict
 import InfrastructureOptimizationModels: AbstractNetworkModel
 
 # POM owns the network-formulation taxonomy; it roots at IOM's neutral AbstractNetworkModel.
+"""
+Supertype for network formulations that model active power only, without a reactive power
+balance or AC voltage representation (e.g., [`CopperPlateNetworkModel`](@ref),
+[`AreaBalanceNetworkModel`](@ref), [`DCPNetworkModel`](@ref), [`PTDFNetworkModel`](@ref),
+[`AreaPTDFNetworkModel`](@ref), [`NFANetworkModel`](@ref), and [`DCPLLNetworkModel`](@ref)).
+Complement of [`AbstractReactivePowerNetworkModel`](@ref).
+"""
 abstract type AbstractActivePowerModel <: AbstractNetworkModel end
 """
-Networks that carry a reactive power balance and an AC voltage representation: ACP, ACR,
-IVR and LPACC. This is the exact complement of `AbstractActivePowerModel` among the
-network models, and it is the set of networks the LCC converter and other reactive-aware
-branch formulations require. Dispatch on it instead of enumerating the concrete networks;
-a new reactive-capable network formulation should subtype it to inherit those methods.
+Networks that carry a reactive power balance and an AC voltage representation:
+[`ACPNetworkModel`](@ref), [`ACRNetworkModel`](@ref), [`IVRNetworkModel`](@ref), and
+[`LPACCNetworkModel`](@ref). This is the exact complement of
+[`AbstractActivePowerModel`](@ref) among the network models, and it is the set of networks
+the LCC converter and other reactive-aware branch formulations require. Dispatch on it
+instead of enumerating the concrete networks; a new reactive-capable network formulation
+should subtype it to inherit those methods.
 """
 abstract type AbstractReactivePowerNetworkModel <: AbstractNetworkModel end
+"""
+Supertype for full AC polar network formulations such as [`ACPNetworkModel`](@ref), which
+represent bus voltages in polar coordinates (magnitude and angle).
+"""
 abstract type AbstractACPModel <: AbstractReactivePowerNetworkModel end
+"""
+Supertype for DC linear active-power network formulations, including bus-angle
+([`DCPNetworkModel`](@ref)), PTDF ([`AbstractPTDFNetworkModel`](@ref)), network-flow
+([`NFANetworkModel`](@ref)), and quadratic-loss ([`DCPLLNetworkModel`](@ref)) models.
+"""
 abstract type AbstractDCPNetworkModel <: AbstractActivePowerModel end
 abstract type AbstractNFANetworkModel <: AbstractDCPNetworkModel end
 abstract type AbstractDCPLLNetworkModel <: AbstractDCPNetworkModel end

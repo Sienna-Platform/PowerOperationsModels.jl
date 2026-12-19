@@ -1,8 +1,9 @@
 """
     EventKey(::Type{T}, ::Type{U})
 
-Key identifying an event of contingency type `T` applied to devices of concrete type `U`.
-Used as the key of the `DeviceModel.events` dict. Errors if `U` is abstract.
+Key identifying an event of [`PowerSystems.Contingency`](@extref) type `T` applied to
+devices of concrete [`PowerSystems.Component`](@extref) type `U`. Used as the key of the
+[`DeviceModel`](@ref) `events` dictionary. Errors if `U` is abstract.
 """
 struct EventKey{T <: PSY.Contingency, U <: PSY.Component} <:
        IOM.AbstractEventKey
@@ -116,14 +117,15 @@ get_condition_function(c::DiscreteEventCondition) = c.condition_function
 """
     EventModel(contingency_type, condition; timeseries_mapping, attributes)
 
-Container binding a `PSY.Contingency` supplemental-attribute type to a trigger condition
-and time-series mapping. Attach to a template with
-`set_event_model!(template, event_model)`.
+Container binding a [`PowerSystems.Contingency`](@extref) supplemental-attribute type to an
+[`AbstractEventCondition`](@ref) trigger condition and time-series mapping (defaulting to
+[`get_empty_timeseries_mapping`](@ref)). Attach to a template with
+[`set_event_model!`](@ref).
 
 Outage events are applied by a simulation with an emulation model. The simulation fills
 `attribute_device_map` (outage attribute id → device type → device names) from the
 emulator's system with [`discover_event_attribute_device_map`](@ref) before any model is
-built; each model's build then distributes the event to the matching `DeviceModel`s.
+built; each model's build then distributes the event to the matching [`DeviceModel`](@ref)s.
 Events take their outages from the emulator's system only: outage attributes in a decision
 model's own system do not affect events (they may serve other formulations, such as
 security-constrained ones).
@@ -150,11 +152,15 @@ mutable struct EventModel{D <: PSY.Contingency, B <: AbstractEventCondition} <:
     end
 end
 
-"""
-Reserved time-series mapping keys for a contingency type. `:outage_status` is required
-for `PSY.FixedForcedOutage`.
-"""
 # Event models support the unplanned forced-outage types only.
+"""
+Return a dictionary of reserved time-series mapping keys (initialized to `nothing`) for an
+outage [`PowerSystems.Contingency`](@extref) type:
+
+  - [`PowerSystems.FixedForcedOutage`](@extref): `:outage_status` (required).
+  - [`PowerSystems.GeometricDistributionForcedOutage`](@extref):
+    `:mean_time_to_recovery` and `:outage_transition_probability`.
+"""
 function get_empty_timeseries_mapping(::Type{T}) where {T <: PSY.Contingency}
     error(
         "$T is not an event contingency type. Event models support \
@@ -174,23 +180,26 @@ function get_empty_timeseries_mapping(::Type{PSY.GeometricDistributionForcedOuta
 end
 
 """
-Return the `PSY.Contingency` subtype that `e` models.
+Return the [`PowerSystems.Contingency`](@extref) subtype that [`EventModel`](@ref) `e`
+models.
 """
 get_event_type(
     ::EventModel{D, B},
 ) where {D <: PSY.Contingency, B <: AbstractEventCondition} = D
 
 """
-Return the trigger condition attached to `e`.
+Return the [`AbstractEventCondition`](@ref) trigger condition attached to
+[`EventModel`](@ref) `e`.
 """
 get_event_condition(
     e::EventModel{D, B},
 ) where {D <: PSY.Contingency, B <: AbstractEventCondition} = e.condition
 
 """
-Return `e`'s outage attribute id → device type → device names map. A simulation fills it
-from the emulator's system (see [`discover_event_attribute_device_map`](@ref)); every
-model the event model is attached to reads the same map.
+Return `e`'s outage attribute id → device type → device names map for [`EventModel`](@ref)
+`e`. A simulation fills it from the emulator's system (see
+[`discover_event_attribute_device_map`](@ref)); every model the event model is attached to
+reads the same map.
 """
 get_attribute_device_map(e::EventModel) = e.attribute_device_map
 

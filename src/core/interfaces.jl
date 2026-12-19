@@ -7,7 +7,9 @@ _to_string(::Type{IOM.ArgumentConstructStage}) = "ArgumentConstructStage"
 _to_string(::Type{IOM.ModelConstructStage}) = "ModelConstructStage"
 
 """
-Fallback: `construct_device!` for `ArgumentConstructStage` and `ModelConstructStage`.
+Fallback for [`construct_device!`](@ref) at `ArgumentConstructStage` and
+`ModelConstructStage` for a [`DeviceModel`](@ref) and [`NetworkModel`](@ref) into an
+[`OptimizationContainer`](@ref).
 """
 function construct_device!(
     ::IOM.OptimizationContainer,
@@ -27,6 +29,11 @@ function construct_device!(
     )
 end
 
+"""
+Fallback for [`construct_service!`](@ref) at `ArgumentConstructStage` and
+`ModelConstructStage` for a [`ServiceModel`](@ref) and [`NetworkModel`](@ref) into an
+[`OptimizationContainer`](@ref).
+"""
 function construct_service!(
     ::IOM.OptimizationContainer,
     ::IS.ComponentContainer,
@@ -42,7 +49,8 @@ function construct_service!(
 end
 
 """
-Add objective function contributions for devices.
+Add objective function contributions for devices in a [`DeviceModel`](@ref) under an
+[`AbstractNetworkModel`](@ref) to an [`OptimizationContainer`](@ref).
 """
 function add_to_objective_function!(
     ::IOM.OptimizationContainer,
@@ -61,7 +69,8 @@ function add_to_objective_function!(
 end
 
 """
-Add constraints to the optimization container.
+Add constraints for a [`DeviceModel`](@ref) and [`NetworkModel`](@ref) to an
+[`OptimizationContainer`](@ref).
 """
 function add_constraints!(
     ::IOM.OptimizationContainer,
@@ -303,9 +312,10 @@ function _add_evaluator_data!(
 end
 
 """
-Build an `EvaluationContainer` holding a single evaluator. Convenience for the
+Build an `IOM.EvaluationContainer` holding a single evaluator. Convenience for the
 common single-evaluator case at call sites such as
-`PowerOperationsProblemTemplate(network; evaluations = power_flow_evaluations(ACPowerFlow()))`.
+`PowerOperationsProblemTemplate(network; evaluations = power_flow_evaluations(ACPowerFlow()))`
+(see [`PowerOperationsProblemTemplate`](@ref)).
 
 The power-flow model is keyed by its own type and wrapped in a
 [`PowerFlowEvaluator`](@ref) to satisfy IOM's `AbstractEvaluator` interface.
@@ -320,10 +330,11 @@ end
     initialization_formulation(::Type{D}, ::Type{F}, model) -> Type
 
 Formulation of component type `D` in the initialization model when `model` uses formulation
-`F`. POM builds the initialization `DeviceModel` or `ServiceModel` from it. That model keeps
-the slacks, slack penalty, time series names, attributes and subsystem of the user's model,
-carries no feedforwards, duals, events or outages, and switches off the device attributes in
-`INITIALIZATION_DISABLED_ATTRIBUTES` (`"energy_target"`, `"hydro_target"`, `"hydro_budget"`).
+`F`. POM builds the initialization [`DeviceModel`](@ref) or [`ServiceModel`](@ref) from it.
+That model keeps the slacks, slack penalty, time series names, attributes, and subsystem of
+the user's model, carries no feedforwards, duals, events, or outages, and switches off the
+device attributes in `INITIALIZATION_DISABLED_ATTRIBUTES` (`"energy_target"`,
+`"hydro_target"`, `"hydro_budget"`).
 """
 initialization_formulation(
     ::Type{<:PSY.Device},

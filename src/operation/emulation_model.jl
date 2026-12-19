@@ -101,8 +101,10 @@ function build_model!(model::EmulationModel{<:AbstractPowerEmulationProblem})
 end
 
 """
-Implementation of build for any AbstractPowerEmulationProblem
-  - `store_system_in_outputs::Bool = true`: If true, stores the system as JSON in the outputs HDF5 file.
+Implementation of [`build!`](@ref) for any [`EmulationModel`](@ref) with an
+[`AbstractPowerEmulationProblem`](@ref).
+
+  - `store_system_in_outputs::Bool = true`: if true, stores the system as JSON in the outputs HDF5 file.
 """
 function build!(
     model::EmulationModel{<:AbstractPowerEmulationProblem};
@@ -223,27 +225,27 @@ end
 
 """
 Default run method for problems that conform to the requirements of
-EmulationModel{<: AbstractPowerEmulationProblem}
+[`EmulationModel`](@ref)`{<:`[`AbstractPowerEmulationProblem`](@ref)`}`.
 
-This will call `build!` on the model if it is not already built. It will forward all
-keyword arguments to that function.
+This will call [`build!`](@ref) on the model if it is not already built. It will forward
+all keyword arguments to that function.
 
 # Arguments
 
-  - `model::EmulationModel = model`: Emulation model
-  - `optimizer::MOI.OptimizerWithAttributes`: The optimizer that is used to solve the model
-  - `executions::Int`: Number of executions for the emulator run
-  - `export_problem_outputs::Bool`: If true, export OptimizationProblemOutputs DataFrames to CSV files.
-  - `output_dir::String`: Required if the model is not already built, otherwise ignored
-  - `enable_progress_bar::Bool`: Enables/Disable progress bar printing
-  - `export_optimization_problem::Bool`: If true, serialize the model to a file to allow re-execution later.
-  - `store_system_in_outputs::Bool = true`: If true, stores the system as JSON in the outputs HDF5 file.
+  - `model::EmulationModel = model`: [`EmulationModel`](@ref) object
+  - `optimizer::MOI.OptimizerWithAttributes`: the optimizer used to solve the model
+  - `executions::Int`: number of executions for the emulator run
+  - `export_problem_outputs::Bool`: if true, export [`OptimizationProblemOutputs`](@ref) DataFrames to CSV files.
+  - `output_dir::String`: required if the model is not already built, otherwise ignored
+  - `enable_progress_bar::Bool`: enables/disables progress bar printing
+  - `export_optimization_problem::Bool`: if true, serialize the model to a file to allow re-execution later.
+  - `store_system_in_outputs::Bool = true`: if true, stores the system as JSON in the outputs HDF5 file.
 
 # Examples
 
 ```julia
 status = run!(model; optimizer = HiGHS.Optimizer, executions = 10)
-status = run!(model; output_dir = ./model_output, optimizer = HiGHS.Optimizer, executions = 10)
+status = run!(model; output_dir = "./model_output", optimizer = HiGHS.Optimizer, executions = 10)
 ```
 """
 function run!(

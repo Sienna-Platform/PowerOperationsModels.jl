@@ -6,9 +6,10 @@ get_initial_parameter_value(::Type{AvailableStatusChangeCountdownParameter}, ::P
 get_initial_parameter_value(::Type{AvailableStatusParameter}, ::PSY.Device, ::EventModel) = 1.0
 
 """
-Whether devices of this type support outage events (`EventModel`). This is a device-type
-capability trait for time-series outage events — distinct from `supports_outages`, the
-formulation trait for security-constrained (MODF) branch contingencies.
+Whether devices of this type support outage events ([`EventModel`](@ref)). This is a
+device-type capability trait for time-series outage events — distinct from
+`supports_outages`, the formulation trait for security-constrained (MODF) branch
+contingencies.
 """
 supports_events(::Type{T}) where {T <: PSY.Component} = false
 supports_events(::Type{T}) where {T <: PSY.ThermalStandard} = true

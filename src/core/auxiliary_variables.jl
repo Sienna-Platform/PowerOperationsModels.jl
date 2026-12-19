@@ -1,35 +1,49 @@
 """
-Auxiliary Variable for Thermal Generation Models to keep track of time elapsed on
+Auxiliary variable tracking the consecutive time steps a [`PowerSystems.ThermalGen`](@extref)
+or [`PowerSystems.LogicalGenerationUnit`](@extref) unit has been online, continuing from
+[`InitialTimeDurationOn`](@ref). Computed after the solve from [`OnVariable`](@ref) (or
+component service status for must-run units).
 """
 struct TimeDurationOn <: AuxVariableType end
 
 """
-Auxiliary Variable for Thermal Generation Models to keep track of time elapsed off
+Auxiliary variable tracking the consecutive time steps a [`PowerSystems.ThermalGen`](@extref)
+or [`PowerSystems.LogicalGenerationUnit`](@extref) unit has been offline, continuing from
+[`InitialTimeDurationOff`](@ref). Computed after the solve from [`OnVariable`](@ref) (or
+component service status for must-run units).
 """
 struct TimeDurationOff <: AuxVariableType end
 
 """
-Auxiliary Variable for Thermal Generation Models that solve for power above min
+Auxiliary variable for compact [`PowerSystems.ThermalGen`](@extref) formulations that solve
+for [`PowerAboveMinimumVariable`](@ref). Computed after the solve as
+``P = u \\cdot P_{\\min} + p^{\\text{above}}`` (in system base power, converted to MW on
+output), where ``u`` is read from [`OnVariable`](@ref) or [`OnStatusParameter`](@ref) (or
+component service status for must-run units).
 """
 struct PowerOutput <: AuxVariableType end
 
 """
-Auxiliary Variable of DC Current Variables for DC Lines formulations
+Auxiliary variable for active power losses on DC lines in DC line formulations.
+
 Docs abbreviation: ``p_l^{loss}``
 """
 struct DCLineLosses <: AuxVariableType end
 
 """
-Active power consumed by a ZIP load at the solved bus voltage, `P0 * (c + z*|V|^2 + i*|V|)`,
-with `P0` the `ActivePowerTimeSeriesParameter` load and `c`, `z`, `i` its constant power,
-impedance and current fractions. Computed after the solve under `StaticPowerLoad` in
-`ACPNetworkModel`, `ACRNetworkModel` and `IVRNetworkModel`. Positive for consumption.
+Active power consumed by a ZIP load at the solved bus voltage,
+``P_0 (c + z |V|^2 + i |V|)``, with ``P_0`` from [`ActivePowerTimeSeriesParameter`](@ref)
+and ``c``, ``z``, ``i`` its constant-power, constant-impedance, and constant-current
+fractions. Computed after the solve under [`StaticPowerLoad`](@ref) in
+[`ACPNetworkModel`](@ref), [`ACRNetworkModel`](@ref), and [`IVRNetworkModel`](@ref).
+Positive for consumption, in system base power (converted to MW on output).
 """
 struct ZipLoadActivePower <: AuxVariableType end
 
 """
-Reactive power analogue of [`ZipLoadActivePower`](@ref), from the
-`ReactivePowerTimeSeriesParameter` load and the reactive ZIP fractions.
+Reactive power analogue of [`ZipLoadActivePower`](@ref), computed after the solve from
+[`ReactivePowerTimeSeriesParameter`](@ref) and the reactive ZIP fractions. Positive for
+consumption, in system base reactive power (converted to MVAr on output).
 """
 struct ZipLoadReactivePower <: AuxVariableType end
 

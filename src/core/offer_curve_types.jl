@@ -14,7 +14,7 @@ struct IncrementalOffer <: OfferDirection end
 "Offer direction of a power sink. The offer cost enters the objective with a negative sign."
 struct DecrementalOffer <: OfferDirection end
 
-"Cost sense of a plain time series `CostCurve` that is not an offer. The cost enters the objective with a positive sign."
+"Cost sense of a plain time series [`InfrastructureSystems.CostCurve`](@extref) that is not an offer. The cost enters the objective with a positive sign."
 struct CostCurveSense <: IOM.AbstractPiecewiseLinearCostSense end
 
 Base.string(::IncrementalOffer) = "incremental"
@@ -52,7 +52,7 @@ struct IncrementalPiecewiseLinearSlopeParameter <:
 struct DecrementalPiecewiseLinearSlopeParameter <:
        IOM.AbstractPiecewiseLinearSlopeParameter end
 
-"`IOM.AbstractPiecewiseLinearSlopeParameter` for a plain time series `CostCurve`"
+"`IOM.AbstractPiecewiseLinearSlopeParameter` for a plain time series [`InfrastructureSystems.CostCurve`](@extref)."
 struct CostCurvePiecewiseLinearSlopeParameter <:
        IOM.AbstractPiecewiseLinearSlopeParameter end
 
@@ -68,7 +68,7 @@ struct IncrementalPiecewiseLinearBreakpointParameter <:
 struct DecrementalPiecewiseLinearBreakpointParameter <:
        IOM.AbstractPiecewiseLinearBreakpointParameter end
 
-"`IOM.AbstractPiecewiseLinearBreakpointParameter` for a plain time series `CostCurve`"
+"`IOM.AbstractPiecewiseLinearBreakpointParameter` for a plain time series [`InfrastructureSystems.CostCurve`](@extref)."
 struct CostCurvePiecewiseLinearBreakpointParameter <:
        IOM.AbstractPiecewiseLinearBreakpointParameter end
 
@@ -90,7 +90,7 @@ Docs abbreviation: ``\\delta_d``
 """
 struct PiecewiseLinearBlockDecrementalOffer <: IOM.AbstractPiecewiseLinearBlockVariable end
 
-"Piecewise linear block variable for a plain time series `CostCurve`"
+"Piecewise linear block variable for a plain time series [`InfrastructureSystems.CostCurve`](@extref)."
 struct PiecewiseLinearBlockCostCurve <: IOM.AbstractPiecewiseLinearBlockVariable end
 
 #################################################################################
@@ -98,17 +98,15 @@ struct PiecewiseLinearBlockCostCurve <: IOM.AbstractPiecewiseLinearBlockVariable
 #################################################################################
 
 """
-Struct to create the PiecewiseLinearBlockIncrementalOfferConstraint associated with a specified variable.
-
-See the piecewise linear cost functions section for more information.
+Link constraint tying [`PiecewiseLinearBlockIncrementalOffer`](@ref) variables to the
+associated power variable.
 """
 struct PiecewiseLinearBlockIncrementalOfferConstraint <:
        IOM.AbstractPiecewiseLinearBlockConstraint end
 
 """
-Struct to create the PiecewiseLinearBlockDecrementalOfferConstraint associated with a specified variable.
-
-See the piecewise linear cost functions section for more information.
+Link constraint tying [`PiecewiseLinearBlockDecrementalOffer`](@ref) variables to the
+associated power variable.
 """
 struct PiecewiseLinearBlockDecrementalOfferConstraint <:
        IOM.AbstractPiecewiseLinearBlockConstraint end
@@ -122,13 +120,13 @@ struct PiecewiseLinearBlockCostCurveConstraint <:
 #################################################################################
 
 """
-Struct to create the block-width limit associated with a piecewise-linear incremental offer.
+Block-width limit for [`PiecewiseLinearBlockIncrementalOffer`](@ref) variables.
 """
 struct PiecewiseLinearBlockIncrementalWidthConstraint <:
        IOM.AbstractPiecewiseLinearBlockWidthConstraint end
 
 """
-Struct to create the block-width limit associated with a piecewise-linear decremental offer.
+Block-width limit for [`PiecewiseLinearBlockDecrementalOffer`](@ref) variables.
 """
 struct PiecewiseLinearBlockDecrementalWidthConstraint <:
        IOM.AbstractPiecewiseLinearBlockWidthConstraint end

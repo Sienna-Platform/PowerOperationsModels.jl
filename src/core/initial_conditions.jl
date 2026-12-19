@@ -1,48 +1,54 @@
 """
-Initial condition for volume in reservoir in [`PowerSystems.HydroReservoir`](@extref) formulations.
-The model build takes the volume from the reservoir data. The simulation update reads
-`HydroReservoirVolumeVariable`.
+Initial condition for the water volume stored in a [`PowerSystems.HydroReservoir`](@extref)
+(in km3) under [`HydroWaterModelReservoir`](@ref). The model build takes the initial volume
+from the reservoir data; simulation updates read [`HydroReservoirVolumeVariable`](@ref).
 """
 struct InitialReservoirVolume <: InitialConditionType end
 
 ######################### Initial Conditions Definitions#####################################
 """
-Initial condition for the active power of a device. Reads `ActivePowerVariable`.
+Initial condition for the active power output of a device (in system base power).
+Simulation updates read [`ActivePowerVariable`](@ref).
 """
 struct DevicePower <: InitialConditionType end
 """
-Initial condition for the active power of a device above its minimum. Reads `PowerAboveMinimumVariable`.
+Initial condition for the active power output of a device above its minimum generation
+level (in system base power), used by compact thermal formulations. Simulation updates read
+[`PowerAboveMinimumVariable`](@ref).
 """
 struct DeviceAboveMinPower <: InitialConditionType end
 """
-Initial condition for the on/off status of a device. Reads `OnVariable`.
+Initial condition for the binary on/off commitment status of a device (`1` when online,
+`0` when offline). Simulation updates read [`OnVariable`](@ref).
 """
 struct DeviceStatus <: InitialConditionType end
 """
-Initial condition for the reservation status of a device: 1 when it generates. Reads
-`ReservationVariable`.
+Initial condition for the binary reservation status of a device (`1` when generating or
+discharging, `0` when charging or pumping). Simulation updates read
+[`ReservationVariable`](@ref).
 """
 struct DeviceReservationStatus <: InitialConditionType end
 """
-Initial condition for the time a device has been on. The model build reads `OnVariable`.
-The simulation update reads `TimeDurationOn`.
+Initial condition for the consecutive time steps a device has been online. The model build
+reads [`OnVariable`](@ref); simulation updates read [`TimeDurationOn`](@ref).
 """
 struct InitialTimeDurationOn <: InitialConditionType end
 """
-Initial condition for the time a device has been off. The model build reads `OnVariable`.
-The simulation update reads `TimeDurationOff`.
+Initial condition for the consecutive time steps a device has been offline. The model build
+reads [`OnVariable`](@ref); simulation updates read [`TimeDurationOff`](@ref).
 """
 struct InitialTimeDurationOff <: InitialConditionType end
 """
-Initial condition for the energy level of a storage device, a hybrid system, or a hydro
-reservoir. The model build takes the level from the component data. The simulation update
-reads `EnergyVariable`.
+Initial condition for the stored energy level (in system base energy) of a
+[`PowerSystems.Storage`](@extref) device, a [`PowerSystems.HybridSystem`](@extref), or a
+[`PowerSystems.HydroReservoir`](@extref). The model build takes the level from the
+component data; simulation updates read [`EnergyVariable`](@ref).
 """
 struct InitialEnergyLevel <: InitialConditionType end
 """
-Initial condition for the area control error of a `PowerSystems.AGC` service. The AGC
-service constructor adds it, but the AGC model file is not included in the module at this time.
-It has no entry in `_ic_variable_type`.
+Initial condition for the area control error of a [`PowerSystems.AGC`](@extref) service.
+The AGC service constructor adds it, but the AGC model file is not included in the module
+at this time. It has no entry in `_ic_variable_type`.
 """
 struct AreaControlError <: InitialConditionType end
 

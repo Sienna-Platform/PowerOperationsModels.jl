@@ -1,15 +1,16 @@
 """
     PlantModel(::Type{P}, ::Type{F}; duals, attributes)
 
-Establishes the model for a `PSY.PowerPlant` supplemental attribute type `P` under the plant
-formulation `F`. One `PlantModel` covers every attribute of its type in the system. A plant
-model couples the devices the attribute groups, so those devices must also carry a
-`DeviceModel` in the template; template validation rejects an available member without one.
+Establishes the model for a [`PowerSystems.PowerPlant`](@extref) supplemental attribute
+type `P` under the plant formulation `F`. One [`PlantModel`](@ref) covers every attribute
+of its type in the system. A plant model couples the devices the attribute groups, so those
+devices must also carry a [`DeviceModel`](@ref) in the template; template validation rejects
+an available member without one.
 
 # Arguments
 
-  - `::Type{P} where P <: PSY.PowerPlant`: the plant attribute type.
-  - `::Type{F} where F <: AbstractPlantFormulation`: the formulation.
+  - `::Type{P} where P <: PowerSystems.PowerPlant`: the plant attribute type.
+  - `::Type{F} where F <: AbstractPlantFormulation`: the [`AbstractPlantFormulation`](@ref).
   - `duals::Vector{DataType}`: constraint types whose duals are written to the outputs.
   - `attributes::Dict{String, Any}`: formulation attributes, merged over the pair's
     `get_default_attributes`.

@@ -1498,14 +1498,14 @@ end
 """
     discover_event_attribute_device_map(event_model, sys; warn = true)
 
-Return the outages of `sys` that `event_model` applies: outage attribute id → concrete
-device type → device names, for every attribute of the event model's type attached to at
-least one device whose type supports events. Validates the event model's time-series
-mapping against each of those attributes. Reads `sys` only; the caller decides where the
-result goes.
+Return the outages of [`PowerSystems.System`](@extref) `sys` that [`EventModel`](@ref)
+`event_model` applies: outage attribute id → concrete device type → device names, for every
+attribute of the event model's type attached to at least one device whose type satisfies
+[`supports_events`](@ref). Validates the event model's time-series mapping against each of
+those attributes. Reads `sys` only; the caller decides where the result goes.
 
 A simulation calls this on the emulator's system and copies the result into the event
-model's map:
+model's map (see [`get_attribute_device_map`](@ref)):
 
 ```julia
 outages = discover_event_attribute_device_map(event_model, emulator_system)

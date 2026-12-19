@@ -6,20 +6,24 @@ Creates a model reference of the InfrastructureOptimizationModels Optimization P
 
 # Arguments
 
-  - `model::Type{T<:AbstractNetworkModel}`:
+  - `model::Type{T<:AbstractNetworkModel}`: an [`AbstractNetworkModel`](@ref) formulation
+    type, or a [`NetworkModel`](@ref) instance.
   - `evaluations::IOM.EvaluationContainer = IOM.EvaluationContainer()`: the evaluators
-    that run after each solve, such as power flows. Power flows run first, in the order
-    they were added, followed by the other evaluators in the order they were added.
-    Each aux variable comes from exactly one evaluator, so the build fails when two
-    evaluators provide the same one, such as a DC and an AC power flow.
+    that run after each solve, such as power flows (see [`power_flow_evaluations`](@ref)).
+    Power flows run first, in the order they were added, followed by the other evaluators
+    in the order they were added. Each aux variable comes from exactly one evaluator, so
+    the build fails when two evaluators provide the same one, such as a DC and an AC power
+    flow.
 
 # Example
 
+```julia
 template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
 template = PowerOperationsProblemTemplate(
     NetworkModel(PTDFNetworkModel);
     evaluations = power_flow_evaluations(ACPowerFlow()),
 )
+```
 """
 mutable struct PowerOperationsProblemTemplate <: IOM.AbstractProblemTemplate
     network_model::NetworkModel{<:AbstractNetworkModel}
@@ -113,7 +117,7 @@ IOM.make_solve_context(template::PowerOperationsProblemTemplate) =
     PowerSolveContext(get_network_model(template))
 
 """
-Return the outage-event models attached to `template` via `set_event_model!`.
+Return the outage-event models attached to `template` via [`set_event_model!`](@ref).
 """
 get_event_models(template::PowerOperationsProblemTemplate) = template.events
 
@@ -155,7 +159,7 @@ end
 # Note to devs. PSY exports set_model! these names are chosen to avoid name clashes
 
 """
-Sets the network model in a template.
+Sets the [`NetworkModel`](@ref) in a [`PowerOperationsProblemTemplate`](@ref).
 """
 function set_network_model!(
     template::PowerOperationsProblemTemplate,
@@ -166,7 +170,8 @@ function set_network_model!(
 end
 
 """
-Sets the network model in a template.
+Sets the HVDC network model ([`AbstractHVDCNetworkModel`](@ref)) in a
+[`PowerOperationsProblemTemplate`](@ref).
 """
 function set_hvdc_network_model!(
     template::PowerOperationsProblemTemplate,
@@ -177,7 +182,8 @@ function set_hvdc_network_model!(
 end
 
 """
-Sets the network model in a template.
+Sets the HVDC network model ([`AbstractHVDCNetworkModel`](@ref)) in a
+[`PowerOperationsProblemTemplate`](@ref) from a formulation type.
 """
 function set_hvdc_network_model!(
     template::PowerOperationsProblemTemplate,
@@ -188,8 +194,9 @@ function set_hvdc_network_model!(
 end
 
 """
-Sets the device model in a template using the component type and formulation.
-Builds a default DeviceModel
+Sets the device model in a [`PowerOperationsProblemTemplate`](@ref) using the
+[`PowerSystems.Device`](@extref) component type and [`AbstractDeviceFormulation`](@ref).
+Builds a default [`DeviceModel`](@ref).
 """
 function set_device_model!(
     template::PowerOperationsProblemTemplate,
@@ -201,8 +208,8 @@ function set_device_model!(
 end
 
 """
-Sets the device model in a template using a DeviceModel instance.
-Routes to devices dictionary.
+Sets the device model in a [`PowerOperationsProblemTemplate`](@ref) using a
+[`DeviceModel`](@ref) instance. Routes to the devices dictionary.
 """
 function set_device_model!(
     template::PowerOperationsProblemTemplate,
@@ -213,8 +220,9 @@ function set_device_model!(
 end
 
 """
-Sets the device model in a template using a DeviceModel instance.
-Specialization for Branch types - routes to branches dictionary.
+Sets the device model in a [`PowerOperationsProblemTemplate`](@ref) using a
+[`DeviceModel`](@ref) instance. Specialization for [`PowerSystems.Branch`](@extref) types —
+routes to the branches dictionary.
 """
 function set_device_model!(
     template::PowerOperationsProblemTemplate,
@@ -227,11 +235,12 @@ end
 """
     set_event_model!(template::PowerOperationsProblemTemplate, event_model)
 
-Attach an outage-event model to the template. At build time the event model is
-distributed to every `DeviceModel` whose device type appears in its
-`attribute_device_map`, which a simulation with an emulation model fills from the
-emulator's system (see [`discover_event_attribute_device_map`](@ref)). Building a model
-whose event models have empty maps throws.
+Attach an outage-event model ([`EventModel`](@ref)) to a
+[`PowerOperationsProblemTemplate`](@ref). At build time the event model is distributed to
+every [`DeviceModel`](@ref) whose device type appears in its `attribute_device_map`, which
+a simulation with an emulation model fills from the emulator's system (see
+[`discover_event_attribute_device_map`](@ref)). Building a model whose event models have
+empty maps throws.
 """
 function IOM.set_event_model!(
     template::PowerOperationsProblemTemplate,
@@ -255,8 +264,9 @@ function IOM.share_template_references!(
 end
 
 """
-Sets the service model in a template using the service type and formulation.
-One `ServiceModel` covers every service of its type in the system.
+Sets the service model in a [`PowerOperationsProblemTemplate`](@ref) using the
+[`PowerSystems.Service`](@extref) type and [`AbstractServiceFormulation`](@ref).
+One [`ServiceModel`](@ref) covers every service of its type in the system.
 """
 function set_service_model!(
     template::PowerOperationsProblemTemplate,
@@ -289,8 +299,9 @@ function set_service_model!(
 end
 
 """
-Sets the plant model in a template using the plant attribute type and formulation.
-One `PlantModel` covers every attribute of its type in the system.
+Sets the plant model in a [`PowerOperationsProblemTemplate`](@ref) using the
+[`PowerSystems.PowerPlant`](@extref) attribute type and [`AbstractPlantFormulation`](@ref).
+One [`PlantModel`](@ref) covers every attribute of its type in the system.
 """
 function set_plant_model!(
     template::PowerOperationsProblemTemplate,
