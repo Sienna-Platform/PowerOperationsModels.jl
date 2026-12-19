@@ -53,13 +53,8 @@ const _PFO_OUTPUT_DIR = IOM.get_output_dir(_PFO_MODEL)
 # The datasets of the outputs file, by the entry type of each power-flow auxiliary variable key
 # of the model. A key's datasets are named by its key string.
 function _pfo_written_datasets()
-    reader = IS.open_outputs_reader(
-        _PFO_OUTPUT_DIR;
-        check = IOM.output_document_check(_PFO_MODEL),
-    )
-    datasets = IS.get_datasets(
-        IS.get_model(reader, string(IOM.get_name(_PFO_MODEL))),
-    )
+    (_, _, entry) = open_model_outputs(_PFO_MODEL)
+    datasets = IS.get_datasets(entry)
     container = IOM.get_optimization_container(_PFO_MODEL)
     power_flow_keys = filter(
         key -> IOM.is_from_evaluator(IOM.get_entry_type(key)),

@@ -98,12 +98,8 @@ end
 
 # The values and the dataset of `key_name` in the outputs file of `model`.
 function _water_units_dataset(model, key_name::String)
-    reader = IS.open_outputs_reader(
-        IOM.get_output_dir(model);
-        check = IOM.output_document_check(model),
-    )
-    name = string(IOM.get_name(model))
-    dataset = IS.get_dataset(IS.get_model(reader, name), key_name)
+    (reader, name, entry) = open_model_outputs(model)
+    dataset = IS.get_dataset(entry, key_name)
     (data, _) = IS.read_dataset(reader, name, key_name; execution = 1)
     return (vec(data), dataset)
 end

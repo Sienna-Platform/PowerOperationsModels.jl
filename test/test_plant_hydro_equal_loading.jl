@@ -515,11 +515,8 @@ end
     end
 
     @test solve!(model) == IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
-    reader = IS.open_outputs_reader(
-        IOM.get_output_dir(model); check = IOM.output_document_check(model))
-    name = string(IOM.get_name(model))
-    dataset = IS.get_dataset(
-        IS.get_model(reader, name), "UnitGroupLoadingVariable__HydroPowerPlant")
+    (reader, name, entry) = open_model_outputs(model)
+    dataset = IS.get_dataset(entry, "UnitGroupLoadingVariable__HydroPowerPlant")
     @test IS.get_axis_names(dataset) == ["execution", "unit_groups", "horizon"]
     data = IS.read_axis_data(reader, name, "unit_groups")
     @test IS.get_labels(data) == [group]

@@ -1,5 +1,3 @@
-import PowerOutputSchemas
-
 # The storage fixture's template, with feedforwards whose containers name other keys.
 function _km_feedforward_model()
     model = storage_reserve_model()
@@ -563,11 +561,7 @@ end
           IOM.ModelBuildStatus.BUILT
     @test isempty(_km_meaning_failures(model))
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-    reader = IS.open_outputs_reader(
-        IOM.get_output_dir(model);
-        check = PowerOutputSchemas.check_power_convention,
-    )
-    outputs_model = IS.get_model(reader, string(IOM.get_name(model)))
+    (_, _, outputs_model) = open_model_outputs(model)
     dataset_names = [IS.get_name(d) for d in IS.get_datasets(outputs_model)]
     @test any(occursin("StorageTotalReserveConstraint", n) for n in dataset_names)
 end

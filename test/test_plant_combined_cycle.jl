@@ -1057,13 +1057,11 @@ end
     @test isempty(IOM.output_part_rows(model, range_key, 1).rows)
 
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-    reader = IS.open_outputs_reader(
-        IOM.get_output_dir(model); check = IOM.output_document_check(model))
-    name = string(IOM.get_name(model))
+    (reader, name, entry) = open_model_outputs(model)
     @test IS.get_labels(IS.get_axis(reader, name, "steam_turbine_part")) == ["duct_firing"]
     key = IOM.ExpressionKey(FuelCostExpression, PSY.CombinedCycleBlock)
     dataset_name = IOM.encode_key_as_string(key) * "__ThermalStandard"
-    dataset = IS.get_dataset(IS.get_model(reader, name), dataset_name)
+    dataset = IS.get_dataset(entry, dataset_name)
     axis_names = IS.get_axis_names(dataset)
     @test axis_names[[1, 3, 4]] == ["execution", "steam_turbine_part", "horizon"]
     @test vec(IS.get_ids(IS.read_axis_data(reader, name, axis_names[2]))) ==

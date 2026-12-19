@@ -2,11 +2,8 @@ import PowerOutputSchemas
 
 const _MG_MODEL, _MG_OUTPUT_DIR = merge_gate_model()
 const _MG_SYSTEM = IOM.get_system(_MG_MODEL)
-const _MG_NAME = string(IOM.get_name(_MG_MODEL))
 const _MG_CONTAINER = IOM.get_optimization_container(_MG_MODEL)
-const _MG_READER =
-    IS.open_outputs_reader(_MG_OUTPUT_DIR; check = IOM.output_document_check(_MG_MODEL))
-const _MG_OUTPUTS = IS.get_model(_MG_READER, _MG_NAME)
+const _MG_READER, _MG_NAME, _MG_OUTPUTS = open_model_outputs(_MG_MODEL)
 const _MG_CATALOG =
     POM.get_branch_catalog(IOM.get_network_model(IOM.get_template(_MG_MODEL)))
 
@@ -326,14 +323,13 @@ _mg_row(constraints, label::String) =
 # Test that every dataset of the dual of `key` in the outputs file of `model` holds the JuMP
 # duals divided by `divisor`, in SU and as a cost per energy. Return the count of nonzero duals.
 function _mg_test_written_duals(model, key::IOM.ConstraintKey, divisor::Float64)
-    name = string(IOM.get_name(model))
-    reader = IS.open_outputs_reader(IOM.get_output_dir(model))
+    (reader, name, entry) = open_model_outputs(model)
     container = IOM.get_optimization_container(model)
     constraints = IOM.get_constraints(container)[key]
     time_steps = IOM.get_time_steps(container)
     prefix = IOM.encode_key_as_string(key)
     datasets = [
-        d for d in IS.get_datasets(IS.get_model(reader, name)) if
+        d for d in IS.get_datasets(entry) if
         IS.get_name(d) == prefix || startswith(IS.get_name(d), prefix * "__")
     ]
     @test !isempty(datasets)

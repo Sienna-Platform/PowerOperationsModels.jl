@@ -113,3 +113,16 @@ function _outage_rows(cells::Array{Float64, 3}, reader, model_name::String, axis
         o in axes(ids, 2), g in eachindex(labels)
     )
 end
+
+"""
+Open the outputs file of the solved `model` with its document check. Return the reader, the
+name of the model's entry, and the entry.
+"""
+function open_model_outputs(model)
+    reader = IS.open_outputs_reader(
+        IOM.get_output_dir(model);
+        check = IOM.output_document_check(model),
+    )
+    name = string(IOM.get_name(model))
+    return reader, name, IS.get_model(reader, name)
+end

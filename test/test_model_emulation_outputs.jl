@@ -19,10 +19,8 @@ _row_labels(a, model_name, axis_name) =
     @test build!(model; executions = 2, output_dir = path) == IOM.ModelBuildStatus.BUILT
     @test run!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 
-    name = string(IOM.get_name(model))
     store = IOM.get_store(model)
-    a = IS.open_outputs_reader(IOM.get_output_dir(model))
-    entry = IS.get_model(a, name)
+    (a, name, entry) = open_model_outputs(model)
     @test IS.get_settings(entry)["network_resolution"] == "system"
 
     (values, _) = IS.read_dataset(a, name, "ActivePowerVariable__ThermalStandard")

@@ -80,11 +80,8 @@ import PowerOutputSchemas
     model = _ptdf_model(_c_sys5_uc())
     @test IOM.output_document_check(model) === PowerOutputSchemas.check_power_convention
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-    reader = IS.open_outputs_reader(
-        IOM.get_output_dir(model);
-        check = IOM.output_document_check(model),
-    )
-    @test !isnothing(IS.get_model(reader, string(IOM.get_name(model))))
+    (_, _, entry) = open_model_outputs(model)
+    @test !isnothing(entry)
 end
 
 function _reservoir_model(system_name, turbine_formulation, reservoir_formulation)
@@ -220,18 +217,14 @@ end
             @test Set(typeof.(members)) == Set([PSY.Line, PSY.TwoWindingTransformer])
 
             @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-            reader = IS.open_outputs_reader(
-                IOM.get_output_dir(model);
-                check = IOM.output_document_check(model),
-            )
-            name = string(IOM.get_name(model))
+            (reader, name, entry) = open_model_outputs(model)
             sys = IOM.get_system(model)
             member_ids = union(
                 component_ids(sys, PSY.Line, ["2"]),
                 component_ids(sys, PSY.TwoWindingTransformer, ["2_copy"]),
             )
             holders = Dict{String, Vector{String}}()
-            for dataset in IS.get_datasets(IS.get_model(reader, name))
+            for dataset in IS.get_datasets(entry)
                 dataset_name = IS.get_name(dataset)
                 endswith(dataset_name, "__aggregates") || continue
                 written = written_aggregate_rows(reader, name, dataset_name)
@@ -271,13 +264,9 @@ end
     end
 
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-    reader = IS.open_outputs_reader(
-        IOM.get_output_dir(model);
-        check = IOM.output_document_check(model),
-    )
-    name = string(IOM.get_name(model))
+    (reader, name, entry) = open_model_outputs(model)
     dataset_name = IOM.encode_key_as_string(key) * "__ThreeWindingTransformer"
-    dataset = IS.get_dataset(IS.get_model(reader, name), dataset_name)
+    dataset = IS.get_dataset(entry, dataset_name)
     @test IS.get_axis_names(dataset) ==
           ["execution", "ThreeWindingTransformer", "winding", "horizon"]
     @test IS.get_labels(IS.get_axis(reader, name, "winding")) ==

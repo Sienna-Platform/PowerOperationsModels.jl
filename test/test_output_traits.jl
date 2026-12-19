@@ -586,11 +586,7 @@ end
     key = IOM.ConstraintKey(EnergyBudgetConstraint, HydroDispatch)
     @test collect(axes(IOM.get_duals(IOM.get_optimization_container(model))[key], 2)) ==
           collect(1:24)
-    reader = IS.open_outputs_reader(
-        IOM.get_output_dir(model);
-        check = IOM.output_document_check(model),
-    )
-    outputs = IS.get_model(reader, string(IOM.get_name(model)))
+    (_, _, outputs) = open_model_outputs(model)
     @test any(
         IS.get_name(d) == IOM.encode_key_as_string(key) for d in IS.get_datasets(outputs)
     )

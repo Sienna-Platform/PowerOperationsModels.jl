@@ -229,8 +229,7 @@ end
           IOM.ModelBuildStatus.BUILT
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     sys = IOM.get_system(model)
-    name = string(IOM.get_name(model))
-    reader = IS.open_outputs_reader(IOM.get_output_dir(model))
+    (reader, name, entry) = open_model_outputs(model)
     constraints = IOM.get_constraints(model)
     service = PSY.get_component(PSY.Service, sys, "Reserve4")
     key = IOM.ConstraintKey(
@@ -240,7 +239,7 @@ end
     )
     rows = constraints[key]
     dataset_name = IOM.encode_key_as_string(key)
-    dataset = IS.get_dataset(IS.get_model(reader, name), dataset_name)
+    dataset = IS.get_dataset(entry, dataset_name)
     axis_names = IS.get_axis_names(dataset)
     @test first(axis_names) == "execution"
     @test axis_names[(end - 1):end] == ["step", "horizon"]

@@ -609,13 +609,11 @@ end
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = path) == IOM.ModelBuildStatus.BUILT
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-    name = string(IOM.get_name(model))
     store = IOM.get_store(model)
     initial_time = IOM.get_initial_time(model)
     power_key = IOM.VariableKey(ActivePowerVariable, ThermalStandard)
 
-    a = IS.open_outputs_reader(IOM.get_output_dir(model))
-    entry = IS.get_model(a, name)
+    (a, name, entry) = open_model_outputs(model)
     @test IS.get_settings(entry)["network_resolution"] == "system"
     @test _artifact_matches(
         a, store, name, "ActivePowerVariable__ThermalStandard", power_key, initial_time,
