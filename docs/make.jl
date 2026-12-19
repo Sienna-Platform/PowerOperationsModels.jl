@@ -5,11 +5,16 @@ using DocumenterInterLinks
 
 links = InterLinks(
     "PowerSystems" => "https://sienna-platform.github.io/PowerSystems.jl/stable/",
-    "PowerSimulations" => "https://sienna-platform.github.io/PowerSimulations.jl/stable/",
+    "InfrastructureSystems" => "https://sienna-platform.github.io/InfrastructureSystems.jl/stable/",
+    "InfrastructureOptimizationModels" => "https://sienna-platform.github.io/InfrastructureOptimizationModels.jl/stable/",
+    "PowerNetworkMatrices" => "https://sienna-platform.github.io/PowerNetworkMatrices.jl/stable/",
 )
 
 include(joinpath(@__DIR__, "make_tutorials.jl"))
 make_tutorials()
+
+include(joinpath(@__DIR__, "make_formulation_library.jl"))
+formulation_library_pages = make_formulation_library()
 
 pages = OrderedDict(
     "Welcome Page" => "index.md",
@@ -22,13 +27,31 @@ pages = OrderedDict(
         "Combined Cycle Accounting" => "explanation/combined_cycle_accounting.md",
     ],
     "Reference" => Any[
-        "Formulation Library" => "reference/formulation_library.md",
+        "Public API" => Any[
+            "Formulation Library" => formulation_library_pages,
+            "Models & Problem Setup" => Any[
+                "Operation Models" => "reference/api/operation_models.md",
+                "Problem Templates & Specifications" => "reference/api/templates_and_specs.md",
+                "Feedforwards" => "reference/api/feedforwards.md",
+                "Events" => "reference/api/events.md",
+            ],
+            "Outputs & Results" => "reference/api/outputs.md",
+            "Optimization Components" => Any[
+                "Variables" => "reference/api/variables.md",
+                "Constraints" => "reference/api/constraints.md",
+                "Expressions" => "reference/api/expressions.md",
+                "Parameters" => "reference/api/parameters.md",
+                "Auxiliary Variables" => "reference/api/auxiliary_variables.md",
+                "Initial Conditions" => "reference/api/initial_conditions.md",
+            ],
+            "Abstract Types & Traits" => "reference/api/abstract_types.md",
+        ],
+        "Formulation Library (Legacy)" => "reference/formulation_library.md",
         "Developers" => [
             "Developer Guidelines" => "reference/developer_guidelines.md",
             "Optimization Container Axes" => "reference/optimization_container_axes.md",
             "Internals" => "reference/internal.md",
         ],
-        "Public API" => "reference/public.md",
     ],
 )
 
