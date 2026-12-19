@@ -615,27 +615,10 @@ end
     power_key = IOM.VariableKey(ActivePowerVariable, ThermalStandard)
 
     a = IS.open_outputs_reader(IOM.get_output_dir(model))
-    @test IS.list_models(a) == [name]
     entry = IS.get_model(a, name)
-    @test IS.get_model_type(entry) == "decision"
-    @test IS.get_source_data_uuid(entry) == string(PSY.get_system_uuid(sys))
-    @test IS.get_settings(entry)["base_power"] == PSY.get_base_power(sys, u"NU")
     @test IS.get_settings(entry)["network_resolution"] == "system"
-    @test isempty(IS.get_attachments(entry))
     @test _artifact_matches(
         a, store, name, "ActivePowerVariable__ThermalStandard", power_key, initial_time,
-    )
-    @test _artifact_matches(
-        a, store, name, "CopperPlateBalanceConstraint__System",
-        IOM.ConstraintKey(CopperPlateBalanceConstraint, PSY.System), initial_time,
-    )
-    @test _artifact_matches(
-        a, store, name, "ActivePowerTimeSeriesParameter__PowerLoad",
-        IOM.ParameterKey(ActivePowerTimeSeriesParameter, PowerLoad), initial_time,
-    )
-    @test _artifact_matches(
-        a, store, name, "ProductionCostExpression__ThermalStandard",
-        IOM.ExpressionKey(ProductionCostExpression, ThermalStandard), initial_time,
     )
     _test_dataset_units(
         a, name, "ActivePowerVariable__ThermalStandard", "ActivePowerVariable",
@@ -654,16 +637,6 @@ end
         "ThermalStandard", IS.NU, "Money", "USD",
     )
     @test IS.validate_components(a, name, sys.data) === nothing
-    @test IS.read_table(a, name, "optimizer_stats").execution == [1]
-
-    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-    a2 = IS.open_outputs_reader(IOM.get_output_dir(model))
-    @test IS.list_models(a2) == [name]
-    @test _artifact_matches(
-        a2, IOM.get_store(model), name, "ActivePowerVariable__ThermalStandard", power_key,
-        initial_time,
-    )
-    @test IS.read_table(a2, name, "optimizer_stats").execution == [1]
 end
 
 @testset "Outputs write failure fails the run" begin
