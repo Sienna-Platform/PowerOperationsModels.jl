@@ -483,7 +483,8 @@ end
     wide, _ = _solve_case(
         "wide limits", POM.CopperPlateNetworkModel; thermal = false, reserves = true,
         out_max = 1e5, in_max = 1e5, deployed = 0.3)
-    @test isapprox(unlimited, wide; rtol = 1e-8)
+    # HiGHS meets its constraints to a 1e-7 tolerance, so the two optima agree to about that.
+    @test isapprox(unlimited, wide; rtol = 1e-6)
 end
 
 @testset "Member injections leave their bus and enter at the plant bus" begin
@@ -723,6 +724,21 @@ end
 @testset "Held reserve is written in natural units" begin
     for side in (POM.DischargeSide, POM.ChargeSide)
         @test POM.convert_output_to_natural_units(POM.HybridPCCReserveVariable{side})
+    end
+end
+
+@testset "Plant rows are written under the plant's id" begin
+    sys, plant = _plant_system(; thermal = false, reserves = true, out_max = 1000.0,
+        in_max = 1000.0)
+    model = _solve(_plant_template(POM.CopperPlateNetworkModel, sys; reserves = true), sys)
+    (reader, name, entry) = open_model_outputs(model)
+    plants = IS.read_axis_data(reader, name, "HybridPowerPlant")
+    @test vec(IS.get_ids(plants)) == [IS.get_id(plant)]
+    @test vec(IS.get_labels(plants)) == [PSY.get_name(plant)]
+    for side in (POM.DischargeSide, POM.ChargeSide)
+        key = IOM.VariableKey(POM.HybridPCCReserveVariable{side}, PSY.HybridPowerPlant)
+        dataset = IS.get_dataset(entry, IOM.encode_key_as_string(key))
+        @test "service" in IS.get_axis_names(dataset)
     end
 end
 

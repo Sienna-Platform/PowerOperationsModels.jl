@@ -2281,7 +2281,7 @@ function add_constraints!(
         fh_prod = IOM._add_bilinear_approx!(
             config,
             container,
-            V,
+            PSY.HydroReservoir,
             PSY.get_name.(reservoirs),
             time_steps,
             flow[name, :, :],

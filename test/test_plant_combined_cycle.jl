@@ -1034,3 +1034,44 @@ end
             _cc_dispatch_template(ThermalBasicDispatch))
     @test status == IOM.ModelBuildStatus.BUILT
 end
+
+@testset "Duct firing rows are written as a part of their steam turbine" begin
+    model, status, _ = _cc_build(_cc_system(), _cc_template())
+    @test status == IOM.ModelBuildStatus.BUILT
+    alta = PSY.get_component(PSY.ThermalStandard, IOM.get_system(model), "Alta")
+    duct_keys = (
+        IOM.VariableKey(DuctFiringVariable, PSY.CombinedCycleBlock),
+        IOM.ExpressionKey(FuelCostExpression, PSY.CombinedCycleBlock),
+        IOM.ConstraintKey(DuctFiringLimitConstraint, PSY.CombinedCycleBlock),
+    )
+    for key in duct_keys
+        parts = IOM.output_part_rows(model, key, 1)
+        @test parts.axis == "steam_turbine_part"
+        @test parts.labels == ["duct_firing"]
+        (entity, part) = parts.rows["Alta"]
+        @test entity === alta
+        @test part == 1
+    end
+    range_key =
+        IOM.ConstraintKey(SteamHeatOnlyRangeConstraint, PSY.CombinedCycleBlock, "ub")
+    @test isempty(IOM.output_part_rows(model, range_key, 1).rows)
+
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    (reader, name, entry) = open_model_outputs(model)
+    @test IS.get_labels(IS.get_axis(reader, name, "steam_turbine_part")) == ["duct_firing"]
+    key = IOM.ExpressionKey(FuelCostExpression, PSY.CombinedCycleBlock)
+    dataset_name = IOM.encode_key_as_string(key) * "__ThermalStandard"
+    dataset = IS.get_dataset(entry, dataset_name)
+    axis_names = IS.get_axis_names(dataset)
+    @test axis_names[[1, 3, 4]] == ["execution", "steam_turbine_part", "horizon"]
+    @test vec(IS.get_ids(IS.read_axis_data(reader, name, axis_names[2]))) ==
+          [IS.get_id(alta)]
+    # The duct fuel cost of Alta, apart from the fuel cost of Alta itself.
+    (values, _) = IS.read_dataset(reader, name, dataset_name)
+    duct_cost = IOM.get_expression(
+        IOM.get_optimization_container(model), FuelCostExpression,
+        PSY.CombinedCycleBlock)
+    expected = [JuMP.value(duct_cost["Alta", t]) for t in axes(duct_cost)[2]]
+    @test any(!iszero, expected)
+    @test values[:, 1, 1, 1] ≈ expected
+end

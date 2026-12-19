@@ -465,11 +465,6 @@ end
 # Entry points
 #################################################################################
 
-const _PowerOperationModel = Union{
-    DecisionModel{<:AbstractPowerOperationProblem},
-    EmulationModel{<:AbstractPowerOperationProblem},
-}
-
 IOM.instantiate_network_model!(model::_PowerOperationModel) =
     _instantiate_network_model!(model, scheduled_components(model))
 
@@ -675,6 +670,16 @@ function _assemble_ptdf_data(
 )
     catalog = _build_catalog(core, branch_models, sys)
     if IOM._template_has_outage_aware_branch(branch_models)
+        if !isempty(PNM.get_dist_slack(ptdf))
+            throw(
+                IS.ConflictingInputsError(
+                    "Contingencies cannot be combined with a distributed slack: the \
+                     network_factors written with the outputs carry one slack for all rows, \
+                     and the post-contingency rows are referenced to the reference buses. \
+                     Build the VirtualPTDF without `dist_slack`.",
+                ),
+            )
+        end
         contingency_matrix = _derive_contingency_matrix(core, sys, branch_models)
         return PTDFNetworkData(
             ptdf,

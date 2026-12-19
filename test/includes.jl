@@ -24,6 +24,7 @@ import JuMP.MOI as MOI
 import MathOptInterface.Utilities as MOIU
 using TimeSeries
 using CSV
+import HDF5
 import JSON
 using DataStructures
 import UUIDs
@@ -59,6 +60,9 @@ include("test_utils/hybrid_test_utils.jl")
 include("test_utils/hybrid_plant_regression.jl")
 include("test_utils/transformer_utils.jl")
 include("test_utils/events_test_utils.jl")
+include("test_utils/network_reduction_systems.jl")
+include("test_utils/merge_gate_model.jl")
+include("test_utils/outputs_test_utils.jl")
 include("test_utils/reserve_offer_systems.jl")
 include("test_utils/logical_unit_systems.jl")
 

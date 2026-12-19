@@ -144,6 +144,21 @@ end
     @test !PSY.has_time_series(gen2, PSY.SingleTimeSeries, "undeclared")
 end
 
+@testset "write_outputs_system_bundle!: a read-only load keeps the supplemental attributes" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"))
+    line = get_component(PSY.Line, sys, "1")
+    PSY.add_supplemental_attribute!(sys, line, PSY.FixedForcedOutage(; outage_status = 1.0))
+    store = POM.ParameterTimeSeriesStore()
+
+    bundle = joinpath(mktempdir(; cleanup = true), "system-test")
+    POM.write_outputs_system_bundle!(sys, store, Dict{Int64, Int64}(), bundle)
+    POM.close_parameter_store!(store)
+
+    restored = PSY.from_file(bundle; time_series_read_only = true)
+    line2 = get_component(PSY.Line, restored, "1")
+    @test length(PSY.get_supplemental_attributes(PSY.FixedForcedOutage, line2)) == 1
+end
+
 @testset "write_outputs_system_bundle!: a time-series cost resolves in the restored System" begin
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"))
     gen = first(get_components(PSY.ThermalStandard, sys))

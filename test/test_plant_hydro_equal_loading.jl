@@ -477,3 +477,48 @@ end
     log = read(joinpath(output_dir, "operation_problem.log"), String)
     @test occursin("HydroPowerPlant dam has unit groups", log)
 end
+
+@testset "Unit group rows are written as aggregates of their units" begin
+    sys, units = _equal_loading_system()
+    ordered = PlantModel(
+        HydroPowerPlant,
+        EqualUnitLoading;
+        attributes = Dict{String, Any}("commitment_order" => true),
+    )
+    template = _equal_loading_template(HydroTurbineEnergyCommitment; plant_model = ordered)
+    model, _ = _build_equal_loading_model(template, sys)
+    first_unit, second_unit = units
+    group = "dam__g1"
+    expected = Dict(
+        IOM.VariableKey(UnitGroupLoadingVariable, HydroPowerPlant) =>
+            ("unit_groups", Dict(group => [first_unit, second_unit])),
+        IOM.ConstraintKey(EqualUnitLoadingConstraint, HydroPowerPlant, "ub") => (
+            "unit_group_units",
+            Dict(
+                "$(group)__$(get_name(first_unit))" => [first_unit],
+                "$(group)__$(get_name(second_unit))" => [second_unit],
+            ),
+        ),
+        IOM.ConstraintKey(UnitCommitmentOrderConstraint, HydroPowerPlant) => (
+            "unit_group_pairs",
+            Dict(
+                "$(group)__$(get_name(first_unit))__$(get_name(second_unit))" =>
+                    [first_unit, second_unit],
+            ),
+        ),
+    )
+    for (key, (axis, members)) in expected
+        rows = IOM.output_aggregate_rows(model, key, 1)
+        @test rows.axis == axis
+        @test Dict(label => IS.get_id.(m) for (label, m) in rows.members) ==
+              Dict(label => IS.get_id.(m) for (label, m) in members)
+    end
+
+    @test solve!(model) == IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
+    (reader, name, entry) = open_model_outputs(model)
+    dataset = IS.get_dataset(entry, "UnitGroupLoadingVariable__HydroPowerPlant")
+    @test IS.get_axis_names(dataset) == ["execution", "unit_groups", "horizon"]
+    data = IS.read_axis_data(reader, name, "unit_groups")
+    @test IS.get_labels(data) == [group]
+    @test Set(IS.get_member_ids(data, 1)) == Set(IS.get_id.(units))
+end

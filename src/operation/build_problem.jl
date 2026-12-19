@@ -54,6 +54,44 @@ function _validate_dual_sos_compatibility(container::OptimizationContainer)
     return
 end
 
+# The services stage adds the generator-contingency rows of `PostContingencyFlowRateConstraint`,
+# keyed by the monitored branch type, after the branch models assign their duals.
+IOM.dual_assigned_later(::Type{PostContingencyFlowRateConstraint}) = true
+
+# Assign the duals that device and branch models request and `IOM.add_constraint_dual!`
+# deferred, once the services stage has added their rows.
+function _assign_deferred_duals!(
+    container::OptimizationContainer,
+    sys::PSY.System,
+    template::PowerOperationsProblemTemplate,
+)
+    isempty(IOM.get_deferred_duals(container)) && return
+    for models in (get_device_models(template), get_branch_models(template)),
+        model in values(models)
+
+        _assign_deferred_duals!(container, sys, model)
+    end
+    return
+end
+
+function _assign_deferred_duals!(
+    container::OptimizationContainer,
+    sys::PSY.System,
+    model::DeviceModel{D, F},
+) where {D <: PSY.Component, F <: AbstractDeviceFormulation}
+    deferred = IOM.get_deferred_duals(container)
+    for constraint_type in get_duals(model)
+        (constraint_type, D) in deferred || continue
+        IOM.assign_dual_variable!(
+            container,
+            constraint_type,
+            get_available_components(model, sys),
+            F,
+        )
+    end
+    return
+end
+
 # Guards each construct_device! call site below: under a subsystem-partitioned
 # network model, the same template's DeviceModels are reused across builds
 # scoped to different subsystems, and a DeviceModel whose component type has no
@@ -267,6 +305,7 @@ function build_problem!(
             transmission_model,
         )
     end
+    _assign_deferred_duals!(container, sys, template)
 
     TimerOutputs.@timeit BUILD_PROBLEMS_TIMER "Plants" begin
         construct_plants!(

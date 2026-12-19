@@ -720,6 +720,40 @@ end
     end
 end
 
+# Each HVDCPowerBalance bound container holds the rows of the flow its meta names.
+@testset "HVDCPowerBalance bound rows constrain the flow their meta names" begin
+    model, build_status, _, _ = _build_hvdc_model(
+        DCPNetworkModel,
+        HVDCTwoTerminalDispatch,
+        HiGHS_optimizer;
+        sys_builder = _c_sys5_with_lossy_hvdc_tie,
+    )
+    @test build_status == IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    pft = IOM.get_variable(
+        container, FlowActivePowerFromToVariable, TwoTerminalGenericHVDCLine,
+    )
+    ptf = IOM.get_variable(
+        container, FlowActivePowerToFromVariable, TwoTerminalGenericHVDCLine,
+    )
+    for (meta, flow, other) in (
+        ("ft_ub", pft, ptf),
+        ("ft_lb", pft, ptf),
+        ("tf_ub", ptf, pft),
+        ("tf_lb", ptf, pft),
+    )
+        rows = IOM.get_constraint(
+            container, POM.HVDCPowerBalance, TwoTerminalGenericHVDCLine, meta,
+        )
+        for t in IOM.get_time_steps(container)
+            @test JuMP.normalized_coefficient(rows["hvdc_tie", t], flow["hvdc_tie", t]) ==
+                  1.0
+            @test JuMP.normalized_coefficient(rows["hvdc_tie", t], other["hvdc_tie", t]) ==
+                  0.0
+        end
+    end
+end
+
 # A probe device attached to a real system so the u"SU" getters resolve.
 function _hvdc_probe(
     sys,

@@ -111,6 +111,7 @@ function g1_template(
     online_slacks::Bool = true,
     model_interchanges::Bool = network === AreaBalanceNetworkModel,
     interchange_selector = nothing,
+    service_duals::Vector{DataType} = DataType[],
 )
     template = get_thermal_dispatch_template_network(NetworkModel(network))
     set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
@@ -133,6 +134,7 @@ function g1_template(
             OnlineReserve{ReserveUp},
             SecurityConstrainedContingencyReserve;
             use_slacks = online_slacks,
+            duals = service_duals,
         ),
     )
     return template
@@ -1113,6 +1115,73 @@ end
     @test !isempty(outage_ids)
     @test IS.get_id(forced) in outage_ids
     @test !(IS.get_id(planned) in outage_ids)
+end
+
+@testset "G-1 flow-limit duals requested on the branch model are written" begin
+    sys, _ = g1_system()
+    # Line 2_2 carries up to 2.04 after an outage. A rating of 1.5 prices its post-contingency
+    # limit at some steps.
+    set_rating!(get_component(Line, sys, "2_2"), 1.5 * u"SU")
+    template = g1_template(PTDFNetworkModel)
+    set_device_model!(
+        template,
+        DeviceModel(Line, StaticBranch; duals = [PostContingencyFlowRateConstraint]),
+    )
+    model = g1_model(template, sys)
+    @test build!(
+        model;
+        output_dir = mktempdir(; cleanup = true),
+        console_level = Logging.Error,
+    ) == IOM.ModelBuildStatus.BUILT
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    container = IOM.get_optimization_container(model)
+    time_steps = IOM.get_time_steps(container)
+    step_hours = IOM.get_resolution(model) / Dates.Hour(1)
+    (reader, name, entry) = open_model_outputs(model)
+    datasets = IS.get_datasets(entry)
+    nonzero = 0
+    for (meta, bound) in (("G1_lb", "lower"), ("G1_ub", "upper"))
+        key = IOM.ConstraintKey(PostContingencyFlowRateConstraint, Line, meta)
+        rows = IOM.get_constraints(container)[key]
+        @test haskey(IOM.get_duals(container), key)
+        prefix = IOM.encode_key_as_string(key)
+        written = Dict{@NamedTuple{outage::Int, monitored::String}, Vector{Float64}}()
+        for dataset in datasets
+            startswith(IS.get_name(dataset), prefix) || continue
+            @test IS.get_qualifiers(dataset) ==
+                  Dict("contingency" => "generator", "bound" => bound)
+            merge!(written, written_outage_rows(reader, name, IS.get_name(dataset)))
+        end
+        @test Set(keys(written)) ==
+              Set((outage = k[2], monitored = k[1]) for k in keys(rows.data))
+        for ((outage_id, monitored), cells) in written
+            duals = [JuMP.dual(rows[monitored, outage_id, t]) for t in time_steps]
+            @test cells ≈ duals ./ step_hours
+            nonzero += count(!iszero, duals)
+        end
+    end
+    @test nonzero > 0
+end
+
+@testset "a G-1 flow-limit dual requested on the service model fails the build" begin
+    sys, _ = g1_system()
+    model = g1_model(
+        g1_template(
+            PTDFNetworkModel;
+            service_duals = DataType[PostContingencyFlowRateConstraint],
+        ),
+        sys,
+    )
+    @test build!(
+        model;
+        console_level = Logging.AboveMaxLevel,
+        output_dir = mktempdir(; cleanup = true),
+    ) == IOM.ModelBuildStatus.FAILED
+    log = read(IOM.get_log_file(model), String)
+    key = IOM.ConstraintKey(PostContingencyFlowRateConstraint, OnlineReserve{ReserveUp})
+    @test occursin(IOM.encode_key_as_string(key), log)
+    @test occursin("SecurityConstrainedContingencyReserve", log)
+    @test occursin("DeviceModel", log)
 end
 
 function _g1_hydro_run_of_river_model(

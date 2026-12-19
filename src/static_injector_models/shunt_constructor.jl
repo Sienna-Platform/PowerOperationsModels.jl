@@ -311,7 +311,7 @@ end
 _facts_regulated_bus(d::PSY.FACTSControlDevice) =
     _regulated_or_terminal(PSY.get_remote_regulated_bus(d), PSY.get_bus(d))
 _regulated_buses(d::PSY.FACTSControlDevice, bus_by_number) =
-    [("1", _facts_regulated_bus(d))]
+    [(IOM.CONTAINER_KEY_EMPTY_META, _facts_regulated_bus(d))]
 
 function _add_shunt_regulated_voltage!(
     container::OptimizationContainer,
@@ -388,7 +388,7 @@ function _apply_shunt_control_objective!(
         mode = PSY.get_control_mode(d)
         if mode == PSY.FACTSOperationModes.NML
             fix_regulated_voltage!(
-                container, d, "1", _facts_regulated_bus(d),
+                container, d, IOM.CONTAINER_KEY_EMPTY_META, _facts_regulated_bus(d),
                 _bus_voltage_setpoint(_facts_regulated_bus(d), d),
                 network_model,
             )

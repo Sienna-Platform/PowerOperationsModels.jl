@@ -51,3 +51,9 @@ Default concrete template-driven emulation problem. The `M` used when an `Emulat
 is built from a template without an explicit problem type.
 """
 struct DefaultPowerEmulationProblem <: GenericPowerEmulationProblem end
+
+# A POM operation model: the model type that POM's methods on IOM's extension points take.
+const _PowerOperationModel = Union{
+    DecisionModel{<:AbstractPowerOperationProblem},
+    EmulationModel{<:AbstractPowerOperationProblem},
+}

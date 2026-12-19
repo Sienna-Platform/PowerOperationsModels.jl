@@ -741,13 +741,13 @@ function add_constraints!(
         T,
         names,
         time_steps;
-        meta = "tf_lb",
+        meta = "ft_lb",
     )
     constraint_tf_lb = add_constraints_container!(container, HVDCPowerBalance,
         T,
         names,
         time_steps;
-        meta = "ft_lb",
+        meta = "tf_lb",
     )
     constraint_loss = add_constraints_container!(container, HVDCPowerBalance,
         T,

@@ -73,6 +73,9 @@ function _feedforward_slack_cost(
     return FEEDFORWARD_SLACK_COST
 end
 
+# Meta of the slack of a bound feedforward on the affected variable `var`.
+_feedforward_slack_meta(var::OptimizationContainerKey) = string(nameof(get_entry_type(var)))
+
 # Penalized at `_feedforward_slack_cost`; PSI leaves the device-path slacks free, which
 # makes the relaxed bound never bind.
 function _add_feedforward_slack_variables!(
@@ -102,7 +105,7 @@ function _add_feedforward_slack_variables!(
             U,
             devices_names,
             time_steps;
-            meta = "$(nameof(var_type))",
+            meta = _feedforward_slack_meta(var),
         )
 
         for t in time_steps, name in device_name_set

@@ -2945,7 +2945,7 @@ end
     product = IOM.get_expression(
         container,
         IOM.BilinearProductExpression,
-        HydroTurbine,
+        HydroReservoir,
         "Water_Turbine_FlowHeadProduct",
     )
     flow = IOM.get_variable(container, HydroTurbineFlowRateVariable, HydroTurbine)
@@ -3657,6 +3657,27 @@ const _QUARTER_HOUR = 0.25
         @test JuMP.normalized_coefficient(balance[name, t], spillage[name, t]) ≈
               _QUARTER_HOUR
     end
+end
+
+@testset "A cascade balance row is an aggregate of its reservoirs" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_cascading_turbine_energy")
+    model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+    mock_construct_devices!(
+        model,
+        (
+            DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch),
+            DeviceModel(HydroReservoir, HydroEnergyModelReservoir),
+        ),
+    )
+    container = IOM.get_optimization_container(model)
+    cascade =
+        IOM.get_constraint(container, HydroCascadeEnergyBalanceConstraint, HydroReservoir)
+    key = IOM.ConstraintKey(HydroCascadeEnergyBalanceConstraint, HydroReservoir)
+    rows = IOM.output_aggregate_rows(model, key, 1)
+    @test rows.axis == "hydro_cascades"
+    @test collect(keys(rows.members)) == axes(cascade)[1]
+    members = rows.members["$(_CASCADE_HEAD)+$(_CASCADE_TAIL)"]
+    @test sort!(get_name.(members)) == sort!([_CASCADE_HEAD, _CASCADE_TAIL])
 end
 
 @testset "Energy reservoir spillage leaves the cascade times the step length" begin
