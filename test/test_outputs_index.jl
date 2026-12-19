@@ -1,37 +1,3 @@
-function _oi_storage_model(; storage_duals = DataType[], optimizer = nothing)
-    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_bat"; add_reserves = true))
-    for r in PSY.get_components(PSY.has_demand_curve, PSY.OnlineReserve, sys)
-        PSY.set_available!(r, false)
-    end
-    # Two-step deployments give two coverage rows per step, and Reserve4's rows bind.
-    for (R, name) in (
-        (PSY.OnlineReserve{PSY.ReserveUp}, "Reserve3"),
-        (PSY.OnlineReserve{PSY.ReserveDown}, "Reserve4"),
-    )
-        PSY.set_sustained_time!(PSY.get_component(R, sys, name), 2 * 3600.0)
-    end
-    template = get_thermal_dispatch_template_network(NetworkModel(DCPNetworkModel))
-    set_device_model!(
-        template,
-        DeviceModel(
-            EnergyReservoirStorage,
-            StorageDispatchWithReserves;
-            attributes = Dict{String, Any}(
-                "reservation" => false,
-                "cycling_limits" => false,
-                "energy_target" => false,
-                "complete_coverage" => true,
-                "regularization" => false,
-            ),
-            duals = storage_duals,
-        ),
-    )
-    set_device_model!(template, RenewableDispatch, FixedOutput)
-    set_service_model!(template, ServiceModel(OnlineReserve{ReserveUp}, RangeReserve))
-    set_service_model!(template, ServiceModel(OnlineReserve{ReserveDown}, RangeReserve))
-    return DecisionModel(template, sys; optimizer = optimizer)
-end
-
 "Return the `ArgumentError` message of `f()`, or an empty string."
 function _oi_error_message(f)
     try
@@ -146,7 +112,7 @@ end
         IOM.ParameterKey(DecrementalPiecewiseLinearBreakpointParameter, R) =>
             IOM.OutputIndex((R, IOM.LabelPosition("breakpoint")), 3),
     ]
-    model = _oi_storage_model()
+    model = storage_reserve_model()
     for (key, expected) in rows
         @testset "$(IOM.encode_key_as_string(key))" begin
             @test IOM.output_index(model, key) == expected
@@ -155,7 +121,7 @@ end
 end
 
 @testset "the System index covers only the System keys that POM writes" begin
-    model = _oi_storage_model()
+    model = storage_reserve_model()
     written = IOM.ExpressionKey(ActivePowerBalance, PSY.System)
     @test IOM.output_index(model, written) ==
           IOM.OutputIndex((IOM.AggregatePosition(),), 2)
@@ -198,7 +164,7 @@ end
 end
 
 @testset "reserve concrete types" begin
-    model = _oi_storage_model()
+    model = storage_reserve_model()
     sys = IOM.get_system(model)
     key = IOM.VariableKey(
         ActivePowerReserveVariable,
@@ -252,7 +218,10 @@ end
 end
 
 @testset "reserve-coverage duals are written with time last" begin
-    model = _oi_storage_model(;
+    # Two-step deployments give two coverage rows per step, and Reserve4's rows bind.
+    model = storage_reserve_model(;
+        reservation = false,
+        sustained_hours = 2.0,
         storage_duals = [ReserveCoverageConstraintPerStep],
         optimizer = HiGHS_optimizer,
     )

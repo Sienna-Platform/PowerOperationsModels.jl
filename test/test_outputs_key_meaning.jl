@@ -1,47 +1,8 @@
 import PowerOutputSchemas
 
-function _km_deactivate_unmodeled_ordc!(sys)
-    for r in PSY.get_components(PSY.has_demand_curve, PSY.OnlineReserve, sys)
-        PSY.set_available!(r, false)
-    end
-    return sys
-end
-
-function _km_storage_system()
-    sys = PSB.build_system(PSITestSystems, "c_sys5_bat"; add_reserves = true)
-    return _km_deactivate_unmodeled_ordc!(sys)
-end
-
-function _km_storage_model(;
-    reservation::Bool = true,
-    storage_duals = DataType[],
-    optimizer = nothing,
-)
-    template = get_thermal_dispatch_template_network(NetworkModel(DCPNetworkModel))
-    set_device_model!(
-        template,
-        DeviceModel(
-            EnergyReservoirStorage,
-            StorageDispatchWithReserves;
-            attributes = Dict{String, Any}(
-                "reservation" => reservation,
-                "cycling_limits" => false,
-                "energy_target" => false,
-                "complete_coverage" => true,
-                "regularization" => false,
-            ),
-            duals = storage_duals,
-        ),
-    )
-    set_device_model!(template, RenewableDispatch, FixedOutput)
-    set_service_model!(template, ServiceModel(OnlineReserve{ReserveUp}, RangeReserve))
-    set_service_model!(template, ServiceModel(OnlineReserve{ReserveDown}, RangeReserve))
-    return DecisionModel(template, _km_storage_system(); optimizer = optimizer)
-end
-
 # The storage fixture's template, with feedforwards whose containers name other keys.
 function _km_feedforward_model()
-    model = _km_storage_model()
+    model = storage_reserve_model()
     template = POM.get_template(model)
     thermal = DeviceModel(ThermalStandard, ThermalBasicDispatch)
     for ff in (
@@ -136,7 +97,7 @@ function _km_meaning_failures(model)
 end
 
 @testset "the brief's examples" begin
-    model = _km_storage_model()
+    model = storage_reserve_model()
     @test IOM.output_key_meaning(
         model,
         IOM.ExpressionKey(
@@ -162,7 +123,7 @@ end
 end
 
 @testset "a storage service entry names its service" begin
-    model = _km_storage_model()
+    model = storage_reserve_model()
     service = _km_service(model, "Reserve3")
     for T in (AncillaryServiceVariableCharge, AncillaryServiceVariableDischarge)
         key = IOM.VariableKey(
@@ -178,7 +139,7 @@ end
 end
 
 @testset "a service meta names the service type without its module" begin
-    model = _km_storage_model()
+    model = storage_reserve_model()
     @test _km_meta(model, "Reserve3") == "OnlineReserve{ReserveUp, NaturalUnit}_Reserve3"
     @test _km_meta(model, "Reserve4") == "OnlineReserve{ReserveDown, NaturalUnit}_Reserve4"
 end
@@ -494,7 +455,7 @@ end
 end
 
 @testset "a service key names exactly one service" begin
-    model = _km_storage_model()
+    model = storage_reserve_model()
     for key in (
         IOM.VariableKey(
             AncillaryServiceVariableCharge,
@@ -534,7 +495,7 @@ end
 end
 
 @testset "a feedforward key and the key it names cannot share a qualifier" begin
-    model = _km_storage_model()
+    model = storage_reserve_model()
     template = POM.get_template(model)
     thermal = DeviceModel(ThermalStandard, ThermalBasicDispatch)
     attach_feedforward!(
@@ -567,7 +528,7 @@ end
 end
 
 @testset "the storage total reserve rows are about one service on the storage type" begin
-    model = _km_storage_model(; optimizer = HiGHS_optimizer)
+    model = storage_reserve_model(; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     sys = IOM.get_system(model)
@@ -593,7 +554,7 @@ end
 end
 
 @testset "the written file passes the power convention" begin
-    model = _km_storage_model(;
+    model = storage_reserve_model(;
         reservation = false,
         storage_duals = [StorageTotalReserveConstraint],
         optimizer = HiGHS_optimizer,
