@@ -139,18 +139,6 @@ end
 
 function IOM.output_key_meaning(
     model::_PowerOperationModel,
-    key::IOM.VariableKey{HybridPCCReserveVariable{Sd}},
-) where {Sd}
-    return _service_meaning(
-        model,
-        key,
-        _has_container_meta,
-        Dict("reserve_side" => _reserve_side_value(Sd)),
-    )
-end
-
-function IOM.output_key_meaning(
-    model::_PowerOperationModel,
     key::IOM.ConstraintKey{StorageTotalReserveConstraint},
 )
     return _service_meaning(model, key, _has_container_meta)
@@ -187,6 +175,13 @@ function IOM.output_key_meaning(
             "reserve_side" => _reserve_side_value(Sd),
         ),
     )
+end
+
+function IOM.output_key_meaning(
+    ::_PowerOperationModel,
+    key::IOM.VariableKey{HybridPCCReserveVariable{Sd}},
+) where {Sd}
+    return _typed_meaning(key, Dict("reserve_side" => _reserve_side_value(Sd)))
 end
 
 #################################################################################
@@ -467,6 +462,15 @@ const _IMPORT_EXPORT_METAS = _MetaTable(
     "export" => Dict("power_side" => "input"),
 )
 
+# A hybrid plant's interconnection limit rows: the side the plant gives power on, or takes it
+# on, and the side of the limit.
+const _INTERCONNECTION_STATUS_METAS = _MetaTable(
+    "out_ub" => Dict("power_side" => "output", "bound" => "upper"),
+    "out_lb" => Dict("power_side" => "output", "bound" => "lower"),
+    "in_ub" => Dict("power_side" => "input", "bound" => "upper"),
+    "in_lb" => Dict("power_side" => "input", "bound" => "lower"),
+)
+
 const _SHIFTED_BALANCE_METAS =
     _MetaTable("additional" => Dict("relation" => "interval_balance"))
 
@@ -511,6 +515,11 @@ IOM.output_key_meaning(
     ::_PowerOperationModel,
     key::IOM.ConstraintKey{ShiftedActivePowerBalanceConstraint},
 ) = _table_meaning(key, _SHIFTED_BALANCE_METAS)
+
+IOM.output_key_meaning(
+    ::_PowerOperationModel,
+    key::IOM.ConstraintKey{InterconnectionStatusConstraint},
+) = _table_meaning(key, _INTERCONNECTION_STATUS_METAS)
 
 #################################################################################
 # Post-contingency keys

@@ -188,6 +188,7 @@ end
     up = _km_meta(model, "Reserve3")
     down = _km_meta(model, "Reserve4")
     S = PSY.EnergyReservoirStorage
+    H = PSY.HybridPowerPlant
     VSC = PSY.TwoTerminalVSCLine
     rows = [
         # A. One service.
@@ -218,6 +219,19 @@ end
             "reserve_scale" => "deployed",
             "reserve_side" => "charge",
         ),
+        # C. Hybrid plant interconnection keys.
+        IOM.VariableKey(POM.HybridPCCReserveVariable{DischargeSide}, H) =>
+            _km_q("reserve_side" => "discharge"),
+        IOM.VariableKey(POM.HybridPCCReserveVariable{ChargeSide}, H) =>
+            _km_q("reserve_side" => "charge"),
+        IOM.ConstraintKey(InterconnectionStatusConstraint, H, "out_ub") =>
+            _km_q("power_side" => "output", "bound" => "upper"),
+        IOM.ConstraintKey(InterconnectionStatusConstraint, H, "out_lb") =>
+            _km_q("power_side" => "output", "bound" => "lower"),
+        IOM.ConstraintKey(InterconnectionStatusConstraint, H, "in_ub") =>
+            _km_q("power_side" => "input", "bound" => "upper"),
+        IOM.ConstraintKey(InterconnectionStatusConstraint, H, "in_lb") =>
+            _km_q("power_side" => "input", "bound" => "lower"),
         # D. Network, branch, and converter keys.
         IOM.VariableKey(SystemBalanceSlackDown, PSY.ACBus, "P") =>
             _km_q("power" => "active"),

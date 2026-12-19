@@ -72,6 +72,11 @@ const _PER_KEY_DUAL_TYPES = (
     POM.FeedforwardUpperBoundConstraint,
 )
 
+# Rows in energy input per hour: the outputs vocabulary has no kind for their duals, so the
+# outputs artifact skips them.
+const _ENERGY_INPUT_DUAL_TYPES =
+    [POM.HRSGHeatBalanceConstraint, POM.SteamHeatDrawConstraint]
+
 @testset "test_every_constraint_type_declares_dual_units" begin
     failures = String[]
     constraint_types = _pom_concrete_subtypes(IOM.ConstraintType)
@@ -82,10 +87,16 @@ const _PER_KEY_DUAL_TYPES = (
             @test_throws ArgumentError IOM.output_unit_system(T)
             continue
         end
+        IOM.writes_output_dataset(T) || continue
         append!(failures, _unit_failures(T))
     end
     isempty(failures) || println(join(failures, "\n"))
     @test isempty(failures)
+    @test sort!(
+        filter(T -> !IOM.writes_output_dataset(T), constraint_types);
+        by = nameof,
+    ) ==
+          _ENERGY_INPUT_DUAL_TYPES
     for T in (POM.CopperPlateBalanceConstraint, POM.NodalBalanceActiveConstraint,
         POM.RequirementConstraint, POM.FlowRateConstraint, POM.RampConstraint,
         POM.ReserveDeploymentPowerConstraint)
@@ -96,6 +107,8 @@ const _PER_KEY_DUAL_TYPES = (
         (POM.ReservoirInventoryConstraint, "CostPerVolume", "USD/m3", 1e-9),
         (POM.ReservoirHeadToVolumeConstraint, "CostPerVolume", "USD/m3", 1e-9),
         (POM.WaterBudgetConstraint, "CostPerVolume", "USD/m3", 1 / 3600),
+        (POM.ReservoirVolumeLimitConstraint, "CostPerVolume", "USD/m3", 1e-9),
+        (POM.WaterVolumeTargetConstraint, "CostPerVolume", "USD/m3", 1e-6),
         (POM.FeedForwardWaterLevelBudgetConstraint, "CostPerVolume", "USD/m3", 1 / 3600),
         (POM.ReservoirLevelLimitConstraint, "CostPerLevel", "USD/m", 1.0),
         (POM.AngleDifferenceConstraint, "Dimensionless", "1", 1.0))
@@ -195,7 +208,8 @@ end
     # Rows at one step in power, current, voltage, or angle.
     for T in (POM.CopperPlateBalanceConstraint, POM.FlowRateConstraint,
         POM.PostContingencyFlowRateConstraint, POM.ActivePowerVariableLimitsConstraint,
-        POM.RequirementConstraint, POM.AngleDifferenceConstraint)
+        POM.RequirementConstraint, POM.AngleDifferenceConstraint,
+        POM.InterconnectionStatusConstraint)
         @test IOM.dual_scales_with_resolution(T)
     end
     # Rows in energy, volume, or level, and status rows.

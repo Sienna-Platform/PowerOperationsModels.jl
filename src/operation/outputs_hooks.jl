@@ -188,8 +188,14 @@ end
 
 const _BRANCH_AGGREGATES_AXIS = "branch_aggregates"
 const _SUBNETWORKS_AXIS = "subnetworks"
+const _UNIT_GROUPS_AXIS = "unit_groups"
+const _UNIT_GROUP_UNITS_AXIS = "unit_group_units"
+const _UNIT_GROUP_PAIRS_AXIS = "unit_group_pairs"
+const _CASCADES_AXIS = "hydro_cascades"
 const _WINDING_AXIS = "winding"
 const _WINDING_LABELS = ["primary", "secondary", "tertiary"]
+const _STEAM_TURBINE_PART_AXIS = "steam_turbine_part"
+const _STEAM_TURBINE_PART_LABELS = ["duct_firing"]
 
 const _AggregateMembers = Dict{String, Vector{IS.InfrastructureSystemsType}}
 const _PartEntities = Dict{String, Tuple{IS.InfrastructureSystemsType, Int}}
@@ -358,6 +364,53 @@ function _aggregate_rows(
     return IOM.AggregateRows(_SUBNETWORKS_AXIS, members)
 end
 
+# The rows of a hydro plant key, by the unit group rows it holds.
+_unit_group_rows(::Type{UnitGroupLoadingVariable}, group::UnitGroup) =
+    [unit_group_name(group) => IS.InfrastructureSystemsType[group.members...]]
+_unit_group_rows(::Type{EqualUnitLoadingConstraint}, group::UnitGroup) =
+    [
+        unit_row_name(group, unit) => IS.InfrastructureSystemsType[unit] for
+        unit in group.members
+    ]
+_unit_group_rows(::Type{UnitCommitmentOrderConstraint}, group::UnitGroup) = [
+    unit_pair_name(group, earlier, later) =>
+        IS.InfrastructureSystemsType[earlier, later]
+    for (earlier, later) in unit_pairs(group)
+]
+
+_unit_group_axis(::Type{UnitGroupLoadingVariable}) = _UNIT_GROUPS_AXIS
+_unit_group_axis(::Type{EqualUnitLoadingConstraint}) = _UNIT_GROUP_UNITS_AXIS
+_unit_group_axis(::Type{UnitCommitmentOrderConstraint}) = _UNIT_GROUP_PAIRS_AXIS
+
+function _aggregate_rows(
+    ::IOM.AggregatePosition,
+    model::_PowerOperationModel,
+    ::IOM.OptimizationContainerKey{T, PSY.HydroPowerPlant},
+) where {T <: IOM.OptimizationKeyType}
+    members = _AggregateMembers()
+    for group in resolve_unit_groups(IOM.get_system(model))
+        for (label, units) in _unit_group_rows(T, group)
+            members[label] = units
+        end
+    end
+    return IOM.AggregateRows(_unit_group_axis(T), members)
+end
+
+# A cascade row holds the reservoirs of the cascade, built from the reservoirs of the
+# HydroReservoir device model as the constraint builds them.
+function _aggregate_rows(
+    ::IOM.AggregatePosition,
+    model::_PowerOperationModel,
+    ::IOM.ConstraintKey{HydroCascadeEnergyBalanceConstraint, PSY.HydroReservoir},
+)
+    device_model = get_model(get_template(model), PSY.HydroReservoir)
+    members = _AggregateMembers()
+    for cascade in _energy_cascades(get_device_cache(device_model))
+        members[_cascade_id(cascade)] = IS.InfrastructureSystemsType[cascade...]
+    end
+    return IOM.AggregateRows(_CASCADES_AXIS, members)
+end
+
 function IOM.output_part_rows(
     model::_PowerOperationModel,
     key::IOM.OptimizationContainerKey,
@@ -378,6 +431,36 @@ function _part_rows(
         _WINDING_AXIS,
         copy(_WINDING_LABELS),
         _branch_rows(T, model, key).parts,
+    )
+end
+
+# A duct firing row of a combined cycle block is about the duct burner of a steam turbine, a
+# part of the turbine with no id of its own. The part keeps the duct fuel cost apart from the
+# fuel cost of the turbine itself.
+const _DuctFiringKey = IOM.OptimizationContainerKey{
+    <:Union{
+        DuctFiringVariable,
+        FuelCostExpression,
+        DuctFiringLimitConstraint,
+        DuctFiringSegmentConstraint,
+    },
+    PSY.CombinedCycleBlock,
+}
+
+function _part_rows(::Type{PSY.ThermalGen}, model::_PowerOperationModel, ::_DuctFiringKey)
+    sys = IOM.get_system(model)
+    rows = _PartEntities()
+    for block in PSY.get_supplemental_attributes(PSY.CombinedCycleBlock, sys)
+        members = combined_cycle_members(sys, block)
+        for unit_id in keys(PSY.get_duct_firing(block))
+            ca = members[unit_id]
+            rows[PSY.get_name(ca)] = (ca, 1)
+        end
+    end
+    return IOM.PartRows(
+        _STEAM_TURBINE_PART_AXIS,
+        copy(_STEAM_TURBINE_PART_LABELS),
+        rows,
     )
 end
 

@@ -39,10 +39,11 @@ const OUTPUT_KIND_NATURAL_UNITS = Dict{String, String}(
 # The units that a key type may declare besides the vocabulary unit of its kind: the unit of
 # the store values => the vocabulary unit of the label and the factor that turns a store value
 # into it. USD per (m3/s for one hour) is the unit of a water-budget dual after the outputs
-# writer divides it by the step length in hours.
+# writer divides it by the step length in hours. A volume target row is in hm3 (1e6 m3).
 const OUTPUT_UNIT_CONVERSIONS = Dict{String, Tuple{String, Float64}}(
     "km3" => ("m3", 1e9),
     "USD/km3" => ("USD/m3", 1e-9),
+    "USD/hm3" => ("USD/m3", 1e-6),
     "USD/(m3/s*h)" => ("USD/m3", 1 / 3600),
 )
 
@@ -145,6 +146,7 @@ end
 @output_kind DCLineCurrentFlowVariable "CurrentFlow"
 @output_kind DeltaActivePowerDownVariable "ActivePower"
 @output_kind DeltaActivePowerUpVariable "ActivePower"
+@output_kind DuctFiringVariable "ActivePower"
 @output_kind EnergyVariable "ElectricalEnergy"
 @output_kind <:AbstractACActivePowerFlow "ActivePower"
 @output_kind <:AbstractACReactivePowerFlow "ReactivePower"
@@ -180,11 +182,14 @@ end
 @output_kind HydroBudgetSlackVariable "ElectricalEnergy"
 @output_kind HydroEnergyShortageVariable "ElectricalEnergy"
 @output_kind HydroEnergySurplusVariable "ElectricalEnergy"
+@output_kind HydroEnergySpillageVariable "ActivePower"
 @output_kind HydroReservoirHeadVariable "Elevation"
 @output_kind HydroReservoirVolumeVariable "Volume" "km3"
 @output_kind HydroTurbineFlowRateVariable "VolumeFlowRate"
 @output_kind HydroWaterShortageVariable "Elevation"
 @output_kind HydroWaterSurplusVariable "Elevation"
+@output_kind HydroWaterVolumeShortageVariable "Volume" "km3"
+@output_kind HydroWaterVolumeSurplusVariable "Volume" "km3"
 @output_kind InterfaceFlowSlackDown "ActivePower"
 @output_kind InterfaceFlowSlackUp "ActivePower"
 @output_kind LiftVariable "ActivePower"
@@ -200,6 +205,8 @@ end
 @output_kind ReactivePowerVariable "ReactivePower"
 @output_kind RegulatedVoltageMagnitude "Voltage"
 @output_kind ReserveRequirementSlack "ActivePower"
+@output_kind ReservoirEnergyTargetShortageVariable "ElectricalEnergy"
+@output_kind ReservoirVolumeTargetShortageVariable "Volume" "km3"
 @output_kind ServiceRequirementVariable "ActivePower"
 @output_kind ShiftDownActivePowerVariable "ActivePower"
 @output_kind ShiftUpActivePowerVariable "ActivePower"
@@ -214,6 +221,7 @@ end
 @output_kind SystemBalanceSlackDown "ActivePower"
 @output_kind SystemBalanceSlackUp "ActivePower"
 @output_kind TapRatioVariable "Fraction"
+@output_kind UnitGroupLoadingVariable "ActivePower"
 @output_kind UpperBoundFeedForwardSlack "ActivePower"
 @output_kind VoltageAngle "Angle"
 @output_kind VoltageDeviation "Voltage"
@@ -224,6 +232,13 @@ end
 # Energy-model labels for callers with no model. A HydroReservoir under HydroWaterModelReservoir
 # is a flow rate: the 3-argument traits in outputs_hooks.jl choose by formulation.
 @output_kind WaterSpillageVariable "ActivePower"
+
+# The heat an HRSG allocates is a rate of energy input, and the duals of the heat rows are a
+# cost per unit of energy input: quantity kinds that the outputs vocabulary lacks, so the
+# outputs artifact skips them. The store keeps their values.
+IOM.writes_output_dataset(::Type{HRSGHeatAllocationVariable}) = false
+IOM.writes_output_dataset(::Type{HRSGHeatBalanceConstraint}) = false
+IOM.writes_output_dataset(::Type{SteamHeatDrawConstraint}) = false
 
 ################################################################################
 # Auxiliary variables
@@ -271,6 +286,7 @@ end
 @output_kind EnergyTargetTimeSeriesParameter "ElectricalEnergy"
 @output_kind FromToFlowLimitParameter "ActivePower"
 @output_kind HydroUsageLimitParameter "ElectricalEnergy"
+@output_kind HydroEnergyInflowTimeSeriesParameter "ActivePower"
 # Energy-model label; see WaterSpillageVariable.
 @output_kind InflowTimeSeriesParameter "ActivePower"
 @output_kind LevelTargetParameter "Volume" "m3"
@@ -284,6 +300,8 @@ end
 @output_kind RequirementTimeSeriesParameter "ActivePower"
 @output_kind ReservoirLimitParameter "ElectricalEnergy"
 @output_kind ReservoirTargetParameter "ElectricalEnergy"
+@output_kind ReservoirVolumeLimitParameter "Volume" "km3"
+@output_kind ReservoirVolumeTargetParameter "Volume" "km3"
 @output_kind ShiftDownActivePowerTimeSeriesParameter "ActivePower"
 @output_kind ShiftUpActivePowerTimeSeriesParameter "ActivePower"
 @output_kind ToFromFlowLimitParameter "ActivePower"
@@ -291,6 +309,7 @@ end
 @output_kind WaterBudgetTimeSeriesParameter "VolumeFlowRate"
 @output_kind WaterLevelBudgetParameter "VolumeFlowRate"
 @output_kind WaterTargetTimeSeriesParameter "Elevation"
+@output_kind WaterVolumeTargetTimeSeriesParameter "Volume" "km3"
 
 ################################################################################
 # Expressions
@@ -332,6 +351,8 @@ end
 @output_kind ConverterLossConstraint "CostPerEnergy"
 @output_kind ConverterPowerCapabilityConstraint "CostPerEnergy"
 @output_kind CopperPlateBalanceConstraint "CostPerEnergy"
+@output_kind DuctFiringLimitConstraint "CostPerEnergy"
+@output_kind DuctFiringSegmentConstraint "CostPerEnergy"
 @output_kind EnergyBalanceConstraint "CostPerEnergy"
 @output_kind EnergyBudgetConstraint "CostPerEnergy"
 @output_kind EnergyCapacityConstraint "CostPerEnergy"
@@ -341,7 +362,9 @@ end
 @output_kind EnergyShortageVariableLimitsConstraint "CostPerEnergy"
 @output_kind EnergyTargetConstraint "CostPerEnergy"
 @output_kind EqualityConstraint "CostPerEnergy"
+@output_kind EqualUnitLoadingConstraint "CostPerEnergy"
 @output_kind FeedForwardHydroUsageLimitConstraint "CostPerEnergy"
+@output_kind HydroCascadeEnergyBalanceConstraint "CostPerEnergy"
 @output_kind FlowLimitConstraint "CostPerEnergy"
 @output_kind FlowLimitFromToConstraint "CostPerEnergy"
 @output_kind FlowLimitToFromConstraint "CostPerEnergy"
@@ -358,6 +381,9 @@ end
 @output_kind ImportExportBudgetConstraint "CostPerEnergy"
 @output_kind InputActivePowerVariableLimitsConstraint "CostPerEnergy"
 @output_kind InterfaceFlowLimit "CostPerEnergy"
+@output_kind InterconnectionBalanceConstraint "CostPerEnergy"
+@output_kind InterconnectionReserveConstraint "CostPerEnergy"
+@output_kind InterconnectionStatusConstraint "CostPerEnergy"
 @output_kind LineFlowBoundConstraint "CostPerEnergy"
 @output_kind LinkedReserveOfferConstraint "CostPerEnergy"
 @output_kind NetInterchangeConstraint "CostPerEnergy"
@@ -414,6 +440,7 @@ end
 @output_kind ShuntReactivePowerConstraint "CostPerEnergy"
 @output_kind StateofChargeLimitsConstraint "CostPerEnergy"
 @output_kind StateofChargeTargetConstraint "CostPerEnergy"
+@output_kind SteamHeatOnlyRangeConstraint "CostPerEnergy"
 @output_kind StorageCyclingCharge "CostPerEnergy"
 @output_kind StorageCyclingDischarge "CostPerEnergy"
 @output_kind StorageRegularizationConstraintCharge "CostPerEnergy"
@@ -423,6 +450,7 @@ end
 # Duals of constraints that are not energy balances: status and duration duals are money,
 # water duals are cost per volume or per level, the others are normalized.
 @output_kind AngleDifferenceConstraint "Dimensionless"
+@output_kind CombinedCycleCommitmentConstraint "Money"
 @output_kind CommitmentConstraint "Money"
 @output_kind CommitmentStatusConstraint "Money"
 @output_kind ConverterACCurrentConstraint "Dimensionless"
@@ -432,6 +460,8 @@ end
 @output_kind DCLineCurrentConstraint "Dimensionless"
 @output_kind DurationConstraint "Money"
 @output_kind FeedForwardWaterLevelBudgetConstraint "CostPerVolume" "USD/(m3/s*h)"
+@output_kind FeedforwardVolumeLimitConstraint "CostPerVolume" "USD/km3"
+@output_kind FeedforwardVolumeTargetConstraint "CostPerVolume" "USD/km3"
 @output_kind HVDCCableOhmsLawConstraint "Dimensionless"
 @output_kind HVDCDCControlConstraint "Dimensionless"
 @output_kind HVDCInverterACCurrentFlowConstraint "Dimensionless"
@@ -451,14 +481,17 @@ end
 @output_kind ReservoirHeadToVolumeConstraint "CostPerVolume" "USD/km3"
 @output_kind ReservoirInventoryConstraint "CostPerVolume" "USD/km3"
 @output_kind ReservoirLevelLimitConstraint "CostPerLevel"
+@output_kind ReservoirVolumeLimitConstraint "CostPerVolume" "USD/km3"
 @output_kind StartTypeConstraint "Money"
 @output_kind StartupInitialConditionConstraint "Money"
 @output_kind StartupTimeLimitTemperatureConstraint "Money"
 @output_kind TurbineFlowLimitConstraint "Dimensionless"
+@output_kind UnitCommitmentOrderConstraint "Money"
 @output_kind VoltageControlConstraint "Dimensionless"
 @output_kind VoltageMagnitudeConstraint "Dimensionless"
 @output_kind WaterBudgetConstraint "CostPerVolume" "USD/(m3/s*h)"
 @output_kind WaterTargetConstraint "CostPerLevel"
+@output_kind WaterVolumeTargetConstraint "CostPerVolume" "USD/hm3"
 
 ################################################################################
 # Constraints (duals): per model step
@@ -480,7 +513,10 @@ for T in (
     ConverterLossConstraint,
     ConverterPowerCapabilityConstraint,
     CopperPlateBalanceConstraint,
+    DuctFiringLimitConstraint,
+    DuctFiringSegmentConstraint,
     EnergyOfferCapConstraint,
+    EqualUnitLoadingConstraint,
     EqualityConstraint,
     EventConstraint,
     FeedForwardWaterLevelBudgetConstraint,
@@ -491,12 +527,16 @@ for T in (
     FlowRateConstraintFromTo,
     FlowRateConstraintToFrom,
     FrequencyResponseConstraint,
+    HRSGHeatBalanceConstraint,
     HVDCFlowCalculationConstraint,
     HVDCInverterPowerCalculationConstraint,
     HVDCPowerBalance,
     HVDCRectifierPowerCalculationConstraint,
     HVDCVSCApparentPowerLimitConstraint,
     HVDCVSCConverterPowerConstraint,
+    InterconnectionBalanceConstraint,
+    InterconnectionReserveConstraint,
+    InterconnectionStatusConstraint,
     InterfaceFlowLimit,
     LineFlowBoundConstraint,
     LinkedReserveOfferConstraint,
@@ -540,6 +580,8 @@ for T in (
     SACEPIDAreaConstraint,
     ShiftedActivePowerBalanceConstraint,
     ShuntReactivePowerConstraint,
+    SteamHeatDrawConstraint,
+    SteamHeatOnlyRangeConstraint,
     StorageRegularizationConstraintCharge,
     StorageRegularizationConstraintDischarge,
     StorageTotalReserveConstraint,
@@ -590,6 +632,9 @@ for T in (
     EnergyShortageVariableLimitsConstraint,
     EnergyTargetConstraint,
     FeedForwardHydroUsageLimitConstraint,
+    FeedforwardVolumeLimitConstraint,
+    FeedforwardVolumeTargetConstraint,
+    HydroCascadeEnergyBalanceConstraint,
     ImportExportBudgetConstraint,
     ReserveCompleteCoverageConstraint,
     ReserveCompleteCoverageConstraintEndOfPeriod,
@@ -601,11 +646,13 @@ for T in (
     ReservoirHeadToVolumeConstraint,
     ReservoirInventoryConstraint,
     ReservoirLevelLimitConstraint,
+    ReservoirVolumeLimitConstraint,
     StateofChargeLimitsConstraint,
     StateofChargeTargetConstraint,
     StorageCyclingCharge,
     StorageCyclingDischarge,
     WaterTargetConstraint,
+    WaterVolumeTargetConstraint,
 )
     @eval IOM.dual_scales_with_resolution(::Type{<:$T}) = false
 end
@@ -613,6 +660,7 @@ end
 # Commitment status rows. Start-up and shut-down costs price a unit of status per event, not
 # per step, and the `Money` label holds for the dual as it is.
 for T in (
+    CombinedCycleCommitmentConstraint,
     CommitmentConstraint,
     CommitmentStatusConstraint,
     DurationConstraint,
@@ -621,6 +669,7 @@ for T in (
     StartTypeConstraint,
     StartupInitialConditionConstraint,
     StartupTimeLimitTemperatureConstraint,
+    UnitCommitmentOrderConstraint,
 )
     @eval IOM.dual_scales_with_resolution(::Type{<:$T}) = false
 end

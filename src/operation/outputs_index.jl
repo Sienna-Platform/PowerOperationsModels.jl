@@ -9,6 +9,7 @@
 const _STEP_POSITION = IOM.LabelPosition("step")
 const _DEPLOYMENT_POINT_POSITION = IOM.LabelPosition("deployment_point")
 const _BLOCK_POSITION = IOM.LabelPosition("block")
+const _SERVICE_META_POSITION = IOM.LabelPosition("service")
 const _BOUND_POSITION =
     IOM.RenamedLabelPosition("bound", Dict("1" => "lower", "2" => "upper"))
 const _START_STAGE_POSITION =
@@ -174,6 +175,51 @@ IOM.output_index(
     IOM.OutputIndex((PSY.AbstractReserve, D, _BLOCK_POSITION), 4)
 
 #################################################################################
+# Plant keys whose rows are member units or unit groups
+#################################################################################
+
+# A combined cycle key holds one row per steam turbine (CA) of its blocks, named by the unit.
+IOM.output_index(
+    ::_PowerOperationModel,
+    ::IOM.OptimizationContainerKey{T, PSY.CombinedCycleBlock},
+) where {
+    T <: Union{
+        DuctFiringVariable,
+        FuelCostExpression,
+        CombinedCycleCommitmentConstraint,
+        DuctFiringLimitConstraint,
+        DuctFiringSegmentConstraint,
+        SteamHeatOnlyRangeConstraint,
+    },
+} = IOM.OutputIndex((PSY.ThermalGen,), 2)
+
+# A hydro plant key holds one row per unit group, per unit of a group, or per ordered pair of
+# units of a group. Each row is an aggregate of the units it names.
+IOM.output_index(
+    ::_PowerOperationModel,
+    ::IOM.OptimizationContainerKey{T, PSY.HydroPowerPlant},
+) where {
+    T <: Union{
+        UnitGroupLoadingVariable,
+        EqualUnitLoadingConstraint,
+        UnitCommitmentOrderConstraint,
+    },
+} = IOM.OutputIndex((IOM.AggregatePosition(),), 2)
+
+# The reserve a hybrid plant holds on one interconnection side, per service. The service label
+# is its container meta, which names the service type and the service.
+IOM.output_index(
+    ::_PowerOperationModel,
+    ::IOM.VariableKey{<:HybridPCCReserveVariable, PSY.HybridPowerPlant},
+) = IOM.OutputIndex((PSY.HybridPowerPlant, _SERVICE_META_POSITION), 3)
+
+# A cascade row is an aggregate of the reservoirs of the cascade.
+IOM.output_index(
+    ::_PowerOperationModel,
+    ::IOM.ConstraintKey{HydroCascadeEnergyBalanceConstraint, PSY.HydroReservoir},
+) = IOM.OutputIndex((IOM.AggregatePosition(),), 2)
+
+#################################################################################
 # Concrete types of the labels at an abstract position
 #################################################################################
 
@@ -290,6 +336,23 @@ function _label_concrete_types(
     end
     return _resolved_label_types(
         types_by_label, model, key, position, labels, "outages of type $U",
+    )
+end
+
+# A combined cycle unit label is the unit name.
+function _label_concrete_types(
+    ::Type{PSY.ThermalGen},
+    model::_PowerOperationModel,
+    key::IOM.OptimizationContainerKey,
+    position::Int,
+    labels::Vector{String},
+)
+    types_by_label = Dict{String, Vector{DataType}}()
+    for unit in PSY.get_components(PSY.ThermalGen, IOM.get_system(model))
+        _push_label_type!(types_by_label, PSY.get_name(unit), typeof(unit))
+    end
+    return _resolved_label_types(
+        types_by_label, model, key, position, labels, "thermal units",
     )
 end
 

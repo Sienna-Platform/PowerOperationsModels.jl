@@ -726,6 +726,24 @@ end
     end
 end
 
+@testset "Plant rows are written under the plant's id" begin
+    sys, plant = _plant_system(; thermal = false, reserves = true, out_max = 1000.0,
+        in_max = 1000.0)
+    model = _solve(_plant_template(POM.CopperPlateNetworkModel, sys; reserves = true), sys)
+    reader = IS.open_outputs_reader(
+        IOM.get_output_dir(model); check = IOM.output_document_check(model))
+    name = string(IOM.get_name(model))
+    plants = IS.read_axis_data(reader, name, "HybridPowerPlant")
+    @test vec(IS.get_ids(plants)) == [IS.get_id(plant)]
+    @test vec(IS.get_labels(plants)) == [PSY.get_name(plant)]
+    for side in (POM.DischargeSide, POM.ChargeSide)
+        key = IOM.VariableKey(POM.HybridPCCReserveVariable{side}, PSY.HybridPowerPlant)
+        dataset =
+            IS.get_dataset(IS.get_model(reader, name), IOM.encode_key_as_string(key))
+        @test "service" in IS.get_axis_names(dataset)
+    end
+end
+
 @testset "A side minimum the members cannot move is refused" begin
     sys = _rts_for_hybrid()
     bus = PSY.get_component(PSY.ACBus, sys, "Chuhsi")
