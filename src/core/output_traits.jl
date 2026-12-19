@@ -502,8 +502,8 @@ IOM.writes_output_dataset(::Type{SteamHeatDrawConstraint}) = false
 # multiplies power or flow by the step length, or that bounds a stored quantity, has a dual per
 # unit of energy, volume, or level: the step cancels.
 
-# Rows at one step in power, and sums of them over steps without the step length.
 for T in (
+    # Rows at one step in power, and sums of them over steps without the step length.
     AbsoluteValueConstraint,
     ActivePowerPumpReservationConstraint,
     ActivePowerPumpVariableLimitsConstraint,
@@ -588,13 +588,9 @@ for T in (
     TransformerControlConstraint,
     TurbinePowerOutputConstraint,
     WaterBudgetConstraint,
-)
-    @eval IOM.dual_scales_with_resolution(::Type{<:$T}) = true
-end
-
-# Rows at one step in current, voltage, angle, or flow rate. Their dual is per step as well; the
-# division keeps it the same at any resolution, and their `Dimensionless` label holds either way.
-for T in (
+    # Rows at one step in current, voltage, angle, or flow rate. Their dual is per step as well;
+    # the division keeps it the same at any resolution, and their `Dimensionless` label holds
+    # either way.
     AngleDifferenceConstraint,
     ConverterACCurrentConstraint,
     CosineRelaxationConstraint,
@@ -621,9 +617,9 @@ for T in (
     @eval IOM.dual_scales_with_resolution(::Type{<:$T}) = true
 end
 
-# Rows in energy, volume, or level: balances and budgets that multiply power or flow by the step
-# length, and limits and targets of a stored quantity.
 for T in (
+    # Rows in energy, volume, or level: balances and budgets that multiply power or flow by the
+    # step length, and limits and targets of a stored quantity.
     EnergyBalanceConstraint,
     EnergyBudgetConstraint,
     EnergyCapacityConstraint,
@@ -653,13 +649,8 @@ for T in (
     StorageCyclingDischarge,
     WaterTargetConstraint,
     WaterVolumeTargetConstraint,
-)
-    @eval IOM.dual_scales_with_resolution(::Type{<:$T}) = false
-end
-
-# Commitment status rows. Start-up and shut-down costs price a unit of status per event, not
-# per step, and the `Money` label holds for the dual as it is.
-for T in (
+    # Commitment status rows. Start-up and shut-down costs price a unit of status per event, not
+    # per step, and the `Money` label holds for the dual as it is.
     CombinedCycleCommitmentConstraint,
     CommitmentConstraint,
     CommitmentStatusConstraint,
