@@ -113,34 +113,24 @@ function _service_meaning(
     model::_PowerOperationModel,
     key::IOM.OptimizationContainerKey,
     has_meta::Function,
-    qualifiers::Dict{String, String} = Dict{String, String}(),
 )
-    return IOM.KeyEntityQualifiers(_key_service(model, key, has_meta), qualifiers)
+    return IOM.KeyEntityQualifiers(
+        _key_service(model, key, has_meta),
+        Dict{String, String}(),
+    )
 end
 
 function IOM.output_key_meaning(
     model::_PowerOperationModel,
-    key::IOM.VariableKey{T},
+    key::IOM.OptimizationContainerKey{T},
 ) where {
     T <: Union{
         AncillaryServiceVariableCharge,
         AncillaryServiceVariableDischarge,
+        TotalReserveOffering,
+        StorageTotalReserveConstraint,
     },
 }
-    return _service_meaning(model, key, _has_container_meta)
-end
-
-function IOM.output_key_meaning(
-    model::_PowerOperationModel,
-    key::IOM.ExpressionKey{TotalReserveOffering},
-)
-    return _service_meaning(model, key, _has_container_meta)
-end
-
-function IOM.output_key_meaning(
-    model::_PowerOperationModel,
-    key::IOM.ConstraintKey{StorageTotalReserveConstraint},
-)
     return _service_meaning(model, key, _has_container_meta)
 end
 
