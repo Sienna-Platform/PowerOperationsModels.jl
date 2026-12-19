@@ -730,39 +730,17 @@ function _feedforward_meaning(
     )
 end
 
-IOM.output_key_meaning(
-    model::_PowerOperationModel,
-    key::IOM.ParameterKey{IOM.FixValueParameter},
-) = _feedforward_meaning(model, key)
-
-IOM.output_key_meaning(
-    model::_PowerOperationModel,
-    key::IOM.VariableKey{T},
-) where {T <: Union{UpperBoundFeedForwardSlack, LowerBoundFeedForwardSlack}} =
-    _feedforward_meaning(model, key)
-
-IOM.output_key_meaning(
-    model::_PowerOperationModel,
-    key::IOM.ConstraintKey{FeedforwardFixValueConstraint},
-) = _feedforward_meaning(model, key)
-
-IOM.output_key_meaning(
-    model::_PowerOperationModel,
-    key::IOM.ConstraintKey{T},
-) where {T <: Union{FeedforwardUpperBoundConstraint, FeedforwardLowerBoundConstraint}} =
-    _feedforward_meaning(model, key)
-
-IOM.output_key_meaning(
-    model::_PowerOperationModel,
-    key::IOM.ConstraintKey{FeedforwardSemiContinuousConstraint},
-) = _feedforward_meaning(model, key)
-
-IOM.output_key_meaning(
-    model::_PowerOperationModel,
-    key::IOM.ConstraintKey{FeedforwardEnergyTargetConstraint},
-) = _feedforward_meaning(model, key)
-
-IOM.output_key_meaning(
-    model::_PowerOperationModel,
-    key::IOM.ConstraintKey{FeedforwardIntegralLimitConstraint},
-) = _feedforward_meaning(model, key)
+for K in (
+    IOM.ParameterKey{IOM.FixValueParameter},
+    IOM.VariableKey{LowerBoundFeedForwardSlack},
+    IOM.VariableKey{UpperBoundFeedForwardSlack},
+    IOM.ConstraintKey{FeedforwardEnergyTargetConstraint},
+    IOM.ConstraintKey{FeedforwardFixValueConstraint},
+    IOM.ConstraintKey{FeedforwardIntegralLimitConstraint},
+    IOM.ConstraintKey{FeedforwardLowerBoundConstraint},
+    IOM.ConstraintKey{FeedforwardSemiContinuousConstraint},
+    IOM.ConstraintKey{FeedforwardUpperBoundConstraint},
+)
+    @eval IOM.output_key_meaning(model::_PowerOperationModel, key::$K) =
+        _feedforward_meaning(model, key)
+end
