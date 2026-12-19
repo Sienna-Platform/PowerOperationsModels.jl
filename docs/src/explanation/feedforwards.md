@@ -67,7 +67,7 @@ and how they advance in time — and that machinery lives in `PowerSimulations`,
 The practical consequence: building a POM model with a feedforward attached gives you a
 model whose feedforward parameters still hold their *initial* values. The constraints are
 real and will bind, but no state has been fed into them. This is the expected condition for a
-standalone `DecisionModel`; it becomes meaningful when the model runs against a live state.
+standalone [`DecisionModel`](@ref); it becomes meaningful when the model runs against a live state.
 
 ## Construction happens in two stages
 
@@ -83,7 +83,7 @@ contributes to expressions that constraints later consume.
 
 ## Attaching a feedforward
 
-Feedforwards attach to a `DeviceModel`, which is then set on the template like any other:
+Feedforwards attach to a [`DeviceModel`](@ref), which is then set on the template like any other:
 
 ```julia
 device_model = DeviceModel(ThermalStandard, ThermalStandardDispatch)
@@ -114,55 +114,55 @@ POM has ten feedforward types. Their parameters, constraints, and exact constrai
 are tabulated in [Feedforward Formulations](@ref ff_formulations). The guidance for choosing
 between them:
 
-  - **`UpperBoundFeedforward`** — cap a variable at the value the state records. The usual
+  - **[`UpperBoundFeedforward`](@ref)** — cap a variable at the value the state records. The usual
     case is holding dispatch to a standing award or schedule.
-  - **`LowerBoundFeedforward`** — the mirror image; enforce a floor, such as a contracted
+  - **[`LowerBoundFeedforward`](@ref)** — the mirror image; enforce a floor, such as a contracted
     minimum output.
-  - **`SemiContinuousFeedforward`** — respect a *commitment status* recorded in the state.
+  - **[`SemiContinuousFeedforward`](@ref)** — respect a *commitment status* recorded in the state.
     The affected variable is forced to zero when the state says the unit is offline, and
     confined to its operating range when it is online. This is the common case for any model
     that dispatches units whose on/off status it does not itself decide.
-  - **`FixValueFeedforward`** — pin a variable to an exact value. Use it when the state
+  - **[`FixValueFeedforward`](@ref)** — pin a variable to an exact value. Use it when the state
     records a set point rather than a limit — an HVDC flow or an interchange schedule that
     this model is not free to re-optimize.
-  - **`EnergyTargetFeedforward`** — hold a storage device's end-of-horizon energy to the
+  - **[`EnergyTargetFeedforward`](@ref)** — hold a storage device's end-of-horizon energy to the
     level a longer-horizon model decided, relaxed by a penalized shortage slack. The storage
-    twin of `ReservoirTargetFeedforward`; `target_period` must be the last step.
-  - **`ReservoirTargetFeedforward`** — the reservoir twin of `EnergyTargetFeedforward`: hold a
+    twin of [`ReservoirTargetFeedforward`](@ref); `target_period` must be the last step.
+  - **[`ReservoirTargetFeedforward`](@ref)** — the reservoir twin of [`EnergyTargetFeedforward`](@ref): hold a
     hydro reservoir variable to a target read from the state at `target_period`, relaxed by a
     penalized shortage slack. Unlike its storage twin, `target_period` need not be the last
     step — use it when a longer-horizon model has fixed a reservoir level partway through this
     model's horizon, not only at the end. The source must be the reservoir energy
-    (`EnergyVariable`) or volume (`HydroReservoirVolumeVariable`); it sets the unit of the target.
-  - **`ReservoirLimitFeedforward`** — bound the sum of a variable over consecutive blocks of
+    ([`EnergyVariable`](@ref)) or volume ([`HydroReservoirVolumeVariable`](@ref)); it sets the unit of the target.
+  - **[`ReservoirLimitFeedforward`](@ref)** — bound the sum of a variable over consecutive blocks of
     `number_of_periods` steps to a per-block limit from the state. Reach for it when a
     state-recorded limit applies to several blocks within the horizon rather than to the whole
     horizon at once — a weekly water-release budget expressed as within-horizon chunks, say.
-    Its source must be `EnergyVariable` or `HydroReservoirVolumeVariable`.
-  - **`EnergyLimitFeedforward`** — the storage twin of `ReservoirLimitFeedforward`: bound the
+    Its source must be [`EnergyVariable`](@ref) or [`HydroReservoirVolumeVariable`](@ref).
+  - **[`EnergyLimitFeedforward`](@ref)** — the storage twin of [`ReservoirLimitFeedforward`](@ref): bound the
     sum of a variable over consecutive blocks of `number_of_periods` steps to a per-block
     energy limit from the state. Reach for it to ration a storage device's throughput across
     within-horizon blocks when a longer-horizon model owns the energy budget.
-  - **`WaterLevelBudgetFeedforward`** — bound a hydro reservoir's cumulative outgoing water
+  - **[`WaterLevelBudgetFeedforward`](@ref)** — bound a hydro reservoir's cumulative outgoing water
     flow, summed over the full horizon, to a water usage budget from the state. Use it when
-    the limit is a single full-horizon total; `ReservoirLimitFeedforward` is the version for
+    the limit is a single full-horizon total; [`ReservoirLimitFeedforward`](@ref) is the version for
     multiple within-horizon blocks.
-  - **`HydroUsageLimitFeedforward`** — bound a hydro unit's cumulative active power, summed
+  - **[`HydroUsageLimitFeedforward`](@ref)** — bound a hydro unit's cumulative active power, summed
     over the full horizon, to an energy usage limit from the state. Reach for it to cap total
     hydro generation against a state-recorded allocation; the recommended source is the
-    `HydroEnergyOutput` auxiliary variable.
+    [`HydroEnergyOutput`](@ref) auxiliary variable.
 
 ## The semicontinuous feedforward substitutes; it does not stack
 
 The other feedforwards add constraints alongside whatever the device formulation
-already builds. `SemiContinuousFeedforward` is different, and understanding why prevents a
+already builds. [`SemiContinuousFeedforward`](@ref) is different, and understanding why prevents a
 class of silent modeling errors.
 
-A unit commitment formulation writes its own range constraints in terms of its `OnVariable`:
+A unit commitment formulation writes its own range constraints in terms of its [`OnVariable`](@ref):
 the unit generates between its minimum and maximum *times the commitment binary*. When the
 commitment status is read from the system state instead, there is no binary to multiply —
-there is a parameter. So the commitment enters the `ActivePowerRangeExpressionUB` and
-`ActivePowerRangeExpressionLB` expressions during the argument stage, scaled by the device's
+there is a parameter. So the commitment enters the [`ActivePowerRangeExpressionUB`](@ref) and
+[`ActivePowerRangeExpressionLB`](@ref) expressions during the argument stage, scaled by the device's
 own limits, and the formulation's native range constraints are **suppressed**. Building both
 would constrain the unit twice over, with the tighter of the two silently winning.
 
@@ -174,10 +174,10 @@ appears in the thermal and hydro dispatch *and* unit-commitment paths alike.
 The multiplier applied to the commitment parameter depends on the formulation, because the
 formulations do not all schedule the same quantity:
 
-| Formulation family            | Scheduled variable          | Upper-range multiplier | Lower-range multiplier |
-|:----------------------------- |:--------------------------- |:---------------------- |:---------------------- |
-| Standard thermal formulations | `ActivePowerVariable`       | ``P_{max}``            | ``P_{min}``            |
-| Compact thermal formulations  | `PowerAboveMinimumVariable` | ``P_{max} - P_{min}``  | ``0``                  |
+| Formulation family            | Scheduled variable            | Upper-range multiplier | Lower-range multiplier |
+|:----------------------------- |:----------------------------- |:---------------------- |:---------------------- |
+| Standard thermal formulations | [`ActivePowerVariable`](@ref) | ``P_{max}``            | ``P_{min}``            |
+| Compact thermal formulations  | [`PowerAboveMinimumVariable`](@ref) | ``P_{max} - P_{min}``  | ``0``                  |
 
 Compact formulations model power *above* the minimum, so their range starts at zero and
 spans the operating band. POM resolves this through a formulation trait rather than a
@@ -195,7 +195,7 @@ feedforward gives the right answer for both families without the caller knowing 
 
 ## Slacks on bound feedforwards
 
-`UpperBoundFeedforward` and `LowerBoundFeedforward` accept `add_slacks = true`:
+[`UpperBoundFeedforward`](@ref) and [`LowerBoundFeedforward`](@ref) accept `add_slacks = true`:
 
 ```julia
 UpperBoundFeedforward(;
@@ -220,8 +220,8 @@ conflict is; a slack that turns out nonzero points straight at the device and th
 
 ## Applying a feedforward to a subset of components
 
-`UpperBoundFeedforward`, `LowerBoundFeedforward` and `FixValueFeedforward` accept
-`components`, an `IS.ComponentSelector` that selects the units the feedforward applies to.
+[`UpperBoundFeedforward`](@ref), [`LowerBoundFeedforward`](@ref) and [`FixValueFeedforward`](@ref) accept
+`components`, an [`InfrastructureSystems.ComponentSelector`](@extref) that selects the units the feedforward applies to.
 It defaults to `make_selector(component_type)`, every unit of the component type.
 Units it does not select are built as if no feedforward were attached.
 
@@ -246,26 +246,26 @@ device model's `device_filter`, is skipped.
 Filter and type selectors may select no units; the model then builds without the
 feedforward.
 
-`get_feedforward_components` returns the selector of any feedforward.
+[`get_feedforward_components`](@ref) returns the selector of any feedforward.
 For a feedforward without subset support it selects every unit of its component type.
 
-`SemiContinuousFeedforward` always applies to every unit of its component type.
+[`SemiContinuousFeedforward`](@ref) always applies to every unit of its component type.
 Its commitment status replaces the formulation's native range constraints, and compact
 formulations read every unit's status from it, so a partial status would leave units
 without limits or without a status.
 
 ## Rules when attaching
 
-`attach_feedforward!` enforces the invariants that the parameter containers depend on, and
-it does so at template-definition time rather than deep inside `build!`:
+[`attach_feedforward!`](@ref) enforces the invariants that the parameter containers depend on, and
+it does so at template-definition time rather than deep inside [`build!`](@ref):
 
   - Attaching a **field-for-field identical** feedforward twice is a no-op, so templates can
     be assembled incrementally without duplicating containers.
   - Attaching a feedforward that shares a source key with an attached one but **differs in
     any other field** raises an error naming the conflicting fields. Silently keeping only
     the first would drop a constraint the caller asked for.
-  - A device model may carry **at most one `SemiContinuousFeedforward`** per component type,
-    and **at most one `UpperBoundFeedforward` and one `LowerBoundFeedforward`**. Their
+  - A device model may carry **at most one [`SemiContinuousFeedforward`](@ref)** per component type,
+    and **at most one [`UpperBoundFeedforward`](@ref) and one [`LowerBoundFeedforward`](@ref)**. Their
     parameter containers are keyed by parameter and component type only, so a second one
     would collide.
 
@@ -276,14 +276,14 @@ commitment feed plus an upper bound on the same units is a normal combination.
 
 !!! warning "Feedforwards attach to device models only"
     
-    `attach_feedforward!` on a `ServiceModel` throws, and `set_service_model!` rejects a
-    `ServiceModel` constructed with a non-empty `feedforwards` keyword. Per-type service
+    [`attach_feedforward!`](@ref) on a [`ServiceModel`](@ref) throws, and [`set_service_model!`](@ref) rejects a
+    [`ServiceModel`](@ref) constructed with a non-empty `feedforwards` keyword. Per-type service
     models key their reserve variables by `(service_name, device_name, time)` while the
     feedforward parameter path is keyed `(device_name, time)`; the two are dimensionally
     inconsistent until the service parameter path is re-keyed. See
     [Feedforward Formulations](@ref ff_formulations) for the full note.
 
-`FixValueFeedforward` is the only type that accepts a `ParameterType` among its
+[`FixValueFeedforward`](@ref) is the only type that accepts a `ParameterType` among its
 `affected_values`, but the device-model construction path supports variable targets only and
 raises an explicit error otherwise. The other three accept `VariableType` affected values
 exclusively, and reject anything else at construction rather than at build.

@@ -1,4 +1,7 @@
 # # Running a Problem with Service Bids
+#md ```@meta
+#md CurrentModule = PowerOperationsModels
+#md ```
 #
 # This tutorial shows how to price an ancillary service (a reserve) using **per-device
 # offer curves** - "service bids" - instead of a single flat reserve price.
@@ -51,11 +54,11 @@ contributors =
 #
 # A service bid has two parts on the device:
 #
-# 1. The device's operation cost must be an `OfferCurveCost` - here a
-#    `MarketBidCost` - which is the cost type that can *carry* ancillary
+# 1. The device's operation cost must be an [`PowerSystems.OfferCurveCost`](@extref) - here a
+#    [`PowerSystems.MarketBidCost`](@extref) - which is the cost type that can *carry* ancillary
 #    service offers.
-# 2. The offer curve itself is a `PiecewiseStepData` time series, named after the service and
-#    attached with `set_service_bid!`.
+# 2. The offer curve itself is a [`InfrastructureSystems.PiecewiseStepData`](@extref) time series, named after the service and
+#    attached with [`PowerSystems.set_service_bid!`](@extref).
 #
 # The offer curve's breakpoints are cumulative **quantities** (MW) and its values are the
 # **marginal prices** (\$/MWh) of each segment. Below, each unit offers two 50 MW blocks: the
@@ -99,11 +102,11 @@ for (i, g) in enumerate(contributors)
     set_service_bid!(sys, g, reserve, ts, IS.NaturalUnit())
 end
 
-# `set_service_bid!` is what actually wires the offer to the device. For each call it does two
-# things (after validating that the device's cost is an `OfferCurveCost`, that the units are
+# [`PowerSystems.set_service_bid!`](@extref) is what actually wires the offer to the device. For each call it does two
+# things (after validating that the device's cost is an [`PowerSystems.OfferCurveCost`](@extref), that the units are
 # natural, and that the device is eligible to provide the service):
 #
-# 1. **Attaches the offer curve as a time series** on the device, via `add_time_series!`. The
+# 1. **Attaches the offer curve as a time series** on the device, via `PowerSystems.add_time_series!`. The
 #    time series *must* be named after the service (`get_name(reserve)`) - that name is how the
 #    curve is later looked up for this `(device, service)` pair.
 # 2. **Registers the service** in the device cost's `ancillary_service_offers` list, marking the
@@ -112,7 +115,7 @@ end
 # Together these two effects are what let the model find the per-device curve at build time and
 # price the reserve award by it instead of the flat `DEFAULT_RESERVE_COST`.
 
-# Each contributor now exposes its offer through `get_services_bid`:
+# Each contributor now exposes its offer through [`PowerSystems.get_services_bid`](@extref):
 
 cost = get_operation_cost(first(contributors))
 bid = get_services_bid(first(contributors), cost, reserve; len = 1)
@@ -120,8 +123,8 @@ bid = get_services_bid(first(contributors), cost, reserve; len = 1)
 # ## Build the problem template
 #
 # A `ProblemTemplate` pairs component types with formulations. We use a copper-plate
-# unit-commitment template and add a `RangeReserve` service model for the reserve type.
-# One `ServiceModel` covers every service of that type in the system.
+# unit-commitment template and add a [`RangeReserve`](@ref) service model for the reserve type.
+# One [`ServiceModel`](@ref) covers every service of that type in the system.
 
 template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
 set_device_model!(template, PowerLoad, StaticPowerLoad)
@@ -157,7 +160,7 @@ first(award, 5)
 # ## Recap
 #
 # We started from a system with a flat-priced reserve, attached a piecewise offer curve to each
-# contributing unit via `set_service_bid!`, and solved a unit-commitment problem in which the
+# contributing unit via [`PowerSystems.set_service_bid!`](@extref), and solved a unit-commitment problem in which the
 # reserve is priced by those per-device offers. The only modeling switch was on the data side -
-# swapping each contributor's cost to a `MarketBidCost` carrying the offer; the `RangeReserve`
+# swapping each contributor's cost to a [`PowerSystems.MarketBidCost`](@extref) carrying the offer; the [`RangeReserve`](@ref)
 # service model consumes the offers automatically.

@@ -1,5 +1,9 @@
 # Optimization Container Axes
 
+```@meta
+CurrentModule = PowerOperationsModels
+```
+
 `add_variable_container!`/`add_constraints_container!`/`add_dual_container!`/`add_expression_container!`/`add_param_container!`
 build a `JuMP.Containers.DenseAxisArray` (or `SparseAxisArray` when `sparse = true`) whose
 dimensionality is exactly the number of axis arguments passed after the container type and
@@ -20,7 +24,7 @@ Two failure modes to watch for when touching any of these:
     tolerates a trailing index of `1` (Julia's linear-indexing convention) without erroring,
     but any other extra index raises a `KeyError` — this is precisely how a 1D container
     silently drifts out of sync with 2-key indexing until it's exercised by a test with a
-    non-trivial time axis. (`StorageCyclingCharge`/`StorageCyclingDischarge` shipped with
+    non-trivial time axis. ([`StorageCyclingCharge`](@ref)/[`StorageCyclingDischarge`](@ref) shipped with
     exactly this bug — built 1D, indexed with 2 keys downstream — undetected because the
     code path had zero test coverage.)
   - Adding a new call site for one of the `ConstraintType`/`VariableType`/`ExpressionType`
@@ -34,31 +38,31 @@ element. Always indexed downstream with **both** keys — never a single key.
 
 | Container type                                                | File                                           | Placeholder axis              | Notes                                                                                                                                                                                                                       |
 |:------------------------------------------------------------- |:---------------------------------------------- |:----------------------------- |:--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `StateofChargeTargetConstraint`                               | `energy_storage_models/storage_models.jl`      | `[time_steps[end]]`           | End-of-horizon state-of-charge target; indexed `[name, time_steps[end]]`.                                                                                                                                                   |
-| `StorageCyclingCharge` / `StorageCyclingDischarge`            | `energy_storage_models/storage_models.jl`      | `[time_steps[end]]`           | Whole-horizon cycling budget; indexed `[name, time_steps[end]]`.                                                                                                                                                            |
-| `EnergyBudgetConstraint` / `WaterBudgetConstraint`            | `static_injector_models/hydro_generation.jl`   | `["horizon"]`                 | Whole-horizon energy/water budget; indexed `[name, "horizon"]`. (With `"hydro_budget_interval"` both use a real `1:n` window axis, `eachindex(windows)`, not a placeholder.)                                                |
-| `ImportExportBudgetConstraint` (`meta = "import"`/`"export"`) | `static_injector_models/source.jl`             | `["horizon"]`                 | Whole-horizon import/export budget; indexed `[name, "horizon"]`.                                                                                                                                                            |
-| `ActiveRangeICConstraint`                                     | `static_injector_models/thermal_generation.jl` | `[1]`                         | End-of-horizon initial-condition range constraint; indexed `[name, 1]`.                                                                                                                                                     |
-| `SteadyStateFrequencyDeviation` (variable + constraint)       | `services_models/agc.jl`                       | `["System"]` (1st axis)       | System-wide AGC scalar; indexed `["System", t]`. **Dead code** — `agc.jl` is not `include`d in `PowerOperationsModels.jl` (needs `_get_ace_error`), so this is unreachable today; kept consistent for when it's re-enabled. |
-| `InterfaceFlowSlackUp` / `InterfaceFlowSlackDown`             | `services_models/service_slacks.jl`            | `[interface_name]` (1st axis) | One **dense** container per (slack variable type, `TransmissionInterface`), built once over all interfaces with no `meta` and filled per interface; the axis is real (interface names), indexed `[interface_name, t]`.      |
+| [`StateofChargeTargetConstraint`](@ref)                       | `energy_storage_models/storage_models.jl`      | `[time_steps[end]]`           | End-of-horizon state-of-charge target; indexed `[name, time_steps[end]]`.                                                                                                                                                   |
+| [`StorageCyclingCharge`](@ref) / [`StorageCyclingDischarge`](@ref) | `energy_storage_models/storage_models.jl` | `[time_steps[end]]`           | Whole-horizon cycling budget; indexed `[name, time_steps[end]]`.                                                                                                                                                            |
+| [`EnergyBudgetConstraint`](@ref) / [`WaterBudgetConstraint`](@ref) | `static_injector_models/hydro_generation.jl` | `["horizon"]`              | Whole-horizon energy/water budget; indexed `[name, "horizon"]`. (With `"hydro_budget_interval"` both use a real `1:n` window axis, `eachindex(windows)`, not a placeholder.)                                                |
+| [`ImportExportBudgetConstraint`](@ref) (`meta = "import"`/`"export"`) | `static_injector_models/source.jl`     | `["horizon"]`                 | Whole-horizon import/export budget; indexed `[name, "horizon"]`.                                                                                                                                                            |
+| [`ActiveRangeICConstraint`](@ref)                             | `static_injector_models/thermal_generation.jl` | `[1]`                         | End-of-horizon initial-condition range constraint; indexed `[name, 1]`.                                                                                                                                                     |
+| [`SteadyStateFrequencyDeviation`](@ref) (variable + constraint) | `services_models/agc.jl`                     | `["System"]` (1st axis)       | System-wide AGC scalar; indexed `["System", t]`. **Dead code** — `agc.jl` is not `include`d in `PowerOperationsModels.jl` (needs `_get_ace_error`), so this is unreachable today; kept consistent for when it's re-enabled. |
+| [`InterfaceFlowSlackUp`](@ref) / [`InterfaceFlowSlackDown`](@ref) | `services_models/service_slacks.jl`        | `[interface_name]` (1st axis) | One **dense** container per (slack variable type, [`PowerSystems.TransmissionInterface`](@extref)), built once over all interfaces with no `meta` and filled per interface; the axis is real (interface names), indexed `[interface_name, t]`. |
 
 Also already-2D-by-construction, kept here for completeness (2nd axis is a true singleton but
 was never a bare 1D container — no fix needed, just easy to misread as one):
 
 | Container type                                                               | File                                         | 2nd-axis expression                                 | Notes                                                                                                                    |
 |:---------------------------------------------------------------------------- |:-------------------------------------------- |:--------------------------------------------------- |:------------------------------------------------------------------------------------------------------------------------ |
-| `StorageEnergyShortageVariable` / `StorageEnergySurplusVariable`             | `energy_storage_models/storage_models.jl`    | `last_time_range = time_steps[end]:time_steps[end]` | End-of-horizon energy-target slack variables.                                                                            |
-| `StorageChargeCyclingSlackVariable` / `StorageDischargeCyclingSlackVariable` | `energy_storage_models/storage_models.jl`    | `last_time_range = time_steps[end]:time_steps[end]` | End-of-horizon cycling slack variables (paired with `StorageCyclingCharge`/`StorageCyclingDischarge` above).             |
-| `HybridEnergyShortageVariable` / `HybridEnergySurplusVariable`               | `hybrid_system_models/hybrid_systems.jl`     | `last_time_range = time_steps[end]:time_steps[end]` | Mirrors the storage slack variables above, keyed by `HybridSystem`.                                                      |
-| `EnergyTargetConstraint`                                                     | `static_injector_models/hydro_generation.jl` | `[time_steps[end]]`                                 | End-of-horizon reservoir energy target.                                                                                  |
-| `WaterTargetConstraint`                                                      | `static_injector_models/hydro_generation.jl` | `[time_steps[end]]`                                 | End-of-horizon head target of `HEAD` reservoirs.                                                                         |
-| `WaterVolumeTargetConstraint`                                                | `static_injector_models/hydro_generation.jl` | `[time_steps[end]]`                                 | End-of-horizon volume target of volume reservoirs.                                                                       |
-| `HydroWaterShortageVariable` / `HydroWaterSurplusVariable`                   | `static_injector_models/hydro_generation.jl` | `[last(get_time_steps(container))]`                 | End-of-horizon head target slack variables of `HEAD` reservoirs.                                                         |
-| `HydroWaterVolumeShortageVariable` / `HydroWaterVolumeSurplusVariable`       | `static_injector_models/hydro_generation.jl` | `[last(get_time_steps(container))]`                 | End-of-horizon volume target slack variables of volume reservoirs.                                                       |
-| `HydroUsageLimitParameter`                                                   | `static_injector_models/hydro_generation.jl` | `[time_steps[end]]`                                 | Parameter container for an aux-variable value; explicitly commented in-code as "a single column".                        |
-| `ShiftedActivePowerBalanceConstraint` (default `meta`)                       | `static_injector_models/electric_loads.jl`   | `[time_steps[end]]`                                 | Explicitly commented in-code: "Keep this container 2D (name, terminal-time marker) to match standard indexing patterns." |
+| [`StorageEnergyShortageVariable`](@ref) / [`StorageEnergySurplusVariable`](@ref) | `energy_storage_models/storage_models.jl` | `last_time_range = time_steps[end]:time_steps[end]` | End-of-horizon energy-target slack variables.                                                                            |
+| [`StorageChargeCyclingSlackVariable`](@ref) / [`StorageDischargeCyclingSlackVariable`](@ref) | `energy_storage_models/storage_models.jl` | `last_time_range = time_steps[end]:time_steps[end]` | End-of-horizon cycling slack variables (paired with [`StorageCyclingCharge`](@ref)/[`StorageCyclingDischarge`](@ref) above). |
+| [`HybridEnergyShortageVariable`](@ref) / [`HybridEnergySurplusVariable`](@ref) | `hybrid_system_models/hybrid_systems.jl`   | `last_time_range = time_steps[end]:time_steps[end]` | Mirrors the storage slack variables above, keyed by `HybridSystem`.                                                      |
+| [`EnergyTargetConstraint`](@ref)                                             | `static_injector_models/hydro_generation.jl` | `[time_steps[end]]`                                 | End-of-horizon reservoir energy target.                                                                                  |
+| [`WaterTargetConstraint`](@ref)                                              | `static_injector_models/hydro_generation.jl` | `[time_steps[end]]`                                 | End-of-horizon head target of `HEAD` reservoirs.                                                                         |
+| [`WaterVolumeTargetConstraint`](@ref)                                        | `static_injector_models/hydro_generation.jl` | `[time_steps[end]]`                                 | End-of-horizon volume target of volume reservoirs.                                                                       |
+| [`HydroWaterShortageVariable`](@ref) / [`HydroWaterSurplusVariable`](@ref)   | `static_injector_models/hydro_generation.jl` | `[last(get_time_steps(container))]`                 | End-of-horizon head target slack variables of `HEAD` reservoirs.                                                         |
+| [`HydroWaterVolumeShortageVariable`](@ref) / [`HydroWaterVolumeSurplusVariable`](@ref) | `static_injector_models/hydro_generation.jl` | `[last(get_time_steps(container))]`       | End-of-horizon volume target slack variables of volume reservoirs.                                                       |
+| [`HydroUsageLimitParameter`](@ref)                                           | `static_injector_models/hydro_generation.jl` | `[time_steps[end]]`                                 | Parameter container for an aux-variable value; explicitly commented in-code as "a single column".                        |
+| [`ShiftedActivePowerBalanceConstraint`](@ref) (default `meta`)               | `static_injector_models/electric_loads.jl`   | `[time_steps[end]]`                                 | Explicitly commented in-code: "Keep this container 2D (name, terminal-time marker) to match standard indexing patterns." |
 
-**Not a singleton — don't misclassify:** `ShiftedActivePowerBalanceConstraint` built with
+**Not a singleton — don't misclassify:** [`ShiftedActivePowerBalanceConstraint`](@ref) built with
 `meta = "additional"` (same file, `electric_loads.jl`) looks similar (`interval_end_steps`
 as the 2nd axis) but is **not** a true singleton — its length depends on the device model's
 `additional_balance_interval` attribute and can hold one column per sub-interval of the
@@ -69,14 +73,14 @@ loop, so no bug there; it just isn't part of the "always exactly one column" fam
 
 | Container type                                                                | File                                           | Notes                                                                                                                                                                        |
 |:----------------------------------------------------------------------------- |:---------------------------------------------- |:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `HydroTurbineFlowRateVariable`                                                | `static_injector_models/hydro_generation.jl`   | Sparse, keyed `(turbine_name, reservoir_name, time_step)` with one entry per turbine and each head reservoir it draws from. The component axis is the turbine, position 1.   |
+| [`HydroTurbineFlowRateVariable`](@ref)                                        | `static_injector_models/hydro_generation.jl`   | Sparse, keyed `(turbine_name, reservoir_name, time_step)` with one entry per turbine and each head reservoir it draws from. The component axis is the turbine, position 1.   |
 | `StartupInitialConditionConstraint` (`meta = "ub"`/`"lb"`, `sparse = true`)   | `static_injector_models/thermal_generation.jl` | `SparseAxisArray` indexed `[name, start_stage, time_step]`.                                                                                                                  |
-| `ActivePowerReserveVariable`                                                  | `services_models/reserves.jl`                  | `SparseAxisArray` keyed `(service_name, device_name, time_step)`. One container per service type; each service fills its own slice. See the service-container section below. |
-| `ParticipationFractionConstraint`, `RampConstraint`, `ReservePowerConstraint` | `services_models/reserves.jl`                  | `SparseAxisArray` keyed `(service_name, device_name, time_step)`, matching the reserve variable above.                                                                       |
+| [`ActivePowerReserveVariable`](@ref)                                          | `services_models/reserves.jl`                  | `SparseAxisArray` keyed `(service_name, device_name, time_step)`. One container per service type; each service fills its own slice. See the service-container section below. |
+| `ParticipationFractionConstraint`, [`RampConstraint`](@ref), `ReservePowerConstraint` | `services_models/reserves.jl`          | `SparseAxisArray` keyed `(service_name, device_name, time_step)`, matching the reserve variable above.                                                                       |
 | `ReserveOfferLinkingConstraint`                                               | `services_models/reserve_offers.jl`            | `SparseAxisArray` keyed `(service_name, device_name, time_step)`. Ties a device's reserve award to its offer-curve blocks.                                                   |
-| `ReserveOfferBlockWidthConstraint`                                            | `services_models/reserve_offers.jl`            | `SparseAxisArray` keyed `(service_name, device_name, block, time_step)`. Limits each offer block of a device reserve award to the width of the block.                        |
-| `LinkedReserveOfferConstraint`                                                | `common_models/offer_limits.jl`                | `SparseAxisArray` keyed `(device_name, block, time_step)`. Sells a linked reserve offer block once across services. Built only with `"linked_reserve_offers" => true`.       |
-| `EnergyOfferCapConstraint`                                                    | `common_models/offer_limits.jl`                | `SparseAxisArray` keyed `(device_name, time_step)`. Keeps energy plus upward reserve within the top of the energy offer curve. Built only with `"energy_offer_cap" => true`. |
+| [`ReserveOfferBlockWidthConstraint`](@ref)                                    | `services_models/reserve_offers.jl`            | `SparseAxisArray` keyed `(service_name, device_name, block, time_step)`. Limits each offer block of a device reserve award to the width of the block.                        |
+| [`LinkedReserveOfferConstraint`](@ref)                                        | `common_models/offer_limits.jl`                | `SparseAxisArray` keyed `(device_name, block, time_step)`. Sells a linked reserve offer block once across services. Built only with `"linked_reserve_offers" => true`.       |
+| [`EnergyOfferCapConstraint`](@ref)                                            | `common_models/offer_limits.jl`                | `SparseAxisArray` keyed `(device_name, time_step)`. Keeps energy plus upward reserve within the top of the energy offer curve. Built only with `"energy_offer_cap" => true`. |
 
 ## 4D containers
 
@@ -86,7 +90,7 @@ loop, so no bug there; it just isn't part of the "always exactly one column" fam
 
 ### MarketBidCost PWL block-offer variables: a 3D container that bypasses `add_*_container!`
 
-Time-varying offer-curve costs (`MarketBidCost`, `ImportExportCost`, and the
+Time-varying offer-curve costs ([`PowerSystems.MarketBidCost`](@extref), [`PowerSystems.ImportExportCost`](@extref), and the
 `ReserveDemandCurve` operating reserve demand curve service cost) use a genuinely 3D structure — `(device_name, pwl_segment_index, time_step)` — but it is **not** built via the `add_*_container!` +
 `Vararg` axes mechanism documented above. It's a `SparseAxisArray{JuMP.VariableRef}` keyed
 by `Tuple{String, Int, Int}`, constructed as empty and populated per-`(name, t)` by IOM.
@@ -94,31 +98,31 @@ by `Tuple{String, Int, Int}`, constructed as empty and populated per-`(name, t)`
 ### Service (reserve) containers, keyed by service type
 
 Service models are registered **per type** — `set_service_model!(template, ServiceModel(VariableReserve{ReserveUp}, RangeReserve))`, no service name, exactly like
-`set_device_model!`. `construct_service!` runs once per type: it iterates the type's
+[`set_device_model!`](@ref). [`construct_service!`](@ref) runs once per type: it iterates the type's
 services (`get_available_components(model, sys)`) and reads each service's contributing
 devices from the model's per-service `contributing_devices_map`. All services of a given
 `(entry type, service type)` share one container with empty `meta`, carrying the service
 name as an axis value rather than in the `meta` field. Density follows whether the entry
 depends on the contributing-device axis:
 
-  - **Device-indexed entries** (depend on contributing devices) - `ActivePowerReserveVariable`,
-    `ParticipationFractionConstraint`, `RampConstraint`, `ReservePowerConstraint` - are one
+  - **Device-indexed entries** (depend on contributing devices) - [`ActivePowerReserveVariable`](@ref),
+    `ParticipationFractionConstraint`, [`RampConstraint`](@ref), `ReservePowerConstraint` - are one
     `SparseAxisArray` keyed `(service_name, device_name, time_step)`. Sparse because each
     service's contributing-device set is ragged. Filled per service via
     `lazy_container_addition!(...; sparse = true)`; indexed `container[(service_name, device_name, t)]`.
   - **Service-indexed entries** (no dependence on contributing devices) -
-    `RequirementConstraint`, `ReserveRequirementSlack`, `ServiceRequirementVariable`, and the
-    `RequirementTimeSeriesParameter` - are one **dense** container per service type keyed
+    [`RequirementConstraint`](@ref), [`ReserveRequirementSlack`](@ref), [`ServiceRequirementVariable`](@ref), and the
+    [`RequirementTimeSeriesParameter`](@ref) - are one **dense** container per service type keyed
     `(service_name, time_step)`, built once over all the type's services (reusing the same
     dense component builders devices use) and filled per service; indexed
-    `container[service_name, t]`. `use_slacks` is per type: `ReserveRequirementSlack` is built
+    `container[service_name, t]`. `use_slacks` is per type: [`ReserveRequirementSlack`](@ref) is built
     over all the type's services when the type uses slacks, and omitted otherwise.
 
 The service duals mirror the constraint containers. Results flatten leading dimensions to
 encoded columns, e.g. `ActivePowerReserveVariable__<ServiceType>` with
 `"service_name__device_name"` columns (WIDE), mirroring the PWL block-offer flattening
 above. The transmission-interface flow-limit parameters and slacks and the reserve demand
-curve (`StepwiseCostReserve`) piecewise cost parameters are likewise **dense** per-type containers
+curve ([`StepwiseCostReserve`](@ref)) piecewise cost parameters are likewise **dense** per-type containers
 with empty `meta`, built once over all the type's services/interfaces. The storage/hybrid
 reserve sub-containers are the remaining `meta`-keyed service containers.
 
