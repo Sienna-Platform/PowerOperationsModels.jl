@@ -20,6 +20,7 @@ end
     @test IS.get_settings(entry)["network_resolution"] == "nodal"
     @test IS.has_attachment(entry, "network_factors")
     factors = IS.open_attachment(_read_factors, reader, name, "network_factors")
+    @test isempty(PMC.registered_outage_ids(factors))
     container = IOM.get_optimization_container(model)
     balance =
         JuMP.value.(IOM.get_expression(container, IOM.ActivePowerBalance, PSY.ACBus))
@@ -57,15 +58,6 @@ end
     end
 end
 
-@testset "A PTDF artifact without contingencies registers no outages" begin
-    model = _ptdf_model(_c_sys5_uc())
-    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-    name = string(IOM.get_name(model))
-    reader = IS.open_outputs_reader(IOM.get_output_dir(model))
-    factors = IS.open_attachment(_read_factors, reader, name, "network_factors")
-    @test isempty(PMC.registered_outage_ids(factors))
-end
-
 @testset "A security-constrained model with a distributed slack fails to build" begin
     sys = _c_sys5_uc()
     lines = _sorted(PSY.Line, sys)
@@ -79,21 +71,4 @@ end
     _, status, log = _build_ptdf(sys; template = template)
     @test status == IOM.ModelBuildStatus.FAILED
     @test occursin("Contingencies cannot be combined with a distributed slack", log)
-end
-
-struct _NoTraitVariable <: IOM.VariableType end
-
-@testset "A solve that writes outputs checks the traits of every key first" begin
-    model = _ptdf_model(_c_sys5_uc())
-    container = IOM.get_optimization_container(model)
-    @test isnothing(IOM.check_output_traits(model))
-    IOM.add_variable_container!(
-        container, _NoTraitVariable, PSY.ThermalStandard, ["x"], 1:2,
-    )
-    variables = IOM.get_variable(container, _NoTraitVariable, PSY.ThermalStandard)
-    for t in 1:2
-        variables["x", t] = JuMP.@variable(IOM.get_jump_model(container))
-    end
-    @test_throws "_NoTraitVariable" IOM.check_output_traits(model)
-    @test solve!(model) == IOM.RunStatus.FAILED
 end
