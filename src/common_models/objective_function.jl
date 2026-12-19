@@ -577,15 +577,21 @@ check_energy_input_cost_units(owner::String, cost::PSY.ThermalGenerationCost) =
 check_energy_input_cost_units(owner::String, cost::PSY.HydroGenerationCost) =
     check_energy_input_cost_units(owner, PSY.get_variable_operation_cost(cost))
 check_energy_input_cost_units(::String, ::PSY.ProductionVariableCostCurve) = nothing
+
+# Unitful prints superscript exponents on macOS only; plain exponents keep the message the same
+# on every platform.
+_unit_text(units) = sprint(print, units; context = :fancy_exponent => false)
+
 function check_energy_input_cost_units(owner::String, curve::PSY.EnergyInputCurve)
     energy_input_units = PSY.get_energy_input_units(curve)
     cost_units = PSY.get_energy_input_cost_units(curve)
     if cost_units != IS.CommodityUnits.USD / energy_input_units
+        energy_text = _unit_text(energy_input_units)
         throw(
             IS.ConflictingInputsError(
-                "$owner prices its energy input in $cost_units but its curve counts " *
-                "$energy_input_units; PowerOperationsModels needs USD per " *
-                "$energy_input_units until it converts price units " *
+                "$owner prices its energy input in $(_unit_text(cost_units)) but its " *
+                "curve counts $energy_text; PowerOperationsModels needs USD per " *
+                "$energy_text until it converts price units " *
                 "(Sienna-Platform/PowerOperationsModels.jl#577)",
             ),
         )
