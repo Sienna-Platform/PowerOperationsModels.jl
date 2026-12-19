@@ -68,3 +68,48 @@ function written_aggregate_rows(reader, model_name::String, dataset_name::String
         (row, label) in enumerate(IS.get_labels(data))
     )
 end
+
+const _OUTAGE_TYPE_NAMES =
+    Set(string(nameof(T)) for T in IS.get_all_concrete_subtypes(PSY.UnplannedOutage))
+
+"""
+Return the rows of the outage-indexed dataset `dataset_name` at execution 1, as
+`(outage = id, monitored = label) => values over the horizon`. The monitored label is a
+component name or an aggregate label.
+"""
+function written_outage_rows(reader, model_name::String, dataset_name::String)
+    dataset = IS.get_dataset(IS.get_model(reader, model_name), dataset_name)
+    (cells, _) = IS.read_dataset(reader, model_name, dataset_name; execution = 1)
+    return _outage_rows(cells, reader, model_name, IS.get_axis_names(dataset)[2:(end - 1)])
+end
+
+# One component axis whose columns are an outage and a monitored component, in either order.
+function _outage_rows(cells::Matrix{Float64}, reader, model_name::String, axis_names)
+    axis = only(axis_names)
+    types = [
+        IS.get_component_type(c) for
+        c in IS.get_columns(IS.get_axis(reader, model_name, axis))
+    ]
+    outage = only(findall(in(_OUTAGE_TYPE_NAMES), types))
+    monitored = only(findall(!in(_OUTAGE_TYPE_NAMES), types))
+    data = IS.read_axis_data(reader, model_name, axis)
+    ids = IS.get_ids(data)
+    labels = IS.get_labels(data)
+    return Dict(
+        (outage = ids[outage, r], monitored = labels[monitored, r]) => cells[:, r] for
+        r in axes(ids, 2)
+    )
+end
+
+# An outage component axis, then an aggregate axis of monitored groups.
+function _outage_rows(cells::Array{Float64, 3}, reader, model_name::String, axis_names)
+    (outage_axis, group_axis) = axis_names
+    outages = IS.read_axis_data(reader, model_name, outage_axis)::IS.AxisData
+    groups = IS.read_axis_data(reader, model_name, group_axis)::IS.AggregateAxisData
+    ids = IS.get_ids(outages)
+    labels = IS.get_labels(groups)
+    return Dict(
+        (outage = ids[1, o], monitored = labels[g]) => cells[:, g, o] for
+        o in axes(ids, 2), g in eachindex(labels)
+    )
+end

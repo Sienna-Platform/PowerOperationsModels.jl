@@ -64,37 +64,8 @@ end
 # The Line flow key that PTDF builds.
 const _MG_LINE_FLOW = IOM.ExpressionKey(PTDFBranchFlow, PSY.Line)
 
-# The rows of an outage-indexed dataset at execution 1, as (outage id, monitored label) =>
-# the values over the horizon. The monitored label is the branch name or the aggregate label.
-function _mg_contingency_rows(dataset_name::String)
-    dataset = IS.get_dataset(_MG_OUTPUTS, dataset_name)
-    (cells, _) = IS.read_dataset(_MG_READER, _MG_NAME, dataset_name; execution = 1)
-    entity_axes = IS.get_axis_names(dataset)[2:(end - 1)]
-    return _mg_rows(cells, _mg_axis_data.(entity_axes)...)
-end
-
-# One component axis whose columns are the outage and the monitored branch.
-function _mg_rows(cells::Matrix{Float64}, rows::IS.AxisData)
-    ids = IS.get_ids(rows)
-    labels = IS.get_labels(rows)
-    return Dict(
-        (ids[1, row], labels[2, row]) => cells[:, row] for row in axes(ids, 2)
-    )
-end
-
-# An outage component axis and an aggregate axis of monitored groups.
-function _mg_rows(
-    cells::Array{Float64, 3},
-    outages::IS.AxisData,
-    groups::IS.AggregateAxisData,
-)
-    ids = IS.get_ids(outages)
-    labels = IS.get_labels(groups)
-    return Dict(
-        (ids[1, o], labels[g]) => cells[:, g, o] for o in axes(ids, 2),
-        g in eachindex(labels)
-    )
-end
+_mg_contingency_rows(dataset_name::String) =
+    written_outage_rows(_MG_READER, _MG_NAME, dataset_name)
 
 @testset "the merge-gate file is valid" begin
     path = joinpath(_MG_OUTPUT_DIR, "outputs.json")

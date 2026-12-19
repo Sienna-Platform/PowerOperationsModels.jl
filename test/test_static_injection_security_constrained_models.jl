@@ -1117,35 +1117,6 @@ end
     @test !(IS.get_id(planned) in outage_ids)
 end
 
-# The rows of a G-1 dataset at execution 1, as (monitored label, outage id) => the values over
-# the horizon.
-function _g1_written_rows(reader, name::String, dataset::IS.OutputDataset)
-    (cells, _) = IS.read_dataset(reader, name, IS.get_name(dataset); execution = 1)
-    entity_axes = IS.get_axis_names(dataset)[2:(end - 1)]
-    return _g1_rows(cells, [IS.read_axis_data(reader, name, a) for a in entity_axes]...)
-end
-
-# One component axis whose columns are the monitored branch and the outage.
-function _g1_rows(cells::Matrix{Float64}, rows::IS.AxisData)
-    labels = IS.get_labels(rows)
-    ids = IS.get_ids(rows)
-    return Dict((labels[1, r], ids[2, r]) => cells[:, r] for r in axes(labels, 2))
-end
-
-# An outage component axis and an aggregate axis of monitored groups.
-function _g1_rows(
-    cells::Array{Float64, 3},
-    outages::IS.AxisData,
-    groups::IS.AggregateAxisData,
-)
-    labels = IS.get_labels(groups)
-    ids = IS.get_ids(outages)
-    return Dict(
-        (labels[g], ids[1, o]) => cells[:, g, o] for g in eachindex(labels),
-        o in axes(ids, 2)
-    )
-end
-
 @testset "G-1 flow-limit duals requested on the branch model are written" begin
     sys, _ = g1_system()
     # Line 2_2 carries up to 2.04 after an outage. A rating of 1.5 prices its post-contingency
@@ -1175,15 +1146,16 @@ end
         rows = IOM.get_constraints(container)[key]
         @test haskey(IOM.get_duals(container), key)
         prefix = IOM.encode_key_as_string(key)
-        written = Dict{Tuple{String, Int}, Vector{Float64}}()
+        written = Dict{@NamedTuple{outage::Int, monitored::String}, Vector{Float64}}()
         for dataset in datasets
             startswith(IS.get_name(dataset), prefix) || continue
             @test IS.get_qualifiers(dataset) ==
                   Dict("contingency" => "generator", "bound" => bound)
-            merge!(written, _g1_written_rows(reader, name, dataset))
+            merge!(written, written_outage_rows(reader, name, IS.get_name(dataset)))
         end
-        @test Set(keys(written)) == Set((k[1], k[2]) for k in keys(rows.data))
-        for ((monitored, outage_id), cells) in written
+        @test Set(keys(written)) ==
+              Set((outage = k[2], monitored = k[1]) for k in keys(rows.data))
+        for ((outage_id, monitored), cells) in written
             duals = [JuMP.dual(rows[monitored, outage_id, t]) for t in time_steps]
             @test cells ≈ duals ./ step_hours
             nonzero += count(!iszero, duals)
