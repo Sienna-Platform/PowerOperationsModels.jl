@@ -483,7 +483,8 @@ end
     wide, _ = _solve_case(
         "wide limits", POM.CopperPlateNetworkModel; thermal = false, reserves = true,
         out_max = 1e5, in_max = 1e5, deployed = 0.3)
-    @test isapprox(unlimited, wide; rtol = 1e-8)
+    # HiGHS meets its constraints to a 1e-7 tolerance, so the two optima agree to about that.
+    @test isapprox(unlimited, wide; rtol = 1e-6)
 end
 
 @testset "Member injections leave their bus and enter at the plant bus" begin
