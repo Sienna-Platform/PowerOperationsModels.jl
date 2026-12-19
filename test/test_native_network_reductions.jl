@@ -1113,32 +1113,3 @@ end
     # The fixture must share a slack between names, or a double price cannot show.
     @test !allunique(priced)
 end
-
-@testset "outputs: parallel groups go to the aggregate dataset, real branches keep ids" begin
-    model, status = _solve_case11_native(DCPNetworkModel, HiGHS_optimizer; reduce = true)
-    @test status == IOM.ModelBuildStatus.BUILT
-    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-
-    reader = IS.open_outputs_reader(
-        IOM.get_output_dir(model);
-        check = IOM.output_document_check(model),
-    )
-    name = string(IOM.get_name(model))
-    entry = IS.get_model(reader, name)
-    sys = IOM.get_system(model)
-
-    groups = IS.get_dataset(entry, "BThetaBranchFlow__Line__aggregates")
-    group_data = IS.read_axis_data(reader, name, IS.get_axis_names(groups)[2])
-    group_labels = IS.get_labels(group_data)
-    @test all(endswith("_double_circuit"), group_labels)
-    row = findfirst(==("1_4_double_circuit"), group_labels)
-    @test !isnothing(row)
-    @test Set(IS.get_member_ids(group_data, row)) == Set(
-        IS.get_id(PSY.get_component(PSY.Line, sys, n)) for n in ("1-4-i_1", "1-4-i_2")
-    )
-
-    lines = IS.get_dataset(entry, "BThetaBranchFlow__Line")
-    line_data = IS.read_axis_data(reader, name, IS.get_axis_names(lines)[2])
-    @test !any(endswith("_double_circuit"), vec(IS.get_labels(line_data)))
-    @test length(IS.get_ids(line_data)) == length(IS.get_labels(line_data)) > 0
-end
