@@ -114,8 +114,9 @@ supports_component_subset(::Type{<:AbstractAffectFeedforward}) = false
 """
     get_feedforward_components(ff::AbstractAffectFeedforward)
 
-The `IS.ComponentSelector` that selects the components `ff` applies to. A feedforward
-that does not apply to a subset of components selects every component of its type.
+The [`InfrastructureSystems.ComponentSelector`](@extref) that selects the components `ff`
+applies to. A feedforward that does not apply to a subset of components selects every
+component of its type.
 """
 get_feedforward_components(ff::AbstractAffectFeedforward) =
     PSY.make_selector(get_component_type(ff))
@@ -219,13 +220,14 @@ function feedforward_devices(
 end
 
 """
-Attach a feedforward to a `DeviceModel`. Attaching a field-for-field identical feedforward
-twice is a no-op, so a template can be built up incrementally without duplicating
-containers. Attaching a second feedforward that shares a source key with an attached one but
-differs in any other field errors, naming the conflicting fields. Attaching a second,
-differing `SemiContinuousFeedforward` for the same component type also errors: only one can
-supply the `OnStatusParameter` container. Likewise, only one `UpperBoundFeedforward` and one
-`LowerBoundFeedforward` per device model are supported today (see `_check_bound_conflict`).
+Attach a feedforward to a [`DeviceModel`](@ref). Attaching a field-for-field identical
+feedforward twice is a no-op, so a template can be built up incrementally without
+duplicating containers. Attaching a second feedforward that shares a source key with an
+attached one but differs in any other field errors, naming the conflicting fields.
+Attaching a second, differing [`SemiContinuousFeedforward`](@ref) for the same component
+type also errors: only one can supply the [`OnStatusParameter`](@ref) container. Likewise,
+only one [`UpperBoundFeedforward`](@ref) and one [`LowerBoundFeedforward`](@ref) per device
+model are supported today.
 """
 function attach_feedforward!(
     model::DeviceModel,
@@ -367,25 +369,42 @@ function attach_feedforward!(::ServiceModel, ::T) where {T <: AbstractAffectFeed
     )
 end
 
-"""
-    UpperBoundFeedforward(
-        component_type::Type{<:PSY.Component},
+@doc raw"""
+    UpperBoundFeedforward(;
+        component_type::Type{<:PowerSystems.Component},
         source::Type{T},
         affected_values::Vector{DataType},
         add_slacks::Bool = false,
-        meta = CONTAINER_KEY_EMPTY_META,
-        components = make_selector(component_type)
+        meta = IOM.CONTAINER_KEY_EMPTY_META,
+        components = PowerSystems.make_selector(component_type),
     ) where {T}
 
-Constructs a parameterized upper bound constraint from a quantity in the system state.
+Constructs a parameterized upper bound constraint ([`FeedforwardUpperBoundConstraint`](@ref))
+from a quantity in the system state read into [`UpperBoundValueParameter`](@ref):
 
-# Arguments:
+```math
+x_{d,t} \le m_{d,t} \, s_{d,t} \, p_{d,t}
+```
 
-  - `component_type::Type{<:PSY.Component}` : Specify the type of component on which the Feedforward will be applied
-  - `source::Type{T}` : The VariableType or AuxVariableType naming the quantity in the system state that the Feedforward reads
-  - `affected_values::Vector{DataType}` : Specify the variable on which the upper bound will be applied from the state values
-  - `add_slacks::Bool = false` : Add slacks variables to relax the upper bound constraint.
-  - `components::IS.ComponentSelector = make_selector(component_type)` : Selects the components the Feedforward applies to. A component it does not select is built as if the Feedforward were not attached. It must select components of `component_type` only. Building errors if a component it names does not exist in the system.
+With `add_slacks = true`, a non-negative [`UpperBoundFeedForwardSlack`](@ref) relaxes the
+bound:
+
+```math
+x_{d,t} - \sigma^{\text{ub}}_{d,t} \le m_{d,t} \, s_{d,t} \, p_{d,t}
+```
+
+where ``x_{d,t}`` is the affected variable for device ``d`` at time ``t``, ``p_{d,t}`` is
+[`UpperBoundValueParameter`](@ref), ``m_{d,t}`` is its parameter multiplier,
+``s_{d,t} \in \{0, 1\}`` is the device's in-service status, and
+``\sigma^{\text{ub}}_{d,t} \ge 0`` is [`UpperBoundFeedForwardSlack`](@ref).
+
+# Arguments
+
+  - `component_type::Type{<:PowerSystems.Component}`: [`PowerSystems.Component`](@extref) type on which the feedforward is applied.
+  - `source::Type{T}`: `VariableType` or `AuxVariableType` naming the quantity in the system state that the feedforward reads.
+  - `affected_values::Vector{DataType}`: variable types on which the upper bound is applied.
+  - `add_slacks::Bool = false`: add [`UpperBoundFeedForwardSlack`](@ref) variables to relax the upper bound constraint.
+  - `components::InfrastructureSystems.ComponentSelector = PowerSystems.make_selector(component_type)`: [`InfrastructureSystems.ComponentSelector`](@extref) selecting the components the feedforward applies to. Must select components of `component_type` only; building errors if a named component does not exist in the system.
 """
 struct UpperBoundFeedforward <: AbstractAffectFeedforward
     optimization_container_key::OptimizationContainerKey
@@ -416,25 +435,42 @@ get_default_parameter_type(::UpperBoundFeedforward, _) = UpperBoundValueParamete
 supports_component_subset(::Type{UpperBoundFeedforward}) = true
 get_feedforward_components(ff::UpperBoundFeedforward) = ff.components
 
-"""
-    LowerBoundFeedforward(
-        component_type::Type{<:PSY.Component},
+@doc raw"""
+    LowerBoundFeedforward(;
+        component_type::Type{<:PowerSystems.Component},
         source::Type{T},
         affected_values::Vector{DataType},
         add_slacks::Bool = false,
-        meta = CONTAINER_KEY_EMPTY_META,
-        components = make_selector(component_type)
+        meta = IOM.CONTAINER_KEY_EMPTY_META,
+        components = PowerSystems.make_selector(component_type),
     ) where {T}
 
-Constructs a parameterized lower bound constraint from a quantity in the system state.
+Constructs a parameterized lower bound constraint ([`FeedforwardLowerBoundConstraint`](@ref))
+from a quantity in the system state read into [`LowerBoundValueParameter`](@ref):
 
-# Arguments:
+```math
+x_{d,t} \ge m_{d,t} \, s_{d,t} \, p_{d,t}
+```
 
-  - `component_type::Type{<:PSY.Component}` : Specify the type of component on which the Feedforward will be applied
-  - `source::Type{T}` : The VariableType or AuxVariableType naming the quantity in the system state that the Feedforward reads
-  - `affected_values::Vector{DataType}` : Specify the variable on which the lower bound will be applied from the state values
-  - `add_slacks::Bool = false` : Add slacks variables to relax the lower bound constraint.
-  - `components::IS.ComponentSelector = make_selector(component_type)` : Selects the components the Feedforward applies to. A component it does not select is built as if the Feedforward were not attached. It must select components of `component_type` only. Building errors if a component it names does not exist in the system.
+With `add_slacks = true`, a non-negative [`LowerBoundFeedForwardSlack`](@ref) relaxes the
+bound:
+
+```math
+x_{d,t} + \sigma^{\text{lb}}_{d,t} \ge m_{d,t} \, s_{d,t} \, p_{d,t}
+```
+
+where ``x_{d,t}`` is the affected variable for device ``d`` at time ``t``, ``p_{d,t}`` is
+[`LowerBoundValueParameter`](@ref), ``m_{d,t}`` is its parameter multiplier,
+``s_{d,t} \in \{0, 1\}`` is the device's in-service status, and
+``\sigma^{\text{lb}}_{d,t} \ge 0`` is [`LowerBoundFeedForwardSlack`](@ref).
+
+# Arguments
+
+  - `component_type::Type{<:PowerSystems.Component}`: [`PowerSystems.Component`](@extref) type on which the feedforward is applied.
+  - `source::Type{T}`: `VariableType` or `AuxVariableType` naming the quantity in the system state that the feedforward reads.
+  - `affected_values::Vector{DataType}`: variable types on which the lower bound is applied.
+  - `add_slacks::Bool = false`: add [`LowerBoundFeedForwardSlack`](@ref) variables to relax the lower bound constraint.
+  - `components::InfrastructureSystems.ComponentSelector = PowerSystems.make_selector(component_type)`: [`InfrastructureSystems.ComponentSelector`](@extref) selecting the components the feedforward applies to. Must select components of `component_type` only; building errors if a named component does not exist in the system.
 """
 struct LowerBoundFeedforward <: AbstractAffectFeedforward
     optimization_container_key::OptimizationContainerKey
@@ -491,25 +527,35 @@ function _check_bound_conflict(
     )
 end
 
-"""
-    SemiContinuousFeedforward(
-        component_type::Type{<:PSY.Component},
+@doc raw"""
+    SemiContinuousFeedforward(;
+        component_type::Type{<:PowerSystems.Component},
         source::Type{T},
         affected_values::Vector{DataType},
-        meta = CONTAINER_KEY_EMPTY_META
+        meta = IOM.CONTAINER_KEY_EMPTY_META,
     ) where {T}
 
-Bounds a variable to zero or to the device's operating range according to a commitment
-status recorded in the system state. Commonly used to hold the `ActivePowerVariable` of an
-Economic Dispatch to the units the system state reports as online. A `DeviceModel` can carry
-at most one `SemiContinuousFeedforward` per component type; `attach_feedforward!` rejects a
-second.
+Bounds a variable to zero or to the device's operating range via
+[`FeedforwardSemiContinuousConstraint`](@ref) according to a commitment status recorded in
+the system state and read into [`OnStatusParameter`](@ref):
 
-# Arguments:
+```math
+\underline{x}_d \, s_{d,t} \, u^{\text{param}}_{d,t} \le x_{d,t} \le \overline{x}_d \, s_{d,t} \, u^{\text{param}}_{d,t}
+```
 
-  - `component_type::Type{<:PSY.Component}` : Specify the type of component on which the Feedforward will be applied
-  - `source::Type{T}` : The VariableType or AuxVariableType naming the quantity in the system state that the Feedforward reads
-  - `affected_values::Vector{DataType}` : Specify the variable on which the semicontinuous limit will be applied from the state values
+where ``x_{d,t}`` is the affected variable for device ``d`` at time ``t``,
+``\underline{x}_d`` and ``\overline{x}_d`` are the variable's lower and upper bounds,
+``u^{\text{param}}_{d,t}`` is [`OnStatusParameter`](@ref), and ``s_{d,t} \in \{0, 1\}`` is
+the device's in-service status. Commonly used to hold the [`ActivePowerVariable`](@ref) of an
+Economic Dispatch to the units the system state reports as online. A [`DeviceModel`](@ref)
+can carry at most one [`SemiContinuousFeedforward`](@ref) per component type;
+[`attach_feedforward!`](@ref) rejects a second.
+
+# Arguments
+
+  - `component_type::Type{<:PowerSystems.Component}`: [`PowerSystems.Component`](@extref) type on which the feedforward is applied.
+  - `source::Type{T}`: `VariableType` or `AuxVariableType` naming the quantity in the system state that the feedforward reads.
+  - `affected_values::Vector{DataType}`: variable types on which the semicontinuous limit is applied.
 """
 struct SemiContinuousFeedforward <: AbstractAffectFeedforward
     optimization_container_key::OptimizationContainerKey
@@ -608,26 +654,35 @@ function has_semicontinuous_feedforward(
     )
 end
 
-"""
-    FixValueFeedforward(
-        component_type::Type{<:PSY.Component},
+@doc raw"""
+    FixValueFeedforward(;
+        component_type::Type{<:PowerSystems.Component},
         source::Type{T},
         affected_values::Vector{DataType},
-        meta = CONTAINER_KEY_EMPTY_META,
-        components = make_selector(component_type)
+        meta = IOM.CONTAINER_KEY_EMPTY_META,
+        components = PowerSystems.make_selector(component_type),
     ) where {T}
 
-Fixes a Variable or Parameter Value in the model to a quantity read from the system state.
-Is the only Feed Forward that can be used with a Parameter or a Variable as the affected
-value.
+Fixes a variable in the model via [`FeedforwardFixValueConstraint`](@ref) to a quantity
+read from the system state:
 
-# Arguments:
+```math
+x_{d,t} = m_{d,t} \, s_{d,t} \, p_{d,t}
+```
 
-  - `component_type::Type{<:PSY.Component}` : Specify the type of component on which the Feedforward will be applied
-  - `source::Type{T}` : The VariableType or AuxVariableType naming the quantity in the system state that the Feedforward reads
-  - `affected_values::Vector{DataType}` : Specify the variable on which the fix value will be applied from the state values
-  - `meta` : Meta of the source and affected containers, for a variable stored once per tag (e.g. the `"from"` and `"to"` `RegulatedVoltageMagnitude` of a VSC line). Attach one feedforward per tag; each gets its own parameter and constraint.
-  - `components::IS.ComponentSelector = make_selector(component_type)` : Selects the components the Feedforward applies to. A component it does not select is built as if the Feedforward were not attached. It must select components of `component_type` only. Building errors if a component it names does not exist in the system.
+where ``x_{d,t}`` is the affected variable for device ``d`` at time ``t``, ``p_{d,t}`` is
+the `FixValueParameter` value, ``m_{d,t}`` is its parameter multiplier, and
+``s_{d,t} \in \{0, 1\}`` is the device's in-service status.
+This is the only feedforward that accepts either a `ParameterType` or a `VariableType` as
+an affected value.
+
+# Arguments
+
+  - `component_type::Type{<:PowerSystems.Component}`: [`PowerSystems.Component`](@extref) type on which the feedforward is applied.
+  - `source::Type{T}`: `VariableType` or `AuxVariableType` naming the quantity in the system state that the feedforward reads.
+  - `affected_values::Vector{DataType}`: variable or parameter types on which the fixed value is applied.
+  - `meta`: meta of the source and affected containers, for a variable stored once per tag (e.g. the `"from"` and `"to"` [`RegulatedVoltageMagnitude`](@ref) of a VSC line). Attach one feedforward per tag; each gets its own parameter and constraint.
+  - `components::InfrastructureSystems.ComponentSelector = PowerSystems.make_selector(component_type)`: [`InfrastructureSystems.ComponentSelector`](@extref) selecting the components the feedforward applies to. Must select components of `component_type` only; building errors if a named component does not exist in the system.
 """
 struct FixValueFeedforward <: AbstractAffectFeedforward
     optimization_container_key::OptimizationContainerKey
@@ -702,22 +757,32 @@ function restrict_feedforward(
     )
 end
 
-"""
-    WaterLevelBudgetFeedforward(
-        component_type::Type{<:PSY.Component},
+@doc raw"""
+    WaterLevelBudgetFeedforward(;
+        component_type::Type{<:PowerSystems.Component},
         source::Type{T},
         affected_values::Vector{DataType},
-        meta = CONTAINER_KEY_EMPTY_META
+        meta = IOM.CONTAINER_KEY_EMPTY_META,
     ) where {T}
 
-Bounds a reservoir's cumulative outgoing water flow, summed over the full model horizon, to
-a water usage budget read from the system state.
+Bounds a [`PowerSystems.HydroReservoir`](@extref)'s cumulative outgoing water flow
+([`TotalHydroFlowRateReservoirOutgoing`](@ref)), summed over the full model horizon ``T``,
+to a water usage budget read into [`WaterLevelBudgetParameter`](@ref) via
+[`FeedForwardWaterLevelBudgetConstraint`](@ref):
 
-# Arguments:
+```math
+\sum_{t \in T} q^{\text{out}}_{d,t} \le \sum_{t \in T} p_{d,t}
+```
 
-  - `component_type::Type{<:PSY.Component}` : Specify the type of component on which the Feedforward will be applied
-  - `source::Type{T}` : The VariableType, ParameterType, or ExpressionType naming the quantity in the system state that the Feedforward reads
-  - `affected_values::Vector{DataType}` : Specify the parameter on which the water budget will be applied from the state values
+where ``q^{\text{out}}_{d,t}`` is [`TotalHydroFlowRateReservoirOutgoing`](@ref) for
+reservoir ``d`` at time ``t``, ``p_{d,t}`` is [`WaterLevelBudgetParameter`](@ref), and
+``T`` is the set of time steps in the model horizon.
+
+# Arguments
+
+  - `component_type::Type{<:PowerSystems.Component}`: [`PowerSystems.Component`](@extref) type on which the feedforward is applied.
+  - `source::Type{T}`: `VariableType`, `ParameterType`, or `ExpressionType` naming the quantity in the system state that the feedforward reads.
+  - `affected_values::Vector{DataType}`: parameter type ([`WaterLevelBudgetParameter`](@ref)) on which the water budget is applied.
 """
 struct WaterLevelBudgetFeedforward <: AbstractAffectFeedforward
     optimization_container_key::OptimizationContainerKey
@@ -759,37 +824,51 @@ function has_waterbudget_feedforward(model::DeviceModel)::Bool
     )
 end
 
-"""
-    ReservoirTargetFeedforward(
-        component_type::Type{<:PSY.Component},
+@doc raw"""
+    ReservoirTargetFeedforward(;
+        component_type::Type{<:PowerSystems.Component},
         source::Type{T},
         affected_values::Vector{DataType},
         target_period::Int,
         penalty_cost::Float64,
-        meta = CONTAINER_KEY_EMPTY_META
+        meta = IOM.CONTAINER_KEY_EMPTY_META,
     ) where {T}
 
-Holds a reservoir variable to a minimum target read from the system state at a single time
-step. The bound is relaxed by a slack, penalized in the objective at `penalty_cost`, so the
-model stays feasible when the state's target cannot be reached exactly.
+Holds a [`PowerSystems.HydroReservoir`](@extref) variable to a minimum target read from the
+system state at `target_period` (``t^*``), relaxed by a shortage slack ``\sigma_{d,t^*}``
+penalized in the objective at `penalty_cost` (``c_{\text{pen}}``):
 
-The source sets the unit of the parameter, the slack, and the row:
+```math
+x_{d,t^*} + \sigma_{d,t^*} \ge m_{d,t^*} \, p_{d,t^*}, \qquad \text{objective term: } c_{\text{pen}} \, \sigma_{d,t^*}
+```
 
-  - `EnergyVariable`: `ReservoirTargetParameter`, `ReservoirEnergyTargetShortageVariable`,
-    and `FeedforwardEnergyTargetConstraint`, in system base energy.
-  - `HydroReservoirVolumeVariable`: `ReservoirVolumeTargetParameter`,
-    `ReservoirVolumeTargetShortageVariable`, and `FeedforwardVolumeTargetConstraint`, in km3.
+where ``x_{d,t^*}`` is the affected reservoir variable ([`EnergyVariable`](@ref) or
+[`HydroReservoirVolumeVariable`](@ref)) for reservoir ``d`` at `target_period` ``t^*``,
+``\sigma_{d,t^*} \ge 0`` is the shortage slack variable
+([`ReservoirEnergyTargetShortageVariable`](@ref) or
+[`ReservoirVolumeTargetShortageVariable`](@ref)), ``p_{d,t^*}`` is the target parameter
+([`ReservoirTargetParameter`](@ref) or [`ReservoirVolumeTargetParameter`](@ref)),
+``m_{d,t^*}`` is its parameter multiplier, and ``c_{\text{pen}}`` is `penalty_cost`.
+
+The source sets the unit of the parameter, the slack, and the constraint:
+
+  - [`EnergyVariable`](@ref): [`ReservoirTargetParameter`](@ref),
+    [`ReservoirEnergyTargetShortageVariable`](@ref), and
+    [`FeedforwardEnergyTargetConstraint`](@ref), in system base energy.
+  - [`HydroReservoirVolumeVariable`](@ref): [`ReservoirVolumeTargetParameter`](@ref),
+    [`ReservoirVolumeTargetShortageVariable`](@ref), and
+    [`FeedforwardVolumeTargetConstraint`](@ref), in ``\text{km}^3``.
 
 Any other source raises an error at build. Each affected value must be the source variable,
 or the build raises an error.
 
-# Arguments:
+# Arguments
 
-  - `component_type::Type{<:PSY.Component}` : Specify the type of component on which the Feedforward will be applied
-  - `source::Type{T}` : The VariableType, ParameterType, or AuxVariableType naming the quantity in the system state that the Feedforward reads
-  - `affected_values::Vector{DataType}` : Specify the variable the reservoir target will be applied to
-  - `target_period::Int` : The time step at which the target is enforced
-  - `penalty_cost::Float64` : The objective penalty applied to the shortage slack
+  - `component_type::Type{<:PowerSystems.Component}`: [`PowerSystems.Component`](@extref) type on which the feedforward is applied.
+  - `source::Type{T}`: `VariableType`, `ParameterType`, or `AuxVariableType` naming the quantity in the system state that the feedforward reads.
+  - `affected_values::Vector{DataType}`: variable types to which the reservoir target is applied.
+  - `target_period::Int`: time step at which the target is enforced.
+  - `penalty_cost::Float64`: objective penalty applied to the shortage slack.
 """
 struct ReservoirTargetFeedforward <: AbstractAffectFeedforward
     optimization_container_key::OptimizationContainerKey
@@ -900,27 +979,41 @@ get_target_period(ff::ReservoirTargetFeedforward) = ff.target_period
 get_penalty_cost(ff::ReservoirTargetFeedforward) = ff.penalty_cost
 _checks_source_conflict(::Type{ReservoirTargetFeedforward}) = ChecksSourceConflict()
 
-"""
-    EnergyTargetFeedforward(
-        component_type::Type{<:PSY.Component},
+@doc raw"""
+    EnergyTargetFeedforward(;
+        component_type::Type{<:PowerSystems.Component},
         source::Type{T},
         affected_values::Vector{DataType},
         target_period::Int,
         penalty_cost::Float64,
-        meta = CONTAINER_KEY_EMPTY_META
+        meta = IOM.CONTAINER_KEY_EMPTY_META,
     ) where {T}
 
-Holds a storage energy variable to a minimum target read from the system state at
-`target_period`, relaxed by a shortage slack penalized in the objective. `target_period`
-must be the last step of the horizon: the storage shortage slack is only defined there.
+Holds a [`PowerSystems.Storage`](@extref) energy variable to a minimum target read from the
+system state into [`EnergyTargetParameter`](@ref) at `target_period` (``t^*``) via
+[`FeedforwardEnergyTargetConstraint`](@ref), relaxed by a
+[`StorageEnergyShortageVariable`](@ref) slack ``\sigma_{d,t^*}`` penalized in the objective
+at `penalty_cost` (``c_{\text{pen}}``):
 
-# Arguments:
+```math
+x_{d,t^*} + \sigma_{d,t^*} \ge m_{d,t^*} \, p_{d,t^*}, \qquad \text{objective term: } c_{\text{pen}} \, \sigma_{d,t^*}
+```
 
-  - `component_type::Type{<:PSY.Component}` : Specify the type of component on which the Feedforward will be applied
-  - `source::Type{T}` : The VariableType, ParameterType, or AuxVariableType naming the quantity in the system state that the Feedforward reads
-  - `affected_values::Vector{DataType}` : Specify the variable the energy target will be applied to
-  - `target_period::Int` : The time step at which the target is enforced; must be the last step of the horizon.
-  - `penalty_cost::Float64` : The objective penalty applied to the shortage slack
+where ``x_{d,t^*}`` is the affected storage energy variable (e.g., [`EnergyVariable`](@ref))
+for device ``d`` at `target_period` ``t^*``, ``\sigma_{d,t^*} \ge 0`` is
+[`StorageEnergyShortageVariable`](@ref), ``p_{d,t^*}`` is [`EnergyTargetParameter`](@ref),
+``m_{d,t^*}`` is its parameter multiplier, and ``c_{\text{pen}}`` is `penalty_cost`.
+
+`target_period` must be the last step of the horizon: the storage shortage slack is only
+defined there.
+
+# Arguments
+
+  - `component_type::Type{<:PowerSystems.Component}`: [`PowerSystems.Component`](@extref) type on which the feedforward is applied.
+  - `source::Type{T}`: `VariableType`, `ParameterType`, or `AuxVariableType` naming the quantity in the system state that the feedforward reads.
+  - `affected_values::Vector{DataType}`: variable types to which the energy target is applied.
+  - `target_period::Int`: time step at which the target is enforced; must be the last step of the horizon.
+  - `penalty_cost::Float64`: objective penalty applied to the shortage slack.
 """
 struct EnergyTargetFeedforward <: AbstractAffectFeedforward
     optimization_container_key::OptimizationContainerKey
@@ -951,33 +1044,45 @@ get_target_period(ff::EnergyTargetFeedforward) = ff.target_period
 get_penalty_cost(ff::EnergyTargetFeedforward) = ff.penalty_cost
 _checks_source_conflict(::Type{EnergyTargetFeedforward}) = ChecksSourceConflict()
 
-"""
-    ReservoirLimitFeedforward(
-        component_type::Type{<:PSY.Component},
+@doc raw"""
+    ReservoirLimitFeedforward(;
+        component_type::Type{<:PowerSystems.Component},
         source::Type{T},
         affected_values::Vector{DataType},
         number_of_periods::Int,
-        meta = CONTAINER_KEY_EMPTY_META
+        meta = IOM.CONTAINER_KEY_EMPTY_META,
     ) where {T}
 
-Bounds the sum of a variable over consecutive blocks of `number_of_periods` time steps to a
-per-block limit read from the system state. For example, in a 24-step model,
-`number_of_periods = 24` builds a single constraint over the whole horizon, while
-`number_of_periods = 12` builds two constraints, one per 12-step block.
-`number_of_periods` must divide the horizon length evenly.
+Bounds the sum of a variable over consecutive blocks ``B_i`` of `number_of_periods` time
+steps to a per-block limit read from the system state:
 
-The source sets the unit of the parameter and the rows: `EnergyVariable` builds
-`ReservoirLimitParameter` and `FeedforwardIntegralLimitConstraint` in system base energy;
-`HydroReservoirVolumeVariable` builds `ReservoirVolumeLimitParameter` and
-`FeedforwardVolumeLimitConstraint` in km3. Any other source raises an error at build. Each
-affected value must be the source variable, or the build raises an error.
+```math
+\sum_{t \in B_i} x_{d,t} \le \sum_{t \in B_i} m_{d,t} \, p_{d,t}
+```
 
-# Arguments:
+where ``x_{d,t}`` is the affected reservoir variable ([`EnergyVariable`](@ref) or
+[`HydroReservoirVolumeVariable`](@ref)) for reservoir ``d`` at time ``t``, ``p_{d,t}`` is
+the limit parameter ([`ReservoirLimitParameter`](@ref) or
+[`ReservoirVolumeLimitParameter`](@ref)), ``m_{d,t}`` is its parameter multiplier, and
+``B_i`` is the ``i``-th consecutive block of `number_of_periods` time steps.
 
-  - `component_type::Type{<:PSY.Component}` : Specify the type of component on which the Feedforward will be applied
-  - `source::Type{T}` : The VariableType, ParameterType, or AuxVariableType naming the quantity in the system state that the Feedforward reads
-  - `affected_values::Vector{DataType}` : Specify the variable the reservoir limit will be applied to
-  - `number_of_periods::Int` : The number of consecutive time steps each constraint sums over
+For example, in a 24-step model, `number_of_periods = 24` builds a single constraint over
+the whole horizon, while `number_of_periods = 12` builds two constraints, one per 12-step
+block. `number_of_periods` must divide the horizon length evenly.
+
+The source sets the unit of the parameter and the rows: [`EnergyVariable`](@ref) builds
+[`ReservoirLimitParameter`](@ref) and [`FeedforwardIntegralLimitConstraint`](@ref) in
+system base energy; [`HydroReservoirVolumeVariable`](@ref) builds
+[`ReservoirVolumeLimitParameter`](@ref) and [`FeedforwardVolumeLimitConstraint`](@ref) in
+``\text{km}^3``. Any other source raises an error at build. Each affected value must be the
+source variable, or the build raises an error.
+
+# Arguments
+
+  - `component_type::Type{<:PowerSystems.Component}`: [`PowerSystems.Component`](@extref) type on which the feedforward is applied.
+  - `source::Type{T}`: `VariableType`, `ParameterType`, or `AuxVariableType` naming the quantity in the system state that the feedforward reads.
+  - `affected_values::Vector{DataType}`: variable types to which the reservoir limit is applied.
+  - `number_of_periods::Int`: number of consecutive time steps each constraint sums over.
 """
 struct ReservoirLimitFeedforward <: AbstractAffectFeedforward
     optimization_container_key::OptimizationContainerKey
@@ -1018,27 +1123,37 @@ get_default_parameter_type(ff::ReservoirLimitFeedforward, ::Type{T}) where {T} =
 get_number_of_periods(ff::ReservoirLimitFeedforward) = ff.number_of_periods
 _checks_source_conflict(::Type{ReservoirLimitFeedforward}) = ChecksSourceConflict()
 
-"""
-    EnergyLimitFeedforward(
-        component_type::Type{<:PSY.Component},
+@doc raw"""
+    EnergyLimitFeedforward(;
+        component_type::Type{<:PowerSystems.Component},
         source::Type{T},
         affected_values::Vector{DataType},
         number_of_periods::Int,
-        meta = CONTAINER_KEY_EMPTY_META
+        meta = IOM.CONTAINER_KEY_EMPTY_META,
     ) where {T}
 
-Bounds the sum of a variable over consecutive blocks of `number_of_periods` time steps to a
-per-block energy limit read from the system state. For example, in a 24-step model,
-`number_of_periods = 24` builds a single constraint over the whole horizon, while
-`number_of_periods = 12` builds two constraints, one per 12-step block.
-`number_of_periods` must divide the horizon length evenly.
+Bounds the sum of a variable over consecutive blocks ``B_i`` of `number_of_periods` time
+steps to a per-block energy limit read into [`EnergyLimitParameter`](@ref) via
+[`FeedforwardIntegralLimitConstraint`](@ref):
 
-# Arguments:
+```math
+\sum_{t \in B_i} x_{d,t} \le \sum_{t \in B_i} m_{d,t} \, p_{d,t}
+```
 
-  - `component_type::Type{<:PSY.Component}` : Specify the type of component on which the Feedforward will be applied
-  - `source::Type{T}` : The VariableType, ParameterType, or AuxVariableType naming the quantity in the system state that the Feedforward reads
-  - `affected_values::Vector{DataType}` : Specify the variable the energy limit will be applied to
-  - `number_of_periods::Int` : The number of consecutive time steps each constraint sums over
+where ``x_{d,t}`` is the affected variable for device ``d`` at time ``t``, ``p_{d,t}`` is
+[`EnergyLimitParameter`](@ref), ``m_{d,t}`` is its parameter multiplier, and ``B_i`` is the
+``i``-th consecutive block of `number_of_periods` time steps.
+
+For example, in a 24-step model, `number_of_periods = 24` builds a single constraint over
+the whole horizon, while `number_of_periods = 12` builds two constraints, one per 12-step
+block. `number_of_periods` must divide the horizon length evenly.
+
+# Arguments
+
+  - `component_type::Type{<:PowerSystems.Component}`: [`PowerSystems.Component`](@extref) type on which the feedforward is applied.
+  - `source::Type{T}`: `VariableType`, `ParameterType`, or `AuxVariableType` naming the quantity in the system state that the feedforward reads.
+  - `affected_values::Vector{DataType}`: variable types to which the energy limit is applied.
+  - `number_of_periods::Int`: number of consecutive time steps each constraint sums over.
 """
 struct EnergyLimitFeedforward <: AbstractAffectFeedforward
     optimization_container_key::OptimizationContainerKey
@@ -1066,23 +1181,43 @@ get_default_parameter_type(::EnergyLimitFeedforward, _) = EnergyLimitParameter
 get_number_of_periods(ff::EnergyLimitFeedforward) = ff.number_of_periods
 _checks_source_conflict(::Type{EnergyLimitFeedforward}) = ChecksSourceConflict()
 
-"""
-    HydroUsageLimitFeedforward(
-        component_type::Type{<:PSY.Component},
+@doc raw"""
+    HydroUsageLimitFeedforward(;
+        component_type::Type{<:PowerSystems.Component},
         source::Type{T},
         affected_values::Vector{DataType},
-        meta = CONTAINER_KEY_EMPTY_META
+        meta = IOM.CONTAINER_KEY_EMPTY_META,
     ) where {T}
 
-Bounds a hydro unit's cumulative active power usage, summed over the full model horizon, to
-a hydro energy usage limit read from the system state. The recommended source is the
-`HydroEnergyOutput` auxiliary variable.
+Bounds a [`PowerSystems.HydroGen`](@extref) unit's cumulative active power usage
+([`ActivePowerVariable`](@ref)), summed over the full model horizon ``T``, to a hydro
+energy usage limit read into [`HydroUsageLimitParameter`](@ref) via
+[`FeedForwardHydroUsageLimitConstraint`](@ref):
 
-# Arguments:
+```math
+\Delta t \sum_{t \in T} p_{d,t} \le L_{d,|T|}
+```
 
-  - `component_type::Type{<:PSY.Component}` : Specify the type of component on which the Feedforward will be applied
-  - `source::Type{T}` : The VariableType, ParameterType, or AuxVariableType naming the quantity in the system state that the Feedforward reads
-  - `affected_values::Vector{DataType}` : Specify the `HydroUsageLimitParameter` container the limit is read into
+When reserve services are modeled on the device, the served reserve expressions
+([`HydroServedReserveUpExpression`](@ref) and [`HydroServedReserveDownExpression`](@ref))
+are included:
+
+```math
+\Delta t \sum_{t \in T} \left(p_{d,t} + r^{\text{up}}_{d,t} - r^{\text{dn}}_{d,t}\right) \le L_{d,|T|}
+```
+
+where ``\Delta t`` is the time-step duration in hours, ``T`` is the set of time steps in
+the model horizon, ``p_{d,t}`` is [`ActivePowerVariable`](@ref) for hydro unit ``d`` at
+time ``t``, ``r^{\text{up}}_{d,t}`` is [`HydroServedReserveUpExpression`](@ref),
+``r^{\text{dn}}_{d,t}`` is [`HydroServedReserveDownExpression`](@ref), and ``L_{d,|T|}`` is
+[`HydroUsageLimitParameter`](@ref) at the final time step ``|T|``. The recommended source
+is the [`HydroEnergyOutput`](@ref) auxiliary variable.
+
+# Arguments
+
+  - `component_type::Type{<:PowerSystems.Component}`: [`PowerSystems.Component`](@extref) type on which the feedforward is applied.
+  - `source::Type{T}`: `VariableType`, `ParameterType`, or `AuxVariableType` naming the quantity in the system state that the feedforward reads.
+  - `affected_values::Vector{DataType}`: [`HydroUsageLimitParameter`](@ref) container into which the limit is read.
 """
 struct HydroUsageLimitFeedforward <: AbstractAffectFeedforward
     optimization_container_key::OptimizationContainerKey

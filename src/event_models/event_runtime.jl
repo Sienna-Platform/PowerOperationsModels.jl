@@ -27,9 +27,11 @@
 
 """
 Ordered event parameter types a runtime must update for a device under an outage
-event. The order is load-bearing: the countdown carries the outage's memory, so it
-is written first and the availability derived from it is written last, with the
-balance offsets in between.
+event: [`AvailableStatusChangeCountdownParameter`](@ref),
+[`ActivePowerOffsetParameter`](@ref), [`ReactivePowerOffsetParameter`](@ref), and
+[`AvailableStatusParameter`](@ref). The order is load-bearing: the countdown carries the
+outage's memory, so it is written first and the availability derived from it is written
+last, with the balance offsets in between.
 """
 const EVENT_PARAMETER_UPDATE_ORDER = (
     AvailableStatusChangeCountdownParameter,
@@ -41,10 +43,11 @@ const EVENT_PARAMETER_UPDATE_ORDER = (
 """
     event_parameter_keys(container, ::Type{D})
 
-The event parameter keys a runtime must update for device type `D`, in the order they
-must be written, restricted to those the built model actually has. Which offsets exist
-depends on the device family and the network model (a load under an AC network gets
-both offsets; a thermal unit gets neither), so a runtime should ask rather than assume.
+The event [`ParameterKey`](@ref)s a runtime must update for device type `D` in
+[`OptimizationContainer`](@ref) `container`, in [`EVENT_PARAMETER_UPDATE_ORDER`](@ref),
+restricted to those the built model actually has. Which offsets exist depends on the device
+family and the network model (a load under an AC network gets both offsets; a thermal unit
+gets neither), so a runtime should ask rather than assume.
 """
 function event_parameter_keys(container::OptimizationContainer, ::Type{D}) where {D}
     return [
@@ -71,15 +74,15 @@ end
 """
     outage_occurred(event, event_model, current_time; rng)
 
-Whether an outage begins at `current_time`.
+Whether an outage begins at `current_time` for [`EventModel`](@ref) `event_model`.
 
-  - `PSY.FixedForcedOutage`: deterministic, read from the `:outage_status` series
-    attached to the attribute. The value read is the one *following* `current_time`,
-    matching PSI: the runtime decides at the end of a step what the next step looks
-    like. A series with no following value reads as no outage.
-  - `PSY.GeometricDistributionForcedOutage`: a Bernoulli draw from `rng` with the
-    attribute's `outage_transition_probability`, or the value of the time series named
-    by `:outage_transition_probability` when the event model maps one.
+  - [`PowerSystems.FixedForcedOutage`](@extref): deterministic, read from the
+    `:outage_status` series attached to the attribute. The value read is the one
+    *following* `current_time`, matching PSI: the runtime decides at the end of a step
+    what the next step looks like. A series with no following value reads as no outage.
+  - [`PowerSystems.GeometricDistributionForcedOutage`](@extref): a Bernoulli draw from
+    `rng` with the attribute's `outage_transition_probability`, or the value of the time
+    series named by `:outage_transition_probability` when the event model maps one.
 
 `rng` is required for the stochastic types and ignored by the deterministic ones, so a
 runtime can call this uniformly.
@@ -133,13 +136,15 @@ end
 """
     time_to_recover(event, event_model, current_time; mttr_units = Dates.Minute)
 
-How long the outage beginning at `current_time` lasts, as a `Dates.Period`.
+How long the outage beginning at `current_time` lasts for [`EventModel`](@ref)
+`event_model`, as a `Dates.Period`.
 
-  - `PSY.FixedForcedOutage`: the distance to the next available step in the
-    `:outage_status` series. A series that never returns to available counts as out for
-    its full remaining length.
-  - `PSY.GeometricDistributionForcedOutage`: `mean_time_to_recovery` from the attribute,
-    or from the series named by `:mean_time_to_recovery` when the event model maps one.
+  - [`PowerSystems.FixedForcedOutage`](@extref): the distance to the next available step
+    in the `:outage_status` series. A series that never returns to available counts as
+    out for its full remaining length.
+  - [`PowerSystems.GeometricDistributionForcedOutage`](@extref): `mean_time_to_recovery`
+    from the attribute, or from the series named by `:mean_time_to_recovery` when the
+    event model maps one.
 
 !!! warning
     `mttr_units` exists because the unit of `mean_time_to_recovery` is not settled
@@ -198,19 +203,25 @@ end
 # Countdown, availability and offsets: shared by every contingency type
 #################################################################################
 
-"""
-    countdown_steps(duration, resolution)
-
-`duration` expressed as a whole number of steps of length `resolution`, rounded up with
-a warning when it does not divide evenly. An outage cannot end partway through a step,
-so the choice is between ending it early and ending it late; rounding up keeps the
-device out for at least as long as the data says.
-
 # TODO(events): rounding up matches PSI, which has always tolerated durations that do
 # not divide the state resolution. Erroring instead would surface those fixtures, at the
-# cost of breaking runs that work today. Revisit once the MTTR units question below is
+# cost of breaking runs that work today. Revisit once the MTTR units question above is
 # settled, since the two interact: an MTTR read in the wrong unit is exactly what
 # produces a duration that does not divide evenly.
+@doc raw"""
+    countdown_steps(duration, resolution)
+
+Express `duration` as a whole number of steps of length `resolution`:
+
+```math
+N = \left\lceil \frac{\text{duration}}{\text{resolution}} \right\rceil
+```
+
+where ``N`` is the integer number of countdown steps, ``\text{duration}`` is the outage
+duration (`duration::Dates.Period`), and ``\text{resolution}`` is the runtime state step
+length (`resolution::Dates.Period`). Rounds up with a warning when `duration` does not
+divide evenly: an outage cannot end partway through a step, so rounding up keeps the device
+out for at least as long as the data specifies.
 """
 function countdown_steps(duration::Dates.Period, resolution::Dates.Period)
     steps = Dates.Millisecond(duration) / Dates.Millisecond(resolution)
@@ -222,13 +233,27 @@ function countdown_steps(duration::Dates.Period, resolution::Dates.Period)
     return Int(ceil(steps))
 end
 
-"""
+@doc raw"""
     advance_countdown(previous, occurred, duration_steps)
 
-The countdown after one step: a new outage starts the clock at `duration_steps`, an
-outage already running loses a step, and an available device stays at zero. An outage
-that fires while the device is already out does not extend it, matching PSI, where only
-an available device can transition.
+The countdown after one step:
+
+```math
+c = \begin{cases}
+\max(c_{\text{prev}} - 1,\, 0) & \text{if } c_{\text{prev}} > 0 \\
+N & \text{if } c_{\text{prev}} \le 0 \text{ and } \text{occurred} \\
+0 & \text{otherwise}
+\end{cases}
+```
+
+where ``c`` is the updated countdown written to
+[`AvailableStatusChangeCountdownParameter`](@ref), ``c_{\text{prev}}`` is `previous` (the
+countdown carried over from the prior step), ``N`` is `duration_steps` (the new outage
+duration in steps from [`countdown_steps`](@ref)), and ``\text{occurred}`` is `occurred`
+(whether a new outage begins at this step, from [`outage_occurred`](@ref)). A new outage
+starts the clock at ``N``, an outage already running loses a step, and an available device
+stays at zero. An outage that fires while the device is already out does not extend it,
+matching PSI, where only an available device can transition.
 """
 function advance_countdown(previous::Real, occurred::Bool, duration_steps::Int)
     previous > 0 && return max(previous - 1, 0)
@@ -240,23 +265,40 @@ end
 
 _countdown_at_step(remaining::Real, i::Int) = max(Float64(remaining) - (i - 1), 0.0)
 
-"""
+@doc raw"""
     countdown_trajectory(remaining, n_steps)
 
-The countdown projected across `n_steps` steps, starting from `remaining` now. This is
-what carries an in-progress outage into the horizon of the next decision model: the
-model is built once, so the whole trajectory has to be written up front rather than
-discovered step by step.
+The countdown projected across `n_steps` steps, starting from `remaining` now:
+
+```math
+c_i = \max(\text{remaining} - (i - 1),\, 0), \quad i = 1, \dots, n_{\text{steps}}
+```
+
+where ``c_i`` is the projected [`AvailableStatusChangeCountdownParameter`](@ref) value at
+horizon step ``i``, ``\text{remaining}`` is `remaining` (remaining outage steps at step 1),
+and ``n_{\text{steps}}`` is `n_steps` (number of horizon steps to project). This carries an
+in-progress outage into the horizon of the next decision model: the model is built once, so
+the whole trajectory must be written up front rather than discovered step by step.
 """
 countdown_trajectory(remaining::Real, n_steps::Int) =
     [_countdown_at_step(remaining, i) for i in 1:n_steps]
 
-"""
+@doc raw"""
     availability_from_countdown(countdown)
 
-Availability implied by a countdown: 0 while the outage still has steps to run, 1
-otherwise. Availability is always derived, never stored independently, so the two can
-never disagree.
+Availability implied by a countdown:
+
+```math
+a(c) = \begin{cases}
+0 & \text{if } c > 0 \\
+1 & \text{otherwise}
+\end{cases}
+```
+
+where ``a(c)`` is the [`AvailableStatusParameter`](@ref) value (`0.0` when out of service,
+`1.0` when available) and ``c`` is `countdown` (remaining outage steps from
+[`AvailableStatusChangeCountdownParameter`](@ref)). Availability is always derived, never
+stored independently, so the two can never disagree.
 """
 function availability_from_countdown(countdown::Real)
     if countdown > 0
@@ -268,26 +310,35 @@ end
 """
     availability_trajectory(remaining, n_steps)
 
-`availability_from_countdown` applied to [`countdown_trajectory`](@ref).
+[`availability_from_countdown`](@ref) applied to [`countdown_trajectory`](@ref).
 """
 availability_trajectory(remaining::Real, n_steps::Int) =
     [availability_from_countdown(_countdown_at_step(remaining, i)) for i in 1:n_steps]
 
-"""
-    outage_power_offset(countdown, injection)
-
-The balance offset for a device with no dispatch variable: the negated injection while
-the device is out, zero otherwise. Added to the balance expression alongside the
-device's own time series term, it cancels that term for the duration of the outage.
-
-`injection` is the value the device's time-series parameter contributes to the balance,
-so the same function serves the active and reactive offsets.
-"""
 # The pre-port PSI runtime wrote the offset only on the step an outage began
 # (`status == 1 && countdown == 1`), an artifact of stepping one interval at a time.
 # Cancelling the injection for as long as the device is out is what an outage means, and
 # PSI #1664 now delegates both offset writes here, so this is the live behavior.
 # TODO(events): still unvalidated against pre-port PSI results in a full simulation.
+@doc raw"""
+    outage_power_offset(countdown, injection)
+
+The balance offset for a device with no dispatch variable:
+
+```math
+\Delta p(c, p) = \begin{cases}
+-p & \text{if } c > 0 \\
+0 & \text{otherwise}
+\end{cases}
+```
+
+where ``\Delta p(c, p)`` is the power balance offset written to
+[`ActivePowerOffsetParameter`](@ref) or [`ReactivePowerOffsetParameter`](@ref), ``c`` is
+`countdown` (remaining outage steps from [`AvailableStatusChangeCountdownParameter`](@ref)),
+and ``p`` is `injection` (the value the device's time-series parameter contributes to the
+balance). Added to the balance expression alongside the device's own time-series term, it
+cancels that term for the duration of the outage.
+"""
 outage_power_offset(countdown::Real, injection::Real) =
     if countdown > 0
         -Float64(injection)
@@ -298,8 +349,9 @@ outage_power_offset(countdown::Real, injection::Real) =
 """
     event_step_values(event, event_model, current_time, previous_countdown; kwargs...)
 
-Everything one runtime step needs for one device, as a named tuple of `occurred`,
-`countdown`, `availability`, `active_power_offset` and `reactive_power_offset`.
+Everything one runtime step needs for one device under [`PowerSystems.Contingency`](@extref)
+`event` and [`EventModel`](@ref) `event_model`, as a named tuple of `occurred`,
+`countdown`, `availability`, `active_power_offset`, and `reactive_power_offset`.
 
 `resolution` is the runtime's state resolution, which sets what a countdown step means.
 `active_power_injection` / `reactive_power_injection` are the device's own time-series
