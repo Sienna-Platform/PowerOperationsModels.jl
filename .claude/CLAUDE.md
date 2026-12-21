@@ -54,7 +54,6 @@ drivers. What you can't see from `ls`:
 
 - `core/problem_types.jl` — the `PowerOperationModel` chain, moved out of IOM by PR #104.
 - `core/interfaces.jl` — includes `PowerFlowEvaluator`, which wraps PF models.
-- `services_models/agc.jl` is **not included** in the module (TODO: needs `_get_ace_error`).
 - `ext/PowerFlowsExt/` — the PowerFlows.jl weakdep extension. Code must work when PF is not loaded.
 - Native network formulations are `*Network` structs in `core/network_formulations.jl`
   (`DCPNetwork`, `ACPNetwork`, `ACRNetwork`, `IVRNetwork`, `LPACCNetwork`,

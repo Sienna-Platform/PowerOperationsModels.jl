@@ -38,8 +38,6 @@ Docs abbreviation: ``e``
 """
 struct EnergyVariable <: VariableType end
 
-struct LiftVariable <: VariableType end
-
 """
 Struct to dispatch the creation of Reactive Power Variables
 
@@ -82,20 +80,6 @@ Docs abbreviation: ``r``
 """
 struct ActivePowerReserveVariable <: VariableType end
 IOM.fixed_when_inactive(::Type{ActivePowerReserveVariable}) = true
-
-struct SteadyStateFrequencyDeviation <: VariableType end
-
-struct AreaMismatchVariable <: VariableType end
-
-struct DeltaActivePowerUpVariable <: VariableType end
-
-struct DeltaActivePowerDownVariable <: VariableType end
-
-struct AdditionalDeltaActivePowerUpVariable <: VariableType end
-
-struct AdditionalDeltaActivePowerDownVariable <: VariableType end
-
-struct SmoothACE <: VariableType end
 
 """
 Struct to dispatch the creation of System-wide slack up variables. Used when there is not enough generation. Constrained to be non-negative.
@@ -981,12 +965,6 @@ convert_output_to_natural_units(::Type{ActivePowerReserveVariable}) = true
 convert_output_to_natural_units(::Type{ServiceRequirementVariable}) = true
 convert_output_to_natural_units(::Type{RateofChangeConstraintSlackUp}) = true
 convert_output_to_natural_units(::Type{RateofChangeConstraintSlackDown}) = true
-convert_output_to_natural_units(::Type{AreaMismatchVariable}) = true
-convert_output_to_natural_units(::Type{DeltaActivePowerUpVariable}) = true
-convert_output_to_natural_units(::Type{DeltaActivePowerDownVariable}) = true
-convert_output_to_natural_units(::Type{AdditionalDeltaActivePowerUpVariable}) = true
-convert_output_to_natural_units(::Type{AdditionalDeltaActivePowerDownVariable}) = true
-convert_output_to_natural_units(::Type{SmoothACE}) = true
 convert_output_to_natural_units(::Type{SystemBalanceSlackUp}) = true
 convert_output_to_natural_units(::Type{SystemBalanceSlackDown}) = true
 convert_output_to_natural_units(::Type{ReserveRequirementSlack}) = true

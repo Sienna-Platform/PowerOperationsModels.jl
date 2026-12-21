@@ -38,12 +38,6 @@ Initial condition for the energy level of a storage device or a hydro reservoir.
 reads `EnergyVariable`.
 """
 struct InitialEnergyLevel <: InitialConditionType end
-"""
-Initial condition for the area control error of a `PowerSystems.AGC` service. The AGC
-service constructor adds it, but the AGC model file is not included in the module at this time.
-It has no entry in `_ic_variable_type`.
-"""
-struct AreaControlError <: InitialConditionType end
 
 # Decide whether to run the initial conditions reconciliation algorithm based on the presence of any of these
 requires_reconciliation(::Type{<:InitialConditionType}) = false
@@ -55,4 +49,3 @@ requires_reconciliation(::Type{DevicePower}) = true # to capture a case when dev
 requires_reconciliation(::Type{DeviceAboveMinPower}) = true # ramping limits may make power differences in thermal compact devices between models infeasible
 requires_reconciliation(::Type{InitialEnergyLevel}) = true # large differences in initial storage levels could lead to infeasibilities
 requires_reconciliation(::Type{InitialReservoirVolume}) = true # same role as InitialEnergyLevel for the water models
-# Not requiring reconciliation for AreaControlError

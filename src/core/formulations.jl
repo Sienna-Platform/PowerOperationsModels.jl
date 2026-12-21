@@ -115,11 +115,6 @@ Formulation type to enable load shifting
 """
 struct PowerLoadShift <: AbstractControllablePowerLoadFormulation end
 
-############################ Regulation Device Formulations ################################
-abstract type AbstractRegulationFormulation <: AbstractDeviceFormulation end
-struct ReserveLimitedRegulation <: AbstractRegulationFormulation end
-struct DeviceLimitedRegulation <: AbstractRegulationFormulation end
-
 ########################### Renewable Generation Formulations ##############################
 abstract type AbstractRenewableDispatchFormulation <: AbstractRenewableFormulation end
 
@@ -455,10 +450,6 @@ DC Voltage HVDC network formulation, where currents are solved based on DC volta
 struct VoltageDispatchHVDCNetwork <: AbstractHVDCNetworkFormulation end
 
 ########################### Service Formulations ###########################################
-
-abstract type AbstractAGCFormulation <: AbstractServiceFormulation end
-
-struct PIDSmoothACE <: AbstractAGCFormulation end
 
 """
 Group analogue of [`RangeReserve`](@ref): the awards of a `PSY.GroupReserve`'s contributing services

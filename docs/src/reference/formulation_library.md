@@ -114,7 +114,7 @@ Branch flow, operational flow limit, post-contingency branch, thermal ramp, hydr
 budget, and storage cycling slacks read the `slack_penalty` of their `DeviceModel`.
 Storage energy target slacks read it too when the device has no `StorageCost`; both the
 surplus and the shortage slack take it, so the target binds in both directions.
-Reserve requirement and AGC area mismatch slacks read that of their `ServiceModel`.
+Reserve requirement slacks read that of their `ServiceModel`.
 Storage cycling and energy target slacks are charged once at the horizon end, without the
 step length.
 
@@ -1033,12 +1033,6 @@ Every right-hand side is non-negative, so zero off-line awards always satisfy th
 Must-run thermal units never go off and get no shutdown-step row; `HydroCommitmentRunOfRiver` carries a `DeviceStatus` initial condition only under `"exclude_shutdown_step"`.
 Other formulations book `OfflineReserve` awards against their headroom and get none of these rows.
 
-!!! note "AGC is not available"
-    
-    `services_models/agc.jl` is not included in the module and its `construct_service!` methods are
-    commented out. `AbstractAGCFormulation` and `PIDSmoothACE` are still *defined* but have no
-    constructor and cannot be used.
-
 ## [Feedforward Formulations](@id ff_formulations)
 
 A feedforward binds a model's variables to a quantity recorded in the system state — it is a
@@ -1186,3 +1180,10 @@ Most metas fall into a small number of families:
 | Voltage coordinate          | `"va"`, `"vm"` (ACP); `"vi"`, `"vr"` (ACR/IVR)                                                                        | `ReferenceBusConstraint`                                                                                                                                                            |
 | Active vs reactive          | `"P"`, `"Q"`                                                                                                          | `SystemBalanceSlackUp` / `SystemBalanceSlackDown` on the AC models (positional)                                                                                                     |
 | Per-instance                | `meta = get_service_name(model)`, `"$(typeof(service))_$(name)"`                                                      | Services, and the storage and hybrid plant reserve families — these are **not** a fixed vocabulary                                                                                  |
+
+!!! note "`HVDCPowerBalance` is two different types"
+    
+    POM defines `HVDCPowerBalance <: ConstraintType`, while IOM defines an unrelated
+    `HVDCPowerBalance <: ExpressionType`. They share a name but are different types in different
+    modules. Both packages export the name, so qualify it as
+    `PowerOperationsModels.HVDCPowerBalance` when both are loaded.

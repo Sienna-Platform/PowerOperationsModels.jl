@@ -206,7 +206,7 @@ import InfrastructureOptimizationModels:
 
 using InfrastructureOptimizationModels # TODO: use explicit imports.
 
-# Cost expression types are imported explicitly so re-exports below are detected as
+# Cost expression and parameter types are imported explicitly so re-exports below are detected as
 # defined bindings in POM (Aqua.test_undefined_exports requirement).
 import InfrastructureOptimizationModels:
     ProductionCostExpression,
@@ -220,7 +220,11 @@ import InfrastructureOptimizationModels:
     FixedCostExpression,
     VOMCostExpression,
     CurtailmentCostExpression,
-    HeatCostExpression
+    HeatCostExpression,
+    FixValueParameter,
+    FuelCostParameter,
+    StartupCostParameter,
+    ShutdownCostParameter
 
 # Note: add_feedforward_arguments!, add_feedforward_constraints!,
 # get_default_on_variable, get_default_off_variable are defined in POM, not IOM
@@ -364,7 +368,6 @@ include("services_models/reserves.jl")
 include("services_models/reserve_offers.jl")
 include("common_models/offer_limits.jl")
 include("services_models/reserve_group.jl")
-# include("services_models/agc.jl")  # TODO: needs _get_ace_error
 include("services_models/transmission_interface.jl")
 include("services_models/services_constructor.jl")
 include("services_models/security_constrained_injectors.jl")
@@ -535,6 +538,16 @@ export TimeDurationOn
 export TimeDurationOff
 export ZipLoadActivePower
 export ZipLoadReactivePower
+export PowerOutput
+export PowerFlowVoltageAngle
+export PowerFlowVoltageMagnitude
+export PowerFlowLossFactors
+export PowerFlowVoltageStabilityFactors
+export PowerFlowBranchActivePowerFromTo
+export PowerFlowBranchActivePowerToFrom
+export PowerFlowBranchReactivePowerFromTo
+export PowerFlowBranchReactivePowerToFrom
+export PowerFlowBranchActivePowerLoss
 
 # Re-export TableFormat from InfrastructureSystems (via IOM)
 export TableFormat
@@ -624,17 +637,7 @@ export ReservationVariable
 export ActivePowerReserveVariable
 export ServiceRequirementVariable
 
-# Auxiliary Variables
-export LiftVariable
-
 # System Balance Variables
-export SteadyStateFrequencyDeviation
-export AreaMismatchVariable
-export DeltaActivePowerUpVariable
-export DeltaActivePowerDownVariable
-export AdditionalDeltaActivePowerUpVariable
-export AdditionalDeltaActivePowerDownVariable
-export SmoothACE
 export SystemBalanceSlackUp
 export SystemBalanceSlackDown
 export ReserveRequirementSlack
@@ -710,6 +713,27 @@ export HVDCFromDCVoltage
 export HVDCToDCVoltage
 export HVDCReactivePowerFromVariable
 export HVDCReactivePowerToVariable
+export HVDCActivePowerReceivedFromVariable
+export HVDCActivePowerReceivedToVariable
+export HVDCPiecewiseLossVariable
+export HVDCPiecewiseBinaryLossVariable
+export DCLineCurrentFlowVariable
+export HVDCRectifierActivePowerVariable
+export HVDCInverterActivePowerVariable
+export HVDCRectifierReactivePowerVariable
+export HVDCInverterReactivePowerVariable
+export HVDCRectifierDelayAngleVariable
+export HVDCInverterExtinctionAngleVariable
+export HVDCRectifierPowerFactorAngleVariable
+export HVDCInverterPowerFactorAngleVariable
+export HVDCRectifierOverlapAngleVariable
+export HVDCInverterOverlapAngleVariable
+export HVDCRectifierDCVoltageVariable
+export HVDCInverterDCVoltageVariable
+export HVDCRectifierACCurrentVariable
+export HVDCInverterACCurrentVariable
+export HVDCRectifierTapSettingVariable
+export HVDCInverterTapSettingVariable
 
 # Load Variables
 export ShiftUpActivePowerVariable
@@ -878,6 +902,8 @@ export FlowLimitToFromConstraint
 export ImportExportBudgetConstraint
 export ActivePowerVariableLimitsConstraint
 export InputActivePowerVariableLimitsConstraint
+export OutputActivePowerVariableLimitsConstraint
+export ReactivePowerVariableLimitsConstraint
 export ActivePowerVariableTimeSeriesLimitsConstraint
 export ActivePowerOutVariableTimeSeriesLimitsConstraint
 export ActivePowerInVariableTimeSeriesLimitsConstraint
@@ -904,12 +930,18 @@ export CostCurvePiecewiseLinearBreakpointParameter
 export PiecewiseLinearBlockIncrementalOffer
 export PiecewiseLinearBlockDecrementalOffer
 export PiecewiseLinearBlockCostCurve
+export PiecewiseLinearBlockReserveOffer
 export RampConstraint
 export RampLimitConstraint
 export CopperPlateBalanceConstraint
 export NetInterchangeConstraint
 export ActiveRangeICConstraint
 export NodalBalanceActiveConstraint
+export NodalBalanceReactiveConstraint
+export NetworkFlowConstraint
+export NetworkLossConstraint
+export LineFlowBoundConstraint
+export InterfaceFlowLimit
 export ReferenceBusConstraint
 export VoltageMagnitudeConstraint
 export ReactivePowerFlowControlConstraint
@@ -920,11 +952,19 @@ export CurrentLimitConstraint
 export AngleDifferenceConstraint
 export CosineRelaxationConstraint
 export RequirementConstraint
+export ReservePowerConstraint
+export ParticipationFractionConstraint
+export ReserveOfferLinkingConstraint
+export OfflineReserveShutdownConstraint
+export OfflineReserveBandConstraint
+export OfflineReserveOffStateConstraint
 export DurationConstraint
 export CommitmentConstraint
 export CommitmentStatusConstraint
 export OperationalStatusConstraint
 export StartTypeConstraint
+export StartupInitialConditionConstraint
+export EqualityConstraint
 export StartupTimeLimitTemperatureConstraint
 export ShiftedActivePowerBalanceConstraint
 export ShiftUpActivePowerVariableLimitsConstraint
@@ -932,6 +972,28 @@ export ShiftDownActivePowerVariableLimitsConstraint
 export RealizedShiftedLoadMinimumBoundConstraint
 export NonAnticipativityConstraint
 export HVDCDCControlConstraint
+export HVDCPowerBalance
+export HVDCFlowCalculationConstraint
+export HVDCRectifierDCLineVoltageConstraint
+export HVDCInverterDCLineVoltageConstraint
+export HVDCRectifierOverlapAngleConstraint
+export HVDCInverterOverlapAngleConstraint
+export HVDCRectifierPowerFactorAngleConstraint
+export HVDCInverterPowerFactorAngleConstraint
+export HVDCRectifierACCurrentFlowConstraint
+export HVDCInverterACCurrentFlowConstraint
+export HVDCRectifierPowerCalculationConstraint
+export HVDCInverterPowerCalculationConstraint
+export HVDCTransmissionDCLineConstraint
+export HVDCVSCConverterPowerConstraint
+export HVDCCableOhmsLawConstraint
+export HVDCVSCApparentPowerLimitConstraint
+export DCLineCurrentConstraint
+export NodalBalanceCurrentConstraint
+export ConverterLossConstraint
+export ConverterPowerCapabilityConstraint
+export ConverterACCurrentConstraint
+export CurrentAbsoluteValueConstraint
 export PostContingencyBalanceConstraint
 export PostContingencyGenerationConstraint
 export PostContingencyDeploymentConstraint
@@ -945,9 +1007,6 @@ export RangeConstraintUBExpressions
 export CostExpressions
 export ActivePowerBalance
 export ReactivePowerBalance
-export EmergencyUp
-export EmergencyDown
-export RawACE
 export ProductionCostExpression
 export ConstituentCostExpression
 export FuelCostExpression
@@ -986,6 +1045,11 @@ export DCCurrentBalance
 export InterfaceTotalFlow
 export PTDFBranchFlow
 export BThetaBranchFlow
+export RealizedShiftedLoad
+export ActivePowerBalanceContribution
+export ReactivePowerBalanceContribution
+export EnergyBalanceExpression
+export StorageReserveBalanceExpression
 export PostContingencyLocationalDeployment
 export PostContingencyTotalDeployment
 
@@ -998,6 +1062,12 @@ export ActivePowerOutTimeSeriesParameter
 export ActivePowerInTimeSeriesParameter
 export ReactivePowerTimeSeriesParameter
 export RequirementTimeSeriesParameter
+export ShiftUpActivePowerTimeSeriesParameter
+export ShiftDownActivePowerTimeSeriesParameter
+export FromToFlowLimitParameter
+export ToFromFlowLimitParameter
+export MaxInterfaceFlowLimitParameter
+export MinInterfaceFlowLimitParameter
 export DeployedFractionParameter
 export DistributionFactorParameter
 export ScheduledNetInterchangeParameter
@@ -1008,7 +1078,10 @@ export OperationalStatusTimeSeriesParameter
 export UpperBoundValueParameter
 export LowerBoundValueParameter
 export OnStatusParameter
-# FixValueParameter: moved into IOM, re-exported via `using IOM`
+export FixValueParameter
+export FuelCostParameter
+export StartupCostParameter
+export ShutdownCostParameter
 
 #################################################################################
 # Exports - Formulation Types (defined in core/formulations.jl)
@@ -1100,7 +1173,6 @@ export VoltageDispatchHVDCNetwork
 # Service Formulations
 export AbstractServiceFormulation
 export AbstractReservesFormulation
-export PIDSmoothACE
 export GroupRangeReserve
 export GroupStepwiseCostReserve
 export RangeReserve
@@ -1110,10 +1182,6 @@ export NonSpinningReserve
 export MaxInterfaceFlow
 export ConstantMaxInterfaceFlow
 export VariableMaxInterfaceFlow
-
-# Regulation Formulations
-export ReserveLimitedRegulation
-export DeviceLimitedRegulation
 
 # G-1 Formulations
 export SecurityConstrainedContingencyReserve

@@ -1,6 +1,5 @@
 abstract type PostContingencyConstraintType <: ConstraintType end
 
-struct AbsoluteValueConstraint <: ConstraintType end
 """
 
 Struct to create the constraint for starting up ThermalMultiStart units.
@@ -13,18 +12,6 @@ The specified constraint is formulated as:
 ```
 """
 struct ActiveRangeICConstraint <: ConstraintType end
-"""
-Struct to create the constraint to balance power across specified areas.
-For more information check [Network Formulations](@ref network_formulations).
-
-The specified constraint is generally formulated as:
-
-```math
-\\sum_{c \\in \\text{components}_a} p_t^c = 0, \\quad \\forall a\\in \\{1,\\dots, A\\}, t \\in \\{1, \\dots, T\\}
-```
-"""
-struct AreaParticipationAssignmentConstraint <: ConstraintType end
-struct BalanceAuxConstraint <: ConstraintType end
 # Links a device's per-service reserve OFFER blocks to its reserve award:
 # `ActivePowerReserveVariable[(service, device, t)] == Σ_k δ[(service, device, k, t)]`.
 # The row is stored in this order, so its dual has the opposite sign of the psy5 row.
@@ -314,7 +301,6 @@ The specified constraints are formulated as:
 ```
 """
 struct HVDCPowerBalance <: ConstraintType end
-struct FrequencyResponseConstraint <: ConstraintType end
 """
 Equality-constrains a branch's flow according to its network model. Under `StaticBranchBounds`
 flow is stored as a variable, for use in feed-forwards; under `StaticBranch` it is an expression
@@ -401,7 +387,6 @@ row holds no angle term, binds nothing and reports a zero dual.
 struct AngleDifferenceConstraint <: ConstraintType end
 """LPAC convex cosine relaxation: cs ≤ 1 - (1-cos(vad_max))/vad_max² · (va_fr - va_to)²."""
 struct CosineRelaxationConstraint <: ConstraintType end
-struct ParticipationAssignmentConstraint <: ConstraintType end
 """
 Struct to create the constraint to participation assignments limits in the active power reserves.
 For more information check [Service Formulations](@ref service_formulations).
@@ -416,13 +401,6 @@ r_{d,t} \\le \\text{RequirementTimeSeriesParameter}_{t} \\cdot \\text{PF}\\quad 
 struct ParticipationFractionConstraint <: ConstraintType end
 
 # PiecewiseLinearCostConstraint: moved into IOM.
-
-"""
-Struct to create the PiecewiseLinearUpperBoundConstraint associated with a specified variable.
-
-See [Piecewise linear cost functions](@ref pwl_cost) for more information.
-"""
-struct PiecewiseLinearUpperBoundConstraint <: ConstraintType end
 
 """
 Struct to create the RampConstraint associated with a specified thermal device or reserve service.
@@ -441,7 +419,6 @@ r_{d,t} \\le R^\\text{th,dn} \\cdot \\text{TF}\\quad  \\forall d\\in \\mathcal{D
 """
 struct RampConstraint <: ConstraintType end
 struct RampLimitConstraint <: ConstraintType end
-struct RangeLimitConstraint <: ConstraintType end
 """
 Constrains the upper and lower bounds of a branch's flow, which is equality-constrained by NetworkFlowConstraints.
 
@@ -485,8 +462,6 @@ measured at the sending end of each direction. The limit is the `max` of the dev
 """
 struct OperationalFlowLimitConstraint <: ConstraintType end
 
-struct RegulationLimitsConstraint <: ConstraintType end
-
 """
 Struct to create the constraint for satisfying active power reserve requirements.
 For more information check [Service Formulations](@ref service_formulations).
@@ -499,7 +474,6 @@ The constraint is as follows:
 ```
 """
 struct RequirementConstraint <: ConstraintType end
-struct ReserveEnergyCoverageConstraint <: ConstraintType end
 """
 Struct to create the constraint for ensuring that NonSpinning Reserve can be delivered from turn-off thermal units.
 
@@ -526,7 +500,6 @@ R^\\text{limit}_d = \\begin{cases}
 limit in SU per minute. A unit without a ramp limit gets ``P^\\text{max}_d``.
 """
 struct ReservePowerConstraint <: ConstraintType end
-struct SACEPIDAreaConstraint <: ConstraintType end
 struct StartTypeConstraint <: ConstraintType end
 """
 Struct to create the start-up initial condition constraints for ThermalMultiStart.
@@ -917,7 +890,6 @@ struct CurrentAbsoluteValueConstraint <: ConstraintType end
 # Hydro Constraints
 #################################################################################
 
-struct EnergyLimitConstraint <: ConstraintType end
 """
 Struct to create the constraint that set-up the target for reservoir formulations.
 
@@ -971,7 +943,6 @@ with ``m`` the factor from the units of the target series to km3. The row is sca
 In a one-step model (an `EmulationModel`, or `horizon == resolution`) the row applies at every step.
 """
 struct WaterVolumeTargetConstraint <: ConstraintType end
-struct EnergyShortageVariableLimitsConstraint <: ConstraintType end
 
 """
 Struct to create the constraint that limits the energy a hydro generator or an energy
@@ -1026,7 +997,6 @@ The row has no slack.
 In a one-step model (an `EmulationModel`, or `horizon == resolution`) the row applies at every step.
 """
 struct WaterBudgetConstraint <: ConstraintType end
-struct EnergyCapacityConstraint <: ConstraintType end
 
 """
 Struct to create the constraint that limits the pump power  for hydro pump formulations.
