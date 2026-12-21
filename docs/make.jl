@@ -31,6 +31,7 @@ pages = OrderedDict(
             "Formulation Library" => formulation_library_pages,
             "Models & Problem Setup" => Any[
                 "Operation Models" => "reference/api/operation_models.md",
+                "Custom Formulation Interface" => "reference/api/custom_formulation_interface.md",
                 "Problem Templates & Specifications" => "reference/api/templates_and_specs.md",
                 "Feedforwards" => "reference/api/feedforwards.md",
                 "Events" => "reference/api/events.md",
