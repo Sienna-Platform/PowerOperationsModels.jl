@@ -31,7 +31,8 @@ Docs abbreviation: ``p_l^{loss}``
 struct DCLineLosses <: AuxVariableType end
 
 """
-Active power consumed by a ZIP load at the solved bus voltage,
+Active power consumed by a ZIP load ([`PowerSystems.StandardLoad`](@extref) or
+[`PowerSystems.InterruptibleStandardLoad`](@extref)) at the solved bus voltage,
 ``P_0 (c + z |V|^2 + i |V|)``, with ``P_0`` from [`ActivePowerTimeSeriesParameter`](@ref)
 and ``c``, ``z``, ``i`` its constant-power, constant-impedance, and constant-current
 fractions. Computed after the solve under [`StaticPowerLoad`](@ref) in

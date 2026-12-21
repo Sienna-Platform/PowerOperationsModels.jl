@@ -234,12 +234,13 @@ function add_expressions!(
 end
 
 """
-Electric Load implementation to add the realized shifted load to `ActivePowerBalance`
-expressions for any network model. Targets come from
-[`_balance_expression_targets`](@ref) (nodal bus, system, area, or PTDF/AreaPTDF
-system+bus pair), matching how every other injection enters the balance; the multiplier
-`-1.0` matches `get_variable_multiplier(::Type{<:VariableType}, ::Type{<:PSY.ElectricLoad},
-::Type{<:AbstractLoadFormulation})`, the sign convention shared by every load formulation.
+Add [`RealizedShiftedLoad`](@ref) for [`PowerSystems.ShiftablePowerLoad`](@extref) devices
+under [`PowerLoadShift`](@ref) to [`ActivePowerBalance`](@ref) expressions for any
+[`AbstractNetworkModel`](@ref). Targets come from [`_balance_expression_targets`](@ref)
+(nodal bus, system, area, or PTDF/AreaPTDF system+bus pair), matching how every other
+injection enters the balance; the multiplier `-1.0` matches
+`get_variable_multiplier(::Type{<:VariableType}, ::Type{<:PSY.ElectricLoad}, ::Type{<:AbstractLoadFormulation})`,
+the sign convention shared by every load formulation.
 """
 function add_to_expression!(
     container::OptimizationContainer,
@@ -276,7 +277,14 @@ function _controllable_load_q_to_p(d::PSY.ElectricLoad)
 end
 
 """
-Reactive Power Constraints on Controllable Loads Assume Constant power_factor
+Add constant-power-factor reactive power constraints for
+[`PowerSystems.ElectricLoad`](@extref) devices under
+`AbstractControllablePowerLoadFormulation` (e.g., [`PowerLoadDispatch`](@ref),
+[`PowerLoadInterruption`](@ref)), fixing [`ReactivePowerVariable`](@ref) proportional to
+[`ActivePowerVariable`](@ref) using the ratio of
+[`PowerSystems.get_max_reactive_power`](@extref PowerSystems PowerSystems.get_max_reactive_power-Tuple{PowerLoad})
+to
+[`PowerSystems.get_max_active_power`](@extref PowerSystems PowerSystems.get_max_active_power-Tuple{PowerLoad}).
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -311,10 +319,11 @@ function add_constraints!(
 end
 
 """
-Reactive power for `PowerLoadShift` referenced against the `RealizedShiftedLoad`
-expression: this formulation never creates an `ActivePowerVariable`, so the generic
-`AbstractControllablePowerLoadFormulation` method above (which reads `ActivePowerVariable`)
-does not apply.
+Add constant-power-factor reactive power constraints for
+[`PowerSystems.ShiftablePowerLoad`](@extref) under [`PowerLoadShift`](@ref), referenced
+against the [`RealizedShiftedLoad`](@ref) expression: this formulation never creates an
+[`ActivePowerVariable`](@ref), so the generic `AbstractControllablePowerLoadFormulation`
+method above (which reads [`ActivePowerVariable`](@ref)) does not apply.
 """
 function add_constraints!(
     container::OptimizationContainer,

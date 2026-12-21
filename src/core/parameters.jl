@@ -575,7 +575,8 @@ abstract type ComponentStatusParameter <: ParameterType end
 
 """
 Concrete [`ComponentStatusParameter`](@ref) tracking the per-step service status (`1.0` in
-service, `0.0` out of service) of branch components (AC branches and HVDC lines), with each
+service, `0.0` out of service) of [`PowerSystems.Branch`](@extref) components
+([`PowerSystems.ACBranch`](@extref) and [`PowerSystems.DCBranch`](@extref)), with each
 parallel branch member tracked separately.
 """
 struct BranchStatusParameter <: ComponentStatusParameter end

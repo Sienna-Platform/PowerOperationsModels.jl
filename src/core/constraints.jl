@@ -2450,8 +2450,8 @@ attribute is set. Parametric on [`ReserveSide`](@ref).
 struct RegularizationConstraint{Sd <: ReserveSide} <: ConstraintType end
 
 """
-End-of-period energy target for the storage subcomponent of a hybrid system.
-Used when the attribute `energy_target = true`.
+End-of-period energy target for the storage subcomponent of a
+[`PowerSystems.HybridSystem`](@extref). Used when the attribute `energy_target = true`.
 
 Like the storage [`StateofChargeTargetConstraint`](@ref), this is a soft equality with
 non-negative surplus ([`HybridEnergySurplusVariable`](@ref), energy above target) and
@@ -2470,14 +2470,16 @@ the storage subcomponent.
 struct HybridEnergyTargetConstraint <: ConstraintType end
 
 """
-Offline awards of services whose `ServiceModel` sets `"exclude_shutdown_step" = true` are
-forbidden in the time step a unit goes off:
-`sum(those awards) <= q_limit * (1 - u_{t-1} + u_t)`, with `u_0` from the `DeviceStatus`
-initial condition (the initialization solve's commitment when the model initializes, the
-PSY status otherwise). The right-hand side is `0` only when `u_{t-1} = 1` and `u_t = 0`.
-Built for thermal unit commitment (the model never shuts a must-run device down, so it gets
-no row) and `HydroCommitmentRunOfRiver`, whose constructor adds the `DeviceStatus` initial
-condition only under this attribute. Rows are keyed `(device, t)`.
+Offline awards of [`PowerSystems.OfflineReserve`](@extref) services whose
+[`ServiceModel`](@ref) sets `"exclude_shutdown_step" = true` are forbidden in the time step
+a unit goes off:
+`sum(those awards) <= q_limit * (1 - u_{t-1} + u_t)`, with `u_0` from the
+[`DeviceStatus`](@ref) initial condition (the initialization solve's commitment when the
+model initializes, the PowerSystems status otherwise). The right-hand side is `0` only when
+`u_{t-1} = 1` and `u_t = 0`. Built for thermal unit commitment (the model never shuts a
+must-run device down, so it gets no row) and [`HydroCommitmentRunOfRiver`](@ref), whose
+constructor adds the [`DeviceStatus`](@ref) initial condition only under this attribute.
+Rows are keyed `(device, t)`.
 """
 struct OfflineReserveShutdownConstraint <: ConstraintType end
 
@@ -2489,33 +2491,35 @@ formulation's gated capacity when committed, or the step's available max when no
 
 `p + online + offline <= ts_t - (q_limit - gated) * u`
 
-`ts_t` is `mult * ActivePowerTimeSeriesParameter` when the `DeviceModel` maps that series and
-the device has it, and the static `q_limit = pmax` otherwise. `gated` is the formulation's
-own commitment-gated max (the same value the semicontinuous range row uses): for standard
-UC, `gated = pmax`, so the RHS is `ts_t` regardless of `u`; for compact UC,
-`gated = pmax - pmin`, so the RHS becomes `ts_t - pmin * u`.
+`ts_t` is `mult * `[`ActivePowerTimeSeriesParameter`](@ref) when the [`DeviceModel`](@ref)
+maps that series and the device has it, and the static `q_limit = pmax` otherwise. `gated`
+is the formulation's own commitment-gated max (the same value the semicontinuous range row
+uses): for standard UC, `gated = pmax`, so the RHS is `ts_t` regardless of `u`; for compact
+UC, `gated = pmax - pmin`, so the RHS becomes `ts_t - pmin * u`.
 
 Committed: offline competes with the online products for the gated band. Off: the
 semi-continuous range row zeroes `p` and the online awards, leaving `offline <= ts_t`.
 Single award variable per (device, service): the device's merged offer curve prices both
 provision states (documented approximation). With `"offline_only" = true` on the
-`OfflineReserve` `ServiceModel`, offline awards are forbidden while committed instead
-([`OfflineReserveOffStateConstraint`](@ref)). `"exclude_shutdown_step"` adds
-[`OfflineReserveShutdownConstraint`](@ref).
+[`PowerSystems.OfflineReserve`](@extref) [`ServiceModel`](@ref), offline awards are
+forbidden while committed instead ([`OfflineReserveOffStateConstraint`](@ref)).
+`"exclude_shutdown_step"` adds [`OfflineReserveShutdownConstraint`](@ref).
 
-`HydroCommitmentRunOfRiver` uses the hour's limit in both states,
-`p + online + offline <= ts_t`, from its `ActivePowerTimeSeriesParameter` (static
+[`HydroCommitmentRunOfRiver`](@ref) uses the hour's limit in both states,
+`p + online + offline <= ts_t`, from its [`ActivePowerTimeSeriesParameter`](@ref) (static
 `pmax` for a unit without that series).
 """
 struct OfflineReserveBandConstraint <: ConstraintType end
 
 """
-Offline awards of services whose `ServiceModel` sets `"offline_only" = true` need
-the unit off: `sum(those awards) <= q_limit * (1 - u)`. A must-run device has no `u`: it
-is committed whenever in service, so its injector status stands in for `u` and its row fixes
-those awards to `0` while it is in service. Scope: thermal
-unit commitment and `HydroCommitmentRunOfRiver`; other formulations book `OfflineReserve`
-awards against their headroom and are not restricted.
+Offline awards of [`PowerSystems.OfflineReserve`](@extref) services whose
+[`ServiceModel`](@ref) sets `"offline_only" = true` need the unit off:
+`sum(those awards) <= q_limit * (1 - u)`. A must-run device has no `u`: it is committed
+whenever in service, so its injector status stands in for `u` and its row fixes those awards
+to `0` while it is in service. Scope: thermal unit commitment and
+[`HydroCommitmentRunOfRiver`](@ref); other formulations book
+[`PowerSystems.OfflineReserve`](@extref) awards against their headroom and are not
+restricted.
 """
 struct OfflineReserveOffStateConstraint <: ConstraintType end
 

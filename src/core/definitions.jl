@@ -122,18 +122,18 @@ const IGNORABLE_FILES = [
 ]
 const OUTPUTS_DIR = "outputs"
 
-"`DeviceModel` attribute that relaxes the model's binary variables to continuous variables in [0, 1]."
+"[`DeviceModel`](@ref) attribute that relaxes the model's binary variables to continuous variables in [0, 1]."
 const RELAX_BINARIES_ATTRIBUTE = "relax_binaries"
 
 """
-`DeviceModel` attribute. An `IS.ComponentSelector` that selects the devices that the model
-includes. Without it, the model includes all available devices.
+[`DeviceModel`](@ref) attribute. An `IS.ComponentSelector` that selects the devices that the
+model includes. Without it, the model includes all available devices.
 """
 const DEVICE_FILTER_KEY = "device_filter"
 
 """
-`ServiceModel` attribute. An `IS.ComponentSelector` that selects the services that the model
-includes. Without it, the model includes all available services.
+[`ServiceModel`](@ref) attribute. An `IS.ComponentSelector` that selects the services that
+the model includes. Without it, the model includes all available services.
 """
 const SERVICE_FILTER_KEY = "service_filter"
 

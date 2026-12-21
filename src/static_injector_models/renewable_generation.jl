@@ -98,7 +98,12 @@ function add_constraints!(
 end
 
 """
-Reactive Power Constraints on Renewable Gen Constant power_factor
+Add constant-power-factor reactive power equality constraints for
+[`PowerSystems.RenewableGen`](@extref) devices under
+[`RenewableConstantPowerFactor`](@ref), enforcing
+``q_{d,t} = p_{d,t} \\tan(\\arccos(\\text{pf}_d))`` between
+[`ReactivePowerVariable`](@ref) and [`ActivePowerVariable`](@ref) using
+[`PowerSystems.get_power_factor`](@extref PowerSystems PowerSystems.get_power_factor-Tuple{RenewableDispatch}).
 """
 function add_constraints!(
     container::OptimizationContainer,

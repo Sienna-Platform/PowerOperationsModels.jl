@@ -762,7 +762,7 @@ function add_to_expression!(
 end
 
 """
-Add Energy Balance Constraints for AbstractStorageFormulation
+Add energy balance constraints for `AbstractStorageFormulation`.
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -932,8 +932,8 @@ _reserve_assignment_limits(::Type{ReserveChargeConstraint}, d) =
     PSY.get_input_active_power_limits(d, u"SU")
 
 """
-Reserve-assignment range constraints for discharge (T = ReserveDischargeConstraint)
-and charge (T = ReserveChargeConstraint) under `StorageDispatchWithReserves`.
+Reserve-assignment range constraints for discharge (`T =` [`ReserveDischargeConstraint`](@ref))
+and charge (`T =` [`ReserveChargeConstraint`](@ref)) under `StorageDispatchWithReserves`.
 """
 function add_constraints!(
     container::OptimizationContainer,

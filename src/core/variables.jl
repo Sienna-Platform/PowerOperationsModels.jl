@@ -265,48 +265,72 @@ struct CosineApproximation <: VariableType end
 abstract type AbstractBranchCurrentVariable <: VariableType end
 
 """
-Real component of the from-terminal branch current in the IVR formulation,
-indexed by (branch_name, t). Bounded ±(rate_a / vmin).
+Real component of the from-terminal branch current in [`IVRNetworkModel`](@ref),
+indexed by `(branch_name, t)`. Bounded by ``\\pm (R^{\\text{max}} / V^{\\text{min}})``,
+where ``R^{\\text{max}}`` is the branch rating
+([`PowerSystems.get_rating`](@extref PowerSystems PowerSystems.get_rating-Tuple{Line})) and
+``V^{\\text{min}}`` is the minimum terminal bus voltage limit
+([`PowerSystems.get_voltage_limits`](@extref PowerSystems PowerSystems.get_voltage_limits-Tuple{ACBus})).
 
 Docs abbreviation: ``c_r^{fr}``
 """
 struct BranchCurrentFromToReal <: AbstractBranchCurrentVariable end
 
 """
-Imaginary component of the from-terminal branch current in the IVR formulation,
-indexed by (branch_name, t). Bounded ±(rate_a / vmin).
+Imaginary component of the from-terminal branch current in [`IVRNetworkModel`](@ref),
+indexed by `(branch_name, t)`. Bounded by ``\\pm (R^{\\text{max}} / V^{\\text{min}})``,
+where ``R^{\\text{max}}`` is the branch rating
+([`PowerSystems.get_rating`](@extref PowerSystems PowerSystems.get_rating-Tuple{Line})) and
+``V^{\\text{min}}`` is the minimum terminal bus voltage limit
+([`PowerSystems.get_voltage_limits`](@extref PowerSystems PowerSystems.get_voltage_limits-Tuple{ACBus})).
 
 Docs abbreviation: ``c_i^{fr}``
 """
 struct BranchCurrentFromToImaginary <: AbstractBranchCurrentVariable end
 
 """
-Real component of the to-terminal branch current in the IVR formulation,
-indexed by (branch_name, t). Bounded ±(rate_a / vmin).
+Real component of the to-terminal branch current in [`IVRNetworkModel`](@ref),
+indexed by `(branch_name, t)`. Bounded by ``\\pm (R^{\\text{max}} / V^{\\text{min}})``,
+where ``R^{\\text{max}}`` is the branch rating
+([`PowerSystems.get_rating`](@extref PowerSystems PowerSystems.get_rating-Tuple{Line})) and
+``V^{\\text{min}}`` is the minimum terminal bus voltage limit
+([`PowerSystems.get_voltage_limits`](@extref PowerSystems PowerSystems.get_voltage_limits-Tuple{ACBus})).
 
 Docs abbreviation: ``c_r^{to}``
 """
 struct BranchCurrentToFromReal <: AbstractBranchCurrentVariable end
 
 """
-Imaginary component of the to-terminal branch current in the IVR formulation,
-indexed by (branch_name, t). Bounded ±(rate_a / vmin).
+Imaginary component of the to-terminal branch current in [`IVRNetworkModel`](@ref),
+indexed by `(branch_name, t)`. Bounded by ``\\pm (R^{\\text{max}} / V^{\\text{min}})``,
+where ``R^{\\text{max}}`` is the branch rating
+([`PowerSystems.get_rating`](@extref PowerSystems PowerSystems.get_rating-Tuple{Line})) and
+``V^{\\text{min}}`` is the minimum terminal bus voltage limit
+([`PowerSystems.get_voltage_limits`](@extref PowerSystems PowerSystems.get_voltage_limits-Tuple{ACBus})).
 
 Docs abbreviation: ``c_i^{to}``
 """
 struct BranchCurrentToFromImaginary <: AbstractBranchCurrentVariable end
 
 """
-Real component of the series (through-impedance) branch current in the IVR formulation,
-indexed by (branch_name, t). Bounded ±(rate_a / vmin).
+Real component of the series (through-impedance) branch current in [`IVRNetworkModel`](@ref),
+indexed by `(branch_name, t)`. Bounded by ``\\pm (R^{\\text{max}} / V^{\\text{min}})``,
+where ``R^{\\text{max}}`` is the branch rating
+([`PowerSystems.get_rating`](@extref PowerSystems PowerSystems.get_rating-Tuple{Line})) and
+``V^{\\text{min}}`` is the minimum terminal bus voltage limit
+([`PowerSystems.get_voltage_limits`](@extref PowerSystems PowerSystems.get_voltage_limits-Tuple{ACBus})).
 
 Docs abbreviation: ``c_{sr}``
 """
 struct BranchSeriesCurrentReal <: AbstractBranchCurrentVariable end
 
 """
-Imaginary component of the series (through-impedance) branch current in the IVR formulation,
-indexed by (branch_name, t). Bounded ±(rate_a / vmin).
+Imaginary component of the series (through-impedance) branch current in [`IVRNetworkModel`](@ref),
+indexed by `(branch_name, t)`. Bounded by ``\\pm (R^{\\text{max}} / V^{\\text{min}})``,
+where ``R^{\\text{max}}`` is the branch rating
+([`PowerSystems.get_rating`](@extref PowerSystems PowerSystems.get_rating-Tuple{Line})) and
+``V^{\\text{min}}`` is the minimum terminal bus voltage limit
+([`PowerSystems.get_voltage_limits`](@extref PowerSystems PowerSystems.get_voltage_limits-Tuple{ACBus})).
 
 Docs abbreviation: ``c_{si}``
 """
@@ -1011,20 +1035,20 @@ Abstract type for variables representing flows internal to a
 """
 abstract type AbstractHybridSubcomponentVariableType <: VariableType end
 
-"Active power dispatched by the thermal subcomponent of a hybrid system."
+"Active power dispatched by the thermal subcomponent of a [`PowerSystems.HybridSystem`](@extref)."
 struct HybridThermalActivePower <: AbstractHybridSubcomponentVariableType end
 
-"Active power dispatched by the renewable subcomponent of a hybrid system."
+"Active power dispatched by the renewable subcomponent of a [`PowerSystems.HybridSystem`](@extref)."
 struct HybridRenewableActivePower <: AbstractHybridSubcomponentVariableType end
 
 """
-Active power on the storage subcomponent of a hybrid system. Parametric on
-[`ReserveSide`](@ref).
+Active power on the storage subcomponent of a [`PowerSystems.HybridSystem`](@extref).
+Parametric on [`ReserveSide`](@ref).
 """
 struct HybridStorageSubcomponentPower{Sd <: ReserveSide} <:
        AbstractHybridSubcomponentVariableType end
 
-"Binary reservation variable for the storage subcomponent of a hybrid system."
+"Binary reservation variable for the storage subcomponent of a [`PowerSystems.HybridSystem`](@extref)."
 struct HybridStorageReservation <: AbstractHybridSubcomponentVariableType end
 
 """
@@ -1035,51 +1059,53 @@ penalty when the hybrid `\"regularization\"` attribute is set.
 struct RegularizationVariable{Sd <: ReserveSide} <: AbstractHybridSubcomponentVariableType end
 
 """
-Slack variable for the storage energy of a hybrid system being below its end-of-period
-target. Added when the hybrid `\"energy_target\"` attribute is set and penalized in the
-objective by the storage subcomponent's `energy_shortage_cost`.
+Slack variable for the storage energy of a [`PowerSystems.HybridSystem`](@extref) being
+below its end-of-period target. Added when the hybrid `\"energy_target\"` attribute is set
+and penalized in the objective by the storage subcomponent's `energy_shortage_cost`.
 
 Docs abbreviation: ``e^{st-}``
 """
 struct HybridEnergyShortageVariable <: VariableType end
 
 """
-Slack variable for the storage energy of a hybrid system being above its end-of-period
-target. Added when the hybrid `\"energy_target\"` attribute is set and penalized in the
-objective by the storage subcomponent's `energy_surplus_cost`.
+Slack variable for the storage energy of a [`PowerSystems.HybridSystem`](@extref) being
+above its end-of-period target. Added when the hybrid `\"energy_target\"` attribute is set
+and penalized in the objective by the storage subcomponent's `energy_surplus_cost`.
 
 Docs abbreviation: ``e^{st+}``
 """
 struct HybridEnergySurplusVariable <: VariableType end
 
 """
-Abstract type for hybrid reserve variables (both PCC-boundary and subcomponent).
+Abstract type for [`PowerSystems.HybridSystem`](@extref) reserve variables (both
+PCC-boundary and subcomponent).
 """
 abstract type AbstractHybridReserveVariableType <: VariableType end
 
 """
-Reserve quantity offered to the grid through one side of a hybrid PCC. Parametric on
-[`ReserveSide`](@ref).
+Reserve quantity offered to the grid through one side of a
+[`PowerSystems.HybridSystem`](@extref) PCC. Parametric on [`ReserveSide`](@ref).
 """
 struct HybridPCCReserveVariable{Sd <: ReserveSide} <: AbstractHybridReserveVariableType end
 
 """
-Abstract type for per-subcomponent reserve allocations inside a hybrid system
-that do not have a Discharge/Charge axis (thermal and renewable subcomponents).
+Abstract type for per-subcomponent reserve allocations inside a
+[`PowerSystems.HybridSystem`](@extref) that do not have a Discharge/Charge axis (thermal
+and renewable subcomponents).
 """
 abstract type AbstractHybridSubcomponentInjectorReserveVariableType <:
               AbstractHybridReserveVariableType end
 
-"Reserve allocated to the thermal subcomponent of a hybrid system."
+"Reserve allocated to the thermal subcomponent of a [`PowerSystems.HybridSystem`](@extref)."
 struct HybridThermalReserveVariable <: AbstractHybridSubcomponentInjectorReserveVariableType end
 
-"Reserve allocated to the renewable subcomponent of a hybrid system."
+"Reserve allocated to the renewable subcomponent of a [`PowerSystems.HybridSystem`](@extref)."
 struct HybridRenewableReserveVariable <:
        AbstractHybridSubcomponentInjectorReserveVariableType end
 
 """
-Reserve allocated to one side of a hybrid system's storage subcomponent. Parametric on
-[`ReserveSide`](@ref).
+Reserve allocated to one side of a [`PowerSystems.HybridSystem`](@extref)'s storage
+subcomponent. Parametric on [`ReserveSide`](@ref).
 """
 struct HybridStorageSubcomponentReserveVariable{Sd <: ReserveSide} <:
        AbstractHybridReserveVariableType end

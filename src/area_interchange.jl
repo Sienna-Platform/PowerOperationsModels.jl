@@ -70,7 +70,7 @@ function add_variables!(
 end
 
 """
-Add flow constraints for area interchanges
+Add flow constraints for [`PowerSystems.AreaInterchange`](@extref) components.
 """
 function add_constraints!(
     container::OptimizationContainer,
