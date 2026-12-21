@@ -15,9 +15,10 @@ an available member without one.
   - `attributes::Dict{String, Any}`: formulation attributes, merged over the pair's
     `get_default_attributes`.
 
-# Example
+# Examples
 
 ```julia
+template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
 set_plant_model!(template, PlantModel(HydroPowerPlant, EqualUnitLoading))
 ```
 """

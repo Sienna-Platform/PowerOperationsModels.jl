@@ -2,20 +2,21 @@
     PowerOperationsProblemTemplate(::Type{T}; evaluations) where {T<:AbstractNetworkModel}
     PowerOperationsProblemTemplate(network::NetworkModel; evaluations)
 
-Creates a model reference of the InfrastructureOptimizationModels Optimization Problem.
+Creates a concrete [`AbstractProblemTemplate`](@extref InfrastructureOptimizationModels.AbstractProblemTemplate)
+for power operations optimization problems.
 
 # Arguments
 
   - `model::Type{T<:AbstractNetworkModel}`: an [`AbstractNetworkModel`](@ref) formulation
     type, or a [`NetworkModel`](@ref) instance.
-  - `evaluations::IOM.EvaluationContainer = IOM.EvaluationContainer()`: the evaluators
-    that run after each solve, such as power flows (see [`power_flow_evaluations`](@ref)).
-    Power flows run first, in the order they were added, followed by the other evaluators
-    in the order they were added. Each aux variable comes from exactly one evaluator, so
-    the build fails when two evaluators provide the same one, such as a DC and an AC power
-    flow.
+  - `evaluations`: an [`EvaluationContainer`](@extref InfrastructureOptimizationModels.EvaluationContainer)
+    holding the evaluators that run after each solve, such as power flows (see
+    [`power_flow_evaluations`](@ref)). Defaults to an empty `EvaluationContainer`. Power
+    flows run first, in the order they were added, followed by the other evaluators in the
+    order they were added. Each aux variable comes from exactly one evaluator, so the build
+    fails when two evaluators provide the same one, such as a DC and an AC power flow.
 
-# Example
+# Examples
 
 ```julia
 template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
@@ -73,6 +74,14 @@ get_branch_models(template::PowerOperationsProblemTemplate) = template.branches
 get_service_models(template::PowerOperationsProblemTemplate) = template.services
 """
 Return the plant models attached to `template` via [`set_plant_model!`](@ref).
+
+# Examples
+
+```julia
+template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+set_plant_model!(template, HydroPowerPlant, EqualUnitLoading)
+get_plant_models(template)
+```
 """
 get_plant_models(template::PowerOperationsProblemTemplate) = template.plants
 get_network_model(template::PowerOperationsProblemTemplate) = template.network_model
@@ -101,7 +110,8 @@ get_hvdc_network_model(template::PowerOperationsProblemTemplate) =
     template.network_model.hvdc_network_model
 
 """
-The `IOM.AbstractSolveContext` of one solve of a `PowerOperationsProblemTemplate`.
+The [`AbstractSolveContext`](@extref InfrastructureOptimizationModels.AbstractSolveContext)
+of one solve of a [`PowerOperationsProblemTemplate`](@ref).
 
 The context holds the network model of the template by reference. A standalone aux
 variable reads the network matrices through `get_network_model(context)`.
@@ -160,6 +170,13 @@ end
 
 """
 Sets the [`NetworkModel`](@ref) in a [`PowerOperationsProblemTemplate`](@ref).
+
+# Examples
+
+```julia
+template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+set_network_model!(template, NetworkModel(PTDFNetworkModel))
+```
 """
 function set_network_model!(
     template::PowerOperationsProblemTemplate,
@@ -184,6 +201,14 @@ end
 """
 Sets the HVDC network model ([`AbstractHVDCNetworkModel`](@ref)) in a
 [`PowerOperationsProblemTemplate`](@ref) from a formulation type.
+
+# Examples
+
+```julia
+template = PowerOperationsProblemTemplate(PTDFNetworkModel)
+set_hvdc_network_model!(template, TransportHVDCNetworkModel)
+set_hvdc_network_model!(template, TransportHVDCNetworkModel())
+```
 """
 function set_hvdc_network_model!(
     template::PowerOperationsProblemTemplate,
@@ -223,6 +248,15 @@ end
 Sets the device model in a [`PowerOperationsProblemTemplate`](@ref) using a
 [`DeviceModel`](@ref) instance. Specialization for [`PowerSystems.Branch`](@extref) types —
 routes to the branches dictionary.
+
+# Examples
+
+```julia
+template = PowerOperationsProblemTemplate(PTDFNetworkModel)
+set_device_model!(template, ThermalStandard, ThermalStandardUnitCommitment)
+set_device_model!(template, DeviceModel(PowerLoad, StaticPowerLoad))
+set_device_model!(template, DeviceModel(Line, StaticBranch))
+```
 """
 function set_device_model!(
     template::PowerOperationsProblemTemplate,
@@ -267,6 +301,14 @@ end
 Sets the service model in a [`PowerOperationsProblemTemplate`](@ref) using the
 [`PowerSystems.Service`](@extref) type and [`AbstractServiceFormulation`](@ref).
 One [`ServiceModel`](@ref) covers every service of its type in the system.
+
+# Examples
+
+```julia
+template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+set_service_model!(template, OnlineReserve{ReserveUp}, RangeReserve)
+set_service_model!(template, ServiceModel(OnlineReserve{ReserveUp}, RangeReserve))
+```
 """
 function set_service_model!(
     template::PowerOperationsProblemTemplate,
@@ -302,6 +344,14 @@ end
 Sets the plant model in a [`PowerOperationsProblemTemplate`](@ref) using the
 [`PowerSystems.PowerPlant`](@extref) attribute type and [`AbstractPlantFormulation`](@ref).
 One [`PlantModel`](@ref) covers every attribute of its type in the system.
+
+# Examples
+
+```julia
+template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+set_plant_model!(template, HydroPowerPlant, EqualUnitLoading)
+set_plant_model!(template, PlantModel(HydroPowerPlant, EqualUnitLoading))
+```
 """
 function set_plant_model!(
     template::PowerOperationsProblemTemplate,

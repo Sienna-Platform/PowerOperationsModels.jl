@@ -4,36 +4,52 @@
 CurrentModule = PowerOperationsModels
 ```
 
-## Problem Template & Component Models
+A [`PowerOperationsProblemTemplate`](@ref) defines the formulation of a power operations optimization problem by composing a [`NetworkModel`](@ref) with [`DeviceModel`](@ref), [`ServiceModel`](@ref), and [`PlantModel`](@ref) specifications.
+
+## Problem Template
 
 ```@docs
 PowerOperationsProblemTemplate
-PlantModel
 ```
+
+## Network Models
 
 ```@autodocs
 Modules = [PowerOperationsModels.IOM]
-Filter = t -> t isa Type && nameof(t) in names(PowerOperationsModels) && t in (PowerOperationsModels.IOM.NetworkModel, PowerOperationsModels.IOM.DeviceModel, PowerOperationsModels.IOM.ServiceModel)
+Filter = t -> t === PowerOperationsModels.IOM.NetworkModel
 ```
-
-## Template Configuration
 
 ```@docs
 set_network_model!
 set_hvdc_network_model!
+```
+
+## Device Models
+
+```@autodocs
+Modules = [PowerOperationsModels.IOM]
+Filter = t -> t === PowerOperationsModels.IOM.DeviceModel
+```
+
+```@docs
 set_device_model!
+```
+
+## Service Models
+
+```@autodocs
+Modules = [PowerOperationsModels.IOM]
+Filter = t -> t === PowerOperationsModels.IOM.ServiceModel
+```
+
+```@docs
 set_service_model!
+```
+
+## Plant Models
+
+```@docs
+PlantModel
 set_plant_model!
 get_plant_models
 ```
-
-## Network Matrices & Reductions
-
-Re-exported from `PowerNetworkMatrices`:
-
-- [`PTDF`](@extref PowerNetworkMatrices.PTDF)
-- [`VirtualPTDF`](@extref PowerNetworkMatrices.VirtualPTDF)
-- [`RadialReduction`](@extref PowerNetworkMatrices.RadialReduction)
-- [`DegreeTwoReduction`](@extref PowerNetworkMatrices.DegreeTwoReduction)
-- [`WardReduction`](@extref PowerNetworkMatrices.WardReduction)
-- [`ZeroImpedanceBranchReduction`](@extref PowerNetworkMatrices.ZeroImpedanceBranchReduction)
