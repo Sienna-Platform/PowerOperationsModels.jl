@@ -769,6 +769,10 @@ abstract type AbstractSourceFormulation <: AbstractDeviceFormulation end
 """
 Import/export dispatch formulation for [`PowerSystems.Source`](@extref) modeling separate power injection (import into the system) and withdrawal (export out of the system) variables, optional mutual-exclusion reservation, and optional import/export energy budgets.
 
+# Attributes
+
+- `"reservation"` (default `true`): adds [`ReservationVariable`](@ref) to enforce mutual exclusion between simultaneous import and export.
+
 **Variables:**
 - [`ActivePowerOutVariable`](@ref) (import into the system)
 - [`ActivePowerInVariable`](@ref) (export out of the system)
@@ -792,10 +796,6 @@ Import/export dispatch formulation for [`PowerSystems.Source`](@extref) modeling
 - [`ActivePowerInVariableTimeSeriesLimitsConstraint`](@ref) (when [`ActivePowerInTimeSeriesParameter`](@ref) is configured)
 - `ReactivePowerVariableLimitsConstraint` (on AC network models)
 - [`ImportExportBudgetConstraint`](@ref)
-
-# Attributes
-
-- `"reservation"` (default `true`): adds [`ReservationVariable`](@ref) to enforce mutual exclusion between simultaneous import and export.
 
 **Objective:**
 Adds import/export operation costs from `PowerSystems.get_operation_cost`.
@@ -1194,6 +1194,13 @@ abstract type AbstractTwoTerminalVSCFormulation <: AbstractTwoTerminalDCLineForm
 """
 Two-terminal voltage-source converter (VSC) formulation for [`PowerSystems.TwoTerminalVSCLine`](@extref) modeling per-terminal converter losses, DC cable resistance, and (on AC networks) bounded per-terminal reactive power injection and apparent-power capability limits. Bilinear and quadratic loss terms are bridged to the bilinear approximation API (exact NLP by default, or tolerance-driven MILP linearizations). Inert with a warning under [`AreaBalanceNetworkModel`](@ref).
 
+# Attributes
+
+- `"bilinear_approximation"` (default `"none"`): approximation scheme (`"none"`, `"bin2"`, `"hybs"`, `"nmdt"`, `"dnmdt"`).
+- `"bilinear_quadratic_method"` (default `"solver_sos2"`): quadratic PWL method for `"bin2"` / `"hybs"` and for the standalone squared-current loss term (`"solver_sos2"`, `"manual_sos2"`, `"sawtooth"`, plus `"nmdt"` / `"dnmdt"` for `"bin2"`).
+- `"bilinear_relative_tolerance"` (default `0.05`) and `"bilinear_absolute_tolerance"` (default `nothing`): approximation gap tolerance.
+- `"use_octagon"` (default `true`): under linearizing schemes, adds diagonal cuts to form an octagonal outer approximation of the apparent-power disk instead of a box.
+
 **Variables:**
 - [`FlowActivePowerFromToVariable`](@ref), [`FlowActivePowerToFromVariable`](@ref)
 - `DCLineCurrentFlowVariable`
@@ -1215,13 +1222,6 @@ Two-terminal voltage-source converter (VSC) formulation for [`PowerSystems.TwoTe
 - Per-terminal apparent-power capability limit (exact disk under `"none"`, or box / octagon outer approximation under linearizing schemes)
 - [`OperationalFlowLimitConstraint`](@ref) (when operational limits are active)
 
-# Attributes
-
-- `"bilinear_approximation"` (default `"none"`): approximation scheme (`"none"`, `"bin2"`, `"hybs"`, `"nmdt"`, `"dnmdt"`).
-- `"bilinear_quadratic_method"` (default `"solver_sos2"`): quadratic PWL method for `"bin2"` / `"hybs"` and for the standalone squared-current loss term (`"solver_sos2"`, `"manual_sos2"`, `"sawtooth"`, plus `"nmdt"` / `"dnmdt"` for `"bin2"`).
-- `"bilinear_relative_tolerance"` (default `0.05`) and `"bilinear_absolute_tolerance"` (default `nothing`): approximation gap tolerance.
-- `"use_octagon"` (default `true`): under linearizing schemes, adds diagonal cuts to form an octagonal outer approximation of the apparent-power disk instead of a box.
-
 # Example
 
 ```julia
@@ -1232,6 +1232,10 @@ struct HVDCTwoTerminalVSC <: AbstractTwoTerminalVSCFormulation end
 
 """
 Two-terminal VSC formulation with AC voltage / reactive power and DC voltage / power / droop control for [`PowerSystems.TwoTerminalVSCLine`](@extref). Builds the same converter and DC-cable physics as [`HVDCTwoTerminalVSC`](@ref) and adds a count-invariant control layer driven by each terminal's `ac_control_*` and `dc_control_*` modes.
+
+# Attributes
+
+- Same approximation and `"use_octagon"` attributes as [`HVDCTwoTerminalVSC`](@ref).
 
 **Variables:**
 - All variables of [`HVDCTwoTerminalVSC`](@ref)
@@ -1250,10 +1254,6 @@ Two-terminal VSC formulation with AC voltage / reactive power and DC voltage / p
 - [`HVDCDCControlConstraint`](@ref) (one per terminal per time step for `DC_VOLTAGE`, `DC_POWER`, or `DC_VOLTAGE_DROOP`)
 - [`RegulatedVoltageMagnitudeConstraint`](@ref) (under [`ACRNetworkModel`](@ref) / [`IVRNetworkModel`](@ref))
 - Per-terminal AC control via `JuMP.fix` (`AC_VOLTAGE` pins [`VoltageMagnitude`](@ref) under ACP, [`VoltageDeviation`](@ref) under LPACC, or [`RegulatedVoltageMagnitude`](@ref) under ACR/IVR; `AC_REACTIVE_POWER` pins the terminal reactive injection to `reactive_power_from` / `reactive_power_to`).
-
-# Attributes
-
-- Same approximation and `"use_octagon"` attributes as [`HVDCTwoTerminalVSC`](@ref).
 
 # Example
 
@@ -1329,6 +1329,12 @@ abstract type AbstractQuadraticLossConverter <: AbstractConverterFormulation end
 """
 Quadratic-loss formulation for [`PowerSystems.InterconnectingConverter`](@extref) modeling DC-side current injection into [`DCCurrentBalance`](@ref), DC bus voltage coupling, and quadratic converter losses bridged to the bilinear approximation API (exact NLP by default, or tolerance-driven MILP linearizations). On AC network models, also adds reactive power dispatch and apparent-power capability limits.
 
+# Attributes
+
+- `"bilinear_approximation"` (default `"none"`): approximation scheme (`"none"`, `"bin2"`, `"hybs"`, `"nmdt"`, `"dnmdt"`).
+- `"bilinear_quadratic_method"` (default `"solver_sos2"`): quadratic PWL method for `"bin2"` / `"hybs"` and for the standalone squared-current loss term.
+- `"bilinear_relative_tolerance"` (default `0.05`) and `"bilinear_absolute_tolerance"` (default `nothing`): approximation gap tolerance.
+
 **Variables:**
 - [`ActivePowerVariable`](@ref)
 - [`ConverterCurrent`](@ref)
@@ -1347,12 +1353,6 @@ Quadratic-loss formulation for [`PowerSystems.InterconnectingConverter`](@extref
 - `ConverterLossConstraint`
 - `ConverterPowerCapabilityConstraint` (on AC network models)
 
-# Attributes
-
-- `"bilinear_approximation"` (default `"none"`): approximation scheme (`"none"`, `"bin2"`, `"hybs"`, `"nmdt"`, `"dnmdt"`).
-- `"bilinear_quadratic_method"` (default `"solver_sos2"`): quadratic PWL method for `"bin2"` / `"hybs"` and for the standalone squared-current loss term.
-- `"bilinear_relative_tolerance"` (default `0.05`) and `"bilinear_absolute_tolerance"` (default `nothing`): approximation gap tolerance.
-
 # Example
 
 ```julia
@@ -1363,6 +1363,10 @@ struct QuadraticLossConverter <: AbstractQuadraticLossConverter end
 
 """
 AC/DC voltage- and reactive-control formulation for [`PowerSystems.InterconnectingConverter`](@extref) on AC network models. Builds the same DC-side quadratic-loss physics as [`QuadraticLossConverter`](@ref) and adds a count-invariant control layer driven by the converter's `ac_control` and `dc_control` modes.
+
+# Attributes
+
+- Same bilinear approximation attributes as [`QuadraticLossConverter`](@ref).
 
 **Variables:**
 - All variables of [`QuadraticLossConverter`](@ref)
@@ -1381,10 +1385,6 @@ AC/DC voltage- and reactive-control formulation for [`PowerSystems.Interconnecti
 - [`HVDCDCControlConstraint`](@ref) (always present per converter per time step for `DC_VOLTAGE`, `DC_POWER`, or `DC_VOLTAGE_DROOP`)
 - [`RegulatedVoltageMagnitudeConstraint`](@ref) (under [`ACRNetworkModel`](@ref) / [`IVRNetworkModel`](@ref))
 - AC control: `AC_VOLTAGE` pins the regulated bus voltage ([`VoltageMagnitude`](@ref) under ACP, [`VoltageDeviation`](@ref) under LPACC, or [`RegulatedVoltageMagnitude`](@ref) under ACR/IVR); `AC_REACTIVE_POWER` adds an `EqualityConstraint` holding the converter at `power_factor_setpoint`.
-
-# Attributes
-
-- Same bilinear approximation attributes as [`QuadraticLossConverter`](@ref).
 
 # Example
 
@@ -1570,6 +1570,10 @@ struct GroupStepwiseCostReserve <: AbstractReservesFormulation end
 """
 Standard spinning/operating reserve formulation for [`PowerSystems.AbstractReserve`](@extref) requiring total reserve awards across contributing devices to meet or exceed a static or time-series requirement. Services with zero requirement are built as supply-only (e.g., to serve a [`PowerSystems.GroupReserve`](@extref)).
 
+# Attributes
+
+- For [`PowerSystems.OfflineReserve`](@extref): `"offline_only"` (default `false`) and `"exclude_shutdown_step"` (default `false`).
+
 **Variables:**
 - [`ActivePowerReserveVariable`](@ref) (per contributing device)
 - [`ReserveRequirementSlack`](@ref) (when `use_slacks = true`)
@@ -1587,10 +1591,6 @@ Standard spinning/operating reserve formulation for [`PowerSystems.AbstractReser
 **Constraints:**
 - [`RequirementConstraint`](@ref)
 - `ParticipationFractionConstraint`
-
-# Attributes
-
-- For [`PowerSystems.OfflineReserve`](@extref): `"offline_only"` (default `false`) and `"exclude_shutdown_step"` (default `false`).
 
 **Objective:**
 Adds reserve offer costs (and slack penalties when `use_slacks = true`).
@@ -1668,6 +1668,11 @@ struct RampReserve <: AbstractReservesFormulation end
 """
 Non-spinning (offline) reserve formulation for [`PowerSystems.OfflineReserve`](@extref) requiring offline reserve awards to meet or exceed a static or time-series requirement, bounded by each contributing device's offline reserve capability.
 
+# Attributes
+
+- `"offline_only"` (default `false`): forbids offline awards to units committed in the same time step (enforced for thermal UC and [`HydroCommitmentRunOfRiver`](@ref)).
+- `"exclude_shutdown_step"` (default `false`): forbids offline awards in the step a unit shuts down.
+
 **Variables:**
 - [`ActivePowerReserveVariable`](@ref) (per contributing device)
 - [`ReserveRequirementSlack`](@ref) (when `use_slacks = true`)
@@ -1686,11 +1691,6 @@ Non-spinning (offline) reserve formulation for [`PowerSystems.OfflineReserve`](@
 - [`RequirementConstraint`](@ref)
 - `ReservePowerConstraint`
 - `ParticipationFractionConstraint`
-
-# Attributes
-
-- `"offline_only"` (default `false`): forbids offline awards to units committed in the same time step (enforced for thermal UC and [`HydroCommitmentRunOfRiver`](@ref)).
-- `"exclude_shutdown_step"` (default `false`): forbids offline awards in the step a unit shuts down.
 
 **Objective:**
 Adds reserve offer costs (and slack penalties when `use_slacks = true`).
@@ -1762,6 +1762,12 @@ abstract type AbstractHydroUnitCommitment <: AbstractHydroFormulation end
 """
 Run-of-river dispatch formulation for [`PowerSystems.HydroGen`](@extref) with active power bounded by a maximum injection time series, optional ramping constraints, and optional horizon/windowed energy budgets. In a G-1 [`SecurityConstrainedContingencyReserve`](@ref), the headroom of the unit at each step is its maximum injection time series rather than its nameplate maximum.
 
+# Attributes
+
+- `"reservation"` (default `false`): enables reservation behavior where applicable.
+- `"hydro_budget"` (default `false`): enforces an energy budget over the horizon (or at every step in a one-step model).
+- `"hydro_budget_interval"` (default `nothing`): period for consecutive budget windows; must be a whole multiple of the model resolution. With `use_slacks = true`, each window gets a [`HydroBudgetSlackVariable`](@ref) penalized at `slack_penalty` per MWh regardless of resolution.
+
 **Variables:**
 - [`ActivePowerVariable`](@ref)
 - [`ReactivePowerVariable`](@ref) (on AC network models)
@@ -1789,12 +1795,6 @@ Run-of-river dispatch formulation for [`PowerSystems.HydroGen`](@extref) with ac
 - [`RampConstraint`](@ref) (when ramp limits are present; if the maximum injection time series falls faster than the ramp-down limit, set `use_slacks = true` to avoid infeasibility)
 - [`EnergyBudgetConstraint`](@ref) (when `"hydro_budget" => true`)
 
-# Attributes
-
-- `"reservation"` (default `false`): enables reservation behavior where applicable.
-- `"hydro_budget"` (default `false`): enforces an energy budget over the horizon (or at every step in a one-step model).
-- `"hydro_budget_interval"` (default `nothing`): period for consecutive budget windows; must be a whole multiple of the model resolution. With `use_slacks = true`, each window gets a [`HydroBudgetSlackVariable`](@ref) penalized at `slack_penalty` per MWh regardless of resolution.
-
 # Example
 
 ```julia
@@ -1805,6 +1805,10 @@ struct HydroDispatchRunOfRiver <: AbstractHydroDispatchFormulation end
 
 """
 Run-of-river unit commitment formulation for [`PowerSystems.HydroGen`](@extref) adding binary commitment status to [`HydroDispatchRunOfRiver`](@ref) (without ramp constraints) and optional horizon/windowed energy budgets.
+
+# Attributes
+
+- Same `"hydro_budget"` and `"hydro_budget_interval"` attributes as [`HydroDispatchRunOfRiver`](@ref).
 
 **Variables:**
 - [`ActivePowerVariable`](@ref), [`OnVariable`](@ref)
@@ -1835,10 +1839,6 @@ Run-of-river unit commitment formulation for [`PowerSystems.HydroGen`](@extref) 
 - [`EnergyBudgetConstraint`](@ref) (when `"hydro_budget" => true`)
 - `OfflineReserveBandConstraint` (when contributing to [`PowerSystems.OfflineReserve`](@extref))
 
-# Attributes
-
-- Same `"hydro_budget"` and `"hydro_budget_interval"` attributes as [`HydroDispatchRunOfRiver`](@ref).
-
 # Example
 
 ```julia
@@ -1849,6 +1849,12 @@ struct HydroCommitmentRunOfRiver <: AbstractHydroUnitCommitment end
 
 """
 Water-flow reservoir formulation for [`PowerSystems.HydroReservoir`](@extref) modeling reservoir head, water volume, inflows, prescribed outflows, and spillage for use with water-flow turbine formulations ([`HydroTurbineBilinearDispatch`](@ref), [`HydroTurbineWaterLinearDispatch`](@ref), [`HydroTurbineWaterLinearCommitment`](@ref)). Volume variables are in km³, level data in m³ (volume reservoirs) or m (`HEAD` reservoirs), and flows in m³/s.
+
+# Attributes
+
+- `"hydro_target"` (default `false`): enforces an end-of-horizon (or per-step in a one-step model) head/volume target.
+- `"hydro_budget"` (default `false`): limits outflow over the horizon (or at every step in a one-step model).
+- `"hydro_budget_interval"` (default `nothing`): period for consecutive budget windows.
 
 **Variables:**
 - [`HydroReservoirHeadVariable`](@ref), [`HydroReservoirVolumeVariable`](@ref), [`WaterSpillageVariable`](@ref)
@@ -1875,12 +1881,6 @@ Water-flow reservoir formulation for [`PowerSystems.HydroReservoir`](@extref) mo
 - [`WaterTargetConstraint`](@ref) / [`WaterVolumeTargetConstraint`](@ref) (when `"hydro_target" => true`)
 - [`WaterBudgetConstraint`](@ref) (when `"hydro_budget" => true`)
 
-# Attributes
-
-- `"hydro_target"` (default `false`): enforces an end-of-horizon (or per-step in a one-step model) head/volume target.
-- `"hydro_budget"` (default `false`): limits outflow over the horizon (or at every step in a one-step model).
-- `"hydro_budget_interval"` (default `nothing`): period for consecutive budget windows.
-
 # Example
 
 ```julia
@@ -1893,6 +1893,12 @@ struct HydroWaterModelReservoir <: AbstractHydroReservoirFormulation end
 Energy-only reservoir formulation for [`PowerSystems.HydroReservoir`](@extref) modeling stored water energy, inflows, spillage, and turbine/pump draws without water-flow or head variables. Pair with [`HydroTurbineEnergyDispatch`](@ref), [`HydroTurbineEnergyCommitment`](@ref), [`HydroPumpEnergyDispatch`](@ref), or [`HydroPumpEnergyCommitment`](@ref).
 
 A turbine or pump-turbine delivering `P` at turbine efficiency `η` draws `P / η` from its head reservoir, and pumping `P_pump` at pump efficiency `η_pump` adds `η_pump * P_pump`. Reservoirs connected by turbines, pump-turbines, or spillage form a cascade modeled as one composite reservoir via [`HydroCascadeEnergyBalanceConstraint`](@ref) (while initial conditions, targets, and budgets remain per reservoir; spillage does not count against `"hydro_budget"`).
+
+# Attributes
+
+- `"energy_target"` (default `false`): enforces an end-of-horizon (or per-step in a one-step model) energy target.
+- `"hydro_budget"` (default `false`): limits water energy drawn over the horizon (or over consecutive windows of length `"hydro_budget_interval"`). With `use_slacks = true`, each window gets a [`HydroBudgetSlackVariable`](@ref) penalized at `slack_penalty` per MWh.
+- `"hydro_budget_interval"` (default `nothing`): period for consecutive budget windows.
 
 **Variables:**
 - [`EnergyVariable`](@ref), [`HydroEnergySpillageVariable`](@ref)
@@ -1921,12 +1927,6 @@ A turbine or pump-turbine delivering `P` at turbine efficiency `η` draws `P / �
 - [`EnergyTargetConstraint`](@ref) (when `"energy_target" => true`)
 - [`EnergyBudgetConstraint`](@ref) (when `"hydro_budget" => true`)
 
-# Attributes
-
-- `"energy_target"` (default `false`): enforces an end-of-horizon (or per-step in a one-step model) energy target.
-- `"hydro_budget"` (default `false`): limits water energy drawn over the horizon (or over consecutive windows of length `"hydro_budget_interval"`). With `use_slacks = true`, each window gets a [`HydroBudgetSlackVariable`](@ref) penalized at `slack_penalty` per MWh.
-- `"hydro_budget_interval"` (default `nothing`): period for consecutive budget windows.
-
 # Example
 
 ```julia
@@ -1937,6 +1937,11 @@ struct HydroEnergyModelReservoir <: AbstractHydroReservoirFormulation end
 
 """
 Bilinear water-flow dispatch formulation for [`PowerSystems.HydroTurbine`](@extref) connected to [`HydroWaterModelReservoir`](@ref) reservoirs, modeling electrical power output as a bilinear flow-times-head relationship bridged to the bilinear approximation API (exact NLP by default, or tolerance-driven MILP linearizations).
+
+# Attributes
+
+- `"bilinear_approximation"` (default `"none"`): approximation scheme (`"none"`, `"bin2"`, `"hybs"`, `"nmdt"`, `"dnmdt"`).
+- `"bilinear_quadratic_method"` (default `"solver_sos2"`), `"bilinear_relative_tolerance"` (default `0.05`), `"bilinear_absolute_tolerance"` (default `nothing`).
 
 **Variables:**
 - [`HydroTurbineFlowRateVariable`](@ref), [`ActivePowerVariable`](@ref)
@@ -1959,11 +1964,6 @@ Bilinear water-flow dispatch formulation for [`PowerSystems.HydroTurbine`](@extr
 - [`TurbineFlowLimitConstraint`](@ref), [`ActivePowerVariableLimitsConstraint`](@ref), [`TurbinePowerOutputConstraint`](@ref)
 - `ReactivePowerVariableLimitsConstraint` (on AC network models)
 
-# Attributes
-
-- `"bilinear_approximation"` (default `"none"`): approximation scheme (`"none"`, `"bin2"`, `"hybs"`, `"nmdt"`, `"dnmdt"`).
-- `"bilinear_quadratic_method"` (default `"solver_sos2"`), `"bilinear_relative_tolerance"` (default `0.05`), `"bilinear_absolute_tolerance"` (default `nothing`).
-
 # Example
 
 ```julia
@@ -1974,6 +1974,10 @@ struct HydroTurbineBilinearDispatch <: AbstractHydroDispatchFormulation end
 
 """
 Linearized shallow-reservoir water-flow dispatch formulation for [`PowerSystems.HydroTurbine`](@extref) connected to [`HydroWaterModelReservoir`](@ref) reservoirs, approximating power output as a linear function of water flow at a fixed operating head between the intake elevation and the reservoir's maximum level.
+
+# Attributes
+
+- `"head_fraction_usage"` (default `0.0`): dimensionless fraction in `[0, 1]` setting operating head to `intake_elevation + head_fraction_usage * (max_level - intake_elevation)` (for `USABLE_VOLUME` or `TOTAL_VOLUME` reservoirs, `max_level` is the head at maximum volume).
 
 **Variables:**
 - [`HydroTurbineFlowRateVariable`](@ref), [`ActivePowerVariable`](@ref)
@@ -1995,10 +1999,6 @@ Linearized shallow-reservoir water-flow dispatch formulation for [`PowerSystems.
 - [`TurbineFlowLimitConstraint`](@ref), [`ActivePowerVariableLimitsConstraint`](@ref), [`TurbinePowerOutputConstraint`](@ref)
 - `ReactivePowerVariableLimitsConstraint` (on AC network models)
 
-# Attributes
-
-- `"head_fraction_usage"` (default `0.0`): dimensionless fraction in `[0, 1]` setting operating head to `intake_elevation + head_fraction_usage * (max_level - intake_elevation)` (for `USABLE_VOLUME` or `TOTAL_VOLUME` reservoirs, `max_level` is the head at maximum volume).
-
 # Example
 
 ```julia
@@ -2009,6 +2009,10 @@ struct HydroTurbineWaterLinearDispatch <: AbstractHydroDispatchFormulation end
 
 """
 Linearized shallow-reservoir water-flow commitment formulation for [`PowerSystems.HydroTurbine`](@extref) connected to [`HydroWaterModelReservoir`](@ref) reservoirs, adding a binary [`OnVariable`](@ref) to [`HydroTurbineWaterLinearDispatch`](@ref).
+
+# Attributes
+
+- `"head_fraction_usage"` (default `0.0`): same dimensionless operating-head fraction in `[0, 1]` as [`HydroTurbineWaterLinearDispatch`](@ref).
 
 **Variables:**
 - [`HydroTurbineFlowRateVariable`](@ref), [`ActivePowerVariable`](@ref), [`OnVariable`](@ref)
@@ -2029,10 +2033,6 @@ Linearized shallow-reservoir water-flow commitment formulation for [`PowerSystem
 **Constraints:**
 - [`TurbineFlowLimitConstraint`](@ref), [`ActivePowerVariableLimitsConstraint`](@ref), [`TurbinePowerOutputConstraint`](@ref)
 - `ReactivePowerVariableLimitsConstraint` (on AC network models)
-
-# Attributes
-
-- `"head_fraction_usage"` (default `0.0`): same dimensionless operating-head fraction in `[0, 1]` as [`HydroTurbineWaterLinearDispatch`](@ref).
 
 # Example
 
@@ -2105,6 +2105,10 @@ abstract type AbstractHydroPumpFormulation <: AbstractHydroFormulation end
 """
 Energy-only dispatch formulation for [`PowerSystems.HydroPumpTurbine`](@extref) connected to [`HydroEnergyModelReservoir`](@ref) reservoirs, modeling bidirectional generating and pumping power without water-flow variables.
 
+# Attributes
+
+- `"reservation"` (default `false`): when `true`, adds [`ReservationVariable`](@ref) to forbid simultaneous generating and pumping.
+
 **Variables:**
 - [`ActivePowerVariable`](@ref) (generation), [`ActivePowerPumpVariable`](@ref) (pumping)
 - [`ReactivePowerVariable`](@ref) (on AC network models)
@@ -2127,10 +2131,6 @@ Energy-only dispatch formulation for [`PowerSystems.HydroPumpTurbine`](@extref) 
 - `ReactivePowerVariableLimitsConstraint` (on AC network models)
 - [`RampConstraint`](@ref) (when ramp limits are present)
 
-# Attributes
-
-- `"reservation"` (default `false`): when `true`, adds [`ReservationVariable`](@ref) to forbid simultaneous generating and pumping.
-
 # Example
 
 ```julia
@@ -2141,6 +2141,10 @@ struct HydroPumpEnergyDispatch <: AbstractHydroPumpFormulation end
 
 """
 Energy-only unit commitment formulation for [`PowerSystems.HydroPumpTurbine`](@extref) connected to [`HydroEnergyModelReservoir`](@ref) reservoirs, adding binary commitment status to [`HydroPumpEnergyDispatch`](@ref) (without ramp constraints).
+
+# Attributes
+
+- `"reservation"` (default `false`): when `true`, adds [`ReservationVariable`](@ref) and [`HydroPumpReservationCommitmentConstraint`](@ref) to enforce mutual exclusion between generating and pumping when committed.
 
 **Variables:**
 - [`ActivePowerVariable`](@ref), [`ActivePowerPumpVariable`](@ref), [`OnVariable`](@ref)
@@ -2162,10 +2166,6 @@ Energy-only unit commitment formulation for [`PowerSystems.HydroPumpTurbine`](@e
 - [`ActivePowerVariableLimitsConstraint`](@ref), [`InputActivePowerVariableLimitsConstraint`](@ref)
 - `ReactivePowerVariableLimitsConstraint` (on AC network models)
 - [`HydroPumpReservationCommitmentConstraint`](@ref) (when `"reservation" => true`)
-
-# Attributes
-
-- `"reservation"` (default `false`): when `true`, adds [`ReservationVariable`](@ref) and [`HydroPumpReservationCommitmentConstraint`](@ref) to enforce mutual exclusion between generating and pumping when committed.
 
 # Example
 
@@ -2190,29 +2190,6 @@ abstract type AbstractStorageFormulation <: IOM.AbstractDeviceFormulation end
 """
 Energy-storage dispatch formulation with ancillary services participation for [`PowerSystems.Storage`](@extref) (e.g., [`PowerSystems.EnergyReservoirStorage`](@extref PowerSystems EnergyReservoirStorage)). If a storage unit does not contribute to any service, service-related variables and constraints are omitted.
 
-**Variables:**
-- [`ActivePowerOutVariable`](@ref), [`ActivePowerInVariable`](@ref), [`EnergyVariable`](@ref)
-- [`ReactivePowerVariable`](@ref) (on AC network models)
-- [`ReservationVariable`](@ref) (when `"reservation" => true`)
-- [`StorageChargeCyclingSlackVariable`](@ref), [`StorageDischargeCyclingSlackVariable`](@ref) (when `"cycling_limits" => true`)
-- [`StorageEnergyShortageVariable`](@ref), [`StorageEnergySurplusVariable`](@ref) (when `"energy_target" => true`)
-- [`StorageRegularizationVariableCharge`](@ref), [`StorageRegularizationVariableDischarge`](@ref) (when `"regularization" => true`)
-
-**Time Series Parameters:**
-- [`EnergyTargetTimeSeriesParameter`](@ref) (default `"storage_target"`, used when `"energy_target" => true` and attached; falls back to the static `storage_target` field)
-
-**Expressions:**
-- Adds [`ActivePowerOutVariable`](@ref) and [`ActivePowerInVariable`](@ref) to [`ActivePowerBalance`](@ref) (and [`ReactivePowerVariable`](@ref) to [`ReactivePowerBalance`](@ref) on AC networks).
-- [`TotalReserveOffering`](@ref) and `StorageReserveBalanceExpression` (when participating in services)
-
-**Constraints:**
-- `OutputActivePowerVariableLimitsConstraint`, [`InputActivePowerVariableLimitsConstraint`](@ref), [`StateofChargeLimitsConstraint`](@ref), [`EnergyBalanceConstraint`](@ref)
-- `ReactivePowerVariableLimitsConstraint` (on AC network models)
-- [`StateofChargeTargetConstraint`](@ref) (when `"energy_target" => true`)
-- [`StorageCyclingCharge`](@ref), [`StorageCyclingDischarge`](@ref) (when `"cycling_limits" => true`)
-- [`StorageRegularizationConstraintCharge`](@ref), [`StorageRegularizationConstraintDischarge`](@ref) (when `"regularization" => true`)
-- Service constraints (when participating in reserves): [`ReserveCoverageConstraint`](@ref), [`ReserveCoverageConstraintEndOfPeriod`](@ref), [`ReserveCompleteCoverageConstraint`](@ref), [`ReserveCompleteCoverageConstraintEndOfPeriod`](@ref), [`ReserveDischargeConstraint`](@ref), [`ReserveChargeConstraint`](@ref), [`StorageTotalReserveConstraint`](@ref)
-
 # Attributes
 
 Supported attributes when used in a [`DeviceModel`](@ref):
@@ -2235,6 +2212,29 @@ Supported attributes when used in a [`DeviceModel`](@ref):
     The `energy_target` attribute and `EnergyTargetFeedforward` both build the
     `StorageEnergyShortageVariable`, so combining them fails at construction with
     an `IS.InvalidValue` duplicate-container error. Use one or the other.
+
+**Variables:**
+- [`ActivePowerOutVariable`](@ref), [`ActivePowerInVariable`](@ref), [`EnergyVariable`](@ref)
+- [`ReactivePowerVariable`](@ref) (on AC network models)
+- [`ReservationVariable`](@ref) (when `"reservation" => true`)
+- [`StorageChargeCyclingSlackVariable`](@ref), [`StorageDischargeCyclingSlackVariable`](@ref) (when `"cycling_limits" => true`)
+- [`StorageEnergyShortageVariable`](@ref), [`StorageEnergySurplusVariable`](@ref) (when `"energy_target" => true`)
+- [`StorageRegularizationVariableCharge`](@ref), [`StorageRegularizationVariableDischarge`](@ref) (when `"regularization" => true`)
+
+**Time Series Parameters:**
+- [`EnergyTargetTimeSeriesParameter`](@ref) (default `"storage_target"`, used when `"energy_target" => true` and attached; falls back to the static `storage_target` field)
+
+**Expressions:**
+- Adds [`ActivePowerOutVariable`](@ref) and [`ActivePowerInVariable`](@ref) to [`ActivePowerBalance`](@ref) (and [`ReactivePowerVariable`](@ref) to [`ReactivePowerBalance`](@ref) on AC networks).
+- [`TotalReserveOffering`](@ref) and `StorageReserveBalanceExpression` (when participating in services)
+
+**Constraints:**
+- `OutputActivePowerVariableLimitsConstraint`, [`InputActivePowerVariableLimitsConstraint`](@ref), [`StateofChargeLimitsConstraint`](@ref), [`EnergyBalanceConstraint`](@ref)
+- `ReactivePowerVariableLimitsConstraint` (on AC network models)
+- [`StateofChargeTargetConstraint`](@ref) (when `"energy_target" => true`)
+- [`StorageCyclingCharge`](@ref), [`StorageCyclingDischarge`](@ref) (when `"cycling_limits" => true`)
+- [`StorageRegularizationConstraintCharge`](@ref), [`StorageRegularizationConstraintDischarge`](@ref) (when `"regularization" => true`)
+- Service constraints (when participating in reserves): [`ReserveCoverageConstraint`](@ref), [`ReserveCoverageConstraintEndOfPeriod`](@ref), [`ReserveCompleteCoverageConstraint`](@ref), [`ReserveCompleteCoverageConstraintEndOfPeriod`](@ref), [`ReserveDischargeConstraint`](@ref), [`ReserveChargeConstraint`](@ref), [`StorageTotalReserveConstraint`](@ref)
 
 **Objective:**
 Adds variable charge/discharge operating costs, plus cycling slack, energy-target slack, and regularization penalties when enabled.
@@ -2272,6 +2272,13 @@ abstract type AbstractHybridFormulationWithReserves <: AbstractHybridFormulation
 """
 Centralized dispatch and ancillary-services formulation for [`PowerSystems.HybridSystem`](@extref) (a single point of common coupling (PCC) combining renewable, thermal, storage, and optional electric-load subcomponents). Net PCC power is bounded by the hybrid interconnection limits, and ancillary service allocations are assigned to internal assets per the four-quadrant ancillary service model. When no service is attached, the formulation collapses to an energy-only hybrid dispatch.
 
+# Attributes
+
+- `"reservation"` (default `true`): adds [`ReservationVariable`](@ref) to mutually exclude PCC charge and discharge.
+- `"storage_reservation"` (default `true`): adds [`HybridStorageReservation`](@ref) to mutually exclude storage subcomponent charge and discharge.
+- `"energy_target"` (default `false`): adds [`HybridEnergyTargetConstraint`](@ref) on the storage subcomponent.
+- `"regularization"` (default `false`): adds `RegularizationVariable` / `RegularizationConstraint` and a small objective penalty to suppress charge/discharge oscillation.
+
 **Variables:**
 - [`ActivePowerOutVariable`](@ref), [`ActivePowerInVariable`](@ref) (PCC export and import)
 - [`ReactivePowerVariable`](@ref) (on AC network models)
@@ -2308,13 +2315,6 @@ Centralized dispatch and ancillary-services formulation for [`PowerSystems.Hybri
 - Service constraints (when services are attached): `HybridStorageReservePowerLimitConstraint{ChargeSide}`, `HybridStorageReservePowerLimitConstraint{DischargeSide}`, [`ReserveCoverageConstraint`](@ref), [`ReserveCoverageConstraintEndOfPeriod`](@ref), [`HybridReserveAssignmentConstraint`](@ref), [`HybridReserveBalanceConstraint`](@ref)
 - Regularization (when `"regularization" => true`): `RegularizationConstraint{ChargeSide}`, `RegularizationConstraint{DischargeSide}`
 - `ReactivePowerVariableLimitsConstraint` (on AC network models)
-
-# Attributes
-
-- `"reservation"` (default `true`): adds [`ReservationVariable`](@ref) to mutually exclude PCC charge and discharge.
-- `"storage_reservation"` (default `true`): adds [`HybridStorageReservation`](@ref) to mutually exclude storage subcomponent charge and discharge.
-- `"energy_target"` (default `false`): adds [`HybridEnergyTargetConstraint`](@ref) on the storage subcomponent.
-- `"regularization"` (default `false`): adds `RegularizationVariable` / `RegularizationConstraint` and a small objective penalty to suppress charge/discharge oscillation.
 
 **Objective:**
 Adds variable operating costs on [`HybridThermalActivePower`](@ref), [`HybridRenewableActivePower`](@ref), `HybridStorageSubcomponentPower{ChargeSide}`, and `HybridStorageSubcomponentPower{DischargeSide}` from each subcomponent's operation cost, plus the proportional [`OnVariable`](@ref) cost (matching standalone thermal UC) and regularization / energy-target slack penalties when enabled.
@@ -2420,6 +2420,14 @@ abstract type AbstractPlantFormulation end
 """
 Shared heat recovery steam generator (HRSG) heat-balance plant formulation for [`PowerSystems.CombinedCycleBlock`](@extref). Pools recovered exhaust heat from committed combustion turbines (CTs) in each HRSG, allocates it to steam turbines (CAs) according to their `HEAT` `EnergyInputCurve`, and models optional duct firing. All plant variables and constraints are keyed on [`PowerSystems.CombinedCycleBlock`](@extref); member device models are left as built.
 
+# Attributes
+
+- `"exhaust_line"` (default `"max_load"`): controls how recovered exhaust follows a piecewise CT fuel curve:
+  - `"max_load"` / `"min_load"`: replaces a convex curve with its last or first segment (no extra integer variables; never overstates exhaust).
+  - `"piecewise"`: uses the full curve with binary SOS2 breakpoint weights (requires a MILP optimizer; duals come from fixing those binaries).
+  - `"piecewise_relaxed"`: drops the binary SOS2 rows (exact when extra steam is worth less than CT fuel, and exact for non-convex CT curves whose own piecewise cost already adds SOS2 rows).
+  - Linear CT curves are exact under all four settings.
+
 **Variables:**
 - [`HRSGHeatAllocationVariable`](@ref)
 - [`DuctFiringVariable`](@ref) (for steam turbines with duct firing)
@@ -2433,14 +2441,6 @@ Shared heat recovery steam generator (HRSG) heat-balance plant formulation for [
 - [`HRSGHeatBalanceConstraint`](@ref), [`SteamHeatDrawConstraint`](@ref), [`SteamHeatOnlyRangeConstraint`](@ref)
 - [`CombinedCycleCommitmentConstraint`](@ref)
 - [`DuctFiringLimitConstraint`](@ref), [`DuctFiringSegmentConstraint`](@ref)
-
-# Attributes
-
-- `"exhaust_line"` (default `"max_load"`): controls how recovered exhaust follows a piecewise CT fuel curve:
-  - `"max_load"` / `"min_load"`: replaces a convex curve with its last or first segment (no extra integer variables; never overstates exhaust).
-  - `"piecewise"`: uses the full curve with binary SOS2 breakpoint weights (requires a MILP optimizer; duals come from fixing those binaries).
-  - `"piecewise_relaxed"`: drops the binary SOS2 rows (exact when extra steam is worth less than CT fuel, and exact for non-convex CT curves whose own piecewise cost already adds SOS2 rows).
-  - Linear CT curves are exact under all four settings.
 
 **Objective:**
 Adds duct-firing fuel costs when duct firing is present.
@@ -2456,6 +2456,10 @@ struct SharedHRSGHeatBalance <: AbstractPlantFormulation end
 """
 Equal unit-loading plant formulation for [`PowerSystems.HydroPowerPlant`](@extref). Holds all committed [`PowerSystems.HydroTurbine`](@extref) members of each group in `unit_group_map` at the same loading via a shared group loading variable, and optionally enforces a fixed commitment order within each group. Member device models are left as built.
 
+# Attributes
+
+- `"commitment_order"` (default `false`): when `true`, adds [`UnitCommitmentOrderConstraint`](@ref) so members start in listed order and stop in reverse order. Requires a [`PowerSystems.HydroTurbine`](@extref) device model with a commitment variable (otherwise ignored with a warning).
+
 **Variables:**
 - [`UnitGroupLoadingVariable`](@ref)
 
@@ -2466,10 +2470,6 @@ Equal unit-loading plant formulation for [`PowerSystems.HydroPowerPlant`](@extre
 **Constraints:**
 - [`EqualUnitLoadingConstraint`](@ref)
 - [`UnitCommitmentOrderConstraint`](@ref) (when `"commitment_order" => true` and members have a commitment variable)
-
-# Attributes
-
-- `"commitment_order"` (default `false`): when `true`, adds [`UnitCommitmentOrderConstraint`](@ref) so members start in listed order and stop in reverse order. Requires a [`PowerSystems.HydroTurbine`](@extref) device model with a commitment variable (otherwise ignored with a warning).
 
 # Example
 
