@@ -1,6 +1,4 @@
-"""
-This function creates the arguments for the model for an import/export formulation for Source devices
-"""
+# Arguments for an ImportExportSourceModel formulation on Source devices (AC/reactive network).
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -118,9 +116,7 @@ function construct_device!(
     return
 end
 
-"""
-This function creates the constraints for the model for an import/export formulation for Source devices
-"""
+# Constraints for an ImportExportSourceModel formulation on Source devices (AC/reactive network).
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -200,9 +196,7 @@ function construct_device!(
     return
 end
 
-"""
-This function creates the arguments for the model for an import/export formulation for Source devices
-"""
+# Arguments for an ImportExportSourceModel formulation on Source devices (active-power network).
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -305,9 +299,7 @@ function construct_device!(
     return
 end
 
-"""
-This function creates the constraints for the model for an import/export formulation for Source devices
-"""
+# Constraints for an ImportExportSourceModel formulation on Source devices (active-power network).
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -380,9 +372,7 @@ function construct_device!(
     return
 end
 
-"""
-This function creates the arguments for the model for a FixedOutput formulation for Source devices
-"""
+# Arguments for a FixedOutput formulation on Source devices (active-power network).
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -417,9 +407,7 @@ function construct_device!(
     return
 end
 
-"""
-This function creates the constraints for the model for a FixedOutput formulation for Source devices (no constraints added for FixedOutput)
-"""
+# Constraints for a FixedOutput formulation on Source devices (no constraints added).
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,

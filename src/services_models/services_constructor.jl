@@ -477,9 +477,7 @@ function construct_service!(
 end
 =#
 
-"""
-    Constructs a service for GroupRangeReserve.
-"""
+# Constructs a service for GroupRangeReserve.
 function construct_service!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -529,10 +527,8 @@ function construct_service!(
     return
 end
 
-"""
-    Constructs a service for GroupStepwiseCostReserve: the group's demand curve is cleared by
-    the summed awards of its contributing services.
-"""
+# Constructs a service for GroupStepwiseCostReserve: the group's demand curve is cleared by
+# the summed awards of its contributing services.
 function construct_service!(
     container::OptimizationContainer,
     sys::PSY.System,

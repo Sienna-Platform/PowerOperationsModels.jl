@@ -37,9 +37,7 @@ function _handle_pump_min_active_power_parameters!(
     return
 end
 
-"""
-Construct model for [`PowerSystems.HydroGen`](@extref) with `FixedOutput` Formulation
-"""
+# Construct model for PSY.HydroGen with FixedOutput formulation.
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -152,9 +150,7 @@ end
 ############################### HydroDispatchRunOfRiver ############################################
 ####################################################################################################
 
-"""
-Construct model for [`PowerSystems.HydroGen`](@extref) with [`HydroDispatchRunOfRiver`](@ref) Formulation
-"""
+# Construct model for PSY.HydroGen with AbstractHydroDispatchFormulation (AC/reactive network).
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -307,10 +303,7 @@ function construct_device!(
     return
 end
 
-"""
-Construct model for [`PowerSystems.HydroGen`](@extref) with [`HydroDispatchRunOfRiver`](@ref) Formulation
-with only Active Power.
-"""
+# Construct model for PSY.HydroGen with AbstractHydroDispatchFormulation (active-power network).
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -380,9 +373,7 @@ end
 ############################ HydroCommitmentRunOfRiver #########################################
 ################################################################################################
 
-"""
-Construct model for [`PowerSystems.HydroGen`](@extref) with [`HydroCommitmentRunOfRiver`](@ref) Formulation
-"""
+# Construct model for PSY.HydroGen with HydroCommitmentRunOfRiver (AC/reactive network).
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -468,10 +459,7 @@ function construct_device!(
     return
 end
 
-"""
-Construct model for [`PowerSystems.HydroGen`](@extref) with [`HydroCommitmentRunOfRiver`](@ref) Formulation
-with only Active Power.
-"""
+# Construct model for PSY.HydroGen with HydroCommitmentRunOfRiver (active-power network).
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -643,9 +631,7 @@ end
 ############################ HydroEnergyModelReservoir #########################################
 ################################################################################################
 
-"""
-Construct model for [`PowerSystems.HydroReservoir`](@extref) with [`HydroEnergyModelReservoir`](@ref) Formulation
-"""
+# Construct model for PSY.HydroReservoir with HydroEnergyModelReservoir.
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -799,9 +785,7 @@ end
 ########################### HydroTurbineEnergyDispatch #################################
 ########################################################################################
 
-"""
-Construct model for [`PowerSystems.HydroTurbine`](@extref) with [`HydroTurbineEnergyDispatch`](@ref) Formulation
-"""
+# Construct model for PSY.HydroTurbine with HydroTurbineEnergyDispatch (AC/reactive network).
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -949,9 +933,7 @@ function construct_device!(
     return
 end
 
-"""
-Construct model for [`PowerSystems.HydroTurbine`](@extref) with [`HydroTurbineEnergyDispatch`](@ref) Formulation with only Active Power.
-"""
+# Construct model for PSY.HydroTurbine with HydroTurbineEnergyDispatch (active-power network).
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -1019,9 +1001,7 @@ end
 ############################ HydroTurbineEnergyCommitment ################################
 ##########################################################################################
 
-"""
-Construct model for [`PowerSystems.HydroTurbine`](@extref) with [`HydroTurbineEnergyCommitment`](@ref) Formulation
-"""
+# Construct model for PSY.HydroTurbine with HydroTurbineEnergyCommitment (AC/reactive network).
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -1171,9 +1151,7 @@ function construct_device!(
     return
 end
 
-"""
-Construct model for [`PowerSystems.HydroTurbine`](@extref) with [`HydroTurbineEnergyCommitment`](@ref) Formulation with only Active Power.
-"""
+# Construct model for PSY.HydroTurbine with HydroTurbineEnergyCommitment (active-power network).
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,

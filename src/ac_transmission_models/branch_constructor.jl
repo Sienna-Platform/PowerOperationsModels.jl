@@ -266,13 +266,10 @@ function _add_static_branch_balance_arguments!(
     return
 end
 
-"""
-ArgumentConstructStage for StaticBranch under ACPNetworkModel.
-
-Creates the four directional flow variables (active and reactive, from-to and to-from),
-optional slack variables, and registers each flow variable's contribution to the
-per-bus ActivePowerBalance and ReactivePowerBalance expressions.
-"""
+# ArgumentConstructStage for StaticBranch under ACPNetworkModel.
+# Creates the four directional flow variables (active and reactive, from-to and to-from),
+# optional slack variables, and registers each flow variable's contribution to the
+# per-bus ActivePowerBalance and ReactivePowerBalance expressions.
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -296,12 +293,9 @@ function construct_device!(
     return
 end
 
-"""
-ModelConstructStage for StaticBranch under ACPNetworkModel.
-
-Applies the apparent-power rate limits (from-to and to-from), the π-model AC Ohm's law
-constraints, and (when applicable) the branch angle-difference limits.
-"""
+# ModelConstructStage for StaticBranch under ACPNetworkModel.
+# Applies the apparent-power rate limits (from-to and to-from), the π-model AC Ohm's law
+# constraints, and (when applicable) the branch angle-difference limits.
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -334,13 +328,10 @@ function construct_device!(
     return
 end
 
-"""
-ArgumentConstructStage for StaticBranchBounds under ACPNetworkModel and ACRNetworkModel.
-
-Creates the four directional flow variables and registers their contributions to the
-per-bus balance expressions. Both network models take the same argument-stage variable
-set; only their NetworkFlowConstraint builders differ.
-"""
+# ArgumentConstructStage for StaticBranchBounds under ACPNetworkModel and ACRNetworkModel.
+# Creates the four directional flow variables and registers their contributions to the
+# per-bus balance expressions. Both network models take the same argument-stage variable
+# set; only their NetworkFlowConstraint builders differ.
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -362,12 +353,9 @@ function construct_device!(
     return
 end
 
-"""
-ModelConstructStage for StaticBranchBounds under ACPNetworkModel and ACRNetworkModel.
-
-Applies the apparent-power rate limits (from-to and to-from), the π-model AC Ohm's law
-constraints, and (when applicable) the branch angle-difference limits.
-"""
+# ModelConstructStage for StaticBranchBounds under ACPNetworkModel and ACRNetworkModel.
+# Applies the apparent-power rate limits (from-to and to-from), the π-model AC Ohm's law
+# constraints, and (when applicable) the branch angle-difference limits.
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -401,13 +389,10 @@ end
 
 ################################## ACRNetworkModel branch constructors #################
 
-"""
-ArgumentConstructStage for StaticBranch under ACRNetworkModel.
-
-Creates the four directional flow variables (active and reactive, from-to and to-from),
-optional slack variables, and registers each flow variable's contribution to the
-per-bus ActivePowerBalance and ReactivePowerBalance expressions.
-"""
+# ArgumentConstructStage for StaticBranch under ACRNetworkModel.
+# Creates the four directional flow variables (active and reactive, from-to and to-from),
+# optional slack variables, and registers each flow variable's contribution to the
+# per-bus ActivePowerBalance and ReactivePowerBalance expressions.
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -431,13 +416,10 @@ function construct_device!(
     return
 end
 
-"""
-ModelConstructStage for StaticBranch under ACRNetworkModel.
-
-Applies the apparent-power rate limits (from-to and to-from), the π-model rectangular
-AC Ohm's law constraints, and cross-product angle-difference limits for branches with
-non-default (non-±π) angle bounds.
-"""
+# ModelConstructStage for StaticBranch under ACRNetworkModel.
+# Applies the apparent-power rate limits (from-to and to-from), the π-model rectangular
+# AC Ohm's law constraints, and cross-product angle-difference limits for branches with
+# non-default (non-±π) angle bounds.
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -528,13 +510,10 @@ end
 
 ################################## LPACCNetworkModel branch constructors ###############
 
-"""
-ArgumentConstructStage for StaticBranch under LPACCNetworkModel.
-
-Creates the four directional flow variables, the bus-pair cosine variable (cs), optional
-slacks, and registers each flow's contribution to the per-bus ActivePowerBalance and
-ReactivePowerBalance expressions.
-"""
+# ArgumentConstructStage for StaticBranch under LPACCNetworkModel.
+# Creates the four directional flow variables, the bus-pair cosine variable (cs), optional
+# slacks, and registers each flow's contribution to the per-bus ActivePowerBalance and
+# ReactivePowerBalance expressions.
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -559,12 +538,9 @@ function construct_device!(
     return
 end
 
-"""
-ModelConstructStage for StaticBranch under LPACCNetworkModel.
-
-Applies the apparent-power rate limits, the LPAC-linearized AC Ohm's law constraints, the
-convex cosine relaxation, and (when applicable) the branch angle-difference limits.
-"""
+# ModelConstructStage for StaticBranch under LPACCNetworkModel.
+# Applies the apparent-power rate limits, the LPAC-linearized AC Ohm's law constraints, the
+# convex cosine relaxation, and (when applicable) the branch angle-difference limits.
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -600,12 +576,9 @@ function construct_device!(
     return
 end
 
-"""
-ArgumentConstructStage for StaticBranchBounds under LPACCNetworkModel.
-
-Creates the four directional flow variables and the bus-pair cosine variable, and registers
-each flow's contribution to the per-bus ActivePowerBalance and ReactivePowerBalance.
-"""
+# ArgumentConstructStage for StaticBranchBounds under LPACCNetworkModel.
+# Creates the four directional flow variables and the bus-pair cosine variable, and registers
+# each flow's contribution to the per-bus ActivePowerBalance and ReactivePowerBalance.
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -628,12 +601,9 @@ function construct_device!(
     return
 end
 
-"""
-ModelConstructStage for StaticBranchBounds under LPACCNetworkModel.
-
-Applies the apparent-power rate limits, the LPAC-linearized AC Ohm's law constraints, the
-convex cosine relaxation, and (when applicable) the branch angle-difference limits.
-"""
+# ModelConstructStage for StaticBranchBounds under LPACCNetworkModel.
+# Applies the apparent-power rate limits, the LPAC-linearized AC Ohm's law constraints, the
+# convex cosine relaxation, and (when applicable) the branch angle-difference limits.
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -670,13 +640,10 @@ end
 
 ################################## IVRNetworkModel branch constructors ################
 
-"""
-ArgumentConstructStage for StaticBranch under IVRNetworkModel.
-
-Creates the four directional power flow variables (active and reactive, from-to and to-from)
-and the six branch current variables (cr_fr, ci_fr, cr_to, ci_to, csr, csi) bounded ±c_rating_a.
-Registers flow contributions to the per-bus ActivePowerBalance and ReactivePowerBalance.
-"""
+# ArgumentConstructStage for StaticBranch under IVRNetworkModel.
+# Creates the four directional power flow variables (active and reactive, from-to and to-from)
+# and the six branch current variables (cr_fr, ci_fr, cr_to, ci_to, csr, csi) bounded ±c_rating_a.
+# Registers flow contributions to the per-bus ActivePowerBalance and ReactivePowerBalance.
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -734,14 +701,11 @@ function construct_device!(
     return
 end
 
-"""
-ModelConstructStage for StaticBranch under IVRNetworkModel.
-
-Applies apparent-power rate limits (from-to and to-from), the IVR π-model constraints
-(bilinear power-current linking, KCL at each terminal, Ohm's law across series impedance),
-the terminal current-magnitude quadratic limits, and cross-product angle-difference limits
-for branches with non-default (non-±π) angle bounds.
-"""
+# ModelConstructStage for StaticBranch under IVRNetworkModel.
+# Applies apparent-power rate limits (from-to and to-from), the IVR π-model constraints
+# (bilinear power-current linking, KCL at each terminal, Ohm's law across series impedance),
+# the terminal current-magnitude quadratic limits, and cross-product angle-difference limits
+# for branches with non-default (non-±π) angle bounds.
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -777,13 +741,10 @@ function construct_device!(
     return
 end
 
-"""
-ArgumentConstructStage for StaticBranchBounds under IVRNetworkModel.
-
-Identical to StaticBranch but uses the StaticBranchBounds formulation tag (variable-level
-bounds on the power flows). With `use_slacks`, adds the metaed "p"/"q" flow-definition
-slack pairs that relax the bilinear power-current equalities.
-"""
+# ArgumentConstructStage for StaticBranchBounds under IVRNetworkModel.
+# Identical to StaticBranch but uses the StaticBranchBounds formulation tag (variable-level
+# bounds on the power flows). With `use_slacks`, adds the metaed "p"/"q" flow-definition
+# slack pairs that relax the bilinear power-current equalities.
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -829,9 +790,7 @@ function construct_device!(
     return
 end
 
-"""
-ModelConstructStage for StaticBranchBounds under IVRNetworkModel.
-"""
+# ModelConstructStage for StaticBranchBounds under IVRNetworkModel.
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -896,14 +855,11 @@ function construct_device!(
     return
 end
 
-"""
-ModelConstructStage for StaticBranch under DCPNetworkModel.
-
-Applies the branch flow rate limits directly on `BThetaBranchFlow` (no variable to
-bound instead) and, when applicable, the branch angle-difference limits. There is no
-separate Ohm's-law equality to add — the expression already carries the DC power-flow
-value.
-"""
+# ModelConstructStage for StaticBranch under DCPNetworkModel.
+# Applies the branch flow rate limits directly on `BThetaBranchFlow` (no variable to
+# bound instead) and, when applicable, the branch angle-difference limits. There is no
+# separate Ohm's-law equality to add — the expression already carries the DC power-flow
+# value.
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -934,13 +890,10 @@ end
 
 ################################## NFANetworkModel branch constructors #################
 
-"""
-ArgumentConstructStage for StaticBranch under NFANetworkModel.
-
-Creates the FlowActivePowerVariable (unbounded; the rating is enforced by the
-FlowRateConstraint rows) and optional slacks, and registers its contribution to the
-per-bus ActivePowerBalance expression. No Ohm's law / angles.
-"""
+# ArgumentConstructStage for StaticBranch under NFANetworkModel.
+# Creates the FlowActivePowerVariable (unbounded; the rating is enforced by the
+# FlowRateConstraint rows) and optional slacks, and registers its contribution to the
+# per-bus ActivePowerBalance expression. No Ohm's law / angles.
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -979,12 +932,9 @@ function construct_device!(
     return
 end
 
-"""
-ModelConstructStage for StaticBranch under NFANetworkModel.
-
-Applies only the branch flow rate limit — the transportation model has no Ohm's law
-or angle-difference constraint.
-"""
+# ModelConstructStage for StaticBranch under NFANetworkModel.
+# Applies only the branch flow rate limit — the transportation model has no Ohm's law
+# or angle-difference constraint.
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -1003,13 +953,10 @@ function construct_device!(
     return
 end
 
-"""
-ArgumentConstructStage for StaticBranchBounds under NFANetworkModel.
-
-Creates the FlowActivePowerVariable and registers its contribution to the per-bus
-ActivePowerBalance expression. The rating is enforced as variable bounds at creation
-(`_step_branch_variable_bounds`), so slacks cannot be priced and are rejected.
-"""
+# ArgumentConstructStage for StaticBranchBounds under NFANetworkModel.
+# Creates the FlowActivePowerVariable and registers its contribution to the per-bus
+# ActivePowerBalance expression. The rating is enforced as variable bounds at creation
+# (`_step_branch_variable_bounds`), so slacks cannot be priced and are rejected.
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -1036,13 +983,10 @@ end
 
 ################################## DCPLLNetworkModel branch constructors ##############
 
-"""
-ArgumentConstructStage for StaticBranch under DCPLLNetworkModel.
-
-Creates two directional flow variables (from-to and to-from), applies rating bounds via
-`_set_dcpll_flow_bounds!`, and registers each flow's contribution to ActivePowerBalance.
-No FlowActivePowerVariable — DCPLL uses the directional pair like ACP (active only).
-"""
+# ArgumentConstructStage for StaticBranch under DCPLLNetworkModel.
+# Creates two directional flow variables (from-to and to-from), applies rating bounds via
+# `_set_dcpll_flow_bounds!`, and registers each flow's contribution to ActivePowerBalance.
+# No FlowActivePowerVariable — DCPLL uses the directional pair like ACP (active only).
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -1089,12 +1033,9 @@ function construct_device!(
     return
 end
 
-"""
-ModelConstructStage for StaticBranch under DCPLLNetworkModel.
-
-Applies the DC Ohm's law on p_fr (NetworkFlowConstraint), the quadratic line-loss
-coupling p_fr + p_to >= r * p_fr^2 (NetworkLossConstraint), and angle-difference limits.
-"""
+# ModelConstructStage for StaticBranch under DCPLLNetworkModel.
+# Applies the DC Ohm's law on p_fr (NetworkFlowConstraint), the quadratic line-loss
+# coupling p_fr + p_to >= r * p_fr^2 (NetworkLossConstraint), and angle-difference limits.
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -1129,12 +1070,9 @@ function construct_device!(
     return
 end
 
-"""
-ArgumentConstructStage for StaticBranchBounds under DCPLLNetworkModel.
-
-Creates the two directional flow variables and applies the rating as variable bounds. As
-with StaticBranch, slacks and hard bounds are mutually exclusive enforcement styles.
-"""
+# ArgumentConstructStage for StaticBranchBounds under DCPLLNetworkModel.
+# Creates the two directional flow variables and applies the rating as variable bounds. As
+# with StaticBranch, slacks and hard bounds are mutually exclusive enforcement styles.
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -1178,14 +1116,11 @@ function construct_device!(
     return
 end
 
-"""
-ModelConstructStage for StaticBranchBounds under DCPLLNetworkModel.
-
-Applies the DC Ohm's law on p_fr (NetworkFlowConstraint), the quadratic line-loss
-coupling (NetworkLossConstraint), and angle-difference limits. The rating is a
-FlowRateConstraint row here rather than a variable bound, so
-`_step_branch_variable_bounds` opts DCPLL out of the StaticBranchBounds rating.
-"""
+# ModelConstructStage for StaticBranchBounds under DCPLLNetworkModel.
+# Applies the DC Ohm's law on p_fr (NetworkFlowConstraint), the quadratic line-loss
+# coupling (NetworkLossConstraint), and angle-difference limits. The rating is a
+# FlowRateConstraint row here rather than a variable bound, so
+# `_step_branch_variable_bounds` opts DCPLL out of the StaticBranchBounds rating.
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -1220,12 +1155,9 @@ function construct_device!(
     return
 end
 
-"""
-ArgumentConstructStage for StaticBranchBounds under DCPNetworkModel.
-
-Creates the FlowActivePowerVariable (with variable-level bounds set) and registers the
-branch flow contribution to the per-bus ActivePowerBalance expression.
-"""
+# ArgumentConstructStage for StaticBranchBounds under DCPNetworkModel.
+# Creates the FlowActivePowerVariable (with variable-level bounds set) and registers the
+# branch flow contribution to the per-bus ActivePowerBalance expression.
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -1253,9 +1185,7 @@ function construct_device!(
     return
 end
 
-"""
-ModelConstructStage for StaticBranchBounds under DCPNetworkModel.
-"""
+# ModelConstructStage for StaticBranchBounds under DCPNetworkModel.
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,

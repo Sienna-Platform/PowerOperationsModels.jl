@@ -88,9 +88,7 @@ function construct_device!(
     return
 end
 
-"""
-This function creates the arguments for the model for a full thermal dispatch formulation depending on combination of devices, device_formulation and system_formulation
-"""
+# Arguments for standard thermal unit commitment formulations (AC/reactive network).
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -225,9 +223,7 @@ _has_ramp_and_duration_constraints(::Type{<:AbstractThermalUnitCommitment}) = tr
 _has_ramp_and_duration_constraints(::Type{ThermalBasicUnitCommitment}) = false
 _has_ramp_and_duration_constraints(::Type{ThermalBasicCompactUnitCommitment}) = false
 
-"""
-This function creates the constraints for the model for a full thermal dispatch formulation depending on combination of devices, device_formulation and system_formulation
-"""
+# Constraints for standard and compact thermal unit commitment formulations (AC/reactive network).
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -340,9 +336,7 @@ function construct_device!(
     return
 end
 
-"""
-This function creates the arguments model for a full thermal dispatch formulation depending on combination of devices, device_formulation and system_formulation
-"""
+# Arguments for standard thermal unit commitment formulations (active-power network).
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -455,9 +449,7 @@ function construct_device!(
     return
 end
 
-"""
-This function creates the constraints for the model for a full thermal dispatch formulation depending on combination of devices, device_formulation and system_formulation
-"""
+# Constraints for standard and compact thermal unit commitment formulations (active-power network).
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -549,9 +541,7 @@ function construct_device!(
     return
 end
 
-"""
-This function creates the model for a full thermal dispatch formulation depending on combination of devices, device_formulation and system_formulation
-"""
+# Arguments for ThermalStandardDispatch (AC/reactive network).
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -651,9 +641,7 @@ function construct_device!(
     return
 end
 
-"""
-This function creates the model for a full thermal dispatch formulation depending on combination of devices, device_formulation and system_formulation
-"""
+# Constraints for ThermalStandardDispatch and ThermalCompactDispatch (AC/reactive network).
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -703,9 +691,7 @@ function construct_device!(
     return
 end
 
-"""
-This function creates the arguments for the model for a full thermal dispatch formulation depending on combination of devices, device_formulation and system_formulation
-"""
+# Arguments for ThermalStandardDispatch (active-power network).
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -790,9 +776,7 @@ function construct_device!(
     return
 end
 
-"""
-This function creates the constraints for the model for a full thermal dispatch formulation depending on combination of devices, device_formulation and system_formulation
-"""
+# Constraints for ThermalStandardDispatch and ThermalCompactDispatch (active-power network).
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,

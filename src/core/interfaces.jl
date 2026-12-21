@@ -7,9 +7,84 @@ _to_string(::Type{IOM.ArgumentConstructStage}) = "ArgumentConstructStage"
 _to_string(::Type{IOM.ModelConstructStage}) = "ModelConstructStage"
 
 """
-Fallback for [`construct_device!`](@ref) at `ArgumentConstructStage` and
-`ModelConstructStage` for a [`DeviceModel`](@ref) and [`NetworkModel`](@ref) into an
-[`OptimizationContainer`](@ref).
+    construct_device!(
+        container::OptimizationContainer,
+        sys::PowerSystems.System,
+        stage::ConstructStage,
+        model::DeviceModel{D, F},
+        network_model::NetworkModel{S},
+    )
+
+Build the optimization model contributions for all available components of type
+`D <:` [`PowerSystems.Device`](@extref) under formulation `F <:`
+[`AbstractDeviceFormulation`](@ref) and network formulation `S <:`
+[`AbstractNetworkModel`](@ref).
+
+Model construction runs in two stages:
+- `ArgumentConstructStage()`: creates decision variables, parameters, expressions
+  (such as [`ActivePowerBalance`](@ref) contributions), and feedforward arguments.
+- `ModelConstructStage()`: adds device constraints (via [`add_constraints!`](@ref)),
+  feedforward constraints, objective function terms (via [`add_to_objective_function!`](@ref)),
+  and dual variable hooks.
+
+Implement methods for both stages when defining a custom [`AbstractDeviceFormulation`](@ref).
+The fallback throws an error if a `(D, F, stage)` combination is not implemented.
+
+# Arguments
+- `container::OptimizationContainer`: target optimization container holding variables,
+  parameters, expressions, and constraints.
+- `sys::PowerSystems.System`: [`PowerSystems.System`](@extref) providing component data
+  and time series.
+- `stage`: `ArgumentConstructStage()` or `ModelConstructStage()`.
+- `model::DeviceModel{D, F}`: [`DeviceModel`](@ref) pairing component type `D` with
+  formulation `F`.
+- `network_model::NetworkModel{S}`: [`NetworkModel`](@ref) specifying the transmission
+  network formulation `S`.
+
+# Examples
+```julia
+struct MyThermalFormulation <: AbstractThermalDispatchFormulation end
+
+function PowerOperationsModels.construct_device!(
+    container::OptimizationContainer,
+    sys::PowerSystems.System,
+    ::ArgumentConstructStage,
+    model::DeviceModel{T, MyThermalFormulation},
+    network_model::NetworkModel{<:AbstractActivePowerModel},
+) where {T <: PowerSystems.ThermalGen}
+    devices = get_device_cache(model)
+    add_variables!(container, ActivePowerVariable, devices, MyThermalFormulation)
+    add_to_expression!(
+        container,
+        ActivePowerBalance,
+        ActivePowerVariable,
+        devices,
+        model,
+        network_model,
+    )
+    return
+end
+
+function PowerOperationsModels.construct_device!(
+    container::OptimizationContainer,
+    sys::PowerSystems.System,
+    ::ModelConstructStage,
+    model::DeviceModel{T, MyThermalFormulation},
+    network_model::NetworkModel{<:AbstractActivePowerModel},
+) where {T <: PowerSystems.ThermalGen}
+    devices = get_device_cache(model)
+    add_constraints!(
+        container,
+        ActivePowerVariableLimitsConstraint,
+        ActivePowerVariable,
+        devices,
+        model,
+        network_model,
+    )
+    add_to_objective_function!(container, devices, model, get_network_formulation(network_model))
+    return
+end
+```
 """
 function construct_device!(
     ::IOM.OptimizationContainer,
@@ -30,9 +105,77 @@ function construct_device!(
 end
 
 """
-Fallback for [`construct_service!`](@ref) at `ArgumentConstructStage` and
-`ModelConstructStage` for a [`ServiceModel`](@ref) and [`NetworkModel`](@ref) into an
-[`OptimizationContainer`](@ref).
+    construct_service!(
+        container::OptimizationContainer,
+        sys::PowerSystems.System,
+        stage::ConstructStage,
+        model::ServiceModel{S, F},
+        devices_template::Dict{Symbol, DeviceModel},
+        incompatible_device_types::Set{<:DataType},
+        network_model::NetworkModel{N},
+    )
+
+Build the optimization model contributions for all available services of type
+`S <:` [`PowerSystems.Service`](@extref) under formulation `F <:`
+[`AbstractServiceFormulation`](@ref) and network formulation `N <:`
+[`AbstractNetworkModel`](@ref).
+
+Model construction runs in two stages after device arguments/models are constructed:
+- `ArgumentConstructStage()`: creates service variables (such as
+  [`ActivePowerReserveVariable`](@ref)), parameters, and reserve range expression updates.
+- `ModelConstructStage()`: adds service constraints (such as [`RequirementConstraint`](@ref)),
+  objective function terms, and dual variable hooks.
+
+Implement methods for both stages when defining a custom [`AbstractServiceFormulation`](@ref).
+The fallback throws an error if an `(S, F, stage)` combination is not implemented.
+
+# Arguments
+- `container::OptimizationContainer`: target optimization container holding variables,
+  parameters, expressions, and constraints.
+- `sys::PowerSystems.System`: [`PowerSystems.System`](@extref) providing service and
+  contributing device data.
+- `stage`: `ArgumentConstructStage()` or `ModelConstructStage()`.
+- `model::ServiceModel{S, F}`: [`ServiceModel`](@ref) pairing service type `S` with
+  formulation `F`.
+- `devices_template::Dict{Symbol, DeviceModel}`: map of device model names to
+  [`DeviceModel`](@ref) entries from the [`PowerOperationsProblemTemplate`](@ref).
+- `incompatible_device_types::Set{<:DataType}`: device types whose formulations cannot
+  contribute to services (for example, `FixedOutput`).
+- `network_model::NetworkModel{N}`: [`NetworkModel`](@ref) specifying the transmission
+  network formulation `N`.
+
+# Examples
+```julia
+struct MyReserveFormulation <: AbstractReservesFormulation end
+
+function PowerOperationsModels.construct_service!(
+    container::OptimizationContainer,
+    sys::PowerSystems.System,
+    ::ArgumentConstructStage,
+    model::ServiceModel{SR, MyReserveFormulation},
+    devices_template::Dict{Symbol, DeviceModel},
+    incompatible_device_types::Set{<:DataType},
+    ::NetworkModel{<:AbstractNetworkModel},
+) where {SR <: PowerSystems.Reserve}
+    services = get_available_components(model, sys)
+    # Create service variables, parameters, and reserve range expression contributions.
+    return
+end
+
+function PowerOperationsModels.construct_service!(
+    container::OptimizationContainer,
+    sys::PowerSystems.System,
+    ::ModelConstructStage,
+    model::ServiceModel{SR, MyReserveFormulation},
+    devices_template::Dict{Symbol, DeviceModel},
+    incompatible_device_types::Set{<:DataType},
+    ::NetworkModel{<:AbstractNetworkModel},
+) where {SR <: PowerSystems.Reserve}
+    services = get_available_components(model, sys)
+    # Add service requirement constraints, objective terms, and duals.
+    return
+end
+```
 """
 function construct_service!(
     ::IOM.OptimizationContainer,
