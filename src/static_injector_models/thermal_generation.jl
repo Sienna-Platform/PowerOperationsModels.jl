@@ -398,7 +398,7 @@ _scheduled_power_variable(::Type{<:AbstractCompactUnitCommitment}) =
     PowerAboveMinimumVariable
 
 """
-Semicontinuous range constraints for thermal dispatch formulations
+Semicontinuous range constraints for [`AbstractThermalDispatchFormulation`](@ref) formulations.
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -434,7 +434,7 @@ function get_min_max_bounds(
 end
 
 """
-Semicontinuous range constraints for unit commitment formulations
+Semicontinuous range constraints for [`AbstractThermalUnitCommitment`](@ref) formulations.
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -1530,7 +1530,8 @@ end
 
 # plain commitment ramping limits: semicontinuous with ActivePowerVariable.
 """
-This function adds the ramping limits of generators when there are CommitmentVariables
+This function adds the ramping limits of generators with commitment variables under
+[`AbstractThermalUnitCommitment`](@ref).
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -1726,16 +1727,15 @@ _start_stage_meta(::Type{HotStartVariable}) = "hot"
 _start_stage_meta(::Type{WarmStartVariable}) = "warm"
 
 @doc raw"""
-Constructs contraints for different types of starts based on generator down-time
+Constructs constraints for different types of starts based on generator down-time:
 
-# Equations
-for t in time_limits[s+1]:T
+```math
+\delta^{s}(t) \leq \sum_{i = TS^{s}_{g}}^{TS^{s+1}_{g} - 1} x^{\text{stop}}(t - i), \quad \forall t \in \{TS^{s+1}_{g}, \ldots, T\}
+```
 
-``` var_starts[name, s, t] <= sum( var_stop[name, t-i] for i in time_limits[s]:(time_limits[s+1]-1)  ```
-
-# LaTeX
-
-``  δ^{s}(t)  \leq \sum_{i=TS^{s}_{g}}^{TS^{s+1}_{g}} x^{stop}(t-i) ``
+where ``\delta^{s}(t)`` is the start variable for stage ``s`` ([`HotStartVariable`](@ref) or
+[`WarmStartVariable`](@ref)), ``x^{\text{stop}}`` is [`StopVariable`](@ref), and
+``TS^{s}_{g}`` is the start time limit for stage ``s`` of generator ``g``.
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -1808,17 +1808,14 @@ function _add_startup_temperature_device_rows!(
 end
 
 @doc raw"""
+Constructs constraints that restrict devices to one type of start at a time:
 
-Constructs contraints that restricts devices to one type of start at a time
+```math
+\sum_{s=1}^{S_g} \delta^{s}(t) = x^{\text{start}}(t)
+```
 
-# Equations
-
-``` sum(var_starts[name, s, t] for s in starts) = var_start[name, t]  ```
-
-# LaTeX
-
-``  \sum^{S_g}_{s=1} δ^{s}(t)  \eq  x^{start}(t) ``
-
+where ``S_g`` is the number of start stages for generator ``g``, ``\delta^{s}(t)`` is the
+start variable for stage ``s``, and ``x^{\text{start}}(t)`` is [`StartVariable`](@ref).
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -1869,20 +1866,19 @@ function _add_used_start_stage!(
 end
 
 @doc raw"""
-Constructs contraints that restricts devices to one type of start at a time
+Constructs initial-condition startup constraints linking each start stage to the cumulative
+offline duration for ``t \in \{1, \ldots, TS^{s+1}_{g} - 1\}``:
 
-# Equations
-ub:
-``` (time_limits[st+1]-1)*δ^{s}(t) + (1 - δ^{s}(t)) * M_VALUE >= sum(1-varbin[name, i]) for i in 1:t) + initial_condition_offtime  ```
-lb:
-``` time_limits[st]*δ^{s}(t) =< sum(1-varbin[name, i]) for i in 1:t) + initial_condition_offtime  ```
+```math
+\begin{aligned}
+(TS^{s+1}_{g} - 1)\,\delta^{s}(t) + (1 - \delta^{s}(t))\,M &\geq \sum_{i=1}^{t} \left(1 - x^{\text{status}}(i)\right) + DT_{g}^{0} \\
+TS^{s}_{g}\,\delta^{s}(t) &\leq \sum_{i=1}^{t} \left(1 - x^{\text{status}}(i)\right) + DT_{g}^{0}
+\end{aligned}
+```
 
-# LaTeX
-
-`` TS^{s+1}_{g} δ^{s}(t) + (1-δ^{s}(t)) M_VALUE   \geq  \sum^{t}_{i=1} x^{status}(i)  +  DT_{g}^{0}  \forall t \in \{1, \ldots,  TS^{s+1}_{g} - 1\}``
-
-`` TS^{s}_{g} δ^{s}(t) \leq  \sum^{t}_{i=1} x^{status}(i)  +  DT_{g}^{0}  \forall t \in \{1, \ldots,  TS^{s+1}_{g} - 1\}``
-
+where ``\delta^{s}(t)`` is the start variable for stage ``s``, ``x^{\text{status}}(i)`` is
+[`OnVariable`](@ref), ``DT_{g}^{0}`` is the initial offline duration, ``TS^{s}_{g}`` is the
+start time limit for stage ``s``, and ``M`` is the big-M constant (`M_VALUE`).
 """
 function add_constraints!(
     container::OptimizationContainer,

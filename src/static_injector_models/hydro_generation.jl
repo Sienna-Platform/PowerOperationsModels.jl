@@ -1230,7 +1230,7 @@ function _add_ramp_slack_costs!(
 end
 
 """
-Add power variable limits constraints for abstract hydro unit commitment formulations
+Add power variable limits constraints for `AbstractHydroUnitCommitment` formulations.
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -1247,7 +1247,7 @@ function add_constraints!(
 end
 
 """
-Add power variable limits constraints for abstract hydro dispatch formulations
+Add power variable limits constraints for `AbstractHydroDispatchFormulation` formulations.
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -1712,11 +1712,14 @@ function _add_hydro_budget_rows!(
     return
 end
 
-"""
-This function define the budget constraint for the
-energy budget formulation of a run-of-river unit, dispatch or commitment. The budget series
-is energy per time step, and the slack is energy per budget window.
-`` sum(P[t] * Δt) <= sum(Budget[t]) + slack ``
+@doc raw"""
+Defines the budget constraint for the energy budget formulation of a run-of-river unit
+(dispatch or commitment). The budget series is energy per time step, and the slack is energy
+per budget window:
+
+```math
+\sum_{t} P_t \, \Delta t \leq \sum_{t} \text{Budget}_t + \text{slack}
+```
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -1747,16 +1750,22 @@ function add_constraints!(
     return
 end
 
-"""
-This function define the budget constraint for the
-reservoir energy budget formulation. The budget series is energy per time step, and it
-caps the water energy drawn from the reservoir (`TotalHydroPowerReservoirOutgoing`): each
-downstream turbine and pump-turbine draws `P / η`. A pump-turbine that pumps water out of the
-reservoir draws `η_pump * P_pump` only when its head reservoir is not in the model. When its
-head reservoir is in the model, the two reservoirs are in one cascade and the pumping is a
-transfer in the cascade: it does not count against the budget. Spillage does not count against
-the budget. The slack is energy per budget window.
-`` sum(Δt * (sum(P[u, t] / η[u]) + sum(η_pump[k] * P_pump[k, t] for k with head outside the model))) <= sum(Budget[t]) + slack ``
+@doc raw"""
+Defines the budget constraint for the reservoir energy budget formulation. The budget series
+is energy per time step, and it caps the water energy drawn from the reservoir
+(`TotalHydroPowerReservoirOutgoing`): each downstream turbine and pump-turbine draws
+``P_u / \eta_u``. A pump-turbine that pumps water out of the reservoir draws
+``\eta_k^{\text{pump}} p_{k,t}^{\text{pump}}`` only when its head reservoir is not in the
+model. When its head reservoir is in the model, the two reservoirs are in one cascade and the
+pumping is a transfer in the cascade: it does not count against the budget. Spillage does not
+count against the budget. The slack is energy per budget window:
+
+```math
+\sum_{t} \Delta t \left( \sum_{u} \frac{P_{u,t}}{\eta_u} + \sum_{k \in \mathcal{K}_{\text{ext}}} \eta_k^{\text{pump}} p_{k,t}^{\text{pump}} \right) \leq \sum_{t} \text{Budget}_t + \text{slack}
+```
+
+where ``\mathcal{K}_{\text{ext}}`` is the set of pump-turbines drawing from the reservoir
+whose head reservoir is outside the model.
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -1788,10 +1797,14 @@ function add_constraints!(
     return
 end
 
-"""
-This function define the budget constraint for the
-active power budget formulation.
-`` sum(f[t]) <= Budget ``, per `hydro_budget_interval` window.
+@doc raw"""
+Defines the budget constraint for the water budget formulation:
+
+```math
+\sum_{t} f_t \leq \text{Budget}
+```
+
+per `hydro_budget_interval` window.
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -2085,8 +2098,11 @@ end
 """
 This function defines the relationship between turbined flow and power produced with a
 constant head: `p = eta * rho * g * conversion_factor * sum(h * q) / (1e6 * base_power)`,
-with `eta = HydroTurbine.efficiency`, `h` the net head of each head reservoir above
-`powerhouse_elevation` and `p` per unit on the system base.
+with `eta` from
+[`PowerSystems.get_efficiency`](@extref PowerSystems PowerSystems.get_efficiency-Tuple{HydroTurbine})
+on [`PowerSystems.HydroTurbine`](@extref), `h` the net head of each head reservoir above
+[`PowerSystems.get_powerhouse_elevation`](@extref PowerSystems PowerSystems.get_powerhouse_elevation-Tuple{HydroTurbine}),
+and `p` per unit on the system base.
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -2218,7 +2234,9 @@ end
 """
 This function defines the relationship between turbined flow and power produced:
 `p = eta * rho * g * conversion_factor * sum((h - powerhouse_elevation) * q) / (1e6 * base_power)`,
-with `eta = HydroTurbine.efficiency` and `p` per unit on the system base.
+with `eta` from
+[`PowerSystems.get_efficiency`](@extref PowerSystems PowerSystems.get_efficiency-Tuple{HydroTurbine})
+on [`PowerSystems.HydroTurbine`](@extref) and `p` per unit on the system base.
 The flow times head product is bridged to IOM's approximation API through
 `_turbine_bilinear_config`: exact by default (an NLP) or a tolerance-driven
 MILP approximation under a linearizing scheme.

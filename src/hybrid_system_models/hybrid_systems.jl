@@ -851,7 +851,7 @@ end
 """
 Range constraint on the thermal subcomponent's active power, accounting for
 up/down reserve allocations. Mirrors HSS `ThermalReserveLimit` (HSS
-add_constraints.jl:1495–1506).
+`add_constraints.jl:1495–1506`).
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -975,7 +975,7 @@ end
 
 """
 Cap renewable subcomponent power at the time-series-derived available output
-(0 ≤ p_renewable[t] ≤ multiplier · ts[t]).
+(`0 ≤ p_renewable[t] ≤ multiplier · ts[t]`).
 """
 function add_constraints!(
     container::OptimizationContainer,
