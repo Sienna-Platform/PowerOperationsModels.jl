@@ -146,12 +146,12 @@ at time ``t``, ``\\mathcal{U}_r^\\text{up,ext}`` is the set of available upstrea
 whose head reservoir is not modeled in the same cascade (power ``p_{u,t}`` from
 [`ActivePowerVariable`](@ref), turbine efficiency ``\\eta_u`` from
 [`PowerSystems.get_efficiency`](@extref PowerSystems PowerSystems.get_efficiency-Tuple{HydroTurbine})
-or [`PowerSystems.get_efficiency`](@extref PowerSystems PowerSystems.get_efficiency-Tuple{HydroPumpTurbine})`.turbine`),
+or the `.turbine` field of [`PowerSystems.get_efficiency`](@extref PowerSystems PowerSystems.get_efficiency-Tuple{HydroPumpTurbine})),
 ``\\mathcal{K}_r^\\text{dn}`` is the set of available downstream
 [`PowerSystems.HydroPumpTurbine`](@extref) units pumping into ``r`` (power
 ``p_{k,t}^\\text{pump}`` from [`ActivePowerPumpVariable`](@ref), pump efficiency
-``\\eta_k^\\text{pump}`` from
-[`PowerSystems.get_efficiency`](@extref PowerSystems PowerSystems.get_efficiency-Tuple{HydroPumpTurbine})`.pump`),
+``\\eta_k^\\text{pump}`` from the `.pump` field of
+[`PowerSystems.get_efficiency`](@extref PowerSystems PowerSystems.get_efficiency-Tuple{HydroPumpTurbine})),
 and ``T`` is the horizon length.
 """
 struct TotalHydroPowerReservoirIncoming <: ExpressionType end
@@ -170,12 +170,12 @@ where ``p_{r,t}^\\text{out}`` is the total energy-equivalent power drawn from re
 [`PowerSystems.HydroTurbine`](@extref) and [`PowerSystems.HydroPumpTurbine`](@extref) units
 (power ``p_{u,t}`` from [`ActivePowerVariable`](@ref), turbine efficiency ``\\eta_u`` from
 [`PowerSystems.get_efficiency`](@extref PowerSystems PowerSystems.get_efficiency-Tuple{HydroTurbine})
-or [`PowerSystems.get_efficiency`](@extref PowerSystems PowerSystems.get_efficiency-Tuple{HydroPumpTurbine})`.turbine`),
+or the `.turbine` field of [`PowerSystems.get_efficiency`](@extref PowerSystems PowerSystems.get_efficiency-Tuple{HydroPumpTurbine})),
 ``\\mathcal{K}_r^\\text{up,ext}`` is the set of available upstream
 [`PowerSystems.HydroPumpTurbine`](@extref) units pumping out of ``r`` whose head reservoir
 is not modeled in the same cascade (power ``p_{k,t}^\\text{pump}`` from
-[`ActivePowerPumpVariable`](@ref), pump efficiency ``\\eta_k^\\text{pump}`` from
-[`PowerSystems.get_efficiency`](@extref PowerSystems PowerSystems.get_efficiency-Tuple{HydroPumpTurbine})`.pump`),
+[`ActivePowerPumpVariable`](@ref), pump efficiency ``\\eta_k^\\text{pump}`` from the `.pump`
+field of [`PowerSystems.get_efficiency`](@extref PowerSystems PowerSystems.get_efficiency-Tuple{HydroPumpTurbine})),
 and ``T`` is the horizon length.
 """
 struct TotalHydroPowerReservoirOutgoing <: ExpressionType end

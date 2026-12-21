@@ -114,7 +114,7 @@ supports_component_subset(::Type{<:AbstractAffectFeedforward}) = false
 """
     get_feedforward_components(ff::AbstractAffectFeedforward)
 
-The [`InfrastructureSystems.ComponentSelector`](@extref) that selects the components `ff`
+The [`PowerSystems.ComponentSelector`](@extref PowerSystems InfrastructureSystems.ComponentSelector) that selects the components `ff`
 applies to. A feedforward that does not apply to a subset of components selects every
 component of its type.
 """
@@ -404,7 +404,7 @@ where ``x_{d,t}`` is the affected variable for device ``d`` at time ``t``, ``p_{
   - `source::Type{T}`: `VariableType` or `AuxVariableType` naming the quantity in the system state that the feedforward reads.
   - `affected_values::Vector{DataType}`: variable types on which the upper bound is applied.
   - `add_slacks::Bool = false`: add [`UpperBoundFeedForwardSlack`](@ref) variables to relax the upper bound constraint.
-  - `components::InfrastructureSystems.ComponentSelector = PowerSystems.make_selector(component_type)`: [`InfrastructureSystems.ComponentSelector`](@extref) selecting the components the feedforward applies to. Must select components of `component_type` only; building errors if a named component does not exist in the system.
+  - `components::PowerSystems.ComponentSelector = PowerSystems.make_selector(component_type)`: [`PowerSystems.ComponentSelector`](@extref PowerSystems InfrastructureSystems.ComponentSelector) (built with [`PowerSystems.make_selector`](@extref PowerSystems InfrastructureSystems.make_selector)) selecting the components the feedforward applies to. Must select components of `component_type` only; building errors if a named component does not exist in the system.
 """
 struct UpperBoundFeedforward <: AbstractAffectFeedforward
     optimization_container_key::OptimizationContainerKey
@@ -470,7 +470,7 @@ where ``x_{d,t}`` is the affected variable for device ``d`` at time ``t``, ``p_{
   - `source::Type{T}`: `VariableType` or `AuxVariableType` naming the quantity in the system state that the feedforward reads.
   - `affected_values::Vector{DataType}`: variable types on which the lower bound is applied.
   - `add_slacks::Bool = false`: add [`LowerBoundFeedForwardSlack`](@ref) variables to relax the lower bound constraint.
-  - `components::InfrastructureSystems.ComponentSelector = PowerSystems.make_selector(component_type)`: [`InfrastructureSystems.ComponentSelector`](@extref) selecting the components the feedforward applies to. Must select components of `component_type` only; building errors if a named component does not exist in the system.
+  - `components::PowerSystems.ComponentSelector = PowerSystems.make_selector(component_type)`: [`PowerSystems.ComponentSelector`](@extref PowerSystems InfrastructureSystems.ComponentSelector) (built with [`PowerSystems.make_selector`](@extref PowerSystems InfrastructureSystems.make_selector)) selecting the components the feedforward applies to. Must select components of `component_type` only; building errors if a named component does not exist in the system.
 """
 struct LowerBoundFeedforward <: AbstractAffectFeedforward
     optimization_container_key::OptimizationContainerKey
@@ -601,7 +601,7 @@ function _check_semicontinuous_conflict(
 end
 
 """
-Whether `model` carries a `SemiContinuousFeedforward` whose affected values include `T`.
+Whether `model` carries a [`SemiContinuousFeedforward`](@ref) whose affected values include `T`.
 
 Device formulations use this to suppress their own range constraints: when the
 commitment status arrives as a parameter read from the system state, the semicontinuous
@@ -625,9 +625,9 @@ function has_semicontinuous_feedforward(
 end
 
 """
-Whether `model` carries any `SemiContinuousFeedforward` at all, regardless of which
+Whether `model` carries any [`SemiContinuousFeedforward`](@ref) at all, regardless of which
 variables it affects. The commitment status then arrives as a variable-valued parameter,
-so formulations must not also build a float-valued `OnStatusParameter` for it.
+so formulations must not also build a float-valued [`OnStatusParameter`](@ref) for it.
 """
 function has_semicontinuous_feedforward(model::DeviceModel)::Bool
     return any(
@@ -638,9 +638,9 @@ end
 
 """
 The variable a device formulation schedules power through. Most formulations schedule
-`ActivePowerVariable` directly; compact formulations schedule `PowerAboveMinimumVariable`
-instead, so a `SemiContinuousFeedforward` attached to one of those must be checked against
-`PowerAboveMinimumVariable`, not the default.
+[`ActivePowerVariable`](@ref) directly; compact formulations schedule [`PowerAboveMinimumVariable`](@ref)
+instead, so a [`SemiContinuousFeedforward`](@ref) attached to one of those must be checked against
+[`PowerAboveMinimumVariable`](@ref), not the default.
 """
 _scheduled_power_variable(::Type{<:AbstractDeviceFormulation}) = ActivePowerVariable
 
@@ -671,7 +671,7 @@ x_{d,t} = m_{d,t} \, s_{d,t} \, p_{d,t}
 ```
 
 where ``x_{d,t}`` is the affected variable for device ``d`` at time ``t``, ``p_{d,t}`` is
-the `FixValueParameter` value, ``m_{d,t}`` is its parameter multiplier, and
+the [`FixValueParameter`](@ref) value, ``m_{d,t}`` is its parameter multiplier, and
 ``s_{d,t} \in \{0, 1\}`` is the device's in-service status.
 This is the only feedforward that accepts either a `ParameterType` or a `VariableType` as
 an affected value.
@@ -682,7 +682,7 @@ an affected value.
   - `source::Type{T}`: `VariableType` or `AuxVariableType` naming the quantity in the system state that the feedforward reads.
   - `affected_values::Vector{DataType}`: variable or parameter types on which the fixed value is applied.
   - `meta`: meta of the source and affected containers, for a variable stored once per tag (e.g. the `"from"` and `"to"` [`RegulatedVoltageMagnitude`](@ref) of a VSC line). Attach one feedforward per tag; each gets its own parameter and constraint.
-  - `components::InfrastructureSystems.ComponentSelector = PowerSystems.make_selector(component_type)`: [`InfrastructureSystems.ComponentSelector`](@extref) selecting the components the feedforward applies to. Must select components of `component_type` only; building errors if a named component does not exist in the system.
+  - `components::PowerSystems.ComponentSelector = PowerSystems.make_selector(component_type)`: [`PowerSystems.ComponentSelector`](@extref PowerSystems InfrastructureSystems.ComponentSelector) (built with [`PowerSystems.make_selector`](@extref PowerSystems InfrastructureSystems.make_selector)) selecting the components the feedforward applies to. Must select components of `component_type` only; building errors if a named component does not exist in the system.
 """
 struct FixValueFeedforward <: AbstractAffectFeedforward
     optimization_container_key::OptimizationContainerKey
@@ -815,7 +815,7 @@ _affected_type_description(::Type{WaterLevelBudgetFeedforward}) = "ParameterType
 _checks_source_conflict(::Type{WaterLevelBudgetFeedforward}) = ChecksSourceConflict()
 
 """
-Whether `model` carries a `WaterLevelBudgetFeedforward`.
+Whether `model` carries a [`WaterLevelBudgetFeedforward`](@ref).
 """
 function has_waterbudget_feedforward(model::DeviceModel)::Bool
     return any(

@@ -448,7 +448,7 @@ affected variable to a quantity read from the system state.
 ```
 
 where ``\\text{AffectedVariable}_t`` is the constrained variable,
-``\\text{SourceVariableParameter}_t`` is `FixValueParameter`, ``m_t`` is its
+``\\text{SourceVariableParameter}_t`` is [`FixValueParameter`](@ref), ``m_t`` is its
 parameter multiplier (times component availability when status-gated), and ``T`` is the
 number of time steps in the horizon.
 """
@@ -603,22 +603,24 @@ Supertype for the constraints a controlled transformer circuit imposes, one per
 """
 abstract type TransformerControlConstraint <: ConstraintType end
 """
-Imposed by transformer circuits with `VOLTAGE` control on a branch formulation with controls
+Imposed by [`PowerSystems.TransformerCircuit`](@extref)s with `VOLTAGE` control on a branch formulation with controls
 enabled, constraining the regulated bus voltage magnitude to the transformer's control band:
 
 ```math
 V_b^\\text{ctrl,min} \\le v_{n(b),t} \\le V_b^\\text{ctrl,max}, \\quad \\forall t \\in \\{1,\\dots,T\\}
 ```
 
-where ``v_{n(b),t}`` is [`VoltageMagnitude`](@ref) at the regulated bus ``n(b)`` (or
+where ``v_{n(b),t}`` is [`VoltageMagnitude`](@ref) at the regulated bus ``n(b)``
+([`PowerSystems.get_regulated_bus`](@extref)) (or
 ``v_{r,n(b),t}^2 + v_{i,n(b),t}^2`` with squared bounds using [`VoltageReal`](@ref) and
 [`VoltageImaginary`](@ref) under [`ACRNetworkModel`](@ref) / [`IVRNetworkModel`](@ref)),
 ``V_b^\\text{ctrl,min}, V_b^\\text{ctrl,max}`` are the transformer's voltage control band
-limits, and ``T`` is the number of time steps in the horizon.
+limits ([`PowerSystems.get_controlled_voltage_limits`](@extref)), and ``T`` is the number of
+time steps in the horizon.
 """
 struct VoltageControlConstraint <: TransformerControlConstraint end
 """
-Imposed by transformer circuits with `REACTIVE_POWER_FLOW` control on a branch formulation
+Imposed by [`PowerSystems.TransformerCircuit`](@extref)s with `REACTIVE_POWER_FLOW` control on a branch formulation
 with controls enabled. The lower and upper rows of the target band are stored under the meta
 `"lb"` and `"ub"`, one row per circuit and time step:
 
@@ -628,14 +630,15 @@ Q_b^\\text{ctrl,min} \\le q_{b,t}^\\text{ft} \\le Q_b^\\text{ctrl,max}, \\quad \
 
 where ``q_{b,t}^\\text{ft}`` is [`FlowReactivePowerFromToVariable`](@ref),
 ``Q_b^\\text{ctrl,min}, Q_b^\\text{ctrl,max}`` are the transformer's reactive-power control
-band limits, and ``T`` is the number of time steps in the horizon. At a step where the limit
+band limits ([`PowerSystems.get_controlled_reactive_power_flow_limits`](@extref)), and ``T``
+is the number of time steps in the horizon. At a step where the limit
 does not apply (the circuit is out, another entry carries the arc's flow, or the arc lies on
 an island without a reference bus), the row holds no flow term, binds nothing, and reports a
 zero dual.
 """
 struct ReactivePowerFlowControlConstraint <: TransformerControlConstraint end
 """
-Imposed by transformer circuits with `ACTIVE_POWER_FLOW` control on a branch formulation with
+Imposed by [`PowerSystems.TransformerCircuit`](@extref)s with `ACTIVE_POWER_FLOW` control on a branch formulation with
 controls enabled. The lower and upper rows of the target band are stored under the meta
 `"lb"` and `"ub"`, one row per circuit and time step:
 
@@ -647,7 +650,8 @@ where ``f_{b,t}`` is the branch's active-power flow ([`BThetaBranchFlow`](@ref),
 [`PTDFBranchFlow`](@ref), [`FlowActivePowerVariable`](@ref), or
 [`FlowActivePowerFromToVariable`](@ref) depending on the network and branch formulation),
 ``P_b^\\text{ctrl,min}, P_b^\\text{ctrl,max}`` are the transformer's active-power control
-band limits, and ``T`` is the number of time steps in the horizon. At a step where the limit
+band limits ([`PowerSystems.get_controlled_active_power_flow_limits`](@extref)), and ``T``
+is the number of time steps in the horizon. At a step where the limit
 does not apply (the circuit is out, another entry carries the arc's flow, or the arc lies on
 an island without a reference bus), the row holds no flow term, binds nothing, and reports a
 zero dual.
@@ -816,8 +820,12 @@ where ``\\text{MODF}_{m,c}`` is the [`PowerNetworkMatrices.VirtualMODF`](@extref
 monitored arc ``m`` under contingency ``c``, ``p_{j,t}`` is the net nodal active-power
 injection at bus ``j`` at time step ``t``, ``\\sum_j \\text{MODF}_{m,c,j} \\cdot p_{j,t}``
 is [`PostContingencyBranchFlow`](@ref), ``R_m`` is the branch emergency rating
-([`PostContingencyBranchRatingTimeSeriesParameter`](@ref) or static rating on system base),
-and ``T`` is the number of time steps in the horizon.
+([`PostContingencyBranchRatingTimeSeriesParameter`](@ref) or static
+[`PowerSystems.get_rating_b`](@extref PowerSystems PowerSystems.get_rating_b-Tuple{Line}) on
+system base, with fallbacks to
+[`PowerSystems.get_rating`](@extref PowerSystems PowerSystems.get_rating-Tuple{Line}) when
+`rating_b` is `0` or unset, and equivalent emergency ratings for `PowerNetworkMatrices`
+parallel-branch aggregations), and ``T`` is the number of time steps in the horizon.
 """
 struct PostContingencyFlowRateConstraint <: PostContingencyConstraintType end
 
@@ -877,8 +885,9 @@ Operational flow limit of a branch in one direction, in addition to its thermal 
 
 where ``f_{b,t}^\\text{ft}`` and ``f_{b,t}^\\text{tf}`` are the branch active-power flows
 measured at the sending end of each direction, ``F_b^\\text{op,ft}`` and ``F_b^\\text{op,tf}``
-are the `max` of the device's `operational_flow_limit` in each direction (tightened by the
-thermal rating), and ``T`` is the number of time steps in the horizon.
+are the `.max` field of the device's
+[`PowerSystems.get_operational_flow_limit`](@extref PowerSystems PowerSystems.get_operational_flow_limit-Tuple{Line})
+in each direction (tightened by the thermal rating), and ``T`` is the number of time steps in the horizon.
 """
 struct OperationalFlowLimitConstraint <: ConstraintType end
 
@@ -923,7 +932,8 @@ where ``r_{d,t}`` is [`ActivePowerReserveVariable`](@ref), ``u_{d,t}^\\text{th}`
 [`OnVariable`](@ref), ``\\mathcal{D}_s`` is the set of devices contributing to reserve
 service ``s``, ``T`` is the number of time steps in the horizon, ``\\text{TF}`` is
 [`PowerSystems.get_time_frame`](@extref PowerSystems PowerSystems.get_time_frame-Tuple{VariableReserveNonSpinning}) in minutes, ``T^\\text{su}_d`` is
-`switching_times.up` in minutes for thermal units (or `0` when absent or for hydro units),
+the `.up` field of [`PowerSystems.get_switching_times`](@extref PowerSystems PowerSystems.get_switching_times-Tuple{ThermalStandard})
+in minutes for thermal units (or `0` when absent or for hydro units),
 ``P^\\text{min}_d, P^\\text{max}_d`` are [`PowerSystems.get_active_power_limits`](@extref PowerSystems PowerSystems.get_active_power_limits-Tuple{ThermalStandard}),
 and ``R^\\text{up}_d`` is the ramp-up limit from [`PowerSystems.get_ramp_limits`](@extref PowerSystems PowerSystems.get_ramp_limits-Tuple{ThermalStandard})
 in system units per minute (a unit without a ramp limit gets ``P^\\text{max}_d``).
@@ -946,7 +956,7 @@ where ``v_{g,t}`` is [`StartVariable`](@ref), ``S_g`` is the number of startup s
 """
 struct StartTypeConstraint <: ConstraintType end
 """
-Struct to create the start-up initial condition constraints for ThermalMultiStart.
+Struct to create the start-up initial condition constraints for [`PowerSystems.ThermalMultiStart`](@extref).
 
 """
 struct StartupInitialConditionConstraint <: ConstraintType end
@@ -1182,7 +1192,7 @@ struct HVDCCableOhmsLawConstraint <: ConstraintType end
 
 """
 Apparent-power limit at each terminal of a two-terminal VSC HVDC
-(`HVDCTwoTerminalVSC`), added only on AC networks. Enforces ``|S_k| \\le
+([`PowerSystems.TwoTerminalVSCLine`](@extref) under [`HVDCTwoTerminalVSC`](@ref)), added only on AC networks. Enforces ``|S_k| \\le
 S_k^{\\max}`` for ``k \\in \\{f, t\\}`` via one of two shapes, selected by the
 `"bilinear_approximation"` attribute:
 
@@ -1377,8 +1387,8 @@ where ``f_{i,t}`` is [`FlowActivePowerVariable`](@ref) on [`PowerSystems.AreaInt
 ``i``, ``\\text{from}_a`` and ``\\text{to}_a`` are the sets of interchanges leaving and
 entering area ``a``, ``T`` is the number of time steps in the horizon, and
 ``P_{a,t}^\\text{sched}`` is [`ScheduledNetInterchangeParameter`](@ref) if the area has a
-`scheduled_net_interchange` time series or its static `scheduled_net_interchange` field
-otherwise. An area with neither has no constraint.
+`scheduled_net_interchange` time series or its static
+[`PowerSystems.get_scheduled_net_interchange`](@extref) value otherwise. An area with neither has no constraint.
 """
 struct NetInterchangeConstraint <: ConstraintType end
 
@@ -1392,8 +1402,8 @@ its available capacity during an outage event:
 p_t \\le P^\\text{max} \\cdot \\text{status}_t, \\quad \\forall t \\in \\{1,\\dots,T\\}
 ```
 
-where ``p_t`` is the device's active power expression, ``P^\\text{max}`` is
-[`PowerSystems.get_active_power_limits`](@extref PowerSystems PowerSystems.get_active_power_limits-Tuple{ThermalStandard})`.max`, ``\\text{status}_t`` is
+where ``p_t`` is the device's active power expression, ``P^\\text{max}`` is the `.max` field of
+[`PowerSystems.get_active_power_limits`](@extref PowerSystems PowerSystems.get_active_power_limits-Tuple{ThermalStandard}), ``\\text{status}_t`` is
 [`AvailableStatusParameter`](@ref), and ``T`` is the number of time steps in the horizon.
 """
 struct ActivePowerOutageConstraint <: EventConstraint end
@@ -1456,7 +1466,8 @@ struct ConverterLossConstraint <: ConstraintType end
 """
 Apparent-power capability disk for a [`PowerSystems.InterconnectingConverter`](@extref)
 under an AC network model: ``p^2 + q^2 \\le \\text{rating}^2``, with ``p`` the converter
-[`ActivePowerVariable`](@ref) and ``q`` the converter [`ReactivePowerVariable`](@ref). One
+[`ActivePowerVariable`](@ref), ``q`` the converter [`ReactivePowerVariable`](@ref), and
+``\\text{rating}`` from [`PowerSystems.get_rating`](@extref PowerSystems PowerSystems.get_rating-Tuple{InterconnectingConverter}). One
 entry per converter per time step.
 """
 struct ConverterPowerCapabilityConstraint <: ConstraintType end
@@ -1644,8 +1655,8 @@ based on [`ReservationVariable`](@ref) for hydro pump formulations.
 p^\\text{pump}_t \\le P^\\text{max,pump} \\cdot (1 - \\text{ReservationVariable}_t), \\quad \\forall t \\in \\{1,\\dots,T\\}
 ```
 
-where ``p^\\text{pump}_t`` is [`ActivePowerPumpVariable`](@ref), ``P^\\text{max,pump}`` is
-[`PowerSystems.get_active_power_limits_pump`](@extref)`.max`, ``\\text{ReservationVariable}_t``
+where ``p^\\text{pump}_t`` is [`ActivePowerPumpVariable`](@ref), ``P^\\text{max,pump}`` is the
+`.max` field of [`PowerSystems.get_active_power_limits_pump`](@extref), ``\\text{ReservationVariable}_t``
 is [`ReservationVariable`](@ref), and ``T`` is the number of time steps in the horizon.
 """
 struct ActivePowerPumpReservationConstraint <: ConstraintType end
@@ -1740,7 +1751,8 @@ where ``p_t`` is [`ActivePowerVariable`](@ref) (p.u. on system base), ``\\eta`` 
 [`PowerSystems.get_conversion_factor`](@extref PowerSystems PowerSystems.get_conversion_factor-Tuple{HydroTurbine}), ``\\rho`` is water density (``1000`` kg/m³),
 ``g`` is gravitational acceleration (``9.81`` m/s²), ``S_\\text{base}`` is the system base
 power (MW), ``J(i)`` is the set of head reservoirs connected to turbine ``i``, ``h_{j,t}``
-is [`HydroReservoirHeadVariable`](@ref) of head reservoir ``j`` minus `powerhouse_elevation`,
+is [`HydroReservoirHeadVariable`](@ref) of head reservoir ``j`` minus
+[`PowerSystems.get_powerhouse_elevation`](@extref PowerSystems PowerSystems.get_powerhouse_elevation-Tuple{HydroTurbine}),
 ``f^\\text{Tu}_{j,t}`` is [`HydroTurbineFlowRateVariable`](@ref) (m³/s) from ``j``, and
 ``T`` is the number of time steps in the horizon.
 """
@@ -1785,7 +1797,7 @@ v_t = (a h_t + b) \\cdot 10^{-9}, \\quad \\forall t \\in \\{1,\\dots,T\\}
 
 where ``v_t`` is [`HydroReservoirVolumeVariable`](@ref) (km³), ``h_t`` is
 [`HydroReservoirHeadVariable`](@ref) (m), and ``a, b`` are the proportional and constant
-terms of a [`InfrastructureSystems.LinearFunctionData`](@extref)
+terms of a [`PowerSystems.LinearFunctionData`](@extref PowerSystems InfrastructureSystems.LinearFunctionData)
 [`PowerSystems.get_head_to_volume_factor`](@extref), in m³/m and m³. Other curve types and
 ``a \\le 0`` are rejected.
 """
@@ -1812,7 +1824,7 @@ Constraint that bounds a [`PowerSystems.HydroPumpTurbine`](@extref)'s active pum
 p_{d,t}^\\text{pump} \\le P_d^\\text{max,pump} \\cdot \\text{status}_{d,t}, \\quad \\forall t \\in \\{1,\\dots,T\\}
 ```
 
-where ``P_d^\\text{max,pump}`` is [`PowerSystems.get_active_power_limits_pump`](@extref)`.max`
+where ``P_d^\\text{max,pump}`` is the `.max` field of [`PowerSystems.get_active_power_limits_pump`](@extref)
 and ``\\text{status}_{d,t}`` is [`AvailableStatusParameter`](@ref).
 """
 struct ActivePowerPumpOutageConstraint <: EventConstraint end
@@ -1915,8 +1927,8 @@ where ``p^{st,ds}_t`` is [`ActivePowerOutVariable`](@ref), ``sb_{std,p,t}`` is
 [`AncillaryServiceVariableDischarge`](@ref), ``\\mathcal{P}^{\\text{as}_\\text{up}}`` and
 ``\\mathcal{P}^{\\text{as}_\\text{dn}}`` are the sets of upward and downward reserve
 products, ``\\text{ss}^{st}_t`` is [`ReservationVariable`](@ref) (or ``1`` when
-`reservation = false`), ``P^{max,ds}_{st}`` is
-[`PowerSystems.get_output_active_power_limits`](@extref PowerSystems PowerSystems.get_output_active_power_limits-Tuple{EnergyReservoirStorage})`.max`, and ``T`` is the number of
+`reservation = false`), ``P^{max,ds}_{st}`` is the `.max` field of
+[`PowerSystems.get_output_active_power_limits`](@extref PowerSystems PowerSystems.get_output_active_power_limits-Tuple{EnergyReservoirStorage}), and ``T`` is the number of
 time steps in the horizon.
 """
 struct ReserveDischargeConstraint <: ConstraintType end
@@ -1937,8 +1949,8 @@ where ``p^{st,ch}_t`` is [`ActivePowerInVariable`](@ref), ``sb_{stc,p,t}`` is
 [`AncillaryServiceVariableCharge`](@ref), ``\\mathcal{P}^{\\text{as}_\\text{up}}`` and
 ``\\mathcal{P}^{\\text{as}_\\text{dn}}`` are the sets of upward and downward reserve
 products, ``\\text{ss}^{st}_t`` is [`ReservationVariable`](@ref) (or ``0`` when
-`reservation = false`), ``P^{max,ch}_{st}`` is
-[`PowerSystems.get_input_active_power_limits`](@extref PowerSystems PowerSystems.get_input_active_power_limits-Tuple{EnergyReservoirStorage})`.max`, and ``T`` is the number of
+`reservation = false`), ``P^{max,ch}_{st}`` is the `.max` field of
+[`PowerSystems.get_input_active_power_limits`](@extref PowerSystems PowerSystems.get_input_active_power_limits-Tuple{EnergyReservoirStorage}), and ``T`` is the number of
 time steps in the horizon.
 """
 struct ReserveChargeConstraint <: ConstraintType end
@@ -2590,7 +2602,8 @@ Heat draw of one steam turbine (CA) of a [`PowerSystems.CombinedCycleBlock`](@ex
 ```
 
 where ``q_{s,h,t}`` is [`HRSGHeatAllocationVariable`](@ref) from HRSG ``h`` to steam
-turbine ``s``, ``H_s`` is the steam turbine's `HEAT` `EnergyInputCurve`, ``p_{s,t}`` is
+turbine ``s``, ``H_s`` is the steam turbine's `HEAT`
+[`PowerSystems.EnergyInputCurve`](@extref PowerSystems InfrastructureSystems.EnergyInputCurve), ``p_{s,t}`` is
 [`ActivePowerVariable`](@ref), ``d_{s,t}`` is [`DuctFiringVariable`](@ref) (when duct
 firing is present), and ``u_{s,t}`` is [`OnVariable`](@ref).
 """
