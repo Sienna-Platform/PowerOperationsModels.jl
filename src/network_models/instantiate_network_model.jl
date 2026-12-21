@@ -1,11 +1,6 @@
 """
-Concrete implementations of `instantiate_network_model!` for specific network formulations.
-
-A POM model instantiates its network through `_instantiate_network_model!`, passing the
-[`scheduled_components`](@ref) derived from the model's `IOM.ScheduleCatalog` and the event
-models of its template. Each `_instantiate_network_model!` method
-handles the formulation-specific setup: computing PTDF/MODF matrices,
-discovering subnetworks, applying network reductions, etc.
+Implementations of `instantiate_network_model!` for each network formulation: PTDF/MODF
+matrices, subnetworks, and network reductions.
 """
 
 #################################################################################
@@ -311,11 +306,8 @@ function _validate_prebuilt_exceptions(
     )
 end
 
-# Scheduled topology changes are resolved against the base network, so a prebuilt source
-# must close exactly the switches the build closes, the scheduled ones, and keep every bus of
-# a branch that can go out; otherwise the rows of its outages would be computed on a different
-# network. A switch closed in the source but not scheduled would conduct at every step
-# although its data leaves it open.
+# Outages are resolved against the base network, so a prebuilt source must close exactly the
+# scheduled switches and keep every bus of a branch that can go out.
 function _validate_prebuilt_topology(
     sys::PSY.System,
     reduction::PNM.NetworkReductionData,
@@ -406,12 +398,11 @@ function _derive_contingency_matrix(
     return modf
 end
 
-# HVDC line outages act on the lines' own variables, so only AC branches change the topology.
+# Only AC branches change the topology.
 _has_scheduled_branches(scheduled::ScheduledComponents) =
     !isempty(get_scheduled_branches(scheduled))
 
-# The low-rank matrix the step topologies are resolved on: the contingency matrix when the
-# model has one, so both share their factorization and row caches.
+# Reuse the contingency matrix, if any, to share its factorization and row caches.
 _topology_matrix(core, sys, contingency_matrix::PNM.VirtualMODF) = contingency_matrix
 _topology_matrix(core, sys, ::NoContingencyMatrix) =
     PNM.VirtualMODF(core, sys; automatically_register_outages = false)

@@ -604,8 +604,8 @@ end
 # Topology schedules
 #################################################################################
 
-# Check the model's schedules and branch outage events against its template and return its
-# `scheduled_components`, computed once for the validation.
+# Check schedules and branch outage events against the template. Returns the
+# `scheduled_components`.
 function _check_topology_schedules(model::IOM.AbstractOptimizationModel)
     template = get_template(model)
     _warn_unmodeled_scheduled_injectors(template, IOM.get_schedule_catalog!(model))
@@ -702,7 +702,7 @@ function _check_topology_schedule_formulation(
     return
 end
 
-# HVDC line outages are modeled through their statuses; AC branch outages are not.
+# Only AC branch outages need a network model that supports topology changes.
 function _check_topology_schedule_formulation(::Type{T}, branches::Vector) where {T}
     ac_branches = filter(b -> b isa PSY.ACTransmission, branches)
     isempty(ac_branches) && return
@@ -1538,17 +1538,9 @@ function discover_event_attribute_device_map(
 end
 
 """
-For each event model attached to the template, register it on every `DeviceModel` of the
-template whose device type appears in its `attribute_device_map`. The map must already be
-filled: a simulation with an emulation model fills it from the emulator's system (see
-[`discover_event_attribute_device_map`](@ref)). The model's own system is not searched for
-outages: its outage attributes do not affect events, though they may serve other
-formulations, such as security-constrained ones. Construction applies the event to the
-outaged devices the model has.
-
-Events on AC branches are not registered on a `DeviceModel`, because they act through the
-network topology and need none (see [`scheduled_components`](@ref)). A network model without
-branches ignores them with a warning.
+Register each event model on the `DeviceModel`s of the device types in its
+`attribute_device_map`. Events on AC branches act through the network topology and are not
+registered; a network model without branches ignores them with a warning.
 """
 function _build_device_model_events!(template::PowerOperationsProblemTemplate)
     branch_event_models = Dict{DataType, EventModel}()

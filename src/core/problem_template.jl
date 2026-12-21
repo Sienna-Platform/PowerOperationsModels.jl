@@ -219,12 +219,8 @@ end
 """
     set_event_model!(template::PowerOperationsProblemTemplate, event_model)
 
-Attach an outage-event model to the template. At build time the event model is
-distributed to every `DeviceModel` whose device type appears in its
-`attribute_device_map`, which a simulation with an emulation model fills from the
-emulator's system (see [`discover_event_attribute_device_map`](@ref)). An event on a line
-removes it from the network topology instead, with or without a `DeviceModel` for its type.
-Building a model whose event models have empty maps throws.
+Attach an outage-event model to the template. Its `attribute_device_map` must be filled
+before the model is built (see [`discover_event_attribute_device_map`](@ref)).
 """
 function IOM.set_event_model!(
     template::PowerOperationsProblemTemplate,

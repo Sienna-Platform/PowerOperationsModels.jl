@@ -276,8 +276,7 @@ end
 _schedule_catalog(sys) =
     IOM.ScheduleCatalog(PSY.get_system_uuid(sys), IOM.schedule_candidates(sys))
 
-# The scheduled components of `sys` under a template that models every device type the
-# schedule tests use and has no event models.
+# Uses a template with every device type in the schedule tests and no event models.
 _scheduled_outages(sys, catalog = _schedule_catalog(sys)) =
     POM.scheduled_components(get_thermal_dispatch_template_network(), sys, catalog)
 

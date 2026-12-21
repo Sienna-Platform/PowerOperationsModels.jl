@@ -889,10 +889,9 @@ package.
 
 ### Line outages
 
-An outage event on a `PSY.Line` gets the same two parameters but no outage constraint.
-A line whose [`EventStatusParameter`](@ref) is 0 at a step is removed from the network topology at that step, so the flows on the other branches reroute.
-A line that also carries an `"available"` series is out wherever either one says so.
-As with a schedule, the outage applies whether or not the template has a device model for the line, and also when a `device_filter` excludes it.
+An outage event on a `PSY.Line` adds the same two parameters but no outage constraint.
+The line is removed from the network topology at each step where its [`EventStatusParameter`](@ref) or its `"available"` series is 0.
+This applies even if the template has no device model for the line or a `device_filter` excludes it.
 
 | Network model                                                 | Line outage events                  |
 |:------------------------------------------------------------- |:----------------------------------- |
@@ -900,10 +899,10 @@ As with a schedule, the outage applies whether or not the template has a device 
 | `CopperPlateNetworkModel`, `AreaBalanceNetworkModel`          | Ignored with a warning              |
 | Every other network model                                     | Rejected with an error at the build |
 
-  - A model built for recurrent solves sets `rebuild_model = true`, because an outage changes the shape of the model. The simulation must write the event parameters of a step before it rebuilds the model for that step.
-  - Islands are not modeled. An outage that cuts in-service injectors or HVDC lines off from every reference bus fails the rebuild with an error that lists them. An outage event on those injectors does not prevent the error; an `"available"` series that is 0 at the same steps does.
-  - Power flow evaluations cannot be combined with line outage events.
-  - An event model applies to every outage attribute of its contingency type in the emulator's system, including those attached to lines as security-constrained contingencies. Use a different contingency type to keep the two apart.
+  - Models built for recurrent solves set `rebuild_model = true` automatically. The simulation must write a step's event parameters before rebuilding the model for that step.
+  - Islands are not modeled. The build fails if an outage islands an in-service injector or HVDC line. To avoid this, set the injector's `"available"` series to 0 at those steps; an outage event on the injector is not enough.
+  - Line outage events cannot be combined with power flow evaluations.
+  - An event model also applies to security-constrained contingencies of its contingency type. Use a different type to keep them apart.
 
 ## [Service Formulations](@id service_formulations)
 

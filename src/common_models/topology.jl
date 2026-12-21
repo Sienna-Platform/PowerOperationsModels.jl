@@ -1,25 +1,13 @@
 """
     construct_topology_sequence!(container, template, network_model, sys)
 
-Build the `PNM.TopologySequence` of the model's time steps from the branch status
-parameters, and store it in the network model together with the post-contingency network of
-each registered contingency at every step. Every AC branch with a status of 0 at a step,
-from its schedule ([`BranchStatusParameter`](@ref)) or from an outage event
-([`EventStatusParameter`](@ref)), is removed at that step. Either one is enough. Does
-nothing when no AC branch can go out, by schedule or by event.
+Build the `PNM.TopologySequence` and the post-contingency networks of every time step, and
+store them in the network model. An AC branch is removed at each step where its
+[`BranchStatusParameter`](@ref) or [`EventStatusParameter`](@ref) is 0. Does nothing when no
+AC branch can go out.
 
-The topology matrix keeps its caches only for the base network and the networks this
-sequence uses, so a model rebuilt for every window of a simulation holds one window's rows.
-At each step the model queries the network of the components out at the step and, for each
-contingency, its `PNM.PostContingencyNetwork` on that topology. At a step with nothing out
-that network is the contingency's own, which is then in use; when every step has something
-out, the contingency's own network is never queried, so its caches are evicted while its
-registration is kept.
-
-Islands are not modeled: throws an `IS.ConflictingInputsError` listing every available
-injector of a modeled device type that is in service at a step where its bus lies outside
-the islands holding a reference bus, and every modeled two-terminal HVDC line in service at
-a step where either terminal does.
+Throws an `IS.ConflictingInputsError` if an outage islands a modeled injector or HVDC line
+that is in service.
 """
 construct_topology_sequence!(
     container::OptimizationContainer,
@@ -57,7 +45,7 @@ function construct_topology_sequence!(
     for key in keys(IOM.get_parameters(container))
         IOM.get_entry_type(key) in (BranchStatusParameter, EventStatusParameter) || continue
         D = IOM.get_component_type(key)
-        # HVDC statuses act on the device's own variables, not on the AC network.
+        # HVDC statuses do not change the AC network.
         D <: PSY.ACTransmission || continue
         _collect_removed!(removed, D, IOM.get_component_status_array(container, key), sys)
     end

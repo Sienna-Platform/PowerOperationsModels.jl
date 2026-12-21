@@ -15,16 +15,9 @@ IOM.get_system_uuid(sys::PSY.System) = PSY.get_system_uuid(sys)
 """
     IOM.schedule_candidates(sys::PSY.System) -> Vector{IS.InfrastructureSystemsComponent}
 
-Scan `sys` for every device that carries an [`AVAILABLE_SCHEDULE`](@ref) time series or, for
-switches, a [`BRANCH_STATUS_SCHEDULE`](@ref) time series. The result depends on the system
-only: it includes unavailable devices and devices the template does not model, and it knows
-nothing of outage events. The series' values are never read.
-
-The scan visits every device, so a model runs it once: `IOM.get_schedule_catalog!` calls this
-function on first use and caches the result in the model's `IOM.ScheduleCatalog`. To get the
-components a model must act on, call [`scheduled_components`](@ref), which filters that cache.
-
-A `BRANCH_STATUS_SCHEDULE` series on a device that is not a switch is an error.
+Every device in `sys`, available or not, with an [`AVAILABLE_SCHEDULE`](@ref) or
+[`BRANCH_STATUS_SCHEDULE`](@ref) time series. Throws if a device that is not a switch has a
+`BRANCH_STATUS_SCHEDULE` series.
 """
 function IOM.schedule_candidates(sys::PSY.System)
     candidates = IS.InfrastructureSystemsComponent[]
@@ -41,16 +34,9 @@ _carries_schedule(device::PSY.Device) =
     scheduled_components(model)
     scheduled_components(template, sys, catalog)
 
-The components whose status can change over the time steps of this model, as a
-[`ScheduledComponents`](@ref). It is computed anew at each call, from two sources:
-- the cached candidates of `IOM.schedule_candidates` that are available now and whose
-  schedule the template reads. A static injector or an HVDC line needs a device model for its
-  type; an AC branch does not, because its outage acts on the network.
-- the available AC branches that an event model of the template can take out. They need no
-  schedule, so they are not among the candidates.
-
-Only the scan for schedules is cached, so a change of availability or of the template takes
-effect at the next call.
+The available components whose status can change during the model's time steps, as a
+[`ScheduledComponents`](@ref): those with a schedule the template reads, and the AC branches
+that an event model can take out.
 """
 scheduled_components(model::IOM.AbstractOptimizationModel) = scheduled_components(
     get_template(model),
@@ -58,7 +44,6 @@ scheduled_components(model::IOM.AbstractOptimizationModel) = scheduled_component
     IOM.get_schedule_catalog!(model),
 )
 
-# The scheduled components of `sys`, with the schedules from the candidates of `catalog`.
 function scheduled_components(
     template::PowerOperationsProblemTemplate,
     sys::PSY.System,
@@ -602,10 +587,8 @@ _is_status_parameter_key(::ParameterKey{<:ComponentStatusParameter}) = true
 _is_status_parameter_key(::IOM.OptimizationContainerKey) = false
 
 """
-Add the component status parameters of the members of `scheduled`, a
-[`scheduled_components`](@ref) result, that carry a schedule, at build time. On a rebuild
-the containers already hold the values written for the new window by `IOM.update_model_parameters!`,
-so they are left as they are.
+Add the status parameters of the components in `scheduled` that have a schedule. Existing
+parameters are kept on a rebuild.
 """
 function construct_component_status_parameters!(
     container::OptimizationContainer,

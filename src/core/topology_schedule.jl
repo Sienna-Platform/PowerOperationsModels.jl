@@ -1,23 +1,11 @@
 """
     ScheduledComponents(components)
 
-The available components whose status can change over the time steps, collected once per
-build by [`scheduled_components`](@ref). A component is here because it carries an
-[`AVAILABLE_SCHEDULE`](@ref) or a [`BRANCH_STATUS_SCHEDULE`](@ref) series, or because an
-outage event can take it out. The constructor derives the last two fields from `components`:
-- `components`: each such component once
-- `scheduled_switches`: the switches among them that carry a `BRANCH_STATUS_SCHEDULE` series
-- `scheduled_branches`: the `PSY.ACTransmission` branches among them
-
-A branch with an outage event is included whether or not the event ever takes it out: the
-network is instantiated once, before the simulation draws any outage, and a branch can only
-be removed later if the reductions kept it. It stays in service while its status is 1.
-
-PNM never reads these series. Only the DCP and PTDF network formulations read the two
-network fields: `scheduled_switches` and the buses of `scheduled_branches` are the
-`closed_switches` and `irreducible_components` inputs of `PNM.Ybus`. Every other formulation gets
-the empty `ScheduledComponents()`. PNM records what it built:
-`PNM.get_closed_switches(PNM.get_reductions(reduction))` lists the switches it closed.
+The available components whose status can change during the time steps, from a schedule or
+an outage event. See [`scheduled_components`](@ref).
+- `components`: each component once
+- `scheduled_switches`: the switches with a [`BRANCH_STATUS_SCHEDULE`](@ref) series
+- `scheduled_branches`: the `PSY.ACTransmission` branches
 """
 struct ScheduledComponents
     # TODO(acostarelli): this now included unplanned Line outages, so name should change.
@@ -47,7 +35,7 @@ get_scheduled_branches(s::ScheduledComponents) = s.scheduled_branches
 # is instantiated: `NoTopologySchedule` or `TopologySchedule`. Code that differs between the
 # two dispatches on the network model's `get_topology`.
 
-"""Every time step is the base network: no AC branch of the model can go out."""
+"""No AC branch can go out, so every time step uses the base network."""
 struct NoTopologySchedule end
 
 """

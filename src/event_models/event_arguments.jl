@@ -140,11 +140,9 @@ end
 """
     construct_branch_event_parameters!(container, template, sys)
 
-Add the event parameters of every available branch of `sys` that an event model of
-`template` can take out, with or without a device model for it. A branch outage acts through
-the network topology, so its status must exist before
-[`construct_topology_sequence!`](@ref) reads it; an injector gets its event parameters later,
-in the argument stage of its device constructor. A rebuild keeps the values already written.
+Add the event parameters of every available AC branch that an event model can take out. Must
+run before [`construct_topology_sequence!`](@ref). Existing parameters are kept on a
+rebuild.
 """
 function construct_branch_event_parameters!(
     container::OptimizationContainer,

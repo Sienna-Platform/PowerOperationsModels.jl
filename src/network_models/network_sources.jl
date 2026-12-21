@@ -136,12 +136,8 @@ function _irreducible_component_selector(
     )
 end
 
-#=
-The scheduled components a formulation's base network reads: it closes the scheduled
-switches and keeps the buses of scheduled branches out of reductions. Only formulations that
-resolve a `PNM.TopologySequence` read them; every other formulation ignores branch
-outages, so its base network holds each switch in its data state.
-=#
+# Only formulations that use a `PNM.TopologySequence` close the scheduled switches and keep
+# the buses of scheduled branches in the base network.
 _network_scheduled_components(::Type{<:AbstractNetworkModel}, ::ScheduledComponents) =
     ScheduledComponents()
 _network_scheduled_components(

@@ -116,18 +116,13 @@ get_condition_function(c::DiscreteEventCondition) = c.condition_function
 """
     EventModel(contingency_type, condition; timeseries_mapping, attributes)
 
-Container binding a `PSY.Contingency` supplemental-attribute type to a trigger condition
-and time-series mapping. Attach to a template with
-`set_event_model!(template, event_model)`.
+Binds a `PSY.Contingency` type to a trigger condition and a time-series mapping. Attach it
+to a template with `set_event_model!(template, event_model)`.
 
-Outage events are applied by a simulation with an emulation model. The simulation fills
-`attribute_device_map` (outage attribute id → device type → device names) from the
-emulator's system with [`discover_event_attribute_device_map`](@ref) before any model is
-built; each model's build then distributes the event to the matching `DeviceModel`s. An event
-on a line needs no `DeviceModel`: it removes the line from the network topology.
-Events take their outages from the emulator's system only: outage attributes in a decision
-model's own system do not affect events (they may serve other formulations, such as
-security-constrained ones).
+A simulation with an emulation model fills `attribute_device_map` (outage attribute id →
+device type → device names) from the emulator's system with
+[`discover_event_attribute_device_map`](@ref). Outage attributes in a decision model's own
+system do not trigger events.
 """
 mutable struct EventModel{D <: PSY.Contingency, B <: AbstractEventCondition} <:
                IOM.AbstractEventModel
