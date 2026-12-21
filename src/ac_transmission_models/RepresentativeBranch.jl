@@ -8,8 +8,8 @@ One branch as the reduction-aware builders see it. Build with
 [`_all_branches`](@ref) (one per reporting row, for variables), and iterate with
 [`_foreach_branch`](@ref).
 
-`B` is either a PSY.Device, a PNM.AbstractReductionAggregate, or
-PNM.ThreeWindingTransformerCircuit.
+`B` is either a [`PowerSystems.Device`](@extref), a `PNM.AbstractReductionAggregate`, or
+`PNM.ThreeWindingTransformerCircuit`.
 """
 struct RepresentativeBranch{B}
     name::String
@@ -37,7 +37,7 @@ _reduction_label(::PNM.SyntheticArc) = "synthetic"
 _reduction_label(rep::RepresentativeBranch) = _reduction_label(_provenance(rep))
 
 """
-Used for specializing the device loop per concrete RepresentativeBranch.
+Used for specializing the device loop per concrete [`RepresentativeBranch`](@ref).
 """
 function _foreach_branch(f::F, reps) where {F}
     for rep in reps

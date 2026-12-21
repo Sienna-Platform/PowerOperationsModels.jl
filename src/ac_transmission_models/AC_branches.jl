@@ -687,7 +687,8 @@ function _add_flow_rate_constraint!(
 end
 
 """
-Add branch rate limit constraints for ACBranch with AbstractActivePowerModel
+Add branch rate limit constraints for [`PowerSystems.ACTransmission`](@extref) under
+[`AbstractActivePowerModel`](@ref).
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -1142,7 +1143,9 @@ function add_ptdf_branch_flow_expressions!(
 end
 
 """
-Add network flow constraints for ACBranch and NetworkModel with <: AbstractPTDFNetworkModel
+Add network flow constraints for [`PowerSystems.ACTransmission`](@extref) with
+[`StaticBranchBounds`](@ref) under a [`NetworkModel`](@ref) with
+`<:` [`AbstractPTDFNetworkModel`](@ref).
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -1428,9 +1431,13 @@ end
 ################################## AC-reactive family rate-limit constraints ##################
 
 """
-Add from-to apparent-power rate limit for ACBranch under native ACP/ACR/LPACC/IVR.
+Add from-to apparent-power rate limit constraints for [`PowerSystems.ACTransmission`](@extref)
+under [`ACPNetworkModel`](@ref), [`ACRNetworkModel`](@ref), [`LPACCNetworkModel`](@ref), or
+[`IVRNetworkModel`](@ref):
 
-Constrains pft² + qft² ≤ rating².
+```math
+p_{\\text{ft}}^2 + q_{\\text{ft}}^2 \\le \\text{rating}^2
+```
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -1454,9 +1461,13 @@ function add_constraints!(
 end
 
 """
-Add to-from apparent-power rate limit for ACBranch under native ACP/ACR/LPACC/IVR.
+Add to-from apparent-power rate limit constraints for [`PowerSystems.ACTransmission`](@extref)
+under [`ACPNetworkModel`](@ref), [`ACRNetworkModel`](@ref), [`LPACCNetworkModel`](@ref), or
+[`IVRNetworkModel`](@ref):
 
-Constrains ptf² + qtf² ≤ rating².
+```math
+p_{\\text{tf}}^2 + q_{\\text{tf}}^2 \\le \\text{rating}^2
+```
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -2111,12 +2122,16 @@ end
 ################################## LPACCNetworkModel branch constraints ###############
 
 """
-Add the LPAC convex cosine relaxation for ACBranch under LPACCNetworkModel:
+Add the LPAC convex cosine relaxation for [`PowerSystems.ACTransmission`](@extref) under
+[`LPACCNetworkModel`](@ref):
 
-    cs ≤ 1 - (1 - cos(vad_max))/vad_max² · (va_fr - va_to)²
+```math
+c_s \\le 1 - \\frac{1 - \\cos(\\Delta\\theta_{\\max})}{\\Delta\\theta_{\\max}^2} (\\theta_{\\text{fr}} - \\theta_{\\text{to}})^2
+```
 
-with `vad_max = max(|angmin|, |angmax|)`. The right-hand side is concave in the angle
-difference, so the constraint is convex (a quadratic cut bounding `cs` from above).
+where ``\\Delta\\theta_{\\max} = \\max(|\\theta_{\\min}|, |\\theta_{\\max}|)`` and ``c_s`` is
+the [`CosineApproximation`](@ref) variable. The right-hand side is concave in the angle
+difference, so the constraint is convex (a quadratic cut bounding ``c_s`` from above).
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -2162,25 +2177,51 @@ end
 ################################## IVRNetworkModel branch constraints ##################
 
 """
-Add IVR branch constraints for ACBranch under IVRNetworkModel.
+Add IVR branch flow constraints for [`PowerSystems.ACTransmission`](@extref) under
+[`IVRNetworkModel`](@ref).
 
-Ten constraints per branch per time step:
-  (1-4)  Bilinear power-current linking:
-           pft = vr_fr·cr_fr + vi_fr·ci_fr,  qft = vi_fr·cr_fr - vr_fr·ci_fr
-           ptf = vr_to·cr_to + vi_to·ci_to,  qtf = vi_to·cr_to - vr_to·ci_to
-  (5-6)  KCL at from terminal (linear in cr_fr, ci_fr, csr, csi, vr_fr, vi_fr).
-         Multiplied through by tm² to stay polynomial. The magnetizing shunt hangs off
-         the bus side of the ideal transformer, so it is not referred through the turns
-         ratio and keeps its tm² factor here:
-           cr_fr·tm² = tr·csr - ti·csi + (g_fr·vr_fr - b_fr·vi_fr)·tm²
-           ci_fr·tm² = tr·csi + ti·csr + (g_fr·vi_fr + b_fr·vr_fr)·tm²
-  (7-8)  KCL at to terminal (linear):
-           cr_to = -csr + g_to·vr_to - b_to·vi_to
-           ci_to = -csi + g_to·vi_to + b_to·vr_to
-  (9-10) Ohm's law across series impedance Z = r + jx = 1/(g + jb) (linear):
-           vr_to·tm² = vr_fr·tr + vi_fr·ti - r·csr·tm² + x·csi·tm²
-           vi_to·tm² = vi_fr·tr - vr_fr·ti - r·csi·tm² - x·csr·tm²
+Adds ten constraints per branch per time step:
 
+- **Bilinear power-current linking (1–4):**
+
+  ```math
+  \\begin{align*}
+  p_{\\text{ft}} &= v_{r,\\text{fr}} c_{r,\\text{fr}} + v_{i,\\text{fr}} c_{i,\\text{fr}}, &
+  q_{\\text{ft}} &= v_{i,\\text{fr}} c_{r,\\text{fr}} - v_{r,\\text{fr}} c_{i,\\text{fr}} \\\\
+  p_{\\text{tf}} &= v_{r,\\text{to}} c_{r,\\text{to}} + v_{i,\\text{to}} c_{i,\\text{to}}, &
+  q_{\\text{tf}} &= v_{i,\\text{to}} c_{r,\\text{to}} - v_{r,\\text{to}} c_{i,\\text{to}}
+  \\end{align*}
+  ```
+
+- **KCL at the from terminal (5–6):** linear in ``c_{r,\\text{fr}}``, ``c_{i,\\text{fr}}``,
+  ``c_{sr}``, ``c_{si}``, ``v_{r,\\text{fr}}``, and ``v_{i,\\text{fr}}``. Multiplied through
+  by ``t_m^2`` to stay polynomial; the magnetizing shunt hangs off the bus side of the ideal
+  transformer, so it is not referred through the turns ratio and keeps its ``t_m^2`` factor:
+
+  ```math
+  \\begin{align*}
+  c_{r,\\text{fr}} t_m^2 &= t_r c_{sr} - t_i c_{si} + (g_{\\text{fr}} v_{r,\\text{fr}} - b_{\\text{fr}} v_{i,\\text{fr}}) t_m^2 \\\\
+  c_{i,\\text{fr}} t_m^2 &= t_r c_{si} + t_i c_{sr} + (g_{\\text{fr}} v_{i,\\text{fr}} + b_{\\text{fr}} v_{r,\\text{fr}}) t_m^2
+  \\end{align*}
+  ```
+
+- **KCL at the to terminal (7–8):** linear:
+
+  ```math
+  \\begin{align*}
+  c_{r,\\text{to}} &= -c_{sr} + g_{\\text{to}} v_{r,\\text{to}} - b_{\\text{to}} v_{i,\\text{to}} \\\\
+  c_{i,\\text{to}} &= -c_{si} + g_{\\text{to}} v_{i,\\text{to}} + b_{\\text{to}} v_{r,\\text{to}}
+  \\end{align*}
+  ```
+
+- **Ohm's law across series impedance ``Z = r + j x = 1 / (g + j b)`` (9–10):** linear:
+
+  ```math
+  \\begin{align*}
+  v_{r,\\text{to}} t_m^2 &= v_{r,\\text{fr}} t_r + v_{i,\\text{fr}} t_i - r c_{sr} t_m^2 + x c_{si} t_m^2 \\\\
+  v_{i,\\text{to}} t_m^2 &= v_{i,\\text{fr}} t_r - v_{r,\\text{fr}} t_i - r c_{si} t_m^2 - x c_{sr} t_m^2
+  \\end{align*}
+  ```
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -2359,10 +2400,16 @@ function add_constraints!(
 end
 
 """
-Add terminal current-magnitude limit for ACBranch under IVRNetworkModel.
+Add terminal current-magnitude limit constraints for [`PowerSystems.ACTransmission`](@extref)
+under [`IVRNetworkModel`](@ref).
 
-Constrains cr² + ci² ≤ c_rating² for both from- and to-terminal currents, where
-c_rating = rate_a / vmin (Principle 0: always finite).
+Constrains both from- and to-terminal currents:
+
+```math
+c_r^2 + c_i^2 \\le c_{\\text{rating}}^2
+```
+
+where ``c_{\\text{rating}} = \\text{rate}_a / V_{\\text{min}}`` (always finite).
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -2425,8 +2472,9 @@ end
 ################################## DCP branch constraints ###################################
 
 """
-Add branch flow rate (rating) constraints for ACBranch under DCPNetworkModel: one lb/ub pair
-per reduced arc on the `FlowActivePowerVariable`, rated at each step by the entry in service.
+Add branch flow rate (rating) constraints for [`PowerSystems.ACTransmission`](@extref) under
+[`DCPNetworkModel`](@ref): one lower/upper bound pair per reduced arc on
+[`FlowActivePowerVariable`](@ref), rated at each step by the entry in service.
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -2550,14 +2598,17 @@ function add_constraints!(
 end
 
 """
-Add the B-θ branch-flow expression for ACBranch StaticBranch under DCPNetworkModel:
+Add the [`BThetaBranchFlow`](@ref) expression for [`PowerSystems.ACTransmission`](@extref)
+with [`StaticBranch`](@ref) under [`DCPNetworkModel`](@ref):
 
-    BThetaBranchFlow = b * (va_fr - va_to) - b·α
+```math
+f_{\\text{B}\\theta} = b (\\theta_{\\text{fr}} - \\theta_{\\text{to}}) - b \\alpha
+```
 
-with the arc's DC susceptance `b` as `BA_Matrix` uses it and its DC phase-shift injection
-`b·α` from PNM (`arc_dc_shift_injection`, or the topology sequence's at a scheduled step),
-the offset the PTDF models subtract. A phase-controlled circuit takes its
-`PhaseShifterAngle` variable as `α`.
+with the arc's DC susceptance ``b`` as `BA_Matrix` uses it and its DC phase-shift injection
+``b \\alpha`` from `PowerNetworkMatrices` (`arc_dc_shift_injection`, or the topology
+sequence's at a scheduled step), the offset the PTDF models subtract. A phase-controlled
+circuit takes its [`PhaseShifterAngle`](@ref) variable as ``\\alpha``.
 """
 function add_btheta_branch_flow_expressions!(
     container::OptimizationContainer,
@@ -2603,10 +2654,10 @@ function add_btheta_branch_flow_expressions!(
 end
 
 """
-Add branch flow rate (rating) inequalities for ACBranch StaticBranch under
-DCPNetworkModel, directly on the `BThetaBranchFlow` expression (no defining
-equality/variable to bound instead), mirroring the variable-based `FlowRateConstraint` DCP
-builder above.
+Add branch flow rate (rating) inequalities for [`PowerSystems.ACTransmission`](@extref) with
+[`StaticBranch`](@ref) under [`DCPNetworkModel`](@ref), directly on the
+[`BThetaBranchFlow`](@ref) expression (with no defining equality or flow variable to bound),
+mirroring the variable-based [`FlowRateConstraint`](@ref) DCP builder.
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -2625,11 +2676,15 @@ function add_constraints!(
 end
 
 """
-Add branch angle-difference limit constraints for ACBranch under DCP/ACP/DCPLL/LPACC
-network models.
+Add branch angle-difference limit constraints for [`PowerSystems.ACTransmission`](@extref)
+under [`DCPNetworkModel`](@ref), [`ACPNetworkModel`](@ref), [`DCPLLNetworkModel`](@ref), and
+[`LPACCNetworkModel`](@ref).
 
-Only branches for which `PSY.get_angle_limits` is defined (currently `PSY.Line`) and that carry non-trivial limits (i.e. not the ±π defaults) receive
-a constraint.  Branches where the method is not defined are silently skipped.
+Only branches for which
+[`PowerSystems.get_angle_limits`](@extref PowerSystems PowerSystems.get_angle_limits-Tuple{Line})
+is defined (currently [`PowerSystems.Line`](@extref)) and that carry non-trivial limits
+(i.e. not the ``\\pm\\pi`` defaults) receive a constraint. Branches where the method is not
+defined are silently skipped.
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -2747,17 +2802,33 @@ function _angle_limits_at(rep::RepresentativeBranch, ts::PNM.TopologySequence, t
 end
 
 """
-Add branch angle-difference limit constraints for ACBranch under the ACR/IVR
-rectangular coordinate formulations.
+Add branch angle-difference limit constraints for [`PowerSystems.ACTransmission`](@extref)
+under [`ACRNetworkModel`](@ref) and [`IVRNetworkModel`](@ref).
 
-Uses the cross-product form: for each limited branch with angle limits (angmin, angmax),
-  tan(angmin)·vvr ≤ vvi ≤ tan(angmax)·vvr
-where vvr = vr_fr·vr_to + vi_fr·vi_to  (≈ vm_fr·vm_to·cos(Δθ))
-      vvi = vi_fr·vr_to − vr_fr·vi_to  (≈ vm_fr·vm_to·sin(Δθ))
+Uses the rectangular cross-product form for each limited branch with angle limits
+``(\\theta_{\\min}, \\theta_{\\max})``:
 
-Matches PowerModels `constraint_voltage_angle_difference` for AbstractIVRModel.
-Only branches with non-default, non-±π limits receive a constraint (same filter as the
-polar form).
+- **Cross-product bounds:**
+
+  ```math
+  \\tan(\\theta_{\\min}) \\cdot v_{vr} \\le v_{vi} \\le \\tan(\\theta_{\\max}) \\cdot v_{vr}
+  ```
+
+- **Real voltage product** (``\\approx v_{m,\\text{fr}} v_{m,\\text{to}} \\cos(\\Delta\\theta)``):
+
+  ```math
+  v_{vr} = v_{r,\\text{fr}} v_{r,\\text{to}} + v_{i,\\text{fr}} v_{i,\\text{to}}
+  ```
+
+- **Imaginary voltage product** (``\\approx v_{m,\\text{fr}} v_{m,\\text{to}} \\sin(\\Delta\\theta)``):
+
+  ```math
+  v_{vi} = v_{i,\\text{fr}} v_{r,\\text{to}} - v_{r,\\text{fr}} v_{i,\\text{to}}
+  ```
+
+Matches PowerModels `constraint_voltage_angle_difference` for `AbstractIVRModel`. Only
+branches with non-default (non-``\\pm\\pi``) limits receive a constraint, using the same
+filter as the polar form.
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -2835,13 +2906,14 @@ function _set_dcpll_flow_bounds!(
 end
 
 """
-Slacked flow rate limits for the DCPLL directional active-flow pair.
+Add slacked flow rate limits for [`PowerSystems.ACTransmission`](@extref) directional
+active-flow pairs under [`DCPLLNetworkModel`](@ref).
 
 Built only when `use_slacks = true`: without slacks the rating is enforced as hard
 variable bounds (see `_set_dcpll_flow_bounds!`), which keeps the QCP tighter. Both
-directions share the branch's slack pair. An overload of δ in one direction also takes
-the other direction past its lower row by about δ minus the loss, so the objective prices
-the overload at about twice the `slack_penalty`.
+directions share the branch's slack pair. An overload of ``\\delta`` in one direction also
+takes the other direction past its lower row by about ``\\delta`` minus the loss, so the
+objective prices the overload at about twice the `slack_penalty`.
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -2947,13 +3019,16 @@ function add_constraints!(
 end
 
 """
-Add the DCPLL quadratic line-loss constraint:
+Add the quadratic line-loss constraint for [`PowerSystems.ACTransmission`](@extref) under
+[`DCPLLNetworkModel`](@ref):
 
-    p_fr + p_to >= r * p_fr^2
+```math
+p_{\\text{fr}} + p_{\\text{to}} \\ge r \\cdot p_{\\text{fr}}^2
+```
 
 The sum of the two directional flows must cover the resistive loss. At the cost-minimizing
-optimum this binds, so the to-bus receives p_fr minus the loss. Convex (Ipopt). `r` is the
-DC equivalent series resistance from `PNM.arc_dc_resistance`.
+optimum this binds, so the to-bus receives ``p_{\\text{fr}}`` minus the loss. Convex
+(Ipopt). ``r`` is the DC equivalent series resistance from `PNM.arc_dc_resistance`.
 """
 function add_constraints!(
     container::OptimizationContainer,
