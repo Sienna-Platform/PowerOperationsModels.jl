@@ -188,26 +188,45 @@ function _clean_generated_formulation_files(base_dir::String)
     return nothing
 end
 
-function _write_formulation_stub(src_dir::String, slug::String, sym::Symbol)
-    type_name = string(sym)
-    rel_path = joinpath("reference", "api", "formulations", slug, "generated_$(type_name).md")
+function _write_formulation_family_page(
+    src_dir::String,
+    category_name::String,
+    slug::String,
+    symbols::Vector{Symbol},
+)
+    rel_path = joinpath("reference", "api", "formulations", "generated_$(slug).md")
     abs_path = joinpath(src_dir, rel_path)
     mkpath(dirname(abs_path))
     open(abs_path, "w") do io
         print(
             io,
             """
-            # $(type_name)
+            # $(category_name)
 
             ```@meta
             CurrentModule = PowerOperationsModels
             ```
 
-            ```@docs
-            $(type_name)
+            ```@contents
+            Pages = ["generated_$(slug).md"]
+            Depth = 2
             ```
             """,
         )
+        for sym in symbols
+            type_name = string(sym)
+            print(
+                io,
+                """
+
+                ## $(type_name)
+
+                ```@docs
+                $(type_name)
+                ```
+                """,
+            )
+        end
     end
     # Documenter expects forward-slash relative paths on all platforms.
     return replace(rel_path, '\\' => '/')
@@ -241,19 +260,18 @@ function make_formulation_library(; src_dir::String = joinpath(@__DIR__, "src"))
     pages = Any[]
 
     for (category_name, slug, symbols, extra_pages) in _FORMULATION_CATEGORIES
-        category_entries = Any[]
         for sym in symbols
             if sym in mapped_symbols
                 error("Duplicate formulation $(sym) in _FORMULATION_CATEGORIES")
             end
             push!(mapped_symbols, sym)
-            rel_path = _write_formulation_stub(src_dir, slug, sym)
-            push!(category_entries, string(sym) => rel_path)
         end
-        for extra in extra_pages
-            push!(category_entries, extra)
+        rel_path = _write_formulation_family_page(src_dir, category_name, slug, symbols)
+        if isempty(extra_pages)
+            push!(pages, category_name => rel_path)
+        else
+            push!(pages, category_name => Any["Formulations" => rel_path, extra_pages...])
         end
-        push!(pages, category_name => category_entries)
     end
 
     _warn_on_unmapped_formulations(mapped_symbols)
