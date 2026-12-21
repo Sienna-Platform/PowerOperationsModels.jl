@@ -258,6 +258,7 @@ include("core/auxiliary_variables.jl")
 include("core/parameters.jl")
 include("core/formulations.jl")
 include("core/plant_model.jl")
+include("core/policy_model.jl")
 include("core/bilinear_configs.jl")
 include("core/network_formulations.jl")
 include("core/topology_schedule.jl")
@@ -376,9 +377,11 @@ include("services_models/reserve_offers.jl")
 include("common_models/offer_limits.jl")
 include("services_models/reserve_group.jl")
 # include("services_models/agc.jl")  # TODO: needs _get_ace_error
-include("services_models/transmission_interface.jl")
 include("services_models/services_constructor.jl")
 include("services_models/security_constrained_injectors.jl")
+include("policy_models/policy_constructor.jl")
+include("policy_models/transmission_interface.jl")
+include("policy_models/transmission_interface_constructor.jl")
 
 # Two-Terminal HVDC Models
 include("twoterminal_hvdc_models/TwoTerminalDC_branches.jl")
@@ -963,7 +966,12 @@ export PlantModel
 export set_plant_model!
 export get_plant_models
 export construct_plant!
+export construct_policy!
 export AbstractPlantFormulation
+export PolicyModel
+export set_policy_model!
+export get_policy_models
+export AbstractPolicyFormulation
 export SharedHRSGHeatBalance
 export HRSGHeatAllocationVariable
 export DuctFiringVariable

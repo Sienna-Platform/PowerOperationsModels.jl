@@ -1,3 +1,10 @@
+function _branch_ids(sys, pairs)
+    return Dict(
+        PSY.IS.get_id(only(PSY.get_components_by_name(PSY.Branch, sys, name))) => direction
+        for (name, direction) in pairs
+    )
+end
+
 # Time-varying operating reserve demand curve (ORDC): an `OnlineReserve` whose `variable` is a
 # `CostCurve{TimeSeriesPiecewiseIncrementalCurve}`. Multi-step Simulation scenarios are omitted:
 # the Simulation framework is not available in the IOM/POM split.
@@ -1013,13 +1020,14 @@ end
         get_component(Line, c_sys5_uc, "2"),
         get_component(Line, c_sys5_uc, "6"),
     ]
-    add_service!(c_sys5_uc, interface, interface_lines)
+    PSY.set_branches!(interface, PSY.Branch[interface_lines...])
+    add_component!(c_sys5_uc, interface)
 
     for net in (DCPNetworkModel, PTDFNetworkModel)
         template = get_thermal_dispatch_template_network(net)
-        set_service_model!(
+        set_policy_model!(
             template,
-            ServiceModel(TransmissionInterface, MaxInterfaceFlow),
+            PolicyModel(TransmissionInterface, MaxInterfaceFlow),
         )
         model = DecisionModel(template, c_sys5_uc; optimizer = HiGHS_optimizer)
         @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -1044,16 +1052,17 @@ end
         name = "cancel",
         available = true,
         active_power_flow_limits = (min = -400.0, max = 400.0),
-        direction_mapping = Dict("4" => 1, "5" => -1),
+        direction_mapping = _branch_ids(c_sys5_uc, Dict("4" => 1, "5" => -1)),
         input_basis = u"CU",
     )
     interface_lines = [
         get_component(Line, c_sys5_uc, "4"),
         get_component(Line, c_sys5_uc, "5"),
     ]
-    add_service!(c_sys5_uc, interface, interface_lines)
+    PSY.set_branches!(interface, PSY.Branch[interface_lines...])
+    add_component!(c_sys5_uc, interface)
     template = get_thermal_dispatch_template_network(PTDFNetworkModel)
-    set_service_model!(template, ServiceModel(TransmissionInterface, MaxInterfaceFlow))
+    set_policy_model!(template, PolicyModel(TransmissionInterface, MaxInterfaceFlow))
     model = DecisionModel(template, c_sys5_uc; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
@@ -1079,12 +1088,13 @@ end
         name = "cancel",
         available = true,
         active_power_flow_limits = (min = -400.0, max = 400.0),
-        direction_mapping = Dict("1" => 1, "2" => -1),
+        direction_mapping = _branch_ids(sys, Dict("1" => 1, "2" => -1)),
         input_basis = u"CU",
     )
-    add_service!(sys, interface, [line_1, line_2])
+    PSY.set_branches!(interface, PSY.Branch[[line_1, line_2]...])
+    add_component!(sys, interface)
     template = get_thermal_dispatch_template_network(DCPNetworkModel)
-    set_service_model!(template, ServiceModel(TransmissionInterface, MaxInterfaceFlow))
+    set_policy_model!(template, PolicyModel(TransmissionInterface, MaxInterfaceFlow))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
@@ -1111,7 +1121,8 @@ end
         get_component(Line, c_sys5_uc, "2"),
         get_component(Line, c_sys5_uc, "6"),
     ]
-    add_service!(c_sys5_uc, interface, interface_lines)
+    PSY.set_branches!(interface, PSY.Branch[interface_lines...])
+    add_component!(c_sys5_uc, interface)
 
     data_minflow = Dict(
         DateTime("2024-01-01T00:00:00") => zeros(24),
@@ -1145,9 +1156,9 @@ end
 
     for net in (DCPNetworkModel, PTDFNetworkModel)
         template = get_thermal_dispatch_template_network(net)
-        set_service_model!(
+        set_policy_model!(
             template,
-            ServiceModel(TransmissionInterface, MaxInterfaceFlow),
+            PolicyModel(TransmissionInterface, MaxInterfaceFlow),
         )
         model = DecisionModel(template, c_sys5_uc; optimizer = HiGHS_optimizer)
         @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -1165,15 +1176,18 @@ end
         name = "west_east",
         available = true,
         active_power_flow_limits = (min = 0.0, max = 400.0),
-        violation_penalty = 1e5,
         input_basis = u"CU",
     )
-    add_service!(sys, interface, [get_component(Line, sys, l) for l in ("1", "2", "6")])
+    PSY.set_branches!(
+        interface,
+        PSY.Branch[[get_component(Line, sys, l) for l in ("1", "2", "6")]...],
+    )
+    add_component!(sys, interface)
 
     template = get_thermal_dispatch_template_network(DCPNetworkModel)
-    set_service_model!(
+    set_policy_model!(
         template,
-        ServiceModel(TransmissionInterface, MaxInterfaceFlow; use_slacks = true),
+        PolicyModel(TransmissionInterface, MaxInterfaceFlow; use_slacks = true),
     )
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -1223,15 +1237,19 @@ end
         active_power_flow_limits = (min = 0.0, max = 400.0),
         input_basis = u"CU",
     )
-    add_service!(sys, interface, [get_component(Line, sys, l) for l in ("1", "2", "6")])
+    PSY.set_branches!(
+        interface,
+        PSY.Branch[[get_component(Line, sys, l) for l in ("1", "2", "6")]...],
+    )
+    add_component!(sys, interface)
     for ts_name in ("min_active_power_flow_limit", "max_active_power_flow_limit")
         _add_interface_limit_ts!(sys, interface, ts_name, 0.5)
     end
 
     template = get_thermal_dispatch_template_network(DCPNetworkModel)
-    set_service_model!(
+    set_policy_model!(
         template,
-        ServiceModel(TransmissionInterface, MaxInterfaceFlow),
+        PolicyModel(TransmissionInterface, MaxInterfaceFlow),
     )
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -1256,13 +1274,17 @@ function _add_test_interface!(sys, name, lines)
         active_power_flow_limits = (min = -300.0, max = 400.0),
         input_basis = u"CU",
     )
-    add_service!(sys, interface, [get_component(Line, sys, l) for l in lines])
+    PSY.set_branches!(
+        interface,
+        PSY.Branch[[get_component(Line, sys, l) for l in lines]...],
+    )
+    add_component!(sys, interface)
     return interface
 end
 
 function _build_interface_model(sys)
     template = get_thermal_dispatch_template_network(DCPNetworkModel)
-    set_service_model!(template, ServiceModel(TransmissionInterface, MaxInterfaceFlow))
+    set_policy_model!(template, PolicyModel(TransmissionInterface, MaxInterfaceFlow))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
@@ -1329,7 +1351,7 @@ end
         SingleTimeSeries("max_active_power_flow_limit", TimeArray(stamps, fill(0.5, 48))),
     )
     template = get_thermal_dispatch_template_network(DCPNetworkModel)
-    set_service_model!(template, ServiceModel(TransmissionInterface, MaxInterfaceFlow))
+    set_policy_model!(template, PolicyModel(TransmissionInterface, MaxInterfaceFlow))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     output_dir = mktempdir(; cleanup = true)
     @test build!(model; console_level = Logging.AboveMaxLevel, output_dir = output_dir) ==
@@ -1351,7 +1373,7 @@ end
 
     template = get_thermal_dispatch_template_network(DCPNetworkModel)
     set_device_model!(template, ThermalStandard, ThermalStandardUnitCommitment)
-    set_service_model!(template, ServiceModel(TransmissionInterface, MaxInterfaceFlow))
+    set_policy_model!(template, PolicyModel(TransmissionInterface, MaxInterfaceFlow))
     model = DecisionModel(
         template,
         sys;
@@ -1373,9 +1395,9 @@ end
     )
     template = get_thermal_dispatch_template_network(DCPNetworkModel)
     set_device_model!(template, ThermalStandard, ThermalStandardUnitCommitment)
-    set_service_model!(
+    set_policy_model!(
         template,
-        ServiceModel(
+        PolicyModel(
             TransmissionInterface,
             MaxInterfaceFlow;
             time_series_names = Dict{Type{<:IOM.TimeSeriesParameter}, String}(),
@@ -1408,17 +1430,18 @@ end
         input_basis = u"CU",
     )
     interface_lines = [get_component(Line, sys, l) for l in ("1", "2", "6")]
-    add_service!(sys, interface, interface_lines)
+    PSY.set_branches!(interface, PSY.Branch[interface_lines...])
+    add_component!(sys, interface)
     for l in interface_lines
         PSY.set_available!(l, false)
     end
 
     template = get_thermal_dispatch_template_network(DCPNetworkModel)
-    set_service_model!(
+    set_policy_model!(
         template,
-        ServiceModel(TransmissionInterface, MaxInterfaceFlow),
+        PolicyModel(TransmissionInterface, MaxInterfaceFlow),
     )
-    @test_throws "no available contributing devices/branches" DecisionModel(
+    @test_throws "no available members" DecisionModel(
         template,
         sys;
         optimizer = HiGHS_optimizer,
@@ -1460,11 +1483,14 @@ end
         name = "interface1_2_3",
         available = true,
         active_power_flow_limits = (min = 0.0, max = 1.0),
-        violation_penalty = 1000.0,
-        direction_mapping = Dict("interchange1_2" => 1, "interchange1_3" => -1),
+        direction_mapping = _branch_ids(
+            sys_rts_da,
+            Dict("interchange1_2" => 1, "interchange1_3" => -1),
+        ),
         input_basis = u"CU",
     )
-    add_service!(sys_rts_da, interface, [interchange1, interchange2])
+    PSY.set_branches!(interface, PSY.Branch[[interchange1, interchange2]...])
+    add_component!(sys_rts_da, interface)
     template = PowerOperationsProblemTemplate(NetworkModel(AreaBalanceNetworkModel))
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
@@ -1472,9 +1498,9 @@ end
     set_device_model!(template, RenewableNonDispatch, FixedOutput)
     set_device_model!(template, HydroDispatch, HydroDispatchRunOfRiver)
     set_device_model!(template, AreaInterchange, StaticBranch)
-    set_service_model!(
+    set_policy_model!(
         template,
-        ServiceModel(TransmissionInterface, MaxInterfaceFlow),
+        PolicyModel(TransmissionInterface, MaxInterfaceFlow),
     )
     ps_model = DecisionModel(
         template,
@@ -1556,11 +1582,14 @@ end
         name = "interface1_2_3",
         available = true,
         active_power_flow_limits = (min = 0.0, max = 1.0),
-        violation_penalty = 1000.0,
-        direction_mapping = Dict("interchange1_2" => 1, "interchange1_3" => -1),
+        direction_mapping = _branch_ids(
+            sys_rts_da,
+            Dict("interchange1_2" => 1, "interchange1_3" => -1),
+        ),
         input_basis = u"CU",
     )
-    add_service!(sys_rts_da, interface1, [interchange1, interchange2])
+    PSY.set_branches!(interface1, PSY.Branch[[interchange1, interchange2]...])
+    add_component!(sys_rts_da, interface1)
 
     double_circuit_1 = get_component(Line, sys_rts_da, "A33-1")
     double_circuit_2 = get_component(Line, sys_rts_da, "A33-2")
@@ -1568,11 +1597,11 @@ end
         name = "interface_double_circuit",
         available = true,
         active_power_flow_limits = (min = 0.0, max = 1.0),
-        violation_penalty = 1000.0,
-        direction_mapping = Dict("A33-1" => 1, "A33-2" => 1),
+        direction_mapping = _branch_ids(sys_rts_da, Dict("A33-1" => 1, "A33-2" => 1)),
         input_basis = u"CU",
     )
-    add_service!(sys_rts_da, interface2, [double_circuit_1, double_circuit_2])
+    PSY.set_branches!(interface2, PSY.Branch[[double_circuit_1, double_circuit_2]...])
+    add_component!(sys_rts_da, interface2)
 
     template =
         PowerOperationsProblemTemplate(
@@ -1588,9 +1617,9 @@ end
         template,
         DeviceModel(AreaInterchange, StaticBranchUnbounded; use_slacks = false),
     )
-    set_service_model!(
+    set_policy_model!(
         template,
-        ServiceModel(TransmissionInterface, MaxInterfaceFlow),
+        PolicyModel(TransmissionInterface, MaxInterfaceFlow),
     )
     ps_model = DecisionModel(
         template,
@@ -1653,11 +1682,14 @@ _reduced_entry_kind(::PNM.BranchesParallel) = :parallel
         name = "interface_double_circuit",
         available = true,
         active_power_flow_limits = (min = 0.0, max = 1.0),
-        violation_penalty = 1000.0,
-        direction_mapping = Dict("A33-1" => 1, "A33-2" => 1),
+        direction_mapping = _branch_ids(sys_rts_da, Dict("A33-1" => 1, "A33-2" => 1)),
         input_basis = u"CU",
     )
-    add_service!(sys_rts_da, interface_double_circuit, [double_circuit_1, double_circuit_2])
+    PSY.set_branches!(
+        interface_double_circuit,
+        PSY.Branch[[double_circuit_1, double_circuit_2]...],
+    )
+    add_component!(sys_rts_da, interface_double_circuit)
 
     series_chain_1 = get_component(Line, sys_rts_da, "CA-1")
     series_chain_2 = get_component(Line, sys_rts_da, "C35")
@@ -1665,8 +1697,7 @@ _reduced_entry_kind(::PNM.BranchesParallel) = :parallel
         name = "interface_series_chain",
         available = true,
         active_power_flow_limits = (min = 0.0, max = 1.0),
-        violation_penalty = 1000.0,
-        direction_mapping = Dict("CA-1" => -1, "C35" => -1),
+        direction_mapping = _branch_ids(sys_rts_da, Dict("CA-1" => -1, "C35" => -1)),
         input_basis = u"CU",
     )
     #=
@@ -1688,7 +1719,11 @@ _reduced_entry_kind(::PNM.BranchesParallel) = :parallel
         sys_rts_da;
         network_reductions = PNM.NetworkReduction[PNM.DegreeTwoReduction()],
     )
-    add_service!(sys_rts_da, interface_series_chain, [series_chain_1, series_chain_2])
+    PSY.set_branches!(
+        interface_series_chain,
+        PSY.Branch[[series_chain_1, series_chain_2]...],
+    )
+    add_component!(sys_rts_da, interface_series_chain)
     template = PowerOperationsProblemTemplate(
         NetworkModel(
             AreaPTDFNetworkModel;
@@ -1706,9 +1741,9 @@ _reduced_entry_kind(::PNM.BranchesParallel) = :parallel
         template,
         DeviceModel(AreaInterchange, StaticBranchUnbounded; use_slacks = false),
     )
-    set_service_model!(
+    set_policy_model!(
         template,
-        ServiceModel(TransmissionInterface, MaxInterfaceFlow),
+        PolicyModel(TransmissionInterface, MaxInterfaceFlow),
     )
     spec_network_model = get_network_model(template)
     ps_model = DecisionModel(
@@ -1724,7 +1759,10 @@ _reduced_entry_kind(::PNM.BranchesParallel) = :parallel
     # Bad direction data for interface on series chain: only reachable from a reduction
     # that predates the interface, and that reduction is now rejected outright because it
     # describes a network the system no longer has.
-    PSY.set_direction_mapping!(interface_series_chain, Dict("CA-1" => 1, "C35" => -1))
+    PSY.set_direction_mapping!(
+        interface_series_chain,
+        _branch_ids(sys_rts_da, Dict("CA-1" => 1, "C35" => -1)),
+    )
     stale_source = PrebuiltMatrixSource(pre_service_ptdf)
     @test_throws IS.ConflictingInputsError POM._source_ybus(
         stale_source,
@@ -1755,8 +1793,14 @@ _reduced_entry_kind(::PNM.BranchesParallel) = :parallel
     set_network_model!(template, spec_network_model)
 
     # Bad direction data for interface on double circuit:
-    PSY.set_direction_mapping!(interface_series_chain, Dict("CA-1" => 1, "C35" => 1))
-    PSY.set_direction_mapping!(interface_double_circuit, Dict("A33-1" => 1, "A33-2" => -1))
+    PSY.set_direction_mapping!(
+        interface_series_chain,
+        _branch_ids(sys_rts_da, Dict("CA-1" => 1, "C35" => 1)),
+    )
+    PSY.set_direction_mapping!(
+        interface_double_circuit,
+        _branch_ids(sys_rts_da, Dict("A33-1" => 1, "A33-2" => -1)),
+    )
     ps_model = DecisionModel(
         template,
         sys_rts_da;
@@ -1769,10 +1813,19 @@ _reduced_entry_kind(::PNM.BranchesParallel) = :parallel
         console_level = Logging.AboveMaxLevel,
         output_dir = mktempdir(; cleanup = true),
     ) == IOM.ModelBuildStatus.FAILED
-    PSY.set_direction_mapping!(interface_double_circuit, Dict("A33-1" => 1, "A33-2" => 1))
+    PSY.set_direction_mapping!(
+        interface_double_circuit,
+        _branch_ids(sys_rts_da, Dict("A33-1" => 1, "A33-2" => 1)),
+    )
 
     # Only including part of a double circuit in an interface:
-    pop!(PSY.get_services(double_circuit_1))
+    PSY.set_branches!(
+        interface_double_circuit,
+        filter(
+            b -> PSY.get_name(b) != PSY.get_name(double_circuit_1),
+            PSY.get_branches(interface_double_circuit),
+        ),
+    )
     ps_model = DecisionModel(
         template,
         sys_rts_da;
@@ -1790,8 +1843,14 @@ _reduced_entry_kind(::PNM.BranchesParallel) = :parallel
     # partially specify, because the remaining contributor's endpoints pin the bus the
     # merge would eliminate. Asserting that structural fact — rather than a rejection that
     # can no longer fire — is what keeps the requirement covered.
-    push!(PSY.get_services(double_circuit_1), interface_double_circuit)
-    pop!(PSY.get_services(series_chain_1))
+    PSY.add_member!(sys_rts_da, interface_double_circuit, double_circuit_1)
+    PSY.set_branches!(
+        interface_series_chain,
+        filter(
+            b -> PSY.get_name(b) != PSY.get_name(series_chain_1),
+            PSY.get_branches(interface_series_chain),
+        ),
+    )
     partial_catalog = PNM.get_branch_catalog(
         PNM.Ybus(
             sys_rts_da;
@@ -2476,11 +2535,11 @@ end
         input_basis = u"CU",
     )
     interface_line_names = ["1", "2", "6"]
-    add_service!(
-        c_sys5_uc,
+    PSY.set_branches!(
         interface,
-        [get_component(Line, c_sys5_uc, n) for n in interface_line_names],
+        PSY.Branch[[get_component(Line, c_sys5_uc, n) for n in interface_line_names]...],
     )
+    add_component!(c_sys5_uc, interface)
 
     function _filtered_template(net, device_filter)
         template = get_thermal_dispatch_template_network(net)
@@ -2492,9 +2551,9 @@ end
                 attributes = Dict("device_filter" => device_filter),
             ),
         )
-        set_service_model!(
+        set_policy_model!(
             template,
-            ServiceModel(TransmissionInterface, MaxInterfaceFlow),
+            PolicyModel(TransmissionInterface, MaxInterfaceFlow),
         )
         return template
     end
@@ -2553,15 +2612,16 @@ end
         active_power_flow_limits = (min = -400.0, max = 400.0),
         input_basis = u"CU",
     )
-    add_service!(c_sys14, interface, [line, transformer])
+    PSY.set_branches!(interface, PSY.Branch[[line, transformer]...])
+    add_component!(c_sys14, interface)
 
     template = PowerOperationsProblemTemplate(PTDFNetworkModel)
     set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, Line, StaticBranch)
-    set_service_model!(
+    set_policy_model!(
         template,
-        ServiceModel(TransmissionInterface, MaxInterfaceFlow),
+        PolicyModel(TransmissionInterface, MaxInterfaceFlow),
     )
 
     model = DecisionModel(template, c_sys14; optimizer = HiGHS_optimizer)
@@ -2610,10 +2670,14 @@ end
         name = "interface1_2_3",
         available = true,
         active_power_flow_limits = (min = 0.0, max = 1.0),
-        direction_mapping = Dict("interchange1_2" => 1, "interchange1_3" => -1),
+        direction_mapping = _branch_ids(
+            sys_rts_da,
+            Dict("interchange1_2" => 1, "interchange1_3" => -1),
+        ),
         input_basis = u"CU",
     )
-    add_service!(sys_rts_da, interface, [interchange1, interchange2])
+    PSY.set_branches!(interface, PSY.Branch[[interchange1, interchange2]...])
+    add_component!(sys_rts_da, interface)
 
     template = PowerOperationsProblemTemplate(NetworkModel(AreaBalanceNetworkModel))
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
@@ -2631,9 +2695,9 @@ end
             ),
         ),
     )
-    set_service_model!(
+    set_policy_model!(
         template,
-        ServiceModel(TransmissionInterface, MaxInterfaceFlow),
+        PolicyModel(TransmissionInterface, MaxInterfaceFlow),
     )
     model = DecisionModel(
         template,

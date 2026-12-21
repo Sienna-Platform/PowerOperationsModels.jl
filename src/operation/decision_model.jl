@@ -485,3 +485,10 @@ function IOM.get_available_components(
         subsystem_name = get_subsystem(model),
     )
 end
+
+function IOM.get_available_components(
+    ::PolicyModel{T, <:AbstractPolicyFormulation},
+    sys::PSY.System,
+) where {T <: PSY.OperationalPolicy}
+    return PSY.get_available_components(T, sys)
+end

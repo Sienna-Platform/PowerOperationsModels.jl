@@ -53,6 +53,22 @@ function add_parameters!(
     return
 end
 
+function add_parameters!(
+    container::OptimizationContainer,
+    ::Type{T},
+    policies::Vector{U},
+    model::PolicyModel{V, W},
+) where {
+    T <: TimeSeriesParameter,
+    U <: PSY.OperationalPolicy,
+    V <: PSY.OperationalPolicy,
+    W <: AbstractPolicyFormulation,
+}
+    should_add_parameter(container, ParameterKey(T, V), policies, model) || return
+    _add_parameters!(container, T, policies, model)
+    return
+end
+
 # Per-type operating reserve demand curve (ORDC) PWL cost params: all the type's services
 # share one container (names axis + tranche axis).
 # Element type decoupled from the `ServiceModel`'s component type; see `add_parameters!` above.
@@ -626,6 +642,22 @@ calc_additional_axes(
     W <: AbstractServiceFormulation,
 } where {D <: PSY.Service} = ()
 
+calc_additional_axes(
+    ::OptimizationContainer,
+    ::Type{T},
+    ::Vector{<:PSY.OperationalPolicy},
+    ::PolicyModel{D, W},
+) where {
+    T <: ParameterType,
+    W <: AbstractPolicyFormulation,
+} where {D <: PSY.OperationalPolicy} = ()
+
+get_multiplier_value(
+    ::Type{<:TimeSeriesParameter},
+    ::PSY.OperationalPolicy,
+    ::Type{<:AbstractPolicyFormulation},
+) = 1.0
+
 #################################################################################
 # Piecewise linear parameter helpers (time-varying ORDC)
 #################################################################################
@@ -886,17 +918,14 @@ end
 # _add_parameters! for ServiceModel TimeSeriesParameter
 #################################################################################
 # Element type decoupled from the `ServiceModel`'s component type; see `add_parameters!` above.
-function _add_parameters!(
+function _add_component_time_series_parameters!(
     container::OptimizationContainer,
     ::Type{T},
     services::Vector{U},
-    model::ServiceModel{V, W},
-) where {
-    T <: TimeSeriesParameter,
-    U <: PSY.Service,
-    V <: PSY.Service,
-    W <: AbstractServiceFormulation,
-}
+    model,
+    ::Type{V},
+    ::Type{W},
+) where {T <: TimeSeriesParameter, U <: PSY.Component, V <: PSY.Component, W}
     ts_type = get_default_time_series_type(container)
     if !(ts_type <: Union{PSY.AbstractDeterministic, PSY.StaticTimeSeries})
         error("add_parameters! for TimeSeriesParameter is not compatible with $ts_type")
@@ -981,6 +1010,36 @@ function _add_parameters!(
         IOM._set_multiplier_at!(parent_mult, time_series_multiplier(T, service, W, md), i)
         IOM.add_component_name!(attributes, name, service_ts_hashes[name])
     end
+    return
+end
+
+function _add_parameters!(
+    container::OptimizationContainer,
+    ::Type{T},
+    services::Vector{U},
+    model::ServiceModel{V, W},
+) where {
+    T <: TimeSeriesParameter,
+    U <: PSY.Service,
+    V <: PSY.Service,
+    W <: AbstractServiceFormulation,
+}
+    _add_component_time_series_parameters!(container, T, services, model, V, W)
+    return
+end
+
+function _add_parameters!(
+    container::OptimizationContainer,
+    ::Type{T},
+    policies::Vector{U},
+    model::PolicyModel{V, W},
+) where {
+    T <: TimeSeriesParameter,
+    U <: PSY.OperationalPolicy,
+    V <: PSY.OperationalPolicy,
+    W <: AbstractPolicyFormulation,
+}
+    _add_component_time_series_parameters!(container, T, policies, model, V, W)
     return
 end
 

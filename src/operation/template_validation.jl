@@ -347,6 +347,29 @@ function _check_filter_value(key::Symbol, filter_key::String, value)
     )
 end
 
+function _check_policy_branches!(
+    problems::Vector{String},
+    modeled_names::Dict{DataType, Set{String}},
+    template::PowerOperationsProblemTemplate,
+    sys::PSY.System,
+    model::PolicyModel{<:PSY.TransmissionInterface},
+    ::Type{N},
+) where {N <: AbstractNetworkModel}
+    for interface in get_available_components(model, sys)
+        _interface_branch_problems!(problems, modeled_names, template, sys, interface, N)
+    end
+    return
+end
+
+_check_policy_branches!(
+    ::Vector{String},
+    ::Dict{DataType, Set{String}},
+    ::PowerOperationsProblemTemplate,
+    ::PSY.System,
+    ::PolicyModel,
+    ::Type{<:AbstractNetworkModel},
+) = nothing
+
 """
 Reject a template whose transmission interfaces include a branch the model builds no flow
 for: either the branch's type has no branch model in the template, or that branch model's
@@ -361,18 +384,8 @@ function _check_interface_branches(
 ) where {N <: AbstractNetworkModel}
     problems = String[]
     modeled_names = Dict{DataType, Set{String}}()
-    for service_model in values(get_service_models(template))
-        get_component_type(service_model) <: PSY.TransmissionInterface || continue
-        for interface in get_available_components(service_model, sys)
-            _interface_branch_problems!(
-                problems,
-                modeled_names,
-                template,
-                sys,
-                interface,
-                N,
-            )
-        end
+    for policy_model in values(get_policy_models(template))
+        _check_policy_branches!(problems, modeled_names, template, sys, policy_model, N)
     end
     isempty(problems) && return
     throw(IS.ConflictingInputsError(join(problems, "\n")))
@@ -426,7 +439,7 @@ function _interface_branch_problems!(
 ) where {N <: AbstractNetworkModel}
     unmodeled = Dict{DataType, Vector{String}}()
     excluded = Dict{DataType, Vector{String}}()
-    for branch in PSY.get_contributing_devices(sys, interface)
+    for branch in PSY.get_members(interface)
         PSY.get_available(branch) || continue
         _interface_contributor_has_flow(branch, N) || continue
         T = typeof(branch)

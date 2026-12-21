@@ -58,6 +58,7 @@ function _collect_reduction_exceptions(
     network_model::NetworkModel,
     branch_models::BranchModelContainer,
     service_models::ServicesModelContainer,
+    policy_models::PoliciesModelContainer,
 )
     @debug "Collecting reduction exceptions" _group =
         IOM.LOG_GROUP_NETWORK_CONSTRUCTION
@@ -72,8 +73,10 @@ function _collect_reduction_exceptions(
         _pin_transformer_controls!(buses, m, sys, network_model)
     end
     for m in values(service_models)
-        _pin_interface_branch_buses!(buses, m)
         _pin_outage_buses!(buses, m, sys)
+    end
+    for m in values(policy_models)
+        _pin_interface_branch_buses!(buses, m)
     end
     return collect(buses)
 end
@@ -85,7 +88,7 @@ end
 # interfaces the template models are pinned, and only their branch-typed contributors.
 function _pin_interface_branch_buses!(
     buses::Set{Int},
-    m::ServiceModel{<:PSY.TransmissionInterface},
+    m::PolicyModel{<:PSY.TransmissionInterface},
 )
     for branch in get_contributing_devices(m)
         _push_component_buses!(buses, branch)
@@ -93,7 +96,7 @@ function _pin_interface_branch_buses!(
     return
 end
 
-_pin_interface_branch_buses!(::Set{Int}, ::ServiceModel) = nothing
+_pin_interface_branch_buses!(::Set{Int}, ::PolicyModel) = nothing
 
 # A converter's AC terminal must survive the reduction. Merging one away drops the
 # converter from the model without a word, so this is keyed on the system rather than on a

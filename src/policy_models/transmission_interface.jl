@@ -36,7 +36,7 @@ function _add_interface_limit_parameters!(
     container::OptimizationContainer,
     ::Type{P},
     interfaces::Vector{T},
-    model::ServiceModel{T, MaxInterfaceFlow},
+    model::PolicyModel{T, MaxInterfaceFlow},
 ) where {P <: TimeSeriesParameter, T <: PSY.TransmissionInterface}
     ts_names = get_time_series_names(model)
     haskey(ts_names, P) || return
@@ -78,7 +78,7 @@ function add_constraints!(
     container::OptimizationContainer,
     ::Type{InterfaceFlowLimit},
     interface::T,
-    model::ServiceModel{T, MaxInterfaceFlow},
+    model::PolicyModel{T, MaxInterfaceFlow},
 ) where {T <: PSY.TransmissionInterface}
     expr = get_expression(container, InterfaceTotalFlow, T)
     interfaces, time_steps = axes(expr)
@@ -135,7 +135,7 @@ end
 function add_to_objective_function!(
     container::OptimizationContainer,
     service::T,
-    model::ServiceModel{T, U},
+    model::PolicyModel{T, U},
 ) where {T <: PSY.TransmissionInterface, U <: MaxInterfaceFlow}
     # At the moment the interfaces have no costs associated with them
     return

@@ -1,0 +1,121 @@
+struct _TestPolicyFormulation <: AbstractPolicyFormulation end
+
+@testset "PolicyModel construction" begin
+    m = PolicyModel(PSY.TransmissionInterface, _TestPolicyFormulation)
+    @test IOM.get_component_type(m) == PSY.TransmissionInterface
+    @test IOM.get_formulation(m) == _TestPolicyFormulation
+    @test !IOM.get_use_slacks(m)
+    @test IOM.get_slack_penalty(m) == IOM.SERVICES_SLACK_COST
+    @test IOM.get_slack_penalty(
+        PolicyModel(
+            PSY.TransmissionInterface,
+            _TestPolicyFormulation;
+            slack_penalty = 750.0,
+        ),
+    ) == 750.0
+    @test_throws ArgumentError PolicyModel(
+        PSY.TransmissionInterface,
+        _TestPolicyFormulation;
+        slack_penalty = -1.0,
+    )
+    @test isempty(IOM.get_duals(m))
+    @test isempty(IOM.get_time_series_names(m))
+    @test isempty(IOM.get_attributes(m))
+    @test isnothing(IOM.get_subsystem(m))
+    @test_throws ArgumentError PolicyModel(PSY.OperationalPolicy, _TestPolicyFormulation)
+    @test_throws ArgumentError PolicyModel(
+        PSY.TransmissionInterface,
+        AbstractPolicyFormulation,
+    )
+end
+
+@testset "PolicyModel in the template" begin
+    template = PowerOperationsProblemTemplate(DCPNetworkModel)
+    @test isempty(template)
+    set_policy_model!(template, PSY.TransmissionInterface, _TestPolicyFormulation)
+    @test !isempty(template)
+    @test haskey(get_policy_models(template), :TransmissionInterface)
+    @test PSY.TransmissionInterface in IOM.get_component_types(template)
+    @test_logs (:warn, r"Overwriting TransmissionInterface") set_policy_model!(
+        template,
+        PolicyModel(PSY.TransmissionInterface, _TestPolicyFormulation; use_slacks = true),
+    )
+    @test IOM.get_use_slacks(get_policy_models(template)[:TransmissionInterface])
+end
+
+@testset "PolicyModel member map accessors" begin
+    m = PolicyModel(PSY.TransmissionInterface, _TestPolicyFormulation)
+    @test isempty(IOM.get_contributing_devices_map(m, "missing"))
+    @test isempty(IOM.get_contributing_devices(m))
+end
+
+function _policy_test_interface!(sys, name, line_names)
+    interface = PSY.TransmissionInterface(;
+        name = name,
+        available = true,
+        active_power_flow_limits = (min = -300.0, max = 400.0),
+        branches = PSY.Branch[PSY.get_component(PSY.Line, sys, l) for l in line_names],
+        input_basis = u"CU",
+    )
+    PSY.add_component!(sys, interface)
+    return interface
+end
+
+@testset "finalize_template! fills the policy member map" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
+    lines = PSY.get_name.(collect(PSY.get_components(PSY.Line, sys))[1:2])
+    _policy_test_interface!(sys, "iface", lines)
+    template = get_thermal_dispatch_template_network(DCPNetworkModel)
+    set_policy_model!(template, PSY.TransmissionInterface, _TestPolicyFormulation)
+    PowerOperationsModels.finalize_template!(template, sys)
+    m = get_policy_models(template)[:TransmissionInterface]
+    @test Set(PSY.get_name.(IOM.get_contributing_devices(m))) == Set(lines)
+    @test collect(keys(IOM.get_contributing_devices_map(m, "iface"))) == [PSY.Line]
+end
+
+@testset "An interface with no available member errors" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
+    line_name = PSY.get_name(first(PSY.get_components(PSY.Line, sys)))
+    _policy_test_interface!(sys, "dead", [line_name])
+    PSY.set_available!(PSY.get_component(PSY.Line, sys, line_name), false)
+    template = get_thermal_dispatch_template_network(DCPNetworkModel)
+    set_policy_model!(template, PSY.TransmissionInterface, _TestPolicyFormulation)
+    @test_throws ErrorException PowerOperationsModels.finalize_template!(template, sys)
+end
+
+@testset "A policy model with no policies in the system builds" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
+    template = get_thermal_dispatch_template_network(DCPNetworkModel)
+    set_policy_model!(template, PSY.TransmissionInterface, _TestPolicyFormulation)
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    @test isdefined(PowerOperationsModels, :construct_policies!)
+end
+
+@testset "PolicyModel duals and slack_penalty" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
+    lines = PSY.get_name.(collect(PSY.get_components(PSY.Line, sys))[1:2])
+    _policy_test_interface!(sys, "iface", lines)
+    template = get_thermal_dispatch_template_network(DCPNetworkModel)
+    set_policy_model!(
+        template,
+        PolicyModel(
+            PSY.TransmissionInterface,
+            MaxInterfaceFlow;
+            use_slacks = true,
+            slack_penalty = 777.0,
+            duals = [PowerOperationsModels.InterfaceFlowLimit],
+        ),
+    )
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    container = get_optimization_container(model)
+    obj = JuMP.objective_function(get_jump_model(model))
+    slack_up = IOM.get_variable(container, InterfaceFlowSlackUp, PSY.TransmissionInterface)
+    @test all(
+        JuMP.coefficient(obj, slack_up["iface", t]) == 777.0 for t in axes(slack_up, 2)
+    )
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+end

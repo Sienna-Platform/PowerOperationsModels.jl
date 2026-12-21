@@ -171,9 +171,10 @@ function _oh_mixed_group_model(network)
         active_power_flow_limits = (min = -100.0, max = 100.0),
         input_basis = u"CU",
     )
-    add_service!(sys, interface, [get_component(PSY.Line, sys, "4")])
+    PSY.set_branches!(interface, PSY.Branch[[get_component(PSY.Line, sys, "4")]...])
+    add_component!(sys, interface)
     template = get_thermal_dispatch_template_network(NetworkModel(network))
-    set_service_model!(template, ServiceModel(TransmissionInterface, MaxInterfaceFlow))
+    set_policy_model!(template, PolicyModel(TransmissionInterface, MaxInterfaceFlow))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(
         model;

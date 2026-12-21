@@ -30,6 +30,7 @@ end
 function transmission_interface_slacks!(
     container::OptimizationContainer,
     services::Vector{T},
+    slack_penalty::Float64,
 ) where {T <: PSY.TransmissionInterface}
     time_steps = get_time_steps(container)
     interface_names = [PSY.get_name(s) for s in services]
@@ -37,7 +38,7 @@ function transmission_interface_slacks!(
 
     # One dense 2D container per (slack variable type, TransmissionInterface) keyed
     # `[interface_name, time]`, built once over all interfaces (`use_slacks` is per type).
-    # Each interface's slacks carry its own violation penalty, per pu-hour.
+    # The model's slack_penalty prices the slacks of every interface of the type, per pu-hour.
     dt = IOM.get_resolution_in_hours(container)
     for variable_type in [InterfaceFlowSlackUp, InterfaceFlowSlackDown]
         variable =
@@ -50,7 +51,7 @@ function transmission_interface_slacks!(
             )
         for service in services
             name = PSY.get_name(service)
-            penalty = PSY.get_violation_penalty(service) * dt
+            penalty = slack_penalty * dt
             for t in time_steps
                 variable[name, t] = JuMP.@variable(
                     jump_model,

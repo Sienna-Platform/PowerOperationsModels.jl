@@ -27,6 +27,7 @@ mutable struct PowerOperationsProblemTemplate <: IOM.AbstractProblemTemplate
     branches::BranchModelContainer
     services::ServicesModelContainer
     plants::PlantsModelContainer
+    policies::PoliciesModelContainer
     events::Vector{IOM.AbstractEventModel}
     evaluations::IOM.EvaluationContainer
     function PowerOperationsProblemTemplate(
@@ -39,6 +40,7 @@ mutable struct PowerOperationsProblemTemplate <: IOM.AbstractProblemTemplate
             BranchModelContainer(),
             ServicesModelContainer(),
             PlantsModelContainer(),
+            PoliciesModelContainer(),
             Vector{IOM.AbstractEventModel}(),
             evaluations,
         )
@@ -53,6 +55,8 @@ function Base.isempty(template::PowerOperationsProblemTemplate)
     elseif !isempty(template.services)
         return false
     elseif !isempty(template.plants)
+        return false
+    elseif !isempty(template.policies)
         return false
     else
         return true
@@ -71,6 +75,10 @@ get_service_models(template::PowerOperationsProblemTemplate) = template.services
 Return the plant models attached to `template` via [`set_plant_model!`](@ref).
 """
 get_plant_models(template::PowerOperationsProblemTemplate) = template.plants
+"""
+Return the policy models attached to `template` via [`set_policy_model!`](@ref).
+"""
+get_policy_models(template::PowerOperationsProblemTemplate) = template.policies
 get_network_model(template::PowerOperationsProblemTemplate) = template.network_model
 IOM.get_evaluations(template::PowerOperationsProblemTemplate) = template.evaluations
 function IOM.set_evaluations!(
@@ -125,6 +133,7 @@ function get_component_types(template::PowerOperationsProblemTemplate)::Vector{T
         get_component_type.(values(get_device_models(template))),
         get_component_type.(values(get_branch_models(template))),
         get_component_type.(values(get_service_models(template))),
+        get_component_type.(values(get_policy_models(template))),
     )
 end
 
@@ -309,6 +318,27 @@ function set_plant_model!(
     return
 end
 
+"""
+Sets the policy model in a template using the policy type and formulation.
+One `PolicyModel` covers every policy of its type in the system.
+"""
+function set_policy_model!(
+    template::PowerOperationsProblemTemplate,
+    policy_type::Type{<:PSY.OperationalPolicy},
+    formulation::Type{<:AbstractPolicyFormulation},
+)
+    set_policy_model!(template, PolicyModel(policy_type, formulation))
+    return
+end
+
+function set_policy_model!(
+    template::PowerOperationsProblemTemplate,
+    model::PolicyModel{<:PSY.OperationalPolicy, <:AbstractPolicyFormulation},
+)
+    set_model!(template.policies, model)
+    return
+end
+
 function _add_contributing_device_by_type!(
     service_model::ServiceModel,
     service_name::String,
@@ -415,14 +445,6 @@ function _modify_device_model!(
     return
 end
 
-function _modify_device_model!(
-    ::Dict{Symbol, DeviceModel},
-    ::ServiceModel{PSY.TransmissionInterface, MaxInterfaceFlow},
-    ::Set{DataType},
-)
-    return
-end
-
 function _add_services_to_device_model!(template::PowerOperationsProblemTemplate)
     service_models = get_service_models(template)
     devices_template = get_device_models(template)
@@ -470,11 +492,61 @@ function _validate_reserve_provision!(template::PowerOperationsProblemTemplate)
     return
 end
 
+function _add_policy_member!(
+    model::PolicyModel,
+    policy_name::String,
+    member::T,
+    modeled_devices::Set{DataType},
+) where {T <: PSY.Device}
+    if !PSY.get_available(member) || !(T in modeled_devices)
+        return
+    end
+    inner = get!(
+        IOM.get_contributing_devices_map(model),
+        policy_name,
+        Dict{DataType, Vector{<:IS.InfrastructureSystemsComponent}}(),
+    )
+    push!(get!(inner, T, Vector{T}()), member)
+    return
+end
+
+function _populate_policy_members!(
+    template::PowerOperationsProblemTemplate,
+    sys::PSY.System,
+)
+    policy_models = get_policy_models(template)
+    if isempty(policy_models)
+        return
+    end
+    modeled_devices =
+        Set{DataType}(get_component_type(m) for m in values(get_device_models(template)))
+    union!(
+        modeled_devices,
+        (get_component_type(m) for m in values(get_branch_models(template))),
+    )
+    for model in values(policy_models)
+        empty!(IOM.get_contributing_devices_map(model))
+        for policy in IOM.get_available_components(model, sys)
+            name = PSY.get_name(policy)
+            for member in PSY.get_members(policy)
+                _add_policy_member!(model, name, member, modeled_devices)
+            end
+            if isempty(IOM.get_contributing_devices_map(model, name))
+                error(
+                    "Policy \"$(name)\" of type $(typeof(policy)) has no available members with a model in the template. Make members available, add their device models, or remove the policy model from the template.",
+                )
+            end
+        end
+    end
+    return
+end
+
 function finalize_template!(template::PowerOperationsProblemTemplate, sys::PSY.System)
     for (k, service_model) in get_service_models(template)
         _check_filter(k, service_model)
     end
     _populate_contributing_devices!(template, sys)
+    _populate_policy_members!(template, sys)
     _validate_reserve_provision!(template)
     _add_services_to_device_model!(template)
     return
