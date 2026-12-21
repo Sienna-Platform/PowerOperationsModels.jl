@@ -2,6 +2,26 @@
 # IOM only ships the `DecisionModel{M}` / `DecisionModel(::Type{M}, ...)` variants
 # (`M` is the domain-neutral `AbstractOptimizationProblem`); the default problem
 # type is a POM concept, so the defaulting constructors live here.
+"""
+    DecisionModel(
+        template::IOM.AbstractProblemTemplate,
+        sys::PSY.System,
+        jump_model::Union{Nothing, JuMP.Model} = nothing;
+        kwargs...,
+    )
+
+Construct a [`DecisionModel`](@ref) for a [`PowerSystems.System`](@extref) using the
+default problem type [`DefaultPowerDecisionProblem`](@ref) and a problem `template` (such
+as [`PowerOperationsProblemTemplate`](@ref)). All keyword arguments (such as `optimizer`,
+`horizon`, `resolution`, `interval`, and `name`) are forwarded to the problem-type
+constructor.
+
+# Examples
+
+```julia
+model = DecisionModel(template, sys; optimizer = HiGHS.Optimizer, horizon = Hour(24))
+```
+"""
 function DecisionModel(
     template::IOM.AbstractProblemTemplate,
     sys::PSY.System,
@@ -12,6 +32,32 @@ function DecisionModel(
 end
 
 # Type-first variant: reads the base power and UUID of the system for IOM.
+"""
+    DecisionModel(
+        ::Type{M},
+        template::IOM.AbstractProblemTemplate,
+        sys::PSY.System,
+        jump_model::Union{Nothing, JuMP.Model} = nothing;
+        kwargs...,
+    ) where {M <: AbstractPowerDecisionProblem}
+
+Construct a [`DecisionModel`](@ref)`{M}` for a custom [`AbstractPowerDecisionProblem`](@ref)
+subtype `M`, a problem `template` (such as [`PowerOperationsProblemTemplate`](@ref)), and a
+[`PowerSystems.System`](@extref). Automatically extracts the system's base power and UUID
+before forwarding `kwargs...` to `DecisionModel{M}`.
+
+# Examples
+
+```julia
+model = DecisionModel(
+    DefaultPowerDecisionProblem,
+    template,
+    sys;
+    optimizer = HiGHS.Optimizer,
+    horizon = Hour(24),
+)
+```
+"""
 function DecisionModel(
     ::Type{M},
     template::IOM.AbstractProblemTemplate,

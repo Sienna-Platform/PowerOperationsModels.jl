@@ -6,12 +6,9 @@ CurrentModule = PowerOperationsModels
 
 ## Models & Problem Types
 
-```@autodocs
-Modules = [PowerOperationsModels.IOM]
-Filter = t -> t isa Type && nameof(t) in names(PowerOperationsModels) && t in (PowerOperationsModels.IOM.DecisionModel, PowerOperationsModels.IOM.EmulationModel)
-```
-
 ```@docs
+DecisionModel
+EmulationModel
 AbstractPowerOperationProblem
 AbstractPowerDecisionProblem
 AbstractPowerEmulationProblem
@@ -21,7 +18,7 @@ DefaultPowerDecisionProblem
 DefaultPowerEmulationProblem
 ```
 
-## Lifecycle & Serialization
+## Building and Running Models
 
 ```@docs
 build!
@@ -43,24 +40,41 @@ Re-exported from JuMP:
 
 - [`optimizer_with_attributes`](https://jump.dev/JuMP.jl/stable/api/JuMP/#JuMP.optimizer_with_attributes)
 
-## Construction & Model Interface Hooks
+## Custom Formulation Interface
+
+### Building Devices, Services, and Plants
 
 ```@docs
 construct_device!
 construct_service!
 construct_plant!
-add_to_objective_function!
 add_constraints!
 add_reserve_variables!
+add_to_objective_function!
+```
+
+### Power Flow Evaluation
+
+```@docs
 add_power_flow_data!
 power_flow_evaluations
-initialization_formulation
-is_must_run
+```
+
+### Scaling, Multipliers, and Distribution Factors
+
+```@docs
 units_scaling_multiplier
 get_variable_multiplier
 get_expression_multiplier
 get_multiplier_value
 get_distribution_factors
+```
+
+### Formulation & Device Queries
+
+```@docs
+initialization_formulation
+is_must_run
 ```
 
 ## Constants

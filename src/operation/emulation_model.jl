@@ -1,5 +1,24 @@
 # Template-first constructor defaults the problem type to `DefaultPowerEmulationProblem`
 # (mirrors the DecisionModel defaulting constructor; see decision_model.jl).
+"""
+    EmulationModel(
+        template::IOM.AbstractProblemTemplate,
+        sys::PSY.System,
+        jump_model::Union{Nothing, JuMP.Model} = nothing;
+        kwargs...,
+    )
+
+Construct an [`EmulationModel`](@ref) for a [`PowerSystems.System`](@extref) using the
+default problem type [`DefaultPowerEmulationProblem`](@ref) and a problem `template` (such
+as [`PowerOperationsProblemTemplate`](@ref)). All keyword arguments (such as `optimizer`,
+`resolution`, and `name`) are forwarded to the problem-type constructor.
+
+# Examples
+
+```julia
+model = EmulationModel(template, sys; optimizer = HiGHS.Optimizer)
+```
+"""
 function EmulationModel(
     template::IOM.AbstractProblemTemplate,
     sys::PSY.System,
@@ -16,6 +35,32 @@ function EmulationModel(
 end
 
 # Type-first variant: reads the base power and UUID of the system for IOM.
+"""
+    EmulationModel(
+        ::Type{M},
+        template::IOM.AbstractProblemTemplate,
+        sys::PSY.System,
+        jump_model::Union{Nothing, JuMP.Model} = nothing;
+        kwargs...,
+    ) where {M <: AbstractPowerEmulationProblem}
+
+Construct an [`EmulationModel`](@ref)`{M}` for a custom
+[`AbstractPowerEmulationProblem`](@ref) subtype `M`, a problem `template` (such as
+[`PowerOperationsProblemTemplate`](@ref)), and a [`PowerSystems.System`](@extref).
+Automatically extracts the system's base power and UUID before forwarding `kwargs...` to
+`EmulationModel{M}`.
+
+# Examples
+
+```julia
+model = EmulationModel(
+    DefaultPowerEmulationProblem,
+    template,
+    sys;
+    optimizer = HiGHS.Optimizer,
+)
+```
+"""
 function EmulationModel(
     ::Type{M},
     template::IOM.AbstractProblemTemplate,
