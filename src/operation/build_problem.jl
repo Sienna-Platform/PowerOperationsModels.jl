@@ -81,7 +81,7 @@ function build_problem!(
     catalog::IOM.ScheduleCatalog,
 )
     build_problem!(container, template, sys, scheduled_components(template, sys, catalog))
-    _log_post_contingency_islands(container, template, sys)
+    log_post_contingency_islands(container, template, sys)
     return
 end
 

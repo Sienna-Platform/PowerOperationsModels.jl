@@ -1118,7 +1118,7 @@ end
     for formulation in (PowerLoadDispatch, PowerLoadInterruption)
         container, load = _build_unoffered_up_model(formulation; outage = true)
         status = IOM.get_parameter_array(
-            container, AvailableStatusParameter(), InterruptiblePowerLoad,
+            container, EventStatusParameter(), InterruptiblePowerLoad,
         )
         for idx in eachindex(status)
             JuMP.fix(status[idx], 1.0; force = true)
@@ -1381,7 +1381,7 @@ end
         container = get_optimization_container(model)
         status = IOM.get_parameter_array(
             container,
-            AvailableStatusParameter(),
+            EventStatusParameter(),
             ShiftablePowerLoad,
         )
         for idx in eachindex(status)

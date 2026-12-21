@@ -652,9 +652,6 @@ end
 _is_scheduled_branch(::PSY.Branch) = true
 _is_scheduled_branch(::PSY.Component) = false
 
-_is_ac_transmission(::PSY.ACTransmission) = true
-_is_ac_transmission(::PSY.Component) = false
-
 _check_scheduled_component(::PSY.Component) = nothing
 
 function _check_scheduled_component(converter::PSY.InterconnectingConverter)
@@ -707,7 +704,7 @@ end
 
 # HVDC line outages are modeled through their statuses; AC branch outages are not.
 function _check_topology_schedule_formulation(::Type{T}, branches::Vector) where {T}
-    ac_branches = filter(_is_ac_transmission, branches)
+    ac_branches = filter(b -> b isa PSY.ACTransmission, branches)
     isempty(ac_branches) && return
     throw(
         IS.ConflictingInputsError(
@@ -1567,7 +1564,7 @@ function _build_device_model_events!(template::PowerOperationsProblemTemplate)
             )
         end
         for device_type in _event_device_types(event_model)
-            if _acts_through_topology(device_type)
+            if device_type <: PSY.ACTransmission
                 _check_branch_event!(
                     branch_event_models,
                     device_type,

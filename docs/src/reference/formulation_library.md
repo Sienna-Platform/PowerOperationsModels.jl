@@ -868,7 +868,7 @@ The emulator's system decides which outages exist: the simulation fills each eve
 Outage attributes in a decision model's own system do not affect events; they may serve other formulations, such as security-constrained ones.
 A model built without a filled map throws.
 
-Parameters (per device and time step): [`AvailableStatusParameter`](@ref) (1 = available,
+Parameters (per device and time step): [`EventStatusParameter`](@ref) (1 = available,
 initialized to 1) and [`AvailableStatusChangeCountdownParameter`](@ref); loads and `FixedOutput`
 devices also get the balance offsets [`ActivePowerOffsetParameter`](@ref) /
 [`ReactivePowerOffsetParameter`](@ref).
@@ -890,7 +890,7 @@ package.
 ### Line outages
 
 An outage event on a `PSY.Line` gets the same two parameters but no outage constraint.
-A line whose [`AvailableStatusParameter`](@ref) is 0 at a step is removed from the network topology at that step, so the flows on the other branches reroute.
+A line whose [`EventStatusParameter`](@ref) is 0 at a step is removed from the network topology at that step, so the flows on the other branches reroute.
 A line that also carries an `"available"` series is out wherever either one says so.
 As with a schedule, the outage applies whether or not the template has a device model for the line, and also when a `device_filter` excludes it.
 

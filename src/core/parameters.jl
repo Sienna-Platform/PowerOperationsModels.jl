@@ -333,9 +333,11 @@ struct CostFunctionParameter <: ObjectiveFunctionParameter end
 # EventParameter: moved into IOM.
 
 """
-Parameter to define component availability status updated from the system state
+Status of a component under an outage event: 1.0 in service, 0.0 out. A simulation updates it
+from the system state. A schedule sets [`BranchStatusParameter`](@ref) or
+[`InjectorStatusParameter`](@ref) instead.
 """
-struct AvailableStatusParameter <: EventParameter end
+struct EventStatusParameter <: EventParameter end
 
 """
 Parameter to define active power offset during an event.

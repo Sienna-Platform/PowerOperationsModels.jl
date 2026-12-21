@@ -922,7 +922,7 @@ function add_unoffered_outage_reserve_constraints!(
     devices_with_attributes::Vector{L},
 ) where {L <: PSY.ControllableLoad}
     _, unoffered = _partition_by_dispatch_basis(devices_with_attributes)
-    status = get_parameter_array(container, AvailableStatusParameter, L)
+    status = get_parameter_array(container, EventStatusParameter, L)
     _add_unoffered_up_reserve_bound!(
         container,
         ActivePowerOutageConstraint,

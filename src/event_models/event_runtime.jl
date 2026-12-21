@@ -35,7 +35,7 @@ const EVENT_PARAMETER_UPDATE_ORDER = (
     AvailableStatusChangeCountdownParameter,
     ActivePowerOffsetParameter,
     ReactivePowerOffsetParameter,
-    AvailableStatusParameter,
+    EventStatusParameter,
 )
 
 """

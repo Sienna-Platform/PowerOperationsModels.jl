@@ -1124,7 +1124,7 @@ function _log_post_contingency_islands(model)
             String[],
         )
     end
-    return POM._log_post_contingency_islands(
+    return POM.log_post_contingency_islands(
         _container(model),
         IOM.get_template(model),
         IOM.get_system(model),

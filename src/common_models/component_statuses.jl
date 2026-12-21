@@ -15,10 +15,14 @@ IOM.get_system_uuid(sys::PSY.System) = PSY.get_system_uuid(sys)
 """
     IOM.schedule_candidates(sys::PSY.System) -> Vector{IS.InfrastructureSystemsComponent}
 
-Every device of `sys`, available or not, that carries an [`AVAILABLE_SCHEDULE`](@ref) time
-series or, for switches, a [`BRANCH_STATUS_SCHEDULE`](@ref) time series; the series' values
-are never read. A model keeps the result in its `IOM.ScheduleCatalog`, from which
-[`scheduled_components`](@ref) selects the devices available at the time of its call.
+Scan `sys` for every device that carries an [`AVAILABLE_SCHEDULE`](@ref) time series or, for
+switches, a [`BRANCH_STATUS_SCHEDULE`](@ref) time series. The result depends on the system
+only: it includes unavailable devices and devices the template does not model, and it knows
+nothing of outage events. The series' values are never read.
+
+The scan visits every device, so a model runs it once: `IOM.get_schedule_catalog!` calls this
+function on first use and caches the result in the model's `IOM.ScheduleCatalog`. To get the
+components a model must act on, call [`scheduled_components`](@ref), which filters that cache.
 
 A `BRANCH_STATUS_SCHEDULE` series on a device that is not a switch is an error.
 """
@@ -35,13 +39,18 @@ _carries_schedule(device::PSY.Device) =
 
 """
     scheduled_components(model)
+    scheduled_components(template, sys, catalog)
 
-The components of the model's system whose status can change over the time steps, as a
-[`ScheduledComponents`](@ref): the available components that carry a schedule, from the
-model's `IOM.ScheduleCatalog`, and the available branches that an event model of the template
-can take out. Leaves out the static injectors and HVDC lines whose type has no device model in
-the model's template, so their schedules are never read. An AC branch is included with or
-without a device model, because its outage acts on the network.
+The components whose status can change over the time steps of this model, as a
+[`ScheduledComponents`](@ref). It is computed anew at each call, from two sources:
+- the cached candidates of `IOM.schedule_candidates` that are available now and whose
+  schedule the template reads. A static injector or an HVDC line needs a device model for its
+  type; an AC branch does not, because its outage acts on the network.
+- the available AC branches that an event model of the template can take out. They need no
+  schedule, so they are not among the candidates.
+
+Only the scan for schedules is cached, so a change of availability or of the template takes
+effect at the next call.
 """
 scheduled_components(model::IOM.AbstractOptimizationModel) = scheduled_components(
     get_template(model),
@@ -63,16 +72,6 @@ function scheduled_components(
         append!(components, branches)
     end
     return ScheduledComponents(components)
-end
-
-_push_scheduled_branch!(_, ::PSY.Component) = nothing
-_push_scheduled_branch!(branches, branch::PSY.ACTransmission) = push!(branches, branch)
-
-_push_scheduled_switch!(_, ::PSY.Component) = nothing
-
-function _push_scheduled_switch!(switches, switch::PSY.DiscreteControlledACBranch)
-    _has_branch_status_schedule(switch) && push!(switches, switch)
-    return
 end
 
 _has_branch_status_schedule(switch::PSY.DiscreteControlledACBranch) =

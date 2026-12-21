@@ -27,13 +27,13 @@ struct ScheduledComponents
 
     function ScheduledComponents(components::AbstractVector{<:PSY.Component})
         unique_components = unique(objectid, components)
-        scheduled_switches = PSY.DiscreteControlledACBranch[]
-        scheduled_branches = PSY.ACTransmission[]
-        for component in unique_components
-            _push_scheduled_switch!(scheduled_switches, component)
-            _push_scheduled_branch!(scheduled_branches, component)
-        end
-        return new(unique_components, scheduled_switches, scheduled_branches)
+        return new(
+            unique_components,
+            PSY.DiscreteControlledACBranch[
+                c for c in unique_components if _has_branch_status_schedule(c)
+            ],
+            PSY.ACTransmission[c for c in unique_components if c isa PSY.ACTransmission],
+        )
     end
 end
 

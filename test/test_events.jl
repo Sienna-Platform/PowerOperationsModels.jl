@@ -43,7 +43,7 @@ end
 
     em = EventModel(PSY.FixedForcedOutage, ContinuousCondition())
     d = PSY.ThermalStandard(nothing)
-    @test POM.get_initial_parameter_value(AvailableStatusParameter, d, em) == 1.0
+    @test POM.get_initial_parameter_value(EventStatusParameter, d, em) == 1.0
     @test POM.get_initial_parameter_value(
         AvailableStatusChangeCountdownParameter,
         d,
@@ -51,7 +51,7 @@ end
     ) == 0.0
     @test POM.get_initial_parameter_value(ActivePowerOffsetParameter, d, em) == 0.0
     @test POM.get_initial_parameter_value(ReactivePowerOffsetParameter, d, em) == 0.0
-    @test POM.get_parameter_multiplier(AvailableStatusParameter, d, em) == 1.0
+    @test POM.get_parameter_multiplier(EventStatusParameter, d, em) == 1.0
 end
 
 @testset "Template-level event attachment" begin
@@ -101,13 +101,13 @@ end
 
 function event_device_names(model)
     container = IOM.get_optimization_container(model)
-    IOM.has_container_key(container, AvailableStatusParameter, PSY.ThermalStandard) ||
+    IOM.has_container_key(container, EventStatusParameter, PSY.ThermalStandard) ||
         return Set{String}()
     return Set(
         axes(
             IOM.get_parameter_array(
                 container,
-                AvailableStatusParameter(),
+                EventStatusParameter(),
                 PSY.ThermalStandard,
             ),
         )[1],
@@ -330,7 +330,7 @@ end
         sys = sys,
     )
     @test !isnothing(
-        IOM.get_parameter(container, AvailableStatusParameter, PSY.ThermalStandard),
+        IOM.get_parameter(container, EventStatusParameter, PSY.ThermalStandard),
     )
     @test !isnothing(
         IOM.get_parameter(
@@ -340,7 +340,7 @@ end
         ),
     )
     param_array =
-        IOM.get_parameter_array(container, AvailableStatusParameter(), PSY.ThermalStandard)
+        IOM.get_parameter_array(container, EventStatusParameter(), PSY.ThermalStandard)
     # Initial availability is 1.0 for every (device, t)
     @test all(IOM.jump_value.(param_array.data) .== 1.0)
 end
@@ -358,7 +358,7 @@ end
     )
     # AvailableStatus/Countdown params exist too.
     @test !isnothing(
-        IOM.get_parameter(container, AvailableStatusParameter, PSY.PowerLoad),
+        IOM.get_parameter(container, EventStatusParameter, PSY.PowerLoad),
     )
     @test !isnothing(
         IOM.get_parameter(
@@ -397,7 +397,7 @@ end
         sys = sys,
     )
     @test !isnothing(
-        IOM.get_parameter(container, AvailableStatusParameter, PSY.ThermalStandard),
+        IOM.get_parameter(container, EventStatusParameter, PSY.ThermalStandard),
     )
     @test !isnothing(
         IOM.get_parameter(
@@ -515,7 +515,7 @@ end
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     # Event parameters are written to results (should_write_resulting_value = true)
     res = OptimizationProblemOutputs(model)
-    @test "AvailableStatusParameter__ThermalStandard" in list_parameter_names(res)
+    @test "EventStatusParameter__ThermalStandard" in list_parameter_names(res)
 end
 
 @testset "E2E: thermal outage under AC builds the quadratic reactive constraint" begin
@@ -837,7 +837,7 @@ end
         if !isnothing(outaged)
             status = IOM.get_parameter_array(
                 container,
-                AvailableStatusParameter(),
+                EventStatusParameter(),
                 PSY.ThermalStandard,
             )
             for idx in eachindex(status)
@@ -1008,7 +1008,7 @@ end
     @test !IOM.has_container_key(_container(model), POM.BranchStatusParameter, PSY.Line)
     @test event_parameter_keys(_container(model), PSY.Line) == [
         IOM.ParameterKey(AvailableStatusChangeCountdownParameter, PSY.Line),
-        IOM.ParameterKey(AvailableStatusParameter, PSY.Line),
+        IOM.ParameterKey(EventStatusParameter, PSY.Line),
     ]
 end
 

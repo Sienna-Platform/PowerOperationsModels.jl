@@ -5,7 +5,7 @@ Build the `PNM.TopologySequence` of the model's time steps from the branch statu
 parameters, and store it in the network model together with the post-contingency network of
 each registered contingency at every step. Every AC branch with a status of 0 at a step,
 from its schedule ([`BranchStatusParameter`](@ref)) or from an outage event
-([`AvailableStatusParameter`](@ref)), is removed at that step. Either one is enough. Does
+([`EventStatusParameter`](@ref)), is removed at that step. Either one is enough. Does
 nothing when no AC branch can go out, by schedule or by event.
 
 The topology matrix keeps its caches only for the base network and the networks this
@@ -55,8 +55,11 @@ function construct_topology_sequence!(
     @assert_op first(time_steps) == 1
     removed = [Set{PSY.Component}() for _ in time_steps]
     for key in keys(IOM.get_parameters(container))
-        _is_branch_removal_status(IOM.get_entry_type(key)) || continue
-        _collect_removed!(removed, IOM.get_component_type(key), container, key, sys)
+        IOM.get_entry_type(key) in (BranchStatusParameter, EventStatusParameter) || continue
+        D = IOM.get_component_type(key)
+        # HVDC statuses act on the device's own variables, not on the AC network.
+        D <: PSY.ACTransmission || continue
+        _collect_removed!(removed, D, IOM.get_component_status_array(container, key), sys)
     end
     ts = PNM.TopologySequence(matrix, sys, removed)
     first_steps = _topology_first_steps(ts, time_steps)
@@ -129,28 +132,6 @@ function _store_post_contingency_network!(
     networks.changes[t] = true
     return
 end
-
-_is_branch_removal_status(::Type{<:ParameterType}) = false
-_is_branch_removal_status(::Type{BranchStatusParameter}) = true
-_is_branch_removal_status(::Type{AvailableStatusParameter}) = true
-
-_collect_removed!(
-    removed::Vector{Set{PSY.Component}},
-    ::Type{D},
-    container::OptimizationContainer,
-    key::ParameterKey,
-    sys::PSY.System,
-) where {D <: PSY.ACTransmission} =
-    _collect_removed!(removed, D, IOM.get_component_status_array(container, key), sys)
-
-# HVDC statuses act on the device's own variables, not on the AC network.
-_collect_removed!(
-    ::Vector{Set{PSY.Component}},
-    ::Type,
-    ::OptimizationContainer,
-    ::ParameterKey,
-    ::PSY.System,
-) = nothing
 
 # Every available component of `D` with a status of 0 at a step is removed at that step.
 function _collect_removed!(
@@ -411,7 +392,7 @@ logs again, every window. A rebuild for the window the model last logged, which 
 same contingencies and steps, logs nothing: a simulation rebuilds a model for its first
 window right after building it.
 """
-function _log_post_contingency_islands(
+function log_post_contingency_islands(
     container::OptimizationContainer,
     template::PowerOperationsProblemTemplate,
     sys::PSY.System,

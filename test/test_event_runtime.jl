@@ -200,7 +200,7 @@ end
     )
     @test event_parameter_keys(container, PSY.ThermalStandard) == [
         IOM.ParameterKey(AvailableStatusChangeCountdownParameter, PSY.ThermalStandard),
-        IOM.ParameterKey(AvailableStatusParameter, PSY.ThermalStandard),
+        IOM.ParameterKey(EventStatusParameter, PSY.ThermalStandard),
     ]
 
     load_container, _ = mock_event_container(
@@ -212,7 +212,7 @@ end
         IOM.ParameterKey(AvailableStatusChangeCountdownParameter, PSY.PowerLoad),
         IOM.ParameterKey(ActivePowerOffsetParameter, PSY.PowerLoad),
         IOM.ParameterKey(ReactivePowerOffsetParameter, PSY.PowerLoad),
-        IOM.ParameterKey(AvailableStatusParameter, PSY.PowerLoad),
+        IOM.ParameterKey(EventStatusParameter, PSY.PowerLoad),
     ]
 end
 

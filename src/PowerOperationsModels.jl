@@ -478,7 +478,7 @@ export StateValueInput
 export RuntimeStateInput
 export required_inputs
 export is_triggered
-export AvailableStatusParameter
+export EventStatusParameter
 export ActivePowerOffsetParameter
 export ReactivePowerOffsetParameter
 export AvailableStatusChangeCountdownParameter

@@ -34,7 +34,7 @@ function _add_active_power_outage_constraint!(
         container,
         ActivePowerOutageConstraint,
         _active_power_outage_lhs(device_model),
-        AvailableStatusParameter,
+        EventStatusParameter,
         devices_with_attributes,
         device_model,
         W,
@@ -53,7 +53,7 @@ function _add_active_power_outage_constraint!(
         container,
         ActivePowerOutageConstraint,
         _active_power_outage_lhs(device_model),
-        AvailableStatusParameter,
+        EventStatusParameter,
         devices_with_attributes,
         device_model,
         W,
@@ -93,7 +93,7 @@ function _add_outage_load_floor!(
     isempty(floored) && return
     time_steps = get_time_steps(container)
     variable = get_variable(container, ActivePowerVariable, U)
-    status = get_parameter_array(container, AvailableStatusParameter(), U)
+    status = get_parameter_array(container, EventStatusParameter(), U)
     lhs = _load_floor_array(container, device_model)
     constraint = add_constraints_container!(
         container,
@@ -133,7 +133,7 @@ function _add_active_power_outage_constraint!(
     _add_total_power_upper_bound!(
         container,
         ActivePowerOutageConstraint,
-        AvailableStatusParameter,
+        EventStatusParameter,
         devices_with_attributes,
         device_model,
     )
@@ -182,7 +182,7 @@ function add_event_constraints!(
             container,
             ReactivePowerOutageConstraint,
             ReactivePowerVariable,
-            AvailableStatusParameter,
+            EventStatusParameter,
             devices_with_attributes,
             device_model,
             W,
@@ -233,7 +233,7 @@ function add_event_constraints!(
             container,
             ReactivePowerOutageConstraint,
             ReactivePowerVariable,
-            AvailableStatusParameter,
+            EventStatusParameter,
             devices_with_attributes,
             device_model,
             W,
@@ -284,7 +284,7 @@ function add_event_constraints!(
             container,
             ReactivePowerOutageConstraint,
             ReactivePowerVariable,
-            AvailableStatusParameter,
+            EventStatusParameter,
             devices_with_attributes,
             device_model,
             W,
@@ -301,7 +301,7 @@ function add_reactive_power_contingency_constraint(
     container::OptimizationContainer,
     ::Type{ReactivePowerOutageConstraint},
     ::Type{ReactivePowerVariable},
-    ::Type{AvailableStatusParameter},
+    ::Type{EventStatusParameter},
     devices::Vector{V},
     model::DeviceModel{V, W},
     ::Type{X},
@@ -315,7 +315,7 @@ function add_reactive_power_contingency_constraint(
         container,
         ReactivePowerOutageConstraint,
         array_reactive,
-        AvailableStatusParameter,
+        EventStatusParameter,
         devices,
         model,
     )
@@ -326,7 +326,7 @@ function _add_reactive_power_contingency_constraint_impl!(
     container::OptimizationContainer,
     ::Type{ReactivePowerOutageConstraint},
     array_reactive,
-    ::Type{AvailableStatusParameter},
+    ::Type{EventStatusParameter},
     devices::Vector{V},
     model::DeviceModel{V, W},
 ) where {
@@ -343,7 +343,7 @@ function _add_reactive_power_contingency_constraint_impl!(
         time_steps;
         meta = "ub",
     )
-    param_array = get_parameter_array(container, AvailableStatusParameter, V)
+    param_array = get_parameter_array(container, EventStatusParameter, V)
     jump_model = get_jump_model(container)
     for device in devices
         name = PSY.get_name(device)
@@ -410,7 +410,7 @@ function add_event_constraints!(
             container,
             ReactivePowerOutageConstraint,
             ReactivePowerVariable,
-            AvailableStatusParameter,
+            EventStatusParameter,
             devices_with_attributes,
             device_model,
             W,
@@ -445,7 +445,7 @@ function add_pump_turbine_active_power_contingency_constraints!(
         names,
         time_steps,
     )
-    param_array = get_parameter_array(container, AvailableStatusParameter, U)
+    param_array = get_parameter_array(container, EventStatusParameter, U)
     jump_model = get_jump_model(container)
     for device in devices
         name = PSY.get_name(device)
@@ -510,7 +510,7 @@ function add_event_constraints!(
             container,
             ReactivePowerOutageConstraint,
             ReactivePowerVariable,
-            AvailableStatusParameter,
+            EventStatusParameter,
             devices_with_attributes,
             device_model,
             W,
@@ -547,7 +547,7 @@ function add_input_output_active_power_contingency_constraints!(
         time_steps;
         meta = "output",
     )
-    param_array = get_parameter_array(container, AvailableStatusParameter, U)
+    param_array = get_parameter_array(container, EventStatusParameter, U)
     jump_model = get_jump_model(container)
     for device in devices
         name = PSY.get_name(device)

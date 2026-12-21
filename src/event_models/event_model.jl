@@ -198,20 +198,31 @@ get_attribute_device_map(e::EventModel) = e.attribute_device_map
 # The outaged devices come from the event model's map, which describes the emulator's
 # system. A model applies the event only to the outaged devices it has; a model with none
 # of them gets no event parameters or constraints for that device type.
-function _event_device_names(key, event_model::EventModel)
-    device_type = get_component_type(key)
+function _event_device_names(
+    ::Type{D},
+    event_model::EventModel,
+) where {D <: PSY.Component}
     names = Set{String}()
     for per_type in values(get_attribute_device_map(event_model))
-        if haskey(per_type, device_type)
-            union!(names, per_type[device_type])
+        if haskey(per_type, D)
+            union!(names, per_type[D])
         end
     end
     return names
 end
 
+function _event_devices(
+    ::Type{D},
+    devices,
+    event_model::EventModel,
+) where {D <: PSY.Component}
+    names = _event_device_names(D, event_model)
+    return D[d for d in devices if PSY.get_name(d) in names]
+end
+
 function _is_event_covered(device_model::DeviceModel, d::PSY.Component)
     for (key, event_model) in get_events(device_model)
-        if PSY.get_name(d) in _event_device_names(key, event_model)
+        if PSY.get_name(d) in _event_device_names(get_component_type(key), event_model)
             return true
         end
     end
@@ -220,8 +231,8 @@ end
 
 function _for_each_event_devices(f::Function, devices, device_model::DeviceModel)
     for (key, event_model) in get_events(device_model)
-        names = _event_device_names(key, event_model)
-        devices_with_attributes = [d for d in devices if PSY.get_name(d) in names]
+        devices_with_attributes =
+            _event_devices(get_component_type(key), devices, event_model)
         isempty(devices_with_attributes) && continue
         f(devices_with_attributes, event_model)
     end
@@ -243,13 +254,10 @@ function _for_each_event_branches(
 )
     branches_modeled(get_network_formulation(template)) || return
     for event_model in get_event_models(template)
-        for D in filter(_acts_through_topology, _event_device_types(event_model))
-            key = EventKey(get_event_type(event_model), D)
-            names = _event_device_names(key, event_model)
-            branches = D[
-                b for b in PSY.get_available_components(D, sys) if
-                PSY.get_name(b) in names
-            ]
+        for D in _event_device_types(event_model)
+            D <: PSY.ACTransmission || continue
+            branches =
+                _event_devices(D, PSY.get_available_components(D, sys), event_model)
             isempty(branches) && continue
             f(branches, event_model)
         end

@@ -80,7 +80,7 @@ _line_event_model(sys, line_names; network = PTDFNetworkModel) =
     _built_model(_line_event_template(sys, line_names; network = network), sys)
 
 _line_event_status(model) =
-    IOM.get_parameter_array(_container(model), AvailableStatusParameter(), PSY.Line)
+    IOM.get_parameter_array(_container(model), EventStatusParameter(), PSY.Line)
 
 function _rebuild_with_lines_out!(model, sys, line_names, steps)
     status = _line_event_status(model)
@@ -115,7 +115,7 @@ end
 # iteration order is not stable across calls, so picking `first` from the system a second
 # time can select a different device.
 outaged_name(container, ::Type{T}) where {T <: PSY.Component} =
-    axes(IOM.get_parameter_array(container, AvailableStatusParameter(), T))[1][1]
+    axes(IOM.get_parameter_array(container, EventStatusParameter(), T))[1][1]
 
 outaged_device(container, ::Type{T}, sys) where {T <: PSY.Component} =
     PSY.get_component(T, sys, outaged_name(container, T))
@@ -125,7 +125,7 @@ outaged_device(container, ::Type{T}, sys) where {T <: PSY.Component} =
 # constraints actually bind. Returns the termination status and the optimal values.
 function maximize_under_outage(container, ::Type{T}, var_types) where {T <: PSY.Component}
     name = outaged_name(container, T)
-    status = IOM.get_parameter_array(container, AvailableStatusParameter(), T)
+    status = IOM.get_parameter_array(container, EventStatusParameter(), T)
     for idx in eachindex(status)
         JuMP.fix(status[idx], 0.0; force = true)
     end
