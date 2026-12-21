@@ -26,7 +26,7 @@ function _copy_on_arc!(sys, line, name, rev_arc; x_scale = 1.0)
 end
 
 function _rep_for(sys, name, method)
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(
         template,
         DeviceModel(
@@ -66,7 +66,7 @@ end
         dup = _same_copy!(sys, line, "1_dup")
         _set_operational_limit!(line, 2.0, 4.0)
         _set_operational_limit!(dup, 1.0, 5.0)
-        template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+        template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
         set_device_model!(
             template,
             DeviceModel(
@@ -133,7 +133,7 @@ end
 @testset "Operational limits: apply_operational_flow_limits = false" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     _set_operational_limit!(PSY.get_component(PSY.Line, sys, "1"), 2.0, 4.0)
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(
         template,
         DeviceModel(
@@ -208,11 +208,11 @@ end
 end
 
 const OFL_NETWORKS = [
-    (PTDFNetworkModel, HiGHS_optimizer),
-    (DCPNetworkModel, HiGHS_optimizer),
-    (NFANetworkModel, HiGHS_optimizer),
-    (DCPLLNetworkModel, ipopt_optimizer),
-    (ACPNetworkModel, ipopt_optimizer),
+    (PTDFNetwork, HiGHS_optimizer),
+    (DCPNetwork, HiGHS_optimizer),
+    (NFANetwork, HiGHS_optimizer),
+    (DCPLLNetwork, ipopt_optimizer),
+    (ACPNetwork, ipopt_optimizer),
 ]
 
 function _build_ofl(
@@ -244,7 +244,7 @@ _keeps_rating(container, ::Type) =
     IOM.has_container_key(container, FlowRateConstraint, PSY.Line, "ub") ||
     IOM.has_container_key(container, FlowRateConstraintFromTo, PSY.Line)
 
-function _keeps_rating(container, ::Type{DCPLLNetworkModel})
+function _keeps_rating(container, ::Type{DCPLLNetwork})
     pft = IOM.get_variable(container, FlowActivePowerFromToVariable, PSY.Line)
     t = first(IOM.get_time_steps(container))
     return JuMP.has_upper_bound(pft["1", t]) && JuMP.has_lower_bound(pft["1", t])
@@ -268,7 +268,7 @@ end
 
 @testset "OperationalFlowLimitConstraint right-hand side" begin
     # NFA flow is a plain variable, so the normalized RHS is the limit.
-    model, _ = _build_ofl(NFANetworkModel, HiGHS_optimizer)
+    model, _ = _build_ofl(NFANetwork, HiGHS_optimizer)
     container = IOM.get_optimization_container(model)
     con_ft =
         IOM.get_constraint(container, POM.OperationalFlowLimitConstraint, PSY.Line, "ft")
@@ -282,7 +282,7 @@ end
 
 @testset "No operational limit and attribute false give no rows" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(template, DeviceModel(PSY.Line, StaticBranch))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -293,7 +293,7 @@ end
     )
 
     model_off, _ = _build_ofl(
-        PTDFNetworkModel, HiGHS_optimizer;
+        PTDFNetwork, HiGHS_optimizer;
         attributes = Dict{String, Any}("apply_operational_flow_limits" => false),
     )
     container_off = IOM.get_optimization_container(model_off)
@@ -303,7 +303,7 @@ end
 end
 
 @testset "Operational limit slacks are priced" begin
-    model, _ = _build_ofl(PTDFNetworkModel, HiGHS_optimizer; use_slacks = true)
+    model, _ = _build_ofl(PTDFNetwork, HiGHS_optimizer; use_slacks = true)
     container = IOM.get_optimization_container(model)
     slack = IOM.get_variable(container, FlowActivePowerSlackUpperBound, PSY.Line, "ofl_ft")
     t = first(IOM.get_time_steps(container))
@@ -318,7 +318,7 @@ end
     circuit = PSY.get_circuit(t2w)
     r_mw = PSY.get_rating(circuit, u"SU") * 100.0
     _set_operational_limit!(circuit, 0.5 * r_mw, 0.25 * r_mw)
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(template, DeviceModel(TwoWindingTransformer, StaticBranchBounds))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -337,7 +337,7 @@ end
     primary = first(PSY.get_circuits(t3w))
     r_mw = PSY.get_rating(primary, u"SU") * 100.0
     _set_operational_limit!(primary, 0.5 * r_mw, 0.5 * r_mw)
-    template = get_template_dispatch_with_network(NetworkModel(PTDFNetworkModel))
+    template = get_template_dispatch_with_network(NetworkModel(PTDFNetwork))
     set_device_model!(template, DeviceModel(ThreeWindingTransformer, StaticBranch))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -359,7 +359,7 @@ end
         (from_to = (min = 1.0 * u"MW", max = 5.0 * u"MW"),
             to_from = (min = 0.0 * u"MW", max = 5.0 * u"MW")),
     )
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(template, DeviceModel(PSY.Line, StaticBranch))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     output_dir = mktempdir(; cleanup = true)
@@ -370,7 +370,7 @@ end
 end
 
 @testset "OperationalFlowLimitConstraint tf row negates a single flow" begin
-    model, _ = _build_ofl(NFANetworkModel, HiGHS_optimizer)
+    model, _ = _build_ofl(NFANetwork, HiGHS_optimizer)
     container = IOM.get_optimization_container(model)
     flow = IOM.get_variable(container, FlowActivePowerVariable, PSY.Line)
     con_ft =
@@ -402,7 +402,7 @@ end
     r_mw = PSY.get_rating(middle, u"SU") * 100.0
     _set_operational_limit!(middle, 0.5 * r_mw, 0.5 * r_mw)
     network = NetworkModel(
-        DCPNetworkModel;
+        DCPNetwork;
         network_source = SystemNetworkSource(
             PNM.NetworkReduction[PNM.DegreeTwoReduction()],
         ),
@@ -432,7 +432,7 @@ end
     for bad in (-1.0, NaN)
         sys = PSB.build_system(PSITestSystems, "c_sys5")
         _set_operational_limit!(PSY.get_component(PSY.Line, sys, "1"), bad, 4.0)
-        template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+        template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
         set_device_model!(template, DeviceModel(PSY.Line, StaticBranch))
         model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
         output_dir = mktempdir(; cleanup = true)
@@ -469,7 +469,7 @@ end
     _set_operational_limit!(line, 2.0, 4.0)
     steps = Int(PSY.get_forecast_horizon(sys) / Dates.Hour(1))
     _add_ofl_time_series!(sys, line, fill(0.5, steps), fill(1.0, steps))
-    template = get_thermal_dispatch_template_network(NetworkModel(NFANetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(NFANetwork))
     set_device_model!(template, DeviceModel(PSY.Line, StaticBranch))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -490,7 +490,7 @@ end
     _set_operational_limit!(line, 2.0, 4.0)
     steps = Int(PSY.get_forecast_horizon(sys) / Dates.Hour(1))
     _add_ofl_time_series!(sys, line, fill(0.5, steps), fill(1.0, steps))
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(template, DeviceModel(PSY.Line, StaticBranchBounds))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     output_dir = mktempdir(; cleanup = true)
@@ -508,7 +508,7 @@ end
     factors = fill(1.0, steps)
     factors[3] = -1.0
     _add_ofl_time_series!(sys, line, factors, fill(1.0, steps))
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(template, DeviceModel(PSY.Line, StaticBranch))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     output_dir = mktempdir(; cleanup = true)
@@ -519,7 +519,7 @@ end
 end
 
 function _ofl_nfa_container(sys)
-    template = get_thermal_dispatch_template_network(NetworkModel(NFANetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(NFANetwork))
     set_device_model!(template, DeviceModel(PSY.Line, StaticBranch))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -565,7 +565,7 @@ end
     line = PSY.get_component(PSY.Line, sys, "1")
     steps = Int(PSY.get_forecast_horizon(sys) / Dates.Hour(1))
     _add_ofl_time_series!(sys, line, fill(0.5, steps), fill(0.5, steps))
-    template = get_thermal_dispatch_template_network(NetworkModel(NFANetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(NFANetwork))
     set_device_model!(template, DeviceModel(PSY.Line, StaticBranch))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     output_dir = mktempdir(; cleanup = true)

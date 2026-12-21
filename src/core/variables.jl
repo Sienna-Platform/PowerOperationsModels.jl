@@ -265,7 +265,7 @@ IOM.fixed_when_inactive(::Type{ShiftDownActivePowerVariable}) = true
 #########################################
 
 """
-Struct to dispatch the creation of DC bus voltage variables under `VoltageDispatchHVDCNetworkModel`
+Struct to dispatch the creation of DC bus voltage variables under `VoltageDispatchHVDCNetwork`
 Docs abbreviation: ``v^{dc}``
 """
 struct DCVoltage <: VariableType end
@@ -655,16 +655,16 @@ Abstract type for the reservoir variables that get a proportional cost from the
 abstract type HydroReservoirCostVariable <: VariableType end
 
 """
-Abstract type for the water target slacks of a [`HydroWaterModelReservoir`](@ref). The model
+Abstract type for the water target slacks of a [`HydroReservoirWater`](@ref). The model
 adds them at the last time step only.
 """
 abstract type HydroWaterTargetSlackVariable <: HydroReservoirCostVariable end
 
 """
 Struct to dispatch the creation of the water spillage variable of a reservoir under
-[`HydroWaterModelReservoir`](@ref): the water released from the reservoir that does not go
+[`HydroReservoirWater`](@ref): the water released from the reservoir that does not go
 through a turbine, in m3/s. See [`HydroEnergySpillageVariable`](@ref) for
-[`HydroEnergyModelReservoir`](@ref).
+[`HydroReservoirEnergy`](@ref).
 
 Its cost is the `spillage_cost` of the `PowerSystems.HydroReservoirCost`, per (m3/s)·h: the
 cost of a spillage of 1 m3/s for one hour, not the cost per m3.
@@ -675,9 +675,9 @@ struct WaterSpillageVariable <: HydroReservoirCostVariable end
 
 """
 Struct to dispatch the creation of the spillage variable of a reservoir under
-[`HydroEnergyModelReservoir`](@ref): the energy released from the reservoir that does not go
+[`HydroReservoirEnergy`](@ref): the energy released from the reservoir that does not go
 through a turbine, as power on the system base. See [`WaterSpillageVariable`](@ref) for
-[`HydroWaterModelReservoir`](@ref).
+[`HydroReservoirWater`](@ref).
 
 Its cost is the `spillage_cost` of the `PowerSystems.HydroReservoirCost`, per MWh.
 
@@ -687,7 +687,7 @@ struct HydroEnergySpillageVariable <: HydroReservoirCostVariable end
 
 """
 Struct to dispatch the creation of a slack variable for energy storage levels < target storage levels
-of a [`HydroEnergyModelReservoir`](@ref). The model adds it only when the `"energy_target"`
+of a [`HydroReservoirEnergy`](@ref). The model adds it only when the `"energy_target"`
 attribute is `true`.
 
 Docs abbreviation: ``e^\\text{shortage}``
@@ -696,7 +696,7 @@ struct HydroEnergyShortageVariable <: HydroReservoirCostVariable end
 
 """
 Struct to dispatch the creation of a slack variable for energy storage levels > target storage levels
-of a [`HydroEnergyModelReservoir`](@ref). The model adds it only when the `"energy_target"`
+of a [`HydroReservoirEnergy`](@ref). The model adds it only when the `"energy_target"`
 attribute is `true`.
 
 Docs abbreviation: ``e^\\text{surplus}``
@@ -801,7 +801,7 @@ IOM.fixed_when_inactive(::Type{HydroTurbineFlowRateVariable}) = true
 IOM.component_axis(::Type{HydroTurbineFlowRateVariable}, ::SparseAxisArray) = 1
 
 """
-Struct to dispatch the creation of a variable for volume stored in a hydro reservoir, in km3 under `HydroWaterModelReservoir`.
+Struct to dispatch the creation of a variable for volume stored in a hydro reservoir, in km3 under `HydroReservoirWater`.
 """
 struct HydroReservoirVolumeVariable <: VariableType end
 

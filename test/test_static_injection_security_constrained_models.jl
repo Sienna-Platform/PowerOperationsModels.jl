@@ -103,13 +103,13 @@ function g1_system(;
     return sys, outages
 end
 
-_interchange_formulation(::Type{<:AbstractNetworkModel}) = StaticBranch
-_interchange_formulation(::Type{AreaPTDFNetworkModel}) = StaticBranchUnbounded
+_interchange_formulation(::Type{<:AbstractNetworkFormulation}) = StaticBranch
+_interchange_formulation(::Type{AreaPTDFNetwork}) = StaticBranchUnbounded
 
 function g1_template(
-    network::Type{<:AbstractNetworkModel};
+    network::Type{<:AbstractNetworkFormulation};
     online_slacks::Bool = true,
-    model_interchanges::Bool = network === AreaBalanceNetworkModel,
+    model_interchanges::Bool = network === AreaBalanceNetwork,
     interchange_selector = nothing,
     service_duals::Vector{DataType} = DataType[],
 )
@@ -348,7 +348,7 @@ function check_g1_area_flows(sys, model, outages)
 end
 
 @testset "G-1 reserves per-network" begin
-    for network in (CopperPlateNetworkModel, PTDFNetworkModel, AreaBalanceNetworkModel)
+    for network in (CopperPlateNetwork, PTDFNetwork, AreaBalanceNetwork)
         sys, outages = g1_system()
         model = g1_model(g1_template(network), sys)
         @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -356,8 +356,8 @@ end
         check_g1_containers(model, outages)
         @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
         check_g1_deployment(sys, model, outages)
-        network === PTDFNetworkModel && check_g1_ptdf_flows(sys, model, outages)
-        network === AreaBalanceNetworkModel && check_g1_area_flows(sys, model, outages)
+        network === PTDFNetwork && check_g1_ptdf_flows(sys, model, outages)
+        network === AreaBalanceNetwork && check_g1_area_flows(sys, model, outages)
     end
 end
 
@@ -399,7 +399,7 @@ end
 
 function g1_reduction_model(sys, reduction)
     template = PowerOperationsProblemTemplate(
-        NetworkModel(PTDFNetworkModel; network_source = SystemNetworkSource(reduction)),
+        NetworkModel(PTDFNetwork; network_source = SystemNetworkSource(reduction)),
     )
     set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
     set_device_model!(template, StandardLoad, StaticPowerLoad)
@@ -494,7 +494,7 @@ end
 @testset "G-1 reserves monitoring one circuit of a parallel pair" begin
     # "4_1_copy" alone is monitored; its reduced entry, shared with "4_1", still gets a row.
     sys, outages = g1_system(; monitored = s -> [get_component(Line, s, "4_1_copy")])
-    model = g1_model(g1_template(PTDFNetworkModel), sys)
+    model = g1_model(g1_template(PTDFNetwork), sys)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
 
@@ -535,7 +535,7 @@ end
         [reserve],
         [transformer],
     )
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(template, PSY.ThreeWindingTransformer, StaticBranch)
     set_service_model!(
         template,
@@ -616,7 +616,7 @@ end
         sys,
         get_component(OnlineReserve{ReserveUp}, sys, _G1_RESERVE),
     )
-    model = g1_model(g1_template(PTDFNetworkModel), sys)
+    model = g1_model(g1_template(PTDFNetwork), sys)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
 
@@ -715,7 +715,7 @@ end
 @testset "monitored interchange excluded by device_filter warns" begin
     sys, _ = g1_system()
     template = g1_template(
-        AreaBalanceNetworkModel;
+        AreaBalanceNetwork;
         interchange_selector = make_selector(
             x -> PSY.get_name(x) != "1_2",
             AreaInterchange,
@@ -731,7 +731,7 @@ end
 @testset "unavailable monitored branch is rejected" begin
     sys, _ = g1_system()
     PSY.set_available!(get_component(Line, sys, "2_2"), false)
-    model = g1_model(g1_template(PTDFNetworkModel), sys)
+    model = g1_model(g1_template(PTDFNetwork), sys)
     @test build!(
         model;
         console_level = Logging.AboveMaxLevel,
@@ -746,7 +746,7 @@ end
 
 @testset "monitored interchange without a device model warns" begin
     sys, _ = g1_system()
-    model = g1_model(g1_template(AreaBalanceNetworkModel; model_interchanges = false), sys)
+    model = g1_model(g1_template(AreaBalanceNetwork; model_interchanges = false), sys)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     log_text = read(IOM.get_log_file(model), String)
@@ -756,7 +756,7 @@ end
 @testset "no AreaInterchange model warns and balances each area alone" begin
     sys, _ = g1_system(; monitored = s -> [get_component(Line, s, "2_2")])
     model = g1_model(
-        g1_template(AreaBalanceNetworkModel; model_interchanges = false),
+        g1_template(AreaBalanceNetwork; model_interchanges = false),
         sys,
     )
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -784,7 +784,7 @@ end
         [online],
         [get_component(Line, sys, "2_2")],
     )
-    template = g1_template(CopperPlateNetworkModel)
+    template = g1_template(CopperPlateNetwork)
     delete!(template.devices, :RenewableDispatch)
     model = g1_model(template, sys)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -795,7 +795,7 @@ end
 
 @testset "down reserves are rejected" begin
     sys, _ = g1_system()
-    template = g1_template(CopperPlateNetworkModel)
+    template = g1_template(CopperPlateNetwork)
     set_service_model!(
         template,
         ServiceModel(OnlineReserve{ReserveDown}, SecurityConstrainedContingencyReserve),
@@ -810,14 +810,14 @@ end
 
 @testset "unsupported network formulations are rejected" begin
     sys, _ = g1_system()
-    model = g1_model(g1_template(DCPNetworkModel), sys)
+    model = g1_model(g1_template(DCPNetwork), sys)
     @test build!(
         model;
         console_level = Logging.AboveMaxLevel,
         output_dir = mktempdir(; cleanup = true),
     ) ==
           IOM.ModelBuildStatus.FAILED
-    @test occursin("AreaBalanceNetworkModel", read(IOM.get_log_file(model), String))
+    @test occursin("AreaBalanceNetwork", read(IOM.get_log_file(model), String))
 end
 
 @testset "unsupported contributor types are rejected" begin
@@ -828,7 +828,7 @@ end
 
 @testset "G-1 reserves under unit commitment" begin
     sys, outages = g1_system()
-    template = g1_template(CopperPlateNetworkModel)
+    template = g1_template(CopperPlateNetwork)
     set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
     model = g1_model(template, sys)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -875,7 +875,7 @@ end
     outage = _attach_outage!(sys, [outaged], [reserve], PSY.Component[])
     transform_single_time_series!(sys, Hour(24), Hour(1))
 
-    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetwork))
     set_device_model!(template, EnergyReservoirStorage, StorageDispatchWithReserves)
     set_service_model!(
         template,
@@ -955,7 +955,7 @@ end
 
 @testset "G-1 reserves limit a monitored interchange under AreaPTDF" begin
     sys, outages = g1_system()
-    model = g1_model(g1_template(AreaPTDFNetworkModel; model_interchanges = true), sys)
+    model = g1_model(g1_template(AreaPTDFNetwork; model_interchanges = true), sys)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
@@ -980,7 +980,7 @@ end
     outage = PSY.FixedForcedOutage(; outage_status = 1.0)
     add_supplemental_attribute!(sys, unit, outage)
     add_supplemental_attribute!(sys, reserve, outage)
-    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
     set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
     set_device_model!(template, ThermalMultiStart, ThermalMultiStartUnitCommitment)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
@@ -1025,7 +1025,7 @@ end
     outage = PSY.FixedForcedOutage(; outage_status = 1.0)
     add_supplemental_attribute!(sys, outaged, outage)
     add_supplemental_attribute!(sys, reserve, outage)
-    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
     set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
     set_device_model!(template, ThermalMultiStart, ThermalMultiStartUnitCommitment)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
@@ -1090,7 +1090,7 @@ end
     add_supplemental_attribute!(sys, reserve, forced)
     add_supplemental_attribute!(sys, units[2], planned)
     add_supplemental_attribute!(sys, reserve, planned)
-    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
     set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
     set_device_model!(template, ThermalMultiStart, ThermalMultiStartUnitCommitment)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
@@ -1122,7 +1122,7 @@ end
     # Line 2_2 carries up to 2.04 after an outage. A rating of 1.5 prices its post-contingency
     # limit at some steps.
     set_rating!(get_component(Line, sys, "2_2"), 1.5 * u"SU")
-    template = g1_template(PTDFNetworkModel)
+    template = g1_template(PTDFNetwork)
     set_device_model!(
         template,
         DeviceModel(Line, StaticBranch; duals = [PostContingencyFlowRateConstraint]),
@@ -1167,7 +1167,7 @@ end
     sys, _ = g1_system()
     model = g1_model(
         g1_template(
-            PTDFNetworkModel;
+            PTDFNetwork;
             service_duals = DataType[PostContingencyFlowRateConstraint],
         ),
         sys,
@@ -1202,7 +1202,7 @@ function _g1_hydro_run_of_river_model(
     add_supplemental_attribute!(sys, outaged, outage)
     add_supplemental_attribute!(sys, reserve, outage)
     transform_single_time_series!(sys, Hour(4), Hour(4))
-    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
     set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, HydroDispatch, formulation)
@@ -1350,7 +1350,7 @@ function _g1_hydro_turbine_model(turbine_formulation, reservoir_formulation)
     outage = PSY.FixedForcedOutage(; outage_status = 1.0)
     add_supplemental_attribute!(sys, outaged, outage)
     add_supplemental_attribute!(sys, reserve, outage)
-    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
     set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, HydroTurbine, turbine_formulation)
@@ -1372,7 +1372,7 @@ end
 @testset "G-1 headroom of a reservoir turbine is its nameplate maximum" begin
     for turbine_formulation in (HydroTurbineEnergyDispatch,)
         model, sys =
-            _g1_hydro_turbine_model(turbine_formulation, HydroEnergyModelReservoir)
+            _g1_hydro_turbine_model(turbine_formulation, HydroReservoirEnergy)
         container = IOM.get_optimization_container(model)
         rows =
             IOM.get_constraint(container, PostContingencyGenerationConstraint, HydroTurbine)

@@ -16,7 +16,7 @@ function _balance_slack_model(
         PSY.set_active_power_limits!(g, (min = 0.0 * u"SU", max = 0.0 * u"SU"))
     end
     net = NetworkModel(
-        CopperPlateNetworkModel;
+        CopperPlateNetwork;
         use_slacks = true,
         slack_penalty = slack_penalty,
         duals = [CopperPlateBalanceConstraint],
@@ -36,7 +36,7 @@ function _capped_branch_model(
 )
     sys = PSB.build_system(PSITestSystems, sys_name)
     foreach(l -> PSY.set_rating!(l, 1e-3 * u"SU"), PSY.get_components(PSY.Line, sys))
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(
         template,
         DeviceModel(
@@ -156,7 +156,7 @@ end
     end
 
     sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
     device_model = DeviceModel(
         PSY.ThermalStandard,
         ThermalStandardUnitCommitment;
@@ -187,7 +187,7 @@ function _feedforward_slack_coefs(sys_name::String, formulation, var)
         ),
     )
     sys = PSB.build_system(PSITestSystems, sys_name)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
     mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
     container = IOM.get_optimization_container(model)
     slack = IOM.get_variable(

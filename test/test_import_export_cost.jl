@@ -5,7 +5,7 @@ Same conventions as `test_market_bid_cost.jl`: system base == device base == 100
 in `SYSTEM_BASE` power units, hourly resolution, one time step — so translated slopes
 arrive at the objective unchanged. Scaling is covered by its own testset.
 
-Sign convention for a Source with `ImportExportSourceModel`:
+Sign convention for a Source with `ImportExportSourceDispatch`:
 - Import (`ActivePowerOutVariable`, `IncrementalOffer`) → `OBJECTIVE_FUNCTION_POSITIVE`.
 - Export (`ActivePowerInVariable`, `DecrementalOffer`) → `OBJECTIVE_FUNCTION_NEGATIVE`.
 """
@@ -23,7 +23,7 @@ _static_iec(import_xs, import_ys, export_xs, export_ys) = PSY.ImportExportCost(;
     ),
 )
 
-@testset "Source + ImportExportSourceModel + static IEC" begin
+@testset "Source + ImportExportSourceDispatch + static IEC" begin
     # Distinct slopes for import vs export so a swap is visible.
     cost = _static_iec(
         [0.0, 0.25, 1.0], [2.0, 5.0],      # import side
@@ -37,10 +37,10 @@ _static_iec(import_xs, import_ys, export_xs, export_ys) = PSY.ImportExportCost(;
     add_jump_var!(container, IOM.ActivePowerInVariable, PSY.Source, _SOURCE_NAME, 1)
 
     POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerOutVariable, source, cost, POM.ImportExportSourceModel,
+        container, IOM.ActivePowerOutVariable, source, cost, POM.ImportExportSourceDispatch,
     )
     POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerInVariable, source, cost, POM.ImportExportSourceModel,
+        container, IOM.ActivePowerInVariable, source, cost, POM.ImportExportSourceDispatch,
     )
 
     # Import side: IncrementalOffer sign = +1.
@@ -59,7 +59,7 @@ _static_iec(import_xs, import_ys, export_xs, export_ys) = PSY.ImportExportCost(;
     ) ≈ [0.4, 0.5]
 end
 
-@testset "Source + ImportExportSourceModel: dt and unit conversion" begin
+@testset "Source + ImportExportSourceDispatch: dt and unit conversion" begin
     # NATURAL_UNITS + 15-minute resolution. Slope scaling: y × sys_base × dt.
     # Break scaling: x / sys_base.
     cost = PSY.ImportExportCost(;
@@ -80,10 +80,10 @@ end
     add_jump_var!(container, IOM.ActivePowerInVariable, PSY.Source, _SOURCE_NAME, 1)
 
     POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerOutVariable, source, cost, POM.ImportExportSourceModel,
+        container, IOM.ActivePowerOutVariable, source, cost, POM.ImportExportSourceDispatch,
     )
     POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerInVariable, source, cost, POM.ImportExportSourceModel,
+        container, IOM.ActivePowerInVariable, source, cost, POM.ImportExportSourceDispatch,
     )
 
     # Import slope coefficient = +(6 × 100) × 0.25 = +150.
@@ -103,7 +103,7 @@ end
     ) ≈ [2.0]
 end
 
-@testset "Source + ImportExportSourceModel: an unoffered side adds no terms" begin
+@testset "Source + ImportExportSourceDispatch: an unoffered side adds no terms" begin
     # A one-directional import source: PSY leaves the export side as `ZERO_OFFER_CURVE`,
     # which must not become a block of PWL variables priced at zero.
     cost = PSY.ImportExportCost(;
@@ -117,10 +117,10 @@ end
     add_jump_var!(container, IOM.ActivePowerInVariable, PSY.Source, _SOURCE_NAME, 1)
 
     POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerOutVariable, source, cost, POM.ImportExportSourceModel,
+        container, IOM.ActivePowerOutVariable, source, cost, POM.ImportExportSourceDispatch,
     )
     POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerInVariable, source, cost, POM.ImportExportSourceModel,
+        container, IOM.ActivePowerInVariable, source, cost, POM.ImportExportSourceDispatch,
     )
 
     @test IOM.has_container_key(
@@ -150,8 +150,8 @@ end
             container,
             POM.ImportExportBudgetConstraint,
             collect(PSY.get_components(PSY.Source, sys)),
-            IOM.DeviceModel(PSY.Source, POM.ImportExportSourceModel),
-            POM.NetworkModel(POM.CopperPlateNetworkModel),
+            IOM.DeviceModel(PSY.Source, POM.ImportExportSourceDispatch),
+            POM.NetworkModel(POM.CopperPlateNetwork),
         )
 
         import_con = IOM.get_constraint(
@@ -183,8 +183,8 @@ end
         container,
         POM.ImportExportBudgetConstraint,
         collect(PSY.get_components(PSY.Source, sys)),
-        IOM.DeviceModel(PSY.Source, POM.ImportExportSourceModel),
-        POM.NetworkModel(POM.CopperPlateNetworkModel),
+        IOM.DeviceModel(PSY.Source, POM.ImportExportSourceDispatch),
+        POM.NetworkModel(POM.CopperPlateNetwork),
     )
 
     # 12 × 5 min is one hour of horizon, so each weekly limit prorates by 1/168.
@@ -213,7 +213,7 @@ end
     ) ≈ 1 / 12
 end
 
-@testset "Source + ImportExportSourceModel + TS IEC" begin
+@testset "Source + ImportExportSourceDispatch + TS IEC" begin
     cost = stub_ts_import_export_cost()
     sys = one_bus_one_source(cost; name = _SOURCE_NAME)
     source = PSY.get_component(PSY.Source, sys, _SOURCE_NAME)
@@ -239,10 +239,10 @@ end
         dir = POM.DecrementalOffer())
 
     POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerOutVariable, source, cost, POM.ImportExportSourceModel,
+        container, IOM.ActivePowerOutVariable, source, cost, POM.ImportExportSourceDispatch,
     )
     POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerInVariable, source, cost, POM.ImportExportSourceModel,
+        container, IOM.ActivePowerInVariable, source, cost, POM.ImportExportSourceDispatch,
     )
 
     variant = IOM.get_variant_terms(IOM.get_objective_expression(container))

@@ -384,7 +384,7 @@ function _mg_binding_model(
     )
     PSY.add_component!(sys, battery)
     template = PowerOperationsProblemTemplate(
-        NetworkModel(PTDFNetworkModel; duals = [CopperPlateBalanceConstraint]),
+        NetworkModel(PTDFNetwork; duals = [CopperPlateBalanceConstraint]),
     )
     (thermal_ffs, thermal_duals) = get(feedforwards, PSY.ThermalStandard, ((), DataType[]))
     thermal = DeviceModel(PSY.ThermalStandard, ThermalBasicDispatch; duals = thermal_duals)

@@ -230,7 +230,7 @@ end
 @output_kind VoltageMagnitude "Voltage"
 @output_kind ZipVoltageMagnitude "Voltage"
 @output_kind VoltageReal "Voltage"
-# Energy-model labels for callers with no model. A HydroReservoir under HydroWaterModelReservoir
+# Energy-model labels for callers with no model. A HydroReservoir under HydroReservoirWater
 # is a flow rate: the 3-argument traits in outputs_hooks.jl choose by formulation.
 @output_kind WaterSpillageVariable "ActivePower"
 

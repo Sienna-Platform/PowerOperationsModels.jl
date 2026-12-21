@@ -191,7 +191,7 @@ end
             monitored_components = [outaged],
         ),
     )
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(template, PSY.Line, SecurityConstrainedStaticBranch)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(

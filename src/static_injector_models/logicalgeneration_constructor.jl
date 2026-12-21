@@ -5,7 +5,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, D},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {
     T <: PSY.LogicalGenerationUnit,
     D <: AbstractLogicalUnitCommitment,
@@ -127,7 +127,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, U},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {
     T <: PSY.LogicalGenerationUnit,
     U <: AbstractLogicalUnitCommitment,
@@ -235,7 +235,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, D},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetwork},
 ) where {T <: PSY.LogicalGenerationUnit, D <: AbstractLogicalUnitCommitment}
     devices = get_device_cache(device_model)
 
@@ -340,7 +340,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, U},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetwork},
 ) where {
     T <: PSY.LogicalGenerationUnit,
     U <: AbstractLogicalUnitCommitment,
@@ -427,7 +427,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, LogicalUnitStandardDispatch},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {T <: PSY.LogicalGenerationUnit}
     devices = get_device_cache(device_model)
 
@@ -519,7 +519,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, LogicalUnitStandardDispatch},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {T <: PSY.LogicalGenerationUnit}
     devices = get_device_cache(device_model)
 
@@ -568,7 +568,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, LogicalUnitStandardDispatch},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetwork},
 ) where {T <: PSY.LogicalGenerationUnit}
     devices = get_device_cache(device_model)
 
@@ -645,7 +645,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, LogicalUnitStandardDispatch},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetwork},
 ) where {T <: PSY.LogicalGenerationUnit}
     devices = get_device_cache(device_model)
 
@@ -686,7 +686,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, D},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {
     T <: PSY.LogicalGenerationUnit,
     D <: LogicalUnitBasicDispatch,
@@ -779,7 +779,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, LogicalUnitBasicDispatch},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {T <: PSY.LogicalGenerationUnit}
     devices = get_device_cache(device_model)
 
@@ -827,7 +827,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, D},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetwork},
 ) where {
     T <: PSY.LogicalGenerationUnit,
     D <: LogicalUnitBasicDispatch,
@@ -905,7 +905,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{T, LogicalUnitBasicDispatch},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetwork},
 ) where {T <: PSY.LogicalGenerationUnit}
     devices = get_device_cache(device_model)
 

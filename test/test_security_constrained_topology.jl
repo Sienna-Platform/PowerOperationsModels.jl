@@ -109,7 +109,7 @@ _step_row_is_empty(ts, arc, t) = isempty(
     _schedule_outage!(sys, PSY.get_component(PSY.Line, sys, "3"), _maintenance)
     template = get_thermal_dispatch_template_network(
         NetworkModel(
-            PTDFNetworkModel;
+            PTDFNetwork;
             network_source = SystemNetworkSource(; tolerance = 0.05),
         ),
     )
@@ -178,7 +178,7 @@ end
         end
         template = get_thermal_dispatch_template_network(
             NetworkModel(
-                PTDFNetworkModel;
+                PTDFNetwork;
                 network_source = SystemNetworkSource(; tolerance = 0.05),
             ),
         )
@@ -215,7 +215,7 @@ end
 
 @testset "DCP post-contingency flows follow the step topology" begin
     sys, ids = _c_sys5_with_scheduled_contingencies(("1", "2", "3"))
-    model = _built_model(_sc_template(; network = DCPNetworkModel), sys)
+    model = _built_model(_sc_template(; network = DCPNetwork), sys)
     _check_post_contingency_entries(model, ids)
     _check_post_contingency_flows(
         model,
@@ -229,7 +229,7 @@ end
 end
 
 @testset "A schedule with everything in service matches the static security-constrained model" begin
-    for network in (PTDFNetworkModel, DCPNetworkModel)
+    for network in (PTDFNetwork, DCPNetwork)
         static_sys = _c_sys5()
         scheduled_sys = _c_sys5()
         static_ids = String[]
@@ -391,7 +391,7 @@ end
     _schedule_outage!(sys, PSY.get_component(PSY.Line, sys, "3"), _maintenance)
     model = _built_model(
         _sc_template(;
-            network = DCPNetworkModel,
+            network = DCPNetwork,
             sc_types = (PSY.Line, PSY.TwoWindingTransformer),
         ),
         sys,
@@ -498,7 +498,7 @@ const _DCP_SHIFTER_SCHEDULES = (
             PSY.get_component(scheduled[1], sys, scheduled[2]),
             _maintenance,
         )
-        template = _sc_template(; network = DCPNetworkModel)
+        template = _sc_template(; network = DCPNetwork)
         set_device_model!(
             template,
             DeviceModel(
