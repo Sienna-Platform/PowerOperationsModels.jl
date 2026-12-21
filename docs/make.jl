@@ -61,7 +61,7 @@ makedocs(
     format = Documenter.HTML(
         prettyurls = haskey(ENV, "GITHUB_ACTIONS"),
         size_threshold = nothing,),
-    sitename = "github.com/Sienna-Platform/PowerOperationsModels.jl",
+    sitename = "PowerOperationsModels.jl",
     authors = "Sienna-Platform",
     pages = Any[p for p in pages],
     draft = false,
