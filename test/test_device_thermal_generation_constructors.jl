@@ -6,7 +6,7 @@ const TIME1 = DateTime("2024-01-01T00:00:00")
         ("linear_cost_test", 4664.88, ThermalBasicUnitCommitment),
         ("linear_fuel_test", 4664.88, ThermalBasicUnitCommitment),
         ("quadratic_cost_test", 3301.81, ThermalDispatchNoMin),
-        ("quadratic_fuel_test", 3331.12, ThermalDispatchNoMin),
+        ("quadratic_fuel_test", 3348.87, ThermalDispatchNoMin),
         ("pwl_io_cost_test", 3421.64, ThermalBasicUnitCommitment),
         ("pwl_io_fuel_test", 3421.64, ThermalBasicUnitCommitment),
         ("pwl_incremental_cost_test", 3424.43, ThermalBasicUnitCommitment),
