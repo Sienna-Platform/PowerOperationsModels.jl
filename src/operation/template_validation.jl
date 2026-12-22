@@ -611,7 +611,6 @@ function _check_time_varying_components(model::IOM.AbstractOptimizationModel)
     template = get_template(model)
     _warn_unmodeled_scheduled_injectors(template, IOM.get_schedule_catalog!(model))
     scheduled = scheduled_components(model)
-    foreach(_check_scheduled_component, scheduled)
     time_varying = time_varying_branches(template, get_system(model), scheduled)
     _check_time_varying_formulation(
         template,
@@ -658,26 +657,6 @@ end
 
 _is_branch(::PSY.Branch) = true
 _is_branch(::PSY.Component) = false
-
-_check_scheduled_component(::PSY.Component) = nothing
-
-function _check_scheduled_component(converter::PSY.InterconnectingConverter)
-    throw(
-        IS.ConflictingInputsError(
-            "InterconnectingConverter $(PSY.get_name(converter)) carries a schedule, but \
-             converter formulations are not covered by injector statuses.",
-        ),
-    )
-end
-
-function _check_scheduled_component(hybrid::PSY.HybridSystem)
-    throw(
-        IS.ConflictingInputsError(
-            "HybridSystem $(PSY.get_name(hybrid)) carries a schedule, but hybrid \
-             subcomponents are not covered by injector statuses.",
-        ),
-    )
-end
 
 function _check_power_flow_evaluations(
     template::PowerOperationsProblemTemplate,

@@ -16,19 +16,60 @@ IOM.get_system_uuid(sys::PSY.System) = PSY.get_system_uuid(sys)
     IOM.schedule_candidates(sys::PSY.System) -> Vector{IS.InfrastructureSystemsComponent}
 
 Every device in `sys`, available or not, with an [`AVAILABLE_SCHEDULE`](@ref) or
-[`BRANCH_STATUS_SCHEDULE`](@ref) time series. Throws if a device that is not a switch has a
-`BRANCH_STATUS_SCHEDULE` series.
+[`BRANCH_STATUS_SCHEDULE`](@ref) time series. Throws if an available device that is not a
+switch has a `BRANCH_STATUS_SCHEDULE` series, or if an available
+`PSY.InterconnectingConverter` or `PSY.HybridSystem` has a schedule, even when the template
+does not model it.
+
+`IOM.get_schedule_catalog!` calls this to scan the model's system and stores the result as the
+`candidates` of the model's `IOM.ScheduleCatalog`.
 """
 function IOM.schedule_candidates(sys::PSY.System)
     candidates = IS.InfrastructureSystemsComponent[]
     for device in PSY.get_components(PSY.Device, sys)
-        _carries_schedule(device) && push!(candidates, device)
+        _carries_schedule(device) || continue
+        PSY.get_available(device) && _check_scheduled_component(device)
+        push!(candidates, device)
     end
     return candidates
 end
 
 _carries_schedule(device::PSY.Device) =
-    _has_branch_status_schedule(device) || PSY.has_time_series(device, AVAILABLE_SCHEDULE)
+    PSY.has_time_series(device, BRANCH_STATUS_SCHEDULE) ||
+    PSY.has_time_series(device, AVAILABLE_SCHEDULE)
+
+_has_branch_status_schedule(::PSY.Device) = false
+_has_branch_status_schedule(switch::PSY.DiscreteControlledACBranch) =
+    PSY.has_time_series(switch, BRANCH_STATUS_SCHEDULE)
+
+_check_scheduled_component(::PSY.DiscreteControlledACBranch) = nothing
+
+function _check_scheduled_component(device::PSY.Device)
+    PSY.has_time_series(device, BRANCH_STATUS_SCHEDULE) || return
+    throw(
+        IS.ConflictingInputsError(
+            "$(nameof(typeof(device))) $(PSY.get_name(device)) carries a \"$(BRANCH_STATUS_SCHEDULE)\" time series, but only a DiscreteControlledACBranch has a branch status; schedule its outages with an \"$(AVAILABLE_SCHEDULE)\" time series.",
+        ),
+    )
+end
+
+function _check_scheduled_component(converter::PSY.InterconnectingConverter)
+    throw(
+        IS.ConflictingInputsError(
+            "InterconnectingConverter $(PSY.get_name(converter)) carries a schedule, but \
+             converter formulations are not covered by injector statuses.",
+        ),
+    )
+end
+
+function _check_scheduled_component(hybrid::PSY.HybridSystem)
+    throw(
+        IS.ConflictingInputsError(
+            "HybridSystem $(PSY.get_name(hybrid)) carries a schedule, but hybrid \
+             subcomponents are not covered by injector statuses.",
+        ),
+    )
+end
 
 """
     scheduled_components(model)
@@ -73,18 +114,6 @@ function time_varying_branches(
         append!(branches, event_branches)
     end
     return TimeVaryingBranches(branches)
-end
-
-_has_branch_status_schedule(switch::PSY.DiscreteControlledACBranch) =
-    PSY.has_time_series(switch, BRANCH_STATUS_SCHEDULE)
-
-function _has_branch_status_schedule(device::PSY.Device)
-    PSY.has_time_series(device, BRANCH_STATUS_SCHEDULE) || return false
-    throw(
-        IS.ConflictingInputsError(
-            "$(nameof(typeof(device))) $(PSY.get_name(device)) carries a \"$(BRANCH_STATUS_SCHEDULE)\" time series, but only a DiscreteControlledACBranch has a branch status; schedule its outages with an \"$(AVAILABLE_SCHEDULE)\" time series.",
-        ),
-    )
 end
 
 """
