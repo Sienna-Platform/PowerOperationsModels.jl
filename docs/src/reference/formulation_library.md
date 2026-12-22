@@ -636,7 +636,7 @@ A unit with one of these two values in the field and no `commitment_status` seri
 The static `status` field is the state before the first time step, so `OUT` there only means that the unit starts off.
 
 A unit without a `commitment_status` series is `UNCOMMITTED` in every step, and a unit without a `status` series is never `OUT`.
-In `status`, only `OUT` binds: an `OFFLINE` unit can be committed, and an `ONLINE` unit can be shut down.
+In `status`, only `OUT` binds: an `OFFLINE` unit can be committed if its commitment mode allows it, and an `ONLINE` unit can be shut down.
 A self-scheduled unit that can run below its minimum also needs a `"min_active_power"` series: `SELF_SCHEDULED` does not change the minimum.
 
 With ``c_t = -1`` for `NOT_COMMITTABLE`, ``0`` for `UNCOMMITTED` and ``1`` for the other modes, and ``s_t = 0`` for `OUT` and ``1`` for the other states, the rows are:
@@ -647,7 +647,7 @@ c_t + s_t - 1 \le u_t \le 1 + c_t, \qquad u_t \le s_t
 
 An off unit supplies offline reserve up to its `ActivePowerTimeSeriesParameter`, or its static maximum without one.
 At an `OUT` step, [`OfflineReserveOutOfServiceConstraint`](@ref PowerOperationsModels.OfflineReserveOutOfServiceConstraint) removes it: the offline awards of the unit are at most ``P^\text{max} s_t``.
-Start and stop variables follow from `OnVariable`, so an `OUT` or `NOT_COMMITTABLE` window forces a shutdown before it and a paid start after it.
+An `OUT` or `NOT_COMMITTABLE` window forces the unit off: a unit that was on shuts down in the first step of the window, and it pays a start only if it is committed again later.
 
 The build checks that every stored value of both series is in its enum, in every window and not only the one it reads.
 The enum values are mapped to the bounds when the parameter is written, at build and at each simulation update, so new schedules need no rebuild.

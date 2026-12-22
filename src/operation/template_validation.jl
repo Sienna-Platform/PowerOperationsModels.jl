@@ -188,25 +188,25 @@ _has_schedule(d::PSY.Component, name::String, window::StatusWindow) = PSY.has_ti
     resolution = _schedule_resolution(window), interval = _schedule_interval(window),
 )
 
-# Without the series, these modes of the static field leave the unit free to commit.
+# These modes act only through the series: a unit without one that the model reads is free.
 function _warn_ignored_commitment_modes(
     device_model::DeviceModel{D},
     window::StatusWindow,
 ) where {D}
-    ts_name = get(
-        get_time_series_names(device_model),
-        CommitmentStatusTimeSeriesParameter,
-        "commitment_status",
-    )
+    ts_names = get_time_series_names(device_model)
+    is_mapped = haskey(ts_names, CommitmentStatusTimeSeriesParameter)
+    ts_name = get(ts_names, CommitmentStatusTimeSeriesParameter, "commitment_status")
     for mode in (PSY.CommitmentModes.SELF_SCHEDULED, PSY.CommitmentModes.NOT_COMMITTABLE)
         names = [
             PSY.get_name(d) for d in get_device_cache(device_model) if
-            PSY.get_commitment_mode(d) == mode && !_has_schedule(d, ts_name, window)
+            PSY.get_commitment_mode(d) == mode &&
+            !(is_mapped && _has_schedule(d, ts_name, window))
         ]
         isempty(names) && continue
         @warn "The static commitment_mode $mode is ignored for the $(nameof(D)) units \
-               $(join(sort!(names), ", ")): the model is free to commit them, because they \
-               have no \"$ts_name\" time series. Add the series to apply the mode." _group =
+               $(join(sort!(names), ", ")): the model reads no \"$ts_name\" time series for \
+               them, so it is free to commit them. To apply the mode, add the series and \
+               keep CommitmentStatusTimeSeriesParameter in time_series_names." _group =
             IOM.LOG_GROUP_MODELS_VALIDATION
     end
     return

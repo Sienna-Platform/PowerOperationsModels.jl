@@ -1058,7 +1058,7 @@ function _check_must_run_windows(
     ::Type{T},
     name::String,
     ts_name::String,
-    windows::Vector{<:Tuple{Dates.DateTime, AbstractVector{Float64}}},
+    windows::Vector{<:Tuple{Dates.DateTime, AbstractVector{<:Real}}},
 ) where {T <: StatusScheduleTimeSeriesParameter}
     off = _forced_off_value(T)
     for (start, values) in windows

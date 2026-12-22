@@ -366,6 +366,25 @@ end
     @test !occursin(message, log)
 end
 
+@testset "A static mode is ignored with a warning when the model reads no commitment series" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
+    sundance = get_component(ThermalStandard, sys, "Sundance")
+    PSY.set_commitment_mode!(sundance, CM.SELF_SCHEDULED)
+    _add_commitment_status!(sys, sundance, fill(fill(CM.SELF_SCHEDULED, 24), 2))
+    # These names replace the defaults, so the commitment series of the unit is not read.
+    model = _status_uc_model(
+        sys;
+        time_series_names = Dict{Type{<:ParameterType}, String}(
+            OperationalStatusTimeSeriesParameter => "status",
+        ),
+    )
+    status, log = _build_log(model)
+    @test status == ModelBuildStatus.BUILT
+    @test count("commitment_mode SELF_SCHEDULED is ignored", log) == 1
+    @test occursin("the model reads no \"commitment_status\" time series for them", log)
+    @test occursin("Sundance", log)
+end
+
 @testset "Static COMMITTED, RELIABILITY and UNCOMMITTED give no warning" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
     for (name, mode) in
@@ -509,6 +528,19 @@ end
     for ts_name in ("commitment_status", "status")
         @test occursin("Sundance carries a $(ts_name) time series", log)
     end
+    @test occursin("the series is ignored", log)
+end
+
+@testset "A static MUST_RUN unit ignores a series of integers with a warning" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
+    sundance = get_component(ThermalStandard, sys, "Sundance")
+    PSY.set_commitment_mode!(sundance, CM.MUST_RUN)
+    values = fill(Int64(CM.COMMITTED), 24)
+    data = SortedDict(it => values for it in PSY.get_forecast_initial_times(sys))
+    PSY.add_time_series!(sys, sundance, Deterministic("commitment_status", data, Hour(1)))
+    status, log = _build_log(_status_uc_model(sys))
+    @test status == ModelBuildStatus.BUILT
+    @test occursin("Sundance carries a commitment_status time series", log)
     @test occursin("the series is ignored", log)
 end
 
