@@ -109,7 +109,7 @@ function _check_interface_network(
 )
     throw(
         IS.ConflictingInputsError(
-            "AreaBalanceNetworkModel has no branch flows, so it does not support a TransmissionInterface.",
+            "AreaBalanceNetworkModel has no branch flows, so it does not support a TransmissionInterface. Use a NetInterchangeLimit to limit the net interchange of areas.",
         ),
     )
 end

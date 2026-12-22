@@ -1040,9 +1040,28 @@ Other formulations book `OfflineReserve` awards against their headroom and get n
 
 A `PolicyModel` states a rule for a `PSY.OperationalPolicy`. Each rule is set with `set_policy_model!`.
 
-| Formulation        | Policy type                 | Supported networks                                       | Variables and expressions                                                        | Constraints                          |
-|:------------------ |:--------------------------- |:-------------------------------------------------------- |:-------------------------------------------------------------------------------- |:------------------------------------ |
-| `MaxInterfaceFlow` | `PSY.TransmissionInterface` | active-power networks except CopperPlate and AreaBalance | optional slacks, `InterfaceTotalFlow`, limit parameters for limits with a series | `InterfaceFlowLimit` (`"ub"`/`"lb"`) |
+| Formulation        | Policy type                 | Supported networks                                       | Variables and expressions                                                                                                                | Constraints                          |
+|:------------------ |:--------------------------- |:-------------------------------------------------------- |:---------------------------------------------------------------------------------------------------------------------------------------- |:------------------------------------ |
+| `MaxInterfaceFlow` | `PSY.TransmissionInterface` | active-power networks except CopperPlate and AreaBalance | optional slacks, `InterfaceTotalFlow`, limit parameters for limits with a series                                                         | `InterfaceFlowLimit` (`"ub"`/`"lb"`) |
+| `MaxInterfaceFlow` | `PSY.NetInterchangeLimit`   | AreaBalance, PTDF and AC networks                        | the same; the flow is the net export of the area group: the interchange flows on AreaBalance, the tie-line flows on PTDF and AC networks | `InterfaceFlowLimit` (`"ub"`/`"lb"`) |
+
+```julia
+limit = PSY.NetInterchangeLimit(;
+    name = "group",
+    available = true,
+    active_power_flow_limits = (min = -11040.0, max = 5000.0),
+    areas = [area_a, area_b, area_c],
+    input_basis = u"NU",
+)
+add_component!(sys, limit)
+
+set_device_model!(template, PSY.AreaInterchange, StaticBranch)
+set_policy_model!(template, PSY.NetInterchangeLimit, MaxInterfaceFlow)
+```
+
+The `AreaInterchange` model is necessary only on `AreaBalanceNetworkModel`; on PTDF and AC
+networks the limit reads the tie lines, so each AC branch that crosses the boundary of the
+group needs a device model.
 
 ## [Feedforward Formulations](@id ff_formulations)
 

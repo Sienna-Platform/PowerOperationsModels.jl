@@ -218,8 +218,9 @@ function _net_export_terms(
 )
     if !has_container_key(container, FlowActivePowerVariable, PSY.AreaInterchange)
         error(
-            "Areas $(PSY.get_name.(areas)) have a scheduled net interchange, but the \
-            template has no AreaInterchange device model. Add one to model the interchange.",
+            "Areas $(PSY.get_name.(areas)) have a net interchange schedule or limit, but the \
+            model has no interchange flow. Add an AreaInterchange device model to the \
+            template, and make at least one interchange available.",
         )
     end
     flow = get_variable(container, FlowActivePowerVariable, PSY.AreaInterchange)
@@ -239,7 +240,7 @@ function _net_export_terms(
     end
     for area in areas
         haskey(terms, PSY.get_name(area)) || error(
-            "Area $(PSY.get_name(area)) has a scheduled net interchange, but no modeled \
+            "Area $(PSY.get_name(area)) has a net interchange schedule or limit, but no modeled \
             AreaInterchange connects it.",
         )
     end
