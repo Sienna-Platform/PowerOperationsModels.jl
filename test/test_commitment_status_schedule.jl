@@ -218,6 +218,23 @@ end
     @test round(Int, JuMP.value(stop["Alta", 1])) == 1
 end
 
+@testset "OFFLINE from step 1 is infeasible while the unit owes minimum up time" begin
+    # Alta has been on for 1 minute of a 5 hour minimum up time.
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
+    alta = get_component(ThermalStandard, sys, "Alta")
+    PSY.set_status!(alta, OS.ONLINE)
+    pmin = PSY.get_active_power_limits(alta, u"SU").min
+    PSY.set_active_power_setpoint!(alta, pmin * u"SU")
+    PSY.set_time_limits!(alta, (up = 300.0, down = 0.0))
+    PSY.set_time_at_status!(alta, 1.0)
+    _add_outage!(sys, alta, 1:3)
+    model = _status_uc_model(sys; initialize_model = false)
+    @test first(_build_status_model(model)) == ModelBuildStatus.BUILT
+    jm = IOM.get_jump_model(IOM.get_optimization_container(model))
+    JuMP.optimize!(jm)
+    @test JuMP.termination_status(jm) in (MOI.INFEASIBLE, MOI.INFEASIBLE_OR_UNBOUNDED)
+end
+
 @testset "COMMITTED, RELIABILITY and MUST_RUN force the unit on" begin
     # Sundance stays offline all day without a schedule.
     sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
@@ -319,6 +336,18 @@ end
           [t in 7:12 for t in 1:24]
 end
 
+@testset "A series stored under a type the model does not read fails the build" begin
+    # The model reads Deterministic forecasts; Alta's status is only a SingleTimeSeries.
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
+    alta = get_component(ThermalStandard, sys, "Alta")
+    t0 = first(PSY.get_forecast_initial_times(sys))
+    values = fill(Float64(Int(OS.ONLINE)), 48)
+    PSY.add_time_series!(sys, alta, SingleTimeSeries("status", t0, Hour(1), values))
+    status, log = _build_log(_status_uc_model(sys))
+    @test status == ModelBuildStatus.FAILED
+    @test occursin("Alta carries a status time series, but not as", log)
+end
+
 @testset "Series of the same names at another resolution are not the model's series" begin
     # Alta also carries half-hourly series of both names. They contradict each other, and
     # they would force Alta off at every step.
@@ -384,6 +413,34 @@ end
     @test first(_build_status_model(model)) == ModelBuildStatus.BUILT
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     @test all(_on_values(model, ThermalMultiStart, name) .== 0)
+end
+
+@testset "Multi-start unit commitment restarts cold after a long outage" begin
+    # 115_STEAM_1 is off for 12 hours, past its warm limit, and then committed again.
+    sys = PSB.build_system(PSITestSystems, "c_sys5_pglib")
+    name = "115_STEAM_1"
+    unit = get_component(ThermalMultiStart, sys, name)
+    outage = 1:12
+    _add_status!(sys, unit, fill(_schedule(OS.ONLINE, OS.OFFLINE, outage), 2))
+    _add_commitment_status!(
+        sys, unit, fill(_schedule(CM.UNCOMMITTED, CM.COMMITTED, 13:24), 2))
+    model = _status_uc_model(
+        sys;
+        formulation = ThermalMultiStartUnitCommitment,
+        device_type = ThermalMultiStart,
+        other_models = (DeviceModel(ThermalStandard, ThermalBasicUnitCommitment),),
+    )
+    @test first(_build_status_model(model)) == ModelBuildStatus.BUILT
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    on = _on_values(model, ThermalMultiStart, name)
+    @test all(on[outage] .== 0)
+    @test on[13] == 1
+    container = IOM.get_optimization_container(model)
+    for (V, expected) in
+        ((HotStartVariable, 0), (WarmStartVariable, 0), (ColdStartVariable, 1))
+        start = IOM.get_variable(container, V, ThermalMultiStart)
+        @test round(Int, JuMP.value(start[name, 13])) == expected
+    end
 end
 
 @testset "A static MUST_RUN unit ignores both series with a warning" begin
