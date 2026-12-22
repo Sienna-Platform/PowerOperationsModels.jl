@@ -1,6 +1,7 @@
 # The `allowed_units` of the quantity kinds that an `IS.NU` key type of POM can have, copied
 # from SiennaSchemas `Core/units.json`: the test environment has no path to that file.
 const ALLOWED_OUTPUT_UNITS = Dict{String, Vector{String}}(
+    "ActivePower" => ["MW"],
     "Angle" => ["rad", "deg"],
     "CostPerEnergy" => ["USD/MWh"],
     "CostPerLevel" => ["USD/m"],
