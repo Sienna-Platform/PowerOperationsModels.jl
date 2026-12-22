@@ -2180,8 +2180,7 @@ end
         )
     power_var = IOM.get_variable(container, ActivePowerVariable, PSY.HydroTurbine)
     param = IOM.get_parameter_array(container, HydroUsageLimitParameter, PSY.HydroTurbine)
-    resolution = IOM.get_resolution(container)
-    fraction_of_hour = Dates.value(Dates.Minute(resolution)) / POM.MINUTES_IN_HOUR
+    fraction_of_hour = IOM.get_resolution_in_hours(container)
 
     names = JuMP.axes(con)[1]
     @test !isempty(names)

@@ -1592,3 +1592,39 @@ end
         end
     end
 end
+
+# The rebuild keeps the parameter containers, so it reads no time series.
+@testset "Storage energy balance at a 90 second step" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_bat")
+    models = (
+        DeviceModel(
+            EnergyReservoirStorage,
+            StorageDispatchWithReserves;
+            attributes = Dict{String, Any}(
+                "reservation" => false,
+                "cycling_limits" => true,
+                "energy_target" => false,
+                "complete_coverage" => false,
+                "regularization" => false,
+            ),
+        ),
+    )
+    model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
+    mock_construct_devices!(model, models)
+    container = IOM.get_optimization_container(model)
+    IOM.set_resolution!(IOM.get_settings(container), Second(90))
+    mock_rebuild_devices!(model, models)
+
+    unit = only(PSY.get_components(EnergyReservoirStorage, sys))
+    name = PSY.get_name(unit)
+    efficiency = PSY.get_efficiency(unit)
+    balance = IOM.get_constraint(container, EnergyBalanceConstraint, EnergyReservoirStorage)
+    charge = IOM.get_variable(container, ActivePowerInVariable, EnergyReservoirStorage)
+    discharge = IOM.get_variable(container, ActivePowerOutVariable, EnergyReservoirStorage)
+    for t in IOM.get_time_steps(container)
+        @test JuMP.normalized_coefficient(balance[name, t], charge[name, t]) ≈
+              -efficiency.in * 0.025
+        @test JuMP.normalized_coefficient(balance[name, t], discharge[name, t]) ≈
+              0.025 / efficiency.out
+    end
+end
