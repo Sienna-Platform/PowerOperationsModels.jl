@@ -378,7 +378,6 @@ IOM.requires_rebuild(::Type{<:ComponentStatusParameter}) = true
 
 should_write_resulting_value(::Type{<:TimeSeriesParameter}) = true
 # Constraint coefficients over a flattened axis of series values, not values of the solution.
-should_write_resulting_value(::Type{DistributionFactorParameter}) = false
 should_write_resulting_value(::Type{ReserveOfferLinkParameter}) = false
 should_write_resulting_value(::Type{<:VariableValueParameter}) = true
 should_write_resulting_value(::Type{<:EventParameter}) = true

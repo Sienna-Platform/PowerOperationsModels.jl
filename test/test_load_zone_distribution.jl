@@ -887,3 +887,53 @@ end
               JuMP.constant(nodal[Dict{String, Any}()][n, 1]) ≈ -factor * peak * 0.5
     end
 end
+
+@testset "Distribution factors write one row per member bus" begin
+    sys, zone, zone_buses = _build_zone_system(; with_factors = false)
+    horizon = _factor_horizon(sys)
+    first_bus = [0.5 + 0.05 * (t % 4) for t in 1:horizon]
+    _add_factor_matrix!(
+        sys, zone, PSY.get_number.(zone_buses), [first_bus, 1.0 .- first_bus],
+    )
+    model = _build_lz_model(
+        sys, NetworkModel(PTDFNetworkModel; attributes = LZ_ATTRIBUTES); solve = true,
+    )
+    (reader, name, entry) = open_outputs_entry(model)
+    dataset_name = "DistributionFactorParameter__LoadZone"
+    axis_names = IS.get_axis_names(IS.get_dataset(entry, dataset_name))
+    @test length(axis_names) == 3
+    bus_axis = IS.get_axis(reader, name, axis_names[2])
+    @test IS.get_component_type(only(IS.get_columns(bus_axis))) == "ACBus"
+    @test vec(IS.get_labels(IS.read_axis_data(reader, name, axis_names[2]))) ==
+          PSY.get_name.(zone_buses)
+    (cells, _) = IS.read_dataset(reader, name, dataset_name; execution = 1)
+    @test size(cells) == (horizon, 2)
+    @test cells ≈ hcat(first_bus, 1.0 .- first_bus)
+end
+
+@testset "EmulationModel: distribution factors write one row per bus and execution" begin
+    sys, zone, zone_buses = _build_static_zone_system()
+    template = get_thermal_dispatch_template_network(
+        NetworkModel(PTDFNetworkModel; attributes = LZ_ATTRIBUTES),
+    )
+    model = EmulationModel(
+        template, sys; optimizer = HiGHS_optimizer, rebuild_model = true,
+    )
+    @test build!(model; executions = 2, output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    @test run!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    (reader, name, entry) = open_outputs_entry(model)
+    dataset_name = "DistributionFactorParameter__LoadZone"
+    axis_names = IS.get_axis_names(IS.get_dataset(entry, dataset_name))
+    @test vec(IS.get_labels(IS.read_axis_data(reader, name, axis_names[2]))) ==
+          PSY.get_name.(zone_buses)
+    (cells, _) = IS.read_dataset(reader, name, dataset_name)
+    @test cells ≈ [0.6 0.6; 0.4 0.4]
+    stored = IOM.read_parameter(
+        IOM.OptimizationProblemOutputs(model), DistributionFactorParameter, PSY.LoadZone;
+        table_format = IS.TableFormat.WIDE,
+    )
+    for (bus, factor) in zip(zone_buses, (0.6, 0.4))
+        @test stored[!, PSY.get_name(bus)] ≈ fill(factor, 2)
+    end
+end

@@ -169,6 +169,12 @@ IOM.output_index(
 ) where {D <: PSY.Component} =
     IOM.OutputIndex((PSY.AbstractReserve, D, _BLOCK_POSITION), 4)
 
+# `output_parameter_values` names each row by the member bus of its factor.
+IOM.output_index(
+    ::_PowerOperationModel,
+    ::IOM.ParameterKey{DistributionFactorParameter, PSY.LoadZone},
+) = IOM.OutputIndex((PSY.ACBus,), 2)
+
 #################################################################################
 # Plant keys whose rows are member units or unit groups
 #################################################################################

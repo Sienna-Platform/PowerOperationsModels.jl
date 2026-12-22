@@ -111,6 +111,8 @@ end
             IOM.OutputIndex((T, IOM.LabelPosition("tranche")), 3),
         IOM.ParameterKey(DecrementalPiecewiseLinearBreakpointParameter, R) =>
             IOM.OutputIndex((R, IOM.LabelPosition("breakpoint")), 3),
+        IOM.ParameterKey(DistributionFactorParameter, PSY.LoadZone) =>
+            IOM.OutputIndex((PSY.ACBus,), 2),
     ]
     model = storage_reserve_model()
     for (key, expected) in rows
@@ -134,6 +136,12 @@ end
     key = IOM.ParameterKey(ReserveOfferLinkParameter, PSY.ThermalStandard)
     @test !IOM.should_write_resulting_value(key)
     @test !IOM.writes_output_dataset(key)
+end
+
+@testset "distribution factors write a dataset" begin
+    @test IOM.writes_output_dataset(
+        IOM.ParameterKey(DistributionFactorParameter, PSY.LoadZone),
+    )
 end
 
 @testset "outage concrete types" begin

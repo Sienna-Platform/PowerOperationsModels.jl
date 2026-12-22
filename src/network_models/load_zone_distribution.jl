@@ -291,6 +291,36 @@ function _distribution_factors(
     )
 end
 
+# The parameter holds each zone's factors at positions of its own series; the outputs hold
+# one row per member bus, zone after zone in series order.
+function IOM.output_parameter_values(
+    model::_PowerOperationModel,
+    key::IOM.ParameterKey{DistributionFactorParameter, PSY.LoadZone},
+)
+    container = get_optimization_container(model)
+    sys = IOM.get_system(model)
+    buses = _buses_by_number(sys)
+    time_steps = get_time_steps(container)
+    zone_names = axes(get_multiplier_array(get_parameter(container, key)), 1)
+    labels = [
+        _factor_bus_labels(container, PSY.get_component(PSY.LoadZone, sys, name), buses)
+        for name in zone_names
+    ]
+    row_count = sum(length, labels)
+    values = Matrix{Float64}(undef, row_count, length(time_steps))
+    bus_names = Vector{String}(undef, row_count)
+    row = 0
+    for (name, zone_labels) in zip(zone_names, labels)
+        shares = IOM.get_lhs_parameter_values(container, key, name)::Matrix{Float64}
+        for (j, bus_no) in enumerate(zone_labels)
+            row += 1
+            bus_names[row] = PSY.get_name(buses[bus_no])
+            values[row, :] .= view(shares, j, time_steps)
+        end
+    end
+    return DenseAxisArray(values, bus_names, time_steps)
+end
+
 const DISTRIBUTION_FACTOR_SUM_TOLERANCE = 1e-4
 
 # Factors that do not sum to one would drop or add load only under networks that read them.
