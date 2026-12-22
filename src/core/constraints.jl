@@ -69,15 +69,20 @@ v_t^\\text{th} + w_t^\\text{th} \\le 1, \\quad \\forall t \\in \\{1,\\dots,T\\}
 struct CommitmentConstraint <: ConstraintType end
 
 """
-Struct to create the constraint that forces the commitment status on in the steps the
-[`CommitmentStatusTimeSeriesParameter`](@ref) series marks `COMMITTED`, `RELIABILITY` or
-`MUST_RUN`. Only devices that carry the series get it.
+Struct to create the constraints that bound the commitment status by the
+[`CommitmentStatusTimeSeriesParameter`](@ref) series. Only devices that carry the series get
+them.
 
-With ``c_t = 1`` in those steps and ``c_t = 0`` for `UNCOMMITTED` and `SELF_SCHEDULED`:
+With ``c_t = -1`` for `NOT_COMMITTABLE`, ``c_t = 0`` for `UNCOMMITTED` and ``c_t = 1`` for
+`COMMITTED`, `SELF_SCHEDULED`, `RELIABILITY` and `MUST_RUN`, the metas `"lb"` and `"ub"` hold:
 
 ```math
-u_t^\\text{th} \\ge c_t, \\quad \\forall t \\in \\{1,\\dots,T\\}
+c_t \\le u_t^\\text{th} \\le 1 + c_t, \\quad \\forall t \\in \\{1,\\dots,T\\}
 ```
+
+A device that also carries the [`OperationalStatusTimeSeriesParameter`](@ref) series ``s_t``
+gets the lower bound ``c_t + s_t - 1``, so no commitment mode forces it on at an `OUT` step
+(``s_t = 0``).
 
 ``c_t`` is mapped from the `PSY.CommitmentModes` value when the parameter is written, at build
 and at each simulation update, so a new schedule needs no rebuild.
@@ -86,10 +91,10 @@ struct CommitmentStatusConstraint <: ConstraintType end
 
 """
 Struct to create the constraint that forces the commitment status off in the steps the
-[`OperationalStatusTimeSeriesParameter`](@ref) series marks `OFFLINE`. Only devices that carry
-the series get it.
+[`OperationalStatusTimeSeriesParameter`](@ref) series marks `OUT`. Only devices that carry the
+series get it.
 
-With ``s_t = 0`` for `OFFLINE` and ``s_t = 1`` for `ONLINE`, `STARTUP` and `SHUTDOWN`:
+With ``s_t = 0`` for `OUT` and ``s_t = 1`` for every other value:
 
 ```math
 u_t^\\text{th} \\le s_t, \\quad \\forall t \\in \\{1,\\dots,T\\}
@@ -1532,7 +1537,8 @@ Single award variable per (device, service): the device's merged offer curve pri
 provision states (documented approximation). With `"offline_only" = true` on the
 `OfflineReserve` `ServiceModel`, offline awards are forbidden while committed instead
 ([`OfflineReserveOffStateConstraint`](@ref)). `"exclude_shutdown_step"` adds
-[`OfflineReserveShutdownConstraint`](@ref).
+[`OfflineReserveShutdownConstraint`](@ref), and a thermal or logical unit with an operational
+status series gets [`OfflineReserveOutOfServiceConstraint`](@ref).
 
 `HydroCommitmentRunOfRiver` uses the hour's limit in both states,
 `p + online + offline <= ts_t`, from its `ActivePowerTimeSeriesParameter` (static
@@ -1549,6 +1555,15 @@ unit commitment and `HydroCommitmentRunOfRiver`; other formulations book `Offlin
 awards against their headroom and are not restricted.
 """
 struct OfflineReserveOffStateConstraint <: ConstraintType end
+
+"""
+Offline awards of a unit are forbidden in the time steps its
+[`OperationalStatusTimeSeriesParameter`](@ref) series marks `OUT`:
+`sum(offline awards) <= q_limit * s_t`, with `s_t = 0` for `OUT` and `1` otherwise. Built for
+the thermal and logical unit commitment formulations, and only for units that carry the series.
+Rows are keyed `(device, t)` and read the parameter, so a new schedule needs no rebuild.
+"""
+struct OfflineReserveOutOfServiceConstraint <: ConstraintType end
 
 #################################################################################
 # G-1 constraints

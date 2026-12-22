@@ -302,6 +302,34 @@ function _add_offline_shutdown_rows!(
 end
 
 """
+[`OfflineReserveOutOfServiceConstraint`](@ref) rows of device `name`: the offline awards in
+`awards` (`(service name, award variable)` pairs) are `0` where the operational status `s_t` is
+`0`, `sum(awards) <= q_limit * s_t`. A device without the series (`nothing`) gets no row.
+"""
+_add_offline_out_of_service_rows!(
+    _, ::JuMP.Model, ::String, ::Float64, _, ::Nothing, _,
+) = nothing
+
+function _add_offline_out_of_service_rows!(
+    rows,
+    jump_model::JuMP.Model,
+    name::String,
+    q_limit::Float64,
+    awards,
+    operational_status,
+    time_steps,
+)
+    for t in time_steps
+        rows[(name, t)] = JuMP.@constraint(
+            jump_model,
+            sum(v[(sname, name, t)] for (sname, v) in awards) <=
+            q_limit * operational_status[t]
+        )
+    end
+    return
+end
+
+"""
 Whether a `DeviceModel` carries an `OfflineReserve` service. Gates the
 [`OfflineReserveBandConstraint`](@ref) so that models without offline reserves build
 exactly the classic single semi-continuous band row.

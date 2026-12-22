@@ -611,7 +611,8 @@ Metas on thermal keys: `"lb"`/`"ub"` (range limits), `"up"`/`"dn"` (ramp and dur
 
 ### Commitment and operational status schedules
 
-The unit commitment formulations (`AbstractThermalUnitCommitment`) read two optional per-step series that bound `OnVariable`.
+The unit commitment formulations (`AbstractThermalUnitCommitment` and `AbstractLogicalUnitCommitment`) read two optional per-step series that bound `OnVariable`.
+`status` says what condition the unit is in, and `commitment_status` says what the model may do with it.
 A device opts in by carrying either series; each name is configurable through the `DeviceModel` `time_series_names` entry of its parameter.
 A `time_series_names` dict passed to `DeviceModel` replaces the defaults, so it must list both parameters to keep both schedules.
 
@@ -620,32 +621,38 @@ A `time_series_names` dict passed to `DeviceModel` replaces the defaults, so it 
 | `"commitment_status"` | [`CommitmentStatusTimeSeriesParameter`](@ref)  | `PSY.CommitmentModes`   | [`CommitmentStatusConstraint`](@ref)  |
 | `"status"`            | [`OperationalStatusTimeSeriesParameter`](@ref) | `PSY.OperationalStates` | [`OperationalStatusConstraint`](@ref) |
 
-Each `commitment_status` value bounds ``u_t`` from below:
+In each time step, the two values give:
 
-| `commitment_status`                    | Constraint    |
-|:-------------------------------------- |:------------- |
-| `COMMITTED`, `RELIABILITY`, `MUST_RUN` | ``u_t \ge 1`` |
-| `UNCOMMITTED`, `SELF_SCHEDULED`        | free          |
+| `status`         | `commitment_status`                                      | Commitment | Online reserves | Offline reserves                                                            |
+|:---------------- |:-------------------------------------------------------- |:---------- |:--------------- |:--------------------------------------------------------------------------- |
+| any except `OUT` | `UNCOMMITTED`                                            | free       | while on        | yes while off; while on, only from headroom, and none with `"offline_only"` |
+| any except `OUT` | `COMMITTED`, `SELF_SCHEDULED`, `RELIABILITY`, `MUST_RUN` | forced on  | yes             | only from headroom, and none with `"offline_only"`                          |
+| any except `OUT` | `NOT_COMMITTABLE`                                        | forced off | no              | yes                                                                         |
+| `OUT`            | any (ignored)                                            | forced off | no              | no                                                                          |
 
-Each `status` value bounds ``u_t`` from above:
+The static `commitment_mode` field is not a schedule: the model reads only `MUST_RUN` from it.
+`SELF_SCHEDULED` forces a unit on only in the series, and `NOT_COMMITTABLE` forces it off only there.
+A unit with one of these two values in the field and no `commitment_status` series is free to commit, and the build warns.
+The static `status` field is the state before the first time step, so `OUT` there only means that the unit starts off.
 
-| `status`                        | Constraint    |
-|:------------------------------- |:------------- |
-| `OFFLINE`                       | ``u_t \le 0`` |
-| `ONLINE`, `STARTUP`, `SHUTDOWN` | free          |
+A unit without a `commitment_status` series is `UNCOMMITTED` in every step, and a unit without a `status` series is never `OUT`.
+In `status`, only `OUT` binds: an `OFFLINE` unit can be committed, and an `ONLINE` unit can be shut down.
+A self-scheduled unit that can run below its minimum also needs a `"min_active_power"` series: `SELF_SCHEDULED` does not change the minimum.
 
-In `status`, `ONLINE` means "not forced off": a unit that is off but committable carries `ONLINE`.
-An `OFFLINE` step must be `UNCOMMITTED`; any other pairing fails the build, naming the device, window and step.
-The build checks every stored window of both series, not only the one it reads.
-A unit that carries both series must store the same windows in both: each `status` window needs a `commitment_status` window with the same start and length, or the build fails.
+With ``c_t = -1`` for `NOT_COMMITTABLE`, ``0`` for `UNCOMMITTED` and ``1`` for the other modes, and ``s_t = 0`` for `OUT` and ``1`` for the other states, the rows are:
 
-Start and stop variables follow from `OnVariable`, so an `OFFLINE` window forces a shutdown before it and a paid start after it.
-An `OFFLINE` step does not block `OfflineReserve`: an off unit supplies offline awards up to its `ActivePowerTimeSeriesParameter`, or its static maximum without one.
-A planned outage that also removes the unit's reserves uses the `"available"` series described below.
+```math
+c_t + s_t - 1 \le u_t \le 1 + c_t, \qquad u_t \le s_t
+```
 
+An off unit supplies offline reserve up to its `ActivePowerTimeSeriesParameter`, or its static maximum without one.
+At an `OUT` step, [`OfflineReserveOutOfServiceConstraint`](@ref PowerOperationsModels.OfflineReserveOutOfServiceConstraint) removes it: the offline awards of the unit are at most ``P^\text{max} s_t``.
+Start and stop variables follow from `OnVariable`, so an `OUT` or `NOT_COMMITTABLE` window forces a shutdown before it and a paid start after it.
+
+The build checks that every stored value of both series is in its enum, in every window and not only the one it reads.
 The enum values are mapped to the bounds when the parameter is written, at build and at each simulation update, so new schedules need no rebuild.
 Devices without a series get no parameter and no constraint, so a model where no device carries one is unchanged.
-A unit whose static `commitment_mode` is `MUST_RUN` has no `OnVariable`, so its series are ignored with a warning.
+A unit whose static `commitment_mode` is `MUST_RUN` has no `OnVariable`, so its series are ignored with a warning; an `OUT` or `NOT_COMMITTABLE` step fails the build.
 
 `FixedOutput` supports AC networks: for thermal devices its `ArgumentConstructStage` wires
 both `ActivePowerTimeSeriesParameter` and `ReactivePowerTimeSeriesParameter` into their
@@ -653,21 +660,21 @@ respective balances under any `<:AbstractNetworkModel`.
 
 ### Planned outages: `"available"` and `"status"`
 
-Two series can force a thermal unit off.
-Use `"available"` for a planned outage; `"status"` `OFFLINE` is a commitment restriction under unit commitment.
+Two series can take a thermal or logical unit out of service.
+Use `"status"` `OUT` under unit commitment, above all in a simulation, because a new schedule needs no rebuild.
+Use `"available"` for a must-run unit, and for a formulation that makes no commitment decision.
 
-|                    | `"available"` at 0                                                                                                                                                                  | `"status"` `OFFLINE`                                   |
-|:------------------ |:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |:------------------------------------------------------ |
-| Meaning            | Planned outage: the unit is out of service                                                                                                                                          | Commitment restriction: the unit may not be committed  |
-| Formulations       | Every formulation, dispatch and unit commitment                                                                                                                                     | Unit commitment formulations only                      |
-| Effect on the unit | Its output is zero at the out steps: its power, commitment and reserve variables are fixed to zero, and under `FixedOutput`, which has no variable, its injection is scaled to zero | ``u_t \le s_t``, with ``s_t = 0`` at `OFFLINE` steps   |
-| Reserves           | Removed: the unit offers no reserve, offline reserves included                                                                                                                      | Kept: offline reserves stay available                  |
-| Must-run units     | Applies: the unit is off at the out steps                                                                                                                                           | Ignored with a warning, since there is no `OnVariable` |
-| Simulation         | Changes the model's shape, so the model is rebuilt every step                                                                                                                       | Updated in place, without a rebuild                    |
+|                    | `"available"` at 0                                                                                                                                                                  | `"status"` `OUT`                                                                                                                                                          |
+|:------------------ |:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |:------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Formulations       | Every formulation, dispatch and unit commitment                                                                                                                                     | Unit commitment formulations. Any other formulation fails the build at an `OUT` step of the window it reads, unless a `SemiContinuousFeedforward` supplies the commitment |
+| Effect on the unit | Its output is zero at the out steps: its power, commitment and reserve variables are fixed to zero, and under `FixedOutput`, which has no variable, its injection is scaled to zero | ``u_t \le s_t``, with ``s_t = 0`` at `OUT` steps                                                                                                                          |
+| Reserves           | Removed: the unit offers no reserve, offline reserves included                                                                                                                      | Removed: the unit offers no reserve, offline reserves included                                                                                                            |
+| Must-run units     | Applies: the unit is off at the out steps                                                                                                                                           | Fails the build, since there is no `OnVariable`                                                                                                                           |
+| Simulation         | Changes the model's shape, so the model is rebuilt every step                                                                                                                       | Updated in place, without a rebuild                                                                                                                                       |
 
-A unit under unit commitment that carries both series is off wherever either one says so, and only `"available"` removes its reserves.
-A must-run unit reads only `"available"`: it has no `OnVariable`, so it stays committed at `"status"` `OFFLINE` steps where it is available.
+A unit under unit commitment that carries both series is off, with no reserve, wherever either one says so.
 The `"available"` series takes the values 0 and 1, and any other value fails the build.
+The static field `available = false` is different: it leaves the component out of the model.
 
 ## [LogicalGenerationUnit Formulations](@id LogicalGenerationUnit-Formulations)
 
@@ -1030,6 +1037,7 @@ Two `OfflineReserve` `ServiceModel` attributes, both `false` by default, tighten
 | `"exclude_shutdown_step" => true` | [`OfflineReserveShutdownConstraint`](@ref PowerOperationsModels.OfflineReserveShutdownConstraint): ``r_t \le P^\text{max} (1 - u_{t-1} + u_t)``, with ``u_0`` from the `DeviceStatus` initial condition |
 
 Every right-hand side is non-negative, so zero off-line awards always satisfy the rows.
+A thermal or logical unit gives no offline reserve at an `OUT` step of its `"status"` series; see [Commitment and operational status schedules](@ref).
 Must-run thermal units never go off and get no shutdown-step row; `HydroCommitmentRunOfRiver` carries a `DeviceStatus` initial condition only under `"exclude_shutdown_step"`.
 Other formulations book `OfflineReserve` awards against their headroom and get none of these rows.
 

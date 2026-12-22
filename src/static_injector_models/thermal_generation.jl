@@ -972,26 +972,29 @@ end
 const _STATUS_PARAMETERS =
     (CommitmentStatusTimeSeriesParameter, OperationalStatusTimeSeriesParameter)
 
-# Lower bound c_t of CommitmentStatusConstraint per CommitmentModes value.
+# c_t of CommitmentStatusConstraint per CommitmentModes value: c_t <= u_t <= 1 + c_t.
 const _COMMITMENT_STATUS_BOUND = Dict{Float64, Float64}(
+    Float64(Int(PSY.CommitmentModes.NOT_COMMITTABLE)) => -1.0,
     Float64(Int(PSY.CommitmentModes.UNCOMMITTED)) => 0.0,
-    Float64(Int(PSY.CommitmentModes.SELF_SCHEDULED)) => 0.0,
     Float64(Int(PSY.CommitmentModes.COMMITTED)) => 1.0,
+    Float64(Int(PSY.CommitmentModes.SELF_SCHEDULED)) => 1.0,
     Float64(Int(PSY.CommitmentModes.RELIABILITY)) => 1.0,
     Float64(Int(PSY.CommitmentModes.MUST_RUN)) => 1.0,
 )
 
-# Upper bound s_t of OperationalStatusConstraint per OperationalStates value: only OFFLINE
-# forces the unit off; ONLINE, STARTUP and SHUTDOWN leave it free.
+# Upper bound s_t of OperationalStatusConstraint per OperationalStates value: only OUT binds.
 const _OPERATIONAL_STATUS_BOUND = Dict{Float64, Float64}(
-    Float64(Int(PSY.OperationalStates.OFFLINE)) => 0.0,
+    Float64(Int(PSY.OperationalStates.OUT)) => 0.0,
+    Float64(Int(PSY.OperationalStates.OFFLINE)) => 1.0,
     Float64(Int(PSY.OperationalStates.ONLINE)) => 1.0,
     Float64(Int(PSY.OperationalStates.STARTUP)) => 1.0,
     Float64(Int(PSY.OperationalStates.SHUTDOWN)) => 1.0,
 )
 
-const _OFFLINE_VALUE = Float64(Int(PSY.OperationalStates.OFFLINE))
-const _UNCOMMITTED_VALUE = Float64(Int(PSY.CommitmentModes.UNCOMMITTED))
+# The value of each series that forces a unit off.
+_forced_off_value(::Type{CommitmentStatusTimeSeriesParameter}) =
+    PSY.CommitmentModes.NOT_COMMITTABLE
+_forced_off_value(::Type{OperationalStatusTimeSeriesParameter}) = PSY.OperationalStates.OUT
 
 _status_value_map(::Type{CommitmentStatusTimeSeriesParameter}) = _COMMITMENT_STATUS_BOUND
 _status_value_map(::Type{OperationalStatusTimeSeriesParameter}) = _OPERATIONAL_STATUS_BOUND
@@ -1050,11 +1053,33 @@ function _status_series_windows(
     return [(IS.get_initial_timestamp(ts), IS.get_time_series_values(d, ts))]
 end
 
+# A static MUST_RUN unit has no OnVariable, so a step that forces it off cannot be honored.
+function _check_must_run_windows(
+    ::Type{T},
+    name::String,
+    ts_name::String,
+    windows::Vector{<:Tuple{Dates.DateTime, AbstractVector{Float64}}},
+) where {T <: StatusScheduleTimeSeriesParameter}
+    off = _forced_off_value(T)
+    for (start, values) in windows
+        t = findfirst(==(Float64(Int(off))), values)
+        isnothing(t) && continue
+        throw(
+            IS.ConflictingInputsError(
+                "$name, window $start, step $t: $ts_name is $off, but the static \
+                commitment_mode of the unit is MUST_RUN, so the model cannot turn it off. \
+                Use an \"$(AVAILABLE_SCHEDULE)\" time series to take it out of service.",
+            ),
+        )
+    end
+    return
+end
+
 """
 Read every stored window of the `T` series of each device that carries it, checking that each
 value belongs to its enum. A series stored only under a type the model does not read is an
 error. A unit whose static `commitment_mode` is `MUST_RUN` has no `OnVariable`, so its series
-is ignored with a warning.
+is ignored with a warning, or an error if one of its steps forces the unit off.
 """
 function _read_status_series(
     container::OptimizationContainer,
@@ -1088,13 +1113,14 @@ function _read_status_series(
                 ),
             )
         end
+        device_windows = _status_series_windows(ts_type, d, ts_name, resolution, interval)
         if is_must_run(d)
+            _check_must_run_windows(T, name, ts_name, device_windows)
             @warn "$name carries a $(ts_name) time series, but its commitment_mode is \
                 MUST_RUN, so it has no OnVariable to schedule; the series is ignored. Set \
                 commitment_mode to COMMITTED to apply it."
             continue
         end
-        device_windows = _status_series_windows(ts_type, d, ts_name, resolution, interval)
         for (start, values) in device_windows, (t, v) in enumerate(values)
             isnothing(_status_bound(T, v)) &&
                 throw(_status_value_error(T, v, " for $name, window $start, step $t"))
@@ -1102,40 +1128,6 @@ function _read_status_series(
         windows[name] = device_windows
     end
     return windows
-end
-
-# An OFFLINE step must be UNCOMMITTED: any other commitment mode contradicts the outage.
-# Step t is the same time in both series only for windows with the same start and length.
-function _validate_offline_steps(status_windows::Dict, commitment_windows::Dict)
-    for (name, device_status) in status_windows
-        haskey(commitment_windows, name) || continue
-        device_commitment = Dict(commitment_windows[name])
-        for (start, status) in device_status
-            if !haskey(device_commitment, start) ||
-               length(device_commitment[start]) != length(status)
-                throw(
-                    IS.ConflictingInputsError(
-                        "$name: the status window at $start with $(length(status)) steps \
-                        has no commitment_status window with the same start and length. \
-                        Both series must store the same windows.",
-                    ),
-                )
-            end
-            commitment = device_commitment[start]
-            for t in eachindex(status)
-                status[t] == _OFFLINE_VALUE || continue
-                commitment[t] == _UNCOMMITTED_VALUE && continue
-                mode = PSY.CommitmentModes.Value(Int(commitment[t]))
-                throw(
-                    IS.ConflictingInputsError(
-                        "$name, window $start, step $t: status is OFFLINE but \
-                        commitment_status is $mode. An OFFLINE step must be UNCOMMITTED.",
-                    ),
-                )
-            end
-        end
-    end
-    return
 end
 
 add_status_schedule_parameters!(::OptimizationContainer, ::Vector, ::DeviceModel) = nothing
@@ -1153,12 +1145,8 @@ function add_status_schedule_parameters!(
         <:Union{AbstractThermalUnitCommitment, AbstractLogicalUnitCommitment},
     },
 ) where {V <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit}}
-    commitment_windows =
-        _read_status_series(container, CommitmentStatusTimeSeriesParameter, devices, model)
-    status_windows =
-        _read_status_series(container, OperationalStatusTimeSeriesParameter, devices, model)
-    _validate_offline_steps(status_windows, commitment_windows)
-    for (T, windows) in zip(_STATUS_PARAMETERS, (commitment_windows, status_windows))
+    for T in _STATUS_PARAMETERS
+        windows = _read_status_series(container, T, devices, model)
         isempty(windows) && continue
         add_parameters!(
             container,
@@ -1170,28 +1158,58 @@ function add_status_schedule_parameters!(
     return
 end
 
-# Static MUST_RUN units have no OnVariable and ignore the schedule.
+# The s_t of `name` when it carries the operational status series, `nothing` otherwise.
+function _operational_status_column(
+    container::OptimizationContainer,
+    ::Type{V},
+    name::String,
+) where {V <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit}}
+    has_container_key(container, OperationalStatusTimeSeriesParameter, V) || return nothing
+    parameter = get_parameter(container, OperationalStatusTimeSeriesParameter, V)
+    name in axes(get_multiplier_array(parameter), 1) || return nothing
+    return get_parameter_column_refs(parameter, name)
+end
+
+_commitment_lower_bound(c, ::Nothing, t::Int) = c[t]
+_commitment_lower_bound(c, s, t::Int) = c[t] + s[t] - 1.0
+
+# Static MUST_RUN units have no OnVariable and ignore the schedule. Both rows read the
+# parameters, so an update moves them; the parameter multipliers are 1.
 function add_constraints!(
     container::OptimizationContainer,
     ::Type{CommitmentStatusConstraint},
     devices::Vector{V},
-    model::DeviceModel{V, W},
+    ::DeviceModel{V, W},
     ::NetworkModel{X},
 ) where {
-    V <: PSY.ThermalGen,
-    W <: AbstractThermalUnitCommitment,
+    V <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
+    W <: Union{AbstractThermalUnitCommitment, AbstractLogicalUnitCommitment},
     X <: AbstractNetworkModel,
 }
     has_container_key(container, CommitmentStatusTimeSeriesParameter, V) || return
-    add_parameterized_lower_bound_range_constraints(
-        container,
-        CommitmentStatusConstraint,
-        OnVariable,
-        CommitmentStatusTimeSeriesParameter,
-        filter(!is_must_run, devices),
-        model,
-        X,
-    )
+    commitment = get_parameter(container, CommitmentStatusTimeSeriesParameter, V)
+    names = axes(get_multiplier_array(commitment), 1)
+    time_steps = get_time_steps(container)
+    on = get_variable(container, OnVariable, V)
+    jump_model = get_jump_model(container)
+    injector_status = get_component_statuses(container, V)
+    lower = add_constraints_container!(
+        container, CommitmentStatusConstraint, V, names, time_steps; meta = "lb")
+    upper = add_constraints_container!(
+        container, CommitmentStatusConstraint, V, names, time_steps; meta = "ub")
+    for name in names
+        c = get_parameter_column_refs(commitment, name)
+        s = _operational_status_column(container, V, name)
+        # Where the "available" series fixes the unit off, no commitment forces it on.
+        available = _status_row(injector_status, name, time_steps)
+        for t in time_steps
+            lower[name, t] = JuMP.@constraint(
+                jump_model,
+                on[name, t] >= available[t] * _commitment_lower_bound(c, s, t)
+            )
+            upper[name, t] = JuMP.@constraint(jump_model, on[name, t] <= 1.0 + c[t])
+        end
+    end
     return
 end
 
@@ -1202,8 +1220,8 @@ function add_constraints!(
     model::DeviceModel{V, W},
     ::NetworkModel{X},
 ) where {
-    V <: PSY.ThermalGen,
-    W <: AbstractThermalUnitCommitment,
+    V <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
+    W <: Union{AbstractThermalUnitCommitment, AbstractLogicalUnitCommitment},
     X <: AbstractNetworkModel,
 }
     has_container_key(container, OperationalStatusTimeSeriesParameter, V) || return
@@ -2423,6 +2441,10 @@ With `"offline_only" = true` on the `OfflineReserve` `ServiceModel`, an extra
 their headroom and are not restricted. With `"exclude_shutdown_step" = true`,
 [`OfflineReserveShutdownConstraint`](@ref) forbids offline awards in the step the unit goes
 off (`offline <= q_limit * (1 - u_{t-1} + u_t)`).
+
+A unit with an [`OperationalStatusTimeSeriesParameter`](@ref) series also gets an
+[`OfflineReserveOutOfServiceConstraint`](@ref) row, which forbids its offline awards in the
+`OUT` steps.
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -2468,6 +2490,15 @@ function add_constraints!(
         nothing
     else
         _initial_status(container, V)
+    end
+    # Extra rows for units with an operational status series: none in the OUT steps.
+    out_rows = if has_container_key(container, OperationalStatusTimeSeriesParameter, V)
+        add_constraints_container!(
+            container, OfflineReserveOutOfServiceConstraint, V, names, time_steps;
+            sparse = true,
+        )
+    else
+        nothing
     end
     for d in devices
         name = PSY.get_name(d)
@@ -2527,6 +2558,10 @@ function add_constraints!(
             isempty(shut_awards) || _add_offline_shutdown_rows!(
                 shut_rows, jump_model, name, q_limit, shut_awards, varbin,
                 status0[name], time_steps,
+            )
+            _add_offline_out_of_service_rows!(
+                out_rows, jump_model, name, q_limit, awards,
+                _operational_status_column(container, V, name), time_steps,
             )
         end
     end

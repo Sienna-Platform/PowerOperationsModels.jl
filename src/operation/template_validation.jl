@@ -73,6 +73,7 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
     for k in device_keys_to_delete
         delete!(template.devices, k)
     end
+    foreach(m -> _check_status_schedules(m, model), values(template.devices))
     foreach(_check_converter_ac_control, values(template.devices))
     foreach(m -> _check_reservoir_level_data_types(m, system), values(template.devices))
     foreach(m -> _check_hydro_subsystem_links(m, system), values(template.devices))
@@ -142,6 +143,108 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
     # monitored-name maps this check reads.
     _check_monitored_components(template.branches, system)
     _build_device_model_events!(template)
+    return
+end
+
+#################################################################################
+# Commitment and operational status schedules
+#################################################################################
+
+# The model reads its first window when no initial time is set.
+function _model_window(model::IOM.AbstractOptimizationModel)
+    settings = get_settings(model)
+    return StatusWindow(
+        get_default_time_series_type(get_optimization_container(model)),
+        get_initial_time(settings),
+        get_horizon(settings) ÷ get_resolution(settings),
+        get_resolution(settings),
+        get_interval(settings),
+    )
+end
+
+_check_status_schedules(::DeviceModel, ::IOM.AbstractOptimizationModel) = nothing
+
+_check_status_schedules(
+    device_model::DeviceModel{
+        <:Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
+        <:Union{AbstractThermalUnitCommitment, AbstractLogicalUnitCommitment},
+    },
+    model::IOM.AbstractOptimizationModel,
+) = _warn_ignored_commitment_modes(device_model, _model_window(model))
+
+# A formulation without a commitment decision does not read the operational status series, so
+# an OUT step would have no effect. A SemiContinuousFeedforward brings it from upstream.
+function _check_status_schedules(
+    device_model::DeviceModel{<:Union{PSY.ThermalGen, PSY.LogicalGenerationUnit}},
+    model::IOM.AbstractOptimizationModel,
+)
+    has_semicontinuous_feedforward(device_model) && return
+    _check_unread_out_steps(device_model, _model_window(model))
+    return
+end
+
+_has_schedule(d::PSY.Component, name::String, window::StatusWindow) = PSY.has_time_series(
+    d, _series_type(window), name;
+    resolution = _schedule_resolution(window), interval = _schedule_interval(window),
+)
+
+# Without the series, these modes of the static field leave the unit free to commit.
+function _warn_ignored_commitment_modes(
+    device_model::DeviceModel{D},
+    window::StatusWindow,
+) where {D}
+    ts_name = get(
+        get_time_series_names(device_model),
+        CommitmentStatusTimeSeriesParameter,
+        "commitment_status",
+    )
+    for mode in (PSY.CommitmentModes.SELF_SCHEDULED, PSY.CommitmentModes.NOT_COMMITTABLE)
+        names = [
+            PSY.get_name(d) for d in get_device_cache(device_model) if
+            PSY.get_commitment_mode(d) == mode && !_has_schedule(d, ts_name, window)
+        ]
+        isempty(names) && continue
+        @warn "The static commitment_mode $mode is ignored for the $(nameof(D)) units \
+               $(join(sort!(names), ", ")): the model is free to commit them, because they \
+               have no \"$ts_name\" time series. Add the series to apply the mode." _group =
+            IOM.LOG_GROUP_MODELS_VALIDATION
+    end
+    return
+end
+
+function _check_unread_out_steps(
+    device_model::DeviceModel{D, F},
+    window::StatusWindow,
+) where {D, F}
+    ts_name = get(
+        get_time_series_names(device_model),
+        OperationalStatusTimeSeriesParameter,
+        "status",
+    )
+    start_time = if window.initial_time == UNSET_INI_TIME
+        nothing
+    else
+        window.initial_time
+    end
+    for d in get_device_cache(device_model)
+        _has_schedule(d, ts_name, window) || continue
+        values = IS.get_time_series_values(
+            _series_type(window), d, ts_name;
+            start_time = start_time, len = window.len,
+            resolution = _schedule_resolution(window),
+            interval = _schedule_interval(window),
+        )
+        t = findfirst(==(Int(PSY.OperationalStates.OUT)), values)
+        isnothing(t) && continue
+        throw(
+            IS.ConflictingInputsError(
+                "$(PSY.get_name(d)) is OUT at step $t of the window this model reads, but \
+                $(nameof(F)) does not read the \"$ts_name\" time series. Replace the OUT \
+                steps with an \"$(AVAILABLE_SCHEDULE)\" time series, or add a \
+                SemiContinuousFeedforward.",
+            ),
+        )
+    end
     return
 end
 
