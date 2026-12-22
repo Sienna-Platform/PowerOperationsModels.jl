@@ -149,6 +149,25 @@ function IOM.output_key_meaning(
     return _service_meaning(model, key, _has_coverage_meta)
 end
 
+# The meta of a reserve offer parameter is the service name; the pair gives the service type.
+function IOM.output_key_meaning(
+    model::_PowerOperationModel,
+    key::IOM.ParameterKey{T, IOM.ComponentPairKey{D, S}},
+) where {
+    T <: Union{
+        AbstractPiecewiseLinearSlopeParameter,
+        AbstractPiecewiseLinearBreakpointParameter,
+    },
+    D <: PSY.Component,
+    S <: PSY.Service,
+}
+    return _service_meaning(
+        model,
+        key,
+        (service, meta) -> service isa S && PSY.get_name(service) == meta,
+    )
+end
+
 #################################################################################
 # Entry types parametric on a reserve trait or a bound
 #################################################################################
