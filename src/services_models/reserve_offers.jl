@@ -94,7 +94,9 @@ end
 function _reserve_offer_ts_type(cost::PSY.OperationalCost)
     offer_curves = PSY.get_incremental_offer_curves(cost)
     IS.is_time_series_backed(offer_curves) || return IS.Deterministic
-    return IS.get_time_series_type(IS.get_time_series_key(PSY.get_value_curve(offer_curves)))
+    return IS.get_time_series_type(
+        IS.get_time_series_key(PSY.get_value_curve(offer_curves)),
+    )
 end
 
 # The most blocks `d` offers into `service` in any window, so later windows fit the build.

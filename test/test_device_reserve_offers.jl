@@ -165,7 +165,9 @@ end
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true))
     reserve = get_component(OnlineReserve{ReserveUp}, sys, "Reserve1")
     other = get_component(OnlineReserve{ReserveUp}, sys, "Reserve11")
-    g = first(d for d in get_components(ThermalStandard, sys) if reserve in PSY.get_services(d))
+    g = first(
+        d for d in get_components(ThermalStandard, sys) if reserve in PSY.get_services(d)
+    )
     other in PSY.get_services(g) || add_service!(g, other, sys)
     energy_slope = PSY.get_proportional_term(
         PSY.get_value_curve(PSY.get_variable_operation_cost(get_operation_cost(g))))
@@ -198,7 +200,8 @@ end
     for (r, p) in ((reserve, 10.0), (other, 20.0))
         sname = PSY.get_name(r)
         slope = IOM.get_parameter_array(container,
-            IOM.ParameterKey(POM.IncrementalPiecewiseLinearSlopeParameter, pair, sname))
+            IOM.ParameterKey(POM.IncrementalPiecewiseLinearSlopeParameter, pair, sname),
+        )
         @test length(axes(slope, 2)) == 2
         @test slope[gname, :, 1].data == [p, 0.0]
         @test haskey(blk.data, (sname, gname, 2, 1))
