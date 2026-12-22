@@ -38,7 +38,7 @@ Filter = t -> t isa Function && nameof(t) in names(PowerOperationsModels) && nam
 
 Re-exported from JuMP:
 
-- [`optimizer_with_attributes`](https://jump.dev/JuMP.jl/stable/api/JuMP/#JuMP.optimizer_with_attributes)
+  - [`optimizer_with_attributes`](https://jump.dev/JuMP.jl/stable/api/JuMP/#JuMP.optimizer_with_attributes)
 
 ## Constants
 

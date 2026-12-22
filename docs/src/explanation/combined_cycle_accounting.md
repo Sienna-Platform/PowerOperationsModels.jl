@@ -20,13 +20,13 @@ The plant gives each steam turbine with duct firing a [`DuctFiringVariable`](@re
 
 ## Where each quantity lives
 
-| Quantity                                 | Output                                                                      | Keyed on                                    | Entry name                      |
-|:---------------------------------------- |:--------------------------------------------------------------------------- |:------------------------------------------- |:------------------------------- |
-| CT fuel and its cost                     | [`FuelConsumptionExpression`](@ref), [`FuelCostExpression`](@ref)           | CT device type                              | CT name                         |
-| Duct fuel and its cost                   | [`FuelConsumptionExpression`](@ref), [`FuelCostExpression`](@ref)           | [`PowerSystems.CombinedCycleBlock`](@extref) | steam turbine name              |
-| Heat an HRSG delivers to a steam turbine | [`HRSGHeatAllocationVariable`](@ref)                                        | [`PowerSystems.CombinedCycleBlock`](@extref) | `"<block>__hrsg<n>__<turbine>"` |
-| Duct-fired output                        | [`DuctFiringVariable`](@ref)                                                | [`PowerSystems.CombinedCycleBlock`](@extref) | steam turbine name              |
-| Steam turbine heat entry and its cost    | [`HeatConsumptionExpression`](@ref), [`HeatCostExpression`](@ref)           | steam turbine device type                   | steam turbine name              |
+| Quantity                                 | Output                                                            | Keyed on                                     | Entry name                      |
+|:---------------------------------------- |:----------------------------------------------------------------- |:-------------------------------------------- |:------------------------------- |
+| CT fuel and its cost                     | [`FuelConsumptionExpression`](@ref), [`FuelCostExpression`](@ref) | CT device type                               | CT name                         |
+| Duct fuel and its cost                   | [`FuelConsumptionExpression`](@ref), [`FuelCostExpression`](@ref) | [`PowerSystems.CombinedCycleBlock`](@extref) | steam turbine name              |
+| Heat an HRSG delivers to a steam turbine | [`HRSGHeatAllocationVariable`](@ref)                              | [`PowerSystems.CombinedCycleBlock`](@extref) | `"<block>__hrsg<n>__<turbine>"` |
+| Duct-fired output                        | [`DuctFiringVariable`](@ref)                                      | [`PowerSystems.CombinedCycleBlock`](@extref) | steam turbine name              |
+| Steam turbine heat entry and its cost    | [`HeatConsumptionExpression`](@ref), [`HeatCostExpression`](@ref) | steam turbine device type                    | steam turbine name              |
 
 Fuel and heat expression entries are energy per time step, in the curves' `energy_input_units`.
 [`HRSGHeatAllocationVariable`](@ref) is a rate, energy per hour: multiply it by the step length ``\Delta t`` in hours to compare it with the entries.

@@ -5,6 +5,7 @@ CurrentModule = PowerOperationsModels
 ```
 
 !!! note "Extracting duals"
+    
     Dual values are keyed by `ConstraintType` — there is no separate `DualType`. Pass constraint types in `duals = [...]` on a [`NetworkModel`](@ref), [`DeviceModel`](@ref), or [`ServiceModel`](@ref), then read them with [`read_dual`](@ref) or [`read_duals`](@ref).
 
 ## Output Containers & Serialization

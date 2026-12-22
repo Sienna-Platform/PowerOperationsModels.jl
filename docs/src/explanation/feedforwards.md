@@ -174,9 +174,9 @@ appears in the thermal and hydro dispatch *and* unit-commitment paths alike.
 The multiplier applied to the commitment parameter depends on the formulation, because the
 formulations do not all schedule the same quantity:
 
-| Formulation family            | Scheduled variable            | Upper-range multiplier | Lower-range multiplier |
-|:----------------------------- |:----------------------------- |:---------------------- |:---------------------- |
-| Standard thermal formulations | [`ActivePowerVariable`](@ref) | ``P_{max}``            | ``P_{min}``            |
+| Formulation family            | Scheduled variable                  | Upper-range multiplier | Lower-range multiplier |
+|:----------------------------- |:----------------------------------- |:---------------------- |:---------------------- |
+| Standard thermal formulations | [`ActivePowerVariable`](@ref)       | ``P_{max}``            | ``P_{min}``            |
 | Compact thermal formulations  | [`PowerAboveMinimumVariable`](@ref) | ``P_{max} - P_{min}``  | ``0``                  |
 
 Compact formulations model power *above* the minimum, so their range starts at zero and

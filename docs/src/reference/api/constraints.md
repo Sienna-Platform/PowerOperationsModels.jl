@@ -5,6 +5,7 @@ CurrentModule = PowerOperationsModels
 ```
 
 !!! note "Using constraint types for dual extraction"
+    
     Constraint types also serve as keys for dual extraction. Pass constraint types via `duals = [...]` on a [`NetworkModel`](@ref), [`DeviceModel`](@ref), or [`ServiceModel`](@ref), and retrieve the resulting duals with [`read_dual`](@ref) or [`read_duals`](@ref).
 
 ## Device Limits, Commitment, Ramping & Outages
