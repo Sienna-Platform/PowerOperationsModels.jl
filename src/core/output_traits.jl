@@ -240,6 +240,9 @@ IOM.writes_output_dataset(::Type{HRSGHeatAllocationVariable}) = false
 IOM.writes_output_dataset(::Type{HRSGHeatBalanceConstraint}) = false
 IOM.writes_output_dataset(::Type{SteamHeatDrawConstraint}) = false
 
+# Reserve offer links are constraint coefficients over a flattened axis of series values.
+IOM.writes_output_dataset(::Type{ReserveOfferLinkParameter}) = false
+
 ################################################################################
 # Auxiliary variables
 ################################################################################

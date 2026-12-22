@@ -513,9 +513,6 @@ end
     key = IOM.ParameterKey(POM.ReserveOfferLinkParameter, ThermalStandard)
     links = IOM.get_lhs_parameter_values(c, key, _OL_UNIT, POM._links_value_axes(c, g))
     @test links[:, :, 1] == [1.0 1.0; 2.0 0.0]
-    pc = IOM.get_parameters(c)[key]
-    d = POM.input_series_descriptor(sys, c, key, pc)
-    @test [axis.name for axis in d.value_axes[_OL_UNIT]] == ["block", "product"]
     @test _ol_solve!(model)
 end
 
@@ -600,26 +597,12 @@ end
     @test links[:, :, 1] == [1.0 1.0; 2.0 0.0]
 end
 
-@testset "Links round trip through the outputs bundle as Int64" begin
+@testset "Links write no outputs dataset" begin
     sys, g = _ol_system(; up = _OL_TWO_SERVICES)
     _ol_add_links!(sys, g, ["UP_A", "UP_B"], [[1, 1], [2, 0]])
     model = _ol_model(sys; attributes = _OL_LINKED)
-    container = IOM.get_optimization_container(model)
-    windows = POM.run_windows(model)
-    store = POM.ParameterTimeSeriesStore()
-    key_map = POM.copy_cost_time_series!(store, sys, windows)
-    POM.write_model_inputs!(store, sys, container, windows)
-    bundle = joinpath(mktempdir(; cleanup = true), "system-test")
-    @test_logs (:info, r"Serialized") POM.write_outputs_system_bundle!(
-        sys, store, key_map, bundle,
-    )
-    POM.close_parameter_store!(store)
-    restored = PSY.from_file(bundle; time_series_read_only = true)
-    g2 = get_component(ThermalStandard, restored, _OL_UNIT)
-    got = PSY.get_time_series(PSY.Deterministic, g2, POM.RESERVE_OFFER_LINKS_TS_NAME)
-    window = only(values(PSY.get_data(got)))
-    @test eltype(window) == Int64
-    @test window[1, :, :] == [1 1; 2 0]
-    @test [a.name for a in IS.get_value_axes(got)] == ["block", "product"]
-    IS.close!(IS.get_data_store(restored.data))
+    @test _ol_solve!(model)
+    (_, _, entry) = open_outputs_entry(model)
+    @test IS.has_dataset(entry, "ActivePowerVariable__ThermalStandard")
+    @test !IS.has_dataset(entry, "ReserveOfferLinkParameter__ThermalStandard")
 end

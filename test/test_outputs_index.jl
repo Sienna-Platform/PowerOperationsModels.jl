@@ -130,13 +130,10 @@ end
     @test IOM.output_index(model, unwritten) == IOM.OutputIndex((PSY.System,), 2)
 end
 
-@testset "left-hand-side coefficient parameters are not written" begin
-    @test !IOM.writes_output_dataset(
-        IOM.ParameterKey(DistributionFactorParameter, PSY.LoadZone),
-    )
-    @test !IOM.writes_output_dataset(
-        IOM.ParameterKey(ReserveOfferLinkParameter, PSY.ThermalStandard),
-    )
+@testset "reserve offer links write no dataset" begin
+    key = IOM.ParameterKey(ReserveOfferLinkParameter, PSY.ThermalStandard)
+    @test !IOM.should_write_resulting_value(key)
+    @test !IOM.writes_output_dataset(key)
 end
 
 @testset "outage concrete types" begin

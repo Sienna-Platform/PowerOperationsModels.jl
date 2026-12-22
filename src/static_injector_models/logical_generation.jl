@@ -454,11 +454,6 @@ _in_status(::InitialTimeDurationOn, d::PSY.LogicalGenerationUnit, on) =
 _in_status(::InitialTimeDurationOff, d::PSY.LogicalGenerationUnit, on) =
     !is_online(d) && !(on > ABSOLUTE_TOLERANCE)
 
-# From operation/parameter_time_series_store.jl
-
-_cost_time_series_keys(c::PSY.LogicalGenerationUnit) =
-    PSY.get_time_series_keys(PSY.get_operation_cost(c))
-
 # From static_injector_models/thermal_generation.jl
 
 get_variable_multiplier(
