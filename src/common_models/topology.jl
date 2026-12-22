@@ -45,7 +45,6 @@ function construct_topology_sequence!(
     for key in keys(IOM.get_parameters(container))
         IOM.get_entry_type(key) in (BranchStatusParameter, EventStatusParameter) || continue
         D = IOM.get_component_type(key)
-        # HVDC statuses do not change the AC network.
         D <: PSY.ACTransmission || continue
         _collect_removed!(removed, D, IOM.get_component_status_array(container, key), sys)
     end

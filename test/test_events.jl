@@ -45,7 +45,7 @@ end
     d = PSY.ThermalStandard(nothing)
     @test POM.get_initial_parameter_value(EventStatusParameter, d, em) == 1.0
     @test POM.get_initial_parameter_value(
-        AvailableStatusChangeCountdownParameter,
+        EventStatusChangeCountdownParameter,
         d,
         em,
     ) == 0.0
@@ -335,7 +335,7 @@ end
     @test !isnothing(
         IOM.get_parameter(
             container,
-            AvailableStatusChangeCountdownParameter,
+            EventStatusChangeCountdownParameter,
             PSY.ThermalStandard,
         ),
     )
@@ -363,7 +363,7 @@ end
     @test !isnothing(
         IOM.get_parameter(
             container,
-            AvailableStatusChangeCountdownParameter,
+            EventStatusChangeCountdownParameter,
             PSY.PowerLoad,
         ),
     )
@@ -402,7 +402,7 @@ end
     @test !isnothing(
         IOM.get_parameter(
             container,
-            AvailableStatusChangeCountdownParameter,
+            EventStatusChangeCountdownParameter,
             PSY.ThermalStandard,
         ),
     )
@@ -1007,7 +1007,7 @@ end
     @test PSY.get_name.(POM.get_scheduled_branches(scheduled)) == ["1"]
     @test !IOM.has_container_key(_container(model), POM.BranchStatusParameter, PSY.Line)
     @test event_parameter_keys(_container(model), PSY.Line) == [
-        IOM.ParameterKey(AvailableStatusChangeCountdownParameter, PSY.Line),
+        IOM.ParameterKey(EventStatusChangeCountdownParameter, PSY.Line),
         IOM.ParameterKey(EventStatusParameter, PSY.Line),
     ]
 end

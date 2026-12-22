@@ -350,7 +350,7 @@ struct ReactivePowerOffsetParameter <: EventParameter end
 """
 Parameter to record that the component changed in the availability status
 """
-struct AvailableStatusChangeCountdownParameter <: EventParameter end
+struct EventStatusChangeCountdownParameter <: EventParameter end
 
 #################################################################################
 # Hybrid System Parameters

@@ -199,7 +199,7 @@ end
         "c_sys5_uc",
     )
     @test event_parameter_keys(container, PSY.ThermalStandard) == [
-        IOM.ParameterKey(AvailableStatusChangeCountdownParameter, PSY.ThermalStandard),
+        IOM.ParameterKey(EventStatusChangeCountdownParameter, PSY.ThermalStandard),
         IOM.ParameterKey(EventStatusParameter, PSY.ThermalStandard),
     ]
 
@@ -209,7 +209,7 @@ end
         "c_sys5_uc",
     )
     @test event_parameter_keys(load_container, PSY.PowerLoad) == [
-        IOM.ParameterKey(AvailableStatusChangeCountdownParameter, PSY.PowerLoad),
+        IOM.ParameterKey(EventStatusChangeCountdownParameter, PSY.PowerLoad),
         IOM.ParameterKey(ActivePowerOffsetParameter, PSY.PowerLoad),
         IOM.ParameterKey(ReactivePowerOffsetParameter, PSY.PowerLoad),
         IOM.ParameterKey(EventStatusParameter, PSY.PowerLoad),

@@ -869,7 +869,7 @@ Outage attributes in a decision model's own system do not affect events; they ma
 A model built without a filled map throws.
 
 Parameters (per device and time step): [`EventStatusParameter`](@ref) (1 = available,
-initialized to 1) and [`AvailableStatusChangeCountdownParameter`](@ref); loads and `FixedOutput`
+initialized to 1) and [`EventStatusChangeCountdownParameter`](@ref); loads and `FixedOutput`
 devices also get the balance offsets [`ActivePowerOffsetParameter`](@ref) /
 [`ReactivePowerOffsetParameter`](@ref).
 

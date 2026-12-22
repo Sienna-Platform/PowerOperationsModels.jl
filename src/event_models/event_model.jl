@@ -206,15 +206,6 @@ function _event_device_names(
     return names
 end
 
-function _event_devices(
-    ::Type{D},
-    devices,
-    event_model::EventModel,
-) where {D <: PSY.Component}
-    names = _event_device_names(D, event_model)
-    return D[d for d in devices if PSY.get_name(d) in names]
-end
-
 function _is_event_covered(device_model::DeviceModel, d::PSY.Component)
     for (key, event_model) in get_events(device_model)
         if PSY.get_name(d) in _event_device_names(get_component_type(key), event_model)
@@ -226,8 +217,8 @@ end
 
 function _for_each_event_devices(f::Function, devices, device_model::DeviceModel)
     for (key, event_model) in get_events(device_model)
-        devices_with_attributes =
-            _event_devices(get_component_type(key), devices, event_model)
+        names = _event_device_names(get_component_type(key), event_model)
+        devices_with_attributes = [d for d in devices if PSY.get_name(d) in names]
         isempty(devices_with_attributes) && continue
         f(devices_with_attributes, event_model)
     end
@@ -242,6 +233,7 @@ function _event_device_types(event_model::EventModel)
     return device_types
 end
 
+# Event branches may not be modeled so loop the system not the template.
 function _for_each_event_branches(
     f::Function,
     template::PowerOperationsProblemTemplate,
@@ -251,10 +243,13 @@ function _for_each_event_branches(
     for event_model in get_event_models(template)
         for D in _event_device_types(event_model)
             D <: PSY.ACTransmission || continue
-            branches =
-                _event_devices(D, PSY.get_available_components(D, sys), event_model)
-            isempty(branches) && continue
-            f(branches, event_model)
+            names = _event_device_names(D, event_model)
+            devices_with_attributes = D[
+                d for d in PSY.get_available_components(D, sys) if
+                PSY.get_name(d) in names
+            ]
+            isempty(devices_with_attributes) && continue
+            f(devices_with_attributes, event_model)
         end
     end
     return

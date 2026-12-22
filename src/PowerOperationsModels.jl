@@ -481,7 +481,7 @@ export is_triggered
 export EventStatusParameter
 export ActivePowerOffsetParameter
 export ReactivePowerOffsetParameter
-export AvailableStatusChangeCountdownParameter
+export EventStatusChangeCountdownParameter
 export ComponentStatusParameter
 export BranchStatusParameter
 export InjectorStatusParameter

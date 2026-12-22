@@ -32,7 +32,7 @@ is written first and the availability derived from it is written last, with the
 balance offsets in between.
 """
 const EVENT_PARAMETER_UPDATE_ORDER = (
-    AvailableStatusChangeCountdownParameter,
+    EventStatusChangeCountdownParameter,
     ActivePowerOffsetParameter,
     ReactivePowerOffsetParameter,
     EventStatusParameter,

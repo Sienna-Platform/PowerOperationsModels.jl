@@ -105,7 +105,7 @@ function _add_status_event_arguments!(
     device_model::DeviceModel,
     event_model::EventModel,
 ) where {U <: PSY.StaticInjection}
-    for p_type in (AvailableStatusChangeCountdownParameter, EventStatusParameter)
+    for p_type in (EventStatusChangeCountdownParameter, EventStatusParameter)
         add_parameters!(
             container,
             p_type,
@@ -150,7 +150,7 @@ function construct_branch_event_parameters!(
     sys::PSY.System,
 )
     _for_each_event_branches(template, sys) do branches, event_model
-        for p_type in (AvailableStatusChangeCountdownParameter, EventStatusParameter)
+        for p_type in (EventStatusChangeCountdownParameter, EventStatusParameter)
             should_add_parameter(container, ParameterKey(p_type, eltype(branches))) ||
                 continue
             _add_parameters!(container, p_type, branches, event_model)

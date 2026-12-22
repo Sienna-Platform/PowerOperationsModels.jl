@@ -35,7 +35,7 @@ get_scheduled_branches(s::ScheduledComponents) = s.scheduled_branches
 # is instantiated: `NoTopologySchedule` or `TopologySchedule`. Code that differs between the
 # two dispatches on the network model's `get_topology`.
 
-"""No AC branch can go out, so every time step uses the base network."""
+"""Every time step is the base network: the template schedules no AC branch."""
 struct NoTopologySchedule end
 
 """

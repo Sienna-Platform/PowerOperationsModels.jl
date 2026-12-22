@@ -2,7 +2,7 @@
 get_parameter_multiplier(::Type{<:EventParameter}, ::PSY.Device, ::EventModel) = 1.0
 get_initial_parameter_value(::Type{ActivePowerOffsetParameter}, ::PSY.Device, ::EventModel) = 0.0
 get_initial_parameter_value(::Type{ReactivePowerOffsetParameter}, ::PSY.Device, ::EventModel) = 0.0
-get_initial_parameter_value(::Type{AvailableStatusChangeCountdownParameter}, ::PSY.Device, ::EventModel) = 0.0
+get_initial_parameter_value(::Type{EventStatusChangeCountdownParameter}, ::PSY.Device, ::EventModel) = 0.0
 get_initial_parameter_value(::Type{EventStatusParameter}, ::PSY.Device, ::EventModel) = 1.0
 
 """
