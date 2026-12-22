@@ -1262,6 +1262,55 @@ function _scale_load_forecasts!(sys, factor)
     return
 end
 
+# Brighton holds its minimum for two steps, then its minimum series falls to zero and it
+# shuts down at step 3. Its ramp-down per hour is a fifth of the minimum it leaves.
+@testset "A unit shuts down where its minimum series falls: $formulation" for formulation in
+                                                                              (
+    ThermalStandardUnitCommitment,
+    ThermalCompactUnitCommitment,
+)
+    values = vcat(0.1, 0.1, zeros(22))
+    sys, unit = _min_power_system(values)
+    _scale_load_forecasts!(sys, 0.4)
+    pmax = PSY.get_max_active_power(unit, u"SU")
+    for g in PSY.get_components(ThermalStandard, sys)
+        ramp = PSY.get_active_power_limits(g, u"SU").max
+        PSY.set_ramp_limits!(g, (up = ramp * u"SU/minute", down = ramp * u"SU/minute"))
+    end
+    PSY.set_ramp_limits!(
+        unit,
+        (up = pmax * u"SU/minute", down = 0.02 * pmax / 60 * u"SU/minute"),
+    )
+    PSY.set_time_limits!(unit, nothing)
+    PSY.set_active_power_setpoint!(unit, 0.1 * pmax * u"SU")
+    model = _min_power_uc_model(sys; formulation, initialize_model = false)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) == ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    on = IOM.get_variable(container, OnVariable, ThermalStandard)
+    for (t, status) in ((1, 1.0), (2, 1.0), (3, 0.0))
+        JuMP.fix(on["Brighton", t], status; force = true)
+    end
+    @test solve!(model; console_level = Logging.AboveMaxLevel) ==
+          IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    @test JuMP.termination_status(IOM.get_jump_model(container)) == MOI.OPTIMAL
+end
+
+@testset "Ramp stop term follows the series one step back" begin
+    sys, unit = _min_power_system(MIN_POWER_VALUES)
+    _, container = _built_min_power_container(sys)
+    pmax = PSY.get_max_active_power(unit, u"SU")
+    rows = IOM.get_constraint(
+        container,
+        IOM.ConstraintKey(RampConstraint, ThermalStandard, "dn"),
+    )
+    stop = IOM.get_variable(container, StopVariable, ThermalStandard)
+    for t in 1:24
+        func = JuMP.constraint_object(rows["Brighton", t]).func
+        @test abs(JuMP.coefficient(func, stop["Brighton", t])) ≈
+              pmax * MIN_POWER_VALUES[max(t - 1, 1)]
+    end
+end
+
 # Brighton must-run on c_sys5_uc with no minimum times, a ramp-up of `ramp_up(pmin)` per
 # minute (loose by default) and a ramp-down of `ramp_down` times its minimum per hour; at the
 # default of one half, a drop from its minimum to zero in one step is infeasible.
