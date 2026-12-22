@@ -299,6 +299,72 @@ end
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 end
 
+function _no_load_container(::Type{F}, curve; must_run, series_price) where {F}
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
+    unit = get_component(PSY.ThermalStandard, sys, "Park City")
+    must_run && PSY.set_commitment_mode!(unit, PSY.CommitmentModes.MUST_RUN)
+    price = if series_price
+        _add_fuel_cost_series!(sys, unit)
+    else
+        3.0
+    end
+    fuel = PSY.EnergyInputCurve(
+        curve, PSY.MMBtu, price, u"USD" / PSY.MMBtu, PSY.EnergyInputType.FUEL)
+    PSY.set_operation_cost!(unit, _static_cost(fuel))
+    template = get_thermal_dispatch_template_network()
+    set_device_model!(template, ThermalStandard, F)
+    model = DecisionModel(
+        template, sys; optimizer = HiGHS_optimizer, initialize_model = false)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    return IOM.get_optimization_container(model)
+end
+
+# Park City's totals and the objective with each OnVariable at `on` and the rest at 1.
+function _no_load_totals(container, on)
+    on_refs = Set{JuMP.VariableRef}()
+    if IOM.has_container_key(container, OnVariable, ThermalStandard)
+        union!(on_refs, IOM.get_variable(container, OnVariable, ThermalStandard).data)
+    end
+    point(v) = v in on_refs ? on : 1.0
+    total(E) = sum(
+        JuMP.value(
+            point,
+            IOM.get_expression(container, E, ThermalStandard)["Park City", t],
+        )
+        for t in IOM.get_time_steps(container)
+    )
+    objective = JuMP.objective_function(IOM.get_jump_model(container))
+    return [
+        total(FuelConsumptionExpression), total(FuelCostExpression),
+        total(FixedCostExpression), total(ProductionCostExpression),
+        JuMP.value(point, objective),
+    ]
+end
+
+@testset "No-load fuel is booked and paid once: $F, must run $must_run, series price $series_price" for (
+        F, must_run) in (
+        (ThermalBasicUnitCommitment, false), (ThermalBasicUnitCommitment, true),
+        (ThermalStandardUnitCommitment, false),
+        (ThermalCompactUnitCommitment, false), (ThermalCompactUnitCommitment, true),
+        (ThermalBasicDispatch, false), (ThermalStandardDispatch, false),
+        (ThermalDispatchNoMin, false), (ThermalCompactDispatch, false),
+    ), series_price in (false, true)
+    with, without = (
+        _no_load_container(F, PSY.LinearCurve(9.0, c); must_run, series_price) for
+        c in (50.0, 0.0)
+    )
+    commits = F <: AbstractThermalUnitCommitment && !must_run
+    # The series price is 10 + t in the first window.
+    price_sum = series_price ? sum(11.0:34.0) : 24 * 3.0
+    for on in (0.0, 1.0)
+        status = commits ? on : 1.0
+        cost = 50.0 * price_sum * status
+        @test _no_load_totals(with, on) .- _no_load_totals(without, on) ≈
+              [50.0 * 24 * status, cost, 0.0, cost, cost] atol = 1e-4
+    end
+end
+
 @testset "A thermal unit priced per another energy unit is refused until POM converts" begin
     for time_series_price in (false, true)
         sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
