@@ -360,22 +360,6 @@ _pf_provides_aux_var(
 # ABA additionally solves for the bus angles; the PTDF formulations never form them.
 _pf_provides_aux_var(::Type{POM.PowerFlowVoltageAngle}, ::PFS.ABAPowerFlowData) = true
 
-# Whether `pf_data` computes `T` for branches of type `C`. The two-argument method says only
-# whether `pf_data` computes `T` for any component.
-_pf_provides_aux_var(
-    ::Type{T},
-    ::Type{<:PSY.ACBranch},
-    pf_data::PFS.PowerFlowContainer,
-) where {T <: POM.PowerFlowAuxVariableType} = _pf_provides_aux_var(T, pf_data)
-
-# The power flow in the loop reads no HVDC line result back. A flow that enters the power flow
-# as a fixed injection is an input, not a result.
-_pf_provides_aux_var(
-    ::Type{<:POM.PowerFlowAuxVariableType},
-    ::Type{<:PSY.TwoTerminalHVDC},
-    ::PFS.PowerFlowContainer,
-) = false
-
 """
 The aux variable types over components of type `C` that `pf_data` provides.
 
@@ -397,11 +381,39 @@ branch_aux_vars(pf_data::PFS.PowerFlowContainer) =
     _provided_aux_vars(pf_data, PSY.ACBranch)
 bus_aux_vars(pf_data::PFS.PowerFlowContainer) = _provided_aux_vars(pf_data, PSY.ACBus)
 
-# TODO: Needs update for MultiTerminal HVDC
-_get_branch_component_tuples(sys::PSY.System) = [
-    (typeof(c), PSY.get_name(c)) for
-    c in PSY.get_available_components(PSY.ACBranch, sys)
-]
+"""
+Call `f(arc, branch, entry)` for every branch that the power flow solves a flow for. `entry` is
+what the network reduction holds on `arc`: `branch` itself, or its parallel group.
+
+Registration and readback of the branch aux variables both use this function, so every
+registered row is written. A two-terminal HVDC line, an open switch and a branch whose ends the
+reduction merged into one bus are not in the maps, because the power flow has no flow for them.
+"""
+function _foreach_network_branch(f::F, nrd::PNM.NetworkReductionData) where {F <: Function}
+    for (arc, branch) in PNM.get_direct_branch_map(nrd)
+        f(arc, branch, branch)
+    end
+    for (arc, group) in PNM.get_parallel_branch_map(nrd), branch in group
+        f(arc, branch, group)
+    end
+    return
+end
+
+# The component type and name of a branch in the aux variable containers. Each winding of a
+# three-winding transformer has its own row under the type of the transformer.
+_branch_component_type(::T) where {T <: PSY.ACTransmission} = T
+_branch_component_type(::PNM.ThreeWindingTransformerCircuit) = PSY.ThreeWindingTransformer
+
+function _get_branch_component_tuples(pf_data::PFS.PowerFlowData)
+    tuples = Tuple{DataType, String}[]
+    _foreach_network_branch(PFS.get_network_reduction_data(pf_data)) do _, branch, _
+        push!(tuples, (_branch_component_type(branch), PNM.get_name(branch)))
+    end
+    return tuples
+end
+
+# These containers provide no aux variables.
+_get_branch_component_tuples(::PFS.SystemPowerFlowContainer) = Tuple{DataType, String}[]
 
 _get_bus_component_tuples(pfd::PFS.PowerFlowData) =
     tuple.(PSY.ACBus, keys(PFS.get_bus_lookup(pfd)))
@@ -456,17 +468,14 @@ function POM.add_power_flow_data!(
         my_branch_aux_vars = branch_aux_vars(pf_data)
         my_bus_aux_vars = bus_aux_vars(pf_data)
 
-        my_branch_components = _get_branch_component_tuples(sys)
+        my_branch_components = _get_branch_component_tuples(pf_data)
         for branch_aux_var in my_branch_aux_vars
             to_add_to = get!(
                 branch_aux_var_components,
                 branch_aux_var,
                 Set{Tuple{<:DataType, String}}(),
             )
-            for (C, name) in my_branch_components
-                _pf_provides_aux_var(branch_aux_var, C, pf_data) || continue
-                push!(to_add_to, (C, name))
-            end
+            push!.(Ref(to_add_to), my_branch_components)
         end
 
         my_bus_components = _get_bus_component_tuples(pf_data)
