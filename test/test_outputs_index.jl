@@ -113,6 +113,8 @@ end
             IOM.OutputIndex((R, IOM.LabelPosition("breakpoint")), 3),
         IOM.ParameterKey(DistributionFactorParameter, PSY.LoadZone) =>
             IOM.OutputIndex((PSY.ACBus,), 2),
+        IOM.ParameterKey(IOM.StartupCostParameter, T) =>
+            IOM.OutputIndex((T, IOM.LabelPosition("stage")), 3),
     ]
     model = storage_reserve_model()
     for (key, expected) in rows

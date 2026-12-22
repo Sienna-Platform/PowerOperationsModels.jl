@@ -385,6 +385,7 @@ should_write_resulting_value(::Type{<:ComponentStatusParameter}) = true
 
 should_write_resulting_value(::Type{<:FuelCostParameter}) = true
 should_write_resulting_value(::Type{<:ShutdownCostParameter}) = true
+should_write_resulting_value(::Type{<:StartupCostParameter}) = true
 should_write_resulting_value(::Type{<:AbstractCostAtMinParameter}) = true
 should_write_resulting_value(::Type{<:AbstractPiecewiseLinearSlopeParameter}) = true
 should_write_resulting_value(::Type{<:AbstractPiecewiseLinearBreakpointParameter}) = true

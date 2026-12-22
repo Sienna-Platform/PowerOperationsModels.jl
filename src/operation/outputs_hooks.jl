@@ -555,3 +555,33 @@ function _solve_and_write_outputs!(
     IOM.write_optimizer_stats!(store, get_optimizer_stats(model), store_index)
     return
 end
+
+const _START_UP_STAGE_LABELS = ["hot", "warm", "cold"]
+
+# The parameter holds one (hot, warm, cold) tuple per step; the outputs hold one value per
+# stage.
+function IOM.output_parameter_values(
+    model::_PowerOperationModel,
+    key::IOM.ParameterKey{StartupCostParameter, U},
+) where {U <: PSY.Component}
+    param_container = IOM.get_parameter(get_optimization_container(model), key)
+    params = IOM.get_parameter_array(param_container)
+    multipliers = IOM.get_multiplier_array(param_container)
+    (names, time_steps) = axes(multipliers)
+    values = Array{Float64, 3}(
+        undef,
+        length(names),
+        length(_START_UP_STAGE_LABELS),
+        length(time_steps),
+    )
+    for (k, t) in enumerate(time_steps), (i, name) in enumerate(names)
+        stage_costs = params[name, t]::NTuple{3, Float64}
+        multiplier = multipliers[name, t]
+        for s in eachindex(_START_UP_STAGE_LABELS)
+            values[i, s, k] = stage_costs[s] * multiplier
+        end
+    end
+    return DenseAxisArray(
+        values, collect(names), copy(_START_UP_STAGE_LABELS), time_steps,
+    )
+end

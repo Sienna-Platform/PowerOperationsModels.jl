@@ -14,6 +14,7 @@ const _BOUND_POSITION =
     IOM.RenamedLabelPosition("bound", Dict("1" => "lower", "2" => "upper"))
 const _START_STAGE_POSITION =
     IOM.RenamedLabelPosition("start_stage", Dict("1" => "hot", "2" => "warm"))
+const _START_UP_STAGE_POSITION = IOM.LabelPosition("stage")
 
 # A `System` key has one row per subnetwork, named by its reference bus.
 IOM.output_index(
@@ -151,6 +152,12 @@ IOM.output_index(
     ::_PowerOperationModel,
     ::IOM.ConstraintKey{StartupInitialConditionConstraint, T},
 ) where {T <: PSY.ThermalMultiStart} = IOM.OutputIndex((T, _START_STAGE_POSITION), 3)
+
+# A start-up cost parameter holds one cost per start-up stage.
+IOM.output_index(
+    ::_PowerOperationModel,
+    ::IOM.ParameterKey{StartupCostParameter, U},
+) where {U <: PSY.Component} = IOM.OutputIndex((U, _START_UP_STAGE_POSITION), 3)
 
 IOM.output_index(
     ::_PowerOperationModel,
