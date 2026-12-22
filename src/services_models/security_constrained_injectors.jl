@@ -16,11 +16,6 @@ _valid_monitored_component(
     ::NetworkModel{<:AbstractPTDFNetworkModel},
 ) =
     true
-_valid_monitored_component(
-    ::PSY.AreaInterchange,
-    ::NetworkModel{<:Union{AreaBalanceNetworkModel, AreaPTDFNetworkModel}},
-) =
-    true
 _valid_monitored_component(::PSY.Component, ::NetworkModel) = false
 
 """
@@ -181,11 +176,6 @@ function _flow_entry_name(
     )
     return entry_names[name]
 end
-_flow_entry_name(
-    ::NetworkModel{<:Union{AreaBalanceNetworkModel, AreaPTDFNetworkModel}},
-    ::Type{PSY.AreaInterchange},
-    name::String,
-) = name
 
 _monitored_is_modeled(
     container::OptimizationContainer,
@@ -195,14 +185,6 @@ _monitored_is_modeled(
 ) =
     has_container_key(container, PTDFBranchFlow, T) &&
     entry_name in axes(get_expression(container, PTDFBranchFlow, T), 1)
-_monitored_is_modeled(
-    container::OptimizationContainer,
-    T::Type{PSY.AreaInterchange},
-    name::String,
-    ::NetworkModel{<:Union{AreaBalanceNetworkModel, AreaPTDFNetworkModel}},
-) =
-    has_container_key(container, FlowActivePowerVariable, T) &&
-    name in axes(get_variable(container, FlowActivePowerVariable, T), 1)
 
 function _monitored_components(
     sys::PSY.System,
@@ -269,30 +251,11 @@ function _step_post_contingency_flow_limits(
     end
 end
 
-# An interchange's limits do not change with the topology; they take the same per-step form
-# as a branch's so that one cache holds both.
-function _post_contingency_flow_limits(
-    sys::PSY.System,
-    network_model::NetworkModel{<:Union{AreaBalanceNetworkModel, AreaPTDFNetworkModel}},
-    ::Type{PSY.AreaInterchange},
-    name::String,
-    time_steps::UnitRange{Int},
-)
-    limits = PSY.get_flow_limits(PSY.get_component(PSY.AreaInterchange, sys, name), u"SU")
-    flow_limits = _FlowLimits((-limits.to_from, limits.from_to))
-    return _per_step(
-        _ -> flow_limits,
-        _FlowLimits,
-        get_step_topology(network_model),
-        time_steps,
-    )
-end
-
 ################################## Construction ###########################################
 
 # Every outage gets a balance row per network region. Modeled interchanges carry a deviation
-# variable per outage, balanced across areas; monitored interchanges and monitored branches
-# additionally get post-contingency flow limits.
+# variable per outage, balanced across areas; monitored branches additionally get
+# post-contingency flow limits.
 function _construct_post_contingency!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -306,7 +269,7 @@ function _construct_post_contingency!(
     outaged_generators = _outaged_generators(sys, outages, container, devices_template)
     monitored_components = _monitored_components(sys, outages, container, network_model)
     outage_ids = sort!(collect(keys(outages)))
-    # Branch and interchange flows are created by the branch constructors, which run after the
+    # The branch and policy constructors create the branch and interchange flows after the
     # services argument stage, so the variables that depend on them are added here.
     _construct_post_contingency_flows!(
         container,
@@ -628,9 +591,6 @@ function _add_post_contingency_locational_deployment!(
     return
 end
 
-_is_branch_flow_type(::Type{<:PSY.ACTransmission}) = true
-_is_branch_flow_type(::Type) = false
-
 function _ptdf_factors(ptdf_col::AbstractVector{Float64}, bus_axis)
     return Dict{Int, Float64}(
         bus_axis[i] => ptdf_col[i] for
@@ -695,24 +655,6 @@ function _add_post_contingency_flow!(
     return
 end
 
-function _add_post_contingency_flow!(
-    container::OptimizationContainer,
-    sys::PSY.System,
-    monitored_components::Dict{Int, Dict{DataType, Set{String}}},
-    network_model::NetworkModel{AreaPTDFNetworkModel},
-)
-    ts = get_step_topology(network_model)
-    _add_post_contingency_branch_flow!(container, monitored_components, network_model, ts)
-    _add_post_contingency_interchange_flow!(
-        container,
-        sys,
-        monitored_components,
-        network_model,
-        ts,
-    )
-    return
-end
-
 function _add_post_contingency_branch_flow!(
     container::OptimizationContainer,
     monitored_components::Dict{Int, Dict{DataType, Set{String}}},
@@ -733,7 +675,6 @@ function _add_post_contingency_branch_flow!(
     for (outage_id, per_type) in monitored_components
         outage_buses = get(buses, outage_id, Set{Int}())
         for (line_type, names) in per_type
-            _is_branch_flow_type(line_type) || continue
             # Keyed `(flow entry, outage, time)`, sparse since outages monitor different entries.
             expr = lazy_container_addition!(
                 container,
@@ -792,105 +733,6 @@ function _add_entry_post_contingency_flows!(
     return
 end
 
-function _add_post_contingency_interchange_flow!(
-    container::OptimizationContainer,
-    sys::PSY.System,
-    monitored_components::Dict{Int, Dict{DataType, Set{String}}},
-    network_model::NetworkModel{AreaPTDFNetworkModel},
-    ts::StepTopology,
-)
-    time_steps = get_time_steps(container)
-    catalog = get_branch_catalog(network_model)
-    ptdf = get_network_matrix(network_model)
-    bus_axis = PNM.get_bus_axis(ptdf)
-    nodal = get_expression(container, PostContingencyLocationalDeployment, PSY.ACBus)
-    buses = _outage_buses_by_outage(nodal)
-    inter_area_branch_map = _get_branch_map(network_model)
-    flow = get_variable(container, FlowActivePowerVariable, PSY.AreaInterchange)
-    nonzero_factors = _per_step_cache(ts, _PTDFFactors)
-    for (outage_id, per_type) in monitored_components
-        names = get(per_type, PSY.AreaInterchange, Set{String}())
-        isempty(names) && continue
-        outage_buses = get(buses, outage_id, Set{Int}())
-        # Keyed `(interchange, outage, time)`, sparse since outages monitor different interchanges.
-        expr = lazy_container_addition!(
-            container,
-            PostContingencyBranchFlow,
-            PSY.AreaInterchange,
-            String[],
-            Int[],
-            Int[];
-            sparse = true,
-            meta = _G1_META,
-        )
-        for name in names
-            interchange = PSY.get_component(PSY.AreaInterchange, sys, name)
-            direction_branch_map =
-                _interchange_direction_branch_map(interchange, inter_area_branch_map)
-            exprs = Vector{JuMP.AffExpr}(undef, length(time_steps))
-            for t in time_steps
-                ex = IOM.get_hinted_aff_expr(1 + length(outage_buses))
-                JuMP.add_to_expression!(ex, flow[name, t])
-                exprs[t] = expr[name, outage_id, t] = ex
-            end
-            for (mult, by_type) in direction_branch_map, (type, tie_names) in by_type
-                _add_tie_flow_changes!(
-                    exprs,
-                    type,
-                    tie_names,
-                    mult,
-                    catalog,
-                    ptdf,
-                    ts,
-                    bus_axis,
-                    nonzero_factors,
-                    nodal,
-                    outage_buses,
-                    outage_id,
-                    time_steps,
-                )
-            end
-            foreach(IOM.round_to_zero_or_one!, exprs)
-        end
-    end
-    return
-end
-
-# The flow the outage shifts onto each tie of type `T` at every step, added to `exprs`, the
-# interchange's post-contingency flow by step. Each tie's factors are resolved once.
-function _add_tie_flow_changes!(
-    exprs::Vector{JuMP.AffExpr},
-    ::Type{T},
-    tie_names::Vector{String},
-    mult::Float64,
-    catalog::PNM.BranchCatalog,
-    ptdf,
-    ts::StepTopology,
-    bus_axis,
-    nonzero_factors::AbstractDict,
-    nodal,
-    outage_buses::Set{Int},
-    outage_id::Int,
-    time_steps::UnitRange{Int},
-) where {T <: PSY.ACTransmission}
-    arc_map = PNM.get_name_to_arc_map(catalog, T)
-    for tie_name in tie_names
-        factors = get!(nonzero_factors, (T, tie_name)) do
-            _step_ptdf_factors(ptdf, ts, bus_axis, arc_map[tie_name], time_steps)
-        end
-        _add_flow_change_steps!(
-            exprs,
-            factors,
-            nodal,
-            outage_buses,
-            outage_id,
-            time_steps,
-            mult * get_ptdf_orientation_sign(catalog, T, tie_name),
-        )
-    end
-    return
-end
-
 # The flow the outage's deployments shift along `factors` at every step, times `scale`,
 # added to `exprs`, the post-contingency flow by step.
 function _add_flow_change_steps!(
@@ -916,63 +758,13 @@ function _add_flow_change_steps!(
     return
 end
 
-# HVDC tie flows are decision variables and do not respond to a generator outage.
-function _add_tie_flow_changes!(
-    ::Vector{JuMP.AffExpr},
-    ::Type{<:PSY.TwoTerminalHVDC},
-    ::Vector{String},
-    ::Float64,
-    ::PNM.BranchCatalog,
-    ::Any,
-    ::StepTopology,
-    ::Any,
-    ::AbstractDict,
-    ::Any,
-    ::Set{Int},
-    ::Int,
-    ::UnitRange{Int},
-)
-    return
-end
-
-function _add_post_contingency_flow!(
-    container::OptimizationContainer,
+# This network has no branch flow to monitor.
+_add_post_contingency_flow!(
+    ::OptimizationContainer,
     ::PSY.System,
-    monitored_components::Dict{Int, Dict{DataType, Set{String}}},
+    ::Dict{Int, Dict{DataType, Set{String}}},
     ::NetworkModel{AreaBalanceNetworkModel},
-)
-    has_container_key(
-        container,
-        PostContingencyDeviationVariable,
-        PSY.AreaInterchange,
-    ) || return
-    time_steps = get_time_steps(container)
-    # Keyed `(interchange, outage, time)`, sparse since outages monitor different interchanges.
-    expr = add_expression_container!(
-        container,
-        PostContingencyBranchFlow,
-        PSY.AreaInterchange,
-        String[],
-        Int[],
-        Int[];
-        sparse = true,
-        meta = _G1_META,
-    )
-    flow = get_variable(container, FlowActivePowerVariable, PSY.AreaInterchange)
-    deviation = get_variable(
-        container,
-        PostContingencyDeviationVariable,
-        PSY.AreaInterchange,
-    )
-    for (outage_id, per_type) in monitored_components
-        for name in get(per_type, PSY.AreaInterchange, Set{String}()), t in time_steps
-            ex = expr[name, outage_id, t] = JuMP.AffExpr(0.0)
-            JuMP.add_to_expression!(ex, flow[name, t])
-            JuMP.add_to_expression!(ex, deviation[name, outage_id, t])
-        end
-    end
-    return
-end
+) = nothing
 
 ################################## Constraints ############################################
 

@@ -28,22 +28,20 @@ function IOM.add_constraint_dual!(
     sys::PSY.System,
     model::PolicyModel{T, D},
 ) where {T <: PSY.OperationalPolicy, D <: AbstractPolicyFormulation}
-    if !isempty(IOM.get_duals(model))
-        for constraint_type in IOM.get_duals(model)
-            for key in IOM._existing_constraint_keys(container, constraint_type, T)
-                dual_key = IOM.ConstraintKey(constraint_type, T, key.meta)
-                if haskey(IOM.get_duals(container), dual_key)
-                    continue
-                end
-                existing = IOM.get_constraint(container, key)
-                IOM._assign_dual_from_existing!(
-                    container,
-                    key,
-                    existing,
-                    T,
-                    () -> "PolicyModel{$(nameof(T)), $(nameof(D))}",
-                )
+    for constraint_type in IOM.get_duals(model)
+        for key in IOM._existing_constraint_keys(container, constraint_type, T)
+            dual_key = IOM.ConstraintKey(constraint_type, T, key.meta)
+            if haskey(IOM.get_duals(container), dual_key)
+                continue
             end
+            existing = IOM.get_constraint(container, key)
+            IOM._assign_dual_from_existing!(
+                container,
+                key,
+                existing,
+                T,
+                () -> "PolicyModel{$(nameof(T)), $(nameof(D))}",
+            )
         end
     end
     return

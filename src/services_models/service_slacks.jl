@@ -31,7 +31,7 @@ function transmission_interface_slacks!(
     container::OptimizationContainer,
     services::Vector{T},
     slack_penalty::Float64,
-) where {T <: PSY.TransmissionInterface}
+) where {T <: PSY.OperationalPolicy}
     time_steps = get_time_steps(container)
     interface_names = [PSY.get_name(s) for s in services]
     jump_model = get_jump_model(container)
@@ -49,9 +49,9 @@ function transmission_interface_slacks!(
                 interface_names,
                 time_steps,
             )
+        penalty = slack_penalty * dt
         for service in services
             name = PSY.get_name(service)
-            penalty = slack_penalty * dt
             for t in time_steps
                 variable[name, t] = JuMP.@variable(
                     jump_model,

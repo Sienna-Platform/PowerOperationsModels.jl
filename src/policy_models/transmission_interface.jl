@@ -1,16 +1,16 @@
 #! format: off
-get_variable_binary(::Type{<:VariableType}, ::Type{PSY.TransmissionInterface}, ::Type{MaxInterfaceFlow}) = false
-get_variable_lower_bound(::Type{InterfaceFlowSlackUp}, ::PSY.TransmissionInterface, ::Type{MaxInterfaceFlow}) = 0.0
-get_variable_lower_bound(::Type{InterfaceFlowSlackDown}, ::PSY.TransmissionInterface, ::Type{MaxInterfaceFlow}) = 0.0
+get_variable_binary(::Type{<:VariableType}, ::Type{<:PSY.OperationalPolicy}, ::Type{MaxInterfaceFlow}) = false
+get_variable_lower_bound(::Type{InterfaceFlowSlackUp}, ::PSY.OperationalPolicy, ::Type{MaxInterfaceFlow}) = 0.0
+get_variable_lower_bound(::Type{InterfaceFlowSlackDown}, ::PSY.OperationalPolicy, ::Type{MaxInterfaceFlow}) = 0.0
 
-get_variable_multiplier(::Type{InterfaceFlowSlackUp}, ::Type{PSY.TransmissionInterface}, ::Type{MaxInterfaceFlow}) = 1.0
-get_variable_multiplier(::Type{InterfaceFlowSlackDown}, ::Type{PSY.TransmissionInterface}, ::Type{MaxInterfaceFlow}) = -1.0
+get_variable_multiplier(::Type{InterfaceFlowSlackUp}, ::Type{<:PSY.OperationalPolicy}, ::Type{MaxInterfaceFlow}) = 1.0
+get_variable_multiplier(::Type{InterfaceFlowSlackDown}, ::Type{<:PSY.OperationalPolicy}, ::Type{MaxInterfaceFlow}) = -1.0
 
-time_series_quantity(::Type{<:Union{MinInterfaceFlowLimitParameter, MaxInterfaceFlowLimitParameter}}, ::PSY.TransmissionInterface, ::Type{MaxInterfaceFlow}) = :ActivePower
+time_series_quantity(::Type{<:Union{MinInterfaceFlowLimitParameter, MaxInterfaceFlowLimitParameter}}, ::PSY.OperationalPolicy, ::Type{MaxInterfaceFlow}) = :ActivePower
 
 #! format: On
 function get_default_time_series_names(
-    ::Type{PSY.TransmissionInterface},
+    ::Type{<:PSY.OperationalPolicy},
     ::Type{MaxInterfaceFlow},
 )
     return Dict{Type{<:TimeSeriesParameter}, String}(
@@ -19,17 +19,6 @@ function get_default_time_series_names(
     )
 end
 
-function get_default_attributes(
-    ::Type{<:PSY.TransmissionInterface},
-    ::Type{MaxInterfaceFlow})
-    return Dict{String, Any}()
-end
-
-initialization_formulation(
-    ::Type{<:PSY.TransmissionInterface},
-    ::Type{MaxInterfaceFlow},
-    ::IOM.AbstractOptimizationModel,
-) = MaxInterfaceFlow
 
 # `add_parameters!` errors on a service without the time series, so filter first.
 function _add_interface_limit_parameters!(
@@ -37,7 +26,7 @@ function _add_interface_limit_parameters!(
     ::Type{P},
     interfaces::Vector{T},
     model::PolicyModel{T, MaxInterfaceFlow},
-) where {P <: TimeSeriesParameter, T <: PSY.TransmissionInterface}
+) where {P <: TimeSeriesParameter, T <: PSY.OperationalPolicy}
     ts_names = get_time_series_names(model)
     haskey(ts_names, P) || return
     ts_type = get_default_time_series_type(container)
@@ -48,7 +37,7 @@ end
 
 # A limit series of another type would otherwise fall back to the static limit silently.
 function _has_interface_limit_series(
-    interface::PSY.TransmissionInterface,
+    interface::PSY.OperationalPolicy,
     ts_type::Type{<:IS.TimeSeriesData},
     ts_name::String,
 )
@@ -58,7 +47,7 @@ function _has_interface_limit_series(
     found = join(unique(nameof.(IS.get_time_series_type.(metadata))), ", ")
     throw(
         IS.ConflictingInputsError(
-            "TransmissionInterface $(PSY.get_name(interface)) carries a $(ts_name) time \
+            "$(nameof(typeof(interface))) $(PSY.get_name(interface)) carries a $(ts_name) time \
             series as $(found), but this model reads $(nameof(ts_type)).",
         ),
     )
@@ -69,7 +58,7 @@ function _has_interface_limit_parameter(
     ::Type{P},
     ::Type{T},
     name::String,
-) where {P <: TimeSeriesParameter, T <: PSY.TransmissionInterface}
+) where {P <: TimeSeriesParameter, T <: PSY.OperationalPolicy}
     has_container_key(container, P, T) || return false
     return name in axes(get_multiplier_array(get_parameter(container, P, T)), 1)
 end
@@ -79,7 +68,7 @@ function add_constraints!(
     ::Type{InterfaceFlowLimit},
     interface::T,
     model::PolicyModel{T, MaxInterfaceFlow},
-) where {T <: PSY.TransmissionInterface}
+) where {T <: PSY.OperationalPolicy}
     expr = get_expression(container, InterfaceTotalFlow, T)
     interfaces, time_steps = axes(expr)
     constraint_container_ub = lazy_container_addition!(container, InterfaceFlowLimit,
@@ -136,7 +125,7 @@ function add_to_objective_function!(
     container::OptimizationContainer,
     service::T,
     model::PolicyModel{T, U},
-) where {T <: PSY.TransmissionInterface, U <: MaxInterfaceFlow}
+) where {T <: PSY.OperationalPolicy, U <: MaxInterfaceFlow}
     # At the moment the interfaces have no costs associated with them
     return
 end

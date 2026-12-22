@@ -5,7 +5,7 @@
 #   "Reserve1_2_static" is unprocured;
 # - a RenewableDispatch named "Brighton_2", like a thermal, contributing to "Reserve1_2";
 # - three outages overlapping on "Alta_1": A ("Reserve1_2" only), B (both), C ("Reserve1_2_static" only);
-# - a parallel line and a parallel interchange, monitored or modeled-but-unmonitored.
+# - a parallel line and a parallel interchange.
 # The main test builds and solves it under copper plate, PTDF, and area balance, and checks
 # the solution against quantities recomputed from the system data.
 
@@ -44,7 +44,6 @@ end
 _default_g1_monitored(sys) = [
     get_component(Line, sys, "4_1"),
     get_component(Line, sys, "2_2"),
-    get_component(AreaInterchange, sys, "1_2"),
 ]
 
 function g1_system(;
@@ -103,30 +102,16 @@ function g1_system(;
     return sys, outages
 end
 
-_interchange_formulation(::Type{<:AbstractNetworkModel}) = StaticBranch
-_interchange_formulation(::Type{AreaPTDFNetworkModel}) = StaticBranchUnbounded
-
 function g1_template(
     network::Type{<:AbstractNetworkModel};
     online_slacks::Bool = true,
     model_interchanges::Bool = network === AreaBalanceNetworkModel,
-    interchange_selector = nothing,
     service_duals::Vector{DataType} = DataType[],
 )
     template = get_thermal_dispatch_template_network(NetworkModel(network))
     set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
     if model_interchanges
-        attributes = Dict{String, Any}()
-        isnothing(interchange_selector) ||
-            (attributes["device_filter"] = interchange_selector)
-        set_device_model!(
-            template,
-            DeviceModel(
-                AreaInterchange,
-                _interchange_formulation(network);
-                attributes = attributes,
-            ),
-        )
+        set_device_model!(template, AreaInterchange, StaticBranch)
     end
     set_service_model!(
         template,
@@ -333,16 +318,6 @@ function check_g1_area_flows(sys, model, outages)
         uuid in uuids, t in time_steps
     )
 
-    # Both interchanges are modeled, but only the monitored one is limited.
-    limits = IOM.get_constraint(
-        container,
-        PostContingencyFlowRateConstraint,
-        AreaInterchange,
-        "G1_ub",
-    )
-    limited = Set(k[1] for k in keys(limits.data))
-    @test "1_2" in limited
-    @test !("1_2_b" in limited)
     @test Set(axes(deviation, 1)) == Set(["1_2", "1_2_b"])
     return
 end
@@ -712,22 +687,6 @@ end
     end
 end
 
-@testset "monitored interchange excluded by device_filter warns" begin
-    sys, _ = g1_system()
-    template = g1_template(
-        AreaBalanceNetworkModel;
-        interchange_selector = make_selector(
-            x -> PSY.get_name(x) != "1_2",
-            AreaInterchange,
-        ),
-    )
-    model = g1_model(template, sys)
-    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
-          IOM.ModelBuildStatus.BUILT
-    log_text = read(IOM.get_log_file(model), String)
-    @test occursin(r"Monitored component 1_2 .* is not modeled", log_text)
-end
-
 @testset "unavailable monitored branch is rejected" begin
     sys, _ = g1_system()
     PSY.set_available!(get_component(Line, sys, "2_2"), false)
@@ -742,15 +701,6 @@ end
         r"Monitored component 2_2 .* endpoint buses is unavailable",
         read(IOM.get_log_file(model), String),
     )
-end
-
-@testset "monitored interchange without a device model warns" begin
-    sys, _ = g1_system()
-    model = g1_model(g1_template(AreaBalanceNetworkModel; model_interchanges = false), sys)
-    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
-          IOM.ModelBuildStatus.BUILT
-    log_text = read(IOM.get_log_file(model), String)
-    @test occursin(r"Monitored component 1_2 .* is not modeled", log_text)
 end
 
 @testset "no AreaInterchange model warns and balances each area alone" begin
@@ -899,68 +849,6 @@ end
         JuMP.value(discharge[name, t]) - JuMP.value(charge[name, t]) +
         JuMP.value(var) <= limit + _G1_TOL for (t, var) in battery_entries
     )
-end
-
-function check_g1_area_ptdf_flows(sys, model, outages)
-    container = IOM.get_optimization_container(model)
-    time_steps = IOM.get_time_steps(container)
-    network_model = IOM.get_network_model(IOM.get_template(model))
-    reduction = POM.get_network_reduction(network_model)
-    catalog = POM.get_branch_catalog(network_model)
-    ptdf = PNM.VirtualPTDF(sys)
-    bus_axis = PNM.get_bus_axis(ptdf)
-    deployments = _deployments(container)
-    mapped_bus(component) = PNM.get_mapped_bus_number(reduction, PSY.get_bus(component))
-    net = _net_deployment(sys, container, deployments, values(outages), mapped_bus)
-
-    post_flow =
-        IOM.get_expression(container, PostContingencyBranchFlow, AreaInterchange, "G1")
-    flow = IOM.get_variable(container, FlowActivePowerVariable, AreaInterchange)
-    interchange = get_component(AreaInterchange, sys, "1_2")
-    direction_branch_map = POM._interchange_direction_branch_map(
-        interchange,
-        POM._get_branch_map(network_model),
-    )
-    @test !isempty(direction_branch_map)
-    tie_change(type, name, uuid, t) = sum(
-        r * get(net, (uuid, t, bus), 0.0) for (r, bus) in
-        zip(ptdf[PNM.get_name_to_arc_map(catalog, type)[name], :], bus_axis)
-    )
-    expected(uuid, t) = sum(
-        mult * POM.get_ptdf_orientation_sign(catalog, type, name) *
-        tie_change(type, name, uuid, t) for (mult, by_type) in direction_branch_map for
-        (type, names) in by_type for name in names
-    )
-    uuids = [IS.get_id(o) for o in values(outages)]
-    @test all(
-        isapprox(
-            JuMP.value(post_flow["1_2", uuid, t]) - JuMP.value(flow["1_2", t]),
-            expected(uuid, t);
-            atol = 1e-4,
-        ) for uuid in uuids, t in time_steps
-    )
-    @test any(abs(expected(uuid, t)) > 1e-4 for uuid in uuids, t in time_steps)
-
-    limits = IOM.get_constraint(
-        container,
-        PostContingencyFlowRateConstraint,
-        AreaInterchange,
-        "G1_ub",
-    )
-    limited = Set(k[1] for k in keys(limits.data))
-    @test "1_2" in limited
-    @test !("1_2_b" in limited)
-    return
-end
-
-@testset "G-1 reserves limit a monitored interchange under AreaPTDF" begin
-    sys, outages = g1_system()
-    model = g1_model(g1_template(AreaPTDFNetworkModel; model_interchanges = true), sys)
-    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
-          IOM.ModelBuildStatus.BUILT
-    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-    check_g1_deployment(sys, model, outages)
-    check_g1_area_ptdf_flows(sys, model, outages)
 end
 
 @testset "G-1 balance counts the total output of an outaged compact unit" begin

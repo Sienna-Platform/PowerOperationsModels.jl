@@ -4,7 +4,7 @@ function construct_policy!(
     ::ArgumentConstructStage,
     model::PolicyModel{T, MaxInterfaceFlow},
     network_model::NetworkModel{<:AbstractNetworkModel},
-) where {T <: PSY.TransmissionInterface}
+) where {T <: PSY.OperationalPolicy}
     interfaces = collect(get_available_components(model, sys))
     # Lazy container addition for the expressions.
     lazy_container_addition!(container, InterfaceTotalFlow,
@@ -12,6 +12,7 @@ function construct_policy!(
         PSY.get_name.(interfaces),
         get_time_steps(container),
     )
+    _check_interface_network(model, network_model)
     if get_use_slacks(model)
         transmission_interface_slacks!(container, interfaces, IOM.get_slack_penalty(model))
     end
@@ -30,36 +31,18 @@ function construct_policy!(
     return
 end
 
-function construct_policy!(
+function _add_interface_rows!(
     container::OptimizationContainer,
-    sys::PSY.System,
-    ::ArgumentConstructStage,
-    model::PolicyModel{PSY.TransmissionInterface, MaxInterfaceFlow},
-    network_model::NetworkModel{AreaBalanceNetworkModel},
-)
-    interfaces = collect(get_available_components(model, sys))
-    # Lazy container addition for the expressions.
-    lazy_container_addition!(container, InterfaceTotalFlow,
-        PSY.TransmissionInterface,
-        PSY.get_name.(interfaces),
-        get_time_steps(container),
-    )
-    @warn "AreaBalanceNetworkModel doesn't model individual line flows and it ignores the flows on AC Transmission Devices"
+    policy::T,
+    model::PolicyModel{T, MaxInterfaceFlow},
+) where {T <: PSY.OperationalPolicy}
     if get_use_slacks(model)
-        transmission_interface_slacks!(container, interfaces, IOM.get_slack_penalty(model))
+        for slack_type in (InterfaceFlowSlackUp, InterfaceFlowSlackDown)
+            add_to_expression!(container, InterfaceTotalFlow, slack_type, policy, model)
+        end
     end
-    _add_interface_limit_parameters!(
-        container,
-        MinInterfaceFlowLimitParameter,
-        interfaces,
-        model,
-    )
-    _add_interface_limit_parameters!(
-        container,
-        MaxInterfaceFlowLimitParameter,
-        interfaces,
-        model,
-    )
+    add_constraints!(container, InterfaceFlowLimit, policy, model)
+    add_to_objective_function!(container, policy, model)
     return
 end
 
@@ -80,25 +63,7 @@ function construct_policy!(
             network_model,
         )
 
-        if get_use_slacks(model)
-            add_to_expression!(
-                container,
-                InterfaceTotalFlow,
-                InterfaceFlowSlackUp,
-                service,
-                model,
-            )
-            add_to_expression!(
-                container,
-                InterfaceTotalFlow,
-                InterfaceFlowSlackDown,
-                service,
-                model,
-            )
-        end
-
-        add_constraints!(container, InterfaceFlowLimit, service, model)
-        add_to_objective_function!(container, service, model)
+        _add_interface_rows!(container, service, model)
     end
     add_constraint_dual!(container, sys, model)
     return
@@ -121,77 +86,7 @@ function construct_policy!(
             network_model,
         )
 
-        if get_use_slacks(model)
-            add_to_expression!(
-                container,
-                InterfaceTotalFlow,
-                InterfaceFlowSlackUp,
-                service,
-                model,
-            )
-            add_to_expression!(
-                container,
-                InterfaceTotalFlow,
-                InterfaceFlowSlackDown,
-                service,
-                model,
-            )
-        end
-
-        add_constraints!(container, InterfaceFlowLimit, service, model)
-        add_to_objective_function!(container, service, model)
-    end
-    add_constraint_dual!(container, sys, model)
-    return
-end
-
-function construct_policy!(
-    container::OptimizationContainer,
-    sys::PSY.System,
-    ::ModelConstructStage,
-    model::PolicyModel{PSY.TransmissionInterface, MaxInterfaceFlow},
-    network_model::NetworkModel{AreaPTDFNetworkModel},
-)
-    for service in get_available_components(model, sys)
-        # This function makes interfaces for the AC Branches
-        add_to_expression!(
-            container,
-            InterfaceTotalFlow,
-            PTDFBranchFlow,
-            service,
-            model,
-            network_model,
-        )
-
-        # This function makes interfaces for the interchanges
-        add_to_expression!(
-            container,
-            InterfaceTotalFlow,
-            FlowActivePowerVariable,
-            service,
-            model,
-            network_model,
-        )
-
-        if get_use_slacks(model)
-            add_to_expression!(
-                container,
-                InterfaceTotalFlow,
-                InterfaceFlowSlackUp,
-                service,
-                model,
-            )
-            add_to_expression!(
-                container,
-                InterfaceTotalFlow,
-                InterfaceFlowSlackDown,
-                service,
-                model,
-            )
-        end
-
-        add_constraints!(container, InterfaceFlowLimit, service, model)
-        add_to_objective_function!(container, service, model)
+        _add_interface_rows!(container, service, model)
     end
     add_constraint_dual!(container, sys, model)
     return
@@ -205,5 +100,16 @@ function construct_policy!(
     network_model::NetworkModel{T},
 ) where {T <: AbstractNetworkModel}
     error("TransmissionInterface models not implemented for PowerModel of type $T")
-    return
+end
+
+_check_interface_network(::PolicyModel, ::NetworkModel) = nothing
+function _check_interface_network(
+    ::PolicyModel{PSY.TransmissionInterface},
+    ::NetworkModel{AreaBalanceNetworkModel},
+)
+    throw(
+        IS.ConflictingInputsError(
+            "AreaBalanceNetworkModel has no branch flows, so it does not support a TransmissionInterface.",
+        ),
+    )
 end

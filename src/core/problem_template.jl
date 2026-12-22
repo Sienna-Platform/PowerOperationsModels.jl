@@ -498,15 +498,31 @@ function _add_policy_member!(
     member::T,
     modeled_devices::Set{DataType},
 ) where {T <: PSY.Device}
-    if !PSY.get_available(member) || !(T in modeled_devices)
-        return
+    if PSY.get_available(member) && T in modeled_devices
+        _push_policy_member!(model, policy_name, member)
     end
+    return
+end
+
+# The network model represents the areas, so an area needs no device model.
+_add_policy_member!(
+    model::PolicyModel,
+    policy_name::String,
+    area::PSY.Area,
+    ::Set{DataType},
+) = _push_policy_member!(model, policy_name, area)
+
+function _push_policy_member!(
+    model::PolicyModel,
+    policy_name::String,
+    member::T,
+) where {T <: PSY.Component}
     inner = get!(
+        Dict{DataType, Vector{<:IS.InfrastructureSystemsComponent}},
         IOM.get_contributing_devices_map(model),
         policy_name,
-        Dict{DataType, Vector{<:IS.InfrastructureSystemsComponent}}(),
     )
-    push!(get!(inner, T, Vector{T}()), member)
+    push!(get!(Vector{T}, inner, T)::Vector{T}, member)
     return
 end
 

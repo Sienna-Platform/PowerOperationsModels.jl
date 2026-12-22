@@ -363,7 +363,7 @@ end
             _km_q("contingency" => "branch", "bound" => "upper"),
         IOM.ConstraintKey(
             PostContingencyFlowRateConstraint,
-            PSY.AreaInterchange,
+            PSY.Line,
             "G1_lb",
         ) =>
             _km_q("contingency" => "generator", "bound" => "lower"),

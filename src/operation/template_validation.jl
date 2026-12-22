@@ -279,14 +279,11 @@ end
 
 # Whether the network formulation builds a flow for this interface contributor, so that the
 # interface's flow expression reads it. Aggregated formulations carry no AC branch flow (the
-# AreaBalance interface constructor warns that it ignores them); an AreaInterchange is modeled
-# wherever its branch model is.
+# AreaBalance interface constructor rejects them).
 _interface_contributor_has_flow(
     ::PSY.ACTransmission,
     ::Type{N},
 ) where {N <: AbstractNetworkModel} = branches_modeled(N)
-_interface_contributor_has_flow(::PSY.AreaInterchange, ::Type{<:AbstractNetworkModel}) =
-    true
 _interface_contributor_has_flow(::PSY.Device, ::Type{<:AbstractNetworkModel}) = false
 
 function _check_filter(key::Symbol, model::Union{DeviceModel, ServiceModel})
@@ -434,7 +431,7 @@ function _interface_branch_problems!(
     modeled_names::Dict{DataType, Set{String}},
     template::PowerOperationsProblemTemplate,
     sys::PSY.System,
-    interface::PSY.TransmissionInterface,
+    interface::PSY.OperationalPolicy,
     ::Type{N},
 ) where {N <: AbstractNetworkModel}
     unmodeled = Dict{DataType, Vector{String}}()
@@ -458,21 +455,21 @@ function _interface_branch_problems!(
     for (T, names) in unmodeled
         push!(
             problems,
-            "TransmissionInterface \"$(interface_name)\" includes $(T) branches \
+            "$(nameof(typeof(interface))) \"$(interface_name)\" includes $(T) branches \
             $(sort!(names)) but the template has no branch model for $(T); their flow would \
             be omitted from the interface. Add a branch model for $(T), remove the \
-            TransmissionInterface service model from the template, or remove the branches \
+            policy model from the template, or remove the branches \
             from the interface in the system data.",
         )
     end
     for (T, names) in excluded
         push!(
             problems,
-            "TransmissionInterface \"$(interface_name)\" includes $(T) branches \
+            "$(nameof(typeof(interface))) \"$(interface_name)\" includes $(T) branches \
             $(sort!(names)) that the template's $(T) branch model excludes through its \
             device_filter or subsystem; their flow would be omitted from the interface. \
             Change the device_filter to select every branch in the interface, or remove \
-            the TransmissionInterface service model from the template.",
+            the policy model from the template.",
         )
     end
     return

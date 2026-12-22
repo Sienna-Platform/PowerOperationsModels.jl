@@ -97,5 +97,27 @@ function _show_method(
             kwargs...,
         )
     end
+
+    policies = get_policy_models(template)
+    if !isempty(policies)
+        println(io)
+        header = ["Policy Type", "Formulation", "Slacks"]
+        table = Matrix{String}(undef, length(policies), length(header))
+        for (ix, (_, model)) in enumerate(policies)
+            table[ix, 1] = string(get_component_type(model))
+            table[ix, 2] = string(get_formulation(model))
+            table[ix, 3] = string(model.use_slacks)
+        end
+
+        PrettyTables.pretty_table(
+            io,
+            table;
+            column_labels = header,
+            backend = backend,
+            title = "Policy Models",
+            alignment = :l,
+            kwargs...,
+        )
+    end
     return
 end

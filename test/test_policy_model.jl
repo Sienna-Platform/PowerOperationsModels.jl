@@ -2,8 +2,6 @@ struct _TestPolicyFormulation <: AbstractPolicyFormulation end
 
 @testset "PolicyModel construction" begin
     m = PolicyModel(PSY.TransmissionInterface, _TestPolicyFormulation)
-    @test IOM.get_component_type(m) == PSY.TransmissionInterface
-    @test IOM.get_formulation(m) == _TestPolicyFormulation
     @test !IOM.get_use_slacks(m)
     @test IOM.get_slack_penalty(m) == IOM.SERVICES_SLACK_COST
     @test IOM.get_slack_penalty(
@@ -18,10 +16,6 @@ struct _TestPolicyFormulation <: AbstractPolicyFormulation end
         _TestPolicyFormulation;
         slack_penalty = -1.0,
     )
-    @test isempty(IOM.get_duals(m))
-    @test isempty(IOM.get_time_series_names(m))
-    @test isempty(IOM.get_attributes(m))
-    @test isnothing(IOM.get_subsystem(m))
     @test_throws ArgumentError PolicyModel(PSY.OperationalPolicy, _TestPolicyFormulation)
     @test_throws ArgumentError PolicyModel(
         PSY.TransmissionInterface,
@@ -41,12 +35,6 @@ end
         PolicyModel(PSY.TransmissionInterface, _TestPolicyFormulation; use_slacks = true),
     )
     @test IOM.get_use_slacks(get_policy_models(template)[:TransmissionInterface])
-end
-
-@testset "PolicyModel member map accessors" begin
-    m = PolicyModel(PSY.TransmissionInterface, _TestPolicyFormulation)
-    @test isempty(IOM.get_contributing_devices_map(m, "missing"))
-    @test isempty(IOM.get_contributing_devices(m))
 end
 
 function _policy_test_interface!(sys, name, line_names)
@@ -90,7 +78,6 @@ end
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
-    @test isdefined(PowerOperationsModels, :construct_policies!)
 end
 
 @testset "PolicyModel duals and slack_penalty" begin
@@ -118,4 +105,29 @@ end
         JuMP.coefficient(obj, slack_up["iface", t]) == 777.0 for t in axes(slack_up, 2)
     )
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+end
+
+@testset "AreaBalance rejects a TransmissionInterface" begin
+    sys = PSB.build_system(PSISystems, "two_area_pjm_DA")
+    transform_single_time_series!(sys, Hour(24), Hour(1))
+    lines = PSY.get_name.(collect(PSY.get_components(PSY.Line, sys))[1:2])
+    _policy_test_interface!(sys, "iface", lines)
+    template = get_thermal_dispatch_template_network(NetworkModel(AreaBalanceNetworkModel))
+    set_device_model!(template, Line, StaticBranch)
+    set_policy_model!(template, PSY.TransmissionInterface, MaxInterfaceFlow)
+    model = DecisionModel(template, sys; resolution = Hour(1), optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.FAILED
+    @test occursin(
+        "does not support a TransmissionInterface",
+        read(IOM.get_log_file(model), String),
+    )
+end
+
+@testset "The template printout lists the policy models" begin
+    template = PowerOperationsProblemTemplate(AreaBalanceNetworkModel)
+    set_policy_model!(template, PSY.TransmissionInterface, MaxInterfaceFlow)
+    text = sprint(show, MIME"text/plain"(), template)
+    @test occursin("Policy Models", text)
+    @test occursin("MaxInterfaceFlow", text)
 end

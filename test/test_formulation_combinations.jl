@@ -19,6 +19,10 @@
 
     @test found_valid_device
     @test found_valid_service
+    pairs = Set((x["policy_type"], x["formulation"]) for x in res["policy_formulations"])
+    @test pairs == Set([
+        (PSY.TransmissionInterface, MaxInterfaceFlow),
+    ])
 end
 
 @testset "Test generate_formulation_combinations with system" begin
@@ -51,5 +55,7 @@ end
         @test length(data["device_formulations"]) == length(res["device_formulations"])
         @test "service_formulations" in keys(data)
         @test length(data["service_formulations"]) == length(res["service_formulations"])
+        @test "policy_formulations" in keys(data)
+        @test length(data["policy_formulations"]) == length(res["policy_formulations"])
     end
 end

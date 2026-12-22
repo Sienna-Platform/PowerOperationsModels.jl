@@ -1448,7 +1448,7 @@ end
     )
 end
 
-@testset "Test Interfaces on Interchanges with AreaBalance" begin
+@testset "Test Interfaces on Double Circuits with AreaPTDFNetworkModel" begin
     sys_rts_da = build_system(PSISystems, "modified_RTS_GMLC_DA_sys")
     transform_single_time_series!(sys_rts_da, Hour(24), Hour(1))
     interchange1 = AreaInterchange(;
@@ -1479,25 +1479,30 @@ end
         input_basis = u"CU",
     )
     add_components!(sys_rts_da, [interchange1, interchange2, interchange3])
-    interface = TransmissionInterface(;
-        name = "interface1_2_3",
+
+    double_circuit_1 = get_component(Line, sys_rts_da, "A33-1")
+    double_circuit_2 = get_component(Line, sys_rts_da, "A33-2")
+    interface2 = TransmissionInterface(;
+        name = "interface_double_circuit",
         available = true,
         active_power_flow_limits = (min = 0.0, max = 1.0),
-        direction_mapping = _branch_ids(
-            sys_rts_da,
-            Dict("interchange1_2" => 1, "interchange1_3" => -1),
-        ),
+        direction_mapping = _branch_ids(sys_rts_da, Dict("A33-1" => 1, "A33-2" => 1)),
         input_basis = u"CU",
     )
-    PSY.set_branches!(interface, PSY.Branch[[interchange1, interchange2]...])
-    add_component!(sys_rts_da, interface)
-    template = PowerOperationsProblemTemplate(NetworkModel(AreaBalanceNetworkModel))
+    PSY.set_branches!(interface2, PSY.Branch[[double_circuit_1, double_circuit_2]...])
+    add_component!(sys_rts_da, interface2)
+
+    template =
+        PowerOperationsProblemTemplate(
+            NetworkModel(AreaPTDFNetworkModel; use_slacks = true),
+        )
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, RenewableNonDispatch, FixedOutput)
     set_device_model!(template, HydroDispatch, HydroDispatchRunOfRiver)
-    set_device_model!(template, AreaInterchange, StaticBranch)
+    set_device_model!(template, Line, StaticBranchUnbounded)
+    set_device_model!(template, AreaInterchange, StaticBranchUnbounded)
     set_policy_model!(
         template,
         PolicyModel(TransmissionInterface, MaxInterfaceFlow),
@@ -1543,126 +1548,8 @@ end
         table_format = TableFormat.WIDE,
     )
     for i in 1:24
-        @test interface_results[!, "interface1_2_3"][i] <= 100.0 + POM.ABSOLUTE_TOLERANCE
-    end
-end
-
-@testset "Test Interfaces on Interchanges and Double Circuits with AreaPTDFNetworkModel" begin
-    sys_rts_da = build_system(PSISystems, "modified_RTS_GMLC_DA_sys")
-    transform_single_time_series!(sys_rts_da, Hour(24), Hour(1))
-    interchange1 = AreaInterchange(;
-        name = "interchange1_2",
-        scheduled_transfer = 100.0,
-        available = true,
-        flow_limits = (from_to = 1.0, to_from = 1.0),
-        from_area = get_component(Area, sys_rts_da, "1"),
-        to_area = get_component(Area, sys_rts_da, "2"),
-        input_basis = u"CU",
-    )
-    interchange2 = AreaInterchange(;
-        name = "interchange1_3",
-        scheduled_transfer = 100.0,
-        available = true,
-        flow_limits = (from_to = 1.0, to_from = 1.0),
-        from_area = get_component(Area, sys_rts_da, "1"),
-        to_area = get_component(Area, sys_rts_da, "3"),
-        input_basis = u"CU",
-    )
-    interchange3 = AreaInterchange(;
-        name = "interchange3_2",
-        scheduled_transfer = 100.0,
-        available = true,
-        flow_limits = (from_to = 1.0, to_from = 1.0),
-        from_area = get_component(Area, sys_rts_da, "3"),
-        to_area = get_component(Area, sys_rts_da, "2"),
-        input_basis = u"CU",
-    )
-    add_components!(sys_rts_da, [interchange1, interchange2, interchange3])
-    interface1 = TransmissionInterface(;
-        name = "interface1_2_3",
-        available = true,
-        active_power_flow_limits = (min = 0.0, max = 1.0),
-        direction_mapping = _branch_ids(
-            sys_rts_da,
-            Dict("interchange1_2" => 1, "interchange1_3" => -1),
-        ),
-        input_basis = u"CU",
-    )
-    PSY.set_branches!(interface1, PSY.Branch[[interchange1, interchange2]...])
-    add_component!(sys_rts_da, interface1)
-
-    double_circuit_1 = get_component(Line, sys_rts_da, "A33-1")
-    double_circuit_2 = get_component(Line, sys_rts_da, "A33-2")
-    interface2 = TransmissionInterface(;
-        name = "interface_double_circuit",
-        available = true,
-        active_power_flow_limits = (min = 0.0, max = 1.0),
-        direction_mapping = _branch_ids(sys_rts_da, Dict("A33-1" => 1, "A33-2" => 1)),
-        input_basis = u"CU",
-    )
-    PSY.set_branches!(interface2, PSY.Branch[[double_circuit_1, double_circuit_2]...])
-    add_component!(sys_rts_da, interface2)
-
-    template =
-        PowerOperationsProblemTemplate(
-            NetworkModel(AreaPTDFNetworkModel; use_slacks = true),
-        )
-    set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
-    set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
-    set_device_model!(template, PowerLoad, StaticPowerLoad)
-    set_device_model!(template, RenewableNonDispatch, FixedOutput)
-    set_device_model!(template, HydroDispatch, HydroDispatchRunOfRiver)
-    set_device_model!(template, Line, StaticBranchUnbounded)
-    set_device_model!(
-        template,
-        DeviceModel(AreaInterchange, StaticBranchUnbounded; use_slacks = false),
-    )
-    set_policy_model!(
-        template,
-        PolicyModel(TransmissionInterface, MaxInterfaceFlow),
-    )
-    ps_model = DecisionModel(
-        template,
-        sys_rts_da;
-        resolution = Hour(1),
-        optimizer = HiGHS_optimizer,
-        store_variable_names = true,
-    )
-
-    @test build!(ps_model; output_dir = mktempdir(; cleanup = true)) ==
-          IOM.ModelBuildStatus.BUILT
-    @test solve!(ps_model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-
-    opt_container = IOM.get_optimization_container(ps_model)
-    copper_plate_constraints =
-        IOM.get_constraint(opt_container, CopperPlateBalanceConstraint, PSY.Area)
-    @test size(copper_plate_constraints) == (3, 24)
-
-    interchange_constraints_ub =
-        IOM.get_constraint(
-            opt_container,
-            POM.InterfaceFlowLimit,
-            TransmissionInterface,
-            "ub",
-        )
-    interchange_constraints_lb =
-        IOM.get_constraint(
-            opt_container,
-            POM.InterfaceFlowLimit,
-            TransmissionInterface,
-            "lb",
-        )
-    @test size(interchange_constraints_ub) == (2, 24)
-    @test size(interchange_constraints_lb) == (2, 24)
-
-    results = OptimizationProblemOutputs(ps_model)
-    interface_results = read_expression(
-        results,
-        "InterfaceTotalFlow__TransmissionInterface";
-        table_format = TableFormat.WIDE,
-    )
-    for i in 1:24
-        @test interface_results[!, "interface1_2_3"][i] <= 100.0 + POM.ABSOLUTE_TOLERANCE
+        @test interface_results[!, "interface_double_circuit"][i] <=
+              100.0 + POM.ABSOLUTE_TOLERANCE
     end
 end
 
@@ -1737,10 +1624,7 @@ _reduced_entry_kind(::PNM.BranchesParallel) = :parallel
     set_device_model!(template, RenewableNonDispatch, FixedOutput)
     set_device_model!(template, HydroDispatch, HydroDispatchRunOfRiver)
     set_device_model!(template, Line, StaticBranchUnbounded)
-    set_device_model!(
-        template,
-        DeviceModel(AreaInterchange, StaticBranchUnbounded; use_slacks = false),
-    )
+    set_device_model!(template, AreaInterchange, StaticBranchUnbounded)
     set_policy_model!(
         template,
         PolicyModel(TransmissionInterface, MaxInterfaceFlow),
@@ -2642,81 +2526,6 @@ end
     ok_model = DecisionModel(template, c_sys14; optimizer = HiGHS_optimizer)
     @test build!(ok_model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
-end
-
-@testset "Interface interchange excluded by a branch filter is rejected" begin
-    sys_rts_da = build_system(PSISystems, "modified_RTS_GMLC_DA_sys")
-    transform_single_time_series!(sys_rts_da, Hour(24), Hour(1))
-    interchange1 = AreaInterchange(;
-        name = "interchange1_2",
-        scheduled_transfer = 100.0,
-        available = true,
-        flow_limits = (from_to = 1.0, to_from = 1.0),
-        from_area = get_component(Area, sys_rts_da, "1"),
-        to_area = get_component(Area, sys_rts_da, "2"),
-        input_basis = u"CU",
-    )
-    interchange2 = AreaInterchange(;
-        name = "interchange1_3",
-        scheduled_transfer = 100.0,
-        available = true,
-        flow_limits = (from_to = 1.0, to_from = 1.0),
-        from_area = get_component(Area, sys_rts_da, "1"),
-        to_area = get_component(Area, sys_rts_da, "3"),
-        input_basis = u"CU",
-    )
-    add_components!(sys_rts_da, [interchange1, interchange2])
-    interface = TransmissionInterface(;
-        name = "interface1_2_3",
-        available = true,
-        active_power_flow_limits = (min = 0.0, max = 1.0),
-        direction_mapping = _branch_ids(
-            sys_rts_da,
-            Dict("interchange1_2" => 1, "interchange1_3" => -1),
-        ),
-        input_basis = u"CU",
-    )
-    PSY.set_branches!(interface, PSY.Branch[[interchange1, interchange2]...])
-    add_component!(sys_rts_da, interface)
-
-    template = PowerOperationsProblemTemplate(NetworkModel(AreaBalanceNetworkModel))
-    set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
-    set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
-    set_device_model!(template, PowerLoad, StaticPowerLoad)
-    set_device_model!(template, RenewableNonDispatch, FixedOutput)
-    set_device_model!(template, HydroDispatch, HydroDispatchRunOfRiver)
-    set_device_model!(
-        template,
-        DeviceModel(
-            AreaInterchange,
-            StaticBranch;
-            attributes = Dict(
-                "device_filter" => make_selector(AreaInterchange, "interchange1_2"),
-            ),
-        ),
-    )
-    set_policy_model!(
-        template,
-        PolicyModel(TransmissionInterface, MaxInterfaceFlow),
-    )
-    model = DecisionModel(
-        template,
-        sys_rts_da;
-        resolution = Hour(1),
-        optimizer = HiGHS_optimizer,
-    )
-    err = try
-        POM.validate_template(model)
-        nothing
-    catch e
-        e
-    end
-    @test err isa IS.ConflictingInputsError
-    message = err.msg
-    @test occursin("interface1_2_3", message)
-    @test occursin("AreaInterchange", message)
-    @test occursin("interchange1_3", message)
-    @test !occursin("\"interchange1_2\"", message)
 end
 
 #################################################################################
