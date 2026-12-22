@@ -333,7 +333,7 @@ function build_problem!(
 
     evaluations = IOM.get_evaluations(template)
     TimerOutputs.@timeit BUILD_PROBLEMS_TIMER "Power Flow Initialization" begin
-        add_power_flow_data!(container, evaluations, sys)
+        add_power_flow_data!(container, template, sys)
     end
     add_evaluator_data!(container, evaluations, sys)
     IOM.check_optimization_container(container)

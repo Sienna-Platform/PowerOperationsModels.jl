@@ -2078,3 +2078,48 @@ end
     _test_pf_matches_nodal_balance(container, data)
     @test _pf_matches_nodal(container, data, get_number(get_bus(plant)))
 end
+
+# A system-backed evaluator writes component fields, and a plant has none, so it gets the
+# members' own outputs. Those must equal the plant's net flow.
+function _plant_export_template(sys; reserves)
+    evaluator = PSSEExportPowerFlow(:v33, mktempdir(; cleanup = true); overwrite = true)
+    return _plant_pf_template(sys, evaluator; reserves = reserves)
+end
+
+const _PLANT_EXPORT_REFUSALS = (
+    ("efficiency", "interconnection_efficiency"),
+    ("deployed reserve", "deployed fraction"),
+    ("member on another bus", "not at the plant bus"),
+)
+
+@testset "An exported system refuses a plant it cannot hold" begin
+    cases = Dict(_PF_PLANT_CASES)
+    for (label, reason) in _PLANT_EXPORT_REFUSALS
+        @testset "$label" begin
+            case = cases[label]
+            sys, plant = _plant_system(; case...)
+            model = DecisionModel(_plant_export_template(sys; reserves = case.reserves),
+                sys; optimizer = _PLANT_EXACT, horizon = _PLANT_HORIZON,
+                system_to_file = false)
+            output_dir = mktempdir(; cleanup = true)
+            @test build!(model; output_dir = output_dir) == ModelBuildStatus.FAILED
+            log = read(joinpath(output_dir, "operation_problem.log"), String)
+            @test occursin("ConflictingInputsError", log)
+            @test occursin("HybridPowerPlant $(get_name(plant))", log)
+            @test occursin(reason, log)
+        end
+    end
+    @testset "lossless" begin
+        sys, plant = _plant_system(; cases["lossless"]...)
+        model = _solve_plant_pf_model(sys, _plant_export_template(sys; reserves = false))
+        ext = Base.get_extension(PowerOperationsModels, :PowerFlowsExt)
+        pf_e_data = only(values(get_evaluation_data(get_optimization_container(model))))
+        active = ext.get_input_key_map(pf_e_data)[:active_power]
+        mapped =
+            Set((get_component_type(k), n) for (k, names) in active for n in keys(names))
+        for member in get_associated_components(sys, plant)
+            @test (typeof(member), get_name(member)) in mapped
+        end
+        @test !any(get_component_type(k) === HybridPowerPlant for k in keys(active))
+    end
+end
