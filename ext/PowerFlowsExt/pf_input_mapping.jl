@@ -102,6 +102,13 @@ function _make_temp_component_map(pf_data::PFS.PowerFlowData, sys::PSY.System)
             PSY.get_name(c) => PNM.get_bus_index(PSY.get_number(c), bus_lookup, nrd) for
             c in PSY.get_available_components(PSY.ACBus, sys)
         )
+    # A hybrid plant is a supplemental attribute, so the StaticInjection map misses it.
+    temp_component_map[PSY.HybridPowerPlant] =
+        Dict(
+            PSY.get_name(p) =>
+                PNM.get_bus_index(PSY.get_number(PSY.get_bus(p)), bus_lookup, nrd) for
+            p in PSY.get_supplemental_attributes(PSY.HybridPowerPlant, sys)
+        )
     return temp_component_map
 end
 
@@ -153,7 +160,45 @@ function _make_pf_input_map!(
         )
         pf_e_data.input_key_map[category] = pf_data_opt_container_map
     end
+    _drop_plant_members!(pf_data, pf_e_data.input_key_map, sys)
     _add_two_terminal_elements_map!(sys, pf_data, available_keys, pf_e_data.input_key_map)
+    return
+end
+
+# A system-backed container writes component fields, and a plant has none, so its members stay.
+_drop_plant_members!(
+    ::PFS.SystemPowerFlowContainer,
+    ::Dict{Symbol, <:Dict{OptimizationContainerKey, <:Dict}},
+    ::PSY.System,
+) = nothing
+
+"""
+Remove from the active power map every member of a plant that has a row in the plant's
+balance contribution, which already carries the members' power to the plant bus.
+"""
+function _drop_plant_members!(
+    ::PFS.PowerFlowData,
+    input_key_map::Dict{Symbol, <:Dict{OptimizationContainerKey, <:Dict}},
+    sys::PSY.System,
+)
+    active = input_key_map[:active_power]
+    plant_key = IOM.ExpressionKey(POM.ActivePowerBalanceContribution, PSY.HybridPowerPlant)
+    if !haskey(active, plant_key)
+        return
+    end
+    modeled_plants = keys(active[plant_key])
+    members = Set{Tuple{DataType, String}}()
+    for plant in PSY.get_supplemental_attributes(PSY.HybridPowerPlant, sys)
+        if PSY.get_name(plant) in modeled_plants
+            for member in POM.hybrid_members(sys, plant)
+                push!(members, (typeof(member), PSY.get_name(member)))
+            end
+        end
+    end
+    for (key, names) in active
+        component_type = get_component_type(key)
+        filter!(entry -> (component_type, first(entry)) ∉ members, names)
+    end
     return
 end
 

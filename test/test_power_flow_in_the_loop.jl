@@ -1919,3 +1919,162 @@ end
         @test data.bus_active_power_withdrawals[bus_ix, t] ≈ losses
     end
 end
+
+# ---- Hybrid plants (issue #584) ----
+# A modeled plant reaches the power flow as its net flow `p_out - p_in` at the plant bus. The
+# reference is the nodal `ActivePowerBalance` row, which the bus balance writers fill.
+
+const _PF_PLANT_LOSSLESS =
+    (thermal = false, reserves = false, out_max = 150.0, in_max = 150.0)
+const _PF_PLANT_CASES = (
+    ("lossless", _PF_PLANT_LOSSLESS),
+    ("efficiency", (; _PF_PLANT_LOSSLESS..., efficiency = (in = 0.9, out = 0.9))),
+    ("deployed reserve", (; _PF_PLANT_LOSSLESS..., reserves = true, deployed = 0.3)),
+    (
+        "member on another bus",
+        (thermal = true, must_run = true, reserves = false, out_max = 1000.0,
+            in_max = 1000.0),
+    ),
+)
+
+function _plant_pf_template(sys, pf; reserves)
+    return _plant_template(PTDFNetworkModel, sys; reserves = reserves,
+        evaluations = power_flow_evaluations(pf))
+end
+
+function _solve_plant_pf_model(sys, template)
+    model = DecisionModel(template, sys; optimizer = _PLANT_EXACT,
+        horizon = _PLANT_HORIZON, system_to_file = false)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          ModelBuildStatus.BUILT
+    @test solve!(model) == RunStatus.SUCCESSFULLY_FINALIZED
+    return model
+end
+
+function _pf_net_injection(data, bus_no)
+    ix = PFS.get_bus_lookup(data)[bus_no]
+    return PFS.get_bus_active_power_injections(data)[ix, :] .-
+           PFS.get_bus_active_power_withdrawals(data)[ix, :]
+end
+
+_nodal_injection(container, bus_no) = [
+    JuMP.value(get_expression(container, ActivePowerBalance, ACBus)[bus_no, t]) for
+    t in get_time_steps(container)
+]
+
+_pf_matches_nodal(container, data, bus_no) = all(
+    isapprox.(_pf_net_injection(data, bus_no), _nodal_injection(container, bus_no);
+        atol = 1e-6),
+)
+
+function _test_pf_matches_nodal_balance(container, data)
+    buses = axes(get_expression(container, ActivePowerBalance, ACBus), 1)
+    @test isempty([b for b in buses if !_pf_matches_nodal(container, data, b)])
+    return
+end
+
+# The members' own injections, which reach the power flow when the plant is ignored.
+function _member_injection(container, sys, plant)
+    total = zeros(length(get_time_steps(container)))
+    for member in get_associated_components(sys, plant)
+        row = get_expression(container, POM.ActivePowerBalanceContribution, typeof(member))
+        total .+= [JuMP.value(row[get_name(member), t]) for t in get_time_steps(container)]
+    end
+    return total
+end
+
+@testset "Power flow in the loop gets a hybrid plant's net flow at its bus" begin
+    for (label, case) in _PF_PLANT_CASES
+        @testset "$label" begin
+            sys, plant = _plant_system(; case...)
+            template = _plant_pf_template(sys, DCPowerFlow(); reserves = case.reserves)
+            model = _solve_plant_pf_model(sys, template)
+            container = get_optimization_container(model)
+            data = get_inner_data(only(values(get_evaluation_data(container))))
+            plant_flow = _net_flow(model, HybridPowerPlant)
+            # A lossy case moves power the members' own injections do not show.
+            if label in ("efficiency", "deployed reserve")
+                @test any(
+                    abs.(_member_injection(container, sys, plant) .- plant_flow) .> 1e-3,
+                )
+            end
+            _test_pf_matches_nodal_balance(container, data)
+            @test _pf_matches_nodal(container, data, get_number(get_bus(plant)))
+            if case.thermal
+                unit = get_component(ThermalStandard, sys, _PLANT_MEMBER_NAMES.thermal)
+                member_bus = get_number(get_bus(unit))
+                @test member_bus != get_number(get_bus(plant))
+                # The unit runs, but its bus gets none of its power.
+                own = lookup_value(container,
+                    VariableKey(ActivePowerVariable, ThermalStandard))[
+                    get_name(unit),
+                    :,
+                ]
+                @test all(own .> 1e-3)
+                @test _pf_matches_nodal(container, data, member_bus)
+            end
+        end
+    end
+end
+
+@testset "A plant without a plant model leaves the members in the power flow" begin
+    sys, plant = _plant_system(; _PF_PLANT_LOSSLESS...)
+    template = _template(PTDFNetworkModel, nothing;
+        evaluations = power_flow_evaluations(DCPowerFlow()))
+    set_device_model!(template, EnergyReservoirStorage, StorageDispatchWithReserves)
+    model = DecisionModel(template, sys; optimizer = _PLANT_EXACT,
+        horizon = _PLANT_HORIZON, system_to_file = false)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          ModelBuildStatus.BUILT
+    ext = Base.get_extension(PowerOperationsModels, :PowerFlowsExt)
+    pf_e_data = only(values(get_evaluation_data(get_optimization_container(model))))
+    active = ext.get_input_key_map(pf_e_data)[:active_power]
+    mapped = Set((get_component_type(k), n) for (k, names) in active for n in keys(names))
+    for member in get_associated_components(sys, plant)
+        @test (typeof(member), get_name(member)) in mapped
+    end
+    @test !any(get_component_type(k) === HybridPowerPlant for k in keys(active))
+end
+
+@testset "Headroom slack counts neither a plant nor its members" begin
+    sys, plant = _plant_system(; _PF_PLANT_LOSSLESS...)
+    pf = ACPowerFlow(;
+        distribute_slack_proportional_to_headroom = true,
+        correct_bustypes = true,
+    )
+    model = _solve_plant_pf_model(sys, _plant_pf_template(sys, pf; reserves = false))
+    container = get_optimization_container(model)
+    data = get_inner_data(only(values(get_evaluation_data(container))))
+    excluded = Set(get_name.(get_associated_components(sys, plant)))
+    push!(excluded, get_name(plant))
+    named = Set(name for step in PFS.get_computed_gspf(data) for (_, name) in keys(step))
+    @test !isempty(named)
+    @test isempty(intersect(named, excluded))
+    # On this fixture the members earn no headroom even when mapped, so check the map too.
+    ext = Base.get_extension(PowerOperationsModels, :PowerFlowsExt)
+    pf_e_data = only(values(get_evaluation_data(container)))
+    active = ext.get_input_key_map(pf_e_data)[:active_power]
+    mapped = Set(n for (k, names) in active for n in keys(names))
+    @test get_name(plant) in mapped
+    @test isempty(intersect(mapped, get_name.(get_associated_components(sys, plant))))
+end
+
+@testset "Two plants on one bus both reach the power flow" begin
+    sys, plant = _plant_system(; _PF_PLANT_LOSSLESS...)
+    wind = get_component(RenewableDispatch, sys, _PLANT_MEMBER_NAMES.renewable)
+    remove_supplemental_attribute!(sys, wind, plant)
+    second = HybridPowerPlant(;
+        name = get_name(plant) * "_2",
+        bus = get_bus(plant),
+        output_active_power_limits = (min = 0.0, max = 150.0),
+        input_active_power_limits = (min = 0.0, max = 150.0),
+        interconnection_efficiency = nothing,
+        reactive_power_limits = nothing,
+    )
+    add_supplemental_attribute!(sys, wind, second)
+    template = _plant_pf_template(sys, DCPowerFlow(); reserves = false)
+    container = get_optimization_container(_solve_plant_pf_model(sys, template))
+    data = get_inner_data(only(values(get_evaluation_data(container))))
+    _test_pf_matches_nodal_balance(container, data)
+    @test _pf_matches_nodal(container, data, get_number(get_bus(plant)))
+end
