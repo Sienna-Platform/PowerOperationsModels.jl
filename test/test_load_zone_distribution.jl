@@ -930,7 +930,8 @@ end
     (cells, _) = IS.read_dataset(reader, name, dataset_name)
     @test cells ≈ [0.6 0.6; 0.4 0.4]
     stored = IOM.read_parameter(
-        IOM.OptimizationProblemOutputs(model), DistributionFactorParameter, PSY.LoadZone;
+        IOM.OptimizationProblemOutputs(model), DistributionFactorParameter,
+        PSY.LoadZone;
         table_format = IS.TableFormat.WIDE,
     )
     for (bus, factor) in zip(zone_buses, (0.6, 0.4))
