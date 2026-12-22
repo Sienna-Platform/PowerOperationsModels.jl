@@ -75,6 +75,9 @@ const TIME1 = DateTime("2024-01-01T00:00:00")
                 @test all(expr_sd[!, unit] .>= -tol)
                 @test all(expr_fixed[!, unit] .>= -tol)
                 @test all(expr_VOM[!, unit] .>= -tol)
+            elseif i == "quadratic_fuel_test"
+                # No off state: at 0 MW the unit pays 0.35509 MMBtu/h at 10 USD/MMBtu.
+                @test expr[!, unit][end] ≈ 0.35509 * 10.0
             else
                 @test expr[!, unit][end] == 0.0
             end
