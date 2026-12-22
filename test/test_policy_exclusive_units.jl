@@ -13,7 +13,8 @@ function _add_exclusive_sets!(sys, sets)
     for (name, members) in sets
         units = [_unit(sys, member) for member in members]
         PSY.add_component!(
-            sys, PSY.MutuallyExclusiveUnits(; name = name, available = true, units = units),
+            sys,
+            PSY.MutuallyExclusiveUnits(; name = name, available = true, members = units),
         )
     end
     return
