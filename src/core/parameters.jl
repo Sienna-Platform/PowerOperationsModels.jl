@@ -281,11 +281,6 @@ Reservoir water usage budget read from the system state
 """
 struct WaterLevelBudgetParameter <: VariableValueParameter end
 
-"""
-Reservoir level target read from the system state
-"""
-struct LevelTargetParameter <: VariableValueParameter end
-
 #################################################################################
 # Energy Storage Parameters
 #################################################################################

@@ -286,7 +286,6 @@ IOM.writes_output_dataset(::Type{SteamHeatDrawConstraint}) = false
 @output_kind HydroUsageLimitParameter "ElectricalEnergy"
 @output_kind HydroEnergyInflowTimeSeriesParameter "ActivePower"
 @output_kind InflowTimeSeriesParameter "VolumeFlowRate"
-@output_kind LevelTargetParameter "Volume" "m3"
 @output_kind LowerBoundValueParameter "ActivePower"
 @output_kind MaxInterfaceFlowLimitParameter "ActivePower"
 @output_kind <:AbstractMinActivePowerParameter "ActivePower"
@@ -353,7 +352,6 @@ IOM.writes_output_dataset(::Type{SteamHeatDrawConstraint}) = false
 @output_kind EnergyBalanceConstraint "CostPerEnergy"
 @output_kind EnergyBudgetConstraint "CostPerEnergy"
 @output_kind EnergyCapacityConstraint "CostPerEnergy"
-@output_kind EnergyCapacityTimeSeriesLimitsConstraint "CostPerEnergy"
 @output_kind EnergyLimitConstraint "CostPerEnergy"
 @output_kind EnergyOfferCapConstraint "CostPerEnergy"
 @output_kind EnergyShortageVariableLimitsConstraint "CostPerEnergy"
@@ -620,7 +618,6 @@ for T in (
     EnergyBalanceConstraint,
     EnergyBudgetConstraint,
     EnergyCapacityConstraint,
-    EnergyCapacityTimeSeriesLimitsConstraint,
     EnergyLimitConstraint,
     EnergyShortageVariableLimitsConstraint,
     EnergyTargetConstraint,
