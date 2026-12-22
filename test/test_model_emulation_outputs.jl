@@ -100,6 +100,14 @@ end
         in((Int(MOI.INFEASIBLE), Int(MOI.INFEASIBLE_OR_UNBOUNDED))),
         stats.termination_status,
     )
+
+    outputs = OptimizationProblemOutputs(model)
+    initial_time = IOM.get_initial_time(model)
+    timestamps = [initial_time, initial_time + IOM.get_resolution(model)]
+    @test collect(IOM.get_timestamps(outputs)) == timestamps
+    power_table = read_variable(outputs, "ActivePowerVariable__ThermalStandard")
+    @test sort(unique(power_table.DateTime)) == timestamps
+    @test all(isnan, power_table.value)
 end
 
 @testset "A second run! without a rebuild keeps the first run's outputs" begin
