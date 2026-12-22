@@ -118,34 +118,32 @@ end
     )
 end
 
-if RUN_POWER_FLOW_TESTS
-    @testset "Power flow in the loop with MILP duals" begin
-        make_template =
-            duals -> begin
-                template = PowerOperationsProblemTemplate(
-                    NetworkModel(PTDFNetworkModel; duals = duals);
-                    evaluations = power_flow_evaluations(
-                        ACPowerFlow(;
-                            distribute_slack_proportional_to_headroom = true,
-                            correct_bustypes = true,
-                        ),
+@testset "Power flow in the loop with MILP duals" begin
+    make_template =
+        duals -> begin
+            template = PowerOperationsProblemTemplate(
+                NetworkModel(PTDFNetworkModel; duals = duals);
+                evaluations = power_flow_evaluations(
+                    ACPowerFlow(;
+                        distribute_slack_proportional_to_headroom = true,
+                        correct_bustypes = true,
                     ),
-                )
-                set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
-                set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
-                set_device_model!(template, PowerLoad, StaticPowerLoad)
-                set_device_model!(template, Line, StaticBranch)
-                set_device_model!(template, TwoWindingTransformer, StaticBranch)
-                template
-            end
-        _test_aux_variables_match(
-            [
-                AuxVarKey(POM.PowerFlowVoltageAngle, ACBus),
-                AuxVarKey(POM.PowerFlowVoltageMagnitude, ACBus),
-                AuxVarKey(POM.PowerFlowBranchActivePowerFromTo, Line),
-            ],
-            make_template,
-            () -> PSB.build_system(PSITestSystems, "c_sys5_uc"),
-        )
-    end
+                ),
+            )
+            set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
+            set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
+            set_device_model!(template, PowerLoad, StaticPowerLoad)
+            set_device_model!(template, Line, StaticBranch)
+            set_device_model!(template, TwoWindingTransformer, StaticBranch)
+            template
+        end
+    _test_aux_variables_match(
+        [
+            AuxVarKey(POM.PowerFlowVoltageAngle, ACBus),
+            AuxVarKey(POM.PowerFlowVoltageMagnitude, ACBus),
+            AuxVarKey(POM.PowerFlowBranchActivePowerFromTo, Line),
+        ],
+        make_template,
+        () -> PSB.build_system(PSITestSystems, "c_sys5_uc"),
+    )
 end
