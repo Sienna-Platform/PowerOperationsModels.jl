@@ -166,7 +166,7 @@ function construct_services!(
             incompatible_device_types,
             network_model,
         )
-        _check_service_duals_assigned(container, service_model)
+        _check_duals_assigned(container, service_model)
     end
     for key in deferred_groups
         construct_service!(
@@ -178,7 +178,7 @@ function construct_services!(
             incompatible_device_types,
             network_model,
         )
-        _check_service_duals_assigned(container, services_template[key])
+        _check_duals_assigned(container, services_template[key])
     end
 
     _construct_post_contingency!(
@@ -192,12 +192,14 @@ function construct_services!(
     return
 end
 
-# A service model's dual comes only from rows keyed by the service type, so a requested dual
-# with no such rows fails the build.
-function _check_service_duals_assigned(
+# The dual of a service or policy model comes only from rows keyed by the component type, so a
+# requested dual with no such rows fails the build.
+function _check_duals_assigned(
     container::OptimizationContainer,
-    model::ServiceModel{S, F},
-) where {S <: PSY.Component, F <: AbstractServiceFormulation}
+    model::Union{ServiceModel, PolicyModel},
+)
+    S = get_component_type(model)
+    F = get_formulation(model)
     dual_keys = keys(get_duals(container))
     for constraint_type in get_duals(model)
         any(
@@ -209,7 +211,7 @@ function _check_service_duals_assigned(
         key = IOM.encode_key_as_string(IOM.ConstraintKey(constraint_type, S))
         throw(
             ArgumentError(
-                "ServiceModel($S, $F) requests the dual $key, but the model builds no " *
+                "$(nameof(typeof(model)))($S, $F) requests the dual $key, but the model builds no " *
                 "rows of that key." * _service_dual_hint(constraint_type),
             ),
         )
