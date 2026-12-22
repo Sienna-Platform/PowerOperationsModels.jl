@@ -2332,7 +2332,7 @@ function _test_winding_outputs(sys, template)
         _pf_branch_aux_keys(container),
     )
     @test !isempty(keys_3w)
-    (reader, name, entry) = open_model_outputs(model)
+    (reader, name, entry) = open_outputs_entry(model)
     for key in keys_3w
         flows = lookup_value(container, key)
         @test Set(axes(flows, 1)) == windings
