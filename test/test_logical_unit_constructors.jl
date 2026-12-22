@@ -604,14 +604,17 @@ end
     ) rtol = 1e-6
 end
 
-# Alta's quadratic and linear fuel coefficients in the first step.
+# Alta's quadratic, linear and no-load fuel coefficients in the first step.
 function alta_fuel_terms(curve, ::Type{T}, ::Type{F}; logical::Bool) where {T, F}
     c = IOM.get_optimization_container(
         built_model(fuel_curve_system(curve; logical), T, F; initialize_model = false),
     )
     expr = IOM.get_expression(c, FuelConsumptionExpression, T)["Alta", 1]
     p = IOM.get_variable(c, ActivePowerVariable, T)["Alta", 1]
-    return (JuMP.coefficient(expr, p, p), JuMP.coefficient(expr, p))
+    on = IOM.get_variable(c, OnVariable, T)["Alta", 1]
+    return (
+        JuMP.coefficient(expr, p, p), JuMP.coefficient(expr, p), JuMP.coefficient(expr, on),
+    )
 end
 
 # Quadratic costs make the commitment an MIQP, which HiGHS cannot initialize or solve, so
@@ -625,7 +628,16 @@ end
         curve, PSY.LogicalGenerationUnit, LogicalUnitStandardCommitment; logical = true,
     )
     @test logical[1] > 0.0
+    @test logical[3] ≈ 3.0
     @test all(logical .≈ thermal)
+end
+
+@testset "The no-load fuel of a linear curve on a logical unit follows its commitment" begin
+    logical = alta_fuel_terms(
+        PSY.LinearCurve(1.0, 3.0), PSY.LogicalGenerationUnit,
+        LogicalUnitStandardCommitment; logical = true,
+    )
+    @test logical[3] ≈ 3.0
 end
 
 @testset "A logical unit with a HEAT energy input curve is refused" begin

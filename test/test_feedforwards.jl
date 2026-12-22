@@ -252,6 +252,40 @@ end
     end
 end
 
+@testset "SemiContinuousFeedforward on ThermalStandardDispatch: no-load fuel follows the parameter" begin
+    device_model = DeviceModel(PSY.ThermalStandard, ThermalStandardDispatch)
+    ff_sc = SemiContinuousFeedforward(;
+        component_type = PSY.ThermalStandard,
+        source = OnVariable,
+        affected_values = [ActivePowerVariable],
+    )
+    attach_feedforward!(device_model, ff_sc)
+
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"))
+    unit = first(PSY.get_components(PSY.ThermalStandard, sys))
+    name = PSY.get_name(unit)
+    fuel = PSY.EnergyInputCurve(;
+        value_curve = PSY.LinearCurve(9.0, 50.0),
+        energy_input_units = PSY.MMBtu, energy_input_cost_units = u"USD" / PSY.MMBtu,
+        energy_input_cost = 3.0, energy_input_type = PSY.EnergyInputType.FUEL,
+    )
+    PSY.set_operation_cost!(
+        unit,
+        PSY.ThermalGenerationCost(;
+            variable_operation_cost = fuel, fixed = 0.0, start_up = 0.0, shut_down = 0.0),
+    )
+    model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
+    mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
+
+    container = IOM.get_optimization_container(model)
+    dt = IOM.get_resolution_in_hours(container)
+    param = IOM.get_parameter_array(container, OnStatusParameter, PSY.ThermalStandard)
+    fuel_use = IOM.get_expression(container, FuelConsumptionExpression, PSY.ThermalStandard)
+    for t in IOM.get_time_steps(container)
+        @test JuMP.coefficient(fuel_use[name, t], param[name, t]) ≈ 50.0 * dt
+    end
+end
+
 @testset "SemiContinuousFeedforward on ThermalCompactDispatch: native range constraints are suppressed" begin
     ff_sc = SemiContinuousFeedforward(;
         component_type = PSY.ThermalStandard,
