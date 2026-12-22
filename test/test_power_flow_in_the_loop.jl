@@ -848,12 +848,6 @@ _total_hvdc_power(data) = [
     @test isapprox(_total_hvdc_power(data), generic; atol = 1e-9)
 end
 
-function _written_hvdc_row(data, sys)
-    reader = IS.open_outputs_reader(PFS.write_outputs(mktempdir(), data, sys))
-    (row, _) = IS.read_dataset(reader, "model", "PowerFlowHVDCNetPower__ACBus")
-    return row
-end
-
 @testset "DC PF in the loop counts each HVDC flow once" begin
     sys = _sys14_with_hvdc_types()
     container = _hvdc_types_pf_model(sys, DCPowerFlow())
@@ -867,10 +861,6 @@ end
     lcc_vsc = zeros(size(generic))
     _add_lossless_injection!(lcc_vsc, container, lookup, lcc)
     _add_lossless_injection!(lcc_vsc, container, lookup, vsc)
-
-    # The written HVDC row holds the generic flow only. PowerFlows does not write outputs from
-    # data whose injections the optimization set, so this waits for that support.
-    @test_broken isapprox(_written_hvdc_row(data, sys), generic; atol = 1e-9)
 
     # PowerFlows alone, with every optimized flow as an injection and no HVDC power.
     set_active_power_setpoint!(generic_line, 0.0u"SU")

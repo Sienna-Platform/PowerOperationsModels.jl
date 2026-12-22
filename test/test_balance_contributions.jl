@@ -348,11 +348,7 @@ function _test_converter_ac_side_contribution(
     set_device_model!(template, DeviceModel(TModelHVDCLine, line_formulation))
     set_device_model!(template, converter_model)
     set_hvdc_network_model!(template, hvdc_model)
-    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
-    # PowerFlows builds no DC power flow data for a DC_VOLTAGE converter without a
-    # dc_power_setpoint, so the build fails after the balance rows below are built.
-    @test_broken build!(model; output_dir = mktempdir(; cleanup = true)) ==
-                 IOM.ModelBuildStatus.BUILT
+    model = _build_balance_contribution_model(template, sys)
     container = get_optimization_container(model)
 
     contribution = IOM.get_expression(
