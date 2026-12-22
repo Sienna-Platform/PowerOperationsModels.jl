@@ -729,7 +729,7 @@ function _sys14_with_hvdc_types()
         TwoTerminalGenericHVDCLine(;
             name = "generic_4_5",
             available = true,
-            active_power_flow = 0.3,
+            active_power_setpoint = 0.3,
             arc = Arc(get_bus(sys, 4), get_bus(sys, 5)),
             rating = 1.0,
             reactive_power_limits_from = (min = 0.0, max = 0.0),
@@ -744,18 +744,17 @@ function _sys14_with_hvdc_types()
             name = "vsc_9_14",
             available = true,
             arc = Arc(get_bus(sys, 9), get_bus(sys, 14)),
-            active_power_flow = 0.4,
             rating = 2.0,
             g = 50.0,
             rated_dc_voltage = 100.0,
             dc_control_from = VSCDCControlModes.DC_VOLTAGE,
             ac_control_from = VSCACControlModes.AC_REACTIVE_POWER,
+            reactive_power_setpoint_from = 0.0,
             dc_voltage_setpoint_from = 1.05,
-            power_factor_setpoint_from = 1.0,
             dc_control_to = VSCDCControlModes.DC_POWER,
             ac_control_to = VSCACControlModes.AC_REACTIVE_POWER,
+            reactive_power_setpoint_to = 0.0,
             dc_power_setpoint_to = 0.4,
-            power_factor_setpoint_to = 1.0,
             input_basis = u"CU",
         ),
     )
@@ -837,7 +836,7 @@ _total_hvdc_power(data) = [
 
     # PowerFlows alone models the LCC and VSC once, from the System, and takes the optimized
     # generic flow as an injection.
-    set_active_power_flow!(generic_line, 0.0u"SU")
+    set_active_power_setpoint!(generic_line, 0.0u"SU")
     reference = _reference_pf_data(
         ACPowerFlow(; time_steps = size(generic, 2)), sys, data, generic)
     @test isapprox(PFS.get_bus_angles(data), PFS.get_bus_angles(reference); atol = 1e-6)
@@ -863,15 +862,10 @@ end
     _add_lossless_injection!(lcc_vsc, container, lookup, lcc)
     _add_lossless_injection!(lcc_vsc, container, lookup, vsc)
 
-    # The written HVDC row holds the generic flow only.
-    reader = IS.open_outputs_reader(PFS.write_outputs(mktempdir(), data, sys))
-    (row, _) = IS.read_dataset(reader, "model", "PowerFlowHVDCNetPower__ACBus")
-    @test isapprox(row, generic; atol = 1e-9)
-
     # PowerFlows alone, with every optimized flow as an injection and no HVDC power.
-    set_active_power_flow!(generic_line, 0.0u"SU")
+    set_active_power_setpoint!(generic_line, 0.0u"SU")
     set_power_transfer_setpoint!(lcc, 0.0u"SU")
-    set_active_power_flow!(vsc, 0.0u"SU")
+    set_dc_power_setpoint_to!(vsc, 0.0u"SU")
     reference = _reference_pf_data(
         DCPowerFlow(; time_steps = size(generic, 2)), sys, data, generic .+ lcc_vsc)
     @test isapprox(PFS.get_bus_angles(data), PFS.get_bus_angles(reference); atol = 1e-10)

@@ -144,7 +144,7 @@ end
         end
     end
 
-    @test load_outputs!(data, _PFO_OUTPUT_DIR, _PFO_SYSTEM; injections = false) === data
+    @test load_outputs!(data, _PFO_OUTPUT_DIR, _PFO_SYSTEM) === data
     for t in 1:n_steps, (i, row) in enumerate(rows)
         if bus_type[row, t] == PSY.ACBusTypes.REF
             @test iszero(PFS.get_bus_angles(data)[row, t])
