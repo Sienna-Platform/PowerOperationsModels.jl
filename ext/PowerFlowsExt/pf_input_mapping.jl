@@ -360,6 +360,22 @@ _pf_provides_aux_var(
 # ABA additionally solves for the bus angles; the PTDF formulations never form them.
 _pf_provides_aux_var(::Type{POM.PowerFlowVoltageAngle}, ::PFS.ABAPowerFlowData) = true
 
+# Whether `pf_data` computes `T` for branches of type `C`. The two-argument method says only
+# whether `pf_data` computes `T` for any component.
+_pf_provides_aux_var(
+    ::Type{T},
+    ::Type{<:PSY.ACBranch},
+    pf_data::PFS.PowerFlowContainer,
+) where {T <: POM.PowerFlowAuxVariableType} = _pf_provides_aux_var(T, pf_data)
+
+# The power flow in the loop reads no HVDC line result back. A flow that enters the power flow
+# as a fixed injection is an input, not a result.
+_pf_provides_aux_var(
+    ::Type{<:POM.PowerFlowAuxVariableType},
+    ::Type{<:PSY.TwoTerminalHVDC},
+    ::PFS.PowerFlowContainer,
+) = false
+
 """
 The aux variable types over components of type `C` that `pf_data` provides.
 
@@ -447,7 +463,10 @@ function POM.add_power_flow_data!(
                 branch_aux_var,
                 Set{Tuple{<:DataType, String}}(),
             )
-            push!.(Ref(to_add_to), my_branch_components)
+            for (C, name) in my_branch_components
+                _pf_provides_aux_var(branch_aux_var, C, pf_data) || continue
+                push!(to_add_to, (C, name))
+            end
         end
 
         my_bus_components = _get_bus_component_tuples(pf_data)

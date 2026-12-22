@@ -941,6 +941,27 @@ end
     @test !occursin("TwoTerminalGenericHVDCLine", line)
 end
 
+@testset "No branch aux variable of a power flow has HVDC lines" begin
+    sys = _sys14_with_hvdc_types()
+    hvdc_types =
+        (TwoTerminalGenericHVDCLine, TwoTerminalLCCLine, TwoTerminalVSCLine)
+    for pf in (DCPowerFlow(), PTDFDCPowerFlow(), ACPowerFlow())
+        @testset "$(nameof(typeof(pf)))" begin
+            container = _hvdc_types_pf_model(sys, pf)
+            aux_variables = IOM.get_aux_variables(container)
+            branch_keys = filter(
+                key -> IOM.get_entry_type(key) in POM.pf_aux_var_types(PSY.ACBranch),
+                collect(keys(aux_variables)),
+            )
+            @test AuxVarKey(POM.PowerFlowBranchActivePowerFromTo, Line) in branch_keys
+            @test isdisjoint(IOM.get_component_type.(branch_keys), hvdc_types)
+            for key in branch_keys
+                @test all(isfinite, lookup_value(container, key).data)
+            end
+        end
+    end
+end
+
 struct _UnroutedTwoTerminalHVDC <: PSY.TwoTerminalHVDC end
 
 @testset "an HVDC type with no power-flow role fails loudly" begin
