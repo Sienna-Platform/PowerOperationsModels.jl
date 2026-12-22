@@ -592,6 +592,32 @@ end
     end
 end
 
+@testset "Interruptible load with quadratic benefit builds objective" begin
+    for F in (PowerLoadDispatch, PowerLoadInterruption)
+        sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_il"))
+        load = get_component(InterruptiblePowerLoad, sys, "IloadBus4")
+        set_operation_cost!(
+            load,
+            LoadCost(;
+                variable_operation_cost = CostCurve(QuadraticCurve(-0.1, 30.0, 0.0)),
+                fixed = 0.0,
+            ),
+        )
+        model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
+        mock_construct_device!(model, DeviceModel(InterruptiblePowerLoad, F))
+        psi_checkobjfun_test(model, GQEVF)
+        container = IOM.get_optimization_container(model)
+        obj = JuMP.objective_function(IOM.get_jump_model(container))
+        p = IOM.get_variable(container, ActivePowerVariable, InterruptiblePowerLoad)
+        v = p["IloadBus4", 1]
+        # The benefit of a load enters with a minus sign, so the objective is convex.
+        @test JuMP.coefficient(obj, v, v) ≈ 1000.0
+        @test JuMP.coefficient(obj, v) ≈ -3000.0
+        @test IOM.get_variable_cost_bounds(ActivePowerVariable, load, F) ==
+              (min = 0.0, max = PSY.get_max_active_power(load, u"SU"))
+    end
+end
+
 @testset "PowerLoadDispatch constant power factor uses Q/P = q_max/p_max" begin
     c_sys5_il = PSB.build_system(PSITestSystems, "c_sys5_il")
     load = get_component(InterruptiblePowerLoad, c_sys5_il, "IloadBus4")

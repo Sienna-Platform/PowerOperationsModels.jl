@@ -57,6 +57,16 @@ get_variable_cost_bounds(
     ::Type{<:AbstractDeviceFormulation},
 ) = (min = 0.0, max = PSY.get_max_active_power(c, u"SU"))
 
+# Storage and interruptible loads have no active power limits: read the variable bounds.
+get_variable_cost_bounds(
+    ::Type{T},
+    d::Union{PSY.Storage, PSY.InterruptiblePowerLoad, PSY.InterruptibleStandardLoad},
+    ::Type{F},
+) where {T <: VariableType, F <: AbstractDeviceFormulation} = (
+    min = get_variable_lower_bound(T, d, F),
+    max = get_variable_upper_bound(T, d, F),
+)
+
 #################################################################################
 # Compact linear cost: the offset `slope * Pmin_t * u_t`
 # The compact power is `Pmin_t * u_t + dp_t`. The generic IOM method prices `slope * dp_t`.
