@@ -382,12 +382,13 @@ branch_aux_vars(pf_data::PFS.PowerFlowContainer) =
 bus_aux_vars(pf_data::PFS.PowerFlowContainer) = _provided_aux_vars(pf_data, PSY.ACBus)
 
 """
-Call `f(arc, branch, entry)` for every branch that the power flow solves a flow for. `entry` is
-what the network reduction holds on `arc`: `branch` itself, or its parallel group.
+Call `f(arc, branch, entry)` for every branch in the direct and parallel branch maps of the
+network reduction. `entry` is what the maps hold on `arc`: `branch` itself, or its parallel group.
 
 Registration and readback of the branch aux variables both use this function, so every
-registered row is written. A two-terminal HVDC line, an open switch and a branch whose ends the
-reduction merged into one bus are not in the maps, because the power flow has no flow for them.
+registered row is written. The maps do not hold open switches, branches whose ends the reduction
+merged into one bus, or two-terminal HVDC lines. An AC power flow solves LCC and VSC lines, but
+stores their results outside the arcs of these maps, and they are not read back.
 """
 function _foreach_network_branch(f::F, nrd::PNM.NetworkReductionData) where {F <: Function}
     for (arc, branch) in PNM.get_direct_branch_map(nrd)

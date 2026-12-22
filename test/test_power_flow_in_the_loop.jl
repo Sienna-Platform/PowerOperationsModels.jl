@@ -953,16 +953,25 @@ _pf_branch_aux_keys(container) = filter(
     collect(keys(IOM.get_aux_variables(container))),
 )
 
-@testset "No branch aux variable of a power flow has HVDC lines" begin
+# A DC power flow takes every HVDC flow as a fixed injection. An AC power flow does so only for
+# generic lines: it solves LCC and VSC lines, so those may have rows if the rows are written.
+@testset "Branch aux variables of a power flow have no unwritten HVDC rows" begin
     sys = _sys14_with_hvdc_types()
     hvdc_types =
         (TwoTerminalGenericHVDCLine, TwoTerminalLCCLine, TwoTerminalVSCLine)
-    for pf in (DCPowerFlow(), PTDFDCPowerFlow(), ACPowerFlow())
+    for (pf, fixed_injection_types) in (
+        (DCPowerFlow(), hvdc_types),
+        (PTDFDCPowerFlow(), hvdc_types),
+        (ACPowerFlow(), (TwoTerminalGenericHVDCLine,)),
+    )
         @testset "$(nameof(typeof(pf)))" begin
             container = _hvdc_types_pf_model(sys, pf)
             branch_keys = _pf_branch_aux_keys(container)
             @test AuxVarKey(POM.PowerFlowBranchActivePowerFromTo, Line) in branch_keys
-            @test isdisjoint(IOM.get_component_type.(branch_keys), hvdc_types)
+            @test isdisjoint(
+                IOM.get_component_type.(branch_keys),
+                fixed_injection_types,
+            )
             for key in branch_keys
                 @test all(isfinite, lookup_value(container, key).data)
             end
