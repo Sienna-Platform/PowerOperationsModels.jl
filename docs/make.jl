@@ -1,4 +1,5 @@
 using Documenter
+using DocumenterMermaid
 import DataStructures: OrderedDict
 using PowerOperationsModels
 using DocumenterInterLinks
@@ -6,7 +7,7 @@ using DocumenterInterLinks
 links = InterLinks(
     "PowerSystems" => "https://sienna-platform.github.io/PowerSystems.jl/stable/",
     "InfrastructureSystems" => "https://sienna-platform.github.io/InfrastructureSystems.jl/stable/",
-    "InfrastructureOptimizationModels" => "https://sienna-platform.github.io/InfrastructureOptimizationModels.jl/stable/",
+    "InfrastructureOptimizationModels" => "https://sienna-platform.github.io/InfrastructureOptimizationModels.jl/dev/",
     "PowerNetworkMatrices" => "https://sienna-platform.github.io/PowerNetworkMatrices.jl/stable/",
 )
 
@@ -21,10 +22,16 @@ pages = OrderedDict(
     "Tutorials" => Any[
         "Running a Problem with Service Bids" => "tutorials/generated_service_bids.md",
     ],
-    # "How to..." => Any["stub" => "how_to_guides/stub.md"],
+    "How to..." => Any[
+        "How to Choose Formulations" => "how_to_guides/choose_formulations.md",
+    ],
     "Explanation" => Any[
         "Feedforwards" => "explanation/feedforwards.md",
         "Combined Cycle Accounting" => "explanation/combined_cycle_accounting.md",
+        "Piecewise-Linear Costs" => "explanation/piecewise_linear_costs.md",
+        "Outages and Schedules" => "explanation/outages_and_schedules.md",
+        "Network, Branch, and HVDC Modeling" => "explanation/network_branch_and_hvdc_modeling.md",
+        "Reserve Modeling" => "explanation/reserve_modeling.md",
     ],
     "Reference" => Any[
         "Public API" => Any[
@@ -47,7 +54,6 @@ pages = OrderedDict(
             ],
             "Abstract Types & Traits" => "reference/api/abstract_types.md",
         ],
-        "Formulation Library (Legacy)" => "reference/formulation_library.md",
         "Developers" => [
             "Developer Guidelines" => "reference/developer_guidelines.md",
             "Optimization Container Axes" => "reference/optimization_container_axes.md",

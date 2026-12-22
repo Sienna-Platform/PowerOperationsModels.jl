@@ -4,7 +4,7 @@
 CurrentModule = PowerOperationsModels
 ```
 
-[`SharedHRSGHeatBalance`](@ref plant_formulations) couples the combustion turbines (CTs) and steam turbines of a [`PowerSystems.CombinedCycleBlock`](@extref).
+[`SharedHRSGHeatBalance`](@ref) couples the combustion turbines (CTs) and steam turbines of a [`PowerSystems.CombinedCycleBlock`](@extref).
 This page explains what each fuel and heat output counts, and how to combine them into plant totals.
 
 Each entry is keyed on the model that builds it.
@@ -34,10 +34,10 @@ Power outputs are in MW.
 
 ## The steam turbine's heat entry counts duct-fired output
 
-The device model builds the steam turbine's [`HeatConsumptionExpression`](@ref) from its HEAT curve, on all of its output.
-For a linear HEAT curve ``H_s(p, u) = a_s p + b_s u``, the entry is ``a_s p_s \Delta t``.
+The device model builds the steam turbine's [`HeatConsumptionExpression`](@ref) from its heat curve (an `EnergyInputCurve` with `PowerSystems.EnergyInputType.HEAT`), on all of its output.
+For a linear `HEAT` curve ``H_s(p, u) = a_s p + b_s u``, the entry is ``a_s p_s \Delta t``.
 That is the heat at the turbine's heat rate on all of its output, duct-fired output included, without the no-load heat ``b_s u_s``: it is neither the total heat into the turbine nor the heat drawn from the HRSGs.
-A piecewise HEAT curve's entry is the full curve, no-load heat included, but a steam turbine with duct firing must have a linear HEAT curve.
+A piecewise `HEAT` curve's entry is the full curve, no-load heat included, but a steam turbine with duct firing must have a linear `HEAT` curve.
 The device model does not know about the plant, so the duct-fired part ``d_s`` is in that entry too, counted at the turbine's heat rate ``a_s``.
 
 The heat rate the turbine draws from its HRSGs is set by the plant's [`SteamHeatDrawConstraint`](@ref):
@@ -72,6 +72,7 @@ For a block with CTs ``g`` and steam turbines ``s``:
   - **Turbine heat entry by source:** ``a_s (p_s - d_s) \Delta t`` from recovered heat and ``a_s d_s \Delta t`` from duct fuel.
 
 The block-keyed duct entries exist only when the block has duct firing.
+Read the entries from [`OptimizationProblemOutputs`](@ref) with [`read_expression`](@ref) and [`read_variable`](@ref) (using `TableFormat.WIDE`):
 
 ```julia
 outputs = OptimizationProblemOutputs(model)

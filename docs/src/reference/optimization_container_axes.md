@@ -53,7 +53,7 @@ was never a bare 1D container — no fix needed, just easy to misread as one):
 |:-------------------------------------------------------------------------------------------- |:-------------------------------------------- |:--------------------------------------------------- |:---------------------------------------------------------------------------------------------------------------------------- |
 | [`StorageEnergyShortageVariable`](@ref) / [`StorageEnergySurplusVariable`](@ref)             | `energy_storage_models/storage_models.jl`    | `last_time_range = time_steps[end]:time_steps[end]` | End-of-horizon energy-target slack variables.                                                                                |
 | [`StorageChargeCyclingSlackVariable`](@ref) / [`StorageDischargeCyclingSlackVariable`](@ref) | `energy_storage_models/storage_models.jl`    | `last_time_range = time_steps[end]:time_steps[end]` | End-of-horizon cycling slack variables (paired with [`StorageCyclingCharge`](@ref)/[`StorageCyclingDischarge`](@ref) above). |
-| [`HybridEnergyShortageVariable`](@ref) / [`HybridEnergySurplusVariable`](@ref)               | `hybrid_system_models/hybrid_systems.jl`     | `last_time_range = time_steps[end]:time_steps[end]` | Mirrors the storage slack variables above, keyed by `HybridSystem`.                                                          |
+| [`HybridEnergyShortageVariable`](@ref) / [`HybridEnergySurplusVariable`](@ref)               | `hybrid_system_models/hybrid_systems.jl`     | `last_time_range = time_steps[end]:time_steps[end]` | Mirrors the storage slack variables above, keyed by [`HybridSystem`](@extref PowerSystems.HybridSystem).                     |
 | [`EnergyTargetConstraint`](@ref)                                                             | `static_injector_models/hydro_generation.jl` | `[time_steps[end]]`                                 | End-of-horizon reservoir energy target.                                                                                      |
 | [`WaterTargetConstraint`](@ref)                                                              | `static_injector_models/hydro_generation.jl` | `[time_steps[end]]`                                 | End-of-horizon head target of `HEAD` reservoirs.                                                                             |
 | [`WaterVolumeTargetConstraint`](@ref)                                                        | `static_injector_models/hydro_generation.jl` | `[time_steps[end]]`                                 | End-of-horizon volume target of volume reservoirs.                                                                           |
@@ -71,27 +71,27 @@ loop, so no bug there; it just isn't part of the "always exactly one column" fam
 
 ## 3D containers
 
-| Container type                                                                        | File                                           | Notes                                                                                                                                                                        |
-|:------------------------------------------------------------------------------------- |:---------------------------------------------- |:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`HydroTurbineFlowRateVariable`](@ref)                                                | `static_injector_models/hydro_generation.jl`   | Sparse, keyed `(turbine_name, reservoir_name, time_step)` with one entry per turbine and each head reservoir it draws from. The component axis is the turbine, position 1.   |
-| `StartupInitialConditionConstraint` (`meta = "ub"`/`"lb"`, `sparse = true`)           | `static_injector_models/thermal_generation.jl` | `SparseAxisArray` indexed `[name, start_stage, time_step]`.                                                                                                                  |
-| [`ActivePowerReserveVariable`](@ref)                                                  | `services_models/reserves.jl`                  | `SparseAxisArray` keyed `(service_name, device_name, time_step)`. One container per service type; each service fills its own slice. See the service-container section below. |
-| `ParticipationFractionConstraint`, [`RampConstraint`](@ref), `ReservePowerConstraint` | `services_models/reserves.jl`                  | `SparseAxisArray` keyed `(service_name, device_name, time_step)`, matching the reserve variable above.                                                                       |
-| `ReserveOfferLinkingConstraint`                                                       | `services_models/reserve_offers.jl`            | `SparseAxisArray` keyed `(service_name, device_name, time_step)`. Ties a device's reserve award to its offer-curve blocks.                                                   |
-| [`ReserveOfferBlockWidthConstraint`](@ref)                                            | `services_models/reserve_offers.jl`            | `SparseAxisArray` keyed `(service_name, device_name, block, time_step)`. Limits each offer block of a device reserve award to the width of the block.                        |
-| [`LinkedReserveOfferConstraint`](@ref)                                                | `common_models/offer_limits.jl`                | `SparseAxisArray` keyed `(device_name, block, time_step)`. Sells a linked reserve offer block once across services. Built only with `"linked_reserve_offers" => true`.       |
-| [`EnergyOfferCapConstraint`](@ref)                                                    | `common_models/offer_limits.jl`                | `SparseAxisArray` keyed `(device_name, time_step)`. Keeps energy plus upward reserve within the top of the energy offer curve. Built only with `"energy_offer_cap" => true`. |
+| Container type                                                                                                                                                                                           | File                                           | Notes                                                                                                                                                                        |
+|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |:---------------------------------------------- |:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`HydroTurbineFlowRateVariable`](@ref)                                                                                                                                                                   | `static_injector_models/hydro_generation.jl`   | Sparse, keyed `(turbine_name, reservoir_name, time_step)` with one entry per turbine and each head reservoir it draws from. The component axis is the turbine, position 1.   |
+| [`StartupInitialConditionConstraint`](@ref PowerOperationsModels.StartupInitialConditionConstraint) (`meta = "ub"`/`"lb"`, `sparse = true`)                                                              | `static_injector_models/thermal_generation.jl` | `SparseAxisArray` indexed `[name, start_stage, time_step]`.                                                                                                                  |
+| [`ActivePowerReserveVariable`](@ref)                                                                                                                                                                     | `services_models/reserves.jl`                  | `SparseAxisArray` keyed `(service_name, device_name, time_step)`. One container per service type; each service fills its own slice. See the service-container section below. |
+| [`ParticipationFractionConstraint`](@ref PowerOperationsModels.ParticipationFractionConstraint), [`RampConstraint`](@ref), [`ReservePowerConstraint`](@ref PowerOperationsModels.ReservePowerConstraint) | `services_models/reserves.jl`                  | `SparseAxisArray` keyed `(service_name, device_name, time_step)`, matching the reserve variable above.                                                                       |
+| `ReserveOfferLinkingConstraint`                                                                                                                                                                          | `services_models/reserve_offers.jl`            | `SparseAxisArray` keyed `(service_name, device_name, time_step)`. Ties a device's reserve award to its offer-curve blocks.                                                   |
+| [`ReserveOfferBlockWidthConstraint`](@ref)                                                                                                                                                               | `services_models/reserve_offers.jl`            | `SparseAxisArray` keyed `(service_name, device_name, block, time_step)`. Limits each offer block of a device reserve award to the width of the block.                        |
+| [`LinkedReserveOfferConstraint`](@ref)                                                                                                                                                                   | `common_models/offer_limits.jl`                | `SparseAxisArray` keyed `(device_name, block, time_step)`. Sells a linked reserve offer block once across services. Built only with `"linked_reserve_offers" => true`.       |
+| [`EnergyOfferCapConstraint`](@ref)                                                                                                                                                                       | `common_models/offer_limits.jl`                | `SparseAxisArray` keyed `(device_name, time_step)`. Keeps energy plus upward reserve within the top of the energy offer curve. Built only with `"energy_offer_cap" => true`. |
 
 ## 4D containers
 
-| Container type                     | File                                | Notes                                                                                                                                                                                |
-|:---------------------------------- |:----------------------------------- |:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `PiecewiseLinearBlockReserveOffer` | `services_models/reserve_offers.jl` | `SparseAxisArray` keyed `(service_name, device_name, segment, time_step)` — the offer-curve segment axis on top of the 3D reserve award. Built directly, not via `add_*_container!`. |
+| Container type                                                                                    | File                                | Notes                                                                                                                                                                                |
+|:------------------------------------------------------------------------------------------------- |:----------------------------------- |:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [`PiecewiseLinearBlockReserveOffer`](@ref PowerOperationsModels.PiecewiseLinearBlockReserveOffer) | `services_models/reserve_offers.jl` | `SparseAxisArray` keyed `(service_name, device_name, segment, time_step)` — the offer-curve segment axis on top of the 3D reserve award. Built directly, not via `add_*_container!`. |
 
 ### MarketBidCost PWL block-offer variables: a 3D container that bypasses `add_*_container!`
 
 Time-varying offer-curve costs ([`PowerSystems.MarketBidCost`](@extref), [`PowerSystems.ImportExportCost`](@extref), and the
-`ReserveDemandCurve` operating reserve demand curve service cost) use a genuinely 3D structure — `(device_name, pwl_segment_index, time_step)` — but it is **not** built via the `add_*_container!` +
+[`PowerSystems.ReserveDemandCurve`](@extref) operating reserve demand curve service cost) use a genuinely 3D structure — `(device_name, pwl_segment_index, time_step)` — but it is **not** built via the `add_*_container!` +
 `Vararg` axes mechanism documented above. It's a `SparseAxisArray{JuMP.VariableRef}` keyed
 by `Tuple{String, Int, Int}`, constructed as empty and populated per-`(name, t)` by IOM.
 
@@ -106,7 +106,7 @@ name as an axis value rather than in the `meta` field. Density follows whether t
 depends on the contributing-device axis:
 
   - **Device-indexed entries** (depend on contributing devices) - [`ActivePowerReserveVariable`](@ref),
-    `ParticipationFractionConstraint`, [`RampConstraint`](@ref), `ReservePowerConstraint` - are one
+    [`ParticipationFractionConstraint`](@ref PowerOperationsModels.ParticipationFractionConstraint), [`RampConstraint`](@ref), [`ReservePowerConstraint`](@ref PowerOperationsModels.ReservePowerConstraint) - are one
     `SparseAxisArray` keyed `(service_name, device_name, time_step)`. Sparse because each
     service's contributing-device set is ragged. Filled per service via
     `lazy_container_addition!(...; sparse = true)`; indexed `container[(service_name, device_name, t)]`.
@@ -131,3 +131,52 @@ reserve sub-containers are the remaining `meta`-keyed service containers.
 Anything not listed above is built via `add_*_container!` as 2D `[device_name, time_step]`,
 including the practically-1D singleton-second-axis containers - they're still 2 axes and
 follow the normal `container[name, t]` indexing pattern.
+
+## [When to use `meta` versus a new key type](@id meta_vs_key_type)
+
+Every container key (`VariableKey`, `ConstraintKey`, `ExpressionKey`, `ParameterKey`) carries a
+`meta::String` field, defaulting to `IOM.CONTAINER_KEY_EMPTY_META` (`""`). The choice between
+adding a `meta` and defining a new key type is a modelling decision, not a naming one:
+
+  - Use **`meta`** when you are slicing *one conceptual object* along an orthogonal axis. The
+    slices share a name because they are the same constraint viewed from different sides — for
+    example a single [`FlowRateConstraint`](@ref) sliced into `"lb"` and `"ub"`, or a single
+    [`NetworkFlowConstraint`](@ref PowerOperationsModels.NetworkFlowConstraint) sliced into `"p_ft"`, `"q_ft"`, `"p_tf"`, `"q_tf"`. Reserving a new
+    type for each slice would multiply near-identical types and make it impossible to ask for
+    "the flow-rate constraints" as a group.
+
+  - Use **a distinct key type** when the constraint is *semantically different* — it expresses a
+    different physical or economic relationship. [`NetworkFlowConstraint`](@ref PowerOperationsModels.NetworkFlowConstraint) (Ohm's law) and
+    [`FlowRateConstraint`](@ref) (a thermal rating) both act on branch flows, but they are different
+    statements about the system and so are different types.
+
+A useful test: if you would ever want to enable, disable, dualize, or report the two things
+independently *as concepts*, they are different types. If you would always want them together and
+are only separating them because a single container cannot hold both, that is a `meta`.
+
+Two mechanical consequences worth knowing:
+
+  - `add_variable_container!` has an extra method taking `meta::String` **positionally** as its
+    fourth argument; `add_constraints_container!` accepts `meta` as a keyword only. The AC network
+    slacks (`"P"` / `"Q"`) use the positional form, so a grep for `meta =` will not find them.
+  - `meta` must not contain the component-name delimiter; `check_meta_chars` enforces this.
+
+### Meta vocabulary
+
+Most metas fall into a small number of families:
+
+| Family                      | Values                                                                                                                | Used by                                                                                                                                                                                                                      |
+|:--------------------------- |:--------------------------------------------------------------------------------------------------------------------- |:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bound direction             | `"lb"`, `"ub"`                                                                                                        | [`FlowRateConstraint`](@ref), [`AngleDifferenceConstraint`](@ref), [`PostContingencyFlowRateConstraint`](@ref), `InterfaceFlowLimit`, and the generic device range constraints (from `IOM.constraint_meta`)                  |
+| Flow direction × bound      | `"ft_ub"`, `"ft_lb"`, `"tf_ub"`, `"tf_lb"`                                                                            | [`FlowRateConstraint`](@ref) under [`DCPLLNetworkModel`](@ref); [`HVDCPowerBalance`](@ref PowerOperationsModels.HVDCPowerBalance)                                                                                            |
+| Power component × direction | `"p_ft"`, `"q_ft"`, `"p_tf"`, `"q_tf"` (+ `"cr_fr"`, `"ci_fr"`, `"cr_to"`, `"ci_to"`, `"vr_to"`, `"vi_to"` under IVR) | [`NetworkFlowConstraint`](@ref PowerOperationsModels.NetworkFlowConstraint) on the AC models                                                                                                                                 |
+| Terminal                    | `"from"`, `"to"`                                                                                                      | [`HVDCDCControlConstraint`](@ref), [`CurrentLimitConstraint`](@ref), [`HVDCVSCApparentPowerLimitConstraint`](@ref PowerOperationsModels.HVDCVSCApparentPowerLimitConstraint), [`RegulatedVoltageMagnitude`](@ref) on VSC/LCC |
+| Voltage coordinate          | `"va"`, `"vm"` (ACP); `"vi"`, `"vr"` (ACR/IVR)                                                                        | [`ReferenceBusConstraint`](@ref)                                                                                                                                                                                             |
+| Active vs reactive          | `"P"`, `"Q"`                                                                                                          | [`SystemBalanceSlackUp`](@ref) / [`SystemBalanceSlackDown`](@ref) on the AC models (positional)                                                                                                                              |
+| Per-instance                | `meta = get_service_name(model)`, `"$(typeof(service))_$(name)"`                                                      | Services, and the storage/hybrid reserve families — these are **not** a fixed vocabulary                                                                                                                                     |
+
+!!! note "`HVDCPowerBalance` is two different types"
+    
+    POM defines `HVDCPowerBalance <: ConstraintType`, while IOM defines an unrelated
+    `HVDCPowerBalance <: ExpressionType`. They share a name but are different types in different
+    modules.

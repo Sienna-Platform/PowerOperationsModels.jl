@@ -719,7 +719,7 @@ Curtailable renewable generation dispatch formulation for [`PowerSystems.Renewab
 - `ReactivePowerVariableLimitsConstraint` (on AC network models)
 
 **Objective:**
-Adds variable generation and curtailment costs from `PowerSystems.get_operation_cost`.
+Adds variable generation and curtailment costs from `PowerSystems.get_operation_cost`. Curtailment cost enters as `curtailment_cost * (available - dispatched)` (`CostCurve{LinearCurve}` only) and is reported in [`CurtailmentCostExpression`](@ref).
 
 # Example
 
@@ -750,10 +750,10 @@ Curtailable renewable generation dispatch formulation for [`PowerSystems.Renewab
 
 **Constraints:**
 - [`ActivePowerVariableLimitsConstraint`](@ref)
-- `ReactivePowerVariableLimitsConstraint` (constant power factor relation on AC network models)
+- `EqualityConstraint` pinning `q = p * tan(acos(pf))` on AC network models (replaces `ReactivePowerVariableLimitsConstraint`; no reactive limit constraint is emitted)
 
 **Objective:**
-Adds variable generation and curtailment costs from `PowerSystems.get_operation_cost`.
+Adds variable generation and curtailment costs from `PowerSystems.get_operation_cost`. Curtailment cost enters as `curtailment_cost * (available - dispatched)` (`CostCurve{LinearCurve}` only) and is reported in [`CurtailmentCostExpression`](@ref).
 
 # Example
 
@@ -1090,6 +1090,9 @@ Lossless dispatchable formulation for [`PowerSystems.TwoTerminalHVDC`](@extref) 
 - [`FlowRateConstraint`](@ref)
 - [`OperationalFlowLimitConstraint`](@ref) (when operational limits are active)
 
+!!! warning "Default zero reactive limits on VSC/LCC lines"
+    [`PowerSystems.TwoTerminalVSCLine`](@extref) and [`PowerSystems.TwoTerminalLCCLine`](@extref) default both `reactive_power_limits_from` and `reactive_power_limits_to` to `(min = 0.0, max = 0.0)`. Because `HVDCTwoTerminalLossless` bounds the reactive flow variables by those limits, reactive flow is pinned to zero at the affected terminal (which can make an AC network model infeasible); the build warns (naming the device) rather than erroring.
+
 # Example
 
 ```julia
@@ -1163,7 +1166,9 @@ Nonlinear line-commutated converter (LCC) formulation for [`PowerSystems.TwoTerm
 **Data requirements:**
 - Applies specifically to [`PowerSystems.TwoTerminalLCCLine`](@extref).
 - Valid only under [`ACPNetworkModel`](@ref), [`ACRNetworkModel`](@ref), [`IVRNetworkModel`](@ref), and [`LPACCNetworkModel`](@ref); template validation rejects all other network models.
-- Requires a nonlinear solver because the overlap-angle and power-factor equations are nonlinear.
+- Terminal AC voltage magnitude (`from` -> rectifier, `to` -> inverter) maps by network model: bus [`VoltageMagnitude`](@ref) under [`ACPNetworkModel`](@ref); device-owned [`RegulatedVoltageMagnitude`](@ref) (`"from"`/`"to"`, tied to the bus via `v_reg^2 = v_re^2 + v_im^2`) under [`ACRNetworkModel`](@ref) and [`IVRNetworkModel`](@ref); and `1 + phi` (where `phi` is bus [`VoltageDeviation`](@ref)) under [`LPACCNetworkModel`](@ref).
+- Impedances (`r`, `rectifier_xc`, `inverter_xc`) are read in ohms and converted to system base as `z_su = z * S_base / V_base^2`, using `scheduled_dc_voltage` for `r`, `rectifier_base_voltage` for `rectifier_xc`, and `inverter_base_voltage` for `inverter_xc`.
+- Requires a nonlinear solver because the overlap-angle and power-factor equations are nonlinear; the power-factor angle constraint uses the approximation `cos(phi) = 0.5 * (cos(angle) + cos(angle + mu))` for Ipopt convergence.
 
 **Expressions:**
 - Adds rectifier and inverter active powers to [`ActivePowerBalance`](@ref) and reactive powers to [`ReactivePowerBalance`](@ref).
@@ -1502,7 +1507,10 @@ Proportional-integral-derivative (PID) smoothed Area Control Error (ACE) Automat
 - [`AdditionalDeltaActivePowerUpVariable`](@ref), [`AdditionalDeltaActivePowerDownVariable`](@ref)
 
 **Data requirements:**
-- Every [`PowerSystems.Area`](@extref) in the system must have an assigned [`PowerSystems.AGC`](@extref) service; `construct_service!` for AGC is currently gated pending full AGC integration.
+- Every [`PowerSystems.Area`](@extref) in the system must have an assigned [`PowerSystems.AGC`](@extref) service.
+
+!!! note "AGC is not currently available"
+    `services_models/agc.jl` is not currently included in the module and its `construct_service!` methods are commented out. `PIDSmoothACE` is defined for API completeness but has no active constructor and cannot be used.
 
 **Expressions:**
 - [`RawACE`](@ref), [`EmergencyUp`](@ref), [`EmergencyDown`](@ref)
@@ -1533,6 +1541,9 @@ Group analogue of [`RangeReserve`](@ref) for [`PowerSystems.GroupReserve`](@extr
 **Constraints:**
 - [`RequirementConstraint`](@ref)
 
+!!! warning "Group formulations do not support slacks"
+    `use_slacks = true` on a group [`ServiceModel`](@ref) is ignored: reserve slacks attach to the requirement rows of the device-backed formulations, and no slack is added to a group's clearing constraint.
+
 # Example
 
 ```julia
@@ -1558,6 +1569,9 @@ Group analogue of [`StepwiseCostReserve`](@ref) for [`PowerSystems.GroupReserve`
 
 **Objective:**
 Adds the piecewise-linear demand-curve benefit/cost on [`ServiceRequirementVariable`](@ref).
+
+!!! warning "Group formulations do not support slacks"
+    `use_slacks = true` on a group [`ServiceModel`](@ref) is ignored: reserve slacks attach to the requirement rows of the device-backed formulations, and no slack is added to a group's clearing constraint.
 
 # Example
 
@@ -1872,6 +1886,9 @@ Water-flow reservoir formulation for [`PowerSystems.HydroReservoir`](@extref) mo
 **Data requirements:**
 - Every reservoir must have both `"inflow"` and `"outflow"` time series attached or construction raises an error.
 - `head_to_volume_factor` must be a `LinearFunctionData` with a positive slope.
+- Target, limit, parameter, and shortage/surplus containers split by reservoir level data type so each key has a single unit: `HEAD` reservoirs (m) use [`WaterTargetConstraint`](@ref), [`ReservoirLevelLimitConstraint`](@ref), [`WaterTargetTimeSeriesParameter`](@ref), and [`HydroWaterShortageVariable`](@ref)/[`HydroWaterSurplusVariable`](@ref); `USABLE_VOLUME` and `TOTAL_VOLUME` reservoirs (km³) use [`WaterVolumeTargetConstraint`](@ref), [`ReservoirVolumeLimitConstraint`](@ref), [`WaterVolumeTargetTimeSeriesParameter`](@ref), and [`HydroWaterVolumeShortageVariable`](@ref)/[`HydroWaterVolumeSurplusVariable`](@ref). No container is created for a level data type with no matching reservoirs.
+- `spillage_cost` on [`PowerSystems.HydroReservoirCost`](@extref) is per `(m³/s)·h` (cost of spilling `1 m³/s` for one hour, not per `m³`), whereas under [`HydroEnergyModelReservoir`](@ref) it is per MWh.
+- Initialization behavior: hydro formulations never request an initialization model; when another formulation triggers one, `"hydro_target"` and `"hydro_budget"` are off and feedforwards do not apply, and the main problem starts from the reservoir's `initial_level` data rather than the initialization solution.
 
 **Expressions:**
 - [`TotalHydroFlowRateReservoirOutgoing`](@ref), [`TotalHydroFlowRateReservoirIncoming`](@ref), [`TotalSpillageFlowRateReservoirIncoming`](@ref)
@@ -1918,6 +1935,8 @@ A turbine or pump-turbine delivering `P` at turbine efficiency `η` draws `P / �
 - With efficiency below 1, provide `storage_level_limits` and `"hydro_budget"` in water energy (MWh) and `"inflow"` in water-energy power (MW), not delivered electrical energy.
 - For cascades, provide each member's energy data as accumulated energy (energy of its water through every turbine from that member to the end of the cascade). Upstream reservoirs of a spillage link must be in the same `HydroEnergyModelReservoir` device model or construction raises an error.
 - Composite cascade limits: each turbine in a cascade is bounded only by the cascade total (an upstream turbine outage does not reduce downstream output, and per-member targets/budgets constrain only the non-physical split of [`EnergyVariable`](@ref)). For a cascade member, [`TotalHydroPowerReservoirOutgoing`](@ref) excludes pumping draws whose head is inside the cascade.
+- `spillage_cost` on [`PowerSystems.HydroReservoirCost`](@extref) is per MWh (whereas under [`HydroWaterModelReservoir`](@ref) it is per `(m³/s)·h`).
+- Initialization behavior: hydro formulations never request an initialization model; when another formulation triggers one, `"energy_target"` and `"hydro_budget"` are off and feedforwards do not apply, and the main problem starts from the reservoir's `initial_level` data rather than the initialization solution.
 
 **Expressions:**
 - [`TotalHydroPowerReservoirIncoming`](@ref), [`TotalHydroPowerReservoirOutgoing`](@ref)
@@ -1951,7 +1970,7 @@ Bilinear water-flow dispatch formulation for [`PowerSystems.HydroTurbine`](@extr
 - [`MinActivePowerTimeSeriesParameter`](@ref) (default `"min_active_power"`, optional)
 
 **Data requirements:**
-- Linearizing schemes require finite `outflow_limits` on each turbine; the exact default (`"none"`) builds without them but unbounded flow variables can slow or fail the solve.
+- Linearizing schemes require finite `outflow_limits` on each turbine; the exact default (`"none"`) builds without them and logs a warning once per device model, since unbounded flow variables in the bilinear power rows can slow or fail the solve.
 - Reservoir level limits bound the head (via volume limits for volume reservoirs).
 - Service models are not supported yet; attaching a service raises an error.
 
@@ -2435,7 +2454,9 @@ Shared heat recovery steam generator (HRSG) heat-balance plant formulation for [
 
 **Data requirements:**
 - CT, steam turbine, and duct-firing curves may be `LinearCurve`, `PiecewisePointCurve`, or `PiecewiseIncrementalCurve` with an `initial_input`.
-- A steam turbine with duct firing requires a linear `HEAT` curve; a piecewise duct-firing curve must be convex and start at zero output with zero fuel, and every duct-firing curve requires a positive fuel price.
+- A model with a non-convex CT curve cannot return duals under any `"exhaust_line"` setting, because its piecewise cost already adds solver SOS2 rows on the breakpoint weights.
+- Recovered heat from each CT at its minimum output must cover `hrsg_heat_loss` (heat allocated to steam turbines cannot be negative), or construction fails.
+- A steam turbine with duct firing requires a linear `HEAT` curve; a piecewise duct-firing curve must be convex and start at zero output with zero fuel, and every duct-firing curve requires a positive fuel price. Duct firing with a positive minimum, no-load fuel, VOM cost, startup offtake, or time-series price is refused.
 
 **Constraints:**
 - [`HRSGHeatBalanceConstraint`](@ref), [`SteamHeatDrawConstraint`](@ref), [`SteamHeatOnlyRangeConstraint`](@ref)

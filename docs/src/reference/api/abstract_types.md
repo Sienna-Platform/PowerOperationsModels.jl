@@ -49,6 +49,8 @@ AbstractReservesFormulation
 
 ## Reserve Traits
 
+See [Reserve Modeling](../../explanation/reserve_modeling.md) for how these traits govern storage and hybrid reserve dispatch and scaling.
+
 ```@docs
 ReserveScale
 UnscaledReserve
@@ -59,6 +61,8 @@ ChargeSide
 ```
 
 ## Offer Curve Traits
+
+See [Piecewise-Linear Costs](../../explanation/piecewise_linear_costs.md) for how offer senses select between incremental, decremental, and cost-curve block formulations.
 
 ```@docs
 OfferDirection

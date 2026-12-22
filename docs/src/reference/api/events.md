@@ -4,6 +4,10 @@
 CurrentModule = PowerOperationsModels
 ```
 
+Attaching an [`EventModel`](@ref) for a [`PowerSystems.Contingency`](@extref) supplemental attribute (such as [`PowerSystems.FixedForcedOutage`](@extref)) to a device model adds per-device, per-step availability parameters ([`AvailableStatusParameter`](@ref), [`AvailableStatusChangeCountdownParameter`](@ref), plus [`ActivePowerOffsetParameter`](@ref) and [`ReactivePowerOffsetParameter`](@ref) for loads and [`FixedOutput`](@extref InfrastructureOptimizationModels.FixedOutput) devices) and outage constraints ([`ActivePowerOutageConstraint`](@ref), [`ActivePowerPumpOutageConstraint`](@ref) for [`PowerSystems.HydroPumpTurbine`](@extref), and [`ReactivePowerOutageConstraint`](@ref) on reactive-power networks).
+
+For the full outage-event architecture, planned-outage schedules, and simulation behavior, see [Outages, Status Schedules, and Contingencies](../../explanation/outages_and_schedules.md).
+
 ## Event Model & Keys
 
 ```@docs

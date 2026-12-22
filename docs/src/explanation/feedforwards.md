@@ -111,7 +111,7 @@ Three arguments define every feedforward:
 labels, and `add_slacks` is available on the two bound feedforwards.
 
 POM has ten feedforward types. Their parameters, constraints, and exact constraint expressions
-are tabulated in [Feedforward Formulations](@ref ff_formulations). The guidance for choosing
+are tabulated in [Feedforward Formulations](@ref ff_formulations_table). The guidance for choosing
 between them:
 
   - **[`UpperBoundFeedforward`](@ref)** — cap a variable at the value the state records. The usual
@@ -281,7 +281,7 @@ commitment feed plus an upper bound on the same units is a normal combination.
     models key their reserve variables by `(service_name, device_name, time)` while the
     feedforward parameter path is keyed `(device_name, time)`; the two are dimensionally
     inconsistent until the service parameter path is re-keyed. See
-    [Feedforward Formulations](@ref ff_formulations) for the full note.
+    [Feedforward Formulations](@ref ff_formulations_table) for the full note.
 
 [`FixValueFeedforward`](@ref) is the only type that accepts a `ParameterType` among its
 `affected_values`, but the device-model construction path supports variable targets only and
