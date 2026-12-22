@@ -526,6 +526,9 @@ function _push_policy_member!(
     return
 end
 
+# Whether a policy with no available modeled member is an error.
+requires_available_member(::PSY.OperationalPolicy) = true
+
 function _populate_policy_members!(
     template::PowerOperationsProblemTemplate,
     sys::PSY.System,
@@ -547,7 +550,8 @@ function _populate_policy_members!(
             for member in PSY.get_members(policy)
                 _add_policy_member!(model, name, member, modeled_devices)
             end
-            if isempty(IOM.get_contributing_devices_map(model, name))
+            if requires_available_member(policy) &&
+               isempty(IOM.get_contributing_devices_map(model, name))
                 error(
                     "Policy \"$(name)\" of type $(typeof(policy)) has no available members with a model in the template. Make members available, add their device models, or remove the policy model from the template.",
                 )

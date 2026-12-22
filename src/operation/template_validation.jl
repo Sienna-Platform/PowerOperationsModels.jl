@@ -1,4 +1,6 @@
-const _TEMPLATE_VALIDATION_EXCLUSIONS = [PSY.Arc, PSY.Area, PSY.ACBus, PSY.LoadZone]
+# `warn_unmodeled_exclusive_units` covers the `PSY.MutuallyExclusiveUnits`.
+const _TEMPLATE_VALIDATION_EXCLUSIONS =
+    [PSY.Arc, PSY.Area, PSY.ACBus, PSY.LoadZone, PSY.MutuallyExclusiveUnits]
 
 # Reconcile the model's resolution setting against the resolutions present in the
 # system's time series: set it when unset and a single resolution exists, and error on
@@ -82,6 +84,10 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
     warn_unmodeled_hybrid_plants(system, get_plant_models(template))
     for plant_model in values(get_plant_models(template))
         validate_plant_model(plant_model, system, get_device_models(template))
+    end
+    warn_unmodeled_exclusive_units(system, get_policy_models(template))
+    for policy_model in values(get_policy_models(template))
+        validate_policy_model(policy_model, system, get_device_models(template))
     end
 
     # Runs before branch models are dropped, so a dropped model is rejected too.
