@@ -164,13 +164,18 @@ end
 
 _check_status_schedules(::DeviceModel, ::IOM.AbstractOptimizationModel) = nothing
 
-_check_status_schedules(
+function _check_status_schedules(
     device_model::DeviceModel{
         <:Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
         <:Union{AbstractThermalUnitCommitment, AbstractLogicalUnitCommitment},
     },
     model::IOM.AbstractOptimizationModel,
-) = _warn_ignored_commitment_modes(device_model, _model_window(model))
+)
+    window = _model_window(model)
+    _warn_ignored_commitment_modes(device_model, window)
+    _warn_ignored_out_steps(device_model, window, built_for_recurrent_solves(model))
+    return
+end
 
 # A formulation without a commitment decision does not read the operational status series, so
 # an OUT step would have no effect. A SemiContinuousFeedforward brings it from upstream.
@@ -179,7 +184,8 @@ function _check_status_schedules(
     model::IOM.AbstractOptimizationModel,
 )
     has_semicontinuous_feedforward(device_model) && return
-    _check_unread_out_steps(device_model, _model_window(model))
+    _check_unread_out_steps(
+        device_model, _model_window(model), built_for_recurrent_solves(model))
     return
 end
 
@@ -212,36 +218,99 @@ function _warn_ignored_commitment_modes(
     return
 end
 
+# The windows of a status series that the model reads, as (window start, values). A
+# simulation reads every stored window from the initial time on.
+function _read_status_windows(
+    d::PSY.Component,
+    ts_name::String,
+    window::StatusWindow{<:IS.Forecast},
+    is_recurrent::Bool,
+)
+    windows = _status_series_windows(
+        _series_type(window), d, ts_name,
+        _schedule_resolution(window), _schedule_interval(window),
+    )
+    windows_read = [
+        (start, first(values, window.len)) for
+        (start, values) in windows if start >= window.initial_time
+    ]
+    return is_recurrent ? windows_read : first(windows_read, 1)
+end
+
+function _read_status_windows(
+    d::PSY.Component,
+    ts_name::String,
+    window::StatusWindow,
+    is_recurrent::Bool,
+)
+    start, values = only(
+        _status_series_windows(
+            _series_type(window), d, ts_name,
+            _schedule_resolution(window), _schedule_interval(window),
+        ),
+    )
+    skipped = max(0, (window.initial_time - start) ÷ window.resolution)
+    values_read = values[(skipped + 1):end]
+    return [(
+        start + skipped * window.resolution,
+        is_recurrent ? values_read : first(values_read, window.len),
+    )]
+end
+
+# The first OUT step that the model would read as (window start, step), or nothing.
+function _first_out_step(
+    d::PSY.Component,
+    ts_name::String,
+    window::StatusWindow,
+    is_recurrent::Bool,
+)
+    _has_schedule(d, ts_name, window) || return nothing
+    for (start, values) in _read_status_windows(d, ts_name, window, is_recurrent)
+        t = findfirst(==(Int(PSY.OperationalStates.OUT)), values)
+        isnothing(t) || return (start, t)
+    end
+    return nothing
+end
+
+# A time_series_names dict replaces the defaults, so it can leave out the status series.
+function _warn_ignored_out_steps(
+    device_model::DeviceModel{D},
+    window::StatusWindow,
+    is_recurrent::Bool,
+) where {D}
+    haskey(get_time_series_names(device_model), OperationalStatusTimeSeriesParameter) &&
+        return
+    names = [
+        PSY.get_name(d) for d in get_device_cache(device_model) if
+        !isnothing(_first_out_step(d, "status", window, is_recurrent))
+    ]
+    isempty(names) && return
+    @warn "The OUT steps in the \"status\" time series of the $(nameof(D)) units \
+           $(join(sort!(names), ", ")) are ignored: the time_series_names of the device \
+           model leave out OperationalStatusTimeSeriesParameter. Add it to take the units \
+           out of service." _group = IOM.LOG_GROUP_MODELS_VALIDATION
+    return
+end
+
 function _check_unread_out_steps(
     device_model::DeviceModel{D, F},
     window::StatusWindow,
+    is_recurrent::Bool,
 ) where {D, F}
     ts_name = get(
         get_time_series_names(device_model),
         OperationalStatusTimeSeriesParameter,
         "status",
     )
-    start_time = if window.initial_time == UNSET_INI_TIME
-        nothing
-    else
-        window.initial_time
-    end
     for d in get_device_cache(device_model)
-        _has_schedule(d, ts_name, window) || continue
-        values = IS.get_time_series_values(
-            _series_type(window), d, ts_name;
-            start_time = start_time, len = window.len,
-            resolution = _schedule_resolution(window),
-            interval = _schedule_interval(window),
-        )
-        t = findfirst(==(Int(PSY.OperationalStates.OUT)), values)
-        isnothing(t) && continue
+        out_step = _first_out_step(d, ts_name, window, is_recurrent)
+        isnothing(out_step) && continue
+        start, t = out_step
         throw(
             IS.ConflictingInputsError(
-                "$(PSY.get_name(d)) is OUT at step $t of the window this model reads, but \
-                $(nameof(F)) does not read the \"$ts_name\" time series. Replace the OUT \
-                steps with an \"$(AVAILABLE_SCHEDULE)\" time series, or add a \
-                SemiContinuousFeedforward.",
+                "$(PSY.get_name(d)) is OUT in window $start, step $t, but $(nameof(F)) does \
+                not read the \"$ts_name\" time series. Replace the OUT steps with an \
+                \"$(AVAILABLE_SCHEDULE)\" time series, or add a SemiContinuousFeedforward.",
             ),
         )
     end

@@ -832,7 +832,7 @@ end
     _add_status!(sys, alta, fill(_schedule(OS.ONLINE, OS.OUT, 5:6), 2))
     status, log = _build_log(_status_uc_model(sys; formulation = F, device_type = T))
     @test status == ModelBuildStatus.FAILED
-    @test occursin("Alta is OUT at step 5", log)
+    @test occursin(r"Alta is OUT in window \S+, step 5", log)
     @test occursin("\\\"available\\\"", log)
 end
 
@@ -849,6 +849,11 @@ end
     @test build_status() == ModelBuildStatus.BUILT
     @test build_status(; initial_time = first_time) == ModelBuildStatus.BUILT
     @test build_status(; initial_time = second_time) == ModelBuildStatus.FAILED
+    # A simulation from the first window also reaches the second one.
+    status, log = _build_log(
+        _status_uc_model(sys; formulation = ThermalBasicDispatch, recurrent = true))
+    @test status == ModelBuildStatus.FAILED
+    @test occursin("Alta is OUT in window $second_time, step 5", log)
     # The upstream model behind the feedforward applies OUT.
     feedforward = SemiContinuousFeedforward(;
         component_type = ThermalStandard,
@@ -858,4 +863,55 @@ end
     @test build_status(;
         initial_time = second_time, recurrent = true, feedforwards = (feedforward,),
     ) == ModelBuildStatus.BUILT
+end
+
+@testset "A simulation that starts after the OUT window builds" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
+    alta = get_component(ThermalStandard, sys, "Alta")
+    _add_status!(sys, alta, [_schedule(OS.ONLINE, OS.OUT, 5:6), fill(OS.ONLINE, 24)])
+    second_time = last(collect(PSY.get_forecast_initial_times(sys)))
+    model = _status_uc_model(
+        sys;
+        formulation = ThermalBasicDispatch, recurrent = true, initial_time = second_time,
+    )
+    @test first(_build_status_model(model)) == ModelBuildStatus.BUILT
+end
+
+@testset "OUT steps that the model does not read give one warning" begin
+    message = "OUT steps in the \"status\" time series"
+    # These names replace the defaults, so the model does not read the status series.
+    names = Dict{Type{<:ParameterType}, String}(
+        CommitmentStatusTimeSeriesParameter => "commitment_status",
+    )
+    for (state, time_series_names, n_warnings) in
+        ((OS.OUT, names, 1), (OS.OFFLINE, names, 0), (OS.OUT, nothing, 0))
+        sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
+        for name in ("Sundance", "Alta")
+            unit = get_component(ThermalStandard, sys, name)
+            _add_status!(sys, unit, fill(_schedule(OS.ONLINE, state, 7:9), 2))
+        end
+        status, log = _build_log(_status_uc_model(sys; time_series_names))
+        @test status == ModelBuildStatus.BUILT
+        @test count(message, log) == n_warnings
+        @test occursin("Alta, Sundance", log) == (n_warnings == 1)
+    end
+end
+
+@testset "The first OUT step of an emulation series" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
+    alta = get_component(ThermalStandard, sys, "Alta")
+    t0 = first(PSY.get_forecast_initial_times(sys))
+    states = Float64.(Int.(_schedule(OS.ONLINE, OS.OUT, 7:9)))
+    PSY.add_time_series!(sys, alta, SingleTimeSeries("status", t0, Hour(1), states))
+    first_out(start, len, is_recurrent) = POM._first_out_step(
+        alta, "status",
+        POM.StatusWindow(SingleTimeSeries, start, len, Hour(1), IOM.UNSET_INTERVAL),
+        is_recurrent,
+    )
+    # A single model reads `len` steps; a simulation reads to the end of the series.
+    @test isnothing(first_out(t0, 6, false))
+    @test first_out(t0, 7, false) == (t0, 7)
+    @test first_out(POM.UNSET_INI_TIME, 1, true) == (t0, 7)
+    @test first_out(t0 + Hour(7), 1, true) == (t0 + Hour(7), 1)
+    @test isnothing(first_out(t0 + Hour(9), 1, true))
 end
