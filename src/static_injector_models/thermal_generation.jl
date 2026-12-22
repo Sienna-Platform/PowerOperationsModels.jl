@@ -1031,13 +1031,8 @@ function _status_series_windows(
         resolution = resolution, interval = interval,
     )
     return [
-        (
-            it,
-            PSY.get_time_series_values(
-                ts_type, d, ts_name;
-                start_time = it, resolution = resolution, interval = interval,
-            ),
-        ) for it in IS.get_initial_times(forecast)
+        (it, IS.get_time_series_values(d, forecast; start_time = it)) for
+        it in IS.get_initial_times(forecast)
     ]
 end
 
@@ -1052,11 +1047,7 @@ function _status_series_windows(
         ts_type, d, ts_name;
         resolution = resolution, interval = interval,
     )
-    values = PSY.get_time_series_values(
-        ts_type, d, ts_name;
-        resolution = resolution, interval = interval,
-    )
-    return [(IS.get_initial_timestamp(ts), values)]
+    return [(IS.get_initial_timestamp(ts), IS.get_time_series_values(d, ts))]
 end
 
 """
