@@ -169,6 +169,7 @@ function construct_device!(
 
     add_cost_expressions!(container, devices, model)
     add_event_arguments!(container, devices, model, network_model)
+    add_load_reactive_contribution!(container, devices, model, network_model)
     return
 end
 
@@ -407,6 +408,7 @@ function construct_device!(
 
     add_cost_expressions!(container, devices, model)
     add_event_arguments!(container, devices, model, network_model)
+    add_load_reactive_contribution!(container, devices, model, network_model)
     return
 end
 
@@ -534,6 +536,7 @@ function construct_device!(
     )
 
     add_event_arguments!(container, devices, model, network_model)
+    add_load_reactive_contribution!(container, devices, model, network_model)
     return
 end
 
@@ -614,6 +617,7 @@ function construct_device!(
 
     process_cost_parameters!(container, devices, model, false, true)
     add_event_arguments!(container, devices, model, network_model)
+    add_load_reactive_contribution!(container, devices, model, network_model)
     return
 end
 
@@ -834,6 +838,7 @@ function construct_device!(
 
     add_cost_expressions!(container, devices, model)
     add_event_arguments!(container, devices, model, network_model)
+    add_load_reactive_contribution!(container, devices, model, network_model)
     return
 end
 
