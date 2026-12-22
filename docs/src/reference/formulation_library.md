@@ -1126,7 +1126,7 @@ There are **two** piecewise-linear cost formulations, and which one you get is d
 |:------------------ |:----------------------------------------------------------------------- |:----------------------------------------------------------------------------------------------------------------- |
 | Triggered by       | `PiecewisePointCurve` — absolute (power, cost) breakpoints              | `PiecewiseIncrementalCurve` / `PiecewiseAverageCurve` — per-segment slopes                                        |
 | Variable           | `PiecewiseLinearCostVariable` (``\lambda \in [0,1]``)                   | `PiecewiseLinearBlockIncrementalOffer` / `…DecrementalOffer` / `PiecewiseLinearBlockCostCurve` (``\delta \ge 0``) |
-| Linking constraint | `PiecewiseLinearCostConstraint`: ``p = \sum_i \lambda_i P_i``           | block-offer constraint: ``p = \sum_k \delta_k + P_1``                                                             |
+| Linking constraint | `PiecewiseLinearCostConstraint`: ``p = \sum_i \lambda_i P_i``           | block-offer constraint: ``p = \sum_k \delta_k + P_1 u``                                                           |
 | Normalization      | `PiecewiseLinearCostNormalizationConstraint`: ``\sum_i \lambda_i = u``  | none                                                                                                              |
 | Segment bounds     | none                                                                    | ``\delta_k \le P_{k+1} - P_k``                                                                                    |
 | SOS2               | **only when the curve is non-convex** — then the problem becomes a MILP | **never** — the segment-width bounds enforce ordering, so even a non-convex curve stays an LP                     |
@@ -1146,6 +1146,7 @@ loads and `StorageCost` throw an `ArgumentError`.
 ### The curve range also bounds power
 
 A unit runs only where both its limits and its curve allow.
+The link row above starts the curve at ``P_1 u``, where ``u`` is the on/off status, and is 1 in a dispatch formulation.
 With limits ``[P_{min}, P_{max}]`` and a curve from ``P_1`` to ``P_n``, the power of a unit that is on stays in
 
 ```math
@@ -1160,7 +1161,7 @@ A dispatch formulation is then infeasible, for example when a renewable forecast
 Some models have no offset for the start of the curve:
 
   - A storage offer must start at zero. Any other start is an `ArgumentError`.
-  - Under `ThermalDispatchNoMin`, a market offer must start at zero. A `PiecewisePointCurve` that
+  - `ThermalDispatchNoMin` ignores ``P_{min}``, so power can reach zero. A market offer must start at zero. A `PiecewisePointCurve` that
     starts above zero is extended to zero with a warning, and the build fails if the cost at zero is
     negative.
 
