@@ -294,7 +294,7 @@ One `PlantModel` covers every attribute of its type in the system.
 """
 function set_plant_model!(
     template::PowerOperationsProblemTemplate,
-    plant_type::Type{<:PSY.PowerPlant},
+    plant_type::Type{<:PSY.SupplementalAttribute},
     formulation::Type{<:AbstractPlantFormulation},
 )
     set_plant_model!(template, PlantModel(plant_type, formulation))
@@ -303,7 +303,7 @@ end
 
 function set_plant_model!(
     template::PowerOperationsProblemTemplate,
-    model::PlantModel{<:PSY.PowerPlant, <:AbstractPlantFormulation},
+    model::PlantModel{<:PSY.SupplementalAttribute, <:AbstractPlantFormulation},
 )
     set_model!(template.plants, model)
     return

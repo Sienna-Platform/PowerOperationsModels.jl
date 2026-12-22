@@ -36,3 +36,34 @@ function construct_plants!(
     end
     return
 end
+
+function add_constraint_dual!(
+    container::OptimizationContainer,
+    ::PSY.System,
+    model::PlantModel{P},
+) where {P <: PSY.SupplementalAttribute}
+    for constraint_type in get_duals(model)
+        constraint_keys = filter(
+            k ->
+                get_entry_type(k) === constraint_type &&
+                    get_component_type(k) === P,
+            IOM.get_constraint_keys(container),
+        )
+        if isempty(constraint_keys)
+            throw(
+                IS.InvalidValue(
+                    "No constraint of type $(nameof(constraint_type)) is stored for " *
+                    "$(nameof(P)); cannot assign a dual variable.",
+                ),
+            )
+        end
+        for key in constraint_keys
+            add_dual_container!(
+                container, constraint_type, P,
+                axes(get_constraint(container, key))[1], get_time_steps(container);
+                meta = key.meta,
+            )
+        end
+    end
+    return
+end

@@ -538,7 +538,7 @@ function has_constant_commitment(
     container::OptimizationContainer,
     devices_template::DevicesModelContainer,
     device::D,
-) where {D <: PSY.ThermalGen}
+) where {D <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit}}
     is_must_run(device) && return true
     formulation = get_formulation(devices_template[nameof(D)])
     commits =
@@ -556,7 +556,7 @@ function commitment_term(
     devices_template::DevicesModelContainer,
     device::D,
     t::Int,
-) where {D <: PSY.ThermalGen}
+) where {D <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit}}
     return IOM.get_on_status(
         container,
         get_formulation(devices_template[nameof(D)]),
@@ -1355,39 +1355,6 @@ function add_duct_fuel!(
         end
         link[name, t] =
             JuMP.@constraint(jump_model, duct_firing_power(container, ca, t) - total == 0.0)
-    end
-    return
-end
-
-##################################### Duals ################################################
-
-function add_constraint_dual!(
-    container::OptimizationContainer,
-    ::PSY.System,
-    model::PlantModel{PSY.CombinedCycleBlock, SharedHRSGHeatBalance},
-)
-    for constraint_type in get_duals(model)
-        constraint_keys = filter(
-            k ->
-                get_entry_type(k) === constraint_type &&
-                    get_component_type(k) === PSY.CombinedCycleBlock,
-            IOM.get_constraint_keys(container),
-        )
-        if isempty(constraint_keys)
-            throw(
-                IS.InvalidValue(
-                    "No constraint of type $(nameof(constraint_type)) is stored for " *
-                    "CombinedCycleBlock; cannot assign a dual variable.",
-                ),
-            )
-        end
-        for key in constraint_keys
-            add_dual_container!(
-                container, constraint_type, PSY.CombinedCycleBlock,
-                axes(get_constraint(container, key))[1], get_time_steps(container);
-                meta = key.meta,
-            )
-        end
     end
     return
 end

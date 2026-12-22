@@ -393,7 +393,7 @@ function event_availability(
     ::Type{D},
     name::String,
     t::Int,
-) where {D <: PSY.HydroTurbine}
+) where {D <: PSY.Component}
     if !has_container_key(container, AvailableStatusParameter, D)
         return 1.0
     end
@@ -506,39 +506,6 @@ function add_commitment_order_rows!(
             jump_model,
             earlier_on - later_on + (1.0 - available) >= 0.0
         )
-    end
-    return
-end
-
-##################################### Duals ################################################
-
-function add_constraint_dual!(
-    container::OptimizationContainer,
-    ::PSY.System,
-    model::PlantModel{PSY.HydroPowerPlant, EqualUnitLoading},
-)
-    for constraint_type in get_duals(model)
-        constraint_keys = filter(
-            k ->
-                get_entry_type(k) === constraint_type &&
-                    get_component_type(k) === PSY.HydroPowerPlant,
-            IOM.get_constraint_keys(container),
-        )
-        if isempty(constraint_keys)
-            throw(
-                IS.InvalidValue(
-                    "No constraint of type $(nameof(constraint_type)) is stored for " *
-                    "HydroPowerPlant; cannot assign a dual variable.",
-                ),
-            )
-        end
-        for key in constraint_keys
-            add_dual_container!(
-                container, constraint_type, PSY.HydroPowerPlant,
-                axes(get_constraint(container, key))[1], get_time_steps(container);
-                meta = key.meta,
-            )
-        end
     end
     return
 end
