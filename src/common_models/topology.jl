@@ -26,7 +26,7 @@ construct_topology_sequence!(
     ::OptimizationContainer,
     ::PowerOperationsProblemTemplate,
     ::NetworkModel,
-    ::NoTopologySchedule,
+    ::StaticTopology,
     ::PSY.System,
 ) = nothing
 
@@ -34,7 +34,7 @@ function construct_topology_sequence!(
     container::OptimizationContainer,
     template::PowerOperationsProblemTemplate,
     network_model::NetworkModel,
-    topology::TopologySchedule,
+    topology::TimeVaryingTopology,
     sys::PSY.System,
 )
     matrix = get_topology_matrix(topology)
@@ -111,7 +111,7 @@ function _post_contingency_networks(
 end
 
 function _store_post_contingency_network!(
-    networks::_ScheduledPostContingencyNetworks,
+    networks::_TimeVaryingPostContingencyNetworks,
     t::Int,
     net::PNM.PostContingencyNetwork,
 )
@@ -374,10 +374,10 @@ modeled device type, or a terminal of an in-service HVDC line, on an island with
 reference bus. The post-contingency flows leave that injection out, and nothing makes it up
 elsewhere. A model built once logs one `@info` line per such contingency, naming the
 injectors and their steps. A model built for recurrent solves logs one `@info` line with
-their count and the per-contingency lines at `@debug`; with a schedule, it is rebuilt, and
-logs again, every window. A rebuild for the window the model last logged, which finds the
-same contingencies and steps, logs nothing: a simulation rebuilds a model for its first
-window right after building it.
+their count and the per-contingency lines at `@debug`; with a time-varying topology, it is
+rebuilt, and logs again, every window. A rebuild for the window the model last logged,
+which finds the same contingencies and steps, logs nothing: a simulation rebuilds a model
+for its first window right after building it.
 """
 function log_post_contingency_islands(
     container::OptimizationContainer,
@@ -456,7 +456,7 @@ end
 function _post_contingency_isolated_buses(
     labels::Dict{PNM.PostContingencyNetwork, Dict{Int, Vector{Int}}},
     matrix::PNM.VirtualMODF,
-    ::NoTopologySchedule,
+    ::StaticTopology,
     ::NetworkModel,
     uuid::Int,
     ::UnitRange{Int},

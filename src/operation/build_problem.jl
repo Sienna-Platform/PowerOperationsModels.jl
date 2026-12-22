@@ -80,7 +80,7 @@ function build_problem!(
     sys::PSY.System,
     catalog::IOM.ScheduleCatalog,
 )
-    build_problem!(container, template, sys, scheduled_components(template, sys, catalog))
+    build_problem!(container, template, sys, scheduled_components(template, catalog))
     log_post_contingency_islands(container, template, sys)
     return
 end
@@ -95,7 +95,7 @@ function build_problem!(
     container::OptimizationContainer,
     template::PowerOperationsProblemTemplate,
     sys::PSY.System,
-    scheduled::ScheduledComponents,
+    scheduled::Vector{PSY.Component},
 )
     transmission = get_network_formulation(template)
     transmission_model = get_network_model(template)

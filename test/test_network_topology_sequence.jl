@@ -1,4 +1,4 @@
-@testset "The build stores a schedule that follows the branch statuses" begin
+@testset "The build stores a sequence that follows the branch statuses" begin
     sys = _c_sys5_uc()
     line = first(_sorted(PSY.Line, sys))
     _schedule_outage!(sys, line, _out_at(3:5))
@@ -14,7 +14,7 @@
     @test PNM.is_arc_out(ts, arc, 4)
 end
 
-@testset "A rebuild replaces the schedule from the refreshed statuses" begin
+@testset "A rebuild replaces the sequence from the refreshed statuses" begin
     sys = _c_sys5_uc()
     line = first(_sorted(PSY.Line, sys))
     _schedule_outage!(sys, line, _out_at(3:5))
@@ -307,7 +307,7 @@ end
     )
 end
 
-@testset "A network model without topology refuses a topology schedule" begin
+@testset "A network model without topology refuses a time-varying topology" begin
     sys = _c_sys5_uc()
     line = first(_sorted(PSY.Line, sys))
     _schedule_outage!(sys, line, _out_at(3:5))
@@ -317,11 +317,11 @@ end
         sys,
     )
     nm = _network_model(copper_plate)
-    @test POM.get_topology(nm) === POM.NoTopologySchedule()
+    @test POM.get_topology(nm) === POM.StaticTopology()
     @test_throws MethodError POM.set_topology_sequence!(
         POM.get_topology(nm),
         ts,
         POM._PostContingencyNetworks(),
     )
-    @test_throws r"no topology schedule.*only DCP and PTDF" POM.get_topology_sequence(nm)
+    @test_throws r"static topology.*only DCP and PTDF" POM.get_topology_sequence(nm)
 end

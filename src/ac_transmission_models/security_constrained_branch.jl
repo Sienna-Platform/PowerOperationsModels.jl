@@ -234,10 +234,10 @@ _post_contingency_applies(
 
 # Whether a post-contingency limit applies to `rep` under the contingency `uuid` at each
 # step, in the form `_per_step` returns: resolved once per topology. The expression builders
-# and the rating rows all read it here. Without a topology schedule every step carries the
+# and the rating rows all read it here. With a static topology every step carries the
 # limit.
 _post_contingency_limit_steps(
-    ::NoTopologySchedule,
+    ::StaticTopology,
     ::NetworkModel,
     ::Int,
     ::RepresentativeBranch,
@@ -261,7 +261,7 @@ _post_contingency_limit_steps(
 )
 
 _post_contingency_limit_steps(
-    ::NoTopologySchedule,
+    ::StaticTopology,
     ::_StepPostContingencyNetworks,
     ::RepresentativeBranch,
     ::_EnergizedByArc,
@@ -837,15 +837,15 @@ end
 """
 The shift-injection adjustments of one contingency. The nodal injection vector carries
 every arc's `±b·α` pair on the network the injections describe (the base network, or the
-step network under a schedule), so the change a contingency makes to a pair must be applied
-before the MODF row multiplies the injections:
+step network under a time-varying topology), so the change a contingency makes to a pair
+must be applied before the MODF row multiplies the injections:
 
     expr[m, k, t] += Σ_adj delta[t] · (MODF[m, k][from_pos] − MODF[m, k][to_pos])
 
 `outage_spec` describes the post-contingency network relative to the network the nodal
-balance describes: the base network, or under a schedule the step's topology, in which case
-the modification of `outage_spec` is the contingency change of the step's post-contingency
-network.
+balance describes: the base network, or under a time-varying topology the step's network, in
+which case the modification of `outage_spec` is the contingency change of the step's
+post-contingency network.
 `out_controlled` lists the phase-controlled arcs already out of the balance's network: the
 balance holds no angle term for them.
 
@@ -1000,8 +1000,8 @@ _PostContingencyRows() = _PostContingencyRows(
 )
 
 # The post-contingency networks of the contingencies in `resolved`, by outage id: those the
-# topology schedule resolved at every step, or without a schedule each contingency's network
-# on the base network, one for the window.
+# time-varying topology resolved at every step, or with a static topology each contingency's
+# network on the base network, one for the window.
 _step_post_contingency_networks(
     ::PNM.TopologySequence,
     network_model::NetworkModel,
@@ -1010,7 +1010,7 @@ _step_post_contingency_networks(
 ) = get_post_contingency_networks(get_topology(network_model))::_PostContingencyNetworks
 
 function _step_post_contingency_networks(
-    ::NoTopologySchedule,
+    ::StaticTopology,
     ::NetworkModel,
     modf_matrix::PNM.VirtualMODF,
     resolved::Vector{Pair{Int, Vector{RepresentativeBranch}}},
@@ -1120,7 +1120,7 @@ end
 """
 One contingency's post-contingency data, resolved on the dispatcher. Per monitored branch
 `i`, each in the form `_per_step` returns (one value per step under a topology sequence, one
-value for the window without a schedule; read a step's value with `_at`): `row_of_step[i]`
+value for the window with a static topology; read a step's value with `_at`): `row_of_step[i]`
 indexes the post-contingency row (0 where no post-contingency limit applies, leaving the flow
 zero), `own_shift[i]` is the branch arc's shift injection on the step network and
 `own_conducts[i]` whether its own entry carries the flow there. `adjustment_of_step`, in the
@@ -1141,9 +1141,9 @@ _own_shifts_by_arc(ts::StepTopology) = Dict{
 }()
 
 # A monitored arc's shift injection and whether its own entry conducts, in the form
-# `_per_step` returns: resolved once per topology. Without a schedule the arc's own entry
-# conducts, with its shift injection on the base network.
-_step_own_shifts(rep::RepresentativeBranch, ::NoTopologySchedule, ::UnitRange{Int}) =
+# `_per_step` returns: resolved once per topology. With a static topology the arc's own
+# entry conducts, with its shift injection on the base network.
+_step_own_shifts(rep::RepresentativeBranch, ::StaticTopology, ::UnitRange{Int}) =
     (_dc_shift_injection(rep), true)
 
 function _step_own_shifts(
@@ -1345,11 +1345,11 @@ and registered outage `k`,
 bus order as the MODF columns. On PTDF networks the `ActivePowerBalance` expression IS the
 injection vector (flows are not variables there), and it already includes every arc's
 shift-injection pair on the network the injections describe (the base network, or the step
-network under a schedule) — the adjustments apply the changes the outage makes to those
-pairs. On DCP the injections are recovered from the branch flows, and
+network under a time-varying topology) — the adjustments apply the changes the outage makes
+to those pairs. On DCP the injections are recovered from the branch flows, and
 [`_dcp_nodal_injection_expressions`](@ref) adds the same shift-injection pairs.
 
-Without a topology schedule every step is the base network, and `MODF[m, k]` is the same
+With a static topology every step is the base network, and `MODF[m, k]` is the same
 row at every step. Under a topology sequence, `MODF[m, k]` at step `t` is the row on the
 network with the step's out components and the contingency's remaining components removed
 together, and the adjustments start from the step's shift injections, which the injection

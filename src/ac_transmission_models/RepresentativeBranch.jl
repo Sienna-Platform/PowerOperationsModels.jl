@@ -197,7 +197,7 @@ const _DCStepParameters = @NamedTuple{b::Float64, shift_injection::Float64, own:
 _step_dc_parameters(rep::RepresentativeBranch, ts::StepTopology, time_steps) =
     _per_step(t -> _dc_step_parameters(rep, ts, t), _DCStepParameters, ts, time_steps)
 
-_dc_step_parameters(rep::RepresentativeBranch, ::NoTopologySchedule, ::Int) =
+_dc_step_parameters(rep::RepresentativeBranch, ::StaticTopology, ::Int) =
     _DCStepParameters((_dc_susceptance(rep), _dc_shift_injection(rep), true))
 
 function _dc_step_parameters(rep::RepresentativeBranch, ts::PNM.TopologySequence, t::Int)
@@ -410,9 +410,9 @@ end
 _entry_at(rep::RepresentativeBranch, ts::StepTopology, t::Int) =
     _conducting_entry(rep.branch, ts, rep.arc, t)
 
-# The entry conducting on `arc` at step `t`: `entry`, the arc's own entry, without a schedule
-# and while the arc is out, and the entry in service otherwise.
-_conducting_entry(entry, ::NoTopologySchedule, ::Tuple{Int, Int}, ::Int) = entry
+# The entry conducting on `arc` at step `t`: `entry`, the arc's own entry, with a static
+# topology and while the arc is out, and the entry in service otherwise.
+_conducting_entry(entry, ::StaticTopology, ::Tuple{Int, Int}, ::Int) = entry
 
 function _conducting_entry(entry, ts::PNM.TopologySequence, arc::Tuple{Int, Int}, t::Int)
     PNM.is_arc_out(ts, arc, t) && return entry
@@ -420,7 +420,7 @@ function _conducting_entry(entry, ts::PNM.TopologySequence, arc::Tuple{Int, Int}
 end
 
 # Whether the arc's own entry is the one conducting on it, `entry` as
-# `PNM.get_in_service_entry` resolves it. A branch scheduled out may leave its arc conducting
+# `PNM.get_in_service_entry` resolves it. A branch that is out may leave its arc conducting
 # through another entry, such as a Ward equivalent filed on the same arc.
 _own_entry_conducts(rep::RepresentativeBranch, entry) = entry === rep.branch
 
@@ -605,7 +605,7 @@ const _NO_POST_CONTINGENCY_LIMIT = (min = -1.0, max = 1.0)
 # limit steps, take `_NO_POST_CONTINGENCY_LIMIT`.
 _step_emergency_flow_limits(
     rep::RepresentativeBranch,
-    ::NoTopologySchedule,
+    ::StaticTopology,
     time_steps,
     tripped::Set{PSY.ACTransmission},
     outage_id::String,
@@ -631,7 +631,7 @@ end
 # `_NO_POST_CONTINGENCY_LIMIT`.
 _step_post_contingency_shares(
     rep::RepresentativeBranch,
-    ::NoTopologySchedule,
+    ::StaticTopology,
     time_steps,
     tripped::Set{PSY.ACTransmission},
     outage_id::String,

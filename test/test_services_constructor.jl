@@ -1730,7 +1730,7 @@ _reduced_entry_kind(::PNM.BranchesParallel) = :parallel
         stale_source,
         sys_rts_da,
         Int[],
-        POM.ScheduledComponents(),
+        POM.TimeVaryingBranches(),
     )
     set_network_model!(
         template,

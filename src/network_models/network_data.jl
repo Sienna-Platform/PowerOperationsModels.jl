@@ -84,17 +84,17 @@ PTDFNetworkData(matrix, contingency_matrix, catalog::PNM.BranchCatalog, topology
     PTDFNetworkData(matrix, contingency_matrix, catalog, topology, _IslandingLog())
 
 DCPNetworkData(ybus::PNM.Ybus, catalog::PNM.BranchCatalog) =
-    DCPNetworkData(ybus, NoContingencyMatrix(), catalog, NoTopologySchedule())
+    DCPNetworkData(ybus, NoContingencyMatrix(), catalog, StaticTopology())
 
 PTDFNetworkData(matrix, catalog::PNM.BranchCatalog) =
-    PTDFNetworkData(matrix, NoContingencyMatrix(), catalog, NoTopologySchedule())
+    PTDFNetworkData(matrix, NoContingencyMatrix(), catalog, StaticTopology())
 PTDFNetworkData(
     matrix,
     catalog::PNM.BranchCatalog,
-    topology::Union{NoTopologySchedule, TopologySchedule},
+    topology::Union{StaticTopology, TimeVaryingTopology},
 ) = PTDFNetworkData(matrix, NoContingencyMatrix(), catalog, topology)
 PTDFNetworkData(matrix, contingency_matrix, catalog::PNM.BranchCatalog) =
-    PTDFNetworkData(matrix, contingency_matrix, catalog, NoTopologySchedule())
+    PTDFNetworkData(matrix, contingency_matrix, catalog, StaticTopology())
 
 get_branch_catalog(nd::YbusNetworkData) = nd.branch_catalog
 get_branch_catalog(nd::DCPNetworkData) = nd.branch_catalog
@@ -155,21 +155,21 @@ IOM.get_available_components(
 ) where {T <: PSY.Bus} =
     PSY.get_components(PSY.get_available, T, sys; subsystem_name = IOM.get_subsystem(model))
 
-# Formulations that resolve no `PNM.TopologySequence` hold `NoTopologySchedule()`.
+# Formulations that resolve no `PNM.TopologySequence` hold `StaticTopology()`.
 get_topology(nd::Union{PTDFNetworkData, DCPNetworkData}) = nd.topology
-get_topology(::IOM.AbstractNetworkData) = NoTopologySchedule()
+get_topology(::IOM.AbstractNetworkData) = StaticTopology()
 get_topology(m::NetworkModel) = get_topology(get_network_data(m))
 
-_no_topology_schedule(what::String) = error(
-    "The network model has no topology schedule, so it has no $what: only DCP and PTDF \
-     network models whose template schedules an AC branch hold one.",
+_no_time_varying_topology(what::String) = error(
+    "The network model has a static topology, so it has no $what: only DCP and PTDF \
+     network models with an AC branch that can change status hold one.",
 )
 
-get_topology_matrix(t::TopologySchedule) = t.matrix
-get_topology_matrix(::NoTopologySchedule) = _no_topology_schedule("topology matrix")
+get_topology_matrix(t::TimeVaryingTopology) = t.matrix
+get_topology_matrix(::StaticTopology) = _no_time_varying_topology("topology matrix")
 get_topology_matrix(m::NetworkModel) = get_topology_matrix(get_topology(m))
 
-function _check_topology_sequence_set(t::TopologySchedule)
+function _check_topology_sequence_set(t::TimeVaryingTopology)
     t.sequence !== t.unset || error(
         "The topology sequence has not been set: the model's build sets it from the \
          branch statuses.",
@@ -180,41 +180,41 @@ end
 """
     get_topology_sequence(x)
 
-The `PNM.TopologySequence` of the model's topology schedule, from a `TopologySchedule` or a
-network model. Errors when the model has no topology schedule or when the build has not set
+The `PNM.TopologySequence` of the model's time-varying topology, from a `TimeVaryingTopology`
+or a network model. Errors when the model has a static topology or when the build has not set
 the sequence yet.
 """
-function get_topology_sequence(t::TopologySchedule)
+function get_topology_sequence(t::TimeVaryingTopology)
     _check_topology_sequence_set(t)
     return t.sequence
 end
-get_topology_sequence(::NoTopologySchedule) = _no_topology_schedule("topology sequence")
+get_topology_sequence(::StaticTopology) = _no_time_varying_topology("topology sequence")
 get_topology_sequence(m::NetworkModel) = get_topology_sequence(get_topology(m))
 
 """
-The topology the per-step helpers dispatch on: the topology sequence under a schedule, and
-`NoTopologySchedule()` without one.
+The topology the per-step helpers dispatch on: the topology sequence of a
+`TimeVaryingTopology`, or `StaticTopology()`.
 """
 get_step_topology(m::NetworkModel) = _step_topology(get_topology(m))
-_step_topology(t::NoTopologySchedule) = t
-_step_topology(t::TopologySchedule) = get_topology_sequence(t)
+_step_topology(t::StaticTopology) = t
+_step_topology(t::TimeVaryingTopology) = get_topology_sequence(t)
 
 """
 The post-contingency networks of each registered contingency at every step of the topology
 sequence, by outage id, as `_StepPostContingencyNetworks`. Errors like
-[`get_topology_sequence`](@ref) when the model has no topology schedule or its sequence is
+[`get_topology_sequence`](@ref) when the model has a static topology or its sequence is
 not set.
 """
-function get_post_contingency_networks(t::TopologySchedule)
+function get_post_contingency_networks(t::TimeVaryingTopology)
     _check_topology_sequence_set(t)
     return t.post_contingency
 end
 
-get_post_contingency_networks(::NoTopologySchedule) =
-    _no_topology_schedule("post-contingency networks")
+get_post_contingency_networks(::StaticTopology) =
+    _no_time_varying_topology("post-contingency networks")
 
 function set_topology_sequence!(
-    t::TopologySchedule,
+    t::TimeVaryingTopology,
     sequence::PNM.TopologySequence,
     post_contingency::_PostContingencyNetworks,
 )
@@ -223,13 +223,13 @@ function set_topology_sequence!(
     return
 end
 
-function reset_topology_sequence!(t::TopologySchedule)
+function reset_topology_sequence!(t::TimeVaryingTopology)
     t.sequence = t.unset
     t.post_contingency = _PostContingencyNetworks()
     return
 end
 
-reset_topology_sequence!(::NoTopologySchedule) = nothing
+reset_topology_sequence!(::StaticTopology) = nothing
 
 """
 Free the post-contingency PTDF rows and Woodbury factors that the contingency and topology
@@ -255,6 +255,6 @@ function _release_contingency_caches!(data::IOM.AbstractNetworkData)
 end
 
 _release_caches!(matrix::PNM.VirtualMODF) = PNM.clear_caches!(matrix)
-_release_caches!(topology::TopologySchedule) =
+_release_caches!(topology::TimeVaryingTopology) =
     _release_caches!(get_topology_matrix(topology))
-_release_caches!(::NoTopologySchedule) = nothing
+_release_caches!(::StaticTopology) = nothing

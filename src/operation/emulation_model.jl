@@ -82,7 +82,10 @@ function build_model!(model::EmulationModel{<:AbstractPowerEmulationProblem})
     build_pre_step!(model)
     scheduled = scheduled_components(model)
     @info "Instantiating Network Model"
-    _instantiate_network_model!(model, scheduled)
+    _instantiate_network_model!(
+        model,
+        time_varying_branches(get_template(model), get_system(model), scheduled),
+    )
     handle_initial_conditions!(model)
     build_problem!(
         get_optimization_container(model),

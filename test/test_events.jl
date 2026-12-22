@@ -989,9 +989,9 @@ end
     sys = _c_sys5_uc()
     _schedule_outage!(sys, PSY.get_component(PSY.Line, sys, "1"), _out_at(3:5))
     model = _line_event_model(sys, ["1"])
-    scheduled = POM.scheduled_components(model)
-    @test PSY.get_name.(POM.get_scheduled_components(scheduled)) == ["1"]
-    @test PSY.get_name.(POM.get_scheduled_branches(scheduled)) == ["1"]
+    @test PSY.get_name.(POM.scheduled_components(model)) == ["1"]
+    time_varying = POM.time_varying_branches(model)
+    @test PSY.get_name.(POM.get_time_varying_branches(time_varying)) == ["1"]
     _rebuild_with_lines_out!(model, sys, ["1"], 5:8)
     ts = POM.get_topology_sequence(_network_model(model))
     for t in 1:_n_steps(model)
@@ -1002,9 +1002,9 @@ end
 @testset "An event line without a schedule gets no branch status parameter" begin
     sys = _c_sys5_uc()
     model = _line_event_model(sys, ["1"])
-    scheduled = POM.scheduled_components(model)
-    @test PSY.get_name.(POM.get_scheduled_components(scheduled)) == ["1"]
-    @test PSY.get_name.(POM.get_scheduled_branches(scheduled)) == ["1"]
+    @test isempty(POM.scheduled_components(model))
+    time_varying = POM.time_varying_branches(model)
+    @test PSY.get_name.(POM.get_time_varying_branches(time_varying)) == ["1"]
     @test !IOM.has_container_key(_container(model), POM.BranchStatusParameter, PSY.Line)
     @test event_parameter_keys(_container(model), PSY.Line) == [
         IOM.ParameterKey(EventStatusChangeCountdownParameter, PSY.Line),

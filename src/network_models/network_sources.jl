@@ -71,7 +71,7 @@ _source_reductions(source::PrebuiltMatrixSource) =
 _source_reductions(source::PrebuiltCoreSource) =
     PNM.get_applied_reductions(PNM.get_network_reduction_data(get_core(source)))
 
-"The buses an already-applied reduction kept: its irreducible buses, which include the buses of its closed switches and scheduled branches."
+"The buses an already-applied reduction kept: its irreducible buses, which include the buses of its closed switches and time-varying branches."
 _source_irreducible_buses(reduction::PNM.NetworkReductionData) =
     collect(Int, PNM.get_reduction_exempt_buses(PNM.get_reductions(reduction)))
 
@@ -100,28 +100,28 @@ end
 
 (f::_BusNumberFilter)(bus::PSY.ACBus) = PSY.get_number(bus) in f.numbers
 
-# Selects each scheduled branch by type and name.
-_scheduled_branch_selector(scheduled::ScheduledComponents) = PSY.make_selector(
+# Selects each time-varying branch by type and name.
+_time_varying_branch_selector(time_varying::TimeVaryingBranches) = PSY.make_selector(
     (
         PSY.make_selector(typeof(branch), PSY.get_name(branch)) for
-        branch in get_scheduled_branches(scheduled)
+        branch in get_time_varying_branches(time_varying)
     )...,
 )
 
-# The buses PNM keeps for the scheduled branches under its `irreducible_components` rule: the
+# The buses PNM keeps for the time-varying branches under its `irreducible_components` rule: the
 # end buses of each available branch's arcs.
-_scheduled_branch_buses(sys::PSY.System, scheduled::ScheduledComponents) =
-    PNM.get_irreducible_bus_numbers(sys, _scheduled_branch_selector(scheduled))
+_time_varying_branch_buses(sys::PSY.System, time_varying::TimeVaryingBranches) =
+    PNM.get_irreducible_bus_numbers(sys, _time_varying_branch_selector(time_varying))
 
-# The irreducible buses of the build: `exceptions` and the buses of the scheduled branches,
-# which the reductions keep so each scheduled branch stays an arc. The selector drops an
+# The irreducible buses of the build: `exceptions` and the buses of the time-varying branches,
+# which the reductions keep so each time-varying branch stays an arc. The selector drops an
 # unknown bus number without a message, so check the numbers first.
 function _irreducible_component_selector(
     sys::PSY.System,
     exceptions::Vector{Int},
-    scheduled::ScheduledComponents,
+    time_varying::TimeVaryingBranches,
 )
-    numbers = union!(Set{Int}(exceptions), _scheduled_branch_buses(sys, scheduled))
+    numbers = union!(Set{Int}(exceptions), _time_varying_branch_buses(sys, time_varying))
     unmatched = setdiff(numbers, PSY.get_bus_numbers(sys))
     isempty(unmatched) || throw(
         IS.ConflictingInputsError(
@@ -137,19 +137,19 @@ function _irreducible_component_selector(
 end
 
 # Only formulations that use a `PNM.TopologySequence` close the scheduled switches and keep
-# the buses of scheduled branches in the base network.
-_network_scheduled_components(::Type{<:AbstractNetworkModel}, ::ScheduledComponents) =
-    ScheduledComponents()
-_network_scheduled_components(
+# the buses of time-varying branches in the base network.
+_network_time_varying_branches(::Type{<:AbstractNetworkModel}, ::TimeVaryingBranches) =
+    TimeVaryingBranches()
+_network_time_varying_branches(
     ::Type{<:Union{DCPNetworkModel, AbstractPTDFNetworkModel}},
-    scheduled::ScheduledComponents,
-) = scheduled
+    time_varying::TimeVaryingBranches,
+) = time_varying
 
 function _build_ybus(
     source::SystemNetworkSource,
     sys::PSY.System,
     exceptions::Vector{Int},
-    scheduled::ScheduledComponents,
+    time_varying::TimeVaryingBranches,
 )
     return PNM.Ybus(
         sys;
@@ -157,9 +157,9 @@ function _build_ybus(
         irreducible_components = _irreducible_component_selector(
             sys,
             exceptions,
-            scheduled,
+            time_varying,
         ),
-        closed_switches = get_scheduled_switches(scheduled),
+        closed_switches = get_scheduled_switches(time_varying),
     )
 end
 
@@ -167,15 +167,15 @@ function _build_ybus(
     ::IOM.DefaultNetworkSource,
     sys::PSY.System,
     exceptions::Vector{Int},
-    scheduled::ScheduledComponents,
+    time_varying::TimeVaryingBranches,
 )
     return PNM.Ybus(
         sys;
         irreducible_components = _irreducible_component_selector(
             sys,
             exceptions,
-            scheduled,
+            time_varying,
         ),
-        closed_switches = get_scheduled_switches(scheduled),
+        closed_switches = get_scheduled_switches(time_varying),
     )
 end

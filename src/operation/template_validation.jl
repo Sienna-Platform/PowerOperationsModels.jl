@@ -125,8 +125,8 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
     _check_branch_rating_time_series_formulation!(template.branches, system)
     _check_lhs_time_series_types(model)
     _build_device_model_events!(template)
-    scheduled = _check_topology_schedules(model)
-    _resolve_lhs_rebuild!(model, scheduled)
+    scheduled, time_varying = _check_time_varying_components(model)
+    _resolve_lhs_rebuild!(model, scheduled, time_varying)
     _warn_one_step_hydro_rows(template, settings)
     validate_network_model(network_model, unmodeled_branch_types, model_has_branch_filters)
     _build_device_model_outages!(template, system)
@@ -586,13 +586,14 @@ end
 # are allocated, so `rebuild_model` is switched on here, before any allocation.
 function _resolve_lhs_rebuild!(
     model::IOM.AbstractOptimizationModel,
-    scheduled::ScheduledComponents,
+    scheduled::Vector{PSY.Component},
+    time_varying::TimeVaryingBranches,
 )
     built_for_recurrent_solves(get_optimization_container(model)) || return
     settings = get_settings(model)
     get_rebuild_model(settings) && return
     found = _first_lhs_parameter_component(model)
-    _needs_rebuild(found, scheduled) || return
+    _needs_rebuild(found, scheduled, time_varying) || return
     message = _rebuild_message(found)
     @info "$message; setting rebuild_model = true so every step rebuilds the model with the \
            refreshed values." _group = IOM.LOG_GROUP_MODELS_VALIDATION
@@ -601,33 +602,39 @@ function _resolve_lhs_rebuild!(
 end
 
 #################################################################################
-# Topology schedules
+# Time-varying components
 #################################################################################
 
 # Check schedules and branch outage events against the template. Returns the
-# `scheduled_components`.
-function _check_topology_schedules(model::IOM.AbstractOptimizationModel)
+# `scheduled_components` and the `time_varying_branches`.
+function _check_time_varying_components(model::IOM.AbstractOptimizationModel)
     template = get_template(model)
     _warn_unmodeled_scheduled_injectors(template, IOM.get_schedule_catalog!(model))
     scheduled = scheduled_components(model)
-    _check_topology_schedule_formulation(
+    foreach(_check_scheduled_component, scheduled)
+    time_varying = time_varying_branches(template, get_system(model), scheduled)
+    _check_time_varying_formulation(
         template,
         get_network_model(template),
-        get_scheduled_components(scheduled),
+        unique(
+            objectid,
+            vcat(
+                PSY.Branch[c for c in scheduled if _is_branch(c)],
+                get_time_varying_branches(time_varying),
+            ),
+        ),
     )
-    return scheduled
+    return scheduled, time_varying
 end
 
-function _check_topology_schedule_formulation(
+function _check_time_varying_formulation(
     template::PowerOperationsProblemTemplate,
     network_model::NetworkModel,
-    components::Vector{PSY.Component},
+    branches::Vector{PSY.Branch},
 )
-    foreach(_check_scheduled_component, components)
-    branches = [c for c in components if _is_scheduled_branch(c)]
     isempty(branches) && return
     _check_power_flow_evaluations(template, branches)
-    _check_topology_schedule_formulation(get_network_formulation(network_model), branches)
+    _check_time_varying_formulation(get_network_formulation(network_model), branches)
     return
 end
 
@@ -649,8 +656,8 @@ function _warn_unmodeled_scheduled_injectors(
     return
 end
 
-_is_scheduled_branch(::PSY.Branch) = true
-_is_scheduled_branch(::PSY.Component) = false
+_is_branch(::PSY.Branch) = true
+_is_branch(::PSY.Component) = false
 
 _check_scheduled_component(::PSY.Component) = nothing
 
@@ -686,12 +693,12 @@ function _check_power_flow_evaluations(
     )
 end
 
-_check_topology_schedule_formulation(
+_check_time_varying_formulation(
     ::Type{<:Union{AbstractPTDFNetworkModel, DCPNetworkModel}},
     ::Vector,
 ) = nothing
 
-function _check_topology_schedule_formulation(
+function _check_time_varying_formulation(
     ::Type{<:Union{CopperPlateNetworkModel, AreaBalanceNetworkModel}},
     branches::Vector,
 )
@@ -703,7 +710,7 @@ function _check_topology_schedule_formulation(
 end
 
 # Only AC branch outages need a network model that supports topology changes.
-function _check_topology_schedule_formulation(::Type{T}, branches::Vector) where {T}
+function _check_time_varying_formulation(::Type{T}, branches::Vector) where {T}
     ac_branches = filter(b -> b isa PSY.ACTransmission, branches)
     isempty(ac_branches) && return
     throw(
@@ -718,8 +725,13 @@ end
 
 # `found` is the result of `_first_lhs_parameter_component`: a component and the
 # left-hand-side parameter whose series it carries, or `nothing`.
-_needs_rebuild(found, scheduled::ScheduledComponents) =
-    !isnothing(found) || _has_status_components(scheduled)
+_needs_rebuild(
+    found,
+    scheduled::Vector{PSY.Component},
+    time_varying::TimeVaryingBranches,
+) =
+    !isnothing(found) || _has_status_components(scheduled) ||
+    _has_time_varying_branches(time_varying)
 
 # Why the model needs a rebuild every step; called where `_needs_rebuild` is true.
 _rebuild_message(::Nothing) =

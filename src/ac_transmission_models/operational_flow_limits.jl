@@ -182,8 +182,8 @@ const _StepOperationalLimits =
 const _NO_OPERATIONAL_LIMIT = _StepOperationalLimits((false, 1.0, 1.0))
 
 # Operational limits of the arc at every time step, from the entry in service at each step,
-# in the form `_per_step` returns. The arc's own entry has a limit, so without a schedule the
-# limit applies at every step.
+# in the form `_per_step` returns. The arc's own entry has a limit, so with a static topology
+# the limit applies at every step.
 function _step_operational_flow_limits(
     rep::RepresentativeBranch,
     ts::StepTopology,
@@ -396,7 +396,7 @@ end
 
 # The flows of the operational limit rows of `names`: each flow where its arc's limit
 # applies, per `static`, and the zero expression at the other steps.
-_limited_flows(flows, ::Dict, ::Vector{String}, ::NoTopologySchedule, _) = flows
+_limited_flows(flows, ::Dict, ::Vector{String}, ::StaticTopology, _) = flows
 
 function _limited_flows(
     flows,

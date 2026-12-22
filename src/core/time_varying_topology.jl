@@ -1,49 +1,44 @@
 """
-    ScheduledComponents(components)
+    TimeVaryingBranches(branches)
 
-The available components whose status can change during the time steps, from a schedule or
-an outage event. See [`scheduled_components`](@ref).
-- `components`: each component once
+The available AC branches whose status can change during the time steps, from a schedule or
+an outage event. See [`time_varying_branches`](@ref).
+- `branches`: each branch once
 - `scheduled_switches`: the switches with a [`BRANCH_STATUS_SCHEDULE`](@ref) series
-- `scheduled_branches`: the `PSY.ACTransmission` branches
 """
-struct ScheduledComponents
-    # TODO(acostarelli): this now included unplanned Line outages, so name should change.
-    components::Vector{PSY.Component}
+struct TimeVaryingBranches
+    branches::Vector{PSY.ACTransmission}
     scheduled_switches::Vector{PSY.DiscreteControlledACBranch}
-    scheduled_branches::Vector{PSY.ACTransmission}
 
-    function ScheduledComponents(components::AbstractVector{<:PSY.Component})
-        unique_components = unique(objectid, components)
+    function TimeVaryingBranches(branches::AbstractVector{<:PSY.ACTransmission})
+        unique_branches = unique(objectid, branches)
         return new(
-            unique_components,
+            unique_branches,
             PSY.DiscreteControlledACBranch[
-                c for c in unique_components if _has_branch_status_schedule(c)
+                b for b in unique_branches if _has_branch_status_schedule(b)
             ],
-            PSY.ACTransmission[c for c in unique_components if c isa PSY.ACTransmission],
         )
     end
 end
 
-ScheduledComponents() = ScheduledComponents(PSY.Component[])
+TimeVaryingBranches() = TimeVaryingBranches(PSY.ACTransmission[])
 
-get_scheduled_components(s::ScheduledComponents) = s.components
-get_scheduled_switches(s::ScheduledComponents) = s.scheduled_switches
-get_scheduled_branches(s::ScheduledComponents) = s.scheduled_branches
+get_time_varying_branches(b::TimeVaryingBranches) = b.branches
+get_scheduled_switches(b::TimeVaryingBranches) = b.scheduled_switches
 
 # How a network model's topology varies over the time steps, fixed when the network model
-# is instantiated: `NoTopologySchedule` or `TopologySchedule`. Code that differs between the
+# is instantiated: `StaticTopology` or `TimeVaryingTopology`. Code that differs between the
 # two dispatches on the network model's `get_topology`.
 
-"""Every time step is the base network: the template schedules no AC branch."""
-struct NoTopologySchedule end
+"""Every time step is the base network: no AC branch can change status."""
+struct StaticTopology end
 
 """
 The post-contingency network of one contingency at every step, in the form `_per_step`
 returns. Under a topology sequence `networks` and `changes` hold one value per step:
 `changes[t]` is false at a step where every component of the contingency is already out, so
-the contingency changes nothing there and `networks[t]` is unassigned. Without a schedule they
-hold the contingency's network on the base network and `true`, which stand for every step.
+the contingency changes nothing there and `networks[t]` is unassigned. With a static topology
+they hold the contingency's network on the base network and `true`, which stand for every step.
 Read it with `_has_post_contingency_network` and `_post_contingency_network`.
 """
 struct _StepPostContingencyNetworks{N, C}
@@ -51,7 +46,7 @@ struct _StepPostContingencyNetworks{N, C}
     changes::C
 end
 
-const _ScheduledPostContingencyNetworks =
+const _TimeVaryingPostContingencyNetworks =
     _StepPostContingencyNetworks{Vector{PNM.PostContingencyNetwork}, BitVector}
 const _StaticPostContingencyNetworks =
     _StepPostContingencyNetworks{PNM.PostContingencyNetwork, Bool}
@@ -70,40 +65,40 @@ end
 
 # The post-contingency networks of each registered contingency at every step of a topology
 # sequence, by outage id.
-const _PostContingencyNetworks = Dict{Int, _ScheduledPostContingencyNetworks}
+const _PostContingencyNetworks = Dict{Int, _TimeVaryingPostContingencyNetworks}
 
 """
-Scheduled topology: the low-rank matrix built once per model on the base factorization,
+Time-varying topology: the low-rank matrix built once per model on the base factorization,
 the step sequence each build derives from the branch statuses, and the post-contingency
 network of each registered contingency at every step of that sequence. From the start of a
 build until the build sets it, `sequence` is `unset`, an empty sequence of no steps.
 """
-mutable struct TopologySchedule{M <: PNM.VirtualMODF}
+mutable struct TimeVaryingTopology{M <: PNM.VirtualMODF}
     const matrix::M
     const unset::PNM.TopologySequence{M}
     sequence::PNM.TopologySequence{M}
     post_contingency::_PostContingencyNetworks
 end
 
-function TopologySchedule(matrix::PNM.VirtualMODF, sys::PSY.System)
+function TimeVaryingTopology(matrix::PNM.VirtualMODF, sys::PSY.System)
     unset = PNM.TopologySequence(matrix, sys, Set{PSY.Component}[])
-    return TopologySchedule(matrix, unset, unset, _PostContingencyNetworks())
+    return TimeVaryingTopology(matrix, unset, unset, _PostContingencyNetworks())
 end
 
-# What the per-step helpers dispatch on: the sequence under a schedule, the singleton
-# without one.
-const StepTopology = Union{NoTopologySchedule, PNM.TopologySequence}
+# What the per-step helpers dispatch on: the sequence of a time-varying topology, or
+# the static singleton.
+const StepTopology = Union{StaticTopology, PNM.TopologySequence}
 
 # The cache key of the topology in effect at step `t`: its index in the sequence (`0` is the
-# base network), or one constant key at every step without a schedule, where the base network
-# is in effect throughout.
-_topology_index(::NoTopologySchedule, ::Int) = 1
+# base network), or one constant key at every step of a static topology, where the base
+# network is in effect throughout.
+_topology_index(::StaticTopology, ::Int) = 1
 _topology_index(ts::PNM.TopologySequence, t::Int) = PNM.get_topology_index(ts, t)
 
 #=
 `f(t)` at every step of `time_steps`, as a `Vector{R}` under a topology sequence, where `f`
-runs once per topology on the first step that uses it. Without a schedule every step is the
-base network, so `f` runs once and the single result stands for every step. Read a step's
+runs once per topology on the first step that uses it. With a static topology every step is
+the base network, so `f` runs once and the single result stands for every step. Read a step's
 value with `_at`, which reads a vector as one value per step; so `R` must not be a vector.
 =#
 function _per_step(f::F, ::Type{R}, ts::PNM.TopologySequence, time_steps) where {F, R}
@@ -113,7 +108,7 @@ function _per_step(f::F, ::Type{R}, ts::PNM.TopologySequence, time_steps) where 
     ]
 end
 
-_per_step(f::F, ::Type{R}, ::NoTopologySchedule, time_steps) where {F, R} =
+_per_step(f::F, ::Type{R}, ::StaticTopology, time_steps) where {F, R} =
     convert(R, f(first(time_steps)))::R
 
 # A cache of `_per_step` results of element type `R`, keyed by component type and name.
@@ -128,7 +123,7 @@ function _topology_first_steps(ts::StepTopology, time_steps::UnitRange{Int})
 end
 
 # The type of a `_per_step` result of element type `R`.
-_per_step_type(::NoTopologySchedule, ::Type{R}) where {R} = R
+_per_step_type(::StaticTopology, ::Type{R}) where {R} = R
 _per_step_type(::PNM.TopologySequence, ::Type{R}) where {R} = Vector{R}
 
 # The value at step `t` of a `_per_step` result, or of any per-step quantity that is either

@@ -642,10 +642,10 @@ const _PTDFFactors = Dict{Int, Float64}
 
 #=
 The PTDF column of `arc` at step `t`, which the generator outage shifts flow along: the
-network matrix's without a topology sequence, and the scheduled topology's at `t` with one,
+network matrix's without a topology sequence, and the step topology's at `t` with one,
 matching the column of the pre-contingency `PTDFBranchFlow`.
 =#
-_arc_ptdf_column(ptdf, ::NoTopologySchedule, arc::Tuple{Int, Int}, ::Int) = ptdf[arc, :]
+_arc_ptdf_column(ptdf, ::StaticTopology, arc::Tuple{Int, Int}, ::Int) = ptdf[arc, :]
 _arc_ptdf_column(_, ts::PNM.TopologySequence, arc::Tuple{Int, Int}, t::Int) = ts[arc, t]
 
 # The nonzero factors of `arc` at every step, in the form `_per_step` returns.

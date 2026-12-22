@@ -225,7 +225,7 @@ end
 # does and returns it.
 function _build_initialization_container!(model)
     POM.build_pre_step!(model)
-    POM._instantiate_network_model!(model, POM.scheduled_components(model))
+    POM._instantiate_network_model!(model, POM.time_varying_branches(model))
     POM.build_initial_conditions_model!(model)
     return IOM.get_initial_conditions_model_container(IOM.get_internal(model))
 end

@@ -275,11 +275,11 @@ An outage of a `ThreeWindingTransformer` trips all of its in-service windings to
 | `ACPNetworkModel`, `ACRNetworkModel`, `IVRNetworkModel`, `LPACCNetworkModel`, `DCPLLNetworkModel` | **Blocked** at template validation with an `IS.ConflictingInputsError`: the MODF post-contingency formulation is a lossless linear DC construct and is not available on AC or lossy network models                                                                                                                                      |
 | `NFANetworkModel`, `CopperPlateNetworkModel`, `AreaBalanceNetworkModel`                           | Deliberate no-op — a `@warn` states the security constraints are inert                                                                                                                                                                                                                                                                  |
 
-!!! note "Post-contingency flows under scheduled topology"
+!!! note "Post-contingency flows under time-varying topology"
     
-    With availability or switch status schedules on branches, each step's post-contingency
-    flow is computed on the network in effect at that step with the contingency's components
-    removed.
+    With availability or switch status schedules or outage events on branches, each step's
+    post-contingency flow is computed on the network in effect at that step with the
+    contingency's components removed.
     Every `(outage, monitored branch, step)` entry exists, but no post-contingency limit applies
     at a step where every component of the contingency is already out, or where the monitored
     branch is out or lies on an island without a reference bus in the step's network before the
@@ -296,7 +296,7 @@ An outage of a `ThreeWindingTransformer` trips all of its in-service windings to
 !!! note "Islands without a reference bus"
     
     A contingency can cut buses off from every reference bus, alone or together with the
-    components a schedule takes out.
+    components a schedule or an outage event takes out.
     PowerNetworkMatrices gives such buses zero rows, so the model treats their island as
     de-energized after the contingency.
     A monitored branch on the island has a zero `PostContingencyBranchFlow`, and injections on
@@ -309,10 +309,10 @@ An outage of a `ThreeWindingTransformer` trips all of its in-service windings to
     A model built once logs one `@info` line per contingency.
     A model built for recurrent solves logs the number of such contingencies at `@info` and
     the per-contingency lines at `@debug`.
-    With a schedule, the model is rebuilt, and logs again, every window.
+    With a schedule or a branch outage event, the model is rebuilt, and logs again, every window.
     The log does not stop the build.
-    An island that a schedule makes without a contingency is an error instead: a step that
-    leaves an in-service injector of a modeled device type on a bus cut off from every
+    An island that a schedule or an outage event makes without a contingency is an error
+    instead: a step that leaves an in-service injector of a modeled device type on a bus cut off from every
     reference bus raises an `IS.ConflictingInputsError` when the model is built.
 
 #### Transformer tap control

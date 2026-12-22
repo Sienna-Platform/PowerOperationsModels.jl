@@ -42,64 +42,70 @@ _same_components(a, b) =
     @test POM.BRANCH_STATUS_SCHEDULE == "branch_status"
 end
 
-@testset "Scheduled components, switches and branches" begin
+@testset "Scheduled components and switches, and time-varying branches" begin
     sys, switch, lines = _sys_with_schedules()
-    r = _scheduled_outages(sys)
-    @test _same_components(POM.get_scheduled_components(r), [switch, lines[1], lines[2]])
+    scheduled = _scheduled_components(sys)
+    r = _time_varying_branches(sys)
+    @test _same_components(scheduled, [switch, lines[1], lines[2]])
     @test POM.get_scheduled_switches(r) == [switch]
-    @test POM.get_scheduled_branches(r) isa Vector{PSY.ACTransmission}
-    @test _same_components(POM.get_scheduled_branches(r), [switch, lines[1], lines[2]])
+    @test POM.get_time_varying_branches(r) isa Vector{PSY.ACTransmission}
+    @test _same_components(POM.get_time_varying_branches(r), [switch, lines[1], lines[2]])
 end
 
 @testset "A switch with both schedule types is still a scheduled switch" begin
     sys, switch, lines = _sys_with_schedules()
     _add_schedule!(sys, switch, POM.AVAILABLE_SCHEDULE)
-    r = _scheduled_outages(sys)
+    scheduled = _scheduled_components(sys)
+    r = _time_varying_branches(sys)
     @test POM.get_scheduled_switches(r) == [switch]
-    @test count(c -> c === switch, POM.get_scheduled_components(r)) == 1
-    @test count(c -> c === switch, POM.get_scheduled_branches(r)) == 1
+    @test count(c -> c === switch, scheduled) == 1
+    @test count(c -> c === switch, POM.get_time_varying_branches(r)) == 1
 end
 
 @testset "Unavailable scheduled components are excluded" begin
     sys, switch, lines = _sys_with_schedules()
     PSY.set_available!(switch, false)
     PSY.set_available!(lines[1], false)
-    r = _scheduled_outages(sys)
-    @test PSY.get_name.(POM.get_scheduled_components(r)) == [PSY.get_name(lines[2])]
+    scheduled = _scheduled_components(sys)
+    r = _time_varying_branches(sys)
+    @test PSY.get_name.(scheduled) == [PSY.get_name(lines[2])]
     @test isempty(POM.get_scheduled_switches(r))
-    @test POM.get_scheduled_branches(r) == [lines[2]]
+    @test POM.get_time_varying_branches(r) == [lines[2]]
 end
 
-@testset "An availability schedule on a generator is no scheduled branch" begin
+@testset "An availability schedule on a generator is no time-varying branch" begin
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"))
     gen = first(PSY.get_components(PSY.ThermalStandard, sys))
     _add_schedule!(sys, gen, POM.AVAILABLE_SCHEDULE)
-    r = _scheduled_outages(sys)
-    @test POM.get_scheduled_components(r) == [gen]
+    scheduled = _scheduled_components(sys)
+    r = _time_varying_branches(sys)
+    @test scheduled == [gen]
     @test isempty(POM.get_scheduled_switches(r))
-    @test isempty(POM.get_scheduled_branches(r))
+    @test isempty(POM.get_time_varying_branches(r))
 end
 
-@testset "No schedules means nothing is scheduled" begin
+@testset "No schedules means nothing is scheduled or time-varying" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     @test isempty(IOM.schedule_candidates(sys))
-    r = _scheduled_outages(sys)
-    @test isempty(POM.get_scheduled_components(r))
+    scheduled = _scheduled_components(sys)
+    r = _time_varying_branches(sys)
+    @test isempty(scheduled)
     @test isempty(POM.get_scheduled_switches(r))
-    @test isempty(POM.get_scheduled_branches(r))
+    @test isempty(POM.get_time_varying_branches(r))
 end
 
-@testset "A scheduled ThreeWindingTransformer is a scheduled branch" begin
+@testset "A scheduled ThreeWindingTransformer is a time-varying branch" begin
     sys = _sys5_with_3w()
     transformer = PSY.get_component(PSY.ThreeWindingTransformer, sys, T3W_NAME)
     _add_schedule!(sys, transformer, POM.AVAILABLE_SCHEDULE)
-    r = _scheduled_outages(sys)
-    @test POM.get_scheduled_components(r) == [transformer]
+    scheduled = _scheduled_components(sys)
+    r = _time_varying_branches(sys)
+    @test scheduled == [transformer]
     @test isempty(POM.get_scheduled_switches(r))
-    @test POM.get_scheduled_branches(r) == [transformer]
+    @test POM.get_time_varying_branches(r) == [transformer]
 end
 
-@testset "A scheduled two-terminal HVDC line is no scheduled branch" begin
+@testset "A scheduled two-terminal HVDC line is no time-varying branch" begin
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"))
     line = first(sort!(collect(PSY.get_components(PSY.Line, sys)); by = PSY.get_name))
     hvdc = PSY.TwoTerminalGenericHVDCLine(;
@@ -117,29 +123,35 @@ end
     )
     PSY.add_component!(sys, hvdc)
     _add_schedule!(sys, hvdc, POM.AVAILABLE_SCHEDULE)
-    r = _scheduled_outages(sys)
-    @test POM.get_scheduled_components(r) == [hvdc]
+    scheduled = _scheduled_components(sys)
+    r = _time_varying_branches(sys)
+    @test scheduled == [hvdc]
     @test isempty(POM.get_scheduled_switches(r))
-    @test isempty(POM.get_scheduled_branches(r))
+    @test isempty(POM.get_time_varying_branches(r))
 end
 
-function _test_same_schedule(a, b)
-    @test POM.get_scheduled_components(a) == POM.get_scheduled_components(b)
+function _test_same_time_varying_branches(a, b)
     @test POM.get_scheduled_switches(a) == POM.get_scheduled_switches(b)
-    @test POM.get_scheduled_branches(a) == POM.get_scheduled_branches(b)
+    @test POM.get_time_varying_branches(a) == POM.get_time_varying_branches(b)
     return
 end
 
 @testset "A stored catalog follows availability changes without a new scan" begin
     sys, switch, lines = _sys_with_schedules()
     catalog = _schedule_catalog(sys)
-    _test_same_schedule(_scheduled_outages(sys, catalog), _scheduled_outages(sys))
+    @test _scheduled_components(sys, catalog) == _scheduled_components(sys)
+    _test_same_time_varying_branches(
+        _time_varying_branches(sys, catalog),
+        _time_varying_branches(sys),
+    )
     PSY.set_available!(lines[1], false)
     @test any(c -> c === lines[1], IOM.schedule_candidates(sys))
-    r = _scheduled_outages(sys, catalog)
-    @test !any(c -> c === lines[1], POM.get_scheduled_components(r))
-    @test !any(c -> c === lines[1], POM.get_scheduled_branches(r))
-    _test_same_schedule(r, _scheduled_outages(sys))
+    scheduled = _scheduled_components(sys, catalog)
+    r = _time_varying_branches(sys, catalog)
+    @test !any(c -> c === lines[1], scheduled)
+    @test !any(c -> c === lines[1], POM.get_time_varying_branches(r))
+    @test scheduled == _scheduled_components(sys)
+    _test_same_time_varying_branches(r, _time_varying_branches(sys))
 end
 
 @testset "Schedule candidates reject a branch_status series on a device other than a switch" begin

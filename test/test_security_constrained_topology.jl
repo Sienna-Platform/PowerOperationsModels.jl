@@ -164,7 +164,7 @@ end
 # coefficients of "T4" stay below 0.01 and an absolute tolerance of 0.05 empties its
 # post-contingency row. "T4" still conducts after the contingency, so its post-contingency
 # flow keeps its own shift offset and its limit applies at every step, with and without a
-# topology schedule.
+# time-varying topology.
 @testset "A monitored arc with an empty post-contingency row keeps its limit" begin
     @testset "scheduled $(scheduled)" for scheduled in (true, false)
         sys, transformer = _c_sys5_with_weak_shifter()
@@ -259,7 +259,7 @@ end
         )
         static = _built_model(_sc_template(; network = network), static_sys)
         scheduled = _built_model(_sc_template(; network = network), scheduled_sys)
-        @test POM.get_topology(_network_model(static)) === POM.NoTopologySchedule()
+        @test POM.get_topology(_network_model(static)) === POM.StaticTopology()
         @test POM.get_topology_sequence(_network_model(scheduled)) isa PNM.TopologySequence
         static_id = Dict(zip(scheduled_ids, static_ids))
         rename(k) = (static_id[k[1]], k[2], k[3])
@@ -732,7 +732,7 @@ end
     outage_id = _add_contingency!(sys, [tripped], _monitored_lines(sys))
     model = _built_model(_sc_template_with_rating_series(), sys)
     network_model = _network_model(model)
-    @test POM.get_topology(network_model) === POM.NoTopologySchedule()
+    @test POM.get_topology(network_model) === POM.StaticTopology()
     group = POM._representative_branch(network_model, PSY.Line, "1")
     name = group.name
     share = POM._post_contingency_share(
@@ -895,7 +895,7 @@ end
             return model, _group_rating_bounds(model, outage_id), left
         end
         (tripped_model, tripped, left), (scheduled_model, scheduled_out, _) = builds
-        @test POM.get_topology(_network_model(tripped_model)) === POM.NoTopologySchedule()
+        @test POM.get_topology(_network_model(tripped_model)) === POM.StaticTopology()
         network_model = _network_model(scheduled_model)
         group = POM._representative_branch(network_model, PSY.Line, "1")
         ts = POM.get_topology_sequence(network_model)
@@ -1063,7 +1063,7 @@ function _build_through_initialization!(model, between)
     IOM.set_output_dir!(model, mktempdir(; cleanup = true))
     Logging.with_logger(Logging.NullLogger()) do
         POM.build_pre_step!(model)
-        POM._instantiate_network_model!(model, POM.scheduled_components(model))
+        POM._instantiate_network_model!(model, POM.time_varying_branches(model))
         between(model)
         POM.handle_initial_conditions!(model)
     end
@@ -1226,7 +1226,7 @@ end
 
 # Line "3" (1-5) is out at `_OUT_STEPS`, where the contingency on line "6" (4-5) leaves bus 5
 # on an island without a reference bus.
-@testset "A scheduled topology logs the steps at which a contingency isolates injectors" begin
+@testset "A time-varying topology logs the steps at which a contingency isolates injectors" begin
     sys, ids = _c_sys5_with_scheduled_contingencies(("6",))
     model = _built_model(_sc_template(), sys)
     injectors = _modeled_injectors_at(sys, 5)
@@ -1469,7 +1469,7 @@ end
 # The parallel group on line "1" loses its member "1" at `_OUT_STEPS`, leaving "1_copy1",
 # whose emergency rating is zero, to carry the arc. The contingency's line "2" is out at the
 # same steps, so no post-contingency limit applies there and that rating is never read. A model
-# built for recurrent solves with a topology schedule is rebuilt every window, so its rating
+# built for recurrent solves with a time-varying topology is rebuilt every window, so its rating
 # series holds values there too, and its inert rows are the same.
 @testset "A zero emergency rating is not read at steps without a post-contingency limit" begin
     for (with_series, recurrent) in ((false, false), (true, false), (true, true))

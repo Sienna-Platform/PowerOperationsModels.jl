@@ -984,7 +984,7 @@ end
 # Whether the arc's own entry carries flow at step `t`. Under a topology sequence, an arc on
 # an island without a reference bus carries none although its own entry is in service: on
 # PTDF its flow is the zero expression, and on DCP so is its B-θ flow.
-_own_entry_carries_flow(::RepresentativeBranch, ::NoTopologySchedule, ::Int) = true
+_own_entry_carries_flow(::RepresentativeBranch, ::StaticTopology, ::Int) = true
 _own_entry_carries_flow(rep::RepresentativeBranch, ts::PNM.TopologySequence, t::Int) =
     _arc_conducts(ts, rep.arc, t) &&
     _own_entry_conducts(rep, PNM.get_in_service_entry(ts, rep.arc, t))
@@ -992,7 +992,7 @@ _own_entry_carries_flow(rep::RepresentativeBranch, ts::PNM.TopologySequence, t::
 # The flow data of one arc, read on the dispatcher: the network matrix's column without a
 # topology sequence, and the arc's `_TopologyColumn` at every step, in the form `_per_step`
 # returns, with one.
-_flow_columns(ptdf, ::NoTopologySchedule, rep::RepresentativeBranch, _) = ptdf[rep.arc, :]
+_flow_columns(ptdf, ::StaticTopology, rep::RepresentativeBranch, _) = ptdf[rep.arc, :]
 function _flow_columns(_, ts::PNM.TopologySequence, rep::RepresentativeBranch, time_steps)
     # One solve of the arc's base column gives its column on every topology of the sequence;
     # `ts[rep.arc, t]` would solve it again for each topology.
@@ -2555,7 +2555,7 @@ Add the B-θ branch-flow expression for ACBranch StaticBranch under DCPNetworkMo
     BThetaBranchFlow = b * (va_fr - va_to) - b·α
 
 with the arc's DC susceptance `b` as `BA_Matrix` uses it and its DC phase-shift injection
-`b·α` from PNM (`arc_dc_shift_injection`, or the topology sequence's at a scheduled step),
+`b·α` from PNM (`arc_dc_shift_injection`, or the topology sequence's under a time-varying topology),
 the offset the PTDF models subtract. A phase-controlled circuit takes its
 `PhaseShifterAngle` variable as `α`.
 """
@@ -2701,11 +2701,11 @@ function _add_angle_difference_rows!(
     return
 end
 
-# Whether an entry that can conduct on the arc limits its angle difference. Without a schedule
-# that is the arc's own entry; under a topology sequence it is also any member of a parallel
-# group, which an outage of the other members leaves alone on the arc. The answer does not
-# depend on the schedule's values, so the rows of every window share one axis.
-_may_limit_angle_difference(rep::RepresentativeBranch, ::NoTopologySchedule) =
+# Whether an entry that can conduct on the arc limits its angle difference. With a static
+# topology that is the arc's own entry; under a topology sequence it is also any member of a
+# parallel group, which an outage of the other members leaves alone on the arc. The answer
+# does not depend on the branch statuses, so the rows of every window share one axis.
+_may_limit_angle_difference(rep::RepresentativeBranch, ::StaticTopology) =
     _constrains_angle_difference(rep.branch)
 _may_limit_angle_difference(rep::RepresentativeBranch, ::PNM.TopologySequence) =
     _may_limit_angle_difference(rep.branch)
@@ -2737,7 +2737,7 @@ end
 _step_angle_limits(rep::RepresentativeBranch, ts::StepTopology, time_steps) =
     _per_step(t -> _angle_limits_at(rep, ts, t), _AngleStepLimits, ts, time_steps)
 
-_angle_limits_at(rep::RepresentativeBranch, ::NoTopologySchedule, ::Int) =
+_angle_limits_at(rep::RepresentativeBranch, ::StaticTopology, ::Int) =
     _angle_step_limits(rep.branch)
 
 function _angle_limits_at(rep::RepresentativeBranch, ts::PNM.TopologySequence, t::Int)

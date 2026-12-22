@@ -32,31 +32,47 @@ _carries_schedule(device::PSY.Device) =
 
 """
     scheduled_components(model)
-    scheduled_components(template, sys, catalog)
+    scheduled_components(template, catalog)
 
-The available components whose status can change during the model's time steps, as a
-[`ScheduledComponents`](@ref): those with a schedule the template reads, and the AC branches
-that an event model can take out.
+The available components with a schedule the template reads.
 """
-scheduled_components(model::IOM.AbstractOptimizationModel) = scheduled_components(
-    get_template(model),
-    get_system(model),
-    IOM.get_schedule_catalog!(model),
-)
+scheduled_components(model::IOM.AbstractOptimizationModel) =
+    scheduled_components(get_template(model), IOM.get_schedule_catalog!(model))
 
 function scheduled_components(
     template::PowerOperationsProblemTemplate,
-    sys::PSY.System,
     catalog::IOM.ScheduleCatalog,
 )
-    components = PSY.Component[
+    return PSY.Component[
         c for c in IOM.get_candidates(catalog) if
         PSY.get_available(c) && _reads_schedule(template, c)
     ]
-    _for_each_event_branches(template, sys) do branches, _
-        append!(components, branches)
+end
+
+"""
+    time_varying_branches(model)
+    time_varying_branches(template, sys, scheduled)
+
+The AC branches whose status can change during the model's time steps, as a
+[`TimeVaryingBranches`](@ref): those in `scheduled`, a [`scheduled_components`](@ref) result,
+and those that an event model can take out.
+"""
+time_varying_branches(model::IOM.AbstractOptimizationModel) = time_varying_branches(
+    get_template(model),
+    get_system(model),
+    scheduled_components(model),
+)
+
+function time_varying_branches(
+    template::PowerOperationsProblemTemplate,
+    sys::PSY.System,
+    scheduled::Vector{PSY.Component},
+)
+    branches = PSY.ACTransmission[c for c in scheduled if c isa PSY.ACTransmission]
+    _for_each_event_branches(template, sys) do event_branches, _
+        append!(branches, event_branches)
     end
-    return ScheduledComponents(components)
+    return TimeVaryingBranches(branches)
 end
 
 _has_branch_status_schedule(switch::PSY.DiscreteControlledACBranch) =
@@ -503,10 +519,8 @@ function fill_component_status_parameters!(
     components::Vector{PSY.Component},
     initial_time::Dates.DateTime,
 )
-    branches, injectors = compute_component_statuses(
-        filter(_carries_schedule, components),
-        status_window(container, initial_time),
-    )
+    branches, injectors =
+        compute_component_statuses(components, status_window(container, initial_time))
     _write_status_parameters!(container, BranchStatusParameter, branches)
     _write_status_parameters!(container, InjectorStatusParameter, injectors)
     return
@@ -574,7 +588,7 @@ function IOM.update_model_parameters!(
     _has_status_parameters(container) || return
     fill_component_status_parameters!(
         container,
-        get_scheduled_components(scheduled_components(model)),
+        scheduled_components(model),
         IOM.get_current_time(model),
     )
     return
@@ -587,12 +601,12 @@ _is_status_parameter_key(::ParameterKey{<:ComponentStatusParameter}) = true
 _is_status_parameter_key(::IOM.OptimizationContainerKey) = false
 
 """
-Add the status parameters of the components in `scheduled` that have a schedule. Existing
+Add the status parameters of `scheduled`, a [`scheduled_components`](@ref) result. Existing
 parameters are kept on a rebuild.
 """
 function construct_component_status_parameters!(
     container::OptimizationContainer,
-    scheduled::ScheduledComponents,
+    scheduled::Vector{PSY.Component},
 )
     _has_status_components(scheduled) || return
     # Statuses are stored in vectors indexed by the step itself.
@@ -600,14 +614,14 @@ function construct_component_status_parameters!(
     _has_status_parameters(container) && return
     fill_component_status_parameters!(
         container,
-        get_scheduled_components(scheduled),
+        scheduled,
         get_initial_time(get_settings(container)),
     )
     return
 end
 
-_has_status_components(scheduled::ScheduledComponents) =
-    any(_is_status_component, get_scheduled_components(scheduled))
+_has_status_components(scheduled::Vector{PSY.Component}) =
+    any(_is_status_component, scheduled)
 
 _is_status_component(::PSY.Branch) = true
 _is_status_component(::PSY.StaticInjection) = true

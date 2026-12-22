@@ -147,7 +147,7 @@ _out_by_step(n, steps, items) = [
     end for t in 1:n
 ]
 
-# The network formulations that follow a topology schedule.
+# The network formulations that follow a time-varying topology.
 const _TOPOLOGY_NETWORKS = (PTDFNetworkModel, DCPNetworkModel)
 
 _n_steps(model) = length(IOM.get_time_steps(IOM.get_optimization_container(model)))
@@ -277,20 +277,26 @@ _schedule_catalog(sys) =
     IOM.ScheduleCatalog(PSY.get_system_uuid(sys), IOM.schedule_candidates(sys))
 
 # Uses a template with every device type in the schedule tests and no event models.
-_scheduled_outages(sys, catalog = _schedule_catalog(sys)) =
-    POM.scheduled_components(get_thermal_dispatch_template_network(), sys, catalog)
+_scheduled_components(sys, catalog = _schedule_catalog(sys)) =
+    POM.scheduled_components(get_thermal_dispatch_template_network(), catalog)
 
-# The Ybus of `sys` with `closed_switches` closed and the buses of the scheduled branches kept,
-# as a prebuilt source built with the schedules has them.
-function _scheduled_ybus(
+_time_varying_branches(sys, catalog = _schedule_catalog(sys)) = POM.time_varying_branches(
+    get_thermal_dispatch_template_network(),
     sys,
-    scheduled = _scheduled_outages(sys);
-    closed_switches = POM.get_scheduled_switches(scheduled),
+    _scheduled_components(sys, catalog),
+)
+
+# The Ybus of `sys` with `closed_switches` closed and the buses of the time-varying branches
+# kept, as a prebuilt source built with the schedules has them.
+function _time_varying_ybus(
+    sys,
+    time_varying = _time_varying_branches(sys);
+    closed_switches = POM.get_scheduled_switches(time_varying),
 )
     return PNM.Ybus(
         sys;
         closed_switches = closed_switches,
-        irreducible_components = POM._scheduled_branch_selector(scheduled),
+        irreducible_components = POM._time_varying_branch_selector(time_varying),
     )
 end
 

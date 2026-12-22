@@ -233,7 +233,7 @@ end
 
 _shift_injection_at(
     network_reduction::PNM.NetworkReductionData,
-    ::NoTopologySchedule,
+    ::StaticTopology,
     arc::Tuple{Int, Int},
     ::Int,
 ) = PNM.arc_dc_shift_injection(network_reduction, arc)
