@@ -170,7 +170,7 @@ end
     @test isfile(joinpath(variables_dir, "ActivePowerVariable__ThermalStandard.csv"))
 end
 
-@testset "System bundle carries the parameters and a time-series cost resolves" begin
+@testset "System bundle has no time series and loads without them" begin
     c_sys5 = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
     gen = first(get_components(PSY.ThermalStandard, c_sys5))
     # c_sys5_uc's own forecasts are `Deterministic`, 2 windows of 24 hourly steps starting at
@@ -220,12 +220,8 @@ end
         output_dir,
         IOM.make_system_dirname(PSY.get_system_uuid(IOM.get_system(model))),
     )
-    # Assert on the document, not the directory: a directory's mtime does not reliably
-    # change when a file inside it is rewritten.
     sys_document = joinpath(sys_dir, PSY.SYSTEM_DOCUMENT_FILE)
-    @test isfile(sys_document)
-    @test isfile(joinpath(sys_dir, PSY.TIME_SERIES_FILE))
-    @test isfile(joinpath(sys_dir, PSY.TIME_SERIES_FILE * ".sqlite"))
+    @test readdir(sys_dir) == [PSY.SYSTEM_DOCUMENT_FILE]
 
     # Re-solving into an existing directory rewrites the bundle.
     stale = joinpath(sys_dir, "stale.txt")
@@ -236,55 +232,20 @@ end
     @test mtime(sys_document) > mtime_before
     @test !isfile(stale)
 
-    # Parameters are in the sidecar, as InfraStore rows.
-    store = POM.open_parameter_store(joinpath(sys_dir, PSY.TIME_SERIES_FILE))
-    fuel_param = POM.read_parameter_array(
-        store, IOM.ParameterKey(POM.FuelCostParameter, PSY.ThermalStandard),
+    (reader, name, _) = open_outputs_entry(model)
+    (fuel, axis_names) = IS.read_dataset(
+        reader, name, "FuelCostParameter__ThermalStandard"; execution = 1,
     )
-    @test haskey(fuel_param, PSY.get_name(gen))
-    POM.close_parameter_store!(store)
+    rows = vec(IS.get_labels(IS.read_axis_data(reader, name, axis_names[2])))
+    @test fuel[:, only(findall(==(PSY.get_name(gen)), rows))] == fuel_window_1
 
-    # `time_series_read_only = true` gets refused by the rebuild below (`build!` needs a
-    # writable System), so this bundle is reopened writable, per the task fallback.
-    restored = PSY.from_file(sys_dir)
-    gen2 = get_component(PSY.ThermalStandard, restored, PSY.get_name(gen))
-    # The cost copy is re-windowed to the run: the model's single window, not the System's two.
-    @test TimeSeries.values(PSY.get_energy_input_cost(gen2)) == fuel_window_1
-    @test_throws Exception PSY.get_energy_input_cost(
-        gen2;
-        start_time = init_time + Dates.Hour(24),
-    )
-    # ThermalStandardUnitCommitment gives ThermalStandard only a FuelCostParameter (not an
-    # input-recast type); the input recast in this run lands on PowerLoad's
-    # ActivePowerTimeSeriesParameter instead, exercised by the rebuild-equality check below.
-    @test [IS.get_name(md) for md in IS.list_time_series_metadata(gen2)] == ["fuel_cost"]
+    restored = PSY.from_file(sys_dir; read_time_series_data = false)
     @test length(collect(get_components(PSY.ThermalStandard, restored))) ==
           length(collect(get_components(PSY.ThermalStandard, c_sys5)))
-
-    # The point of the recast: the same template rebuilt from the restored System reproduces
-    # the run's parameters. Build status is not evidence (a missing series is a silent skip),
-    # so compare every input parameter's realized values and the objective.
-    rebuilt = DecisionModel(template, restored; optimizer = HiGHS_optimizer)
-    @test build!(rebuilt; output_dir = mktempdir(; cleanup = true)) ==
-          IOM.ModelBuildStatus.BUILT
-    original_params = IOM.read_parameters(IOM.get_optimization_container(model))
-    rebuilt_params = IOM.read_parameters(IOM.get_optimization_container(rebuilt))
-    input_keys = [
-        k for (k, pc) in IOM.get_parameters(IOM.get_optimization_container(model)) if
-        POM.is_input_parameter(k, pc)
-    ]
-    @test !isempty(input_keys)
-    for k in input_keys
-        @test haskey(rebuilt_params, k)
-        @test axes(rebuilt_params[k]) == axes(original_params[k])
-        @test rebuilt_params[k].data == original_params[k].data
-    end
-    @test solve!(rebuilt) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-    @test isapprox(
-        JuMP.objective_value(IOM.get_jump_model(IOM.get_optimization_container(rebuilt))),
-        JuMP.objective_value(IOM.get_jump_model(IOM.get_optimization_container(model)));
-        rtol = 1e-6,
-    )
+    gen2 = get_component(PSY.ThermalStandard, restored, PSY.get_name(gen))
+    @test_throws ArgumentError PSY.get_energy_input_cost(gen2)
+    @test_throws r"read_time_series_data = false" PSY.get_energy_input_cost(gen2)
+    @test_throws r"read_time_series_data = false" PSY.from_file(sys_dir)
 
     output_dir_no_write = mktempdir(; cleanup = true)
     model_no_write = DecisionModel(
@@ -575,12 +536,11 @@ end
     @test any(contains.(exported, "ProductionCostExpression"))
 end
 
-# Execution 1 of `dataset_name` equals the store's values of `key`, matched by row label.
-function _artifact_matches(a, store, model_name, dataset_name, key, initial_time)
+# Execution 1 of `dataset_name` equals the solver's values of `array`, matched by row label.
+function _artifact_matches(a, model_name, dataset_name, array)
     (values, axis_names) = IS.read_dataset(a, model_name, dataset_name; execution = 1)
     rows = vec(IS.get_labels(IS.read_axis_data(a, model_name, axis_names[2])))
-    raw = IOM.read_outputs(store, key; index = initial_time)
-    return values ≈ permutedims(raw[rows, :].data)
+    return values ≈ permutedims(JuMP.value.(array[rows, :]).data)
 end
 
 function _dataset_entry(a, model_name, dataset_name, entry_type, entity_axis)
@@ -609,15 +569,12 @@ end
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = path) == IOM.ModelBuildStatus.BUILT
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-    store = IOM.get_store(model)
-    initial_time = IOM.get_initial_time(model)
-    power_key = IOM.VariableKey(ActivePowerVariable, ThermalStandard)
-
-    (a, name, entry) = open_model_outputs(model)
+    (a, name, entry) = open_outputs_entry(model)
     @test IS.get_settings(entry)["network_resolution"] == "system"
-    @test _artifact_matches(
-        a, store, name, "ActivePowerVariable__ThermalStandard", power_key, initial_time,
+    power = IOM.get_variable(
+        IOM.get_optimization_container(model), ActivePowerVariable, ThermalStandard,
     )
+    @test _artifact_matches(a, name, "ActivePowerVariable__ThermalStandard", power)
     _test_dataset_units(
         a, name, "ActivePowerVariable__ThermalStandard", "ActivePowerVariable",
         "ThermalStandard", IS.SU, "ActivePower", "pu",
@@ -637,7 +594,7 @@ end
     @test IS.validate_components(a, name, sys.data) === nothing
 end
 
-@testset "Outputs write failure fails the run" begin
+@testset "An outputs directory that cannot be written fails the solve" begin
     output_dir = mktempdir(; cleanup = true)
     model = DecisionModel(
         get_thermal_dispatch_template_network(),
@@ -645,11 +602,86 @@ end
         optimizer = HiGHS_optimizer,
     )
     @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.BUILT
-    mkpath(joinpath(output_dir, "outputs.h5", "blocker"))
-    @test solve!(model) == IOM.RunStatus.FAILED
+    chmod(output_dir, 0o555)
+    status = try
+        solve!(model)
+    finally
+        chmod(output_dir, 0o755)
+    end
+    @test status == IOM.RunStatus.FAILED
     log = read(joinpath(output_dir, IOM.PROBLEM_LOG_FILENAME), String)
     @test occursin("Decision Problem solve failed", log)
-    @test occursin(joinpath(output_dir, "outputs.h5"), log)
+    @test !isfile(joinpath(output_dir, "outputs.h5"))
+end
+
+# c_sys5 thermal dispatch with Alta fixed far above the total load, so the balance is
+# infeasible at step 1.
+function _infeasible_dispatch_model(; kwargs...)
+    model = DecisionModel(
+        get_thermal_dispatch_template_network(),
+        PSB.build_system(PSITestSystems, "c_sys5");
+        optimizer = HiGHS_optimizer,
+        kwargs...,
+    )
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    power = IOM.get_variable(
+        IOM.get_optimization_container(model), ActivePowerVariable, ThermalStandard,
+    )
+    JuMP.fix(power["Alta", 1], 100.0; force = true)
+    return model
+end
+
+const _INFEASIBLE_STATUSES = (Int(MOI.INFEASIBLE), Int(MOI.INFEASIBLE_OR_UNBOUNDED))
+
+@testset "A failed standalone solve leaves a FAILED file with its bundle" begin
+    model = _infeasible_dispatch_model()
+    @test solve!(model) == IOM.RunStatus.FAILED
+    (reader, _, _) = open_outputs_entry(model)
+    @test IS.get_status(IS.get_document(reader)) == IS.Simulation.RunStatus.FAILED
+    sys_dir = joinpath(
+        IOM.get_output_dir(model),
+        IOM.make_system_dirname(PSY.get_system_uuid(IOM.get_system(model))),
+    )
+    @test readdir(sys_dir) == [PSY.SYSTEM_DOCUMENT_FILE]
+end
+
+@testset "A failed solve under allow_fails skips its execution" begin
+    model = _infeasible_dispatch_model(; allow_fails = true)
+    @test solve!(model) == IOM.RunStatus.FAILED
+    (reader, name, _) = open_outputs_entry(model)
+    @test IS.get_status(IS.get_document(reader)) ==
+          IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
+    dataset = "ActivePowerVariable__ThermalStandard"
+    @test IS.read_part_status(reader, name, dataset) == [IS.PartStatus.SKIPPED]
+    @test_throws r"ActivePowerVariable__ThermalStandard" IS.read_dataset(
+        reader, name, dataset,
+    )
+    stats = IS.read_table(reader, name, "optimizer_stats")
+    @test only(stats.termination_status) in _INFEASIBLE_STATUSES
+end
+
+@testset "compress_outputs writes the shuffle and deflate filters" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5")
+    expected = Dict(false => String[], true => ["shuffle", "deflate:3"])
+    power = Dict{Bool, Matrix{Float64}}()
+    for compress in (false, true)
+        model = DecisionModel(
+            get_thermal_dispatch_template_network(), sys; optimizer = HiGHS_optimizer,
+        )
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+        @test solve!(model; compress_outputs = compress) ==
+              IOM.RunStatus.SUCCESSFULLY_FINALIZED
+        (reader, name, entry) = open_outputs_entry(model)
+        datasets = IS.get_datasets(entry)
+        @test !isempty(datasets)
+        @test all(d -> IS.get_filters(d) == expected[compress], datasets)
+        (power[compress], _) = IS.read_dataset(
+            reader, name, "ActivePowerVariable__ThermalStandard"; execution = 1,
+        )
+    end
+    @test power[true] ≈ power[false]
 end
 
 @testset "Failed bundle build keeps the previous bundle" begin
@@ -1185,43 +1217,17 @@ end
     @test occursin("Network Model", out_html)
 end
 
-@testset "System bundle: overridden series name restores under that name; reduction aggregates warn" begin
-    # 1. Custom name. Build with the same system and device models as the first testset of
-    #    test_network_constructors_with_branch_rating_time_series.jl, which names the
-    #    BranchRatingTimeSeriesParameter series "branch_rating".
-    sys, template, rating_line = let
-        line_device_model = DeviceModel(
-            Line,
-            StaticBranch;
-            time_series_names = Dict(
-                BranchRatingTimeSeriesParameter => "branch_rating",
-            ),
-        )
-        sys = PSB.build_system(PSITestSystems, "c_sys5")
-        rating_factors = vcat([fill(x, 6) for x in [0.99, 0.98, 1.0, 0.95]]...)
-        add_branch_rating_time_series_to_system!(
-            sys,
-            ["1", "2", "6"],
-            2,
-            rating_factors;
-            initial_date = "2024-01-01",
-        )
-        template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
-        set_device_model!(template, line_device_model)
-        (sys, template, "1")
-    end
-    output_dir = mktempdir(; cleanup = true)
-    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
-    @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.BUILT
-    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-    sys_dir = joinpath(output_dir, IOM.make_system_dirname(PSY.get_system_uuid(sys)))
-    restored = PSY.from_file(sys_dir; time_series_read_only = true)
-    line2 = get_component(PSY.Line, restored, rating_line)
-    @test "branch_rating" in [IS.get_name(md) for md in IS.list_time_series_metadata(line2)]
-    IS.close!(IS.get_data_store(restored.data))
+@testset "System bundle of a reduced network loads without time series" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"))
+    rating_factors = vcat([fill(x, 6) for x in [0.99, 0.98, 1.0, 0.95]]...)
+    add_branch_rating_time_series_to_system!(
+        sys,
+        ["1", "2", "6"],
+        2,
+        rating_factors;
+        initial_date = "2024-01-01",
+    )
 
-    # 2. Reduction aggregates: labels that are not components are warned about, the bundle
-    #    still writes and loads. Use the DegreeTwoReduction setup from the same test file.
     template_nr = let
         nr = NetworkReduction[DegreeTwoReduction()]
         template_nr = get_thermal_dispatch_template_network(
@@ -1262,11 +1268,10 @@ end
     @test vec(IS.get_labels(bus_data)) == _bus_names(sys, retained)
     restored_nr = PSY.from_file(
         joinpath(output_dir_nr, IOM.make_system_dirname(PSY.get_system_uuid(sys)));
-        time_series_read_only = true,
+        read_time_series_data = false,
     )
     @test length(collect(get_components(PSY.Line, restored_nr))) ==
           length(collect(get_components(PSY.Line, sys)))
-    IS.close!(IS.get_data_store(restored_nr.data))
 end
 
 @testset "init_optimization_container! initial_time branches" begin

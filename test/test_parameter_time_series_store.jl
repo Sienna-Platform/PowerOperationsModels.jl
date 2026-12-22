@@ -375,9 +375,8 @@ end
 end
 
 @testset "a 1-step-horizon model with a forecast-backed cost still writes its outputs bundle" begin
-    # Exercises the real solve! -> parameter_store_from_model -> write_outputs_system_bundle!
-    # path (default system_to_file = true), not a direct call: a dangling association id for
-    # the verbatim-copied cost would make PSY.to_openapi's association_id_map remap throw here.
+    # The bundle keeps the cost's reference to its series but not the series, so it must load
+    # with `read_time_series_data = false`.
     c_sys5 = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
     gen = first(get_components(PSY.ThermalStandard, c_sys5))
     init_time = Dates.DateTime(2024, 1, 1)
@@ -427,11 +426,11 @@ end
         output_dir,
         IOM.make_system_dirname(PSY.get_system_uuid(IOM.get_system(model))),
     )
-    @test isfile(joinpath(sys_dir, PSY.SYSTEM_DOCUMENT_FILE))
+    @test readdir(sys_dir) == [PSY.SYSTEM_DOCUMENT_FILE]
 
-    restored = PSY.from_file(sys_dir; time_series_read_only = true)
+    restored = PSY.from_file(sys_dir; read_time_series_data = false)
     gen2 = get_component(PSY.ThermalStandard, restored, PSY.get_name(gen))
-    @test TimeSeries.values(PSY.get_energy_input_cost(gen2)) == fuel_window_1
+    @test_throws r"read_time_series_data = false" PSY.get_energy_input_cost(gen2)
 end
 
 @testset "copy_cost_time_series! copies exactly the keys the costs hold" begin

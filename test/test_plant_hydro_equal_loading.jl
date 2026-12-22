@@ -515,7 +515,7 @@ end
     end
 
     @test solve!(model) == IS.Simulation.RunStatus.SUCCESSFULLY_FINALIZED
-    (reader, name, entry) = open_model_outputs(model)
+    (reader, name, entry) = open_outputs_entry(model)
     dataset = IS.get_dataset(entry, "UnitGroupLoadingVariable__HydroPowerPlant")
     @test IS.get_axis_names(dataset) == ["execution", "unit_groups", "horizon"]
     data = IS.read_axis_data(reader, name, "unit_groups")

@@ -98,7 +98,7 @@ end
 
 # The values and the dataset of `key_name` in the outputs file of `model`.
 function _water_units_dataset(model, key_name::String)
-    (reader, name, entry) = open_model_outputs(model)
+    (reader, name, entry) = open_outputs_entry(model)
     dataset = IS.get_dataset(entry, key_name)
     (data, _) = IS.read_dataset(reader, name, key_name; execution = 1)
     return (vec(data), dataset)

@@ -14,7 +14,7 @@ end
     sys = _c_sys5_uc()
     model = _ptdf_model(sys)
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-    (reader, name, entry) = open_model_outputs(model)
+    (reader, name, entry) = open_outputs_entry(model)
     @test IS.get_settings(entry)["network_resolution"] == "nodal"
     @test IS.has_attachment(entry, "network_factors")
     factors = IS.open_attachment(_read_factors, reader, name, "network_factors")
@@ -46,7 +46,7 @@ end
     ]
     model = _ptdf_model(sys; template = _sc_template())
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-    (reader, name, entry) = open_model_outputs(model)
+    (reader, name, entry) = open_outputs_entry(model)
     @test IS.has_attachment(entry, "network_factors")
     factors = IS.open_attachment(_read_factors, reader, name, "network_factors")
     @test sort(PMC.registered_outage_ids(factors)) == sort(parse.(Int, ids))

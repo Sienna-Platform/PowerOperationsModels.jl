@@ -1137,7 +1137,7 @@ end
     container = IOM.get_optimization_container(model)
     time_steps = IOM.get_time_steps(container)
     step_hours = IOM.get_resolution(model) / Dates.Hour(1)
-    (reader, name, entry) = open_model_outputs(model)
+    (reader, name, entry) = open_outputs_entry(model)
     datasets = IS.get_datasets(entry)
     nonzero = 0
     for (meta, bound) in (("G1_lb", "lower"), ("G1_ub", "upper"))

@@ -229,7 +229,7 @@ end
           IOM.ModelBuildStatus.BUILT
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     sys = IOM.get_system(model)
-    (reader, name, entry) = open_model_outputs(model)
+    (reader, name, entry) = open_outputs_entry(model)
     constraints = IOM.get_constraints(model)
     service = PSY.get_component(PSY.Service, sys, "Reserve4")
     key = IOM.ConstraintKey(

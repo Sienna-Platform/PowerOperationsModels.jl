@@ -80,7 +80,7 @@ import PowerOutputSchemas
     model = _ptdf_model(_c_sys5_uc())
     @test IOM.output_document_check(model) === PowerOutputSchemas.check_power_convention
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-    (_, _, entry) = open_model_outputs(model)
+    (_, _, entry) = open_outputs_entry(model)
     @test !isnothing(entry)
 end
 
@@ -217,7 +217,7 @@ end
             @test Set(typeof.(members)) == Set([PSY.Line, PSY.TwoWindingTransformer])
 
             @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-            (reader, name, entry) = open_model_outputs(model)
+            (reader, name, entry) = open_outputs_entry(model)
             sys = IOM.get_system(model)
             member_ids = union(
                 component_ids(sys, PSY.Line, ["2"]),
@@ -264,7 +264,7 @@ end
     end
 
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-    (reader, name, entry) = open_model_outputs(model)
+    (reader, name, entry) = open_outputs_entry(model)
     dataset_name = IOM.encode_key_as_string(key) * "__ThreeWindingTransformer"
     dataset = IS.get_dataset(entry, dataset_name)
     @test IS.get_axis_names(dataset) ==

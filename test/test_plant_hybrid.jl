@@ -731,7 +731,7 @@ end
     sys, plant = _plant_system(; thermal = false, reserves = true, out_max = 1000.0,
         in_max = 1000.0)
     model = _solve(_plant_template(POM.CopperPlateNetworkModel, sys; reserves = true), sys)
-    (reader, name, entry) = open_model_outputs(model)
+    (reader, name, entry) = open_outputs_entry(model)
     plants = IS.read_axis_data(reader, name, "HybridPowerPlant")
     @test vec(IS.get_ids(plants)) == [IS.get_id(plant)]
     @test vec(IS.get_labels(plants)) == [PSY.get_name(plant)]

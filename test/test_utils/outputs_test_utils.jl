@@ -118,7 +118,7 @@ end
 Open the outputs file of the solved `model` with its document check. Return the reader, the
 name of the model's entry, and the entry.
 """
-function open_model_outputs(model)
+function open_outputs_entry(model)
     reader = IS.open_outputs_reader(
         IOM.get_output_dir(model);
         check = IOM.output_document_check(model),

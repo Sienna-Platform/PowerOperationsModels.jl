@@ -180,21 +180,13 @@ function _progress_meter_enabled()
            (get(ENV, "RUNNING_SIENNA_TESTS", nothing) != "true")
 end
 
-# Called `run_impl!` in PSI (lived in emulation_model.jl).
 function execute_emulation!(
-    model::EmulationModel;
-    optimizer = nothing,
+    model::EmulationModel,
+    w::IS.OutputsWriter,
+    desc::IOM.ModelOutputsDescription;
     enable_progress_bar = _progress_meter_enabled(),
-    kwargs...,
 )
-    IOM._pre_solve_model_checks(model, optimizer)
-    IOM.check_output_traits(model)
-    internal = get_internal(model)
-    executions = IOM.get_executions(internal)
-    # Temporary check. Needs better way to manage re-runs of the same model
-    if internal.execution_count > 0
-        error("Call build! again")
-    end
+    executions = IOM.get_executions(model)
     prog_bar = ProgressMeter.Progress(executions; enabled = enable_progress_bar)
     initial_time = get_initial_time(model)
     for execution in 1:executions
@@ -203,14 +195,8 @@ function execute_emulation!(
             # and initial conditions between executions. That logic lives in IOM's
             # emulation_model.jl and is invoked by PSI during simulation. Standalone
             # emulation in POM does not update between steps.
-            IOM.solve_model!(model)
             current_time = initial_time + (execution - 1) * get_resolution(model)
-            write_outputs!(get_store(model), model, execution, current_time)
-            IOM.write_optimizer_stats!(
-                get_store(model),
-                get_optimizer_stats(model),
-                execution,
-            )
+            _solve_and_write_outputs!(w, desc, model, execution, execution, current_time)
             IOM.advance_execution_count!(model)
             ProgressMeter.update!(
                 prog_bar,
@@ -218,6 +204,16 @@ function execute_emulation!(
                 showvalues = [(:Execution, execution)],
             )
         end
+    end
+    return
+end
+
+# Runs before `run!` opens the outputs file, which removes the previous run's outputs.
+function _check_emulation_runnable(model::EmulationModel, optimizer)
+    IOM._pre_solve_model_checks(model, optimizer)
+    # Temporary check. Needs better way to manage re-runs of the same model
+    if IOM.get_execution_count(model) > 0
+        error("Call build! again")
     end
     return
 end
@@ -239,6 +235,7 @@ keyword arguments to that function.
   - `enable_progress_bar::Bool`: Enables/Disable progress bar printing
   - `export_optimization_problem::Bool`: If true, serialize the model to a file to allow re-execution later.
   - `store_system_in_outputs::Bool = true`: If true, stores the system as JSON in the outputs HDF5 file.
+  - `compress_outputs::Bool = false`: If true, write the datasets of the outputs file with the HDF5 `shuffle` and `deflate:3` filters.
 
 # Examples
 
@@ -256,6 +253,7 @@ function run!(
     export_optimization_problem = true,
     enable_progress_bar = _progress_meter_enabled(),
     store_system_in_outputs = true,
+    compress_outputs::Bool = false,
     kwargs...,
 )
     if store_system_in_outputs
@@ -279,20 +277,23 @@ function run!(
         IOM.PROBLEM_LOG_FILENAME,
         file_mode,
     )
+    optimizer = get(kwargs, :optimizer, nothing)
     try
         Logging.with_logger(logger) do
             try
-                IOM.initialize_storage!(
-                    get_store(model),
-                    get_optimization_container(model),
-                    IOM.get_store_params(model),
-                )
+                _check_emulation_runnable(model, optimizer)
+                IOM.initialize_storage!(model)
                 TimerOutputs.@timeit RUN_OPERATION_MODEL_TIMER "Run" begin
-                    execute_emulation!(
-                        model;
-                        enable_progress_bar = enable_progress_bar,
-                        kwargs...,
+                    desc = IOM.describe_model_outputs(
+                        model,
+                        IOM.get_executions(model);
+                        compress_outputs = compress_outputs,
                     )
+                    IOM.open_model_outputs(model, desc, producer_info()) do w
+                        execute_emulation!(
+                            model, w, desc; enable_progress_bar = enable_progress_bar,
+                        )
+                    end
                     IOM.set_run_status!(model, RunStatus.SUCCESSFULLY_FINALIZED)
                 end
                 if export_optimization_problem
@@ -304,7 +305,6 @@ function run!(
                     outputs = OptimizationProblemOutputs(model)
                     serialize_outputs(outputs, IOM.get_output_dir(model))
                     export_problem_outputs && export_outputs(outputs)
-                    _write_outputs_artifacts!(model)
                 end
                 @info "\n$(RUN_OPERATION_MODEL_TIMER)\n"
             catch e

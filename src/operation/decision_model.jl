@@ -196,6 +196,7 @@ keyword arguments to that function.
   - `disable_timer_outputs = false` : Enable/Disable timing outputs
   - `export_optimization_problem::Bool = true`: If true, serialize the model to a file to allow re-execution later.
   - `store_system_in_outputs::Bool = true`: If true, stores the system as JSON in the outputs HDF5 file.
+  - `compress_outputs::Bool = false`: If true, write the datasets of the outputs file with the HDF5 `shuffle` and `deflate:3` filters.
 
 # Examples
 
@@ -212,6 +213,7 @@ function solve!(
     disable_timer_outputs = false,
     export_optimization_problem = true,
     store_system_in_outputs = true,
+    compress_outputs::Bool = false,
     kwargs...,
 )
     build_if_not_already_built!(
@@ -236,33 +238,32 @@ function solve!(
     try
         Logging.with_logger(logger) do
             try
-                IOM.initialize_storage!(
-                    get_store(model),
-                    get_optimization_container(model),
-                    IOM.get_store_params(model),
-                )
+                IOM.initialize_storage!(model)
                 TimerOutputs.@timeit RUN_OPERATION_MODEL_TIMER "Solve" begin
                     IOM._pre_solve_model_checks(model, optimizer)
-                    IOM.check_output_traits(model)
-                    IOM.solve_model!(model)
-                    current_time = get_initial_time(model)
-                    write_outputs!(get_store(model), model, current_time, current_time)
-                    IOM.write_optimizer_stats!(
-                        get_store(model),
-                        get_optimizer_stats(model),
-                        current_time,
+                    desc = IOM.describe_model_outputs(
+                        model,
+                        1;
+                        compress_outputs = compress_outputs,
                     )
-                end
-                if export_optimization_problem
-                    TimerOutputs.@timeit RUN_OPERATION_MODEL_TIMER "Serialize" begin
-                        serialize_optimization_model(model)
+                    current_time = get_initial_time(model)
+                    IOM.open_model_outputs(model, desc, producer_info()) do w
+                        _solve_and_write_outputs!(
+                            w, desc, model, 1, current_time, current_time,
+                        )
                     end
                 end
-                TimerOutputs.@timeit RUN_OPERATION_MODEL_TIMER "Outputs processing" begin
-                    outputs = OptimizationProblemOutputs(model)
-                    serialize_outputs(outputs, IOM.get_output_dir(model))
-                    export_problem_outputs && export_outputs(outputs)
-                    _write_outputs_artifacts!(model)
+                if IOM.get_run_status(model) == RunStatus.SUCCESSFULLY_FINALIZED
+                    if export_optimization_problem
+                        TimerOutputs.@timeit RUN_OPERATION_MODEL_TIMER "Serialize" begin
+                            serialize_optimization_model(model)
+                        end
+                    end
+                    TimerOutputs.@timeit RUN_OPERATION_MODEL_TIMER "Outputs processing" begin
+                        outputs = OptimizationProblemOutputs(model)
+                        serialize_outputs(outputs, IOM.get_output_dir(model))
+                        export_problem_outputs && export_outputs(outputs)
+                    end
                 end
                 @info "\n$(RUN_OPERATION_MODEL_TIMER)\n"
             catch e

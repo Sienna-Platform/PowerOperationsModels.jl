@@ -561,7 +561,7 @@ end
           IOM.ModelBuildStatus.BUILT
     @test isempty(_km_meaning_failures(model))
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-    (_, _, outputs_model) = open_model_outputs(model)
+    (_, _, outputs_model) = open_outputs_entry(model)
     dataset_names = [IS.get_name(d) for d in IS.get_datasets(outputs_model)]
     @test any(occursin("StorageTotalReserveConstraint", n) for n in dataset_names)
 end

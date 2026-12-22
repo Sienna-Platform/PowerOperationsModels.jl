@@ -1057,7 +1057,7 @@ end
     @test isempty(IOM.output_part_rows(model, range_key, 1).rows)
 
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-    (reader, name, entry) = open_model_outputs(model)
+    (reader, name, entry) = open_outputs_entry(model)
     @test IS.get_labels(IS.get_axis(reader, name, "steam_turbine_part")) == ["duct_firing"]
     key = IOM.ExpressionKey(FuelCostExpression, PSY.CombinedCycleBlock)
     dataset_name = IOM.encode_key_as_string(key) * "__ThermalStandard"

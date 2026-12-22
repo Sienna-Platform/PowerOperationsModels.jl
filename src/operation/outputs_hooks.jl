@@ -528,14 +528,28 @@ function IOM.write_output_attachment!(
     return
 end
 
-"Write the outputs-system bundle and the model outputs of a solved `model`."
-function _write_outputs_artifacts!(model::_PowerOperationModel)
-    sys = IOM.get_system(model)
-    sys_dir = joinpath(
-        IOM.get_output_dir(model),
-        IOM.make_system_dirname(PSY.get_system_uuid(sys)),
-    )
-    _write_outputs_bundle!(model, sys, sys_dir)
-    IOM.write_model_outputs!(model, producer_info())
+"""
+Solve `model` once and write execution `index` of the outputs file open in `w`. A solve that
+failed under `allow_fails` marks the execution skipped and writes no store values, which a
+failed model cannot provide. `store_index` indexes the model store: the initial time of a
+decision model, the execution of an emulation model.
+"""
+function _solve_and_write_outputs!(
+    w::IS.OutputsWriter,
+    desc::IOM.ModelOutputsDescription,
+    model::_PowerOperationModel,
+    index::Int,
+    store_index::Union{IOM.DecisionModelIndexType, IOM.EmulationModelIndexType},
+    timestamp::Dates.DateTime,
+)
+    IOM.solve_model!(model)
+    if IOM.get_run_status(model) == RunStatus.SUCCESSFULLY_FINALIZED
+        IOM.write_solve_outputs!(w, desc, model, index)
+        store = get_store(model)
+        write_outputs!(store, model, store_index, timestamp)
+        IOM.write_optimizer_stats!(store, get_optimizer_stats(model), store_index)
+    else
+        IOM.write_failed_solve_outputs!(w, desc, model, index)
+    end
     return
 end
