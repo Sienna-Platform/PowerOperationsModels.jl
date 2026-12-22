@@ -293,6 +293,32 @@ end
     @test occursin("$(nameof(P)) for Sundance, window $(first(initial_times)), step 5", log)
 end
 
+@testset "A stored -0.0 is the enum value 0" begin
+    commitment = CommitmentStatusTimeSeriesParameter()
+    status = OperationalStatusTimeSeriesParameter()
+    @test IOM.unwrap_for_param(commitment, -0.0, ()) ==
+          IOM.unwrap_for_param(commitment, 0.0, ())
+    @test IOM.unwrap_for_param(status, -0.0, ()) == IOM.unwrap_for_param(status, 0.0, ())
+
+    # Both series store -0.0 wherever their enum value is 0.
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
+    alta = get_component(ThermalStandard, sys, "Alta")
+    initial_times = collect(PSY.get_forecast_initial_times(sys))
+    zeros_as_negative(values) = [iszero(v) ? -0.0 : v for v in Float64.(Int.(values))]
+    for (ts_name, values) in (
+        ("status", _schedule(OS.ONLINE, OS.OFFLINE, 7:12)),
+        ("commitment_status", fill(CM.UNCOMMITTED, 24)),
+    )
+        data = SortedDict(it => zeros_as_negative(values) for it in initial_times)
+        PSY.add_time_series!(sys, alta, Deterministic(ts_name, data, Hour(1)))
+    end
+    model = _status_uc_model(sys)
+    @test first(_build_status_model(model)) == ModelBuildStatus.BUILT
+    ub = _status_constraint(model, OperationalStatusConstraint)
+    @test [JuMP.normalized_rhs(ub["Alta", t]) == 0.0 for t in 1:24] ==
+          [t in 7:12 for t in 1:24]
+end
+
 @testset "Series of the same names at another resolution are not the model's series" begin
     # Alta also carries half-hourly series of both names. They contradict each other, and
     # they would force Alta off at every step.
