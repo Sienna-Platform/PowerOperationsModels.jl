@@ -75,6 +75,14 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
     end
     foreach(_check_converter_ac_control, values(template.devices))
     foreach(m -> _check_reservoir_level_data_types(m, system), values(template.devices))
+    foreach(m -> _check_hydro_subsystem_links(m, system), values(template.devices))
+    check_combined_cycle_plant_model(
+        system, get_plant_models(template), get_device_models(template))
+    warn_unmodeled_unit_groups(system, get_plant_models(template))
+    warn_unmodeled_hybrid_plants(system, get_plant_models(template))
+    for plant_model in values(get_plant_models(template))
+        validate_plant_model(plant_model, system, get_device_models(template))
+    end
 
     # Runs before branch models are dropped, so a dropped model is rejected too.
     model_has_branch_filters = false
@@ -119,6 +127,8 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
     _check_contributing_devices(template)
     _check_security_constrained_network(template.branches, network_model)
     _check_security_constrained_reserves(get_service_models(template), network_model)
+    check_hybrid_members_in_contingency_reserves(
+        system, get_plant_models(template), get_service_models(template))
     _check_security_constrained_phase_control(template.branches, network_model)
     _check_voltage_regulation_conflicts!(template, system, network_model)
     _check_branch_rating_time_series_formulation!(template.branches, system)
@@ -148,10 +158,10 @@ _check_converter_ac_control(::DeviceModel) = nothing
 _check_reservoir_level_data_types(::DeviceModel, ::PSY.System) = nothing
 
 function _check_reservoir_level_data_types(
-    ::DeviceModel{<:PSY.HydroReservoir, F},
+    model::DeviceModel{<:PSY.HydroReservoir, F},
     sys::PSY.System,
 ) where {F <: Union{HydroEnergyModelReservoir, HydroWaterModelReservoir}}
-    for d in get_available_reservoirs(sys)
+    for d in get_available_components(model, sys)
         _check_level_data_type(d, F, "")
     end
     return
@@ -188,6 +198,65 @@ function _check_level_data_type(
             $(data_type), but $(nameof(F)) supports only $(join(supported, ", ")). \
             Change the reservoir's level_data_type (and its level data to match) or use \
             a formulation that supports $(data_type).",
+        ),
+    )
+end
+
+#################################################################################
+# HydroTurbine and HydroReservoir links across subsystems
+#################################################################################
+
+_check_hydro_subsystem_links(::DeviceModel, ::PSY.System) = nothing
+
+# Turbine flows exist only for head reservoirs in the model subsystem.
+function _check_hydro_subsystem_links(
+    model::DeviceModel{<:PSY.HydroTurbine, <:HydroTurbineWaterFormulation},
+    sys::PSY.System,
+)
+    subsystem = get_subsystem(model)
+    isnothing(subsystem) && return
+    for turbine in get_available_components(model, sys)
+        for reservoir in PSY.get_connected_head_reservoirs(sys, turbine)
+            PSY.get_available(reservoir) || continue
+            _check_same_subsystem(sys, subsystem, turbine, reservoir)
+        end
+    end
+    return
+end
+
+# Reservoir balances read the flow or power of every linked turbine.
+function _check_hydro_subsystem_links(
+    model::DeviceModel{
+        <:PSY.HydroReservoir,
+        <:Union{HydroEnergyModelReservoir, HydroWaterModelReservoir},
+    },
+    sys::PSY.System,
+)
+    subsystem = get_subsystem(model)
+    isnothing(subsystem) && return
+    for reservoir in get_available_components(model, sys)
+        upstream = PSY.get_upstream_turbines(reservoir)
+        for turbine in vcat(upstream, PSY.get_downstream_turbines(reservoir))
+            PSY.get_available(turbine) || continue
+            _check_same_subsystem(sys, subsystem, reservoir, turbine)
+        end
+    end
+    return
+end
+
+function _check_same_subsystem(
+    sys::PSY.System,
+    subsystem::AbstractString,
+    modeled::PSY.Component,
+    linked::PSY.Component,
+)
+    PSY.is_assigned_to_subsystem(sys, linked, subsystem) && return
+    throw(
+        IS.ConflictingInputsError(
+            "$(nameof(typeof(modeled))) $(PSY.get_name(modeled)) in subsystem \
+            $(subsystem) is linked to $(nameof(typeof(linked))) $(PSY.get_name(linked)), \
+            which is not in that subsystem. Add $(PSY.get_name(linked)) to subsystem \
+            $(subsystem) or remove the link.",
         ),
     )
 end
@@ -605,15 +674,6 @@ function _check_scheduled_component(converter::PSY.InterconnectingConverter)
         IS.ConflictingInputsError(
             "InterconnectingConverter $(PSY.get_name(converter)) carries a schedule, but \
              converter formulations are not covered by injector statuses.",
-        ),
-    )
-end
-
-function _check_scheduled_component(hybrid::PSY.HybridSystem)
-    throw(
-        IS.ConflictingInputsError(
-            "HybridSystem $(PSY.get_name(hybrid)) carries a schedule, but hybrid \
-             subcomponents are not covered by injector statuses.",
         ),
     )
 end

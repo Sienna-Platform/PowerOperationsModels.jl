@@ -109,7 +109,7 @@ function _controlled_sys14(
     control_limits = _default_control_limits(objective),
     alpha = nothing,
 )
-    sys = PSB.build_system(PSITestSystems, "c_sys14")
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys14"))
     name = TRANSFORMER_NAMES[circuit_index]
     transformer = PSY.get_component(PSY.TwoWindingTransformer, sys, name)
     circuit = PSY.get_circuit(transformer)
@@ -150,7 +150,7 @@ reactive flow to the load value whatever the tap does — no reactive control ob
 would be satisfiable.
 """
 function _sys5_with_3w()
-    sys = PSB.build_system(PSITestSystems, "c_sys5_ml")
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_ml"))
     busD = PSY.get_component(PSY.ACBus, sys, "nodeD")
     PSY.set_voltage_limits!(busD, (min = 0.9 * u"CU", max = 1.1 * u"CU"))
 
@@ -161,8 +161,7 @@ function _sys5_with_3w()
             name = name,
             available = true,
             bustype = PSY.ACBusTypes.PQ,
-            angle = 0.0,
-            magnitude = 1.0,
+            voltage_setpoint = 1.0,
             voltage_limits = (min = 0.9, max = 1.1),
             base_voltage = 230.0,
             area = PSY.get_area(busD),
@@ -200,8 +199,8 @@ function _sys5_with_3w()
                 available = true,
                 status = PSY.OperationalStates.ONLINE,
                 bus = bus,
-                active_power = 0.8 * active_max,
-                reactive_power = 0.0,
+                active_power_setpoint = 0.8 * active_max,
+                reactive_power_setpoint = 0.0,
                 rating = 0.5,
                 prime_mover_type = PSY.PrimeMovers.ST,
                 fuel = PSY.ThermalFuels.COAL,
@@ -255,8 +254,6 @@ function _tie_t3w_terminal!(sys::PSY.System, k::Int)
         PSY.Line(;
             name = "Line_Bus3WT_$k",
             available = true,
-            active_power_flow = 0.0,
-            reactive_power_flow = 0.0,
             arc = PSY.Arc(;
                 from = PSY.get_bus(sys, T3W_TERMINALS[k]),
                 to = PSY.get_component(PSY.ACBus, sys, "nodeD"),

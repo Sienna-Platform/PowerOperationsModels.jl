@@ -54,9 +54,9 @@ pf_input_keys(::PFS.PSSEExporter) = [
     :voltage_angle_export,
     :voltage_magnitude_export,
 ]
-# The two-terminal HVDC flows feed every `PowerFlowData` solve. They go to `bus_hvdc_net_power`
-# (see `pf_contribution` in pf_data_update.jl). `update_pf_data!` clears that array before it
-# writes.
+# The two-terminal HVDC flows feed every `PowerFlowData` solve. They go to the HVDC array of
+# their type (see `pf_contribution` in pf_data_update.jl). `update_pf_data!` clears those arrays
+# before it writes.
 pf_input_keys_hvdc_pst(::PFS.PowerFlowData) =
     [:active_power_hvdc_pst_from_to, :active_power_hvdc_pst_to_from]
 
@@ -214,7 +214,8 @@ _add_two_terminal_elements_map!(
 """
 Adds mappings for two-terminal elements (HVDC components) that connect the power flow
 outputs (from → to, to → from) to the mappings for all component types. Their outputs are
-added as bus injections in the `PowerFlowData` as a simplified representation.
+added as bus injections in the `PowerFlowData` as a simplified representation. AC data maps
+only the generic lines, because the AC solve models LCC and VSC lines itself.
 """
 function _add_two_terminal_elements_map!(
     sys::PSY.System,
@@ -222,13 +223,17 @@ function _add_two_terminal_elements_map!(
     available_keys::Vector{Pair{OptimizationContainerKey, Any}},
     input_key_map::Dict{Symbol, <:Dict{OptimizationContainerKey, <:Dict}},
 )
-    for element_type in (PSY.TwoTerminalHVDC,)
+    _warn_unused_hvdc_flows(pf_data, available_keys)
+    element_types = Set{DataType}()
+    for comp in PSY.get_available_components(PSY.TwoTerminalHVDC, sys)
+        _pf_takes_hvdc_flow(pf_data, typeof(comp)) || continue
+        push!(element_types, typeof(comp))
         # A two-terminal element whose from and to resolve to one bus would collapse its
         # from_to/to_from injections onto the same row; guard against that here.
-        for comp in PSY.get_available_components(element_type, sys)
-            @assert PSY.get_number(PSY.get_from_bus(comp)) !=
-                    PSY.get_number(PSY.get_to_bus(comp)) "Two-terminal $(PSY.get_name(comp)) maps from and to to the same bus"
-        end
+        @assert PSY.get_number(PSY.get_from_bus(comp)) !=
+                PSY.get_number(PSY.get_to_bus(comp)) "Two-terminal $(PSY.get_name(comp)) maps from and to to the same bus"
+    end
+    for element_type in element_types
         for (category, side) in zip(
             [:active_power_hvdc_pst_from_to, :active_power_hvdc_pst_to_from],
             [Val(:from), Val(:to)],
@@ -260,7 +265,65 @@ function _add_two_terminal_elements_map!(
             merge!(category_map, pf_data_opt_container_map)
         end
     end
+    _check_hvdc_arrays_fully_written(sys, pf_data, input_key_map)
     return
+end
+
+# The AC solve models LCC and VSC lines from their System data, so it does not take the flows
+# of their device models.
+function _warn_unused_hvdc_flows(
+    pf_data::PFS.PowerFlowData,
+    available_keys::Vector{Pair{OptimizationContainerKey, Any}},
+)
+    unused = Set{DataType}()
+    for (key, _) in available_keys
+        component_type = get_component_type(key)
+        _pf_ignores_hvdc_flow(pf_data, component_type) && push!(unused, component_type)
+    end
+    isempty(unused) && return
+    names = join(sort!([string(nameof(T)) for T in unused]), ", ")
+    @warn "Power flow in the loop solves the $names lines from their System data and " *
+          "does not use their optimized flows."
+    return
+end
+
+_pf_ignores_hvdc_flow(::PFS.PowerFlowData, ::Type) = false
+_pf_ignores_hvdc_flow(
+    pf_data::PFS.PowerFlowData,
+    ::Type{T},
+) where {T <: PSY.TwoTerminalHVDC} = !_pf_takes_hvdc_flow(pf_data, T)
+
+# `update_pf_data!` clears each HVDC array that the optimized flows write, so every available
+# line that the array holds must have an optimized flow.
+function _check_hvdc_arrays_fully_written(
+    sys::PSY.System,
+    pf_data::PFS.PowerFlowData,
+    input_key_map::Dict{Symbol, <:Dict{OptimizationContainerKey, <:Dict}},
+)
+    written = Dict{DataType, Set{String}}()
+    for category in pf_input_keys_hvdc_pst(pf_data)
+        haskey(input_key_map, category) || continue
+        for (key, names) in input_key_map[category]
+            union!(get!(Set{String}, written, get_component_type(key)), keys(names))
+        end
+    end
+    roles = Set(_hvdc_role(T) for T in keys(written))
+    unwritten = String[]
+    for comp in PSY.get_available_components(PSY.TwoTerminalHVDC, sys)
+        T = typeof(comp)
+        _hvdc_role(T) in roles || continue
+        PSY.get_name(comp) in get(written, T, Set{String}()) && continue
+        push!(unwritten, "$(nameof(T)) $(PSY.get_name(comp))")
+    end
+    isempty(unwritten) && return
+    throw(
+        ArgumentError(
+            "Power flow in the loop takes the optimized flows of HVDC lines that share a " *
+            "bus power array with lines that have none: " *
+            "$(join(unwritten, ", ")). Model these lines, or none of the lines that share " *
+            "their array.",
+        ),
+    )
 end
 
 # Does this power flow container compute aux variable `T`? Drives registration

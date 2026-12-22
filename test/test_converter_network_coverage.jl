@@ -478,10 +478,8 @@ function _vsc_lpacc_sys(;
         name = get_name(line),
         available = true,
         arc = get_arc(line),
-        active_power_flow = 0.0,
         rating = 2.0,
         g = 50.0 * s_base / v_dc^2,
-        dc_current = 0.0,
         dc_control_from = dc_control_from,
         ac_control_from = ac_control_from,
         _vsc_setpoint_kwargs(

@@ -25,11 +25,11 @@ reactive_to_active_ratio(d::PSY.RenewableGen, ::Type{FixedOutput}) = _reactive_t
 time_series_quantity(::Type{<:TimeSeriesParameter}, ::PSY.RenewableGen, ::Type{<:AbstractRenewableFormulation}) = :ActivePower
 
 function _reactive_to_active_ratio(d::PSY.RenewableGen)
-    pf = PSY.get_power_factor(d)
+    pf = _mode_setpoint(PSY.get_power_factor_setpoint(d), "power_factor_setpoint", d)
     if !_is_valid_power_factor(pf)
         throw(
             IS.ConflictingInputsError(
-                "$(nameof(typeof(d))) $(PSY.get_name(d)) has power_factor = $(pf), so \
+                "$(nameof(typeof(d))) $(PSY.get_name(d)) has power_factor_setpoint = $(pf), so \
                 its reactive-to-active power ratio is undefined. The power factor must \
                 be nonzero and in [-1, 1].",
             ),
@@ -46,15 +46,17 @@ get_multiplier_value(::Type{<:AbstractPiecewiseLinearBreakpointParameter}, ::PSY
 objective_function_multiplier(::Type{ActivePowerVariable}, ::Type{<:AbstractRenewableDispatchFormulation})=OBJECTIVE_FUNCTION_POSITIVE
 #! format: on
 
-get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{<:PSY.RenewableGen},
+    ::Type{<:AbstractRenewableFormulation},
     ::IOM.AbstractOptimizationModel,
-    ::DeviceModel{T, <:AbstractRenewableFormulation},
-) where {T <: PSY.RenewableGen} = DeviceModel(T, RenewableFullDispatch)
+) = RenewableFullDispatch
 
-get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{<:PSY.RenewableGen},
+    ::Type{FixedOutput},
     ::IOM.AbstractOptimizationModel,
-    ::DeviceModel{T, FixedOutput},
-) where {T <: PSY.RenewableGen} = DeviceModel(T, FixedOutput)
+) = FixedOutput
 
 function get_min_max_bounds(
     device::PSY.RenewableGen,

@@ -33,8 +33,6 @@ function _add_open_switch!(sys, name, arc)
     switch = PSY.DiscreteControlledACBranch(;
         name = name,
         available = true,
-        active_power_flow = 0.0,
-        reactive_power_flow = 0.0,
         arc = arc,
         r = 0.0,
         x = 0.0,
@@ -634,7 +632,7 @@ function _add_hvdc_line!(sys, name, arc)
     hvdc = PSY.TwoTerminalGenericHVDCLine(;
         name = name,
         available = true,
-        active_power_flow = 0.0,
+        active_power_setpoint = 0.0,
         rating = 2.0,
         rating_from = 2.0,
         rating_to = 2.0,
@@ -807,8 +805,6 @@ function _c_sys14_with_resistive_line_beside_trans4()
         input_basis = u"CU",
         name = "resistive",
         available = true,
-        active_power_flow = 0.0,
-        reactive_power_flow = 0.0,
         arc = PSY.get_arc(trans4),
         r = 0.05,
         x = 0.0,

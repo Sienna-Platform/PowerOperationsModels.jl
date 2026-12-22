@@ -4,6 +4,7 @@ module PowerOperationsModels
 # Package imports
 #################################################################################
 import Dates
+import HDF5
 import Random
 import InfrastructureSystems
 import InfrastructureSystems: @assert_op, TableFormat
@@ -17,6 +18,7 @@ import PowerNetworkMatrices: PTDF, VirtualPTDF
 # after `using PowerOperationsModels` (re-export to POM users)
 import PowerNetworkMatrices:
     RadialReduction, DegreeTwoReduction, WardReduction, ZeroImpedanceBranchReduction
+import PowerOutputSchemas
 import PowerSystems
 import PowerSystems: get_component, @u_str, PerUnit
 import PrettyTables
@@ -221,13 +223,16 @@ using InfrastructureOptimizationModels # TODO: use explicit imports.
 import InfrastructureOptimizationModels:
     ProductionCostExpression,
     FuelConsumptionExpression,
+    HeatConsumptionExpression,
+    EnergyInputConsumptionExpression,
     ConstituentCostExpression,
     FuelCostExpression,
     StartUpCostExpression,
     ShutDownCostExpression,
     FixedCostExpression,
     VOMCostExpression,
-    CurtailmentCostExpression
+    CurtailmentCostExpression,
+    HeatCostExpression
 
 # Note: add_feedforward_arguments!, add_feedforward_constraints!,
 # get_default_on_variable, get_default_off_variable are defined in POM, not IOM
@@ -252,6 +257,7 @@ include("core/constraints.jl")
 include("core/auxiliary_variables.jl")
 include("core/parameters.jl")
 include("core/formulations.jl")
+include("core/plant_model.jl")
 include("core/bilinear_configs.jl")
 include("core/network_formulations.jl")
 include("core/topology_schedule.jl")
@@ -260,6 +266,7 @@ include("core/problem_template.jl")
 include("core/feedforward_interface.jl")
 include("feedforward/feedforwards.jl")
 include("core/initial_conditions.jl")
+include("core/output_traits.jl")
 
 include("event_models/event_model.jl")
 include("event_models/event_traits.jl")
@@ -276,6 +283,7 @@ include("common_models/objective_function.jl")
 # add_param_container.jl: moved into IOM
 include("common_models/add_parameters.jl")
 include("common_models/lhs_parameters.jl")
+include("common_models/initial_values.jl")
 include("common_models/min_active_power.jl")
 include("common_models/component_statuses.jl")
 include("common_models/topology.jl")
@@ -306,6 +314,8 @@ include("initial_conditions/update_initial_conditions.jl")
 # Device Models - Static Injectors
 include("static_injector_models/thermal_generation.jl")
 include("static_injector_models/thermalgeneration_constructor.jl")
+include("static_injector_models/logical_generation.jl")
+include("static_injector_models/logicalgeneration_constructor.jl")
 include("static_injector_models/renewable_generation.jl")
 include("static_injector_models/renewablegeneration_constructor.jl")
 include("static_injector_models/electric_loads.jl")
@@ -319,6 +329,13 @@ include("static_injector_models/shunt_constructor.jl")
 include("utils/psy_utils.jl")
 include("static_injector_models/hydro_generation.jl")
 include("static_injector_models/hydrogeneration_constructor.jl")
+include("plant_models/plant_constructor.jl")
+include("plant_models/hydro_plant.jl")
+include("plant_models/hydro_plant_constructor.jl")
+include("plant_models/combined_cycle.jl")
+include("plant_models/combined_cycle_constructor.jl")
+include("plant_models/hybrid_plant.jl")
+include("plant_models/hybrid_plant_constructor.jl")
 
 # Energy Storage Models
 include("energy_storage_models/storage_models.jl")
@@ -363,10 +380,6 @@ include("services_models/transmission_interface.jl")
 include("services_models/services_constructor.jl")
 include("services_models/security_constrained_injectors.jl")
 
-# Hybrid System Models (after services_models since they share reserve infrastructure)
-include("hybrid_system_models/hybrid_systems.jl")
-include("hybrid_system_models/hybridsystem_constructor.jl")
-
 # Two-Terminal HVDC Models
 include("twoterminal_hvdc_models/TwoTerminalDC_branches.jl")
 include("twoterminal_hvdc_models/voltage_control_vsc_models.jl")
@@ -388,6 +401,9 @@ include("operation/build_problem.jl")
 include("operation/parameter_time_series_store.jl")
 include("initial_conditions/initialization.jl")
 include("operation/template_validation.jl")
+include("operation/outputs_hooks.jl")
+include("operation/outputs_key_meaning.jl")
+include("operation/outputs_index.jl")
 include("operation/decision_model.jl")
 include("operation/emulation_model.jl")
 
@@ -420,7 +436,7 @@ export get_expression_multiplier
 export get_multiplier_value
 export add_power_flow_data!
 export power_flow_evaluations
-export get_initial_conditions_device_model
+export initialization_formulation
 export add_reserve_variables!
 
 #################################################################################
@@ -711,7 +727,6 @@ export PostGeneratorContingencyFlowSlackLowerBound
 ######## Hydro Formulations ########
 export HydroDispatchRunOfRiver
 export HydroCommitmentRunOfRiver
-export HydroWaterFactorModel
 export HydroWaterModelReservoir
 export HydroTurbineBilinearDispatch
 export HydroTurbineWaterLinearDispatch
@@ -724,13 +739,19 @@ export HydroPumpEnergyCommitment
 
 ######## Hydro Variables ########
 export WaterSpillageVariable
+export HydroEnergySpillageVariable
 export HydroEnergyShortageVariable
 export HydroEnergySurplusVariable
 export HydroWaterShortageVariable
 export HydroWaterSurplusVariable
+export HydroWaterVolumeShortageVariable
+export HydroWaterVolumeSurplusVariable
+export ReservoirVolumeTargetShortageVariable
+export ReservoirEnergyTargetShortageVariable
 export HydroReservoirHeadVariable
 export HydroReservoirVolumeVariable
 export HydroTurbineFlowRateVariable
+export UnitGroupLoadingVariable
 export HydroBalanceShortageVariable
 export HydroBalanceSurplusVariable
 export HydroBudgetSlackVariable
@@ -743,12 +764,15 @@ export HydroEnergyOutput
 export EnergyTargetTimeSeriesParameter
 export EnergyBudgetTimeSeriesParameter
 export WaterTargetTimeSeriesParameter
+export WaterVolumeTargetTimeSeriesParameter
 export WaterBudgetTimeSeriesParameter
 export InflowTimeSeriesParameter
+export HydroEnergyInflowTimeSeriesParameter
 export OutflowTimeSeriesParameter
-export EnergyCapacityTimeSeriesParameter
 export ReservoirTargetParameter
 export ReservoirLimitParameter
+export ReservoirVolumeTargetParameter
+export ReservoirVolumeLimitParameter
 export HydroUsageLimitParameter
 export WaterLevelBudgetParameter
 
@@ -758,6 +782,7 @@ export InitialReservoirVolume
 ######## Hydro Constraints #######
 export EnergyTargetConstraint
 export WaterTargetConstraint
+export WaterVolumeTargetConstraint
 export ActivePowerPumpReservationConstraint
 export HydroPumpReservationCommitmentConstraint
 export ActivePowerPumpVariableLimitsConstraint
@@ -765,21 +790,25 @@ export EnergyCapacityTimeSeriesLimitsConstraint
 export EnergyBudgetConstraint
 export WaterBudgetConstraint
 export ReservoirLevelLimitConstraint
-export ReservoirLevelTargetConstraint
+export ReservoirVolumeLimitConstraint
 export TurbinePowerOutputConstraint
+export TurbineFlowLimitConstraint
 export ReservoirHeadToVolumeConstraint
 export ReservoirInventoryConstraint
 export FeedForwardWaterLevelBudgetConstraint
 export FeedforwardEnergyTargetConstraint
 export FeedforwardIntegralLimitConstraint
+export FeedforwardVolumeTargetConstraint
+export FeedforwardVolumeLimitConstraint
 export FeedForwardHydroUsageLimitConstraint
+export UnitCommitmentOrderConstraint
+export EqualUnitLoadingConstraint
 
 ####### Hydro Expressions ########
 export HydroServedReserveUpExpression
 export HydroServedReserveDownExpression
 export TotalHydroPowerReservoirIncoming
 export TotalHydroPowerReservoirOutgoing
-export TotalSpillagePowerReservoirIncoming
 export TotalHydroFlowRateReservoirIncoming
 export TotalHydroFlowRateReservoirOutgoing
 export TotalSpillageFlowRateReservoirIncoming
@@ -803,16 +832,18 @@ export StorageEnergyOutput
 
 # constraints
 export EnergyBalanceConstraint
+export HydroCascadeEnergyBalanceConstraint
 export StateofChargeLimitsConstraint
 export StateofChargeTargetConstraint
-export HybridEnergyTargetConstraint
 export StorageCyclingCharge
 export StorageCyclingDischarge
 export StorageRegularizationConstraintCharge
 export StorageRegularizationConstraintDischarge
 export ReserveCoverageConstraint
+export ReserveCoverageConstraintPerStep
 export ReserveCoverageConstraintEndOfPeriod
 export ReserveCompleteCoverageConstraint
+export ReserveCompleteCoverageConstraintPerPoint
 export ReserveCompleteCoverageConstraintEndOfPeriod
 export ReserveDeploymentPowerConstraint
 export ReserveCompleteDeploymentPowerConstraint
@@ -829,38 +860,12 @@ export TotalReserveOffering
 export EnergyLimitParameter
 export EnergyTargetParameter
 
-######## Hybrid System Formulations ########
-export AbstractHybridFormulation
-export AbstractHybridFormulationWithReserves
-export HybridDispatchWithReserves
-
-# Reserve / constraint marker traits used to parametrize hybrid + storage families.
+# Reserve marker traits used to parametrize the storage and hybrid plant families.
 export ReserveScale, UnscaledReserve, DeployedReserve
 export ReserveSide, DischargeSide, ChargeSide
 
-# variables
-export HybridEnergyShortageVariable
-export HybridEnergySurplusVariable
-export HybridRenewableActivePower
-export HybridRenewableReserveVariable
-export HybridStorageReservation
-export HybridThermalActivePower
-export HybridThermalReserveVariable
-
-# expressions
-
-# constraints
-export HybridEnergyAssetBalanceConstraint
-export HybridRenewableActivePowerLimitConstraint
-export HybridRenewableReserveLimitConstraint
-export HybridReserveAssignmentConstraint
-export HybridReserveBalanceConstraint
-export HybridStorageBalanceConstraint
-export HybridThermalReserveLimitConstraint
-
-# parameters
-export HybridElectricLoadTimeSeriesParameter
-export HybridRenewableActivePowerTimeSeriesParameter
+######## Hybrid Plant ########
+export HybridPCCReserveVariable
 
 #################################################################################
 # Exports - Constraint Types (defined in core/constraints.jl)
@@ -954,7 +959,28 @@ export ShutDownCostExpression
 export FixedCostExpression
 export VOMCostExpression
 export CurtailmentCostExpression
+export PlantModel
+export set_plant_model!
+export get_plant_models
+export construct_plant!
+export AbstractPlantFormulation
+export SharedHRSGHeatBalance
+export HRSGHeatAllocationVariable
+export DuctFiringVariable
+export DuctFiringSegmentVariable
+export HRSGHeatBalanceConstraint
+export SteamHeatDrawConstraint
+export SteamHeatOnlyRangeConstraint
+export DuctFiringLimitConstraint
+export DuctFiringSegmentConstraint
+export CombinedCycleCommitmentConstraint
+export EqualUnitLoading
+export SharedInterconnection
+export InterconnectionBalanceConstraint,
+    InterconnectionStatusConstraint, InterconnectionReserveConstraint
 export FuelConsumptionExpression
+export HeatConsumptionExpression
+export HeatCostExpression
 export ActivePowerRangeExpressionLB
 export ActivePowerRangeExpressionUB
 export PostContingencyBranchFlow
@@ -1009,6 +1035,15 @@ export ThermalMultiStartUnitCommitment
 export ThermalCompactUnitCommitment
 export ThermalBasicCompactUnitCommitment
 export ThermalCompactDispatch
+
+# Logical Generation Unit Formulations
+export AbstractLogicalUnitFormulation
+export AbstractLogicalUnitDispatch
+export AbstractLogicalUnitCommitment
+export LogicalUnitBasicDispatch
+export LogicalUnitStandardDispatch
+export LogicalUnitBasicCommitment
+export LogicalUnitStandardCommitment
 
 # Load Formulations
 export StaticPowerLoad

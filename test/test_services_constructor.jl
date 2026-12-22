@@ -694,6 +694,38 @@ end
           IOM.ModelBuildStatus.BUILT
 end
 
+@testset "NonSpinningReserve: a must-run contributor sells no offline reserve" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
+    must_run = get_component(ThermalStandard, sys, "Park City")
+    other = get_component(ThermalStandard, sys, "Sundance")
+    nspin = OfflineReserve(;
+        name = "NSPIN", available = true, time_frame = 30.0, requirement = 0.5,
+    )
+    add_service!(sys, nspin, PSY.Device[must_run, other])
+    PSY.set_commitment_mode!(must_run, PSY.CommitmentModes.MUST_RUN)
+    template = get_thermal_standard_uc_template()
+    set_service_model!(template, ServiceModel(OfflineReserve, NonSpinningReserve))
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    key = IOM.ComponentPairKey{ThermalStandard, OfflineReserve}
+    con = IOM.get_constraint(container, IOM.ConstraintKey(POM.ReservePowerConstraint, key))
+    var_r = IOM.get_variable(container, ActivePowerReserveVariable, key)
+    on = IOM.get_variable(container, POM.OnVariable, ThermalStandard)
+    for t in IOM.get_time_steps(container)
+        row = con[("NSPIN", "Park City", t)]
+        @test JuMP.normalized_coefficient(row, var_r[("NSPIN", "Park City", t)]) == 1.0
+        @test JuMP.normalized_rhs(row) == 0.0
+        # The committable contributor keeps its commitment-gated row.
+        @test JuMP.normalized_coefficient(
+            con[("NSPIN", "Sundance", t)],
+            on["Sundance", t],
+        ) > 0
+    end
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+end
+
 @testset "Test NonSpinningReserve from Hydro Commitment" begin
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy"))
     hydros = collect(get_components(HydroDispatch, sys))
@@ -1398,8 +1430,8 @@ end
     transform_single_time_series!(sys_rts_da, Hour(24), Hour(1))
     interchange1 = AreaInterchange(;
         name = "interchange1_2",
+        scheduled_transfer = 100.0,
         available = true,
-        active_power_flow = 100.0,
         flow_limits = (from_to = 1.0, to_from = 1.0),
         from_area = get_component(Area, sys_rts_da, "1"),
         to_area = get_component(Area, sys_rts_da, "2"),
@@ -1407,8 +1439,8 @@ end
     )
     interchange2 = AreaInterchange(;
         name = "interchange1_3",
+        scheduled_transfer = 100.0,
         available = true,
-        active_power_flow = 100.0,
         flow_limits = (from_to = 1.0, to_from = 1.0),
         from_area = get_component(Area, sys_rts_da, "1"),
         to_area = get_component(Area, sys_rts_da, "3"),
@@ -1416,8 +1448,8 @@ end
     )
     interchange3 = AreaInterchange(;
         name = "interchange3_2",
+        scheduled_transfer = 100.0,
         available = true,
-        active_power_flow = 100.0,
         flow_limits = (from_to = 1.0, to_from = 1.0),
         from_area = get_component(Area, sys_rts_da, "3"),
         to_area = get_component(Area, sys_rts_da, "2"),
@@ -1494,8 +1526,8 @@ end
     transform_single_time_series!(sys_rts_da, Hour(24), Hour(1))
     interchange1 = AreaInterchange(;
         name = "interchange1_2",
+        scheduled_transfer = 100.0,
         available = true,
-        active_power_flow = 100.0,
         flow_limits = (from_to = 1.0, to_from = 1.0),
         from_area = get_component(Area, sys_rts_da, "1"),
         to_area = get_component(Area, sys_rts_da, "2"),
@@ -1503,8 +1535,8 @@ end
     )
     interchange2 = AreaInterchange(;
         name = "interchange1_3",
+        scheduled_transfer = 100.0,
         available = true,
-        active_power_flow = 100.0,
         flow_limits = (from_to = 1.0, to_from = 1.0),
         from_area = get_component(Area, sys_rts_da, "1"),
         to_area = get_component(Area, sys_rts_da, "3"),
@@ -1512,8 +1544,8 @@ end
     )
     interchange3 = AreaInterchange(;
         name = "interchange3_2",
+        scheduled_transfer = 100.0,
         available = true,
-        active_power_flow = 100.0,
         flow_limits = (from_to = 1.0, to_from = 1.0),
         from_area = get_component(Area, sys_rts_da, "3"),
         to_area = get_component(Area, sys_rts_da, "2"),
@@ -2557,8 +2589,8 @@ end
     transform_single_time_series!(sys_rts_da, Hour(24), Hour(1))
     interchange1 = AreaInterchange(;
         name = "interchange1_2",
+        scheduled_transfer = 100.0,
         available = true,
-        active_power_flow = 100.0,
         flow_limits = (from_to = 1.0, to_from = 1.0),
         from_area = get_component(Area, sys_rts_da, "1"),
         to_area = get_component(Area, sys_rts_da, "2"),
@@ -2566,8 +2598,8 @@ end
     )
     interchange2 = AreaInterchange(;
         name = "interchange1_3",
+        scheduled_transfer = 100.0,
         available = true,
-        active_power_flow = 100.0,
         flow_limits = (from_to = 1.0, to_from = 1.0),
         from_area = get_component(Area, sys_rts_da, "1"),
         to_area = get_component(Area, sys_rts_da, "3"),

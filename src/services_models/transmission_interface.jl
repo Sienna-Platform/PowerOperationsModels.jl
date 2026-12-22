@@ -25,12 +25,11 @@ function get_default_attributes(
     return Dict{String, Any}()
 end
 
-function get_initial_conditions_service_model(
+initialization_formulation(
+    ::Type{<:PSY.TransmissionInterface},
+    ::Type{MaxInterfaceFlow},
     ::IOM.AbstractOptimizationModel,
-    model::ServiceModel{T, MaxInterfaceFlow},
-) where {T <: PSY.TransmissionInterface}
-    return ServiceModel(T, MaxInterfaceFlow; time_series_names = get_time_series_names(model))
-end
+) = MaxInterfaceFlow
 
 # `add_parameters!` errors on a service without the time series, so filter first.
 function _add_interface_limit_parameters!(

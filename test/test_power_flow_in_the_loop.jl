@@ -309,8 +309,6 @@ end
                 l = Line(;
                     name = get_name(line) * "_$i",
                     available = true,
-                    active_power_flow = 0.0,
-                    reactive_power_flow = 0.0,
                     arc = get_arc(line),
                     r = real(split_impedance),
                     x = imag(split_impedance),
@@ -359,8 +357,6 @@ end
     bs = PSY.DiscreteControlledACBranch(;
         name = get_name(line),
         available = true,
-        active_power_flow = 0.0,
-        reactive_power_flow = 0.0,
         arc = get_arc(line),
         r = 0.0,
         x = 0.0,
@@ -542,8 +538,8 @@ end
 end
 
 # `lookup_value` returns raw JuMP values in the model (system-base, PU) unit system, and
-# `bus_hvdc_net_power` is likewise PU, so the HVDC comparisons below are PU-vs-PU (no base
-# conversion). HVDC injections live in PowerFlows' dedicated `bus_hvdc_net_power` channel,
+# `bus_generic_hvdc_power` is likewise PU, so the HVDC comparisons below are PU-vs-PU (no base
+# conversion). HVDC injections live in PowerFlows' dedicated `bus_generic_hvdc_power` channel,
 # not the generic `bus_active_power_injections`.
 _pf_hvdc_data(container) =
     get_inner_data(only(values(get_evaluation_data(container))))
@@ -553,7 +549,7 @@ function _hvdc_flow(container, V, name)
 end
 
 @testset "DC PF in the loop uses optimized HVDC flow, not the stale system seed" begin
-    # PowerFlows seeds bus_hvdc_net_power from the stored flow and the DC solve never
+    # PowerFlows seeds bus_generic_hvdc_power from the stored flow and the DC solve never
     # repopulates it, so PSI must send the optimized flow in for DC. Seed a stale flow, then
     # assert the channel tracks the per-timestep optimized flow (from = -flow, to = +flow,
     # lossless).
@@ -562,7 +558,7 @@ end
     from = get_from(get_arc(hvdc))
     to = get_to(get_arc(hvdc))
     set_loss!(hvdc, PSY.LossCurve(LinearCurve(0.0), PSY.CU))
-    set_active_power_flow!(hvdc, 0.5 * u"SU")   # a stale system seed the optimization won't reproduce
+    set_active_power_setpoint!(hvdc, 0.5 * u"SU")   # a stale system seed the optimization won't reproduce
 
     template = PowerOperationsProblemTemplate(
         NetworkModel(PTDFNetworkModel);
@@ -586,13 +582,13 @@ end
     bus_lookup = PFS.get_bus_lookup(data)
 
     @test isapprox(
-        data.bus_hvdc_net_power[bus_lookup[get_number(to)], :],
+        PFS.get_bus_generic_hvdc_power(data)[bus_lookup[get_number(to)], :],
         flow;
         atol = 1e-6,
         rtol = 0,
     )
     @test isapprox(
-        data.bus_hvdc_net_power[bus_lookup[get_number(from)], :],
+        PFS.get_bus_generic_hvdc_power(data)[bus_lookup[get_number(from)], :],
         -1 .* flow;
         atol = 1e-6,
         rtol = 0,
@@ -613,7 +609,7 @@ function _build_rts_hvdc_acpf_model(hvdc_formulation; loss = nothing, stored_flo
     from = get_from(get_arc(hvdc))
     to = get_to(get_arc(hvdc))
     isnothing(loss) || set_loss!(hvdc, loss)
-    isnothing(stored_flow) || set_active_power_flow!(hvdc, stored_flow * u"SU")
+    isnothing(stored_flow) || set_active_power_setpoint!(hvdc, stored_flow * u"SU")
     # remove components that impact total bus power at the HVDC line buses.
     injectors = collect(
         get_components(
@@ -656,14 +652,14 @@ end
     bus_lookup = PFS.get_bus_lookup(data)
 
     @test isapprox(
-        data.bus_hvdc_net_power[bus_lookup[get_number(from)], :],
+        PFS.get_bus_generic_hvdc_power(data)[bus_lookup[get_number(from)], :],
         -1 .* from_to;
         atol = 1e-9,
         rtol = 0,
     )
     @test all(data.bus_active_power_injections[bus_lookup[get_number(from)], :] .== 0.0)
     @test isapprox(
-        data.bus_hvdc_net_power[bus_lookup[get_number(to)], :],
+        PFS.get_bus_generic_hvdc_power(data)[bus_lookup[get_number(to)], :],
         -1 .* to_from;
         atol = 1e-9,
         rtol = 0,
@@ -685,13 +681,13 @@ end
     bus_lookup = PFS.get_bus_lookup(data)
 
     @test isapprox(
-        data.bus_hvdc_net_power[bus_lookup[get_number(from)], :],
+        PFS.get_bus_generic_hvdc_power(data)[bus_lookup[get_number(from)], :],
         -1 .* flow;
         atol = 1e-9,
         rtol = 0,
     )
     @test isapprox(
-        data.bus_hvdc_net_power[bus_lookup[get_number(to)], :],
+        PFS.get_bus_generic_hvdc_power(data)[bus_lookup[get_number(to)], :],
         flow;
         atol = 1e-9,
         rtol = 0,
@@ -700,7 +696,7 @@ end
     @test all(data.bus_active_power_injections[bus_lookup[get_number(to)], :] .== 0.0)
 end
 
-@testset "HVDC bus_hvdc_net_power is not double-counted (issue #1635)" begin
+@testset "Generic HVDC power is not double-counted" begin
     # PSI must zero the construction-time HVDC seed before writing the optimized flow, else the
     # stale value stacks on top. Set an unreproducible stored flow (a deliberately large 0.5 pu
     # that would be obvious if it leaked), assert the channel holds only the optimized flow.
@@ -715,13 +711,249 @@ end
     data = _pf_hvdc_data(container)
     bus_lookup = PFS.get_bus_lookup(data)
 
-    # bus_hvdc_net_power must equal ONLY the optimized flow (the stale seed was cleared).
+    # bus_generic_hvdc_power must equal ONLY the optimized flow (the stale seed was cleared).
     @test isapprox(
-        data.bus_hvdc_net_power[bus_lookup[get_number(to)], :],
+        PFS.get_bus_generic_hvdc_power(data)[bus_lookup[get_number(to)], :],
         flow;
         atol = 1e-9,
         rtol = 0,
     )
+end
+
+# One line of each two-terminal HVDC type, each parallel to an AC branch of the 14-bus
+# fixture: its LCC (buses 2-3), a generic line (4-5) and a VSC (9-14).
+function _sys14_with_hvdc_types()
+    sys = deepcopy(build_system(PSITestSystems, "c_sys14_hvdc_lcc"))
+    add_component!(
+        sys,
+        TwoTerminalGenericHVDCLine(;
+            name = "generic_4_5",
+            available = true,
+            active_power_flow = 0.3,
+            arc = Arc(get_bus(sys, 4), get_bus(sys, 5)),
+            rating = 1.0,
+            reactive_power_limits_from = (min = 0.0, max = 0.0),
+            reactive_power_limits_to = (min = 0.0, max = 0.0),
+            base_power = 100.0,
+            input_basis = u"CU",
+        ),
+    )
+    add_component!(
+        sys,
+        TwoTerminalVSCLine(;
+            name = "vsc_9_14",
+            available = true,
+            arc = Arc(get_bus(sys, 9), get_bus(sys, 14)),
+            active_power_flow = 0.4,
+            rating = 2.0,
+            g = 50.0,
+            rated_dc_voltage = 100.0,
+            dc_control_from = VSCDCControlModes.DC_VOLTAGE,
+            ac_control_from = VSCACControlModes.AC_REACTIVE_POWER,
+            dc_voltage_setpoint_from = 1.05,
+            power_factor_setpoint_from = 1.0,
+            dc_control_to = VSCDCControlModes.DC_POWER,
+            ac_control_to = VSCACControlModes.AC_REACTIVE_POWER,
+            dc_power_setpoint_to = 0.4,
+            power_factor_setpoint_to = 1.0,
+            input_basis = u"CU",
+        ),
+    )
+    return sys
+end
+
+function _hvdc_types_pf_model(sys, pf)
+    template = get_template_dispatch_with_network(
+        NetworkModel(PTDFNetworkModel);
+        evaluations = power_flow_evaluations(pf),
+    )
+    set_device_model!(template, DeviceModel(TwoTerminalLCCLine, HVDCTwoTerminalLossless))
+    set_device_model!(template, DeviceModel(TwoTerminalVSCLine, HVDCTwoTerminalLossless))
+    model = DecisionModel(
+        template, sys; name = "ED", optimizer = HiGHS_optimizer,
+        horizon = _SHORT_HORIZON,
+    )
+    @test build!(model; output_dir = mktempdir()) == ModelBuildStatus.BUILT
+    @test solve!(model) == RunStatus.SUCCESSFULLY_FINALIZED
+    return get_optimization_container(model)
+end
+
+# The optimized flow of a lossless line: withdrawn at its from bus, injected at its to bus.
+function _add_lossless_injection!(dest, container, lookup, line::T) where {T}
+    vals = lookup_value(container, VariableKey(FlowActivePowerVariable, T))
+    flow = [JuMP.value(vals[get_name(line), t]) for t in get_time_steps(container)]
+    @test any(!iszero, flow)
+    arc = get_arc(line)
+    dest[lookup[get_number(get_from(arc))], :] .-= flow
+    dest[lookup[get_number(get_to(arc))], :] .+= flow
+    return dest
+end
+
+const _PF_BUS_INPUT_GETTERS = (
+    PFS.get_bus_active_power_injections,
+    PFS.get_bus_reactive_power_injections,
+    PFS.get_bus_active_power_withdrawals,
+    PFS.get_bus_reactive_power_withdrawals,
+    PFS.get_bus_active_power_constant_current_withdrawals,
+    PFS.get_bus_reactive_power_constant_current_withdrawals,
+    PFS.get_bus_active_power_constant_impedance_withdrawals,
+    PFS.get_bus_reactive_power_constant_impedance_withdrawals,
+)
+
+# A PowerFlows evaluation of the bus inputs of `data` without power flow in the loop. `sys`
+# must hold zero for the HVDC power that `extra` carries as an injection.
+function _reference_pf_data(pf, sys, data, extra)
+    reference = PFS.PowerFlowData(pf, sys)
+    @test PFS.get_bus_lookup(reference) == PFS.get_bus_lookup(data)
+    for get_array in _PF_BUS_INPUT_GETTERS
+        get_array(reference) .= get_array(data)
+    end
+    PFS.get_bus_active_power_injections(reference) .+= extra
+    PFS.solve_power_flow!(reference)
+    @test all(PFS.get_converged(reference))
+    return reference
+end
+
+_total_hvdc_power(data) = [
+    PFS.get_bus_total_hvdc_power(data, row, t) for
+    row in axes(PFS.get_bus_angles(data), 1), t in axes(PFS.get_bus_angles(data), 2)
+]
+
+@testset "AC PF in the loop counts LCC and VSC power once" begin
+    sys = _sys14_with_hvdc_types()
+    container = _hvdc_types_pf_model(sys, ACPowerFlow())
+    data = _pf_hvdc_data(container)
+    @test all(PFS.get_converged(data))
+    lookup = PFS.get_bus_lookup(data)
+    generic_line = get_component(TwoTerminalGenericHVDCLine, sys, "generic_4_5")
+    generic = _add_lossless_injection!(
+        zeros(size(PFS.get_bus_angles(data))), container, lookup, generic_line)
+    # The LCC and VSC carry an optimized flow, so a second copy of it would move the solution.
+    lcc_vsc = zeros(size(generic))
+    _add_lossless_injection!(lcc_vsc, container, lookup,
+        only(get_components(TwoTerminalLCCLine, sys)))
+    _add_lossless_injection!(lcc_vsc, container, lookup,
+        get_component(TwoTerminalVSCLine, sys, "vsc_9_14"))
+
+    # PowerFlows alone models the LCC and VSC once, from the System, and takes the optimized
+    # generic flow as an injection.
+    set_active_power_flow!(generic_line, 0.0u"SU")
+    reference = _reference_pf_data(
+        ACPowerFlow(; time_steps = size(generic, 2)), sys, data, generic)
+    @test isapprox(PFS.get_bus_angles(data), PFS.get_bus_angles(reference); atol = 1e-6)
+    @test isapprox(
+        PFS.get_bus_magnitude(data), PFS.get_bus_magnitude(reference); atol = 1e-6)
+
+    @test isapprox(PFS.get_bus_generic_hvdc_power(data), generic; atol = 1e-9)
+    @test all(iszero, PFS.get_bus_lcc_vsc_power(data))
+    @test isapprox(_total_hvdc_power(data), generic; atol = 1e-9)
+end
+
+@testset "DC PF in the loop counts each HVDC flow once" begin
+    sys = _sys14_with_hvdc_types()
+    container = _hvdc_types_pf_model(sys, DCPowerFlow())
+    data = _pf_hvdc_data(container)
+    lookup = PFS.get_bus_lookup(data)
+    generic_line = get_component(TwoTerminalGenericHVDCLine, sys, "generic_4_5")
+    lcc = only(get_components(TwoTerminalLCCLine, sys))
+    vsc = get_component(TwoTerminalVSCLine, sys, "vsc_9_14")
+    generic = _add_lossless_injection!(
+        zeros(size(PFS.get_bus_angles(data))), container, lookup, generic_line)
+    lcc_vsc = zeros(size(generic))
+    _add_lossless_injection!(lcc_vsc, container, lookup, lcc)
+    _add_lossless_injection!(lcc_vsc, container, lookup, vsc)
+
+    # The written HVDC row holds the generic flow only.
+    reader = IS.open_outputs_reader(PFS.write_outputs(mktempdir(), data, sys))
+    (row, _) = IS.read_dataset(reader, "model", "PowerFlowHVDCNetPower__ACBus")
+    @test isapprox(row, generic; atol = 1e-9)
+
+    # PowerFlows alone, with every optimized flow as an injection and no HVDC power.
+    set_active_power_flow!(generic_line, 0.0u"SU")
+    set_power_transfer_setpoint!(lcc, 0.0u"SU")
+    set_active_power_flow!(vsc, 0.0u"SU")
+    reference = _reference_pf_data(
+        DCPowerFlow(; time_steps = size(generic, 2)), sys, data, generic .+ lcc_vsc)
+    @test isapprox(PFS.get_bus_angles(data), PFS.get_bus_angles(reference); atol = 1e-10)
+
+    @test isapprox(PFS.get_bus_generic_hvdc_power(data), generic; atol = 1e-9)
+    @test isapprox(PFS.get_bus_lcc_vsc_power(data), lcc_vsc; atol = 1e-9)
+    @test isapprox(_total_hvdc_power(data), generic .+ lcc_vsc; atol = 1e-9)
+end
+
+# The 14-bus HVDC fixture under power flow in the loop, with a model for each HVDC type in
+# `hvdc_types` besides the generic line. Return the model and its output directory.
+function _hvdc_types_pf_build(sys, pf, hvdc_types)
+    template = get_template_dispatch_with_network(
+        NetworkModel(PTDFNetworkModel);
+        evaluations = power_flow_evaluations(pf),
+    )
+    for T in hvdc_types
+        set_device_model!(template, DeviceModel(T, HVDCTwoTerminalLossless))
+    end
+    model = DecisionModel(
+        template, sys; name = "ED", optimizer = HiGHS_optimizer,
+        horizon = _SHORT_HORIZON,
+    )
+    output_dir = mktempdir()
+    status = build!(model; output_dir = output_dir, console_level = Logging.AboveMaxLevel)
+    return model, status, output_dir
+end
+
+@testset "DC PF in the loop keeps the System power of unmodeled LCC and VSC lines" begin
+    sys = _sys14_with_hvdc_types()
+    model, status, _ = _hvdc_types_pf_build(sys, DCPowerFlow(), ())
+    @test status == ModelBuildStatus.BUILT
+    @test solve!(model) == RunStatus.SUCCESSFULLY_FINALIZED
+    data = _pf_hvdc_data(get_optimization_container(model))
+    reference = PFS.PowerFlowData(
+        DCPowerFlow(; time_steps = size(PFS.get_bus_angles(data), 2)), sys)
+    @test PFS.get_bus_lookup(reference) == PFS.get_bus_lookup(data)
+    @test any(!iszero, PFS.get_bus_lcc_vsc_power(reference))
+    @test PFS.get_bus_lcc_vsc_power(data) == PFS.get_bus_lcc_vsc_power(reference)
+end
+
+@testset "DC PF in the loop rejects an LCC/VSC array with an unmodeled line" begin
+    sys = _sys14_with_hvdc_types()
+    model, status, output_dir =
+        _hvdc_types_pf_build(sys, DCPowerFlow(), (TwoTerminalVSCLine,))
+    @test status == ModelBuildStatus.FAILED
+    log = read(joinpath(output_dir, "operation_problem.log"), String)
+    lcc = get_name(only(get_components(TwoTerminalLCCLine, sys)))
+    @test occursin("TwoTerminalLCCLine $lcc", log)
+end
+
+@testset "AC PF in the loop warns once that it does not use LCC and VSC flows" begin
+    sys = _sys14_with_hvdc_types()
+    _, status, output_dir =
+        _hvdc_types_pf_build(sys, ACPowerFlow(), (TwoTerminalLCCLine, TwoTerminalVSCLine))
+    @test status == ModelBuildStatus.BUILT
+    log = read(joinpath(output_dir, "operation_problem.log"), String)
+    message = "does not use their optimized flows"
+    @test count(message, log) == 1
+    line = only(l for l in split(log, "\n") if occursin(message, l))
+    @test occursin("TwoTerminalLCCLine", line)
+    @test occursin("TwoTerminalVSCLine", line)
+    @test !occursin("TwoTerminalGenericHVDCLine", line)
+end
+
+struct _UnroutedTwoTerminalHVDC <: PSY.TwoTerminalHVDC end
+
+@testset "an HVDC type with no power-flow role fails loudly" begin
+    ext = Base.get_extension(PowerOperationsModels, :PowerFlowsExt)
+    thrown = @test_throws ArgumentError ext._hvdc_role(_UnroutedTwoTerminalHVDC)
+    @test occursin("_UnroutedTwoTerminalHVDC", sprint(showerror, thrown.value))
+    sys = build_system(PSITestSystems, "c_sys5")
+    ac = PFS.PowerFlowData(ACPowerFlow(), sys)
+    dc = PFS.PowerFlowData(DCPowerFlow(), sys)
+    for data in (ac, dc)
+        @test_throws ArgumentError ext._pf_takes_hvdc_flow(data, _UnroutedTwoTerminalHVDC)
+        @test ext._pf_takes_hvdc_flow(data, TwoTerminalGenericHVDCLine)
+    end
+    for T in (TwoTerminalLCCLine, TwoTerminalVSCLine)
+        @test !ext._pf_takes_hvdc_flow(ac, T)
+        @test ext._pf_takes_hvdc_flow(dc, T)
+    end
 end
 
 @testset "AC Power Flow in the loop: Fast Decoupled (FDNR) matches Newton-Raphson" begin
@@ -907,6 +1139,10 @@ end
     @test isempty(IOM.get_bound_aux_var_keys(container, typeof(last(evaluators))))
 end
 
+# The exporter writes a generator's power to its setpoint and a load's to its active power.
+_exported_active_power(d::ThermalStandard) = get_active_power_setpoint(d, u"SU")
+_exported_active_power(d::PowerLoad) = get_active_power(d, u"SU")
+
 @testset "The PSS/E export System gets the optimized power of each device" begin
     system = build_system(PSITestSystems, "c_sys5_uc")
     # A device base that differs from the system base exercises the unit conversion.
@@ -938,7 +1174,7 @@ end
         for name in axes(contribution, 1)
             device = get_component(device_type, export_system, name)
             @test isapprox(
-                get_active_power(device, u"SU"),
+                _exported_active_power(device),
                 sign * contribution[name, last_step];
                 atol = 1e-8,
             )
@@ -1070,7 +1306,7 @@ end
         ext._write_contribution!(
             container, shunt, ext.PFReactiveQuantity(), 0.0, 100.0, t,
         )
-        @test get_solved_admittance(shunt) ≈ susceptance["shunt_cap", t]
+        @test get_admittance_setting(shunt) ≈ susceptance["shunt_cap", t]
     end
 end
 
@@ -1081,7 +1317,7 @@ end
         name = "condenser_1",
         available = true,
         bus = bus,
-        reactive_power = 0.0,
+        reactive_power_setpoint = 0.0,
         rating = 0.5,
         reactive_power_limits = (min = -0.5, max = 0.5),
         base_power = 100.0,
@@ -1662,7 +1898,7 @@ end
         name = "condenser_1",
         available = true,
         bus = bus,
-        reactive_power = 0.0,
+        reactive_power_setpoint = 0.0,
         rating = 0.5,
         reactive_power_limits = (min = -0.5, max = 0.5),
         base_power = 100.0,

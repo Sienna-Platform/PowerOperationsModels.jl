@@ -166,6 +166,7 @@ function construct_services!(
             incompatible_device_types,
             network_model,
         )
+        _check_service_duals_assigned(container, service_model)
     end
     for key in deferred_groups
         construct_service!(
@@ -177,6 +178,7 @@ function construct_services!(
             incompatible_device_types,
             network_model,
         )
+        _check_service_duals_assigned(container, services_template[key])
     end
 
     _construct_post_contingency!(
@@ -189,6 +191,36 @@ function construct_services!(
     )
     return
 end
+
+# A service model's dual comes only from rows keyed by the service type, so a requested dual
+# with no such rows fails the build.
+function _check_service_duals_assigned(
+    container::OptimizationContainer,
+    model::ServiceModel{S, F},
+) where {S <: PSY.Component, F <: AbstractServiceFormulation}
+    dual_keys = keys(get_duals(container))
+    for constraint_type in get_duals(model)
+        any(
+            k ->
+                IOM.get_entry_type(k) === constraint_type &&
+                    IOM.get_component_type(k) === S,
+            dual_keys,
+        ) && continue
+        key = IOM.encode_key_as_string(IOM.ConstraintKey(constraint_type, S))
+        throw(
+            ArgumentError(
+                "ServiceModel($S, $F) requests the dual $key, but the model builds no " *
+                "rows of that key." * _service_dual_hint(constraint_type),
+            ),
+        )
+    end
+    return
+end
+
+_service_dual_hint(::Type{<:ConstraintType}) = ""
+_service_dual_hint(::Type{PostContingencyFlowRateConstraint}) =
+    " Its generator-contingency rows are keyed by the monitored branch type: request " *
+    "the dual on that type's DeviceModel."
 
 # One argument stage covers static and time-series-scaled reserves: the requirement
 # time-series parameter is added only for services that carry a requirement series.

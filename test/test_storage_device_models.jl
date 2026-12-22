@@ -271,9 +271,8 @@ end
     model = DecisionModel(template, c_sys5_bat)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           ModelBuildStatus.BUILT
-    # Complete-coverage constraints are built once per unique service type and side (each
-    # sums every same-direction service), so the battery's two up-reserves share a single
-    # 24-row container per coverage family.
+    # Complete-coverage constraints are built once per direction (each sums every service of
+    # that direction), so each direction has a single 24-row container per coverage family.
     moi_tests(model, 458, 0, 526, 286, 125, true)
 
     # Silent-failure guard: each storage total-reserve balance row must hold exactly three
@@ -281,14 +280,11 @@ end
     # term vanishes while every constraint count still matches, letting storage "provide"
     # reserves with no physical backing.
     constraints = IOM.get_constraints(model)
-    for (service_type, s_name) in (
-        (OnlineReserve{ReserveUp}, "Reserve3"),
-        (OnlineReserve{ReserveDown}, "Reserve4"),
-    )
+    for s_name in ("Reserve3", "Reserve4")
         key = IOM.ConstraintKey(
             StorageTotalReserveConstraint,
-            service_type,
-            "$(s_name)_$EnergyReservoirStorage",
+            EnergyReservoirStorage,
+            POM._service_container_meta(get_component(Service, c_sys5_bat, s_name)),
         )
         con = constraints[key]
         @test all(
@@ -313,7 +309,7 @@ end
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           ModelBuildStatus.BUILT
     # Without the binary, complete coverage adds no ReserveCompleteCoverageConstraintEndOfPeriod
-    # rows. Each 60 s product has one deployment point, so ReserveCompleteCoverageConstraint
+    # rows. Each 60 s product has one deployment point, so ReserveCompleteCoverageConstraintPerPoint
     # adds 24 up rows (>=) and 24 down rows (<=). The one-sided rows it replaced were 96 (<=):
     # 2 directions x 2 period ends x 24 steps. LessThan: 406 - 96 + 24 = 334. GreaterThan:
     # 334 + 24 = 358. The coefficient testsets below check the row math.
@@ -444,7 +440,12 @@ end
         @test !IOM.has_container_key(
             container, ReserveCoverageConstraintEndOfPeriod, V, "$(meta)_$(side)")
         rows =
-            IOM.get_constraint(container, ReserveCoverageConstraint(), V, "$(meta)_$(side)")
+            IOM.get_constraint(
+                container,
+                ReserveCoverageConstraintPerStep(),
+                V,
+                "$(meta)_$(side)",
+            )
         n_steps = get_sustained_time(service) / 3600
         @test axes(rows)[3] == 1:ceil(Int, n_steps)
         for t in time_steps, j in axes(rows)[3]
@@ -494,7 +495,12 @@ end
     energy = IOM.get_variable(container, EnergyVariable, V)
     r_dis = IOM.get_variable(container, AncillaryServiceVariableDischarge, V, meta)
     rows =
-        IOM.get_constraint(container, ReserveCoverageConstraint(), V, "$(meta)_discharge")
+        IOM.get_constraint(
+            container,
+            ReserveCoverageConstraintPerStep(),
+            V,
+            "$(meta)_discharge",
+        )
     soc = _soc_limits(bat)
     span = soc.max - soc.min
     plan = Dict(
@@ -661,11 +667,21 @@ end
     end
     # Down has one product, Reserve4 (1.5 steps), so each complete row equals its
     # per-product row.
-    rows = IOM.get_constraint(container, ReserveCompleteCoverageConstraint(), V, "charge")
+    rows = IOM.get_constraint(
+        container,
+        ReserveCompleteCoverageConstraintPerPoint(),
+        V,
+        "charge",
+    )
     @test axes(rows)[3] == 1:2
     meta4 = POM._service_container_meta(reserve4)
     single =
-        IOM.get_constraint(container, ReserveCoverageConstraint(), V, "$(meta4)_charge")
+        IOM.get_constraint(
+            container,
+            ReserveCoverageConstraintPerStep(),
+            V,
+            "$(meta4)_charge",
+        )
     for t in (1, 2, horizon), j in 1:2
         f = JuMP.constraint_object(rows[name, t, j])
         g = JuMP.constraint_object(single[name, t, j])
@@ -683,7 +699,12 @@ end
     # Up has two products, Reserve3 (4 steps) and ORDC1 (60 s), deployed together. The points
     # are the end of ORDC1 and the four step boundaries of Reserve3.
     rows =
-        IOM.get_constraint(container, ReserveCompleteCoverageConstraint(), V, "discharge")
+        IOM.get_constraint(
+            container,
+            ReserveCompleteCoverageConstraintPerPoint(),
+            V,
+            "discharge",
+        )
     @test axes(rows)[3] == 1:5
     meta3 = POM._service_container_meta(reserve3)
     meta1 = POM._service_container_meta(ordc1)
@@ -812,12 +833,12 @@ end
     )
     @test IOM.has_container_key(
         container, POM.ReserveCompleteCoverageConstraint, EnergyReservoirStorage,
-        "$(OfflineReserve{IS.NaturalUnit})_discharge",
+        "discharge",
     )
 
     # Balance rows carry charge + discharge - award: the award term is wired, not skipped.
     con = IOM.get_constraints(model)[IOM.ConstraintKey(
-        StorageTotalReserveConstraint, OfflineReserve, "NSPIN_$EnergyReservoirStorage",
+        StorageTotalReserveConstraint, EnergyReservoirStorage, meta,
     )]
     @test all(
         length(JuMP.constraint_object(con[n, t]).func.terms) == 3
@@ -831,6 +852,89 @@ end
         table_format = TableFormat.WIDE,
     )
     @test all(demand[t, "NSPIN"] > 1.0 for t in 1:24)
+end
+
+# `OnlineReserve{ReserveUp}` and `OfflineReserve` are two up-service types. Each complete
+# coverage family has one container per direction, whose up rows sum both up services.
+@testset "Complete coverage with two up-service types builds each direction once" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_bat"; add_reserves = true)
+    _deactivate_unmodeled_ordc!(sys)
+    nspin = OfflineReserve(;
+        name = "NSPIN",
+        available = true,
+        time_frame = 30.0,
+        sustained_time = 3600.0,
+        variable = make_market_bid_curve(
+            [0.0, 20.0, 40.0], [60.0, 10.0], 0.0; power_units = IS.NaturalUnit(),
+        ),
+    )
+    bat = get_component(EnergyReservoirStorage, sys, "Bat")
+    thermals = collect(get_components(ThermalStandard, sys))
+    add_service!(sys, nspin, vcat(PSY.Device[thermals...], bat))
+
+    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    set_device_model!(
+        template,
+        DeviceModel(
+            EnergyReservoirStorage,
+            StorageDispatchWithReserves;
+            attributes = Dict{String, Any}(
+                "reservation" => true,
+                "cycling_limits" => false,
+                "energy_target" => false,
+                "complete_coverage" => true,
+                "regularization" => false,
+            ),
+        ),
+    )
+    set_device_model!(template, RenewableDispatch, FixedOutput)
+    set_service_model!(template, ServiceModel(OfflineReserve, StepwiseCostReserve))
+    set_service_model!(template, ServiceModel(OnlineReserve{ReserveUp}, RangeReserve))
+    set_service_model!(template, ServiceModel(OnlineReserve{ReserveDown}, RangeReserve))
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          ModelBuildStatus.BUILT
+
+    container = IOM.get_optimization_container(model)
+    constraints = IOM.get_constraints(model)
+    jump_model = IOM.get_jump_model(model)
+    model_rows = JuMP.all_constraints(jump_model, JuMP.AffExpr, MOI.LessThan{Float64})
+    # The coefficient of an up award is the energy it takes from Bat: 1 / out-efficiency times
+    # the sustained hours. Bat's out-efficiency is 0.9, Reserve3 is sustained for 60 s and NSPIN
+    # for 3600 s.
+    up_awards = [
+        IOM.get_variable(
+            container,
+            AncillaryServiceVariableDischarge,
+            EnergyReservoirStorage,
+            POM._service_container_meta(get_component(Service, sys, name)),
+        ) => coefficient for
+        (name, coefficient) in (("Reserve3", (1 / 0.9) * (60 / 3600)), ("NSPIN", 1 / 0.9))
+    ]
+    for T in (
+        POM.ReserveCompleteCoverageConstraint,
+        POM.ReserveCompleteCoverageConstraintEndOfPeriod,
+    )
+        metas = sort!([
+            k.meta for k in keys(constraints) if
+            IOM.get_entry_type(k) === T &&
+            IOM.get_component_type(k) === EnergyReservoirStorage
+        ])
+        @test metas == ["charge", "discharge"]
+        rows = constraints[IOM.ConstraintKey(T, EnergyReservoirStorage, "discharge")]
+        for t in (2, 24)
+            row = JuMP.constraint_object(rows["Bat", t])
+            for (award, coefficient) in up_awards
+                @test JuMP.normalized_coefficient(rows["Bat", t], award["Bat", t]) ≈
+                      coefficient
+            end
+            @test count(model_rows) do c
+                other = JuMP.constraint_object(c)
+                return other.set == row.set &&
+                       JuMP.isequal_canonical(other.func, row.func)
+            end == 1
+        end
+    end
 end
 
 @testset "Energy/AS decoupling: reserve_coverage = false" begin
@@ -1214,11 +1318,11 @@ end
         storage_level_limits = (min = 0.0, max = 1.0),
         initial_storage_capacity_level = 0.5,
         rating = 4.0,
-        active_power = 4.0,
+        active_power_setpoint = 4.0,
         input_active_power_limits = (min = 0.0, max = 2.0),
         output_active_power_limits = (min = 0.0, max = 2.0),
         efficiency = (in = 0.9, out = 0.9),
-        reactive_power = 0.0,
+        reactive_power_setpoint = 0.0,
         reactive_power_limits = (min = -2.0, max = 2.0),
         base_power = 100.0,
         input_basis = u"CU",

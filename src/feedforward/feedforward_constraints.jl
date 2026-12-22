@@ -56,6 +56,16 @@ end
 #
 # `status` (see `_fixed_variable_statuses`) scales the multiplier, so at a step where the
 # device is out of service and its variable is fixed to zero the row bounds it by zero.
+# Metas of the constraints a feedforward adds on its affected variable `var`. The output
+# key meanings find a feedforward's constraint through these.
+_semicontinuous_meta(var::OptimizationContainerKey, dir::IOM.BoundDirection) =
+    "$(nameof(get_entry_type(var)))_$(IOM.constraint_meta(dir))"
+_feedforward_bound_meta(var::OptimizationContainerKey, dir::IOM.BoundDirection) =
+    "$(nameof(get_entry_type(var)))$(IOM.constraint_meta(dir))"
+_energy_target_meta(var::OptimizationContainerKey) = "$(nameof(get_entry_type(var)))target"
+_integral_limit_meta(var::OptimizationContainerKey) =
+    "$(nameof(get_entry_type(var)))integral"
+
 _multiplier_at(m::JuMPFloatArray, name, t) = m[name, t]
 _multiplier_at(m::Real, ::Any, ::Any) = m
 _multiplier_at(m::AbstractDict, name, ::Any) = m[name]
@@ -95,7 +105,7 @@ function _add_sc_feedforward_constraints!(
     container::OptimizationContainer,
     ::Type{T},
     ::Type{P},
-    ::VariableKey{U, V},
+    key::VariableKey{U, V},
     devices::Vector{V},
     ::DeviceModel{V, W},
 ) where {
@@ -123,7 +133,7 @@ function _add_sc_feedforward_constraints!(
             V,
             names,
             time_steps;
-            meta = "$(nameof(U))_$(IOM.constraint_meta(dir))",
+            meta = _semicontinuous_meta(key, dir),
         )
         _feedforward_bound_range_with_parameter!(
             dir,
@@ -178,7 +188,7 @@ function _add_sc_feedforward_constraints!(
             V,
             names,
             time_steps;
-            meta = "$(nameof(U))_$(IOM.constraint_meta(dir))",
+            meta = _semicontinuous_meta(key, dir),
         )
         # The bound is constant across time for a given device, so a `Dict` keyed by name
         # stands in for the multiplier without repeating it into a device x time matrix.
@@ -268,14 +278,13 @@ function _add_bound_feedforward_constraints!(
         device_name_set = _check_device_time_axes(variable, devices_names, time_steps)
         status = _fixed_variable_statuses(container, var)
 
-        var_type = get_entry_type(var)
         constraint = add_constraints_container!(
             container,
             _feedforward_constraint_type(dir),
             T,
             device_name_set,
             time_steps;
-            meta = "$(nameof(var_type))$(IOM.constraint_meta(dir))",
+            meta = _feedforward_bound_meta(var, dir),
         )
         # NOTE (deviation from PowerSimulations): PSI allocates the slack when
         # `add_slacks = true` but never references it in this constraint, so the slack
@@ -285,7 +294,7 @@ function _add_bound_feedforward_constraints!(
                 container,
                 _feedforward_slack_type(dir),
                 T,
-                "$(nameof(var_type))",
+                _feedforward_slack_meta(var),
             )
         end
         for name in device_name_set
@@ -468,8 +477,8 @@ function add_feedforward_constraints!(
     return
 end
 
-# Shared by the reservoir and storage energy-target feedforwards, which differ only in
-# the component family and the slack that relaxes the target.
+# Shared by the reservoir and storage target feedforwards, which differ only in the
+# component family, the slack that relaxes the target, and the constraint type.
 # A single value per device, at `target_period`; `["horizon"]` is the same degenerate
 # second axis `WaterBudgetConstraint` uses, since IOM rejects 1D constraint containers.
 function _add_energy_target_constraints!(
@@ -477,7 +486,8 @@ function _add_energy_target_constraints!(
     devices::Vector{T},
     ff::AbstractAffectFeedforward,
     ::Type{S},
-) where {T <: PSY.Component, S <: VariableType}
+    ::Type{C},
+) where {T <: PSY.Component, S <: VariableType, C <: ConstraintType}
     time_steps = get_time_steps(container)
     parameter_type = get_default_parameter_type(ff, T)
     param = get_parameter_array(container, parameter_type, T)
@@ -490,14 +500,13 @@ function _add_energy_target_constraints!(
     for var in get_affected_values(ff)
         variable = get_variable(container, var)
         device_name_set = _check_device_time_axes(variable, devices_names, time_steps)
-        var_type = get_entry_type(var)
         con = add_constraints_container!(
             container,
-            FeedforwardEnergyTargetConstraint,
+            C,
             T,
             device_name_set,
             ["horizon"];
-            meta = "$(nameof(var_type))target",
+            meta = _energy_target_meta(var),
         )
         for name in device_name_set
             con[name, "horizon"] = JuMP.@constraint(
@@ -516,8 +525,8 @@ end
 
 @doc raw"""
 Constructs a constraint holding a reservoir variable to a minimum target read from the
-system state at `target_period`, relaxed by a `HydroEnergyShortageVariable` slack penalized
-in the objective at `penalty_cost`.
+system state at `target_period`, relaxed by a slack penalized in the objective at
+`penalty_cost`. The source of `ff` selects the slack and the constraint type.
 
 ``` variable[name, target_period] + slack[name, target_period] >= param[name, target_period] * multiplier[name, target_period] ```
 """
@@ -527,7 +536,14 @@ function add_feedforward_constraints!(
     devices::Vector{T},
     ff::ReservoirTargetFeedforward,
 ) where {T <: PSY.HydroReservoir, U <: AbstractDeviceFormulation}
-    _add_energy_target_constraints!(container, devices, ff, HydroEnergyShortageVariable)
+    source = _source_type(ff)
+    _add_energy_target_constraints!(
+        container,
+        devices,
+        ff,
+        _reservoir_target_slack(source, T),
+        _reservoir_target_constraint(source, T),
+    )
     return
 end
 
@@ -554,17 +570,24 @@ function add_feedforward_constraints!(
              ($(last(time_steps))). Set target_period to the horizon end.",
         )
     end
-    _add_energy_target_constraints!(container, devices, ff, StorageEnergyShortageVariable)
+    _add_energy_target_constraints!(
+        container,
+        devices,
+        ff,
+        StorageEnergyShortageVariable,
+        FeedforwardEnergyTargetConstraint,
+    )
     return
 end
 
-# Shared by the reservoir and storage energy-limit feedforwards, which differ only in the
-# parameter type each reads (`get_default_parameter_type`).
+# Shared by the reservoir and storage limit feedforwards, which differ only in the
+# parameter type each reads (`get_default_parameter_type`) and the constraint type.
 function _add_integral_limit_constraints!(
     container::OptimizationContainer,
     devices::Vector{T},
     ff::AbstractAffectFeedforward,
-) where {T <: PSY.Component}
+    ::Type{C},
+) where {T <: PSY.Component, C <: ConstraintType}
     time_steps = get_time_steps(container)
     parameter_type = get_default_parameter_type(ff, T)
     param = get_parameter_array(container, parameter_type, T)
@@ -583,14 +606,13 @@ function _add_integral_limit_constraints!(
             )
         end
         no_trenches = time_steps[end] ÷ affected_periods
-        var_type = get_entry_type(var)
         con = add_constraints_container!(
             container,
-            FeedforwardIntegralLimitConstraint,
+            C,
             T,
             device_name_set,
             1:no_trenches;
-            meta = "$(nameof(var_type))integral",
+            meta = _integral_limit_meta(var),
         )
         for name in device_name_set, i in 1:no_trenches
             block = (1 + (i - 1) * affected_periods):(i * affected_periods)
@@ -603,6 +625,11 @@ function _add_integral_limit_constraints!(
     end
     return
 end
+
+_integral_limit_constraint(ff::ReservoirLimitFeedforward, ::Type{T}) where {T} =
+    _reservoir_limit_constraint(_source_type(ff), T)
+_integral_limit_constraint(::EnergyLimitFeedforward, ::Type) =
+    FeedforwardIntegralLimitConstraint
 
 @doc raw"""
 Constructs a constraint bounding the sum of a variable over consecutive blocks of
@@ -617,7 +644,12 @@ function add_feedforward_constraints!(
     devices::Vector{T},
     ff::Union{ReservoirLimitFeedforward, EnergyLimitFeedforward},
 ) where {T <: PSY.Component, U <: AbstractDeviceFormulation}
-    _add_integral_limit_constraints!(container, devices, ff)
+    _add_integral_limit_constraints!(
+        container,
+        devices,
+        ff,
+        _integral_limit_constraint(ff, T),
+    )
     return
 end
 

@@ -132,12 +132,13 @@ between them:
     hydro reservoir variable to a target read from the state at `target_period`, relaxed by a
     penalized shortage slack. Unlike its storage twin, `target_period` need not be the last
     step — use it when a longer-horizon model has fixed a reservoir level partway through this
-    model's horizon, not only at the end.
+    model's horizon, not only at the end. The source must be the reservoir energy
+    (`EnergyVariable`) or volume (`HydroReservoirVolumeVariable`); it sets the unit of the target.
   - **`ReservoirLimitFeedforward`** — bound the sum of a variable over consecutive blocks of
     `number_of_periods` steps to a per-block limit from the state. Reach for it when a
     state-recorded limit applies to several blocks within the horizon rather than to the whole
     horizon at once — a weekly water-release budget expressed as within-horizon chunks, say.
-    It dispatches on any `PSY.Component`, not only hydro reservoirs, despite the name.
+    Its source must be `EnergyVariable` or `HydroReservoirVolumeVariable`.
   - **`EnergyLimitFeedforward`** — the storage twin of `ReservoirLimitFeedforward`: bound the
     sum of a variable over consecutive blocks of `number_of_periods` steps to a per-block
     energy limit from the state. Reach for it to ration a storage device's throughput across

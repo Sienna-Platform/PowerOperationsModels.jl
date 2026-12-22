@@ -150,10 +150,11 @@ function get_default_attributes(
 end
 
 ######################## Make initial Conditions for a Model ####################
-get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{<:PSY.Storage},
+    ::Type{F},
     ::IOM.AbstractOptimizationModel,
-    model::DeviceModel{T, <:AbstractStorageFormulation},
-) where {T <: PSY.Storage} = model
+) where {F <: AbstractStorageFormulation} = F
 
 initial_condition_default(
     ::InitialEnergyLevel,
@@ -163,11 +164,6 @@ initial_condition_default(
     PSY.get_initial_storage_capacity_level(d) *
     PSY.get_storage_capacity(d, u"SU") *
     PSY.get_conversion_factor(d)
-initial_condition_variable(
-    ::InitialEnergyLevel,
-    d::PSY.Storage,
-    ::AbstractStorageFormulation,
-) = EnergyVariable()
 
 function initial_conditions!(
     container::OptimizationContainer,
@@ -980,6 +976,10 @@ time_offset(::Type{ReserveCompleteCoverageConstraintEndOfPeriod}) = 0
 _deployment_side(::UP_RESERVE) = "discharge"
 _deployment_side(::PSY.Reserve{PSY.ReserveDown}) = "charge"
 
+"Meta of the coverage constraints of one service: its service meta and its deployment side."
+_service_coverage_meta(service::PSY.Service) =
+    "$(_service_container_meta(service))_$(_deployment_side(service))"
+
 """
 Stored energy at the boundary that ends step `b`, with boundary 0 the initial condition and
 boundaries past the horizon holding the last planned energy.
@@ -1118,8 +1118,8 @@ function _add_deployment_coverage!(
     end
     for service in services_set
         n_steps = PSY.get_sustained_time(service) / step_seconds
-        meta = "$(_service_container_meta(service))_$(_deployment_side(service))"
-        add_constraints_container!(container, ReserveCoverageConstraint, V, names,
+        meta = _service_coverage_meta(service)
+        add_constraints_container!(container, ReserveCoverageConstraintPerStep, V, names,
             time_steps, 1:ceil(Int, n_steps); meta = meta)
         if ceil(Int, n_steps) > 1
             add_constraints_container!(container, ReserveDeploymentPowerConstraint, V,
@@ -1146,14 +1146,14 @@ function _add_deployment_coverage!(
                 get_variable(container, AncillaryServiceVariableDischarge, V, meta)
             reserve_charge =
                 get_variable(container, AncillaryServiceVariableCharge, V, meta)
-            rows = get_constraint(container, ReserveCoverageConstraint(), V,
-                "$(meta)_$(_deployment_side(service))")
+            rows = get_constraint(container, ReserveCoverageConstraintPerStep(), V,
+                _service_coverage_meta(service))
             _add_deployment_rows!(rows, service, jump_model, energy_var,
                 reserve_discharge, reserve_charge, initial_energy, efficiency, soc_limits,
                 name, time_steps, n_steps, step_hours)
             if ceil(Int, n_steps) > 1
                 power_rows = get_constraint(container, ReserveDeploymentPowerConstraint(),
-                    V, "$(meta)_$(_deployment_side(service))")
+                    V, _service_coverage_meta(service))
                 awards = [
                     JuMP.AffExpr(0.0, reserve_discharge[name, t] => 1.0,
                         reserve_charge[name, t] => 1.0) for _ in 1:1, t in time_steps
@@ -1248,7 +1248,7 @@ end
 
 """
 Coverage rows for all the reserve awards of one direction deployed together, used when the
-reservation binary is off. See [`ReserveCompleteCoverageConstraint`](@ref).
+reservation binary is off. See [`ReserveCompleteCoverageConstraintPerPoint`](@ref).
 
 Row `(name, t, j)` of the `side` container checks the `j`-th deployment point of the direction. A device whose
 products all end before that point repeats the row at its own longest deployment.
@@ -1274,7 +1274,8 @@ function _add_complete_deployment_coverage!(
     for (side, durations) in durations_by_side
         points = _complete_deployment_points(durations)
         points_by_side[side] = points
-        add_constraints_container!(container, ReserveCompleteCoverageConstraint, V, names,
+        add_constraints_container!(container, ReserveCompleteCoverageConstraintPerPoint, V,
+            names,
             time_steps, 1:length(points); meta = side)
         longest_steps = ceil(Int, maximum(durations))
         if longest_steps > 1
@@ -1318,7 +1319,12 @@ function _add_complete_deployment_coverage!(
                         reserve_charge[name, t] => 1.0)
                 end
             end
-            rows = get_constraint(container, ReserveCompleteCoverageConstraint(), V, side)
+            rows = get_constraint(
+                container,
+                ReserveCompleteCoverageConstraintPerPoint(),
+                V,
+                side,
+            )
             _add_complete_deployment_rows!(rows, first(services), jump_model, energy_var,
                 rates, durations, points_by_side[side], get_value(ic), soc_limits, name,
                 time_steps, step_hours)
@@ -1398,14 +1404,14 @@ function add_constraints!(
                 V,
                 names,
                 time_steps;
-                meta = "$(_service_container_meta(service))_discharge",
+                meta = _service_coverage_meta(service),
             )
         elseif typeof(service) <: PSY.Reserve{PSY.ReserveDown}
             add_constraints_container!(container, T,
                 V,
                 names,
                 time_steps;
-                meta = "$(_service_container_meta(service))_charge",
+                meta = _service_coverage_meta(service),
             )
         end
     end
@@ -1443,7 +1449,7 @@ function add_constraints!(
                     container,
                     T(),
                     V,
-                    "$(_service_container_meta(service))_discharge",
+                    _service_coverage_meta(service),
                 )
 
                 if time_offset(T) == -1
@@ -1473,7 +1479,7 @@ function add_constraints!(
                     container,
                     T(),
                     V,
-                    "$(_service_container_meta(service))_charge",
+                    _service_coverage_meta(service),
                 )
                 if time_offset(T) == -1
                     con_charge[ci_name, 1] = JuMP.@constraint(
@@ -1532,24 +1538,10 @@ function add_constraints!(
         union!(services_set, PSY.get_services(storage))
     end
 
-    services_types = unique(typeof.(services_set))
-
-    for serv_type in services_types
-        if serv_type <: UP_RESERVE
-            add_constraints_container!(container, T,
-                V,
-                names,
-                time_steps;
-                meta = "$(serv_type)_discharge",
-            )
-        elseif serv_type <: PSY.Reserve{PSY.ReserveDown}
-            add_constraints_container!(container, T,
-                V,
-                names,
-                time_steps;
-                meta = "$(serv_type)_charge",
-            )
-        end
+    # One container per direction: its rows sum the awards of every service of the direction.
+    sides = Set(_deployment_side(service) for service in services_set)
+    for side in sides
+        add_constraints_container!(container, T, V, names, time_steps; meta = side)
     end
 
     for ic in initial_conditions
@@ -1596,71 +1588,67 @@ function add_constraints!(
                 @assert false
             end
         end
-        for serv_type in services_types
-            if serv_type <: UP_RESERVE
-                con_discharge =
-                    get_constraint(container, T(), V, "$(serv_type)_discharge")
-                total_sustained = JuMP.AffExpr()
-                for vds in expr_up_discharge
-                    JuMP.add_to_expression!(total_sustained, vds[1])
-                end
-                if time_offset(T) == -1
-                    con_discharge[ci_name, 1] = JuMP.@constraint(
-                        get_jump_model(container),
-                        total_sustained <= get_value(ic) - soc_limits.min
-                    )
-                elseif time_offset(T) == 0
-                    con_discharge[ci_name, 1] = JuMP.@constraint(
-                        get_jump_model(container),
-                        total_sustained <= energy_var[ci_name, 1] - soc_limits.min
-                    )
-                else
-                    @assert false
-                end
-                for t in time_steps[2:end]
-                    total_sustained = JuMP.AffExpr()
-                    for vds in expr_up_discharge
-                        JuMP.add_to_expression!(total_sustained, vds[t])
-                    end
-                    con_discharge[ci_name, t] = JuMP.@constraint(
-                        get_jump_model(container),
-                        total_sustained <=
-                        energy_var[ci_name, t + time_offset(T)] - soc_limits.min
-                    )
-                end
-            elseif serv_type <: PSY.Reserve{PSY.ReserveDown}
-                con_charge = get_constraint(container, T(), V, "$(serv_type)_charge")
-                total_sustained = JuMP.AffExpr()
-                for vch in expr_dn_charge
-                    JuMP.add_to_expression!(total_sustained, vch[1])
-                end
-                if time_offset(T) == -1
-                    con_charge[ci_name, 1] = JuMP.@constraint(
-                        get_jump_model(container),
-                        total_sustained <= soc_limits.max - get_value(ic)
-                    )
-                elseif time_offset(T) == 0
-                    con_charge[ci_name, 1] = JuMP.@constraint(
-                        get_jump_model(container),
-                        total_sustained <= soc_limits.max - energy_var[ci_name, 1]
-                    )
-                else
-                    @assert false
-                end
-
-                for t in time_steps[2:end]
-                    total_sustained = JuMP.AffExpr()
-                    for vch in expr_dn_charge
-                        JuMP.add_to_expression!(total_sustained, vch[t])
-                    end
-                    con_charge[ci_name, t] = JuMP.@constraint(
-                        get_jump_model(container),
-                        total_sustained <=
-                        soc_limits.max - energy_var[ci_name, t + time_offset(T)]
-                    )
-                end
+        if "discharge" in sides
+            con_discharge = get_constraint(container, T(), V, "discharge")
+            total_sustained = JuMP.AffExpr()
+            for vds in expr_up_discharge
+                JuMP.add_to_expression!(total_sustained, vds[1])
+            end
+            if time_offset(T) == -1
+                con_discharge[ci_name, 1] = JuMP.@constraint(
+                    get_jump_model(container),
+                    total_sustained <= get_value(ic) - soc_limits.min
+                )
+            elseif time_offset(T) == 0
+                con_discharge[ci_name, 1] = JuMP.@constraint(
+                    get_jump_model(container),
+                    total_sustained <= energy_var[ci_name, 1] - soc_limits.min
+                )
             else
                 @assert false
+            end
+            for t in time_steps[2:end]
+                total_sustained = JuMP.AffExpr()
+                for vds in expr_up_discharge
+                    JuMP.add_to_expression!(total_sustained, vds[t])
+                end
+                con_discharge[ci_name, t] = JuMP.@constraint(
+                    get_jump_model(container),
+                    total_sustained <=
+                    energy_var[ci_name, t + time_offset(T)] - soc_limits.min
+                )
+            end
+        end
+        if "charge" in sides
+            con_charge = get_constraint(container, T(), V, "charge")
+            total_sustained = JuMP.AffExpr()
+            for vch in expr_dn_charge
+                JuMP.add_to_expression!(total_sustained, vch[1])
+            end
+            if time_offset(T) == -1
+                con_charge[ci_name, 1] = JuMP.@constraint(
+                    get_jump_model(container),
+                    total_sustained <= soc_limits.max - get_value(ic)
+                )
+            elseif time_offset(T) == 0
+                con_charge[ci_name, 1] = JuMP.@constraint(
+                    get_jump_model(container),
+                    total_sustained <= soc_limits.max - energy_var[ci_name, 1]
+                )
+            else
+                @assert false
+            end
+
+            for t in time_steps[2:end]
+                total_sustained = JuMP.AffExpr()
+                for vch in expr_dn_charge
+                    JuMP.add_to_expression!(total_sustained, vch[t])
+                end
+                con_charge[ci_name, t] = JuMP.@constraint(
+                    get_jump_model(container),
+                    total_sustained <=
+                    soc_limits.max - energy_var[ci_name, t + time_offset(T)]
+                )
             end
         end
     end
@@ -1680,18 +1668,15 @@ function add_constraints!(
     end
 
     for s in services
-        s_name = PSY.get_name(s)
-        expression = get_expression(container, TotalReserveOffering,
-            V,
-            _service_container_meta(s),
-        )
+        meta = _service_container_meta(s)
+        expression = get_expression(container, TotalReserveOffering, V, meta)
         device_names, time_steps = axes(expression)
         constraint_container =
             add_constraints_container!(container, StorageTotalReserveConstraint,
-                typeof(s),
+                V,
                 device_names,
                 time_steps;
-                meta = "$(s_name)_$V",
+                meta = meta,
             )
         for name in device_names, t in time_steps
             constraint_container[name, t] =
@@ -1937,8 +1922,7 @@ end
 
 # Trait stubs for the unified Charge/Discharge regularization body. Sign
 # convention for net injection: charge nets to (p − r_up + r_dn); discharge
-# nets to (p + r_up − r_dn). Mirrors the hybrid pair in
-# src/hybrid_system_models/hybrid_systems.jl.
+# nets to (p + r_up − r_dn).
 _storage_reg_slack_var(::Type{StorageRegularizationConstraintCharge}) =
     StorageRegularizationVariableCharge
 _storage_reg_slack_var(::Type{StorageRegularizationConstraintDischarge}) =

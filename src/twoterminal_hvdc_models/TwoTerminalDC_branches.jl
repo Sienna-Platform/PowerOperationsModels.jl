@@ -177,11 +177,11 @@ function get_default_attributes(
     )
 end
 
-get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{<:PSY.TwoTerminalHVDC},
+    ::Type{U},
     ::IOM.AbstractOptimizationModel,
-    ::DeviceModel{T, U},
-) where {T <: PSY.TwoTerminalHVDC, U <: AbstractTwoTerminalDCLineFormulation} =
-    DeviceModel(T, U)
+) where {U <: AbstractTwoTerminalDCLineFormulation} = U
 
 ####################################### PWL Constraints #######################################################
 
@@ -741,13 +741,13 @@ function add_constraints!(
         T,
         names,
         time_steps;
-        meta = "tf_lb",
+        meta = "ft_lb",
     )
     constraint_tf_lb = add_constraints_container!(container, HVDCPowerBalance,
         T,
         names,
         time_steps;
-        meta = "ft_lb",
+        meta = "tf_lb",
     )
     constraint_loss = add_constraints_container!(container, HVDCPowerBalance,
         T,
@@ -1454,11 +1454,11 @@ get_variable_binary(::Type{FlowActivePowerFromToVariable}, ::Type{PSY.TwoTermina
 get_variable_binary(::Type{FlowActivePowerToFromVariable}, ::Type{PSY.TwoTerminalVSCLine}, ::Type{<:AbstractTwoTerminalVSCFormulation}) = false
 
 # Warm starts
-get_variable_warm_start_value(::Type{DCLineCurrentFlowVariable}, d::PSY.TwoTerminalVSCLine, ::Type{<:AbstractTwoTerminalVSCFormulation}) = _vsc_dc_current_su(d, PSY.get_dc_current(d))
-get_variable_warm_start_value(::Type{HVDCReactivePowerFromVariable}, d::PSY.TwoTerminalVSCLine, ::Type{<:AbstractTwoTerminalVSCFormulation}) = PSY.get_reactive_power_from(d, u"SU")
-get_variable_warm_start_value(::Type{HVDCReactivePowerToVariable}, d::PSY.TwoTerminalVSCLine, ::Type{<:AbstractTwoTerminalVSCFormulation}) = PSY.get_reactive_power_to(d, u"SU")
-get_variable_warm_start_value(::Type{FlowActivePowerFromToVariable}, d::PSY.TwoTerminalVSCLine, ::Type{<:AbstractTwoTerminalVSCFormulation}) = PSY.get_active_power_flow(d, u"SU")
-get_variable_warm_start_value(::Type{FlowActivePowerToFromVariable}, d::PSY.TwoTerminalVSCLine, ::Type{<:AbstractTwoTerminalVSCFormulation}) = -PSY.get_active_power_flow(d, u"SU")
+get_variable_warm_start_value(::Type{DCLineCurrentFlowVariable}, ::PSY.TwoTerminalVSCLine, ::Type{<:AbstractTwoTerminalVSCFormulation}) = 0.0
+get_variable_warm_start_value(::Type{HVDCReactivePowerFromVariable}, d::PSY.TwoTerminalVSCLine, ::Type{<:AbstractTwoTerminalVSCFormulation}) = _value_or(PSY.get_reactive_power_setpoint_from(d, u"SU"), _zero_within(PSY.get_reactive_power_limits_from(d, u"SU")))
+get_variable_warm_start_value(::Type{HVDCReactivePowerToVariable}, d::PSY.TwoTerminalVSCLine, ::Type{<:AbstractTwoTerminalVSCFormulation}) = _value_or(PSY.get_reactive_power_setpoint_to(d, u"SU"), _zero_within(PSY.get_reactive_power_limits_to(d, u"SU")))
+get_variable_warm_start_value(::Type{FlowActivePowerFromToVariable}, ::PSY.TwoTerminalVSCLine, ::Type{<:AbstractTwoTerminalVSCFormulation}) = 0.0
+get_variable_warm_start_value(::Type{FlowActivePowerToFromVariable}, ::PSY.TwoTerminalVSCLine, ::Type{<:AbstractTwoTerminalVSCFormulation}) = 0.0
 
 # Active power flow bounds (per-terminal)
 get_variable_lower_bound(::Type{FlowActivePowerFromToVariable}, d::PSY.TwoTerminalVSCLine, ::Type{<:AbstractTwoTerminalVSCFormulation}) = _hvdc_from_limits(d).min

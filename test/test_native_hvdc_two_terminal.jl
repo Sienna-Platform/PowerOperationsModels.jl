@@ -15,7 +15,7 @@ function _c_sys5_with_hvdc_tie()
     hvdc = TwoTerminalGenericHVDCLine(;
         name = "hvdc_tie",
         available = true,
-        active_power_flow = 0.0,
+        active_power_setpoint = 0.0,
         rating = 2.0,
         rating_from = 2.0,
         rating_to = 2.0,
@@ -42,7 +42,7 @@ function _c_sys5_with_asymmetric_hvdc_tie()
     hvdc = TwoTerminalGenericHVDCLine(;
         name = "hvdc_tie",
         available = true,
-        active_power_flow = 0.0,
+        active_power_setpoint = 0.0,
         rating = 2.0,
         rating_from = 2.0,
         rating_to = 2.0,
@@ -64,15 +64,16 @@ function _no_reactive_hvdc(::Type{TwoTerminalVSCLine}, arc)
         name = "hvdc_no_q",
         available = true,
         arc = arc,
-        active_power_flow = 0.0,
         rating = 2.0,
         dc_control_from = VSCDCControlModes.DC_POWER,
         ac_control_from = VSCACControlModes.AC_REACTIVE_POWER,
         dc_control_to = VSCDCControlModes.DC_POWER,
         ac_control_to = VSCACControlModes.AC_REACTIVE_POWER,
         dc_power_setpoint_from = 0.0,
+        reactive_power_setpoint_from = 0.0,
         power_factor_setpoint_from = 1.0,
         dc_power_setpoint_to = 0.0,
+        reactive_power_setpoint_to = 0.0,
         power_factor_setpoint_to = 1.0,
         rating_from = 2.0,
         rating_to = 2.0,
@@ -85,7 +86,6 @@ function _no_reactive_hvdc(::Type{TwoTerminalLCCLine}, arc)
         name = "hvdc_no_q",
         available = true,
         arc = arc,
-        active_power_flow = 0.0,
         # PSY holds the impedances in ohm: 0.01 pu on (500 kV, 100 MVA).
         r = 0.01 * 500.0^2 / 100.0,
         control_mode = LCCControlMode.POWER,
@@ -430,7 +430,7 @@ function _c_sys5_with_lossy_hvdc_tie()
     hvdc = TwoTerminalGenericHVDCLine(;
         name = "hvdc_tie",
         available = true,
-        active_power_flow = 0.0,
+        active_power_setpoint = 0.0,
         rating = 2.0,
         rating_from = 2.0,
         rating_to = 2.0,
@@ -612,7 +612,7 @@ function _two_area_sys_with_lossy_hvdc_tie()
     hvdc = TwoTerminalGenericHVDCLine(;
         name = "hvdc_tie",
         available = true,
-        active_power_flow = 0.0,
+        active_power_setpoint = 0.0,
         rating = 2.0,
         rating_from = 2.0,
         rating_to = 2.0,
@@ -720,6 +720,40 @@ end
     end
 end
 
+# Each HVDCPowerBalance bound container holds the rows of the flow its meta names.
+@testset "HVDCPowerBalance bound rows constrain the flow their meta names" begin
+    model, build_status, _, _ = _build_hvdc_model(
+        DCPNetworkModel,
+        HVDCTwoTerminalDispatch,
+        HiGHS_optimizer;
+        sys_builder = _c_sys5_with_lossy_hvdc_tie,
+    )
+    @test build_status == IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    pft = IOM.get_variable(
+        container, FlowActivePowerFromToVariable, TwoTerminalGenericHVDCLine,
+    )
+    ptf = IOM.get_variable(
+        container, FlowActivePowerToFromVariable, TwoTerminalGenericHVDCLine,
+    )
+    for (meta, flow, other) in (
+        ("ft_ub", pft, ptf),
+        ("ft_lb", pft, ptf),
+        ("tf_ub", ptf, pft),
+        ("tf_lb", ptf, pft),
+    )
+        rows = IOM.get_constraint(
+            container, POM.HVDCPowerBalance, TwoTerminalGenericHVDCLine, meta,
+        )
+        for t in IOM.get_time_steps(container)
+            @test JuMP.normalized_coefficient(rows["hvdc_tie", t], flow["hvdc_tie", t]) ==
+                  1.0
+            @test JuMP.normalized_coefficient(rows["hvdc_tie", t], other["hvdc_tie", t]) ==
+                  0.0
+        end
+    end
+end
+
 # A probe device attached to a real system so the u"SU" getters resolve.
 function _hvdc_probe(
     sys,
@@ -733,7 +767,7 @@ function _hvdc_probe(
     hvdc = TwoTerminalGenericHVDCLine(;
         name = name,
         available = true,
-        active_power_flow = 0.0,
+        active_power_setpoint = 0.0,
         rating = rating,
         rating_from = rating_from,
         rating_to = rating_to,
@@ -816,7 +850,7 @@ function _c_sys5_with_incremental_loss_hvdc_tie()
     hvdc = TwoTerminalGenericHVDCLine(;
         name = "hvdc_tie",
         available = true,
-        active_power_flow = 0.0,
+        active_power_setpoint = 0.0,
         rating = 2.0,
         rating_from = 2.0,
         rating_to = 2.0,
@@ -894,7 +928,7 @@ function _c_sys5_two_islands_with_hvdc()
     tie = TwoTerminalGenericHVDCLine(;
         name = "hvdc_tie",
         available = true,
-        active_power_flow = 0.0,
+        active_power_setpoint = 0.0,
         rating = 2.0,
         rating_from = 2.0,
         rating_to = 2.0,
@@ -915,7 +949,7 @@ function _c_sys5_two_islands_with_hvdc()
     intra = TwoTerminalGenericHVDCLine(;
         name = "hvdc_intra",
         available = true,
-        active_power_flow = 0.0,
+        active_power_setpoint = 0.0,
         rating = 2.0,
         rating_from = 2.0,
         rating_to = 2.0,

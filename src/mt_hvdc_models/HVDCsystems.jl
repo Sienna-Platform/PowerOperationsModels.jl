@@ -1,6 +1,6 @@
 #! format: off
 get_variable_binary(::Type{ActivePowerVariable}, ::Type{PSY.InterconnectingConverter}, ::Type{<:AbstractConverterFormulation}) = false
-get_variable_warm_start_value(::Type{ActivePowerVariable}, d::PSY.InterconnectingConverter, ::Type{<:AbstractConverterFormulation}) = PSY.get_active_power(d, u"SU")
+get_variable_warm_start_value(::Type{ActivePowerVariable}, d::PSY.InterconnectingConverter, ::Type{<:AbstractConverterFormulation}) = _zero_within(PSY.get_active_power_limits(d, u"SU"))
 get_variable_lower_bound(::Type{ActivePowerVariable}, d::PSY.InterconnectingConverter, ::Type{<:AbstractConverterFormulation}) = PSY.get_active_power_limits(d, u"SU").min
 get_variable_upper_bound(::Type{ActivePowerVariable}, d::PSY.InterconnectingConverter, ::Type{<:AbstractConverterFormulation}) = PSY.get_active_power_limits(d, u"SU").max
 get_variable_multiplier(::Type{<:VariableType}, ::Type{PSY.InterconnectingConverter}, ::Type{<:AbstractConverterFormulation}) = 1.0
@@ -21,8 +21,8 @@ _tmodel_flow_upper(d::PSY.TModelHVDCLine) =
 function _tmodel_max_voltage(d::PSY.TModelHVDCLine)
     arc = PSY.get_arc(d)
     return max(
-        PSY.get_magnitude(arc.from, u"CU"),
-        PSY.get_magnitude(arc.to, u"CU"),
+        _value_or(PSY.get_voltage_setpoint(arc.from, u"CU"), 1.0),
+        _value_or(PSY.get_voltage_setpoint(arc.to, u"CU"), 1.0),
     )
 end
 
@@ -31,7 +31,7 @@ _per_voltage(p::Float64, v::Float64) = p / v
 
 get_variable_binary(::Type{FlowActivePowerVariable}, ::Type{PSY.TModelHVDCLine}, ::Type{<:AbstractBranchFormulation}) = false
 get_variable_binary(::Type{DCLineCurrent}, ::Type{PSY.TModelHVDCLine}, ::Type{<:AbstractBranchFormulation}) = false
-get_variable_warm_start_value(::Type{FlowActivePowerVariable}, d::PSY.TModelHVDCLine, ::Type{<:AbstractBranchFormulation}) = PSY.get_active_power_flow(d, u"SU")
+get_variable_warm_start_value(::Type{FlowActivePowerVariable}, ::PSY.TModelHVDCLine, ::Type{<:AbstractBranchFormulation}) = 0.0
 get_variable_lower_bound(::Type{FlowActivePowerVariable}, d::PSY.TModelHVDCLine, ::Type{<:AbstractBranchFormulation}) = _tmodel_flow_lower(d)
 get_variable_upper_bound(::Type{FlowActivePowerVariable}, d::PSY.TModelHVDCLine, ::Type{<:AbstractBranchFormulation}) = _tmodel_flow_upper(d)
 # The current limit is an approximation: the real limit depends on the voltage variable.
@@ -42,19 +42,17 @@ get_variable_multiplier(::Type{<:VariableType}, ::Type{PSY.TModelHVDCLine}, ::Ty
 requires_initialization(::AbstractConverterFormulation) = false
 requires_initialization(::LosslessLine) = false
 
-function get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{PSY.InterconnectingConverter},
+    ::Type{F},
     ::IOM.AbstractOptimizationModel,
-    model::DeviceModel{PSY.InterconnectingConverter, <:AbstractConverterFormulation},
-)
-    return model
-end
+) where {F <: AbstractConverterFormulation} = F
 
-function get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{PSY.TModelHVDCLine},
+    ::Type{F},
     ::IOM.AbstractOptimizationModel,
-    model::DeviceModel{PSY.TModelHVDCLine, D},
-) where {D <: AbstractDCLineFormulation}
-    return model
-end
+) where {F <: AbstractDCLineFormulation} = F
 
 
 function get_default_time_series_names(
@@ -119,7 +117,7 @@ _max_dc_current_su(d::PSY.InterconnectingConverter) =
     _dc_current_su(d, PSY.get_max_dc_current(d))
 
 ### Warm Start ###
-get_variable_warm_start_value(::Type{ConverterCurrent}, d::PSY.InterconnectingConverter, ::Type{<:AbstractConverterFormulation}) = _dc_current_su(d, PSY.get_dc_current(d))
+get_variable_warm_start_value(::Type{ConverterCurrent}, ::PSY.InterconnectingConverter, ::Type{<:AbstractConverterFormulation}) = 0.0
 
 ### Lower Bounds ###
 get_variable_lower_bound(::Type{ConverterCurrent}, d::PSY.InterconnectingConverter, ::Type{<:AbstractConverterFormulation}) = -_max_dc_current_su(d)

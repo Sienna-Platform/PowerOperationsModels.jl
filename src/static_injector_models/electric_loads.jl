@@ -175,10 +175,11 @@ function get_default_attributes(
     return Dict{String, Any}(RELAX_BINARIES_ATTRIBUTE => false)
 end
 
-get_initial_conditions_device_model(
+initialization_formulation(
+    ::Type{<:PSY.ElectricLoad},
+    ::Type{<:AbstractLoadFormulation},
     ::IOM.AbstractOptimizationModel,
-    ::DeviceModel{T, <:AbstractLoadFormulation},
-) where {T <: PSY.ElectricLoad} = DeviceModel(T, StaticPowerLoad)
+) = StaticPowerLoad
 
 function get_default_time_series_names(
     ::Type{<:PSY.MotorLoad},
@@ -1006,7 +1007,7 @@ function onvar_cost(
     return _onvar_cost(container, PSY.get_variable_operation_cost(cost), d, t)
 end
 
-# LoadCost has no FuelCurve-backed `_onvar_cost` path; the OnVariable proportional
+# LoadCost has no EnergyInputCurve-backed `_onvar_cost` path; the OnVariable proportional
 # term's rate (vom_constant + fixed + onvar_cost) is always static here.
 IOM.is_time_variant_proportional(::PSY.LoadCost) = false
 

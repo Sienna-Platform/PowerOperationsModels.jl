@@ -56,7 +56,7 @@ _limits_ratio(d) =
 
     re_sys = PSB.build_system(PSITestSystems, "c_sys5_re")
     renewable = first(get_components(RenewableDispatch, re_sys))
-    pf_ratio = tan(acos(PSY.get_power_factor(renewable)))
+    pf_ratio = tan(acos(PSY.get_power_factor_setpoint(renewable)))
     push!(cases, (re_sys, renewable, FixedOutput, 1.0, pf_ratio))
 
     zip_sys = PSB.build_system(PSITestSystems, "c_sys5")

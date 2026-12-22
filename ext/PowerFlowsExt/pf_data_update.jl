@@ -7,8 +7,8 @@
 # or reactive power arrays by field.
 # Voltage and HVDC values have no contribution. `PFContribution` resolves their sign and array:
 #   quantity : PFActiveQuantity | PFReactiveQuantity | PFAngleQuantity | PFMagnitudeQuantity
-#   role     : PFHVDCNetRole (an HVDC flow) | PFNoRole (a voltage, which assigns to a bus-state
-#              array selected by quantity)
+#   role     : PFGenericHVDCRole (a generic HVDC flow) | PFLCCVSCRole (an LCC or VSC flow) |
+#              PFNoRole (a voltage, which assigns to a bus-state array selected by quantity)
 #   sign     : multiplier of the value (+1 / -1)
 # `quantity`/`role` are singleton tag types (not `Symbol`s) so the writers resolve the target
 # array by dispatch instead of branching on runtime Symbol values. This keeps `PFContribution`
@@ -21,7 +21,8 @@ struct PFAngleQuantity <: PFQuantity end
 struct PFMagnitudeQuantity <: PFQuantity end
 
 abstract type PFRole end
-struct PFHVDCNetRole <: PFRole end
+struct PFGenericHVDCRole <: PFRole end
+struct PFLCCVSCRole <: PFRole end
 struct PFNoRole <: PFRole end
 
 struct PFContribution{Q <: PFQuantity, R <: PFRole}
@@ -46,24 +47,48 @@ pf_contribution(
 ) = PFContribution(PFMagnitudeQuantity(), PFNoRole(), 1.0)
 
 # ---- HVDC / PST two-terminal (variable entries) ----
-# HVDC re-targets to `:hvdc_net` (`bus_hvdc_net_power`); signs follow the injection convention.
+# A generic HVDC flow goes to `bus_generic_hvdc_power`, an LCC or VSC flow to `bus_lcc_vsc_power`.
+# Signs follow the injection convention.
 # from_to: -1. to_from: `FlowActivePowerToFromVariable` is -tf, signed negative for from→to flow
 # (sign -1); a single `FlowActivePowerVariable` (lossless / PowerModels `:p_dc`) is +flow (sign +1).
+_hvdc_role(::Type{PSY.TwoTerminalGenericHVDCLine}) = PFGenericHVDCRole()
+_hvdc_role(::Type{PSY.TwoTerminalLCCLine}) = PFLCCVSCRole()
+_hvdc_role(::Type{PSY.TwoTerminalVSCLine}) = PFLCCVSCRole()
+_hvdc_role(::Type{T}) where {T <: PSY.TwoTerminalHVDC} = throw(
+    ArgumentError(
+        "Power flow in the loop has no HVDC array for $T: define `_hvdc_role` for it.",
+    ),
+)
+
+# A power flow takes the optimized flow of an HVDC line as a fixed bus injection, except that
+# the AC solve models LCC and VSC lines itself.
+_pf_takes_hvdc_injection(::PFS.PowerFlowData, ::PFGenericHVDCRole) = true
+_pf_takes_hvdc_injection(::PFS.ACPowerFlowData, ::PFLCCVSCRole) = false
+_pf_takes_hvdc_injection(
+    ::PFS.PowerFlowData{<:PFS.AbstractDCPowerFlow},
+    ::PFLCCVSCRole,
+) = true
+
+_pf_takes_hvdc_flow(
+    pf_data::PFS.PowerFlowData,
+    ::Type{T},
+) where {T <: PSY.TwoTerminalHVDC} = _pf_takes_hvdc_injection(pf_data, _hvdc_role(T))
+
 pf_contribution(
     ::Val{:active_power_hvdc_pst_from_to},
     ::Type{<:_PF_FLOW_ENTRY},
-    ::Type{<:PSY.TwoTerminalHVDC},
-) = PFContribution(PFActiveQuantity(), PFHVDCNetRole(), -1.0)
+    ::Type{U},
+) where {U <: PSY.TwoTerminalHVDC} = PFContribution(PFActiveQuantity(), _hvdc_role(U), -1.0)
 pf_contribution(
     ::Val{:active_power_hvdc_pst_to_from},
     ::Type{POM.FlowActivePowerToFromVariable},
-    ::Type{<:PSY.TwoTerminalHVDC},
-) = PFContribution(PFActiveQuantity(), PFHVDCNetRole(), -1.0)
+    ::Type{U},
+) where {U <: PSY.TwoTerminalHVDC} = PFContribution(PFActiveQuantity(), _hvdc_role(U), -1.0)
 pf_contribution(
     ::Val{:active_power_hvdc_pst_to_from},
     ::Type{POM.FlowActivePowerVariable},
-    ::Type{<:PSY.TwoTerminalHVDC},
-) = PFContribution(PFActiveQuantity(), PFHVDCNetRole(), 1.0)
+    ::Type{U},
+) where {U <: PSY.TwoTerminalHVDC} = PFContribution(PFActiveQuantity(), _hvdc_role(U), 1.0)
 
 # ---- voltage entries (parameter) ----
 pf_contribution(
@@ -79,14 +104,21 @@ pf_contribution(
 
 # ---- PowerFlowData writer ----
 # Active and reactive power go to PowerFlows through the balance contributions. An HVDC flow
-# accumulates into `bus_hvdc_net_power`. Voltage quantities are assigned to a bus-state array
-# selected by quantity.
+# accumulates into the HVDC array of its role. Voltage quantities are assigned to a bus-state
+# array selected by quantity.
 _pf_writes_voltage(::PFQuantity) = false
 _pf_writes_voltage(::PFAngleQuantity) = true
 _pf_writes_voltage(::PFMagnitudeQuantity) = true
 
-_pf_array(pfd::PFS.PowerFlowData, ::PFActiveQuantity, ::PFHVDCNetRole) =
-    pfd.bus_hvdc_net_power
+_pf_array(pfd::PFS.PowerFlowData, ::PFActiveQuantity, ::PFGenericHVDCRole) =
+    PFS.get_bus_generic_hvdc_power(pfd)
+# Only DC data holds LCC and VSC lines as fixed injections; AC data maps no LCC or VSC flow
+# (`_pf_takes_hvdc_injection`).
+_pf_array(
+    pfd::PFS.PowerFlowData{<:PFS.AbstractDCPowerFlow},
+    ::PFActiveQuantity,
+    ::PFLCCVSCRole,
+) = PFS.get_bus_lcc_vsc_power(pfd)
 _pf_bus_state_array(pfd::PFS.PowerFlowData, ::PFAngleQuantity) = pfd.bus_angles
 _pf_bus_state_array(pfd::PFS.PowerFlowData, ::PFMagnitudeQuantity) = pfd.bus_magnitude
 
@@ -267,6 +299,23 @@ function _write_pf_array!(
     return
 end
 
+# PowerFlows builds the HVDC arrays from the System. The optimized flows replace that power, so
+# each array that they write starts from zero; an array they do not write keeps the System power.
+# `_check_hvdc_arrays_fully_written` makes sure that every line of a written array has a flow.
+function _clear_hvdc_power!(pf_data::PFS.PowerFlowData, input_map)
+    roles = Set{PFRole}()
+    for category in pf_input_keys_hvdc_pst(pf_data)
+        haskey(input_map, category) || continue
+        for key in keys(input_map[category])
+            push!(roles, _hvdc_role(get_component_type(key)))
+        end
+    end
+    for role in roles
+        fill!(_pf_array(pf_data, PFActiveQuantity(), role), 0.0)
+    end
+    return
+end
+
 # Net-interchange schedules (PDES) per time step. PowerFlows reads the `Area` field once at
 # construction. POM writes the schedule of the optimization (series if the area has one, else the
 # field) for every enrolled area. Only `ACPowerFlowData` has enrolled areas.
@@ -344,12 +393,10 @@ function update_pf_data!(
     for sc in PSY.get_available_components(PSY.SynchronousCondenser, sys)
         PFS.add_active_power_losses!(pf_data, sc)
     end
-    # `clear_injection_data!` does not reset `bus_hvdc_net_power`, which PowerFlows seeds from the
-    # system at construction. Zero it before re-writing optimized HVDC flows, else the seed
-    # double-counts (AC, #1635) or shadows the optimized DC flow. Co-located with the repopulate
-    # below so they can't desync; skipped only if a `PowerFlowData` opts out of hvdc_pst.
-    isempty(pf_input_keys_hvdc_pst(pf_data)) || (pf_data.bus_hvdc_net_power .= 0.0)
     input_map = get_input_key_map(pf_e_data)
+    # `clear_injection_data!` does not reset the HVDC arrays. Zero the ones that the optimized
+    # HVDC flows below write, so that the System power is not counted a second time.
+    _clear_hvdc_power!(pf_data, input_map)
     for (category, inputs) in input_map
         @debug "Writing $category to $(nameof(typeof(pf_data)))"
         for (key, component_map) in inputs
@@ -376,12 +423,21 @@ _pf_to_comp(
 # Set the signed quantity on the component's field. A ZIP load has three fields per quantity,
 # so `_write_contribution!` handles it.
 _set_comp_quantity!(comp::PSY.Component, ::PFActiveQuantity, v::Float64) =
-    (comp.active_power = v)
+    (comp.active_power_setpoint = v)
 _set_comp_quantity!(comp::PSY.Component, ::PFReactiveQuantity, v::Float64) =
+    (comp.reactive_power_setpoint = v)
+_set_comp_quantity!(comp::PSY.ElectricLoad, ::PFActiveQuantity, v::Float64) =
+    (comp.active_power = v)
+_set_comp_quantity!(comp::PSY.ElectricLoad, ::PFReactiveQuantity, v::Float64) =
     (comp.reactive_power = v)
-_set_comp_quantity!(comp::PSY.ACBus, ::PFAngleQuantity, v::Float64) = (comp.angle = v)
+# The data model holds no solved bus angle; the power flow starts from a flat angle.
+_set_comp_quantity!(::PSY.ACBus, ::PFAngleQuantity, ::Float64) = nothing
+# Only a regulated bus has a voltage target. A solved magnitude on any other bus is an
+# output, not an input.
 _set_comp_quantity!(comp::PSY.ACBus, ::PFMagnitudeQuantity, v::Float64) =
-    (comp.magnitude = v)
+    _set_voltage_target!(comp, PSY.get_voltage_setpoint(comp), v)
+_set_voltage_target!(bus::PSY.ACBus, ::Float64, v::Float64) = (bus.voltage_setpoint = v)
+_set_voltage_target!(::PSY.ACBus, ::Nothing, ::Float64) = nothing
 
 # A type with no field for a quantity accepts only a zero value.
 function _reject_nonzero_quantity(comp::PSY.Component, quantity::PFQuantity, v::Float64)
@@ -393,6 +449,9 @@ function _reject_nonzero_quantity(comp::PSY.Component, quantity::PFQuantity, v::
 end
 
 _set_comp_quantity!(comp::PSY.SynchronousCondenser, q::PFActiveQuantity, v::Float64) =
+    _reject_nonzero_quantity(comp, q, v)
+# The converter holds no AC active power field; its dc_power_setpoint is a control-mode input.
+_set_comp_quantity!(comp::PSY.InterconnectingConverter, q::PFActiveQuantity, v::Float64) =
     _reject_nonzero_quantity(comp, q, v)
 _set_comp_quantity!(comp::PSY.InterconnectingConverter, q::PFReactiveQuantity, v::Float64) =
     _reject_nonzero_quantity(comp, q, v)
@@ -518,7 +577,7 @@ function _write_contribution!(
     return
 end
 
-# The susceptance variable is the solved admittance. A shunt with a fixed admittance has no
+# The susceptance variable is the admittance setting. A shunt with a fixed admittance has no
 # variable, and its System admittance is the value that the model uses.
 function _write_contribution!(
     container::OptimizationContainer,
@@ -533,7 +592,7 @@ function _write_contribution!(
             container,
             VariableKey(POM.ShuntSusceptanceVariable, PSY.SwitchedAdmittance),
         )
-        shunt.solved_admittance = susceptance[PSY.get_name(shunt), time_step]
+        shunt.admittance_setting = susceptance[PSY.get_name(shunt), time_step]
     end
     return
 end

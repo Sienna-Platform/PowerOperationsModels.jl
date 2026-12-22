@@ -129,6 +129,9 @@ try
             resolution = Hour(1),
         )
 
+        # The transfer needs parameter-valued initial conditions on the ED.
+        IOM.get_optimization_container(ed).built_for_recurrent_solves = true
+
         # Build
         _, time_build, _, _ = @timed begin
             output_dir = mktempdir(; cleanup = true)

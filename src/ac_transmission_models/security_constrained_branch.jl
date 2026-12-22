@@ -175,7 +175,12 @@ function _add_post_contingency_sparse_expression!(
     n_entries = sum(length(reps) for (_, reps) in resolved; init = 0) * length(time_steps)
     contents = sizehint!(Dict{Tuple{String, String, Int}, JuMP.AffExpr}(), n_entries)
     expr_container = SparseAxisArray(contents)
-    IOM._assign_container!(container.expressions, ExpressionKey(T, V), expr_container)
+    IOM._assign_container!(
+        container,
+        container.expressions,
+        ExpressionKey(T, V),
+        expr_container,
+    )
     return expr_container
 end
 
@@ -294,7 +299,12 @@ function _add_post_contingency_sparse_constraints!(
 ) where {T <: ConstraintType, V <: PSY.ACTransmission}
     cons_container =
         SparseAxisArray(Dict{Tuple{String, String, Int}, JuMP.ConstraintRef}())
-    IOM._assign_container!(container.constraints, ConstraintKey(T, V, meta), cons_container)
+    IOM._assign_container!(
+        container,
+        container.constraints,
+        ConstraintKey(T, V, meta),
+        cons_container,
+    )
     return cons_container
 end
 
@@ -780,6 +790,7 @@ function add_constraints!(
 
     if !isempty(slacks.upper.data)
         IOM._assign_container!(
+            container,
             container.variables,
             VariableKey(PostContingencyFlowActivePowerSlackUpperBound, V),
             slacks.upper,
@@ -787,6 +798,7 @@ function add_constraints!(
     end
     if !isempty(slacks.lower.data)
         IOM._assign_container!(
+            container,
             container.variables,
             VariableKey(PostContingencyFlowActivePowerSlackLowerBound, V),
             slacks.lower,

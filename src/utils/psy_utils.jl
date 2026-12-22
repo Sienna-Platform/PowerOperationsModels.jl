@@ -15,6 +15,18 @@ function get_available_reservoirs(sys::PSY.System)
     )
 end
 
+# Available reservoirs in the subsystem of `model`.
+function get_available_reservoirs(model::DeviceModel, sys::PSY.System)
+    # Materialized: the build path hands this straight to the `Vector`-typed builders.
+    return collect(
+        PSY.get_available_components(
+            PSY.HydroReservoir,
+            sys;
+            subsystem_name = get_subsystem(model),
+        ),
+    )
+end
+
 function get_available_turbines(
     d::PSY.HydroReservoir,
     ::Type{U},

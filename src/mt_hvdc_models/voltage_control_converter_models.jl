@@ -106,7 +106,9 @@ function _ic_dc_setpoint(d::PSY.InterconnectingConverter)
     if PSY.get_dc_control(d) == PSY.VSCDCControlModes.DC_POWER
         return _mode_setpoint(PSY.get_dc_power_setpoint(d, u"SU"), "dc_power_setpoint", d)
     end
-    kv = _mode_setpoint(PSY.get_dc_voltage_setpoint(d), "dc_voltage_setpoint", d)
+    kv = _mode_setpoint(
+        PSY.get_voltage_setpoint(PSY.get_dc_bus(d), u"NU"), "dc_bus voltage_setpoint", d,
+    )
     return _kv_to_su(kv, _bus_base_voltage(PSY.get_dc_bus(d)))
 end
 
@@ -119,7 +121,7 @@ _ic_droop_su(d::PSY.InterconnectingConverter) = _kv_per_mw_to_su(
 
 # The converter regulates its AC bus (get_bus), not its DC bus.
 _regulated_buses(d::PSY.InterconnectingConverter, bus_by_number) =
-    [("1", _ic_regulated_bus(d))]
+    [(IOM.CONTAINER_KEY_EMPTY_META, _ic_regulated_bus(d))]
 
 # Apparent-power capability disk p² + q² ≤ rating² (one entry per converter per
 # time step). rating is a required InterconnectingConverter field, so always finite.
@@ -217,7 +219,8 @@ function _apply_ic_control_objective!(
         name = PSY.get_name(d)
         if PSY.get_ac_control(d) == PSY.VSCACControlModes.AC_VOLTAGE
             fix_regulated_voltage!(
-                container, d, "1", _ic_regulated_bus(d), _ic_ac_voltage_setpoint(d),
+                container, d, IOM.CONTAINER_KEY_EMPTY_META, _ic_regulated_bus(d),
+                _ic_ac_voltage_setpoint(d),
                 network_model,
             )
         end
