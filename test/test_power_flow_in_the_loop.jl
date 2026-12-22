@@ -381,6 +381,13 @@ end
     @test build!(model_m; output_dir = mktempdir(; cleanup = true)) ==
           ModelBuildStatus.BUILT
     @test solve!(model_m) == RunStatus.SUCCESSFULLY_FINALIZED
+
+    # The reduction merges the buses of the zero-impedance breaker, so it has no flow.
+    container = get_optimization_container(model_m)
+    for T in POM.pf_aux_var_types(PSY.ACBranch)
+        @test !IOM.has_container_key(container, T, PSY.DiscreteControlledACBranch)
+        @test all(isfinite, lookup_value(container, AuxVarKey(T, Line)).data)
+    end
 end
 
 @testset "HVDCs with DC PF in the loop" begin
@@ -929,6 +936,78 @@ end
     @test occursin("TwoTerminalLCCLine", line)
     @test occursin("TwoTerminalVSCLine", line)
     @test !occursin("TwoTerminalGenericHVDCLine", line)
+end
+
+_pf_branch_aux_keys(container) = filter(
+    key -> IOM.get_entry_type(key) in POM.pf_aux_var_types(PSY.ACBranch),
+    collect(keys(IOM.get_aux_variables(container))),
+)
+
+# A DC power flow takes every HVDC flow as a fixed injection. An AC power flow does so only for
+# generic lines: it solves LCC and VSC lines, so those may have rows if the rows are written.
+@testset "Branch aux variables of a power flow have no unwritten HVDC rows" begin
+    sys = _sys14_with_hvdc_types()
+    hvdc_types =
+        (TwoTerminalGenericHVDCLine, TwoTerminalLCCLine, TwoTerminalVSCLine)
+    for (pf, fixed_injection_types) in (
+        (DCPowerFlow(), hvdc_types),
+        (PTDFDCPowerFlow(), hvdc_types),
+        (ACPowerFlow(), (TwoTerminalGenericHVDCLine,)),
+    )
+        @testset "$(nameof(typeof(pf)))" begin
+            container = _hvdc_types_pf_model(sys, pf)
+            branch_keys = _pf_branch_aux_keys(container)
+            @test AuxVarKey(POM.PowerFlowBranchActivePowerFromTo, Line) in branch_keys
+            @test isdisjoint(
+                IOM.get_component_type.(branch_keys),
+                fixed_injection_types,
+            )
+            for key in branch_keys
+                @test all(isfinite, lookup_value(container, key).data)
+            end
+        end
+    end
+end
+
+# Set the named lines to zero impedance, which merges their buses in the network reduction.
+function _sys5_with_merged_lines(names)
+    sys = build_system(PSITestSystems, "c_sys5_uc")
+    for name in names
+        line = get_component(Line, sys, name)
+        set_r!(line, 0.0u"SU")
+        set_x!(line, 0.0u"SU")
+    end
+    return sys
+end
+
+# Lines "2" and "6" join the ends of line "3", so merging both merges line "3" too, although
+# it has a finite impedance.
+@testset "No branch aux variable of a power flow has merged branches" begin
+    for (zero_impedance, merged) in ((("2",), ("2",)), (("2", "6"), ("2", "3", "6"))),
+        pf in (DCPowerFlow(), PTDFDCPowerFlow(), ACPowerFlow(; correct_bustypes = true))
+
+        @testset "$(nameof(typeof(pf))) $(join(merged, ", "))" begin
+            sys = _sys5_with_merged_lines(zero_impedance)
+            expected = Set(get_name(l) for l in get_components(Line, sys))
+            setdiff!(expected, merged)
+            template = get_template_dispatch_with_network(
+                NetworkModel(PTDFNetworkModel);
+                evaluations = power_flow_evaluations(pf),
+            )
+            model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+            @test build!(model; output_dir = mktempdir()) == ModelBuildStatus.BUILT
+            @test solve!(model) == RunStatus.SUCCESSFULLY_FINALIZED
+
+            container = get_optimization_container(model)
+            branch_keys = _pf_branch_aux_keys(container)
+            @test !isempty(branch_keys)
+            for key in branch_keys
+                flows = lookup_value(container, key)
+                @test Set(axes(flows, 1)) == expected
+                @test all(isfinite, flows.data)
+            end
+        end
+    end
 end
 
 struct _UnroutedTwoTerminalHVDC <: PSY.TwoTerminalHVDC end
@@ -2111,5 +2190,85 @@ const _PLANT_EXPORT_REFUSALS = (
             @test (typeof(member), get_name(member)) in mapped
         end
         @test !any(get_component_type(k) === HybridPowerPlant for k in keys(active))
+    end
+end
+
+@testset "No branch aux variable of a power flow has open switches" begin
+    for pf in (DCPowerFlow(), ACPowerFlow())
+        sys = build_system(PSITestSystems, "c_sys5_uc")
+        add_component!(
+            sys,
+            PSY.DiscreteControlledACBranch(;
+                name = "open_switch",
+                available = true,
+                arc = get_arc(get_component(Line, sys, "2")),
+                r = 0.0,
+                x = 0.01,
+                rating = 5.0,
+                discrete_branch_type = PSY.DiscreteControlledBranchType.SWITCH,
+                branch_status = PSY.DiscreteControlledBranchStatus.OPEN,
+                input_basis = u"CU",
+            ),
+        )
+        template = get_template_dispatch_with_network(
+            NetworkModel(PTDFNetworkModel);
+            evaluations = power_flow_evaluations(pf),
+        )
+        container = _solve_dc_pf_model(sys, template)
+        branch_keys = _pf_branch_aux_keys(container)
+        @test Set(IOM.get_component_type.(branch_keys)) == Set([Line])
+        for key in branch_keys
+            @test all(isfinite, lookup_value(container, key).data)
+        end
+    end
+end
+
+@testset "A power flow writes the flow of each three-winding transformer winding" begin
+    for pf in (DCPowerFlow(), ACPowerFlow(; correct_bustypes = true))
+        template = get_template_dispatch_with_network(
+            NetworkModel(PTDFNetworkModel; use_slacks = true);
+            evaluations = power_flow_evaluations(pf),
+        )
+        set_device_model!(template, PSY.ThreeWindingTransformer, StaticBranch)
+        container = _solve_dc_pf_model(_sys5_with_3w(), template)
+        data = get_inner_data(only(values(get_evaluation_data(container))))
+        @test all(PFS.get_converged(data))
+        winding_keys = filter(
+            key -> IOM.get_component_type(key) === PSY.ThreeWindingTransformer,
+            _pf_branch_aux_keys(container),
+        )
+        @test !isempty(winding_keys)
+        for key in winding_keys
+            flows = lookup_value(container, key)
+            @test Set(axes(flows, 1)) == Set(T3W_WINDINGS)
+            @test all(isfinite, flows.data)
+        end
+        # The star bus has no injection, so the winding flows into it add to zero.
+        into_star = lookup_value(
+            container,
+            AuxVarKey(POM.PowerFlowBranchActivePowerToFrom, PSY.ThreeWindingTransformer),
+        )
+        @test any(!iszero, into_star.data)
+        for t in get_time_steps(container)
+            @test isapprox(
+                sum(into_star[name, t] for name in T3W_WINDINGS), 0.0; atol = 1e-5)
+        end
+    end
+end
+
+@testset "DC PF in the loop matches the optimized flow of each winding" begin
+    template = get_template_dispatch_with_network(
+        NetworkModel(PTDFNetworkModel; use_slacks = true);
+        evaluations = power_flow_evaluations(DCPowerFlow()),
+    )
+    set_device_model!(template, PSY.ThreeWindingTransformer, StaticBranch)
+    container = _solve_dc_pf_model(_sys5_with_3w(), template)
+    T3W = PSY.ThreeWindingTransformer
+    optimized = IOM.get_expression(container, POM.PTDFBranchFlow, T3W)
+    flows =
+        lookup_value(container, AuxVarKey(POM.PowerFlowBranchActivePowerFromTo, T3W))
+    @test Set(axes(optimized, 1)) == Set(T3W_WINDINGS)
+    for name in T3W_WINDINGS, t in get_time_steps(container)
+        @test isapprox(JuMP.value(optimized[name, t]), flows[name, t]; atol = 1e-3)
     end
 end
