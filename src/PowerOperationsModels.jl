@@ -336,6 +336,7 @@ include("plant_models/combined_cycle.jl")
 include("plant_models/combined_cycle_constructor.jl")
 include("plant_models/hybrid_plant.jl")
 include("plant_models/hybrid_plant_constructor.jl")
+include("plant_models/exclusive_units.jl")
 
 # Energy Storage Models
 include("energy_storage_models/storage_models.jl")
@@ -978,6 +979,8 @@ export EqualUnitLoading
 export SharedInterconnection
 export InterconnectionBalanceConstraint,
     InterconnectionStatusConstraint, InterconnectionReserveConstraint
+export ExclusiveCommitment
+export ExclusiveCommitmentConstraint
 export FuelConsumptionExpression
 export HeatConsumptionExpression
 export HeatCostExpression

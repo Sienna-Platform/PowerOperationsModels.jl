@@ -767,9 +767,9 @@ devices' ramp rates over the reserve time frame (`RampConstraint`), as in
 struct SecurityConstrainedRampReserve <: AbstractSecurityConstrainedReservesFormulation end
 
 """
-Abstract type for the formulations a [`PlantModel`](@ref) attaches to a `PSY.PowerPlant`
-supplemental attribute. A plant formulation couples the devices a plant groups; it owns no
-device of its own.
+Abstract type for the formulations a [`PlantModel`](@ref) attaches to a supplemental
+attribute that groups devices, such as a `PSY.PowerPlant` or `PSY.MutuallyExclusiveUnits`.
+A plant formulation couples the devices the attribute groups; it owns no device of its own.
 """
 abstract type AbstractPlantFormulation end
 
@@ -851,3 +851,32 @@ deployed share of each award enters the interconnection balance.
     power in the same step.
 """
 struct SharedInterconnection <: AbstractPlantFormulation end
+
+"""
+Formulation type for `PSY.MutuallyExclusiveUnits`. At most one available member of each set
+is on at every step ([`ExclusiveCommitmentConstraint`](@ref)). It adds no variables, and a
+unit can be in several sets. The device models are left as built.
+
+What each member adds to the row of its set:
+
+  - A must-run unit: 1 while it is in service and 0 during an outage, so it keeps the other
+    members off.
+  - A unit under a commitment formulation: its commitment variable.
+  - A unit under a dispatch formulation with a [`SemiContinuousFeedforward`](@ref): its
+    `OnStatusParameter`.
+
+Validation refuses a member with no `DeviceModel`, one that its `DeviceModel` does not
+select, and one under a dispatch formulation or `FixedOutput` with no
+`SemiContinuousFeedforward`, unless it is must-run. Set names must be unique. The build
+fails when two must-run members are in service at the same step.
+
+A set with fewer than two available members has no row. Neither has a set where no member
+has a commitment variable, because its on statuses are decided elsewhere.
+
+# Example
+
+```julia
+set_plant_model!(template, MutuallyExclusiveUnits, ExclusiveCommitment)
+```
+"""
+struct ExclusiveCommitment <: AbstractPlantFormulation end

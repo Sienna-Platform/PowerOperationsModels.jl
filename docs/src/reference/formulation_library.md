@@ -897,7 +897,7 @@ package.
 
 ## [Plant Formulations](@id plant_formulations)
 
-A plant formulation couples the devices a `PSY.PowerPlant` supplemental attribute groups.
+A plant formulation couples the devices that a supplemental attribute groups, such as a `PSY.PowerPlant` or `PSY.MutuallyExclusiveUnits`.
 It owns no device: the device models build as they always do, and the plant adds its own variables and rows on top.
 Attach one with `set_plant_model!(template, CombinedCycleBlock, SharedHRSGHeatBalance)`.
 
@@ -981,6 +981,37 @@ Only active power is moved, so under a network model with reactive power the bui
 The `interconnection_rating` caps active power only.
 Duals are available for the balance and status rows, not for the sparse reserve split.
 A system with hybrid plants and no plant model for them in the template gets a warning: its members are then dispatched with no interconnection limit.
+
+### `ExclusiveCommitment`
+
+`ExclusiveCommitment` models a `PSY.MutuallyExclusiveUnits`: a named set of units of which at most one can be on, such as the configurations of one combined cycle plant.
+Attach it with `set_plant_model!(template, MutuallyExclusiveUnits, ExclusiveCommitment)`.
+It adds no variables, and a unit can be in several sets.
+`ExclusiveCommitmentConstraint` has one row per set ``S`` and step, keyed on `PSY.MutuallyExclusiveUnits`:
+
+```math
+\sum_{i \in S} u_{i,t} \le 1
+```
+
+| Member                                      | What it adds to the row                                                 |
+|:------------------------------------------- |:----------------------------------------------------------------------- |
+| Must-run                                    | 1 while it is in service, 0 during an outage; the others are forced off |
+| Commitment formulation                      | Its commitment variable                                                 |
+| Dispatch with a `SemiContinuousFeedforward` | Its `OnStatusParameter`                                                 |
+| Dispatch without one, or `FixedOutput`      | Template validation fails, unless the unit is must-run                  |
+| Unavailable                                 | Nothing; a set with fewer than two available members has no row         |
+
+A set with no commitment variable has no row either, because its on statuses are decided elsewhere, such as by the model that a feedforward reads.
+Duals requested when no set has a row fail the build.
+Template validation also refuses a member whose type has no `DeviceModel` or that its `DeviceModel` does not select, and sets that share a name.
+The build fails when two must-run members of a set are in service at the same step.
+A system with exclusive sets and no plant model for them in the template gets a warning: their units can then be on together.
+
+The formulation has three limits:
+
+  - A change from one unit to another has no transition cost or time beyond the start-up and shut-down data of each unit.
+  - The units of a set have no link to the physical units they may stand for.
+  - The model is infeasible when two members start on and their minimum up times hold them on.
 
 ## [Service Formulations](@id service_formulations)
 

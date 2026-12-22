@@ -1669,6 +1669,20 @@ See [`EqualUnitLoading`](@ref).
 struct UnitCommitmentOrderConstraint <: ConstraintType end
 
 """
+At most one unit on in a `PSY.MutuallyExclusiveUnits` set ``S`` at every step. One row per
+set, with the name of the set, keyed on `PSY.MutuallyExclusiveUnits`. ``u_i`` is the on
+status of unit ``i``: its commitment variable or its `OnStatusParameter`, and for a must-run
+unit 1 while it is in service.
+
+```math
+\\sum_{i \\in S} u_{i,t} \\le 1
+```
+
+See [`ExclusiveCommitment`](@ref).
+"""
+struct ExclusiveCommitmentConstraint <: ConstraintType end
+
+"""
 Equal loading of a unit group of a `PSY.HydroPowerPlant`: every unit that is on carries the
 group's common loading ``y`` ([`UnitGroupLoadingVariable`](@ref)) on its output ``p``. Rows
 `"ub"` and `"lb"`, one of each per unit, named `"<plant>__g<N>__<unit>"`, keyed on
