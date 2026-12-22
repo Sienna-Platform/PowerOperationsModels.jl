@@ -3626,9 +3626,9 @@ end
     @test !IOM.has_container_key(container, HydroEnergySpillageVariable, HydroReservoir)
 end
 
-# Builds the energy reservoir model on the hourly data, then rebuilds its rows at a 15-minute
-# step. The rebuild keeps the parameter containers, so it reads no time series.
-function _energy_reservoir_container_at_15_minutes(sys)
+# Builds the energy reservoir model on the hourly data, then rebuilds its rows at another
+# resolution. The rebuild keeps the parameter containers, so it reads no time series.
+function _energy_reservoir_container_at(sys, resolution)
     models = (
         DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch),
         DeviceModel(HydroReservoir, HydroEnergyModelReservoir),
@@ -3636,7 +3636,7 @@ function _energy_reservoir_container_at_15_minutes(sys)
     model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
     mock_construct_devices!(model, models)
     container = IOM.get_optimization_container(model)
-    IOM.set_resolution!(IOM.get_settings(container), Minute(15))
+    IOM.set_resolution!(IOM.get_settings(container), resolution)
     mock_rebuild_devices!(model, models)
     return container
 end
@@ -3647,15 +3647,16 @@ const _QUARTER_HOUR = 0.25
 
 @testset "HydroEnergySpillageVariable enters a standalone EnergyBalanceConstraint row times the step length" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")
-    container = _energy_reservoir_container_at_15_minutes(sys)
     name = get_name(only(get_components(HydroReservoir, sys)))
-    balance = IOM.get_constraint(container, EnergyBalanceConstraint, HydroReservoir)
-    energy = IOM.get_variable(container, EnergyVariable, HydroReservoir)
-    spillage = IOM.get_variable(container, HydroEnergySpillageVariable, HydroReservoir)
-    for t in IOM.get_time_steps(container)
-        @test JuMP.normalized_coefficient(balance[name, t], energy[name, t]) ≈ 1.0
-        @test JuMP.normalized_coefficient(balance[name, t], spillage[name, t]) ≈
-              _QUARTER_HOUR
+    for (resolution, hours) in ((Minute(15), _QUARTER_HOUR), (Second(90), 0.025))
+        container = _energy_reservoir_container_at(sys, resolution)
+        balance = IOM.get_constraint(container, EnergyBalanceConstraint, HydroReservoir)
+        energy = IOM.get_variable(container, EnergyVariable, HydroReservoir)
+        spillage = IOM.get_variable(container, HydroEnergySpillageVariable, HydroReservoir)
+        for t in IOM.get_time_steps(container)
+            @test JuMP.normalized_coefficient(balance[name, t], energy[name, t]) ≈ 1.0
+            @test JuMP.normalized_coefficient(balance[name, t], spillage[name, t]) ≈ hours
+        end
     end
 end
 
@@ -3682,7 +3683,7 @@ end
 
 @testset "Energy reservoir spillage leaves the cascade times the step length" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_hy_cascading_turbine_energy")
-    container = _energy_reservoir_container_at_15_minutes(sys)
+    container = _energy_reservoir_container_at(sys, Minute(15))
     spillage = IOM.get_variable(container, HydroEnergySpillageVariable, HydroReservoir)
     tail = get_component(HydroReservoir, sys, "HydroEnergyReservoir__reservoir_tail")
     head = only(PSY.get_upstream_reservoirs(tail))
