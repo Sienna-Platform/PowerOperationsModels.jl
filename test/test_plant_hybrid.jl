@@ -1,111 +1,6 @@
 # The SharedInterconnection plant formulation on PSY.HybridPowerPlant. The reference
 # objectives in HYBRID_PLANT_REGRESSION come from the hybrid device model on the same data.
 
-const _PLANT_HORIZON = Hour(6)
-const _PLANT_SKIP_RESERVES = ("Spin_Up_R1", "Spin_Up_R2")
-const _PLANT_MEMBER_NAMES = (renewable = "317_WIND_1", thermal = "318_CC_1", load = "Clark")
-const _PLANT_EXACT = JuMP.optimizer_with_attributes(
-    HiGHS.Optimizer, "mip_rel_gap" => 0.0, "log_to_console" => false)
-
-# The RTS storage is in no hybrid; switch it off so both templates model the same devices.
-function _rts_for_hybrid()
-    sys = PSB.build_system(PSB.PSITestSystems, "test_RTS_GMLC_sys")
-    modify_ren_curtailment_cost!(sys)
-    for storage in collect(PSY.get_components(PSY.EnergyReservoirStorage, sys))
-        PSY.set_available!(storage, false)
-    end
-    return sys
-end
-
-_hybrid_reserves(sys) = [
-    s for s in PSY.get_components(PSY.OnlineReserve, sys) if
-    !any(occursin(p, PSY.get_name(s)) for p in _PLANT_SKIP_RESERVES)
-]
-
-# limits in MW; the RTS system base is 100 MVA.
-function _plant_system(;
-    thermal, reserves, out_max, in_max, load = false, must_run = false,
-    efficiency = nothing, deployed = 0.0, renewable = true, reactive_limits = nothing)
-    sys = _rts_for_hybrid()
-    _set_deployed!(sys, deployed)
-    bus = PSY.get_component(PSY.ACBus, sys, "Chuhsi")
-    battery = _build_hybrid_storage(bus, 4.0, 2.0, 0.93, 0.93)
-    PSY.add_component!(sys, battery)
-    members = PSY.Component[battery]
-    if renewable
-        push!(
-            members,
-            PSY.get_component(PSY.StaticInjection, sys, _PLANT_MEMBER_NAMES.renewable),
-        )
-    end
-    if load
-        push!(members, PSY.get_component(PSY.PowerLoad, sys, _PLANT_MEMBER_NAMES.load))
-    end
-    if thermal
-        unit = PSY.get_component(PSY.StaticInjection, sys, _PLANT_MEMBER_NAMES.thermal)
-        must_run && PSY.set_commitment_mode!(unit, PSY.CommitmentModes.MUST_RUN)
-        push!(members, unit)
-    end
-    plant = PSY.HybridPowerPlant(;
-        name = string(PSY.get_number(bus)) * "_Hybrid",
-        bus = bus,
-        output_active_power_limits = _plant_limits(out_max),
-        input_active_power_limits = _plant_limits(in_max),
-        interconnection_efficiency = efficiency,
-        reactive_power_limits = reactive_limits,
-    )
-    for member in members
-        PSY.clear_services!(member)
-        PSY.add_supplemental_attribute!(sys, member, plant)
-    end
-    if reserves
-        for member in members, s in _hybrid_reserves(sys)
-            _plant_add_service!(member, s, sys)
-        end
-    end
-    return sys, plant
-end
-
-_plant_limits(::Nothing) = nothing
-_plant_limits(max::Float64) = (min = 0.0, max = max)
-
-function _set_deployed!(sys, deployed)
-    for s in _hybrid_reserves(sys)
-        PSY.set_deployed_fraction!(s, deployed)
-    end
-    return
-end
-
-_plant_add_service!(member::PSY.Device, s, sys) = PSY.add_service!(member, s, sys)
-_plant_add_service!(::PSY.ElectricLoad, _, _) = nothing
-
-function _template(network, reserves_sys)
-    template = PowerOperationsProblemTemplate(network)
-    POM.set_device_model!(template, PSY.ThermalStandard, POM.ThermalStandardUnitCommitment)
-    POM.set_device_model!(template, PSY.RenewableDispatch, POM.RenewableFullDispatch)
-    POM.set_device_model!(template, PSY.PowerLoad, POM.StaticPowerLoad)
-    POM.set_device_model!(template, PSY.Line, POM.StaticBranch)
-    POM.set_device_model!(template, PSY.TwoWindingTransformer, POM.StaticBranch)
-    if !isnothing(reserves_sys)
-        for T in
-            unique(typeof.(collect(PSY.get_components(PSY.OnlineReserve, reserves_sys))))
-            POM.set_service_model!(template, POM.ServiceModel(T, POM.RangeReserve))
-        end
-    end
-    return template
-end
-
-function _plant_template(network, sys; reserves)
-    template = _template(network, reserves ? sys : nothing)
-    POM.set_device_model!(
-        template,
-        PSY.EnergyReservoirStorage,
-        POM.StorageDispatchWithReserves,
-    )
-    POM.set_plant_model!(template, PSY.HybridPowerPlant, POM.SharedInterconnection)
-    return template
-end
-
 function _solve(template, sys)
     model =
         POM.DecisionModel(template, sys; optimizer = _PLANT_EXACT, horizon = _PLANT_HORIZON,
@@ -117,14 +12,6 @@ function _solve(template, sys)
 end
 
 _objective(model) = IOM.get_optimization_container(model).optimizer_stats.objective_value
-
-function _net_flow(model, ::Type{P}) where {P}
-    container = IOM.get_optimization_container(model)
-    p_out = IOM.get_variable(container, POM.ActivePowerOutVariable, P)
-    p_in = IOM.get_variable(container, POM.ActivePowerInVariable, P)
-    name = only(axes(p_out)[1])
-    return [JuMP.value(p_out[name, t]) - JuMP.value(p_in[name, t]) for t in axes(p_out)[2]]
-end
 
 "Solve the plant form of a case; return its objective and its net interconnection flow."
 function _solve_case(

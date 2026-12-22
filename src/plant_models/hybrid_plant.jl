@@ -366,6 +366,48 @@ function check_plant_reactive_limits(
 end
 
 """
+Add the plant's balance contribution row, which carries its net flow to the power flow.
+`add_balance_contribution_expressions!` calls it only when an evaluator needs it.
+"""
+function _add_plant_balance_contribution_expressions!(
+    container::OptimizationContainer,
+    ::HybridPlantModel,
+    sys::PSY.System,
+)
+    plants = sorted_hybrid_plants(sys)
+    if isempty(plants)
+        return
+    end
+    add_expression_container!(
+        container,
+        ActivePowerBalanceContribution,
+        PSY.HybridPowerPlant,
+        PSY.get_name.(plants),
+        get_time_steps(container),
+    )
+    return
+end
+
+"""
+The balance entries of the plant's net flow at `bus`, plus the plant's balance contribution
+row when the container has one.
+"""
+function _plant_balance_targets(
+    container::OptimizationContainer,
+    network_model::NetworkModel,
+    plant::PSY.HybridPowerPlant,
+    bus::PSY.ACBus,
+)
+    P = PSY.HybridPowerPlant
+    targets = _bus_balance_targets(container, ActivePowerBalance, network_model, bus)
+    if has_container_key(container, ActivePowerBalanceContribution, P)
+        contribution = get_expression(container, ActivePowerBalanceContribution, P)
+        return (targets..., (contribution, PSY.get_name(plant)))
+    end
+    return targets
+end
+
+"""
 Move the members' injections to the interconnection bus: cancel each member's own injection
 at its bus and inject the plant's net flow at `bus`.
 """
@@ -384,8 +426,7 @@ function move_injections_to_interconnection!(
         bus = PSY.get_bus(plant)
         check_plant_reactive_limits(network_model, plant)
         check_members_in_region(network_model, plant, bus, hybrid_members(sys, plant))
-        plant_targets =
-            _bus_balance_targets(container, ActivePowerBalance, network_model, bus)
+        plant_targets = _plant_balance_targets(container, network_model, plant, bus)
         for t in get_time_steps(container)
             _apply_term_to_targets!(plant_targets, p_out[name, t], 1.0, t)
             _apply_term_to_targets!(plant_targets, p_in[name, t], -1.0, t)
