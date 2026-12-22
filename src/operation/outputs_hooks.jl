@@ -23,53 +23,6 @@ end
 IOM.output_document_check(::_PowerOperationModel) =
     PowerOutputSchemas.check_power_convention
 
-# `WaterSpillageVariable` and `InflowTimeSeriesParameter` of a `HydroReservoir` are power in
-# `HydroEnergyModelReservoir` and a flow rate in `HydroWaterModelReservoir`. The 1-argument
-# traits give the energy-model labels for callers that have no model.
-const _ReservoirFlowKey = Union{WaterSpillageVariable, InflowTimeSeriesParameter}
-
-_reservoir_formulation(::Nothing) =
-    throw(ArgumentError("The template has no device model for HydroReservoir."))
-_reservoir_formulation(m::DeviceModel) = get_formulation(m)
-
-_reservoir_flow_kind(::Type, ::Type{HydroEnergyModelReservoir}) = "ActivePower"
-_reservoir_flow_kind(::Type, ::Type{HydroWaterModelReservoir}) = "VolumeFlowRate"
-function _reservoir_flow_kind(::Type{T}, ::Type{F}) where {T, F}
-    throw(
-        ArgumentError(
-            "No output units of $T for PSY.HydroReservoir with formulation $F. It supports HydroEnergyModelReservoir and HydroWaterModelReservoir.",
-        ),
-    )
-end
-
-function _reservoir_flow_kind(::Type{T}, model::_PowerOperationModel) where {T}
-    return _reservoir_flow_kind(
-        T,
-        _reservoir_formulation(get_model(get_template(model), PSY.HydroReservoir)),
-    )
-end
-
-function IOM.quantity_kind(
-    ::IOM.OptimizationContainerKey{T, PSY.HydroReservoir},
-    model::_PowerOperationModel,
-) where {T <: _ReservoirFlowKey}
-    return _reservoir_flow_kind(T, model)
-end
-
-function IOM.output_unit_system(
-    ::IOM.OptimizationContainerKey{T, PSY.HydroReservoir},
-    model::_PowerOperationModel,
-) where {T <: _ReservoirFlowKey}
-    return OUTPUT_KIND_UNIT_SYSTEM[_reservoir_flow_kind(T, model)]
-end
-
-function IOM.natural_units(
-    ::IOM.OptimizationContainerKey{T, PSY.HydroReservoir},
-    model::_PowerOperationModel,
-) where {T <: _ReservoirFlowKey}
-    return first(_output_label_and_factor(T, _reservoir_flow_kind(T, model), ()))
-end
-
 # The bus-level balance slacks carry both balances: the "Q" key is reactive power.
 const _BalanceSlack = Union{SystemBalanceSlackUp, SystemBalanceSlackDown}
 
