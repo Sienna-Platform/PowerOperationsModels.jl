@@ -368,6 +368,7 @@ include("services_models/reserves.jl")
 include("services_models/reserve_offers.jl")
 include("common_models/offer_limits.jl")
 include("services_models/reserve_group.jl")
+# include("services_models/agc.jl")  # TODO: needs _get_ace_error
 include("services_models/transmission_interface.jl")
 include("services_models/services_constructor.jl")
 include("services_models/security_constrained_injectors.jl")
@@ -637,7 +638,17 @@ export ReservationVariable
 export ActivePowerReserveVariable
 export ServiceRequirementVariable
 
+# Auxiliary Variables
+export LiftVariable
+
 # System Balance Variables
+export SteadyStateFrequencyDeviation
+export AreaMismatchVariable
+export DeltaActivePowerUpVariable
+export DeltaActivePowerDownVariable
+export AdditionalDeltaActivePowerUpVariable
+export AdditionalDeltaActivePowerDownVariable
+export SmoothACE
 export SystemBalanceSlackUp
 export SystemBalanceSlackDown
 export ReserveRequirementSlack
@@ -1007,6 +1018,9 @@ export RangeConstraintUBExpressions
 export CostExpressions
 export ActivePowerBalance
 export ReactivePowerBalance
+export EmergencyUp
+export EmergencyDown
+export RawACE
 export ProductionCostExpression
 export ConstituentCostExpression
 export FuelCostExpression
@@ -1173,6 +1187,7 @@ export VoltageDispatchHVDCNetwork
 # Service Formulations
 export AbstractServiceFormulation
 export AbstractReservesFormulation
+export PIDSmoothACE
 export GroupRangeReserve
 export GroupStepwiseCostReserve
 export RangeReserve
@@ -1182,6 +1197,10 @@ export NonSpinningReserve
 export MaxInterfaceFlow
 export ConstantMaxInterfaceFlow
 export VariableMaxInterfaceFlow
+
+# Regulation Formulations
+export ReserveLimitedRegulation
+export DeviceLimitedRegulation
 
 # G-1 Formulations
 export SecurityConstrainedContingencyReserve

@@ -3041,6 +3041,66 @@ function add_to_expression!(
     return
 end
 
+#=
+function add_to_expression!(
+    container::OptimizationContainer,
+    ::Type{T},
+    ::Type{U},
+    areas::Vector{V},
+    model::ServiceModel{PSY.AGC, W},
+) where {
+    T <: Union{EmergencyUp, EmergencyDown},
+    U <:
+    Union{AdditionalDeltaActivePowerUpVariable, AdditionalDeltaActivePowerDownVariable},
+    V <: PSY.Area,
+    W <: AbstractServiceFormulation,
+}
+    names = PSY.get_name.(areas)
+    time_steps = get_time_steps(container)
+    if !has_container_key(container, T, V)
+        expression = add_expression_container!(container, T, V, names, time_steps)
+    end
+    expression = get_expression(container, T, V)
+    variable = get_variable(container, U, V)
+    for n in names, t in time_steps
+        add_proportional_to_jump_expression!(expression[n, t], variable[n, t], 1.0)
+    end
+    return
+end
+
+function add_to_expression!(
+    container::OptimizationContainer,
+    ::Type{T},
+    ::Type{U},
+    services::Vector{V},
+    model::ServiceModel{V, W},
+) where {
+    T <: RawACE,
+    U <: SteadyStateFrequencyDeviation,
+    V <: PSY.AGC,
+    W <: AbstractServiceFormulation,
+}
+    names = PSY.get_name.(services)
+    time_steps = get_time_steps(container)
+    if !has_container_key(container, T, V)
+        expression = add_expression_container!(container, T, PSY.AGC, names, time_steps)
+    end
+    expression = get_expression(container, T, PSY.AGC)
+    variable = get_variable(container, U, PSY.AGC)
+    for s in services, t in time_steps
+        name = PSY.get_name(s)
+        # Per-device bias multiplier for AGC frequency deviation
+        bias_mult = -10 * PSY.get_bias(s)
+        add_proportional_to_jump_expression!(
+            expression[name, t],
+            variable["System", t],
+            bias_mult * get_variable_multiplier(U, V, W),
+        )
+    end
+    return
+end
+=#
+
 # Cost expression methods - add cost terms to ProductionCostExpression containers
 function add_to_expression!(
     container::OptimizationContainer,

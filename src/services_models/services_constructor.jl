@@ -414,6 +414,101 @@ function construct_service!(
     return
 end
 
+#=
+function construct_service!(
+    container::OptimizationContainer,
+    sys::PSY.System,
+    ::ArgumentConstructStage,
+    model::ServiceModel{S, T},
+    devices_template::Dict{Symbol, DeviceModel},
+    ::Set{<:DataType},
+    ::NetworkModel{<:AbstractNetworkFormulation},
+) where {S <: PSY.AGC, T <: AbstractAGCFormulation}
+    services = collect(get_available_components(model, sys))
+    agc_areas = PSY.get_area.(services)
+    areas = collect(PSY.get_components(PSY.Area, sys))
+    if !isempty(setdiff(areas, agc_areas))
+        throw(
+            IS.ConflictingInputsError(
+                "All area must have an AGC service assigned in order to model the System's Frequency regulation",
+            ),
+        )
+    end
+
+    add_agc_variables!(container, SteadyStateFrequencyDeviation)
+    add_variables!(container, AreaMismatchVariable, services, T, false)
+    add_variables!(container, SmoothACE, services, T, false)
+    add_variables!(container, LiftVariable, services, T, false)
+    add_variables!(container, ActivePowerVariable, areas, T, false)
+    add_variables!(container, DeltaActivePowerUpVariable, services, T, false)
+    add_variables!(container, DeltaActivePowerDownVariable, services, T, false)
+    add_variables!(container, AdditionalDeltaActivePowerUpVariable, areas, T, false)
+    add_variables!(container, AdditionalDeltaActivePowerDownVariable, areas, T, false)
+
+    add_initial_condition!(container, services, T(), AreaControlError())
+
+    add_to_expression!(
+        container,
+        EmergencyUp,
+        AdditionalDeltaActivePowerUpVariable,
+        areas,
+        model,
+    )
+
+    add_to_expression!(
+        container,
+        EmergencyDown,
+        AdditionalDeltaActivePowerDownVariable,
+        areas,
+        model,
+    )
+
+    add_to_expression!(container, RawACE, SteadyStateFrequencyDeviation, services, model)
+
+    add_feedforward_arguments!(container, model, services)
+    return
+end
+
+function construct_service!(
+    container::OptimizationContainer,
+    sys::PSY.System,
+    ::ModelConstructStage,
+    model::ServiceModel{S, T},
+    devices_template::Dict{Symbol, DeviceModel},
+    ::Set{<:DataType},
+    ::NetworkModel{<:AbstractNetworkFormulation},
+) where {S <: PSY.AGC, T <: AbstractAGCFormulation}
+    areas = collect(PSY.get_components(PSY.Area, sys))
+    services = collect(get_available_components(model, sys))
+
+    add_constraints!(container, AbsoluteValueConstraint, LiftVariable, services, model)
+    add_constraints!(
+        container,
+        FrequencyResponseConstraint,
+        SteadyStateFrequencyDeviation,
+        services,
+        model,
+        sys,
+    )
+    add_constraints!(
+        container,
+        SACEPIDAreaConstraint,
+        SteadyStateFrequencyDeviation,
+        services,
+        model,
+        sys,
+    )
+    add_constraints!(container, BalanceAuxConstraint, SmoothACE, services, model, sys)
+
+    add_feedforward_constraints!(container, model, services)
+
+    add_constraint_dual!(container, sys, model)
+
+    add_to_objective_function!(container, services, model)
+    return
+end
+=#
+
 """
     Constructs a service for GroupRangeReserve.
 """
