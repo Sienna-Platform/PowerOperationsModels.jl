@@ -50,8 +50,8 @@ struct ActivePowerBalanceContribution <: ExpressionType end
 """
 Reactive power that one device adds to `ReactivePowerBalance`, indexed `[device name, time]`.
 The sign is the sign of the balance term: an injection is positive. The container exists only
-when a power flow evaluator of the template reads it and the network model has a reactive
-power balance.
+when a power flow evaluator of the template reads it. On a network model without a reactive
+power balance, only the loads have it, for an AC power flow.
 """
 struct ReactivePowerBalanceContribution <: ExpressionType end
 

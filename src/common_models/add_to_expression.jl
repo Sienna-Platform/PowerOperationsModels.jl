@@ -12,6 +12,13 @@ _system_expression_type(::Type{CopperPlateNetwork}) = PSY.System
 _system_expression_type(::Type{AreaPTDFNetwork}) = PSY.Area
 _system_expression_type(::Type{AreaBalanceNetwork}) = PSY.Area
 
+# An active power network has no reactive balance: only the contribution takes the term.
+_has_balance(::Type{<:ExpressionType}, ::NetworkModel) = true
+_has_balance(
+    ::Type{<:ReactivePowerBalance},
+    ::NetworkModel{<:AbstractActivePowerNetwork},
+) = false
+
 """
 Resolve, for a device under a given network model, the set of `(expression_matrix,
 row_index)` entries that the device's injection contributes to.
@@ -36,13 +43,14 @@ function _balance_expression_targets(
     network_model::NetworkModel{<:AbstractNetworkFormulation},
     d::V,
 ) where {T <: ExpressionType, V <: PSY.Component}
-    targets = _bus_balance_targets(container, T, network_model, PSY.get_bus(d))
     contribution_type = _balance_contribution_type(T)
-    if has_container_key(container, contribution_type, V)
-        contribution = get_expression(container, contribution_type, V)
-        return (targets..., (contribution, PSY.get_name(d)))
+    if !has_container_key(container, contribution_type, V)
+        return _bus_balance_targets(container, T, network_model, PSY.get_bus(d))
     end
-    return targets
+    contribution = (get_expression(container, contribution_type, V), PSY.get_name(d))
+    _has_balance(T, network_model) || return (contribution,)
+    targets = _bus_balance_targets(container, T, network_model, PSY.get_bus(d))
+    return (targets..., contribution)
 end
 
 """

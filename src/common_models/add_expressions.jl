@@ -267,10 +267,13 @@ function add_balance_contribution_expressions!(
     if !any(_needs_balance_contributions, evaluators)
         return
     end
+    load_reactive = any(_needs_load_reactive_power, evaluators)
     network_model = get_network_model(template)
     for model in values(get_device_models(template))
         validate_available_devices(model, sys) || continue
-        _add_balance_contribution_expressions!(container, model, network_model)
+        _add_balance_contribution_expressions!(
+            container, model, network_model, load_reactive,
+        )
     end
     for model in values(get_plant_models(template))
         _add_plant_balance_contribution_expressions!(container, model, sys)
@@ -289,13 +292,15 @@ function _add_balance_contribution_expressions!(
     container::OptimizationContainer,
     model::DeviceModel{V},
     ::NetworkModel{N},
+    load_reactive::Bool,
 ) where {V <: PSY.StaticInjection, N <: AbstractNetworkFormulation}
     time_steps = get_time_steps(container)
     names = PSY.get_name.(get_device_cache(model))
     add_expression_container!(
         container, ActivePowerBalanceContribution, V, names, time_steps,
     )
-    if network_has_reactive_power(N)
+    # Shunts are not `StaticLoad`: the power flow takes their admittance from the System.
+    if network_has_reactive_power(N) || (load_reactive && V <: PSY.StaticLoad)
         add_expression_container!(
             container, ReactivePowerBalanceContribution, V, names, time_steps,
         )
@@ -307,6 +312,7 @@ function _add_balance_contribution_expressions!(
     ::OptimizationContainer,
     ::DeviceModel,
     ::NetworkModel,
+    ::Bool,
 )
     return
 end
