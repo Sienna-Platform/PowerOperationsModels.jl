@@ -2651,19 +2651,24 @@ function _get_branch_map(network_model::NetworkModel)
     # This method uses ACBranch to support HVDC
         Dict{Tuple{String, String}, Dict{DataType, Vector{String}}}()
     name_to_arc_maps = PNM.get_name_to_arc_maps(catalog)
+    mapped_arcs = Set{Tuple{Int, Int}}()
     for br_type in IOM.get_modeled_branch_types(network_model)
         !haskey(name_to_arc_maps, br_type) && continue
-        name_to_arc_map = PNM.get_name_to_arc_map(catalog, br_type)
-        for (name, arc) in name_to_arc_map
-            reduction_entry = PNM.get_reduction_entry(catalog, arc)
-            area_from, area_to = _get_area_from_to(reduction_entry)
+        for (name, arc) in PNM.get_name_to_arc_map(catalog, br_type)
+            # Parallel branches of different types share one arc and one flow.
+            if arc in mapped_arcs
+                continue
+            end
+            push!(mapped_arcs, arc)
+            area_from, area_to = _get_area_from_to(PNM.get_reduction_entry(catalog, arc))
             if area_from != area_to
-                branch_typed_dict = get!(
-                    Dict{DataType, Vector{String}},
+                _add_to_branch_map!(
                     inter_area_branch_map,
-                    (PSY.get_name(area_from), PSY.get_name(area_to)),
+                    area_from,
+                    area_to,
+                    br_type,
+                    name,
                 )
-                _add_to_branch_map!(branch_typed_dict, reduction_entry, name)
             end
         end
     end
@@ -2671,24 +2676,24 @@ function _get_branch_map(network_model::NetworkModel)
 end
 
 function _add_to_branch_map!(
-    branch_typed_dict::Dict{DataType, Vector{String}},
-    ::T,
-    name::String,
-) where {T <: PSY.ACBranch}
-    if !haskey(branch_typed_dict, T)
-        branch_typed_dict[T] = [name]
-    else
-        push!(branch_typed_dict[T], name)
-    end
-end
-
-function _add_to_branch_map!(
-    branch_typed_dict::Dict{DataType, Vector{String}},
-    reduction_entry::PNM.AbstractReductionAggregate,
+    inter_area_branch_map::Dict{Tuple{String, String}, Dict{DataType, Vector{String}}},
+    area_from::Union{Nothing, PSY.Area},
+    area_to::Union{Nothing, PSY.Area},
+    branch_type::DataType,
     name::String,
 )
-    _add_to_branch_map!(branch_typed_dict, first(reduction_entry), name)
+    names_by_type = get!(
+        Dict{DataType, Vector{String}},
+        inter_area_branch_map,
+        (_area_name(area_from), _area_name(area_to)),
+    )
+    push!(get!(Vector{String}, names_by_type, branch_type), name)
+    return
 end
+
+# A bus without an area is outside each area.
+_area_name(::Nothing) = ""
+_area_name(area::PSY.Area) = PSY.get_name(area)
 
 # This method uses ACBranch to support 2T - HVDC
 function _get_area_from_to(reduction_entry::PSY.ACBranch)
@@ -2808,12 +2813,13 @@ function _add_hvdc_inter_area_branches_of_type!(
     for device in PSY.get_available_components(T, sys)
         area_from, area_to = _get_area_from_to(device)
         if area_from != area_to
-            branch_typed_dict = get!(
-                Dict{DataType, Vector{String}},
+            _add_to_branch_map!(
                 inter_area_branch_map,
-                (PSY.get_name(area_from), PSY.get_name(area_to)),
+                area_from,
+                area_to,
+                T,
+                PSY.get_name(device),
             )
-            _add_to_branch_map!(branch_typed_dict, device, PSY.get_name(device))
         end
     end
     return

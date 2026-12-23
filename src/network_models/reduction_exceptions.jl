@@ -76,7 +76,7 @@ function _collect_reduction_exceptions(
         _pin_outage_buses!(buses, m, sys)
     end
     for m in values(policy_models)
-        _pin_interface_branch_buses!(buses, m)
+        _pin_interface_branch_buses!(buses, m, sys)
     end
     return collect(buses)
 end
@@ -89,6 +89,7 @@ end
 function _pin_interface_branch_buses!(
     buses::Set{Int},
     m::PolicyModel{<:PSY.TransmissionInterface},
+    ::PSY.System,
 )
     for branch in get_contributing_devices(m)
         _push_component_buses!(buses, branch)
@@ -96,7 +97,19 @@ function _pin_interface_branch_buses!(
     return
 end
 
-_pin_interface_branch_buses!(::Set{Int}, ::PolicyModel) = nothing
+# The net export of a group reads the flow of each branch that crosses its boundary.
+function _pin_interface_branch_buses!(
+    buses::Set{Int},
+    m::PolicyModel{PSY.NetInterchangeLimit},
+    sys::PSY.System,
+)
+    for limit in get_available_components(m, sys), branch in _policy_branches(limit, sys)
+        _push_component_buses!(buses, branch)
+    end
+    return
+end
+
+_pin_interface_branch_buses!(::Set{Int}, ::PolicyModel, ::PSY.System) = nothing
 
 # A converter's AC terminal must survive the reduction. Merging one away drops the
 # converter from the model without a word, so this is keyed on the system rather than on a

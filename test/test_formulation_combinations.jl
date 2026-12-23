@@ -22,6 +22,7 @@
     pairs = Set((x["policy_type"], x["formulation"]) for x in res["policy_formulations"])
     @test pairs == Set([
         (PSY.TransmissionInterface, MaxInterfaceFlow),
+        (PSY.NetInterchangeLimit, MaxInterfaceFlow),
     ])
 end
 

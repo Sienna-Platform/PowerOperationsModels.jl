@@ -144,6 +144,12 @@ function add_constraints!(
     )
     isempty(areas) && return
     export_terms = _net_export_terms(container, sys, areas)
+    for area in areas
+        haskey(export_terms, PSY.get_name(area)) || error(
+            "Area $(PSY.get_name(area)) has a scheduled net interchange, but no modeled \
+            AreaInterchange connects it.",
+        )
+    end
     flow = get_variable(container, FlowActivePowerVariable, PSY.AreaInterchange)
     area_names = PSY.get_name.(areas)
     time_steps = get_time_steps(container)
@@ -218,8 +224,9 @@ function _net_export_terms(
 )
     if !has_container_key(container, FlowActivePowerVariable, PSY.AreaInterchange)
         error(
-            "Areas $(PSY.get_name.(areas)) have a scheduled net interchange, but the \
-            template has no AreaInterchange device model. Add one to model the interchange.",
+            "Areas $(PSY.get_name.(areas)) have a net interchange schedule or limit, but the \
+            model has no interchange flow. Add an AreaInterchange device model to the \
+            template, and make at least one interchange available.",
         )
     end
     flow = get_variable(container, FlowActivePowerVariable, PSY.AreaInterchange)
@@ -235,12 +242,6 @@ function _net_export_terms(
         push!(
             get!(() -> Tuple{String, Float64}[], terms, to_name),
             (interchange_name, -1.0),
-        )
-    end
-    for area in areas
-        haskey(terms, PSY.get_name(area)) || error(
-            "Area $(PSY.get_name(area)) has a scheduled net interchange, but no modeled \
-            AreaInterchange connects it.",
         )
     end
     return terms

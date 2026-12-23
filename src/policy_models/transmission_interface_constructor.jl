@@ -33,6 +33,7 @@ end
 
 function _add_interface_rows!(
     container::OptimizationContainer,
+    sys::PSY.System,
     policy::T,
     model::PolicyModel{T, MaxInterfaceFlow},
 ) where {T <: PSY.OperationalPolicy}
@@ -41,7 +42,7 @@ function _add_interface_rows!(
             add_to_expression!(container, InterfaceTotalFlow, slack_type, policy, model)
         end
     end
-    add_constraints!(container, InterfaceFlowLimit, policy, model)
+    add_constraints!(container, sys, InterfaceFlowLimit, policy, model)
     add_to_objective_function!(container, policy, model)
     return
 end
@@ -63,7 +64,7 @@ function construct_policy!(
             network_model,
         )
 
-        _add_interface_rows!(container, service, model)
+        _add_interface_rows!(container, sys, service, model)
     end
     add_constraint_dual!(container, sys, model)
     return
@@ -86,7 +87,7 @@ function construct_policy!(
             network_model,
         )
 
-        _add_interface_rows!(container, service, model)
+        _add_interface_rows!(container, sys, service, model)
     end
     add_constraint_dual!(container, sys, model)
     return
@@ -109,7 +110,7 @@ function _check_interface_network(
 )
     throw(
         IS.ConflictingInputsError(
-            "AreaBalanceNetworkModel has no branch flows, so it does not support a TransmissionInterface.",
+            "AreaBalanceNetworkModel has no branch flows, so it does not support a TransmissionInterface. Use a NetInterchangeLimit to limit the net interchange of areas.",
         ),
     )
 end

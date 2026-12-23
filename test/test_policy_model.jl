@@ -167,18 +167,15 @@ end
     model = DecisionModel(template, sys; resolution = Hour(1), optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.FAILED
-    @test occursin(
-        "does not support a TransmissionInterface",
-        read(IOM.get_log_file(model), String),
-    )
+    @test occursin("Use a NetInterchangeLimit", read(IOM.get_log_file(model), String))
 end
 
 @testset "The template printout lists the policy models" begin
     template = PowerOperationsProblemTemplate(AreaBalanceNetworkModel)
-    set_policy_model!(template, PSY.TransmissionInterface, MaxInterfaceFlow)
+    set_policy_model!(template, PSY.NetInterchangeLimit, MaxInterfaceFlow)
     text = sprint(show, MIME"text/plain"(), template)
     @test occursin("Policy Models", text)
-    @test occursin("MaxInterfaceFlow", text)
+    @test occursin("NetInterchangeLimit", text)
 end
 
 @testset "A policy dual without rows fails the build" begin

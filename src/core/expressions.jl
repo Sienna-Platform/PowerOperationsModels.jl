@@ -5,8 +5,9 @@
 """
 Total flow through a [`PowerSystems.TransmissionInterface`](@extref), indexed
 `[interface name, time]`. It sums the branch flows of the interface, weighted by the direction
-mapping, plus the interface flow slack variables when the model uses slacks. Under
-`MaxInterfaceFlow`, the `InterfaceFlowLimit` constraint bounds it.
+mapping, plus the interface flow slack variables when the model uses slacks. For a
+`PSY.NetInterchangeLimit` it is the net export of the group of areas.
+Under `MaxInterfaceFlow`, the `InterfaceFlowLimit` constraint bounds it.
 """
 struct InterfaceTotalFlow <: ExpressionType end
 

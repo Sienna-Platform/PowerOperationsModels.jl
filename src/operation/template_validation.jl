@@ -363,6 +363,20 @@ function _check_policy_branches!(
     return
 end
 
+function _check_policy_branches!(
+    problems::Vector{String},
+    modeled_names::Dict{DataType, Set{String}},
+    template::PowerOperationsProblemTemplate,
+    sys::PSY.System,
+    model::PolicyModel{PSY.NetInterchangeLimit},
+    ::Type{N},
+) where {N <: Union{AbstractPTDFNetworkModel, AbstractReactivePowerNetworkModel}}
+    for limit in get_available_components(model, sys)
+        _interface_branch_problems!(problems, modeled_names, template, sys, limit, N)
+    end
+    return
+end
+
 _check_policy_branches!(
     ::Vector{String},
     ::Dict{DataType, Set{String}},
@@ -441,7 +455,7 @@ function _interface_branch_problems!(
 ) where {N <: AbstractNetworkModel}
     unmodeled = Dict{DataType, Vector{String}}()
     excluded = Dict{DataType, Vector{String}}()
-    for branch in PSY.get_members(interface)
+    for branch in _policy_branches(interface, sys)
         PSY.get_available(branch) || continue
         _interface_contributor_has_flow(branch, N) || continue
         T = typeof(branch)

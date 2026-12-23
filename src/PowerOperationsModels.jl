@@ -382,6 +382,7 @@ include("services_models/security_constrained_injectors.jl")
 include("policy_models/policy_constructor.jl")
 include("policy_models/transmission_interface.jl")
 include("policy_models/transmission_interface_constructor.jl")
+include("policy_models/net_interchange_limit.jl")
 
 # Two-Terminal HVDC Models
 include("twoterminal_hvdc_models/TwoTerminalDC_branches.jl")

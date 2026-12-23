@@ -63,28 +63,60 @@ function _has_interface_limit_parameter(
     return name in axes(get_multiplier_array(get_parameter(container, P, T)), 1)
 end
 
+# A side with an infinite limit and no limit series has no row.
+function _has_upper_limit(
+    container::OptimizationContainer,
+    policy::T,
+) where {T <: PSY.OperationalPolicy}
+    return PSY.get_active_power_flow_limits(policy, u"SU").max != Inf ||
+           _has_interface_limit_parameter(
+        container, MaxInterfaceFlowLimitParameter, T, PSY.get_name(policy))
+end
+
+function _has_lower_limit(
+    container::OptimizationContainer,
+    policy::T,
+) where {T <: PSY.OperationalPolicy}
+    return PSY.get_active_power_flow_limits(policy, u"SU").min != -Inf ||
+           _has_interface_limit_parameter(
+        container, MinInterfaceFlowLimitParameter, T, PSY.get_name(policy))
+end
+
 function add_constraints!(
     container::OptimizationContainer,
+    sys::PSY.System,
     ::Type{InterfaceFlowLimit},
     interface::T,
     model::PolicyModel{T, MaxInterfaceFlow},
 ) where {T <: PSY.OperationalPolicy}
+    if _has_upper_limit(container, interface)
+        _add_upper_limit_rows!(container, sys, interface, model)
+    end
+    if _has_lower_limit(container, interface)
+        _add_lower_limit_rows!(container, sys, interface, model)
+    end
+    return
+end
+
+function _add_upper_limit_rows!(
+    container::OptimizationContainer,
+    sys::PSY.System,
+    interface::T,
+    model::PolicyModel{T, MaxInterfaceFlow},
+) where {T <: PSY.OperationalPolicy}
     expr = get_expression(container, InterfaceTotalFlow, T)
-    interfaces, time_steps = axes(expr)
+    time_steps = get_time_steps(container)
     constraint_container_ub = lazy_container_addition!(container, InterfaceFlowLimit,
         T,
-        interfaces,
+        [
+            PSY.get_name(p) for
+            p in get_available_components(model, sys) if _has_upper_limit(container, p)
+        ],
         time_steps;
         meta = "ub",
     )
-    constraint_container_lb = lazy_container_addition!(container, InterfaceFlowLimit,
-        T,
-        interfaces,
-        time_steps;
-        meta = "lb",
-    )
     int_name = PSY.get_name(interface)
-    min_flow, max_flow = PSY.get_active_power_flow_limits(interface, u"SU")
+    max_flow = PSY.get_active_power_flow_limits(interface, u"SU").max
     jump_model = get_jump_model(container)
     if _has_interface_limit_parameter(container, MaxInterfaceFlowLimitParameter, T, int_name)
         param_container = get_parameter(container, MaxInterfaceFlowLimitParameter, T)
@@ -102,6 +134,29 @@ function add_constraints!(
                 JuMP.@constraint(jump_model, expr[int_name, t] <= max_flow)
         end
     end
+    return
+end
+
+function _add_lower_limit_rows!(
+    container::OptimizationContainer,
+    sys::PSY.System,
+    interface::T,
+    model::PolicyModel{T, MaxInterfaceFlow},
+) where {T <: PSY.OperationalPolicy}
+    expr = get_expression(container, InterfaceTotalFlow, T)
+    time_steps = get_time_steps(container)
+    constraint_container_lb = lazy_container_addition!(container, InterfaceFlowLimit,
+        T,
+        [
+            PSY.get_name(p) for
+            p in get_available_components(model, sys) if _has_lower_limit(container, p)
+        ],
+        time_steps;
+        meta = "lb",
+    )
+    int_name = PSY.get_name(interface)
+    min_flow = PSY.get_active_power_flow_limits(interface, u"SU").min
+    jump_model = get_jump_model(container)
     if _has_interface_limit_parameter(container, MinInterfaceFlowLimitParameter, T, int_name)
         param_container = get_parameter(container, MinInterfaceFlowLimitParameter, T)
         param = get_parameter_column_refs(param_container, int_name)
