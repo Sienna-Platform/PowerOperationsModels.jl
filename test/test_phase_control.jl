@@ -725,18 +725,17 @@ end
         name = "shifted_interface",
         available = true,
         active_power_flow_limits = (min = -1000.0, max = 1000.0),
-        violation_penalty = 1e5,
         input_basis = u"CU",
     )
-    PSY.add_service!(
-        sys,
+    PSY.set_branches!(
         interface,
-        [PSY.get_component(PSY.Line, sys, l) for l in interface_lines],
+        PSY.Branch[PSY.get_component(PSY.Line, sys, l) for l in interface_lines],
     )
+    add_component!(sys, interface)
     template = _base_flow_model(POM.SecurityConstrainedStaticBranch; enable = true)
-    set_service_model!(
+    set_policy_model!(
         template,
-        ServiceModel(PSY.TransmissionInterface, MaxInterfaceFlow),
+        PolicyModel(PSY.TransmissionInterface, MaxInterfaceFlow),
     )
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==

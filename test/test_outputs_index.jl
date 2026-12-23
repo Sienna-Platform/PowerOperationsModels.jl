@@ -31,8 +31,8 @@ end
             IOM.OutputIndex((PSY.AreaInterchange, O), 3),
         IOM.VariableKey(PostGeneratorContingencyFlowSlackUpperBound, PSY.Line) =>
             IOM.OutputIndex((PSY.Line, O), 3),
-        IOM.VariableKey(PostGeneratorContingencyFlowSlackLowerBound, PSY.AreaInterchange) =>
-            IOM.OutputIndex((PSY.AreaInterchange, O), 3),
+        IOM.VariableKey(PostGeneratorContingencyFlowSlackLowerBound, PSY.Line) =>
+            IOM.OutputIndex((PSY.Line, O), 3),
         IOM.ExpressionKey(PostContingencyBranchFlow, PSY.Line, POM._G1_META) =>
             IOM.OutputIndex((PSY.Line, O), 3),
         IOM.ConstraintKey(PostContingencyFlowRateConstraint, PSY.Line, "G1_lb") =>

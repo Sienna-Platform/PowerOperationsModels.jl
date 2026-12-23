@@ -779,6 +779,7 @@ end
         get_network_model(get_template(model)),
         branch_models,
         get_service_models(get_template(model)),
+        get_policy_models(get_template(model)),
     )
     # "4-5-i_1" carries the rating time series; its endpoint buses (4, 5) must be
     # pinned so the reduction can't merge them away.
@@ -818,6 +819,7 @@ end
         get_network_model(template),
         get_branch_models(template),
         get_service_models(template),
+        get_policy_models(template),
     )
     @test 4 in exceptions
     @test 5 in exceptions
@@ -836,16 +838,17 @@ end
             active_power_flow_limits = (min = -100.0, max = 100.0),
             input_basis = u"CU",
         )
-        add_service!(sys, interface, [get_component(Line, sys, "1-8-i_1")])
+        PSY.set_branches!(interface, PSY.Branch[[get_component(Line, sys, "1-8-i_1")]...])
+        add_component!(sys, interface)
         net = NetworkModel(
             POM.DCPNetworkModel;
             network_source = SystemNetworkSource(PNM.RadialReduction()),
         )
         template = get_thermal_dispatch_template_network(net)
         if model_interface
-            set_service_model!(
+            set_policy_model!(
                 template,
-                ServiceModel(TransmissionInterface, MaxInterfaceFlow),
+                PolicyModel(TransmissionInterface, MaxInterfaceFlow),
             )
         end
         model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
@@ -869,6 +872,7 @@ end
         pinned_network,
         get_branch_models(pinned_template),
         get_service_models(pinned_template),
+        get_policy_models(pinned_template),
     )
     @test Set(exceptions) == Set([1, 8])
     @test 8 in keys(PNM.get_bus_reduction_map(get_network_reduction(pinned_network)))
@@ -1037,12 +1041,13 @@ end
         active_power_flow_limits = (min = -100.0, max = 100.0),
         input_basis = u"CU",
     )
-    add_service!(sys, interface, [unrelated])
+    PSY.set_branches!(interface, PSY.Branch[[unrelated]...])
+    add_component!(sys, interface)
 
     template = get_thermal_dispatch_template_network(NetworkModel(POM.DCPNetworkModel))
-    set_service_model!(
+    set_policy_model!(
         template,
-        ServiceModel(TransmissionInterface, MaxInterfaceFlow),
+        PolicyModel(TransmissionInterface, MaxInterfaceFlow),
     )
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(

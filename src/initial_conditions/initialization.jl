@@ -101,6 +101,20 @@ function get_initial_conditions_template(model::IOM.AbstractOptimizationModel)
             ),
         )
     end
+    for policy_model in values(get_policy_models(model.template))
+        set_policy_model!(
+            ic_template,
+            PolicyModel(
+                get_component_type(policy_model),
+                get_formulation(policy_model);
+                use_slacks = IOM.get_use_slacks(policy_model),
+                slack_penalty = IOM.get_slack_penalty(policy_model),
+                time_series_names = copy(IOM.get_time_series_names(policy_model)),
+                attributes = copy(IOM.get_attributes(policy_model)),
+                contributing_devices_map = IOM.get_contributing_devices_map(policy_model),
+            ),
+        )
+    end
     return ic_template
 end
 

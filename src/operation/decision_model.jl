@@ -429,16 +429,23 @@ end
 
 _filter_key(::DeviceModel) = DEVICE_FILTER_KEY
 _filter_key(::ServiceModel) = SERVICE_FILTER_KEY
+_filter_key(::PolicyModel) = POLICY_FILTER_KEY
 
-_has_filter(model::Union{DeviceModel, ServiceModel}) =
+_has_filter(model::Union{DeviceModel, ServiceModel, PolicyModel}) =
     haskey(get_attributes(model), _filter_key(model))
 
-function _selected_ids(model::Union{DeviceModel, ServiceModel}, sys::PSY.System)
+function _selected_ids(
+    model::Union{DeviceModel, ServiceModel, PolicyModel},
+    sys::PSY.System,
+)
     selector = get_attribute(model, _filter_key(model))
     return Set{Int}(IS.get_id(c) for c in PSY.get_components(selector, sys))
 end
 
-function _component_filter(model::Union{DeviceModel, ServiceModel}, sys::PSY.System)
+function _component_filter(
+    model::Union{DeviceModel, ServiceModel, PolicyModel},
+    sys::PSY.System,
+)
     _has_filter(model) && return _SelectedIds(_selected_ids(model, sys))
     return Returns(true)
 end
@@ -484,4 +491,11 @@ function IOM.get_available_components(
         sys;
         subsystem_name = get_subsystem(model),
     )
+end
+
+function IOM.get_available_components(
+    model::PolicyModel{T, <:AbstractPolicyFormulation},
+    sys::PSY.System,
+) where {T <: PSY.OperationalPolicy}
+    return PSY.get_available_components(_component_filter(model, sys), T, sys)
 end

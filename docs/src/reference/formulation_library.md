@@ -985,15 +985,14 @@ A system with hybrid plants and no plant model for them in the template gets a w
 
 ## [Service Formulations](@id service_formulations)
 
-| Formulation                                            | Service type                | Argument stage                                                                                           | Model stage                                                |
-|:------------------------------------------------------ |:--------------------------- |:-------------------------------------------------------------------------------------------------------- |:---------------------------------------------------------- |
-| `RangeReserve`                                         | `PSY.Reserve`               | `RequirementTimeSeriesParameter` (omitted for static-requirement reserves), `ActivePowerReserveVariable` | `RequirementConstraint`, `ParticipationFractionConstraint` |
-| `RampReserve`                                          | `PSY.Reserve`               | as above                                                                                                 | as above **+ `RampConstraint`**                            |
-| `NonSpinningReserve`                                   | `PSY.OfflineReserve`        | as above, but **no** device-range expression wiring                                                      | as above **+ `ReservePowerConstraint`**                    |
-| `StepwiseCostReserve` (operating reserve demand curve) | `PSY.Reserve`               | `ServiceRequirementVariable` + demand-curve slope/breakpoint parameters                                  | `RequirementConstraint` only — no participation constraint |
-| `GroupRangeReserve`                                    | `PSY.GroupReserve`          | no variables                                                                                             | `RequirementConstraint` across contributing services       |
-| `GroupStepwiseCostReserve` (elastic group)             | `PSY.GroupReserve`          | `ServiceRequirementVariable` + group demand-curve slope/breakpoint parameters                            | `RequirementConstraint`: member awards ≥ the group demand  |
-| `MaxInterfaceFlow`                                     | `PSY.TransmissionInterface` | optional slacks, `InterfaceTotalFlow` expression, flow-limit parameters for bounds with a series         | `InterfaceFlowLimit` (`"ub"`/`"lb"`), static if no series  |
+| Formulation                                            | Service type         | Argument stage                                                                                           | Model stage                                                |
+|:------------------------------------------------------ |:-------------------- |:-------------------------------------------------------------------------------------------------------- |:---------------------------------------------------------- |
+| `RangeReserve`                                         | `PSY.Reserve`        | `RequirementTimeSeriesParameter` (omitted for static-requirement reserves), `ActivePowerReserveVariable` | `RequirementConstraint`, `ParticipationFractionConstraint` |
+| `RampReserve`                                          | `PSY.Reserve`        | as above                                                                                                 | as above **+ `RampConstraint`**                            |
+| `NonSpinningReserve`                                   | `PSY.OfflineReserve` | as above, but **no** device-range expression wiring                                                      | as above **+ `ReservePowerConstraint`**                    |
+| `StepwiseCostReserve` (operating reserve demand curve) | `PSY.Reserve`        | `ServiceRequirementVariable` + demand-curve slope/breakpoint parameters                                  | `RequirementConstraint` only — no participation constraint |
+| `GroupRangeReserve`                                    | `PSY.GroupReserve`   | no variables                                                                                             | `RequirementConstraint` across contributing services       |
+| `GroupStepwiseCostReserve` (elastic group)             | `PSY.GroupReserve`   | `ServiceRequirementVariable` + group demand-curve slope/breakpoint parameters                            | `RequirementConstraint`: member awards ≥ the group demand  |
 
 The group formulations are deliberately constructed **last** in both stages, because they aggregate
 the other services' award variables. A `PSY.GroupReserve` accepts only the group formulations (and
@@ -1016,8 +1015,7 @@ everything into `TotalReserveOffering`. Any other device type hits an error — 
 cannot contribute to a reserve.
 
 Service `meta` strings are **per-instance**, not a fixed vocabulary: every reserve container is
-keyed by the service's own name (`meta = get_service_name(model)`). The only fixed metas here are
-`"ub"`/`"lb"` on `InterfaceFlowLimit`.
+keyed by the service's own name (`meta = get_service_name(model)`).
 
 ### Offline reserves
 
@@ -1038,6 +1036,14 @@ Other formulations book `OfflineReserve` awards against their headroom and get n
     `services_models/agc.jl` is not included in the module and its `construct_service!` methods are
     commented out. `AbstractAGCFormulation` and `PIDSmoothACE` are still *defined* but have no
     constructor and cannot be used.
+
+## [Policy Formulations](@id policy_formulations)
+
+A `PolicyModel` states a rule for a `PSY.OperationalPolicy`. Each rule is set with `set_policy_model!`.
+
+| Formulation        | Policy type                 | Supported networks                                       | Variables and expressions                                                        | Constraints                          |
+|:------------------ |:--------------------------- |:-------------------------------------------------------- |:-------------------------------------------------------------------------------- |:------------------------------------ |
+| `MaxInterfaceFlow` | `PSY.TransmissionInterface` | active-power networks except CopperPlate and AreaBalance | optional slacks, `InterfaceTotalFlow`, limit parameters for limits with a series | `InterfaceFlowLimit` (`"ub"`/`"lb"`) |
 
 ## [Feedforward Formulations](@id ff_formulations)
 

@@ -166,7 +166,7 @@ function construct_services!(
             incompatible_device_types,
             network_model,
         )
-        _check_service_duals_assigned(container, service_model)
+        _check_duals_assigned(container, service_model)
     end
     for key in deferred_groups
         construct_service!(
@@ -178,7 +178,7 @@ function construct_services!(
             incompatible_device_types,
             network_model,
         )
-        _check_service_duals_assigned(container, services_template[key])
+        _check_duals_assigned(container, services_template[key])
     end
 
     _construct_post_contingency!(
@@ -192,12 +192,14 @@ function construct_services!(
     return
 end
 
-# A service model's dual comes only from rows keyed by the service type, so a requested dual
-# with no such rows fails the build.
-function _check_service_duals_assigned(
+# The dual of a service or policy model comes only from rows keyed by the component type, so a
+# requested dual with no such rows fails the build.
+function _check_duals_assigned(
     container::OptimizationContainer,
-    model::ServiceModel{S, F},
-) where {S <: PSY.Component, F <: AbstractServiceFormulation}
+    model::Union{ServiceModel, PolicyModel},
+)
+    S = get_component_type(model)
+    F = get_formulation(model)
     dual_keys = keys(get_duals(container))
     for constraint_type in get_duals(model)
         any(
@@ -209,7 +211,7 @@ function _check_service_duals_assigned(
         key = IOM.encode_key_as_string(IOM.ConstraintKey(constraint_type, S))
         throw(
             ArgumentError(
-                "ServiceModel($S, $F) requests the dual $key, but the model builds no " *
+                "$(nameof(typeof(model)))($S, $F) requests the dual $key, but the model builds no " *
                 "rows of that key." * _service_dual_hint(constraint_type),
             ),
         )
@@ -780,237 +782,6 @@ function construct_service!(
         add_feedforward_constraints!(container, model, service)
     end
     add_constraint_dual!(container, sys, model)
-    return
-end
-
-function construct_service!(
-    container::OptimizationContainer,
-    sys::PSY.System,
-    ::ArgumentConstructStage,
-    model::ServiceModel{T, MaxInterfaceFlow},
-    devices_template::Dict{Symbol, DeviceModel},
-    incompatible_device_types::Set{<:DataType},
-    network_model::NetworkModel{<:AbstractNetworkModel},
-) where {T <: PSY.TransmissionInterface}
-    interfaces = collect(get_available_components(model, sys))
-    # Lazy container addition for the expressions.
-    lazy_container_addition!(container, InterfaceTotalFlow,
-        T,
-        PSY.get_name.(interfaces),
-        get_time_steps(container),
-    )
-    if get_use_slacks(model)
-        transmission_interface_slacks!(container, interfaces)
-    end
-    _add_interface_limit_parameters!(
-        container,
-        MinInterfaceFlowLimitParameter,
-        interfaces,
-        model,
-    )
-    _add_interface_limit_parameters!(
-        container,
-        MaxInterfaceFlowLimitParameter,
-        interfaces,
-        model,
-    )
-    for interface in interfaces
-        add_feedforward_arguments!(container, model, interface)
-    end
-    return
-end
-
-function construct_service!(
-    container::OptimizationContainer,
-    sys::PSY.System,
-    ::ArgumentConstructStage,
-    model::ServiceModel{PSY.TransmissionInterface, MaxInterfaceFlow},
-    devices_template::Dict{Symbol, DeviceModel},
-    incompatible_device_types::Set{<:DataType},
-    network_model::NetworkModel{AreaBalanceNetworkModel},
-)
-    interfaces = collect(get_available_components(model, sys))
-    # Lazy container addition for the expressions.
-    lazy_container_addition!(container, InterfaceTotalFlow,
-        PSY.TransmissionInterface,
-        PSY.get_name.(interfaces),
-        get_time_steps(container),
-    )
-    @warn "AreaBalanceNetworkModel doesn't model individual line flows and it ignores the flows on AC Transmission Devices"
-    if get_use_slacks(model)
-        transmission_interface_slacks!(container, interfaces)
-    end
-    _add_interface_limit_parameters!(
-        container,
-        MinInterfaceFlowLimitParameter,
-        interfaces,
-        model,
-    )
-    _add_interface_limit_parameters!(
-        container,
-        MaxInterfaceFlowLimitParameter,
-        interfaces,
-        model,
-    )
-    for interface in interfaces
-        add_feedforward_arguments!(container, model, interface)
-    end
-    return
-end
-
-function construct_service!(
-    container::OptimizationContainer,
-    sys::PSY.System,
-    ::ModelConstructStage,
-    model::ServiceModel{PSY.TransmissionInterface, MaxInterfaceFlow},
-    devices_template::Dict{Symbol, DeviceModel},
-    incompatible_device_types::Set{<:DataType},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
-)
-    for service in get_available_components(model, sys)
-        add_to_expression!(
-            container,
-            InterfaceTotalFlow,
-            FlowActivePowerVariable,
-            service,
-            model,
-            network_model,
-        )
-
-        if get_use_slacks(model)
-            add_to_expression!(
-                container,
-                InterfaceTotalFlow,
-                InterfaceFlowSlackUp,
-                service,
-                model,
-            )
-            add_to_expression!(
-                container,
-                InterfaceTotalFlow,
-                InterfaceFlowSlackDown,
-                service,
-                model,
-            )
-        end
-
-        add_constraints!(container, InterfaceFlowLimit, service, model)
-        add_feedforward_constraints!(container, model, service)
-        add_to_objective_function!(container, service, model)
-    end
-    add_constraint_dual!(container, sys, model)
-    return
-end
-
-function construct_service!(
-    container::OptimizationContainer,
-    sys::PSY.System,
-    ::ModelConstructStage,
-    model::ServiceModel{PSY.TransmissionInterface, MaxInterfaceFlow},
-    devices_template::Dict{Symbol, DeviceModel},
-    incompatible_device_types::Set{<:DataType},
-    network_model::NetworkModel{<:AbstractPTDFNetworkModel},
-)
-    for service in get_available_components(model, sys)
-        add_to_expression!(
-            container,
-            InterfaceTotalFlow,
-            PTDFBranchFlow,
-            service,
-            model,
-            network_model,
-        )
-
-        if get_use_slacks(model)
-            add_to_expression!(
-                container,
-                InterfaceTotalFlow,
-                InterfaceFlowSlackUp,
-                service,
-                model,
-            )
-            add_to_expression!(
-                container,
-                InterfaceTotalFlow,
-                InterfaceFlowSlackDown,
-                service,
-                model,
-            )
-        end
-
-        add_constraints!(container, InterfaceFlowLimit, service, model)
-        add_feedforward_constraints!(container, model, service)
-        add_to_objective_function!(container, service, model)
-    end
-    add_constraint_dual!(container, sys, model)
-    return
-end
-
-function construct_service!(
-    container::OptimizationContainer,
-    sys::PSY.System,
-    ::ModelConstructStage,
-    model::ServiceModel{PSY.TransmissionInterface, MaxInterfaceFlow},
-    devices_template::Dict{Symbol, DeviceModel},
-    incompatible_device_types::Set{<:DataType},
-    network_model::NetworkModel{AreaPTDFNetworkModel},
-)
-    for service in get_available_components(model, sys)
-        # This function makes interfaces for the AC Branches
-        add_to_expression!(
-            container,
-            InterfaceTotalFlow,
-            PTDFBranchFlow,
-            service,
-            model,
-            network_model,
-        )
-
-        # This function makes interfaces for the interchanges
-        add_to_expression!(
-            container,
-            InterfaceTotalFlow,
-            FlowActivePowerVariable,
-            service,
-            model,
-            network_model,
-        )
-
-        if get_use_slacks(model)
-            add_to_expression!(
-                container,
-                InterfaceTotalFlow,
-                InterfaceFlowSlackUp,
-                service,
-                model,
-            )
-            add_to_expression!(
-                container,
-                InterfaceTotalFlow,
-                InterfaceFlowSlackDown,
-                service,
-                model,
-            )
-        end
-
-        add_constraints!(container, InterfaceFlowLimit, service, model)
-        add_feedforward_constraints!(container, model, service)
-        add_to_objective_function!(container, service, model)
-    end
-    add_constraint_dual!(container, sys, model)
-    return
-end
-
-function construct_service!(
-    container::OptimizationContainer,
-    sys::PSY.System,
-    ::ModelConstructStage,
-    model::ServiceModel{PSY.TransmissionInterface, MaxInterfaceFlow},
-    devices_template::Dict{Symbol, DeviceModel},
-    incompatible_device_types::Set{<:DataType},
-    network_model::NetworkModel{T},
-) where {T <: AbstractNetworkModel}
-    error("TransmissionInterface models not implemented for PowerModel of type $T")
     return
 end
 

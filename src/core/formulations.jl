@@ -486,33 +486,39 @@ Struct to add non spinning reserve requirements larger than specified requiremen
 """
 struct NonSpinningReserve <: AbstractReservesFormulation end
 """
+Abstract type for the formulations a [`PolicyModel`](@ref) attaches to a `PSY.OperationalPolicy`.
+A policy formulation adds constraints over variables that other models create.
+"""
+abstract type AbstractPolicyFormulation end
+
+"""
 Struct to add minimum and maximum transmission flow limits for a `TransmissionInterface`.
 
 Each limit uses a time series when the interface has one. The time series are
 `min_active_power_flow_limit` and `max_active_power_flow_limit`, of the time-series type of
-the model. Each time series value multiplies the static limit of the interface. Without the
-time series, the model uses the static limit. A time series of another time-series type is an
-error. To keep the static limits, pass an empty dictionary to the `ServiceModel`:
+the model. Each time series value replaces the static limit. Without the time series, the
+model uses the static limit. A time series of another time-series type is an error. To keep
+the static limits, pass an empty dictionary to the `PolicyModel`:
 
 ```julia
-ServiceModel(
+PolicyModel(
     PSY.TransmissionInterface,
     MaxInterfaceFlow;
     time_series_names = Dict{Type{<:TimeSeriesParameter}, String}(),
 )
 ```
 """
-struct MaxInterfaceFlow <: AbstractServiceFormulation end
+struct MaxInterfaceFlow <: AbstractPolicyFormulation end
 Base.@deprecate_binding ConstantMaxInterfaceFlow MaxInterfaceFlow true """
 `ConstantMaxInterfaceFlow` is deprecated. `MaxInterfaceFlow` replaces it. A limit uses a time \
 series when the interface has one named `min_active_power_flow_limit` or \
 `max_active_power_flow_limit` of the time-series type of the model. To keep the static limits, \
-pass `time_series_names = Dict{Type{<:TimeSeriesParameter}, String}()` to the `ServiceModel`."""
+pass `time_series_names = Dict{Type{<:TimeSeriesParameter}, String}()` to the `PolicyModel`."""
 Base.@deprecate_binding VariableMaxInterfaceFlow MaxInterfaceFlow true """
 `VariableMaxInterfaceFlow` is deprecated. `MaxInterfaceFlow` replaces it. A limit uses a time \
 series when the interface has one named `min_active_power_flow_limit` or \
 `max_active_power_flow_limit` of the time-series type of the model. To keep the static limits, \
-pass `time_series_names = Dict{Type{<:TimeSeriesParameter}, String}()` to the `ServiceModel`."""
+pass `time_series_names = Dict{Type{<:TimeSeriesParameter}, String}()` to the `PolicyModel`."""
 
 ############################ Hydro Generation Formulations #################################
 # Defined in PSI copied here for reference
@@ -735,13 +741,9 @@ rating (`PostContingencyFlowRateConstraint`, metas `"G1_lb"`/`"G1_ub"`):
     in injection ([`PostContingencyLocationalDeployment`](@ref)). Parallel circuits are
     limited once, on their reduced entry. The endpoints of monitored branches are kept
     through network reductions; injections on reduced buses act at the bus they map to.
-  - `AreaBalanceNetworkModel`: monitored interchanges carry
-    ``f^o_{i,t} = f_{i,t} + \\Delta f_{i,o,t}``
-    (`PostContingencyBranchFlow`, meta `"G1"`). Deviations exist on every modeled
-    interchange and enter every area balance; only monitored interchanges are limited.
-  - `AreaPTDFNetworkModel`: monitored branches follow the PTDF rule. Monitored interchanges
-    carry their flow ``f_{i,t}`` plus the PTDF change over their AC tie lines. HVDC tie
-    lines do not change.
+  - `AreaBalanceNetworkModel`: no post-contingency flow limit applies. Deviations exist on
+    every modeled interchange and enter every area balance.
+  - `AreaPTDFNetworkModel`: monitored branches follow the PTDF rule.
 
 Monitored components must be modeled (including by the `device_filter` of the branch model), or
 template validation fails. With `use_slacks = true` the flow limits are relaxed by

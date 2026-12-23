@@ -2048,15 +2048,15 @@ function add_to_expression!(
     ::Type{InterfaceTotalFlow},
     ::Type{T},
     service::S,
-    model::ServiceModel{PSY.TransmissionInterface, U},
+    model::PolicyModel{S, U},
 ) where {
     T <: Union{InterfaceFlowSlackUp, InterfaceFlowSlackDown},
     U <: MaxInterfaceFlow,
-    S <: PSY.TransmissionInterface,
+    S <: PSY.OperationalPolicy,
 }
-    expression = get_expression(container, InterfaceTotalFlow, PSY.TransmissionInterface)
+    expression = get_expression(container, InterfaceTotalFlow, S)
     service_name = PSY.get_name(service)
-    variable = get_variable(container, T, PSY.TransmissionInterface)
+    variable = get_variable(container, T, S)
     _add_interface_slack_to_expression!(
         expression,
         variable,
@@ -2085,7 +2085,7 @@ end
 function _handle_nodal_or_zonal_interfaces(
     br_type::Type{V},
     branch_catalog::PNM.BranchCatalog,
-    direction_map::Dict{String, Int},
+    direction_map::Dict{Int, Int},
     contributing_devices::Vector{V},
     # A `JuMPVariableArray` (StaticBranchBounds) or an `AffExpr` container (DCP StaticBranch's
     # BThetaBranchFlow, or PTDFBranchFlow); `add_proportional_to_jump_expression!` handles
@@ -2119,38 +2119,12 @@ function _handle_nodal_or_zonal_interfaces(
     return
 end
 
-function _handle_nodal_or_zonal_interfaces(
-    ::Type{PSY.AreaInterchange},
-    branch_catalog::PNM.BranchCatalog,
-    direction_map::Dict{String, Int},
-    contributing_devices::Vector{PSY.AreaInterchange},
-    variable::JuMPVariableArray,
-    expression::DenseAxisArray, # There is no good type for a DenseAxisArray slice
-)
-    for device in contributing_devices
-        name = PSY.get_name(device)
-        if isempty(direction_map)
-            direction = 1.0
-        else
-            direction = Float64(direction_map[name])
-        end
-        for t in axes(variable, 2)
-            add_proportional_to_jump_expression!(
-                expression[t],
-                variable[name, t],
-                direction,
-            )
-        end
-    end
-    return
-end
-
 function add_to_expression!(
     container::OptimizationContainer,
     ::Type{InterfaceTotalFlow},
     ::Type{FlowActivePowerVariable},
     service::PSY.TransmissionInterface,
-    model::ServiceModel{PSY.TransmissionInterface, V},
+    model::PolicyModel{PSY.TransmissionInterface, V},
     network_model::NetworkModel{<:AbstractActivePowerModel},
 ) where {V <: MaxInterfaceFlow}
     expression = get_expression(container, InterfaceTotalFlow, PSY.TransmissionInterface)
@@ -2180,7 +2154,7 @@ function add_to_expression!(
     ::Type{InterfaceTotalFlow},
     ::Type{FlowActivePowerVariable},
     service::PSY.TransmissionInterface,
-    model::ServiceModel{PSY.TransmissionInterface, V},
+    model::PolicyModel{PSY.TransmissionInterface, V},
     network_model::NetworkModel{DCPNetworkModel},
 ) where {V <: MaxInterfaceFlow}
     expression = get_expression(container, InterfaceTotalFlow, PSY.TransmissionInterface)
@@ -2206,45 +2180,6 @@ function add_to_expression!(
     return
 end
 
-function _is_interchanges_interfaces(
-    contributing_devices_map::Dict,
-)
-    if PSY.AreaInterchange ∈ keys(contributing_devices_map)
-        @assert length(keys(contributing_devices_map)) == 1
-        return true
-    end
-    return false
-end
-
-function add_to_expression!(
-    container::OptimizationContainer,
-    ::Type{InterfaceTotalFlow},
-    ::Type{FlowActivePowerVariable},
-    service::PSY.TransmissionInterface,
-    model::ServiceModel{PSY.TransmissionInterface, V},
-    network_model::NetworkModel{AreaPTDFNetworkModel},
-) where {V <: MaxInterfaceFlow}
-    expression = get_expression(container, InterfaceTotalFlow, PSY.TransmissionInterface)
-    service_name = PSY.get_name(service)
-    direction_map = PSY.get_direction_mapping(service)
-    contributing_devices_map = get_contributing_devices_map(model, service_name)
-    # Ignore interfaces over lines for AreaPTDFModel
-    if !_is_interchanges_interfaces(contributing_devices_map)
-        return
-    end
-    variable = get_variable(container, FlowActivePowerVariable, PSY.AreaInterchange)
-    _handle_nodal_or_zonal_interfaces(
-        PSY.AreaInterchange,
-        get_branch_catalog(network_model),
-        direction_map,
-        contributing_devices_map[PSY.AreaInterchange],
-        variable,
-        expression[service_name, :],
-    )
-    _round_interface_expression!(expression, service_name)
-    return
-end
-
 function _round_interface_expression!(expression::DenseAxisArray, service_name::String)
     for t in axes(expression, 2)
         IOM.round_to_zero_or_one!(expression[service_name, t])
@@ -2257,18 +2192,13 @@ function add_to_expression!(
     ::Type{InterfaceTotalFlow},
     ::Type{PTDFBranchFlow},
     service::PSY.TransmissionInterface,
-    model::ServiceModel{PSY.TransmissionInterface, V},
+    model::PolicyModel{PSY.TransmissionInterface, V},
     network_model::NetworkModel{<:AbstractPTDFNetworkModel},
 ) where {V <: MaxInterfaceFlow}
     expression = get_expression(container, InterfaceTotalFlow, PSY.TransmissionInterface)
     service_name = PSY.get_name(service)
     direction_map = PSY.get_direction_mapping(service)
     contributing_devices_map = get_contributing_devices_map(model, service_name)
-    # Interfaces over interchanges
-    if _is_interchanges_interfaces(contributing_devices_map)
-        return
-    end
-
     for (br_type, contributing_devices) in contributing_devices_map
         flow_expression = get_expression(container, PTDFBranchFlow, br_type)
         _handle_nodal_or_zonal_interfaces(
@@ -2355,23 +2285,17 @@ end
 function _get_direction(
     ::Tuple{Int, Int},
     reduction_entry::PSY.ACTransmission,
-    direction_map::Dict{String, Int},
+    direction_map::Dict{Int, Int},
     ::PNM.NetworkReductionData,
 )
     _assert_not_aggregate(reduction_entry, "_get_direction")
-    name = PNM.get_name(reduction_entry)
-    if !haskey(direction_map, name)
-        @warn "Direction not found for $(summary(reduction_entry)). Will use the default from -> to direction"
-        return 1.0
-    else
-        return Float64(direction_map[name])
-    end
+    return Float64(get(direction_map, IS.get_id(reduction_entry), 1))
 end
 
 function _get_direction(
     arc_tuple::Tuple{Int, Int},
     reduction_entry::PNM.AbstractBranchesParallel,
-    direction_map::Dict{String, Int},
+    direction_map::Dict{Int, Int},
     net_reduction_data::PNM.NetworkReductionData,
 )
     # Loops through parallel branches twice, but there are relatively few parallel branches per reduction entry:
@@ -2392,7 +2316,7 @@ end
 function _get_direction(
     arc_tuple::Tuple{Int, Int},
     reduction_entry::PNM.BranchesSeries,
-    direction_map::Dict{String, Int},
+    direction_map::Dict{Int, Int},
     net_reduction_data::PNM.NetworkReductionData,
 )
     # direction of segments from the user provided mapping:

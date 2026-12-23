@@ -478,6 +478,7 @@ function _instantiate_network_model!(
         get_network_model(template),
         get_branch_models(template),
         get_service_models(template),
+        get_policy_models(template),
         get_system(model),
         scheduled,
     )
@@ -496,6 +497,8 @@ function IOM.instantiate_network_model!(
         model,
         branch_models,
         service_models,
+        # The IOM contract carries no policy models; POM builds go through the template method.
+        PoliciesModelContainer(),
         sys,
         topology_schedule_components(sys),
     )
@@ -510,11 +513,18 @@ function _instantiate_network_model!(
     model::NetworkModel{T},
     branch_models::BranchModelContainer,
     service_models::ServicesModelContainer,
+    policy_models::PoliciesModelContainer,
     sys::PSY.System,
     scheduled::ScheduledComponents,
 ) where {T <: AbstractNetworkModel}
     _validate_network_and_branches(model, branch_models, sys)
-    exceptions = _collect_reduction_exceptions(sys, model, branch_models, service_models)
+    exceptions = _collect_reduction_exceptions(
+        sys,
+        model,
+        branch_models,
+        service_models,
+        policy_models,
+    )
     ybus = _reduced_ybus!(model, sys, exceptions, scheduled)
     IOM.set_network_data!(
         model,
@@ -535,11 +545,18 @@ function _instantiate_network_model!(
     model::NetworkModel{DCPNetworkModel},
     branch_models::BranchModelContainer,
     service_models::ServicesModelContainer,
+    policy_models::PoliciesModelContainer,
     sys::PSY.System,
     scheduled::ScheduledComponents,
 )
     _validate_network_and_branches(model, branch_models, sys)
-    exceptions = _collect_reduction_exceptions(sys, model, branch_models, service_models)
+    exceptions = _collect_reduction_exceptions(
+        sys,
+        model,
+        branch_models,
+        service_models,
+        policy_models,
+    )
     ybus = _reduced_ybus!(model, sys, exceptions, scheduled)
     catalog = _build_catalog(ybus, branch_models, sys)
     outage_aware = IOM._template_has_outage_aware_branch(branch_models)
@@ -574,11 +591,18 @@ function _instantiate_network_model!(
     model::NetworkModel{T},
     branch_models::BranchModelContainer,
     service_models::ServicesModelContainer,
+    policy_models::PoliciesModelContainer,
     sys::PSY.System,
     scheduled::ScheduledComponents,
 ) where {T <: AbstractPTDFNetworkModel}
     _validate_network_and_branches(model, branch_models, sys)
-    exceptions = _collect_reduction_exceptions(sys, model, branch_models, service_models)
+    exceptions = _collect_reduction_exceptions(
+        sys,
+        model,
+        branch_models,
+        service_models,
+        policy_models,
+    )
     IOM.set_network_data!(
         model,
         _ptdf_network_data(

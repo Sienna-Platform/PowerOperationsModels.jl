@@ -113,10 +113,9 @@ end
             name = "i1",
             available = true,
             active_power_flow_limits = (min = -1.0, max = 1.0),
-            violation_penalty = 750.0,
             input_basis = u"CU",
         )
-        POM.transmission_interface_slacks!(container, [interface])
+        POM.transmission_interface_slacks!(container, [interface], 750.0)
         for S in (InterfaceFlowSlackUp, InterfaceFlowSlackDown)
             @test obj_coef(container, S, PSY.TransmissionInterface, "i1", 1) ==
                   750.0 * dt

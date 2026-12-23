@@ -279,26 +279,28 @@ end
 
 # Whether the network formulation builds a flow for this interface contributor, so that the
 # interface's flow expression reads it. Aggregated formulations carry no AC branch flow (the
-# AreaBalance interface constructor warns that it ignores them); an AreaInterchange is modeled
-# wherever its branch model is.
+# AreaBalance interface constructor rejects them).
 _interface_contributor_has_flow(
     ::PSY.ACTransmission,
     ::Type{N},
 ) where {N <: AbstractNetworkModel} = branches_modeled(N)
-_interface_contributor_has_flow(::PSY.AreaInterchange, ::Type{<:AbstractNetworkModel}) =
-    true
 _interface_contributor_has_flow(::PSY.Device, ::Type{<:AbstractNetworkModel}) = false
 
-function _check_filter(key::Symbol, model::Union{DeviceModel, ServiceModel})
+const _FILTER_KEYS =
+    ("filter_function", DEVICE_FILTER_KEY, SERVICE_FILTER_KEY, POLICY_FILTER_KEY)
+
+function _check_filter(key::Symbol, model::Union{DeviceModel, ServiceModel, PolicyModel})
     # Without this check, the model ignores the attribute and includes every component.
-    if haskey(get_attributes(model), "filter_function")
-        throw(
-            IS.ConflictingInputsError(
-                "Model $(key) sets the `filter_function` attribute. Use the \
-                `$(_filter_key(model))` attribute, an `IS.ComponentSelector`, to select \
-                the components of the model.",
-            ),
-        )
+    for wrong_key in _FILTER_KEYS
+        if wrong_key != _filter_key(model) && haskey(get_attributes(model), wrong_key)
+            throw(
+                IS.ConflictingInputsError(
+                    "Model $(key) sets the `$(wrong_key)` attribute. Use the \
+                    `$(_filter_key(model))` attribute, an `IS.ComponentSelector`, to select \
+                    the components of the model.",
+                ),
+            )
+        end
     end
     _has_filter(model) || return
     _check_filter_supported(key, model)
@@ -306,7 +308,7 @@ function _check_filter(key::Symbol, model::Union{DeviceModel, ServiceModel})
     return
 end
 
-_check_filter_supported(::Symbol, ::Union{DeviceModel, ServiceModel}) = nothing
+_check_filter_supported(::Symbol, ::Union{DeviceModel, ServiceModel, PolicyModel}) = nothing
 
 # Reservoir and turbine models read the devices of each other from the system, so a filter on
 # one model leaves the other one referencing devices without variables.
@@ -347,6 +349,29 @@ function _check_filter_value(key::Symbol, filter_key::String, value)
     )
 end
 
+function _check_policy_branches!(
+    problems::Vector{String},
+    modeled_names::Dict{DataType, Set{String}},
+    template::PowerOperationsProblemTemplate,
+    sys::PSY.System,
+    model::PolicyModel{<:PSY.TransmissionInterface},
+    ::Type{N},
+) where {N <: AbstractNetworkModel}
+    for interface in get_available_components(model, sys)
+        _interface_branch_problems!(problems, modeled_names, template, sys, interface, N)
+    end
+    return
+end
+
+_check_policy_branches!(
+    ::Vector{String},
+    ::Dict{DataType, Set{String}},
+    ::PowerOperationsProblemTemplate,
+    ::PSY.System,
+    ::PolicyModel,
+    ::Type{<:AbstractNetworkModel},
+) = nothing
+
 """
 Reject a template whose transmission interfaces include a branch the model builds no flow
 for: either the branch's type has no branch model in the template, or that branch model's
@@ -361,18 +386,8 @@ function _check_interface_branches(
 ) where {N <: AbstractNetworkModel}
     problems = String[]
     modeled_names = Dict{DataType, Set{String}}()
-    for service_model in values(get_service_models(template))
-        get_component_type(service_model) <: PSY.TransmissionInterface || continue
-        for interface in get_available_components(service_model, sys)
-            _interface_branch_problems!(
-                problems,
-                modeled_names,
-                template,
-                sys,
-                interface,
-                N,
-            )
-        end
+    for policy_model in values(get_policy_models(template))
+        _check_policy_branches!(problems, modeled_names, template, sys, policy_model, N)
     end
     isempty(problems) && return
     throw(IS.ConflictingInputsError(join(problems, "\n")))
@@ -421,12 +436,12 @@ function _interface_branch_problems!(
     modeled_names::Dict{DataType, Set{String}},
     template::PowerOperationsProblemTemplate,
     sys::PSY.System,
-    interface::PSY.TransmissionInterface,
+    interface::PSY.OperationalPolicy,
     ::Type{N},
 ) where {N <: AbstractNetworkModel}
     unmodeled = Dict{DataType, Vector{String}}()
     excluded = Dict{DataType, Vector{String}}()
-    for branch in PSY.get_contributing_devices(sys, interface)
+    for branch in PSY.get_members(interface)
         PSY.get_available(branch) || continue
         _interface_contributor_has_flow(branch, N) || continue
         T = typeof(branch)
@@ -445,21 +460,21 @@ function _interface_branch_problems!(
     for (T, names) in unmodeled
         push!(
             problems,
-            "TransmissionInterface \"$(interface_name)\" includes $(T) branches \
+            "$(nameof(typeof(interface))) \"$(interface_name)\" includes $(T) branches \
             $(sort!(names)) but the template has no branch model for $(T); their flow would \
             be omitted from the interface. Add a branch model for $(T), remove the \
-            TransmissionInterface service model from the template, or remove the branches \
+            policy model from the template, or remove the branches \
             from the interface in the system data.",
         )
     end
     for (T, names) in excluded
         push!(
             problems,
-            "TransmissionInterface \"$(interface_name)\" includes $(T) branches \
+            "$(nameof(typeof(interface))) \"$(interface_name)\" includes $(T) branches \
             $(sort!(names)) that the template's $(T) branch model excludes through its \
             device_filter or subsystem; their flow would be omitted from the interface. \
             Change the device_filter to select every branch in the interface, or remove \
-            the TransmissionInterface service model from the template.",
+            the policy model from the template.",
         )
     end
     return

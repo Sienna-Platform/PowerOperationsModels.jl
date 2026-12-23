@@ -207,6 +207,16 @@ function build_problem!(
         )
     end
 
+    TimerOutputs.@timeit BUILD_PROBLEMS_TIMER "Policies" begin
+        construct_policies!(
+            container,
+            sys,
+            ArgumentConstructStage(),
+            get_policy_models(template),
+            transmission_model,
+        )
+    end
+
     for branch_model in values(template.branches)
         @debug "Building Arguments for $(get_component_type(branch_model)) with $(get_formulation(branch_model)) formulation" _group =
             LOG_GROUP_OPTIMIZATION_CONTAINER
@@ -314,6 +324,16 @@ function build_problem!(
             ModelConstructStage(),
             get_plant_models(template),
             get_device_models(template),
+            transmission_model,
+        )
+    end
+
+    TimerOutputs.@timeit BUILD_PROBLEMS_TIMER "Policies" begin
+        construct_policies!(
+            container,
+            sys,
+            ModelConstructStage(),
+            get_policy_models(template),
             transmission_model,
         )
     end
