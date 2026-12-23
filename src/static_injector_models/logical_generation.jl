@@ -619,14 +619,14 @@ initial_condition_variable(
     ::AbstractLogicalUnitFormulation,
 ) = OnVariable()
 function proportional_cost(
-    container::OptimizationContainer,
+    ::OptimizationContainer,
     cost::PSY.ThermalGenerationCost,
-    S::Type{OnVariable},
-    T::PSY.LogicalGenerationUnit,
-    U::Type{<:AbstractLogicalUnitFormulation},
-    t::Int,
+    ::Type{OnVariable},
+    ::PSY.LogicalGenerationUnit,
+    ::Type{<:AbstractLogicalUnitFormulation},
+    ::Int,
 )
-    return onvar_cost(container, cost, S, T, U, t) +
+    return _onvar_cost(PSY.get_variable_operation_cost(cost)) +
            PSY.get_constant_term(PSY.get_vom_cost(PSY.get_variable_operation_cost(cost))) +
            PSY.get_fixed(cost)
 end
@@ -636,16 +636,6 @@ objective_function_multiplier(
     ::Type{<:VariableType},
     ::Type{<:AbstractLogicalUnitFormulation},
 ) = OBJECTIVE_FUNCTION_POSITIVE
-function onvar_cost(
-    container::OptimizationContainer,
-    cost::PSY.ThermalGenerationCost,
-    ::Type{OnVariable},
-    d::PSY.LogicalGenerationUnit,
-    ::Type{<:AbstractLogicalUnitFormulation},
-    t::Int,
-)
-    return _onvar_cost(container, PSY.get_variable_operation_cost(cost), d, t)
-end
 function get_default_time_series_names(
     ::Type{U},
     ::Type{V},

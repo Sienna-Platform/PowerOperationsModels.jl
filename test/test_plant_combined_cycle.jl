@@ -247,7 +247,7 @@ end
     duct = wide(read_variable, "DuctFiringVariable__CombinedCycleBlock")[!, "Alta"]
     q = wide(read_variable, "HRSGHeatAllocationVariable__CombinedCycleBlock")
     drawn = q[!, "cc__hrsg1__Alta"] .+ q[!, "cc__hrsg2__Alta"]
-    @test heat ≈ 7.0 .* power atol = 1e-6
+    @test heat ≈ 7.0 .* power .+ 10.0 .* on atol = 1e-6
     @test drawn ≈ 7.0 .* (power .- duct) .+ 10.0 .* on atol = 1e-6
     @test duct_fuel ≈ 8.0 .* duct atol = 1e-6
 end

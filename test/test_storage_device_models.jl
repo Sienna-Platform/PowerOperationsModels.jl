@@ -31,6 +31,46 @@ end
     moi_tests(model, 72, 0, 120, 72, 24, false)
 end
 
+@testset "Storage with quadratic variable cost builds objective" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_bat"))
+    bat = get_component(EnergyReservoirStorage, sys, "Bat")
+    set_operation_cost!(
+        bat,
+        StorageCost(;
+            charge_variable_cost = CostCurve(QuadraticCurve(0.1, 5.0, 0.0)),
+            discharge_variable_cost = CostCurve(QuadraticCurve(0.2, 10.0, 0.0)),
+        ),
+    )
+    F = StorageDispatchWithReserves
+    device_model = DeviceModel(
+        EnergyReservoirStorage,
+        F;
+        attributes = Dict{String, Any}(
+            "reservation" => false,
+            "cycling_limits" => false,
+            "energy_target" => false,
+            "complete_coverage" => false,
+            "regularization" => false,
+        ),
+    )
+    model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
+    mock_construct_device!(model, device_model)
+    psi_checkobjfun_test(model, GQEVF)
+    container = IOM.get_optimization_container(model)
+    obj = JuMP.objective_function(IOM.get_jump_model(container))
+    # Curves in MW on a 100 MVA base, 1-hour steps.
+    for (V, quadratic, linear) in (
+        (ActivePowerInVariable, 1000.0, 500.0),
+        (ActivePowerOutVariable, 2000.0, 1000.0),
+    )
+        p = IOM.get_variable(container, V, EnergyReservoirStorage)["Bat", 1]
+        @test JuMP.coefficient(obj, p, p) ≈ quadratic
+        @test JuMP.coefficient(obj, p) ≈ linear
+    end
+    @test IOM.get_variable_cost_bounds(ActivePowerInVariable, bat, F) ==
+          (min = 0.0, max = PSY.get_input_active_power_limits(bat, u"SU").max)
+end
+
 @testset "Storage Basic Storage With AC - PF" begin
     device_model = DeviceModel(
         EnergyReservoirStorage,

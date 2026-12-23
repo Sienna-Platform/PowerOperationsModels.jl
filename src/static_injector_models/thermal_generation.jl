@@ -133,24 +133,12 @@ initial_condition_variable(::InitialTimeDurationOff, d::PSY.ThermalGen, ::Abstra
 
 ########################Objective Function##################################################
 # TODO: Decide what is the cost for OnVariable, if fixed or constant term in variable
-function proportional_cost(container::OptimizationContainer, cost::PSY.ThermalGenerationCost, S::Type{OnVariable}, T::PSY.ThermalGen, U::Type{<:AbstractThermalFormulation}, t::Int)
-    return onvar_cost(container, cost, S, T, U, t) + PSY.get_constant_term(PSY.get_vom_cost(PSY.get_variable_operation_cost(cost))) + PSY.get_fixed(cost)
+function proportional_cost(::OptimizationContainer, cost::PSY.ThermalGenerationCost, ::Type{OnVariable}, ::PSY.ThermalGen, ::Type{<:AbstractThermalFormulation}, ::Int)
+    return _onvar_cost(PSY.get_variable_operation_cost(cost)) + PSY.get_constant_term(PSY.get_vom_cost(PSY.get_variable_operation_cost(cost))) + PSY.get_fixed(cost)
 end
-# Is the OnVariable proportional term's *rate* time-varying? For ThermalGenerationCost
-# that rate is `onvar_cost + vom_constant + fixed`; only `onvar_cost` can vary, and
-# only for EnergyInputCurve{Linear/Quadratic} (static or TS), where it equals
-# `constant_term * fuel_cost_at_t`. PWL FuelCurves have `onvar_cost ≡ 0`, and
-# CostCurves have no `_onvar_cost` overload — both statically invariant here.
-IOM.is_time_variant_proportional(cost::PSY.ThermalGenerationCost) =
-    _onvar_is_time_variant(PSY.get_variable_operation_cost(cost))
-
-_onvar_is_time_variant(::PSY.ProductionVariableCostCurve) = false
-_onvar_is_time_variant(
-    curve::PSY.EnergyInputCurve{<:Union{
-        PSY.LinearCurve, PSY.QuadraticCurve,
-        PSY.TimeSeriesLinearCurve, PSY.TimeSeriesQuadraticCurve,
-    }},
-) = IS.is_time_series_backed(curve)
+# The OnVariable rate is the constant term of a `CostCurve`, the VOM constant and `fixed`; none is
+# a time series.
+IOM.is_time_variant_proportional(::PSY.ThermalGenerationCost) = false
 
 # Only a time-series-backed `EnergyInputCurve` reads `FuelCostParameter`, so only its unit gets a row.
 _reads_fuel_cost_parameter(d::PSY.ThermalGen) =
@@ -193,40 +181,10 @@ start_up_cost(cost::PSY.StartUpStages, ::Type{HotStartVariable}) = cost.hot
 # TODO in the opposite case, do we want to get the maximum or the hot?
 start_up_cost(cost::PSY.StartUpStages, ::Type{StartVariable}) = maximum(cost)
 
-"""
-Theoretical Cost at power output zero. Mathematically is the intercept with the y-axis
-"""
-function onvar_cost(container::OptimizationContainer, cost::PSY.ThermalGenerationCost, ::Type{OnVariable}, d::PSY.ThermalGen, ::Type{<:AbstractThermalFormulation}, t::Int)
-    return _onvar_cost(container, PSY.get_variable_operation_cost(cost), d, t)
-end
-
-function _onvar_cost(::OptimizationContainer, cost_function::PSY.EnergyInputCurve{PSY.PiecewisePointCurve}, d::Union{PSY.ThermalGen, PSY.LogicalGenerationUnit}, ::Int)
-    # OnVariableCost is included in the Point itself for PiecewisePointCurve
-    return 0.0
-end
-
-function _onvar_cost(::OptimizationContainer, cost_function::PSY.EnergyInputCurve{PSY.PiecewiseIncrementalCurve}, d::Union{PSY.ThermalGen, PSY.LogicalGenerationUnit}, ::Int)
-    # Input at min is used to transform to InputOutputCurve
-    return 0.0
-end
-
-# this one implementation is thermal-specific, and requires the component.
-# (well, really just the name of the component.)
-function _onvar_cost(container::OptimizationContainer, cost_function::Union{PSY.EnergyInputCurve{PSY.LinearCurve}, PSY.EnergyInputCurve{PSY.QuadraticCurve}}, d::T, t::Int) where {T <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit}}
-    value_curve = PSY.get_value_curve(cost_function)
-    cost_component = PSY.get_function_data(value_curve)
-    # In Unit/h
-    constant_term = PSY.get_constant_term(cost_component)
-    if IS.is_time_series_backed(cost_function)
-        parameter_array = get_parameter_array(container, FuelCostParameter, T)
-        parameter_multiplier =
-            get_parameter_multiplier_array(container, FuelCostParameter, T)
-        name = PSY.get_name(d)
-        return constant_term * parameter_array[name, t] * parameter_multiplier[name, t]
-    else
-        return constant_term * PSY.get_energy_input_cost(cost_function)
-    end
-end
+# The no-load input of these curves is booked and priced as energy input.
+_onvar_cost(
+    ::PSY.EnergyInputCurve{<:Union{PSY.LinearCurve, PSY.QuadraticCurve, PSY.PiecewisePointCurve, PSY.PiecewiseIncrementalCurve}},
+) = 0.0
 
 #! format: on
 function initialization_formulation(
