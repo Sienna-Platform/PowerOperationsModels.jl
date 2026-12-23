@@ -80,7 +80,7 @@ _has_reactive_contribution(container) =
     any(_is_reactive_contribution, keys(IOM.get_expressions(container)))
 
 _contribution_template() = get_template_dispatch_with_network(
-    NetworkModel(PTDFNetworkModel);
+    NetworkModel(PTDFNetwork);
     evaluations = power_flow_evaluations(DCPowerFlow()),
 )
 
@@ -107,7 +107,7 @@ end
 
 @testset "a model without a power flow evaluator has no contribution" begin
     sys = build_system(PSITestSystems, "c_sys5_uc")
-    template = get_template_dispatch_with_network(NetworkModel(PTDFNetworkModel))
+    template = get_template_dispatch_with_network(NetworkModel(PTDFNetwork))
     model = _build_balance_contribution_model(template, sys)
     container = get_optimization_container(model)
     @test !_has_active_contribution(container)
@@ -125,7 +125,7 @@ end
 @testset "an AC network has a reactive contribution" begin
     sys = build_system(PSITestSystems, "c_sys5_uc")
     template = PowerOperationsProblemTemplate(
-        NetworkModel(ACPNetworkModel);
+        NetworkModel(ACPNetwork);
         evaluations = power_flow_evaluations(ACPowerFlow()),
     )
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
@@ -232,7 +232,7 @@ end
             template,
             DeviceModel(
                 Source,
-                ImportExportSourceModel;
+                ImportExportSourceDispatch;
                 attributes = Dict("reservation" => false),
             ),
         )
@@ -265,7 +265,7 @@ end
     add_component!(sys, bat)
 
     template = get_thermal_dispatch_template_network(
-        AreaPTDFNetworkModel;
+        AreaPTDFNetwork;
         evaluations = power_flow_evaluations(DCPowerFlow()),
     )
     set_device_model!(
@@ -310,7 +310,7 @@ function _add_two_areas!(sys)
     return
 end
 
-function _test_converter_dc_bus_term(container, sys, ::Type{<:TransportHVDCNetworkModel})
+function _test_converter_dc_bus_term(container, sys, ::Type{<:TransportHVDCNetwork})
     @test IOM.has_container_key(container, ActivePowerBalance, PSY.DCBus)
     dc_balance = IOM.get_expression(container, ActivePowerBalance, PSY.DCBus)
     p = IOM.get_variable(container, ActivePowerVariable, InterconnectingConverter)
@@ -324,7 +324,7 @@ end
 function _test_converter_dc_bus_term(
     container,
     sys,
-    ::Type{<:VoltageDispatchHVDCNetworkModel},
+    ::Type{<:VoltageDispatchHVDCNetwork},
 )
     @test !IOM.has_container_key(container, ActivePowerBalance, PSY.DCBus)
     return
@@ -334,7 +334,7 @@ function _test_converter_ac_side_contribution(
     sys,
     network,
     converter_model::DeviceModel;
-    hvdc_model = TransportHVDCNetworkModel,
+    hvdc_model = TransportHVDCNetwork,
     line_formulation = LosslessLine,
 )
     template = PowerOperationsProblemTemplate(
@@ -347,7 +347,7 @@ function _test_converter_ac_side_contribution(
     set_device_model!(template, DeviceModel(Line, StaticBranch))
     set_device_model!(template, DeviceModel(TModelHVDCLine, line_formulation))
     set_device_model!(template, converter_model)
-    set_hvdc_network_model!(template, hvdc_model)
+    set_hvdc_network_formulation!(template, hvdc_model)
     model = _build_balance_contribution_model(template, sys)
     container = get_optimization_container(model)
 
@@ -368,7 +368,7 @@ end
     sys = build_system(PSISystems, "sys10_pjm_ac_dc")
     _test_converter_ac_side_contribution(
         sys,
-        PTDFNetworkModel,
+        PTDFNetwork,
         DeviceModel(InterconnectingConverter, LosslessConverter),
     )
 end
@@ -377,7 +377,7 @@ end
     sys = build_system(PSISystems, "sys10_pjm_ac_dc")
     _test_converter_ac_side_contribution(
         sys,
-        DCPNetworkModel,
+        DCPNetwork,
         DeviceModel(InterconnectingConverter, LosslessConverter),
     )
 
@@ -385,7 +385,7 @@ end
     _add_two_areas!(sys)
     _test_converter_ac_side_contribution(
         sys,
-        AreaPTDFNetworkModel,
+        AreaPTDFNetwork,
         DeviceModel(InterconnectingConverter, LosslessConverter),
     )
 
@@ -399,13 +399,13 @@ end
     end
     _test_converter_ac_side_contribution(
         sys,
-        PTDFNetworkModel,
+        PTDFNetwork,
         DeviceModel(
             InterconnectingConverter,
             QuadraticLossConverter;
             attributes = Dict{String, Any}("bilinear_approximation" => "bin2"),
         );
-        hvdc_model = VoltageDispatchHVDCNetworkModel,
+        hvdc_model = VoltageDispatchHVDCNetwork,
         line_formulation = DCLossyLine,
     )
 end
@@ -414,7 +414,7 @@ end
     sys = build_system(PSISystems, "two_area_pjm_DA")
     transform_single_time_series!(sys, Hour(24), Hour(1))
     _add_motor_load!(sys, first(get_components(PowerLoad, sys)))
-    template = get_thermal_dispatch_template_network(AreaPTDFNetworkModel)
+    template = get_thermal_dispatch_template_network(AreaPTDFNetwork)
     set_device_model!(template, AreaInterchange, StaticBranch)
     set_device_model!(template, MotorLoad, StaticPowerLoad)
     model = DecisionModel(

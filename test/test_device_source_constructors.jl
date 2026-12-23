@@ -17,13 +17,13 @@ const TS_SOURCE_CONSTRAINT_KEYS = [
     ConstraintKey(ActivePowerInVariableTimeSeriesLimitsConstraint, PSY.Source, "ub"),
 ]
 
-@testset "ImportExportSource Source With CopperPlate" begin
+@testset "ImportExportSourceDispatch with CopperPlate" begin
     sys = make_5_bus_with_import_export(; add_single_time_series = false)
 
-    model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, CopperPlateNetwork, sys)
     device_model = DeviceModel(
         Source,
-        ImportExportSourceModel;
+        ImportExportSourceDispatch;
         attributes = Dict("reservation" => false),
     )
     mock_construct_device!(model, device_model)
@@ -31,10 +31,10 @@ const TS_SOURCE_CONSTRAINT_KEYS = [
     psi_constraint_test(model, BASIC_SOURCE_CONSTRAINT_KEYS)
     psi_checkobjfun_test(model, GAEVF)
 
-    model = DecisionModel(MockOperationProblem, CopperPlateNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, CopperPlateNetwork, sys)
     device_model = DeviceModel(
         Source,
-        ImportExportSourceModel;
+        ImportExportSourceDispatch;
         attributes = Dict("reservation" => true),
     )
     mock_construct_device!(model, device_model)
@@ -43,13 +43,13 @@ const TS_SOURCE_CONSTRAINT_KEYS = [
     psi_checkobjfun_test(model, GAEVF)
 end
 
-@testset "ImportExportSource Source With ACPNetworkModel" begin
+@testset "ImportExportSourceDispatch with ACPNetwork" begin
     sys = make_5_bus_with_import_export(; add_single_time_series = false)
 
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, sys)
     device_model = DeviceModel(
         Source,
-        ImportExportSourceModel;
+        ImportExportSourceDispatch;
         attributes = Dict("reservation" => false),
     )
     mock_construct_device!(model, device_model)
@@ -57,10 +57,10 @@ end
     psi_constraint_test(model, BASIC_SOURCE_CONSTRAINT_KEYS)
     psi_checkobjfun_test(model, GAEVF)
 
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, sys)
     device_model = DeviceModel(
         Source,
-        ImportExportSourceModel;
+        ImportExportSourceDispatch;
         attributes = Dict("reservation" => true),
     )
     mock_construct_device!(model, device_model)
@@ -69,7 +69,7 @@ end
     psi_checkobjfun_test(model, GAEVF)
 end
 
-@testset "ImportExportSource Source With CopperPlate and TimeSeries" begin
+@testset "ImportExportSourceDispatch with CopperPlate and TimeSeries" begin
     sys = make_5_bus_with_import_export(; add_single_time_series = true)
     source = get_component(Source, sys, "source")
 
@@ -101,13 +101,13 @@ end
     add_time_series!(sys, source, ts_in)
     transform_single_time_series!(sys, Hour(24), Hour(24))
 
-    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
     set_device_model!(template, ThermalStandard, ThermalStandardUnitCommitment)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, DeviceModel(Line, StaticBranch))
     source_model = DeviceModel(
         Source,
-        ImportExportSourceModel;
+        ImportExportSourceDispatch;
         attributes = Dict("reservation" => false),
         time_series_names = Dict{Any, String}(
             ActivePowerInTimeSeriesParameter => "max_active_power_in",
@@ -183,7 +183,7 @@ end
     add_time_series!(sys, source, ts_in)
     transform_single_time_series!(sys, Hour(24), Hour(24))
 
-    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
     set_device_model!(template, ThermalStandard, ThermalStandardUnitCommitment)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, DeviceModel(Line, StaticBranch))
@@ -232,7 +232,7 @@ end
     @test p_in[6] == 0.0
 end
 
-@testset "ImportExportSource Source With CopperPlate and TimeSeries" begin
+@testset "ImportExportSourceDispatch with CopperPlate and TimeSeries" begin
     sys = make_5_bus_with_import_export(; add_single_time_series = true)
     source = get_component(Source, sys, "source")
 
@@ -264,10 +264,10 @@ end
     add_time_series!(sys, source, ts_in)
     transform_single_time_series!(sys, Hour(24), Hour(24))
 
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, sys)
     device_model = DeviceModel(
         Source,
-        ImportExportSourceModel;
+        ImportExportSourceDispatch;
         attributes = Dict("reservation" => false),
         time_series_names = Dict{Any, String}(
             ActivePowerInTimeSeriesParameter => "max_active_power_in",
@@ -279,10 +279,10 @@ end
     psi_constraint_test(model, TS_SOURCE_CONSTRAINT_KEYS)
     psi_checkobjfun_test(model, GAEVF)
 
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, sys)
     device_model = DeviceModel(
         Source,
-        ImportExportSourceModel;
+        ImportExportSourceDispatch;
         attributes = Dict("reservation" => true),
         time_series_names = Dict{Any, String}(
             ActivePowerInTimeSeriesParameter => "max_active_power_in",
@@ -295,13 +295,13 @@ end
     psi_checkobjfun_test(model, GAEVF)
 end
 
-@testset "ImportExportSource populates NetActivePower on every network" begin
-    for network_formulation in (CopperPlateNetworkModel, ACPNetworkModel)
+@testset "ImportExportSourceDispatch populates NetActivePower on every network" begin
+    for network_formulation in (CopperPlateNetwork, ACPNetwork)
         sys = make_5_bus_with_import_export(; add_single_time_series = false)
         model = DecisionModel(MockOperationProblem, network_formulation, sys)
         device_model = DeviceModel(
             Source,
-            ImportExportSourceModel;
+            ImportExportSourceDispatch;
             attributes = Dict("reservation" => false),
         )
         mock_construct_device!(model, device_model)

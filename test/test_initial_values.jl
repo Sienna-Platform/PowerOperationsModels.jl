@@ -44,7 +44,7 @@ end
     brighton_limits = PSY.get_active_power_limits(brighton, u"SU")
     PSY.set_active_power_setpoint!(brighton, brighton_limits.max * u"SU")
 
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, PSY.ThermalStandard, ThermalCompactDispatch)
     set_device_model!(template, PSY.PowerLoad, StaticPowerLoad)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
@@ -87,7 +87,7 @@ end
 
     for (setpoint, warns) in ((nothing, false), (0.0 * u"SU", true))
         PSY.set_active_power_setpoint!(hy, setpoint)
-        template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+        template = PowerOperationsProblemTemplate(CopperPlateNetwork)
         set_device_model!(template, PSY.ThermalStandard, ThermalBasicDispatch)
         set_device_model!(template, PSY.PowerLoad, StaticPowerLoad)
         set_device_model!(

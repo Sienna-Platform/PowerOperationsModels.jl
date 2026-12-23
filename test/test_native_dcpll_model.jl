@@ -1,6 +1,6 @@
-@testset "native DCPLLNetworkModel builds and solves (c_sys5)" begin
+@testset "native DCPLLNetwork builds and solves (c_sys5)" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    template = get_thermal_dispatch_template_network(NetworkModel(DCPLLNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(DCPLLNetwork))
     model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
     @test build!(model; output_dir = mktempdir()) == IOM.ModelBuildStatus.BUILT
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
@@ -30,15 +30,15 @@ end
         return JuMP.objective_value(IOM.get_jump_model(model))
     end
 
-    dcp_obj = _solve_obj(DCPNetworkModel, HiGHS_optimizer)
-    dcpll_obj = _solve_obj(DCPLLNetworkModel, ipopt_optimizer)
+    dcp_obj = _solve_obj(DCPNetwork, HiGHS_optimizer)
+    dcpll_obj = _solve_obj(DCPLLNetwork, ipopt_optimizer)
     # Losses can only add cost; allow a small solver tolerance.
     @test dcpll_obj >= dcp_obj - 1e-3 * max(1.0, abs(dcp_obj))
 end
 
 @testset "native DCPLL supports StaticBranch use_slacks" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    template = get_thermal_dispatch_template_network(NetworkModel(DCPLLNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(DCPLLNetwork))
     set_device_model!(template, DeviceModel(Line, StaticBranch; use_slacks = true))
     model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==

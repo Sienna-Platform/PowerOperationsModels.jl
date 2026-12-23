@@ -47,7 +47,7 @@ function _status_uc_model(
     feedforwards = (),
     model_kwargs...,
 )
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     for other in other_models
         set_device_model!(template, other)

@@ -103,7 +103,7 @@ end
             initial_date = "2024-01-01",
         )
         template = get_thermal_dispatch_template_network(
-            NetworkModel(PTDFNetworkModel),
+            NetworkModel(PTDFNetwork),
         )
 
         set_device_model!(template, line_device_model)
@@ -190,7 +190,7 @@ end
             )
 
             template = get_thermal_dispatch_template_network(
-                NetworkModel(PTDFNetworkModel),
+                NetworkModel(PTDFNetwork),
             )
             set_device_model!(template, line_device_model)
             ps_model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
@@ -273,7 +273,7 @@ end
             )
 
             template = get_thermal_dispatch_template_network(
-                NetworkModel(PTDFNetworkModel),
+                NetworkModel(PTDFNetwork),
             )
             set_device_model!(template, line_device_model)
             ps_model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
@@ -355,7 +355,7 @@ end
             )
 
             template = get_thermal_dispatch_template_network(
-                NetworkModel(PTDFNetworkModel),
+                NetworkModel(PTDFNetwork),
             )
             set_device_model!(template, line_device_model)
             ps_model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
@@ -445,7 +445,7 @@ end
             nr = NetworkReduction[DegreeTwoReduction()]
             template = get_thermal_dispatch_template_network(
                 NetworkModel(
-                    PTDFNetworkModel;
+                    PTDFNetwork;
                     network_source = SystemNetworkSource(nr),
                 ),
             )
@@ -482,9 +482,9 @@ end
 # ---------------------------------------------------------------------------
 # Formulation-validation and network-formulation coverage ported from
 # PowerSimulations.jl PR #1579 (Task 6.3). These exercise the
-# `add_parameters` dispatch on `AbstractNetworkModel`: the
+# `add_parameters` dispatch on `AbstractNetworkFormulation`: the
 # `BranchRatingTimeSeriesParameter` container must be added under full-AC
-# (`ACPNetworkModel`) and DC-OPF (`DCPNetworkModel`) networks, and incompatible
+# (`ACPNetwork`) and DC-OPF (`DCPNetwork`) networks, and incompatible
 # branch formulations must be rejected at template validation.
 # ---------------------------------------------------------------------------
 
@@ -506,7 +506,7 @@ end
         rating_factors;
         initial_date = "2024-01-01",
     )
-    template_bounds = get_thermal_dispatch_template_network(NetworkModel(DCPNetworkModel))
+    template_bounds = get_thermal_dispatch_template_network(NetworkModel(DCPNetwork))
     set_device_model!(
         template_bounds,
         DeviceModel(
@@ -533,7 +533,7 @@ end
         initial_date = "2024-01-01",
     )
     template_unbounded =
-        get_thermal_dispatch_template_network(NetworkModel(DCPNetworkModel))
+        get_thermal_dispatch_template_network(NetworkModel(DCPNetwork))
     set_device_model!(
         template_unbounded,
         DeviceModel(
@@ -551,8 +551,8 @@ end
           IOM.ModelBuildStatus.BUILT
 end
 
-@testset "Branch rating time series with DC OPF (DCPNetworkModel) network" begin
-    # Under the native DCPNetworkModel the BranchRatingTimeSeriesParameter
+@testset "Branch rating time series with DC OPF (DCPNetwork) network" begin
+    # Under the native DCPNetwork the BranchRatingTimeSeriesParameter
     # container must be created and the FlowRate constraint RHS must vary across
     # time steps (the time-varying rating), not collapse to the static rating.
     branches_with_rating_ts = ["1", "2", "6"]
@@ -568,7 +568,7 @@ end
         initial_date = "2024-01-01",
     )
 
-    template = get_thermal_dispatch_template_network(NetworkModel(DCPNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(DCPNetwork))
     set_device_model!(
         template,
         DeviceModel(
@@ -631,8 +631,8 @@ end
     end
 end
 
-@testset "Branch rating time series with full AC (ACPNetworkModel) network" begin
-    # Under the native ACPNetworkModel the BranchRatingTimeSeriesParameter
+@testset "Branch rating time series with full AC (ACPNetwork) network" begin
+    # Under the native ACPNetwork the BranchRatingTimeSeriesParameter
     # container must be created and the apparent-power FlowRate constraint RHS
     # must track the time-varying rating across time steps.
     branches_with_rating_ts = ["1", "2", "6"]
@@ -648,7 +648,7 @@ end
         initial_date = "2024-01-01",
     )
 
-    template = get_thermal_dispatch_template_network(NetworkModel(ACPNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(ACPNetwork))
     set_device_model!(
         template,
         DeviceModel(
@@ -734,7 +734,7 @@ end
     # must NOT carry the parameter (the branch flows are not represented, so
     # there is nothing to rate-limit).
     #
-    # NOTE: `AreaBalanceNetworkModel` is intentionally NOT exercised here because a
+    # NOTE: `AreaBalanceNetwork` is intentionally NOT exercised here because a
     # thermal-dispatch template with a StaticBranch Line model fails to build
     # under AreaBalance in PS6 (unrelated to branch ratings). The CopperPlate
     # no-op path is the representable guard for the dispatch widening.
@@ -751,7 +751,7 @@ end
         initial_date = "2024-01-01",
     )
 
-    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetwork))
     set_device_model!(
         template,
         DeviceModel(
@@ -802,7 +802,7 @@ end
           branch_rating_hashes[IS.get_id(line_b)]
 
     template = get_thermal_dispatch_template_network(
-        NetworkModel(PTDFNetworkModel),
+        NetworkModel(PTDFNetwork),
     )
     set_device_model!(
         template,
@@ -837,7 +837,7 @@ end
 function _build_rating_series_model(sys; network_reductions = NetworkReduction[])
     template = get_thermal_dispatch_template_network(
         NetworkModel(
-            PTDFNetworkModel;
+            PTDFNetwork;
             network_source = SystemNetworkSource(network_reductions),
         ),
     )
@@ -929,7 +929,7 @@ end
             PSB.natural_units("apparent_power", "MVA")...,
         ),
     )
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(
         template,
         DeviceModel(

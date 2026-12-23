@@ -290,7 +290,7 @@ end
 end
 
 @testset "subnetwork rows" begin
-    subnetworks = IOM.get_subnetworks(IOM.get_network_model(IOM.get_template(_MG_MODEL)))
+    subnetworks = POM.get_subnetworks(IOM.get_network_model(IOM.get_template(_MG_MODEL)))
     reference = only(keys(subnetworks))
     # The reductions eliminate buses, which are not members.
     buses = PSY.get_components(PSY.ACBus, _MG_SYSTEM)
@@ -384,7 +384,7 @@ function _mg_binding_model(
     )
     PSY.add_component!(sys, battery)
     template = PowerOperationsProblemTemplate(
-        NetworkModel(PTDFNetworkModel; duals = [CopperPlateBalanceConstraint]),
+        NetworkModel(PTDFNetwork; duals = [CopperPlateBalanceConstraint]),
     )
     (thermal_ffs, thermal_duals) = get(feedforwards, PSY.ThermalStandard, ((), DataType[]))
     thermal = DeviceModel(PSY.ThermalStandard, ThermalBasicDispatch; duals = thermal_duals)

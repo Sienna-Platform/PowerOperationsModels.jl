@@ -4,7 +4,7 @@ function initialize_system_expressions!(
     subnetworks::Dict{Int, Set{Int}},
     system::PSY.System,
     bus_reduction_map::Dict{Int64, Set{Int64}},
-) where {T <: AbstractNetworkModel}
+) where {T <: AbstractNetworkFormulation}
     dc_bus_numbers = [
         PSY.get_number(b) for
         b in get_available_components(network_model, PSY.DCBus, system)
@@ -18,11 +18,11 @@ function initialize_hvdc_system!(
     network_model::NetworkModel{T},
     ::Nothing,
     system::PSY.System,
-) where {T <: AbstractNetworkModel}
+) where {T <: AbstractNetworkFormulation}
     dc_buses = get_available_components(network_model, PSY.DCBus, system)
     if !isempty(dc_buses)
-        @warn "HVDC Network Model is set to 'Nothing' but DC Buses are present in the system. \
-               Consider adding an HVDC Network Model or removing DC Buses from the system."
+        @warn "HVDC Network Formulation is set to 'Nothing' but DC Buses are present in the system. \
+               Consider adding an HVDC Network Formulation or removing DC Buses from the system."
     end
     return
 end
@@ -137,7 +137,7 @@ function build_problem!(
 )
     transmission = get_network_formulation(template)
     transmission_model = get_network_model(template)
-    hvdc_model = get_hvdc_network_model(template)
+    hvdc_model = get_hvdc_network_formulation(template)
     # The tracker holds this build's reduced-arc variables and wiring, so every build starts
     # a fresh one: a rebuild's previous refs point into the emptied JuMP model.
     _reset_reduced_branch_tracker!(transmission_model, last(get_time_steps(container)))
@@ -274,6 +274,8 @@ function build_problem!(
             ModelConstructStage(),
         )
         construct_hvdc_network!(container, sys, transmission_model, hvdc_model, template)
+        # After the HVDC network: a balance constraint can have both AC and DC bus rows.
+        add_constraint_dual!(container, sys, transmission_model)
         @debug "Problem size:" get_problem_size(container) _group =
             LOG_GROUP_OPTIMIZATION_CONTAINER
     end

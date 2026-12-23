@@ -25,7 +25,7 @@ the model. Throw if the build or the solve fails.
 """
 function _pfo_solved_model()
     template = get_template_dispatch_with_network(
-        NetworkModel(PTDFNetworkModel);
+        NetworkModel(PTDFNetwork);
         evaluations = power_flow_evaluations(_PFO_POWER_FLOW),
     )
     model = DecisionModel(
@@ -144,7 +144,7 @@ end
         end
     end
 
-    @test load_outputs!(data, _PFO_OUTPUT_DIR, _PFO_SYSTEM; injections = false) === data
+    @test load_outputs!(data, _PFO_OUTPUT_DIR, _PFO_SYSTEM) === data
     for t in 1:n_steps, (i, row) in enumerate(rows)
         if bus_type[row, t] == PSY.ACBusTypes.REF
             @test iszero(PFS.get_bus_angles(data)[row, t])

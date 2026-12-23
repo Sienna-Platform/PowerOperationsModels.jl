@@ -144,6 +144,7 @@ end
 @output_kind CurrentAbsoluteValueVariable "CurrentFlow"
 @output_kind DCLineCurrent "CurrentFlow"
 @output_kind DCLineCurrentFlowVariable "CurrentFlow"
+@output_kind DCVoltage "Voltage"
 @output_kind DeltaActivePowerDownVariable "ActivePower"
 @output_kind DeltaActivePowerUpVariable "ActivePower"
 @output_kind DuctFiringVariable "ActivePower"
@@ -229,7 +230,7 @@ end
 @output_kind VoltageMagnitude "Voltage"
 @output_kind ZipVoltageMagnitude "Voltage"
 @output_kind VoltageReal "Voltage"
-# Energy-model labels for callers with no model. A HydroReservoir under HydroWaterModelReservoir
+# Energy-model labels for callers with no model. A HydroReservoir under HydroReservoirWater
 # is a flow rate: the 3-argument traits in outputs_hooks.jl choose by formulation.
 @output_kind WaterSpillageVariable "ActivePower"
 
@@ -315,6 +316,7 @@ IOM.writes_output_dataset(::Type{SteamHeatDrawConstraint}) = false
 # Expressions
 ################################################################################
 @output_kind BThetaBranchFlow "ActivePower"
+@output_kind DCCurrentBalance "CurrentFlow"
 @output_kind EnergyBalanceExpression "ElectricalEnergy"
 @output_kind HydroServedReserveDownExpression "ActivePower"
 @output_kind HydroServedReserveUpExpression "ActivePower"
