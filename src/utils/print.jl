@@ -26,6 +26,10 @@ function _show_method(io::IO, network_model::NetworkModel, backend::Symbol; kwar
     return
 end
 
+_hvdc_formulation_label(::Nothing) = "None"
+_hvdc_formulation_label(::Type{T}) where {T <: AbstractHVDCNetworkFormulation} =
+    string(nameof(T))
+
 function _show_method(
     io::IO,
     template::PowerOperationsProblemTemplate,
@@ -33,12 +37,17 @@ function _show_method(
     kwargs...,
 )
     network_model = get_network_model(template)
+    if isempty(get_duals(network_model))
+        duals_label = "None"
+    else
+        duals_label = join(string.(get_duals(network_model)), " ")
+    end
     table = [
         "Network Formulation" string(get_network_formulation(network_model))
         "Slacks" get_use_slacks(network_model)
         "Network Data" !isnothing(get_network_data(network_model))
-        "Duals" isempty(get_duals(network_model)) ? "None" : string.(get_duals(network_model))
-        "HVDC Network Formulation" isnothing(get_hvdc_network_formulation(template)) ? "None" : replace(string(get_hvdc_network_formulation(template)), r"[()]" => "")
+        "Duals" duals_label
+        "HVDC Network Formulation" _hvdc_formulation_label(get_hvdc_network_formulation(template))
     ]
 
     PrettyTables.pretty_table(

@@ -139,9 +139,12 @@ get_network_data_contingency_matrix(nd::PTDFNetworkData) = nd.contingency_matrix
 
 # The consumer-facing getters forward into the derived container, so the PTDF and MODF
 # read sites in the device models read the network model only.
+"""The network matrix derived during instantiation."""
 get_network_matrix(m::NetworkModel) = get_matrix(get_network_data(m))
+"""The contingency matrix derived during instantiation."""
 get_contingency_matrix(m::NetworkModel) =
     get_network_data_contingency_matrix(get_network_data(m))
+"""The network reduction derived during instantiation."""
 get_network_reduction(m::NetworkModel) = get_reduction(get_network_data(m))
 get_branch_catalog(m::NetworkModel) = get_branch_catalog(get_network_data(m))
 

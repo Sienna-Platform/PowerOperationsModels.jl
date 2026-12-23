@@ -242,7 +242,7 @@ end
 function initialize_hvdc_system!(
     container::OptimizationContainer,
     network_model::NetworkModel{T},
-    dc_model::U,
+    ::Type{U},
     system::PSY.System,
 ) where {T <: AbstractNetworkFormulation, U <: TransportHVDCNetwork}
     dc_buses = get_available_components(network_model, PSY.DCBus, system)
@@ -256,7 +256,7 @@ end
 function initialize_hvdc_system!(
     container::OptimizationContainer,
     network_model::NetworkModel{T},
-    dc_model::U,
+    ::Type{U},
     system::PSY.System,
 ) where {T <: AbstractNetworkFormulation, U <: VoltageDispatchHVDCNetwork}
     dc_buses = get_available_components(network_model, PSY.DCBus, system)

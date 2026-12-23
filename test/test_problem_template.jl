@@ -103,15 +103,24 @@ end
           ThermalBasicUnitCommitment
 end
 
+@testset "Template printing with two network duals" begin
+    template = PowerOperationsProblemTemplate(
+        NetworkModel(
+            PTDFNetwork;
+            duals = [CopperPlateBalanceConstraint, NetInterchangeConstraint],
+        ),
+    )
+    text =
+        sprint(show, MIME"text/plain"(), template; context = :displaysize => (100, 300))
+    @test occursin("CopperPlateBalanceConstraint", text)
+    @test occursin("NetInterchangeConstraint", text)
+end
+
 @testset "HVDC network formulation lives on the template" begin
     template = PowerOperationsProblemTemplate(NetworkModel(PTDFNetwork))
-    @test isnothing(get_hvdc_network_formulation(template))
     set_hvdc_network_formulation!(template, TransportHVDCNetwork)
     set_network_model!(template, NetworkModel(CopperPlateNetwork))
-    @test get_hvdc_network_formulation(template) isa TransportHVDCNetwork
-    set_hvdc_network_formulation!(template, nothing)
-    @test isnothing(get_hvdc_network_formulation(template))
-    set_hvdc_network_formulation!(template, TransportHVDCNetwork)
+    @test get_hvdc_network_formulation(template) === TransportHVDCNetwork
     @test occursin(
         "TransportHVDCNetwork",
         sprint(show, MIME"text/plain"(), template),

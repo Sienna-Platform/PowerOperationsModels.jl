@@ -1,38 +1,7 @@
 #=
 Branch-reduction tracking and network-reduction axis helpers, dispatching on the
-concrete PowerNetworkMatrices types. `NetworkModel` carries the tracker behind
-`AbstractBranchReductionTracker`.
+concrete PowerNetworkMatrices types. `core/network_model.jl` defines the tracker.
 =#
-
-mutable struct BranchReductionOptimizationTracker <: AbstractBranchReductionTracker
-    variable_dict::Dict{
-        Type{<:VariableType},
-        Dict{Tuple{Int, Int}, Vector{JuMP.VariableRef}},
-    }
-    parameter_dict::Dict{
-        Type{<:ParameterType},
-        Dict{Tuple{Int, Int}, Vector{Union{Float64, JuMP.VariableRef}}},
-    }
-    constraint_dict::Dict{Type{<:ConstraintType}, Set{Tuple{Int, Int}}}
-    # Arcs already wired into a balance expression, keyed by (expression type, variable
-    # type): reduced-arc variables are shared across every member entry (and across
-    # branch types), so each arc's variable must enter a given balance exactly once.
-    expression_dict::Dict{Tuple{DataType, DataType}, Set{Tuple{Int, Int}}}
-    constraint_map_by_type::Dict{
-        Type{<:ConstraintType},
-        Dict{
-            Type{<:IS.InfrastructureSystemsComponent},
-            IOM.SortedDict{String, Tuple{Int, Int}},
-        },
-    }
-    number_of_steps::Int
-    # Build-scoped memo of the retained (bus name, bus number) pairs, filled lazily by
-    # `_bus_name_number_pairs` so the per-bus name resolution (an O(n_buses) component
-    # scan) runs once per build rather than once per network variable/constraint type.
-    # Empty means "not yet computed" — a network always has ≥1 bus. Not part of
-    # `isempty`/`empty!`'s reduction semantics; each build starts a new tracker.
-    bus_name_number_pairs::Vector{Tuple{String, Int}}
-end
 
 get_variable_dict(reduction_tracker::BranchReductionOptimizationTracker) =
     reduction_tracker.variable_dict
@@ -68,12 +37,6 @@ Base.empty!(
     empty!(reduction_tracker.expression_dict)
     empty!(reduction_tracker.constraint_map_by_type)
     empty!(reduction_tracker.bus_name_number_pairs)
-end
-
-function BranchReductionOptimizationTracker()
-    return BranchReductionOptimizationTracker(
-        Dict(), Dict(), Dict(), Dict(), Dict(), 0, Tuple{String, Int}[],
-    )
 end
 
 function _make_empty_variable_tracker_dict(
@@ -347,8 +310,8 @@ end
 
 """
 Install a fresh branch-reduction tracker on `model` sized for `number_of_steps`.
-The tracker lives behind `AbstractBranchReductionTracker`; `build_problem!` installs a
-new one at the start of every build, so it is `nothing` until the first build.
+`build_problem!` installs a new one at the start of every build, so it is `nothing` until
+the first build.
 """
 function _reset_reduced_branch_tracker!(model::NetworkModel, number_of_steps::Int)
     tracker = BranchReductionOptimizationTracker()

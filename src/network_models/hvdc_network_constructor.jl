@@ -12,7 +12,7 @@ function construct_hvdc_network!(
     container::OptimizationContainer,
     sys::PSY.System,
     transmission_model::NetworkModel{T},
-    hvdc_model::TransportHVDCNetwork,
+    hvdc_model::Type{TransportHVDCNetwork},
     ::PowerOperationsProblemTemplate,
 ) where {T <: AbstractNetworkFormulation}
     add_constraints!(
@@ -29,7 +29,7 @@ function construct_hvdc_network!(
     container::OptimizationContainer,
     sys::PSY.System,
     transmission_model::NetworkModel{T},
-    hvdc_model::VoltageDispatchHVDCNetwork,
+    hvdc_model::Type{VoltageDispatchHVDCNetwork},
     ::PowerOperationsProblemTemplate,
 ) where {T <: AbstractNetworkFormulation}
     add_constraints!(

@@ -32,9 +32,6 @@ using DocStringExtensions
 import JSON
 import OrderedCollections: OrderedDict
 
-# Network-formulation abstract types: the two roots are IS-owned consts; the
-# intermediates are POM-native. AbstractNetworkFormulation is brought in via the import
-# block below.
 import InfrastructureOptimizationModels: AbstractNetworkFormulation
 
 # POM owns the network-formulation taxonomy; it roots at IOM's neutral AbstractNetworkFormulation.
@@ -448,7 +445,6 @@ export DefaultPowerEmulationProblem
 # Network
 export NetworkModel
 export AbstractNetworkSource, AbstractNetworkData, DefaultNetworkSource
-export AbstractBranchReductionTracker
 export get_network_matrix, get_contingency_matrix, get_network_reduction
 export get_network_source, get_irreducible_components, get_network_data, set_network_data!
 export get_reference_buses, get_subnetworks, get_bus_area_map, has_subnetworks

@@ -23,7 +23,7 @@ template = PowerOperationsProblemTemplate(
 """
 mutable struct PowerOperationsProblemTemplate <: IOM.AbstractProblemTemplate
     network_model::NetworkModel{<:AbstractNetworkFormulation}
-    hvdc_network_formulation::Union{Nothing, AbstractHVDCNetworkFormulation}
+    hvdc_network_formulation::Union{Nothing, Type{<:AbstractHVDCNetworkFormulation}}
     devices::DevicesModelContainer
     branches::BranchModelContainer
     services::ServicesModelContainer
@@ -100,7 +100,7 @@ get_network_formulation(template::PowerOperationsProblemTemplate) =
     get_network_formulation(get_network_model(template))
 
 """
-Return the HVDC network formulation of a template, or `nothing` when none is set.
+Return the HVDC network formulation type of a template, or `nothing` when none is set.
 """
 get_hvdc_network_formulation(template::PowerOperationsProblemTemplate) =
     template.hvdc_network_formulation
@@ -182,7 +182,7 @@ function set_hvdc_network_formulation!(
     template::PowerOperationsProblemTemplate,
     ::Type{U},
 ) where {U <: AbstractHVDCNetworkFormulation}
-    template.hvdc_network_formulation = U()
+    template.hvdc_network_formulation = U
     return
 end
 

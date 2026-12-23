@@ -29,7 +29,7 @@ function add_constraints!(
     ::Type{NodalBalanceActiveConstraint},
     sys::PSY.System,
     model::NetworkModel{V},
-    hvdc_model::W,
+    ::Type{W},
 ) where {V <: AbstractNetworkFormulation, W <: TransportHVDCNetwork}
     dc_buses = PSY.get_components(PSY.DCBus, sys)
     if isempty(dc_buses)
@@ -59,7 +59,7 @@ function add_constraints!(
     ::Type{NodalBalanceCurrentConstraint},
     sys::PSY.System,
     model::NetworkModel{V},
-    hvdc_model::W,
+    ::Type{W},
 ) where {V <: AbstractNetworkFormulation, W <: VoltageDispatchHVDCNetwork}
     dc_buses = PSY.get_components(PSY.DCBus, sys)
     if isempty(dc_buses)

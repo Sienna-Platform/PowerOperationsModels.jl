@@ -41,7 +41,8 @@ Known seams:
 - POM implements IOM's extension stubs and calls non-exported `IOM._*` helpers.
 - POM wraps PF models in `PowerFlowEvaluator <: IOM.AbstractEvaluator` (`ext/PowerFlowsExt`), so
   IOM stays PF-agnostic.
-- IOM keeps only `AbstractBranchReductionTracker`; the concrete tracker is in POM.
+- IOM keeps only `AbstractNetworkFormulation` and `AbstractNetworkModel`; the concrete network model
+  and the branch reduction tracker are in POM.
 - PSB builds every Matpower, PSS/E, and tabular case through the OpenAPI document:
   parser → document → `PSY.from_file`.
 

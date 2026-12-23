@@ -1,9 +1,42 @@
 """
-Abstract anchor for the branch-reduction bookkeeping carried by a `NetworkModel`.
-The concrete tracker is built during network model instantiation and stored
-with `set_reduced_branch_tracker!`.
+Branch-reduction bookkeeping of a `NetworkModel`. The build creates it and stores it with
+`set_reduced_branch_tracker!`.
 """
-abstract type AbstractBranchReductionTracker end
+mutable struct BranchReductionOptimizationTracker
+    variable_dict::Dict{
+        Type{<:VariableType},
+        Dict{Tuple{Int, Int}, Vector{JuMP.VariableRef}},
+    }
+    parameter_dict::Dict{
+        Type{<:ParameterType},
+        Dict{Tuple{Int, Int}, Vector{Union{Float64, JuMP.VariableRef}}},
+    }
+    constraint_dict::Dict{Type{<:ConstraintType}, Set{Tuple{Int, Int}}}
+    # Arcs already wired into a balance expression, keyed by (expression type, variable
+    # type): reduced-arc variables are shared across every member entry (and across
+    # branch types), so each arc's variable must enter a given balance exactly once.
+    expression_dict::Dict{Tuple{DataType, DataType}, Set{Tuple{Int, Int}}}
+    constraint_map_by_type::Dict{
+        Type{<:ConstraintType},
+        Dict{
+            Type{<:IS.InfrastructureSystemsComponent},
+            IOM.SortedDict{String, Tuple{Int, Int}},
+        },
+    }
+    number_of_steps::Int
+    # Build-scoped memo of the retained (bus name, bus number) pairs, filled lazily by
+    # `_bus_name_number_pairs` so the per-bus name resolution (an O(n_buses) component
+    # scan) runs once per build rather than once per network variable/constraint type.
+    # Empty means "not yet computed" — a network always has ≥1 bus. Not part of
+    # `isempty`/`empty!`'s reduction semantics; each build starts a new tracker.
+    bus_name_number_pairs::Vector{Tuple{String, Int}}
+end
+
+function BranchReductionOptimizationTracker()
+    return BranchReductionOptimizationTracker(
+        Dict(), Dict(), Dict(), Dict(), Dict(), 0, Tuple{String, Int}[],
+    )
+end
 
 """
 Abstract anchor for the declaration of which network a `NetworkModel` is built on and
@@ -84,7 +117,7 @@ mutable struct NetworkModel{T <: AbstractNetworkFormulation} <: IOM.AbstractNetw
     network_data::Union{Nothing, AbstractNetworkData}
     subsystem::Union{Nothing, String}
     modeled_branch_types::Vector{DataType}
-    reduced_branch_tracker::Union{Nothing, AbstractBranchReductionTracker}
+    reduced_branch_tracker::Union{Nothing, BranchReductionOptimizationTracker}
 
     function NetworkModel(
         ::Type{T};
@@ -123,15 +156,6 @@ IOM.get_duals(m::NetworkModel) = m.duals
 IOM.get_attributes(m::NetworkModel) = m.attributes
 IOM.get_attribute(m::NetworkModel, key::String) = get(m.attributes, key, nothing)
 
-"""The network matrix derived during instantiation."""
-function get_network_matrix end
-
-"""The contingency matrix derived during instantiation."""
-function get_contingency_matrix end
-
-"""The network reduction derived during instantiation."""
-function get_network_reduction end
-
 get_reduced_branch_tracker(m::NetworkModel) = m.reduced_branch_tracker
 """Return the branch types that the network model represents."""
 get_modeled_branch_types(m::NetworkModel) = m.modeled_branch_types
@@ -143,7 +167,10 @@ has_subnetworks(m::NetworkModel) = !isempty(m.bus_area_map)
 IOM.get_subsystem(m::NetworkModel) = m.subsystem
 
 IOM.set_subsystem!(m::NetworkModel, id::String) = m.subsystem = id
-function set_reduced_branch_tracker!(m::NetworkModel, val::AbstractBranchReductionTracker)
+function set_reduced_branch_tracker!(
+    m::NetworkModel,
+    val::BranchReductionOptimizationTracker,
+)
     m.reduced_branch_tracker = val
     return
 end
@@ -185,7 +212,7 @@ function _check_branch_network_compatibility(
 ) where {T <: AbstractNetworkFormulation}
     if requires_all_branch_models(T) && !isempty(unmodeled_branch_types)
         for d in unmodeled_branch_types
-            @error "The system has a branch branch type $(d) but the DeviceModel is not included in the Template."
+            @error "The system has a branch type $(d) but the DeviceModel is not included in the Template."
         end
         throw(
             IS.ConflictingInputsError(
@@ -202,21 +229,13 @@ function _validate_branch_models(
 ) where {T <: AbstractNetworkFormulation}
     if supports_branch_filtering(T) || !model_has_branch_filters
         return
-    elseif model_has_branch_filters
-        if ignores_branch_filtering(T)
-            @warn "Branch filtering is ignored for network formulation $(T)"
-        else
-            throw(
-                IS.ConflictingInputsError(
-                    "Branch filtering is not supported for network formulation $(T). Remove branch \\
-                    filter functions from branch models or use a different network formulation.",
-                ),
-            )
-        end
+    elseif ignores_branch_filtering(T)
+        @warn "Branch filtering is ignored for network formulation $(T)"
     else
         throw(
             IS.ConflictingInputsError(
-                "Network formulation $(T) can't be validated against branch models",
+                "Branch filtering is not supported for network formulation $(T). Remove branch \
+                filter functions from branch models or use a different network formulation.",
             ),
         )
     end
