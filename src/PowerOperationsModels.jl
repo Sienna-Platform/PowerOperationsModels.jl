@@ -194,7 +194,6 @@ import InfrastructureOptimizationModels:
     # Used by the device and service models
     CONSTRAINT_VIOLATION_SLACK_COST,
     SERVICES_SLACK_COST,
-    UpDownPair,
     dual_assigned_later,
     encode_key_as_string,
     get_deferred_duals
