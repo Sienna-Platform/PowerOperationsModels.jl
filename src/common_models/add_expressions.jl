@@ -272,8 +272,18 @@ function add_balance_contribution_expressions!(
         validate_available_devices(model, sys) || continue
         _add_balance_contribution_expressions!(container, model, network_model)
     end
+    for model in values(get_plant_models(template))
+        _add_plant_balance_contribution_expressions!(container, model, sys)
+    end
     return
 end
+
+# Plant formulations that move member power to another bus define their own method.
+_add_plant_balance_contribution_expressions!(
+    ::OptimizationContainer,
+    ::PlantModel,
+    ::PSY.System,
+) = nothing
 
 function _add_balance_contribution_expressions!(
     container::OptimizationContainer,
