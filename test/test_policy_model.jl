@@ -61,6 +61,55 @@ end
     @test collect(keys(IOM.get_contributing_devices_map(m, "iface"))) == [PSY.Line]
 end
 
+function _filtered_policy_template(attributes)
+    template = get_thermal_dispatch_template_network(DCPNetworkModel)
+    set_policy_model!(
+        template,
+        PolicyModel(
+            PSY.TransmissionInterface,
+            _TestPolicyFormulation;
+            attributes = attributes,
+        ),
+    )
+    return template
+end
+
+@testset "policy_filter selects the modeled policies" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
+    lines = PSY.get_name.(collect(PSY.get_components(PSY.Line, sys))[1:2])
+    _policy_test_interface!(sys, "A", lines[1:1])
+    _policy_test_interface!(sys, "B", lines[2:2])
+    template = _filtered_policy_template(
+        Dict{String, Any}("policy_filter" => make_selector(PSY.TransmissionInterface, "A")),
+    )
+    PowerOperationsModels.finalize_template!(template, sys)
+    m = get_policy_models(template)[:TransmissionInterface]
+    @test collect(keys(IOM.get_contributing_devices_map(m))) == ["A"]
+    @test PSY.get_name.(IOM.get_available_components(m, sys)) == ["A"]
+
+    none = _filtered_policy_template(
+        Dict{String, Any}("policy_filter" => make_selector(PSY.TransmissionInterface, "C")),
+    )
+    @test_logs (:warn, r"filter of model TransmissionInterface selects no") match_mode =
+        :any PowerOperationsModels.finalize_template!(
+        none, sys)
+end
+
+@testset "A model rejects a filter attribute of another kind of model" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
+    selector = make_selector(PSY.TransmissionInterface, "A")
+    for (key, value) in (
+        ("filter_function", x -> true),
+        ("service_filter", selector),
+        ("device_filter", selector),
+        ("policy_filter", x -> true),
+    )
+        template = _filtered_policy_template(Dict{String, Any}(key => value))
+        @test_throws IS.ConflictingInputsError PowerOperationsModels.finalize_template!(
+            template, sys)
+    end
+end
+
 @testset "An interface with no available member errors" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
     line_name = PSY.get_name(first(PSY.get_components(PSY.Line, sys)))
@@ -130,4 +179,26 @@ end
     text = sprint(show, MIME"text/plain"(), template)
     @test occursin("Policy Models", text)
     @test occursin("MaxInterfaceFlow", text)
+end
+
+@testset "A policy dual without rows fails the build" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
+    lines = PSY.get_name.(collect(PSY.get_components(PSY.Line, sys))[1:2])
+    _policy_test_interface!(sys, "iface", lines)
+    template = get_thermal_dispatch_template_network(DCPNetworkModel)
+    set_policy_model!(
+        template,
+        PolicyModel(
+            PSY.TransmissionInterface,
+            MaxInterfaceFlow;
+            duals = [POM.FlowRateConstraint],
+        ),
+    )
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.FAILED
+    @test occursin(
+        r"PolicyModel.*TransmissionInterface.*requests the dual FlowRateConstraint",
+        read(IOM.get_log_file(model), String),
+    )
 end

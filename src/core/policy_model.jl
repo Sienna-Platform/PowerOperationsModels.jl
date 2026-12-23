@@ -2,7 +2,8 @@
     PolicyModel(::Type{P}, ::Type{F}; use_slacks, slack_penalty, duals, time_series_names, attributes)
 
 Establishes the model for a `PSY.OperationalPolicy` type `P` under the policy formulation `F`.
-One `PolicyModel` covers every policy of its type in the system. A policy adds constraints over
+One `PolicyModel` covers every policy of its type in the system. The `policy_filter` attribute, an
+`IS.ComponentSelector`, selects some of them. A policy adds constraints over
 variables that the models of its members create.
 
 # Arguments

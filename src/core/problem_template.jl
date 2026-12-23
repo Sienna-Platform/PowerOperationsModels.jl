@@ -557,6 +557,10 @@ function _populate_policy_members!(
                 )
             end
         end
+        if _has_filter(model) && isempty(IOM.get_contributing_devices_map(model))
+            @warn "The filter of model $(nameof(get_component_type(model))) selects no available policy." _group =
+                IOM.LOG_GROUP_MODELS_VALIDATION
+        end
     end
     return
 end
@@ -564,6 +568,9 @@ end
 function finalize_template!(template::PowerOperationsProblemTemplate, sys::PSY.System)
     for (k, service_model) in get_service_models(template)
         _check_filter(k, service_model)
+    end
+    for (k, policy_model) in get_policy_models(template)
+        _check_filter(k, policy_model)
     end
     _populate_contributing_devices!(template, sys)
     _populate_policy_members!(template, sys)

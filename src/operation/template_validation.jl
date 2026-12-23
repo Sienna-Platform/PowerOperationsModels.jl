@@ -292,16 +292,21 @@ _interface_contributor_has_flow(
 ) where {N <: AbstractNetworkModel} = branches_modeled(N)
 _interface_contributor_has_flow(::PSY.Device, ::Type{<:AbstractNetworkModel}) = false
 
-function _check_filter(key::Symbol, model::Union{DeviceModel, ServiceModel})
+const _FILTER_KEYS =
+    ("filter_function", DEVICE_FILTER_KEY, SERVICE_FILTER_KEY, POLICY_FILTER_KEY)
+
+function _check_filter(key::Symbol, model::Union{DeviceModel, ServiceModel, PolicyModel})
     # Without this check, the model ignores the attribute and includes every component.
-    if haskey(get_attributes(model), "filter_function")
-        throw(
-            IS.ConflictingInputsError(
-                "Model $(key) sets the `filter_function` attribute. Use the \
-                `$(_filter_key(model))` attribute, an `IS.ComponentSelector`, to select \
-                the components of the model.",
-            ),
-        )
+    for wrong_key in _FILTER_KEYS
+        if wrong_key != _filter_key(model) && haskey(get_attributes(model), wrong_key)
+            throw(
+                IS.ConflictingInputsError(
+                    "Model $(key) sets the `$(wrong_key)` attribute. Use the \
+                    `$(_filter_key(model))` attribute, an `IS.ComponentSelector`, to select \
+                    the components of the model.",
+                ),
+            )
+        end
     end
     _has_filter(model) || return
     _check_filter_supported(key, model)
@@ -309,7 +314,7 @@ function _check_filter(key::Symbol, model::Union{DeviceModel, ServiceModel})
     return
 end
 
-_check_filter_supported(::Symbol, ::Union{DeviceModel, ServiceModel}) = nothing
+_check_filter_supported(::Symbol, ::Union{DeviceModel, ServiceModel, PolicyModel}) = nothing
 
 # Reservoir and turbine models read the devices of each other from the system, so a filter on
 # one model leaves the other one referencing devices without variables.

@@ -129,4 +129,10 @@ includes. Without it, the model includes all available services.
 """
 const SERVICE_FILTER_KEY = "service_filter"
 
+"""
+`PolicyModel` attribute. An `IS.ComponentSelector` that selects the policies that the model
+includes. Without it, the model includes all available policies.
+"""
+const POLICY_FILTER_KEY = "policy_filter"
+
 IS.@scoped_enum(COMPACT_PWL_STATUS, VALID = 1, INVALID = 2, UNDETERMINED = 3)
