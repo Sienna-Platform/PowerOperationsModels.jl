@@ -242,7 +242,7 @@ function construct_policy!(
             get_expression(container, InterfaceTotalFlow, PSY.NetInterchangeLimit),
             PSY.get_name(limit),
         )
-        _add_interface_rows!(container, limit, model)
+        _add_interface_rows!(container, sys, limit, model)
     end
     add_constraint_dual!(container, sys, model)
     return

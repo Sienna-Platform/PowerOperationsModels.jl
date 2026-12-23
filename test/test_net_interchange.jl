@@ -126,9 +126,9 @@ end
           IOM.ModelBuildStatus.FAILED
 end
 
-function _add_net_interchange_limit!(sys, area_names, limits)
+function _add_net_interchange_limit!(sys, area_names, limits; name = "group")
     limit = PSY.NetInterchangeLimit(;
-        name = "group",
+        name = name,
         available = true,
         active_power_flow_limits = limits,
         areas = [get_component(Area, sys, n) for n in area_names],
@@ -170,6 +170,50 @@ end
         @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
         export_mw = _area1_net_export_mw(model)
         @test all(100 * lower - 1e-4 .<= export_mw .<= 100 * upper + 1e-4)
+    end
+end
+
+@testset "NetInterchangeLimit with one side: $network_type $side" for network_type in (
+        AreaBalanceNetworkModel, PTDFNetworkModel),
+    (side, open_side, limits) in (
+        ("ub", "lb", (min = -Inf, max = -0.4)),
+        ("lb", "ub", (min = 0.4, max = Inf)),
+    )
+
+    sys = PSB.build_system(PSISystems, "two_area_pjm_DA"; force_build = true)
+    _add_net_interchange_limit!(sys, ["Area1"], limits)
+    _add_net_interchange_limit!(sys, ["Area2"], (min = -10.0, max = 10.0); name = "both")
+    _add_net_interchange_limit!(sys, ["Area2"], (min = -Inf, max = Inf); name = "open")
+    transform_single_time_series!(sys, Hour(24), Hour(1))
+    model = _net_limit_model(sys, network_type; duals = [POM.InterfaceFlowLimit])
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    container = IOM.get_optimization_container(model)
+    for (meta, names) in ((side, ["both", "group"]), (open_side, ["both"]))
+        rows = IOM.get_constraint(
+            container, POM.InterfaceFlowLimit, PSY.NetInterchangeLimit, meta)
+        @test sort(axes(rows, 1)) == names
+        key = IOM.ConstraintKey(POM.InterfaceFlowLimit, PSY.NetInterchangeLimit, meta)
+        @test axes(IOM.get_duals(container)[key]) == axes(rows)
+    end
+    export_mw = _area1_net_export_mw(model)
+    @test all(100 * limits.min - 1e-4 .<= export_mw .<= 100 * limits.max + 1e-4)
+end
+
+@testset "NetInterchangeLimit with no upper rows and with a reversed infinity" begin
+    for (limits, status) in (
+        ((min = 0.4, max = Inf), IOM.ModelBuildStatus.BUILT),
+        ((min = Inf, max = Inf), IOM.ModelBuildStatus.FAILED),
+    )
+        sys = PSB.build_system(PSISystems, "two_area_pjm_DA"; force_build = true)
+        _add_net_interchange_limit!(sys, ["Area1"], limits)
+        transform_single_time_series!(sys, Hour(24), Hour(1))
+        model = _net_limit_model(sys, PTDFNetworkModel; duals = [POM.InterfaceFlowLimit])
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) == status
+        if status == IOM.ModelBuildStatus.BUILT
+            @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+        end
     end
 end
 
