@@ -306,6 +306,20 @@ end
     end
 end
 
+@testset "policy_filter selects the exclusive sets" begin
+    sys =
+        _exclusive_system(("ab" => ["Alta", "Park City"], "cd" => ["Solitude", "Sundance"]))
+    policy_model = PolicyModel(
+        PSY.MutuallyExclusiveUnits, ExclusiveCommitment;
+        attributes = Dict{String, Any}(
+            "policy_filter" => make_selector(PSY.MutuallyExclusiveUnits, "cd"),
+        ),
+    )
+    model, status = _build_exclusive(sys, _exclusive_template(; policy_model))
+    @test status == IOM.ModelBuildStatus.BUILT
+    @test axes(_exclusive_rows(model))[1] == ["cd"]
+end
+
 @testset "Duals of exclusive sets are written under the id of the set" begin
     sys = _exclusive_system()
     policy_model = PolicyModel(
@@ -327,5 +341,6 @@ end
     _set_unavailable!(sys, ["Alta"])
     model, status = _build_exclusive(sys, _exclusive_template(; policy_model))
     @test status == IOM.ModelBuildStatus.FAILED
-    @test occursin("cannot assign a dual variable", _read_build_log(model))
+    @test occursin(
+        "requests the dual ExclusiveCommitmentConstraint", _read_build_log(model))
 end

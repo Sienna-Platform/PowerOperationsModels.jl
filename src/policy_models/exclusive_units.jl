@@ -3,10 +3,10 @@ const ExclusiveUnitSet = Pair{String, Vector{PSY.StaticInjection}}
 
 const ExclusiveUnitsModel = PolicyModel{PSY.MutuallyExclusiveUnits, ExclusiveCommitment}
 
-# The available members of each available set with at least two of them, sorted by set name.
-function exclusive_unit_sets(sys::PSY.System)
+# The available members of each policy with at least two of them, sorted by policy name.
+function exclusive_unit_sets(policies)
     sets = ExclusiveUnitSet[]
-    for set in PSY.get_available_components(PSY.MutuallyExclusiveUnits, sys)
+    for set in policies
         members = filter(PSY.get_available, PSY.get_members(set))
         if length(members) >= 2
             push!(sets, PSY.get_name(set) => members)
@@ -42,11 +42,12 @@ function exclusive_member_problem(
 end
 
 function validate_policy_model(
-    ::ExclusiveUnitsModel,
+    policy_model::ExclusiveUnitsModel,
     sys::PSY.System,
     devices_template::DevicesModelContainer,
 )
-    for (name, members) in exclusive_unit_sets(sys), member in members
+    sets = exclusive_unit_sets(get_available_components(policy_model, sys))
+    for (name, members) in sets, member in members
         problem = exclusive_member_problem(devices_template, member)
         if !isempty(problem)
             throw(
@@ -70,7 +71,8 @@ function warn_unmodeled_exclusive_units(
     if haskey(policies_template, nameof(PSY.MutuallyExclusiveUnits))
         return
     end
-    for (name, _) in exclusive_unit_sets(sys)
+    sets = PSY.get_available_components(PSY.MutuallyExclusiveUnits, sys)
+    for (name, _) in exclusive_unit_sets(sets)
         @warn "MutuallyExclusiveUnits $(name) has no policy model in the template, so its units can be on together. Add set_policy_model!(template, MutuallyExclusiveUnits, ExclusiveCommitment) to keep at most one on." _group =
             IOM.LOG_GROUP_MODELS_VALIDATION
     end
@@ -193,11 +195,8 @@ function construct_policy!(
     model::ExclusiveUnitsModel,
     ::NetworkModel{<:AbstractNetworkModel},
 )
-    add_constraints!(container, ExclusiveCommitmentConstraint, exclusive_unit_sets(sys))
-    for T in IOM.get_duals(model)
-        keys = IOM._existing_constraint_keys(container, T, PSY.MutuallyExclusiveUnits)
-        IOM._validate_keys(keys, T, PSY.MutuallyExclusiveUnits)
-    end
+    sets = exclusive_unit_sets(get_available_components(model, sys))
+    add_constraints!(container, ExclusiveCommitmentConstraint, sets)
     add_constraint_dual!(container, sys, model)
     return
 end
