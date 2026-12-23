@@ -315,3 +315,292 @@ end
     @test_throws "inter_area_line" POM._check_interface_branches(
         template, sys, network_model)
 end
+# The sum of the nodal balances of an area is its export through the AC branches.
+function _ac_export_mw(model, sys, area_name)
+    container = IOM.get_optimization_container(model)
+    balance = IOM.get_expression(container, POM.ActivePowerBalance, ACBus)
+    base = IOM.get_global_normalization_constant(container)
+    buses = [
+        get_number(b) for b in get_components(ACBus, sys) if
+        !isnothing(get_area(b)) && get_name(get_area(b)) == area_name
+    ]
+    return [
+        base * sum(JuMP.value(balance[n, t]) for n in buses) for
+        t in IOM.get_time_steps(container)
+    ]
+end
+
+function _net_limit_template(network_type, branch_models...)
+    template = get_thermal_dispatch_template_network(NetworkModel(network_type))
+    set_device_model!(template, Line, StaticBranch)
+    for (device_type, formulation) in branch_models
+        set_device_model!(template, device_type, formulation)
+    end
+    set_policy_model!(template, PolicyModel(PSY.NetInterchangeLimit, MaxInterfaceFlow))
+    return template
+end
+
+function _add_tie_switch!(sys, status)
+    tie = get_component(Line, sys, "inter_area_line")
+    add_component!(
+        sys,
+        DiscreteControlledACBranch(;
+            name = "sw",
+            available = true,
+            arc = get_arc(tie),
+            r = 0.0,
+            x = PSY.get_x(tie, u"SU"),
+            rating = PSY.get_rating(tie, u"SU"),
+            discrete_branch_type = PSY.DiscreteControlledBranchType.BREAKER,
+            branch_status = status,
+            input_basis = u"CU",
+        ),
+    )
+    return
+end
+
+@testset "Parallel ties of different types count one time" begin
+    sys = PSB.build_system(PSISystems, "two_area_pjm_DA"; force_build = true)
+    _add_tie_switch!(sys, PSY.DiscreteControlledBranchStatus.CLOSED)
+    _add_net_interchange_limit!(sys, ["Area1"], (min = 0.4, max = 0.45))
+    transform_single_time_series!(sys, Hour(24), Hour(1))
+    template = _net_limit_template(
+        PTDFNetworkModel,
+        (DiscreteControlledACBranch, StaticBranch),
+        (AreaInterchange, StaticBranch),
+    )
+    model = DecisionModel(template, sys; resolution = Hour(1), optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    ac_export = _ac_export_mw(model, sys, "Area1")
+    @test all(40.0 - 1e-4 .<= ac_export .<= 45.0 + 1e-4)
+    @test isapprox(_area1_net_export_mw(model), ac_export; atol = 1e-4)
+end
+
+@testset "A three-winding transformer and a bus without an area at the boundary" begin
+    sys = PSB.build_system(PSISystems, "two_area_pjm_DA"; force_build = true)
+    bus1 = get_component(ACBus, sys, "Bus_nodeC_1")
+    bus2 = get_component(ACBus, sys, "Bus_nodeC_2")
+    new_buses = map((("star", 901), ("ter", 902), ("no_area", 903))) do (name, number)
+        bus = ACBus(;
+            number = number,
+            name = name,
+            available = true,
+            bustype = ACBusTypes.PQ,
+            voltage_limits = (min = 0.9, max = 1.1),
+            base_voltage = PSY.get_base_voltage(bus1, u"kV"),
+            load_zone = get_load_zone(bus1),
+            input_basis = u"CU",
+        )
+        add_component!(sys, bus)
+        return bus
+    end
+    star, ter, no_area = new_buses
+    set_area!(star, get_area(bus1))
+    set_area!(ter, get_area(bus1))
+    circuits = map((bus1, bus2, ter)) do bus
+        return PSY.TransformerCircuit(;
+            available = true,
+            arc = Arc(; from = bus, to = star),
+            r = 0.01,
+            x = 0.1,
+            rating = 1.0,
+            base_power = 100.0,
+            input_basis = u"CU",
+        )
+    end
+    add_component!(
+        sys,
+        PSY.ThreeWindingTransformer(;
+            name = "t3",
+            primary_circuit = circuits[1],
+            secondary_circuit = circuits[2],
+            tertiary_circuit = circuits[3],
+            star_bus = star,
+            input_basis = u"CU",
+        ),
+    )
+    arc = Arc(; from = bus1, to = no_area)
+    add_component!(sys, arc)
+    add_component!(
+        sys,
+        Line(;
+            name = "to_no_area",
+            available = true,
+            arc = arc,
+            r = 0.01,
+            x = 0.1,
+            b = (from = 0.0, to = 0.0),
+            rating = 1.0,
+            angle_limits = (min = -0.7, max = 0.7),
+            input_basis = u"CU",
+        ),
+    )
+    _add_net_interchange_limit!(sys, ["Area1"], (min = 0.4, max = 0.45))
+    transform_single_time_series!(sys, Hour(24), Hour(1))
+    template =
+        _net_limit_template(PTDFNetworkModel, (ThreeWindingTransformer, StaticBranch))
+    model = DecisionModel(template, sys; resolution = Hour(1), optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    @test all(40.0 - 1e-4 .<= _ac_export_mw(model, sys, "Area1") .<= 45.0 + 1e-4)
+end
+
+function _add_dc_tie!(sys, name)
+    add_component!(
+        sys,
+        TwoTerminalGenericHVDCLine(;
+            name = name,
+            available = true,
+            active_power_setpoint = 0.0,
+            rating = 2.0,
+            rating_from = 2.0,
+            rating_to = 2.0,
+            reactive_power_limits_from = (min = -1.0, max = 1.0),
+            reactive_power_limits_to = (min = -1.0, max = 1.0),
+            arc = get_arc(get_component(Line, sys, "inter_area_line")),
+            loss = PSY.LossCurve(LinearCurve(0.0, 0.0), PSY.CU),
+            input_basis = u"CU",
+        ),
+    )
+    return
+end
+
+@testset "NetInterchangeLimit on AreaBalance includes a DC line: $limits" for limits in (
+    (min = -9.0, max = 0.0),
+    (min = 0.0, max = 0.45),
+)
+    sys = PSB.build_system(PSISystems, "two_area_pjm_DA"; force_build = true)
+    _add_dc_tie!(sys, "dc")
+    _add_net_interchange_limit!(sys, ["Area1"], limits)
+    transform_single_time_series!(sys, Hour(24), Hour(1))
+    template = _net_limit_template(
+        AreaBalanceNetworkModel,
+        (AreaInterchange, StaticBranch),
+        (TwoTerminalGenericHVDCLine, HVDCTwoTerminalPiecewiseLoss),
+    )
+    model = DecisionModel(template, sys; resolution = Hour(1), optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    container = IOM.get_optimization_container(model)
+    base = IOM.get_global_normalization_constant(container)
+    received = IOM.get_variable(
+        container, POM.HVDCActivePowerReceivedFromVariable, TwoTerminalGenericHVDCLine)
+    net_export =
+        _area1_net_export_mw(model) .-
+        [base * JuMP.value(received["dc", t]) for t in 1:24]
+    @test all(100 * limits.min - 1e-4 .<= net_export .<= 100 * limits.max + 1e-4)
+end
+
+# On a PTDF network the flow of the AC tie falls by 1 when the DC flow rises by 1, so the two
+# terms cancel. Without the DC term the coefficient is 1.
+@testset "NetInterchangeLimit includes the modeled DC lines: $network_type" for (
+    network_type, optimizer, attributes, coefficients,
+) in (
+    (
+        PTDFNetworkModel,
+        HiGHS_optimizer,
+        Dict{String, Any}(
+            "device_filter" => make_selector(TwoTerminalGenericHVDCLine, "dc1"),
+        ),
+        Dict("dc1" => 0.0),
+    ),
+    (
+        ACPNetworkModel,
+        ipopt_optimizer,
+        Dict{String, Any}(),
+        Dict("dc1" => -1.0, "dc2" => -1.0),
+    ),
+)
+    sys = PSB.build_system(PSISystems, "two_area_pjm_DA"; force_build = true)
+    _add_dc_tie!(sys, "dc1")
+    _add_dc_tie!(sys, "dc2")
+    _add_net_interchange_limit!(sys, ["Area2"], (min = -1.0, max = 1.0))
+    transform_single_time_series!(sys, Hour(24), Hour(1))
+    template = _net_limit_template(network_type)
+    set_device_model!(
+        template,
+        DeviceModel(
+            TwoTerminalGenericHVDCLine,
+            HVDCTwoTerminalLossless;
+            attributes = attributes,
+        ),
+    )
+    model = DecisionModel(template, sys; resolution = Hour(1), optimizer = optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    flow = IOM.get_variable(container, FlowActivePowerVariable, TwoTerminalGenericHVDCLine)
+    ub = IOM.get_constraint(
+        container, POM.InterfaceFlowLimit, PSY.NetInterchangeLimit, "ub")
+    row = JuMP.constraint_object(ub["group", 1]).func
+    @test Set(axes(flow, 1)) == keys(coefficients)
+    for (name, coefficient) in coefficients
+        @test isapprox(JuMP.coefficient(row, flow[name, 1]), coefficient; atol = 1e-9)
+    end
+end
+
+@testset "NetInterchangeLimit includes the converters of a DC grid" begin
+    sys = PSB.build_system(PSISystems, "sys10_pjm_ac_dc"; force_build = true)
+    areas = [Area(; name = "Area$i", input_basis = u"CU") for i in 1:2]
+    foreach(area -> add_component!(sys, area), areas)
+    for bus in get_components(ACBus, sys)
+        set_area!(bus, areas[1 + (get_number(bus) > 5)])
+    end
+    _add_net_interchange_limit!(sys, ["Area1"], (min = -9.0, max = 0.5))
+    template = PowerOperationsProblemTemplate(NetworkModel(PTDFNetworkModel))
+    set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
+    set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    set_device_model!(template, Line, StaticBranch)
+    set_device_model!(template, TModelHVDCLine, LosslessLine)
+    set_device_model!(template, InterconnectingConverter, LinearLossConverter)
+    set_hvdc_network_model!(template, TransportHVDCNetworkModel)
+    set_policy_model!(template, PolicyModel(PSY.NetInterchangeLimit, MaxInterfaceFlow))
+    model = DecisionModel(template, sys; resolution = Hour(1), optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    container = IOM.get_optimization_container(model)
+    base = IOM.get_global_normalization_constant(container)
+    injection = IOM.get_variable(container, ActivePowerVariable, InterconnectingConverter)
+    names = [
+        get_name(c) for c in get_components(InterconnectingConverter, sys) if
+        get_area(get_bus(c)) === areas[1]
+    ]
+    dc_export = [
+        -base * sum(JuMP.value(injection[n, t]) for n in names) for
+        t in IOM.get_time_steps(container)
+    ]
+    @test length(names) == 2
+    @test all(_ac_export_mw(model, sys, "Area1") .+ dc_export .<= 50.0 + 1e-4)
+end
+
+@testset "NetInterchangeLimit with an area without interchanges, an open switch, no branches" begin
+    sys = PSB.build_system(PSISystems, "two_area_pjm_DA"; force_build = true)
+    add_component!(sys, Area(; name = "Area3", input_basis = u"CU"))
+    _add_tie_switch!(sys, PSY.DiscreteControlledBranchStatus.OPEN)
+    _add_net_interchange_limit!(sys, ["Area1", "Area3"], (min = 0.4, max = 0.45))
+    transform_single_time_series!(sys, Hour(24), Hour(1))
+    for network_type in (AreaBalanceNetworkModel, PTDFNetworkModel)
+        model = _net_limit_model(sys, network_type)
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+        @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+        @test all(40.0 - 1e-4 .<= _area1_net_export_mw(model) .<= 45.0 + 1e-4)
+    end
+
+    sys = PSB.build_system(PSISystems, "two_area_pjm_DA"; force_build = true)
+    _add_net_interchange_limit!(sys, ["Area1", "Area2"], (min = -1.0, max = 1.0))
+    transform_single_time_series!(sys, Hour(24), Hour(1))
+    template = PowerOperationsProblemTemplate(NetworkModel(PTDFNetworkModel))
+    set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    set_policy_model!(template, PolicyModel(PSY.NetInterchangeLimit, MaxInterfaceFlow))
+    model = DecisionModel(template, sys; resolution = Hour(1), optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+end

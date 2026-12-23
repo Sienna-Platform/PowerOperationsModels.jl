@@ -1063,6 +1063,10 @@ The `AreaInterchange` model is necessary only on `AreaBalanceNetworkModel`; on P
 networks the limit reads the tie lines, so each AC branch that crosses the boundary of the
 group needs a device model.
 
+The net export includes the modeled DC lines that cross the boundary, and the power that the
+modeled converters of the group take from their AC buses. The losses of a DC grid therefore
+count as export.
+
 ## [Feedforward Formulations](@id ff_formulations)
 
 A feedforward binds a model's variables to a quantity recorded in the system state — it is a

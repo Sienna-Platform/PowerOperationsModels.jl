@@ -496,7 +496,9 @@ Struct to add minimum and maximum flow limits for a `TransmissionInterface` or f
 `NetInterchangeLimit`. The flow of a `NetInterchangeLimit` is the net export of its group of
 areas. On `AreaBalanceNetworkModel` it is the sum of the interchange flows, so it needs an
 `AreaInterchange` device model. On the PTDF and AC networks it is the sum of the flows of the
-tie lines, measured at the terminal inside the group.
+tie lines, measured at the terminal inside the group. The net export includes the
+modeled DC lines that cross the boundary, and the power that the modeled converters
+of the group take from their AC buses. The losses of a DC grid therefore count as export.
 
 Each limit uses a time series when the interface has one. The time series are
 `min_active_power_flow_limit` and `max_active_power_flow_limit`, of the time-series type of
