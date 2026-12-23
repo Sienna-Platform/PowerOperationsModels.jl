@@ -12,9 +12,38 @@
 
 Construct a [`DecisionModel`](@ref) for a [`PowerSystems.System`](@extref) using the
 default problem type [`DefaultPowerDecisionProblem`](@ref) and a problem `template` (such
-as [`PowerOperationsProblemTemplate`](@ref)). All keyword arguments (such as `optimizer`,
-`horizon`, `resolution`, `interval`, and `name`) are forwarded to the problem-type
-constructor.
+as [`PowerOperationsProblemTemplate`](@ref)).
+
+A `DecisionModel` formulates a multi-period look-ahead operational decision problem (such
+as unit commitment or economic dispatch) over a finite `horizon` using deterministic
+forecast time series ([`InfrastructureSystems.Deterministic`](@extref) or
+[`InfrastructureSystems.DeterministicSingleTimeSeries`](@extref)) attached to `sys`. It can
+be built and solved standalone for a single horizon or executed repeatedly in a
+rolling-horizon simulation advancing by `interval` and passing decisions to downstream
+models through feedforwards.
+
+# Arguments
+
+  - `template::IOM.AbstractProblemTemplate`: problem template specifying device, service,
+    and network formulations (for example, [`PowerOperationsProblemTemplate`](@ref))
+  - `sys::PSY.System`: [`PowerSystems.System`](@extref) containing components and forecast
+    time series
+  - `jump_model::Union{Nothing, JuMP.Model} = nothing`: optional pre-allocated `JuMP.Model`
+
+# Keyword Arguments
+
+All keyword arguments are forwarded to the problem-type constructor and [`Settings`](@ref).
+Common options include:
+
+  - `optimizer`: JuMP/MOI optimizer constructor or `MOI.OptimizerWithAttributes`
+  - `horizon`: look-ahead horizon (`Dates.Period`); defaults to the system's forecast horizon
+  - `resolution`: time-step resolution (`Dates.Period`); defaults to the system's forecast
+    resolution
+  - `interval`: step between consecutive rolling-horizon solves (`Dates.Period`); required
+    when `sys` contains multiple forecast intervals
+  - `name`: model name (`Symbol` or `String`)
+
+See [`Settings`](@ref) for the full set of supported keyword arguments.
 
 # Examples
 

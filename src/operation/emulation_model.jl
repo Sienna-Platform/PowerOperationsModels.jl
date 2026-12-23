@@ -10,8 +10,34 @@
 
 Construct an [`EmulationModel`](@ref) for a [`PowerSystems.System`](@extref) using the
 default problem type [`DefaultPowerEmulationProblem`](@ref) and a problem `template` (such
-as [`PowerOperationsProblemTemplate`](@ref)). All keyword arguments (such as `optimizer`,
-`resolution`, and `name`) are forwarded to the problem-type constructor.
+as [`PowerOperationsProblemTemplate`](@ref)).
+
+An `EmulationModel` formulates a single-step (`horizon == resolution`, no look-ahead)
+optimization model that emulates real-time power-system operation against realized
+[`InfrastructureSystems.SingleTimeSeries`](@extref) data attached to `sys`. In a
+simulation, it advances system state between [`DecisionModel`](@ref) steps, receives
+setpoints or commitments via feedforwards, and records realized outputs step by step.
+
+# Arguments
+
+  - `template::IOM.AbstractProblemTemplate`: problem template specifying device, service,
+    and network formulations (for example, [`PowerOperationsProblemTemplate`](@ref))
+  - `sys::PSY.System`: [`PowerSystems.System`](@extref) containing components and static
+    time series data
+  - `jump_model::Union{Nothing, JuMP.Model} = nothing`: optional pre-allocated `JuMP.Model`
+
+# Keyword Arguments
+
+All keyword arguments are forwarded to the problem-type constructor and [`Settings`](@ref).
+Because an `EmulationModel` solves one step at a time, `horizon == resolution` is enforced
+automatically when `horizon` is left unset. Common options include:
+
+  - `optimizer`: JuMP/MOI optimizer constructor or `MOI.OptimizerWithAttributes`
+  - `resolution`: single-step resolution (`Dates.Period`); defaults to the system's static
+    time series resolution
+  - `name`: model name (`Symbol` or `String`)
+
+See [`Settings`](@ref) for the full set of supported keyword arguments.
 
 # Examples
 
