@@ -269,11 +269,7 @@ end
         energy_input_units = PSY.MMBtu, energy_input_cost_units = u"USD" / PSY.MMBtu,
         energy_input_cost = 3.0, energy_input_type = PSY.EnergyInputType.FUEL,
     )
-    PSY.set_operation_cost!(
-        unit,
-        PSY.ThermalGenerationCost(;
-            variable_operation_cost = fuel, fixed = 0.0, start_up = 0.0, shut_down = 0.0),
-    )
+    PSY.set_operation_cost!(unit, _static_cost(fuel))
     model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
     mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
 

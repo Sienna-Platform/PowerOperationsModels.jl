@@ -133,10 +133,11 @@ initial_condition_variable(::InitialTimeDurationOff, d::PSY.ThermalGen, ::Abstra
 
 ########################Objective Function##################################################
 # TODO: Decide what is the cost for OnVariable, if fixed or constant term in variable
-function proportional_cost(container::OptimizationContainer, cost::PSY.ThermalGenerationCost, S::Type{OnVariable}, T::PSY.ThermalGen, U::Type{<:AbstractThermalFormulation}, t::Int)
-    return onvar_cost(container, cost, S, T, U, t) + PSY.get_constant_term(PSY.get_vom_cost(PSY.get_variable_operation_cost(cost))) + PSY.get_fixed(cost)
+function proportional_cost(::OptimizationContainer, cost::PSY.ThermalGenerationCost, ::Type{OnVariable}, ::PSY.ThermalGen, ::Type{<:AbstractThermalFormulation}, ::Int)
+    return _onvar_cost(PSY.get_variable_operation_cost(cost)) + PSY.get_constant_term(PSY.get_vom_cost(PSY.get_variable_operation_cost(cost))) + PSY.get_fixed(cost)
 end
-# The OnVariable rate is the VOM constant plus `fixed`; neither is a time series.
+# The OnVariable rate is the constant term of a `CostCurve`, the VOM constant and `fixed`; none is
+# a time series.
 IOM.is_time_variant_proportional(::PSY.ThermalGenerationCost) = false
 
 # Only a time-series-backed `EnergyInputCurve` reads `FuelCostParameter`, so only its unit gets a row.
@@ -180,19 +181,9 @@ start_up_cost(cost::PSY.StartUpStages, ::Type{HotStartVariable}) = cost.hot
 # TODO in the opposite case, do we want to get the maximum or the hot?
 start_up_cost(cost::PSY.StartUpStages, ::Type{StartVariable}) = maximum(cost)
 
-"""
-Theoretical Cost at power output zero. Mathematically is the intercept with the y-axis
-"""
-function onvar_cost(container::OptimizationContainer, cost::PSY.ThermalGenerationCost, ::Type{OnVariable}, d::PSY.ThermalGen, ::Type{<:AbstractThermalFormulation}, t::Int)
-    return _onvar_cost(container, PSY.get_variable_operation_cost(cost), d, t)
-end
-
 # The no-load input of these curves is booked and priced as energy input.
 _onvar_cost(
-    ::OptimizationContainer,
     ::PSY.EnergyInputCurve{<:Union{PSY.LinearCurve, PSY.QuadraticCurve, PSY.PiecewisePointCurve, PSY.PiecewiseIncrementalCurve}},
-    ::Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
-    ::Int,
 ) = 0.0
 
 #! format: on
@@ -2093,51 +2084,6 @@ skip_proportional_cost(d::PSY.ThermalGen) = is_must_run(d)
 ########################### Objective Function Calls#############################################
 # These functions are custom implementations of the cost data. In the file objective_functions.jl there are default implementations. Define these only if needed.
 
-# Book the no-load input `c * dt * on` of linear and quadratic curves. A fixed price is
-# applied here; the variable cost step prices the whole input at a time series price.
-function add_no_load_energy_input!(
-    container::OptimizationContainer,
-    devices::Vector{T},
-    ::Type{U},
-) where {
-    T <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
-    U <: AbstractDeviceFormulation,
-}
-    for d in devices
-        curve = _get_cost_if_exists(PSY.get_operation_cost(d))
-        _add_no_load_energy_input!(container, d, curve, U)
-    end
-    return
-end
-
-_add_no_load_energy_input!(
-    ::OptimizationContainer, ::PSY.Component, ::Any, ::Type{<:AbstractDeviceFormulation},
-) = nothing
-
-function _add_no_load_energy_input!(
-    container::OptimizationContainer,
-    d::T,
-    curve::PSY.EnergyInputCurve{<:Union{PSY.LinearCurve, PSY.QuadraticCurve}},
-    ::Type{U},
-) where {T <: PSY.Component, U <: AbstractDeviceFormulation}
-    constant = PSY.get_constant_term(PSY.get_function_data(PSY.get_value_curve(curve)))
-    iszero(constant) && return
-    rate = constant * IOM.get_resolution_in_hours(container)
-    name = PSY.get_name(d)
-    on_var_type = typeof(get_default_on_variable(d))
-    consumption = IOM.energy_input_consumption_expression(curve)
-    for t in get_time_steps(container)
-        on = IOM.get_on_status(container, U, d, t; on_var_type, commitment_first = true)
-        IOM.add_cost_term_to_expression!(container, on, rate, consumption, T, name, t)
-        IS.is_time_series_backed(curve) && continue
-        IOM.add_cost_term_invariant!(
-            container, on, rate * PSY.get_energy_input_cost(curve),
-            IOM.energy_input_cost_expression(curve), T, name, t,
-        )
-    end
-    return
-end
-
 # regular commitment
 function add_to_objective_function!(
     container::OptimizationContainer,
@@ -2148,7 +2094,6 @@ function add_to_objective_function!(
     T <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
     U <: Union{AbstractThermalUnitCommitment, AbstractLogicalUnitCommitment},
 }
-    add_no_load_energy_input!(container, devices, U)
     add_variable_cost!(container, ActivePowerVariable, devices, U)
     add_start_up_cost!(container, StartVariable, devices, U)
     add_shut_down_cost!(container, StopVariable, devices, U)
@@ -2177,7 +2122,6 @@ function add_to_objective_function!(
     device_model::DeviceModel{T, U},
     ::Type{<:AbstractNetworkFormulation},
 ) where {T <: PSY.ThermalGen, U <: AbstractCompactUnitCommitment}
-    add_no_load_energy_input!(container, devices, U)
     add_variable_cost!(container, PowerAboveMinimumVariable, devices, U)
     add_start_up_cost!(container, StartVariable, devices, U)
     add_shut_down_cost!(container, StopVariable, devices, U)
@@ -2206,7 +2150,6 @@ function add_to_objective_function!(
     device_model::DeviceModel{PSY.ThermalMultiStart, U},
     ::Type{<:AbstractNetworkFormulation},
 ) where {U <: ThermalMultiStartUnitCommitment}
-    add_no_load_energy_input!(container, devices, U)
     add_variable_cost!(container, PowerAboveMinimumVariable, devices, U)
     for var_type in MULTI_START_VARIABLES
         add_start_up_cost!(container, var_type, devices, U)
@@ -2240,7 +2183,6 @@ function add_to_objective_function!(
     T <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
     U <: Union{AbstractThermalDispatchFormulation, AbstractLogicalUnitDispatch},
 }
-    add_no_load_energy_input!(container, devices, U)
     add_variable_cost!(container, ActivePowerVariable, devices, U)
     if get_use_slacks(device_model)
         add_proportional_cost!(
@@ -2266,7 +2208,6 @@ function add_to_objective_function!(
     device_model::DeviceModel{T, U},
     ::Type{<:AbstractNetworkFormulation},
 ) where {T <: PSY.ThermalGen, U <: ThermalCompactDispatch}
-    add_no_load_energy_input!(container, devices, U)
     add_variable_cost!(container, PowerAboveMinimumVariable, devices, U)
     if get_use_slacks(device_model)
         add_proportional_cost!(

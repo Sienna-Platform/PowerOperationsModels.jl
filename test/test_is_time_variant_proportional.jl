@@ -8,10 +8,10 @@ Not to be confused with `IOM.is_time_variant`, which asks whether *any* field on
 the cost object is time-varying. `is_time_variant_proportional` is narrower: it asks
 about the one field that feeds into this particular term.
 
-For `ThermalGenerationCost`, the OnVariable proportional term rate is the VOM constant
-plus `fixed`; neither is a time series. The no-load input of an `EnergyInputCurve` is booked
-and priced as energy input, so a time series price or value curve does not make this rate
-time-varying.
+For `ThermalGenerationCost`, the OnVariable proportional term rate is the constant term of a
+`CostCurve`, the VOM constant and `fixed`; none is a time series. The no-load input of an
+`EnergyInputCurve` is booked and priced as energy input, so a time series price or value curve
+does not make this rate time-varying.
 """
 
 # Fabricated keys: this file only exercises the trait, never a store read, and each

@@ -1074,31 +1074,20 @@ end
 # code repetition: basically copy-paste from thermal_generation.jl, just change types
 # and incremental to decremental.
 function proportional_cost(
-    container::OptimizationContainer,
+    ::OptimizationContainer,
     cost::PSY.LoadCost,
-    S::Type{OnVariable},
-    T::PSY.ControllableLoad,
-    U::Type{PowerLoadInterruption},
-    t::Int,
+    ::Type{OnVariable},
+    ::PSY.ControllableLoad,
+    ::Type{PowerLoadInterruption},
+    ::Int,
 )
-    return onvar_cost(container, cost, S, T, U, t) +
+    return _onvar_cost(PSY.get_variable_operation_cost(cost)) +
            PSY.get_constant_term(PSY.get_vom_cost(PSY.get_variable_operation_cost(cost))) +
            PSY.get_fixed(cost)
 end
 
-function onvar_cost(
-    container::OptimizationContainer,
-    cost::PSY.LoadCost,
-    ::Type{OnVariable},
-    d::PSY.ControllableLoad,
-    ::Type{PowerLoadInterruption},
-    t::Int,
-)
-    return _onvar_cost(container, PSY.get_variable_operation_cost(cost), d, t)
-end
-
-# LoadCost has no EnergyInputCurve-backed `_onvar_cost` path; the OnVariable proportional
-# term's rate (vom_constant + fixed + onvar_cost) is always static here.
+# The OnVariable rate is the constant term of the `CostCurve`, the VOM constant and `fixed`;
+# none is a time series.
 IOM.is_time_variant_proportional(::PSY.LoadCost) = false
 
 # MarketBidCost (static + time-series) proportional_cost/is_time_variant_proportional are generic —

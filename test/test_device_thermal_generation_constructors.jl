@@ -195,9 +195,6 @@ function _add_fuel_cost_series!(sys::PSY.System, unit::PSY.ThermalStandard)
     )
 end
 
-_static_cost(curve) = PSY.ThermalGenerationCost(;
-    variable_operation_cost = curve, fixed = 0.0, start_up = 0.0, shut_down = 0.0)
-
 @testset "FuelCostParameter rows only for an EnergyInputCurve with a fuel cost series" begin
     # Every unit carries a "fuel_cost" series, but only the first unit's cost reads it.
     for with_time_series_cost in (true, false)

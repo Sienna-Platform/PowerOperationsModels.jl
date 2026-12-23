@@ -715,3 +715,6 @@ function add_identical_hydro_units!(sys::PSY.System; n::Int = 2, plant_name = "d
     end
     return units
 end
+
+_static_cost(curve) = PSY.ThermalGenerationCost(;
+    variable_operation_cost = curve, fixed = 0.0, start_up = 0.0, shut_down = 0.0)
