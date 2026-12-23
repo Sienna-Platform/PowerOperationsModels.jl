@@ -165,6 +165,16 @@ end
             "Reserve3" => _km_q(),
         IOM.ConstraintKey(StorageTotalReserveConstraint, S, down) =>
             "Reserve4" => _km_q(),
+        IOM.ParameterKey(
+            IncrementalPiecewiseLinearSlopeParameter,
+            IOM.ComponentPairKey{PSY.ThermalStandard, PSY.OnlineReserve{PSY.ReserveUp}},
+            "Reserve3",
+        ) => "Reserve3" => _km_q(),
+        IOM.ParameterKey(
+            IncrementalPiecewiseLinearBreakpointParameter,
+            IOM.ComponentPairKey{PSY.ThermalStandard, PSY.OnlineReserve{PSY.ReserveDown}},
+            "Reserve4",
+        ) => "Reserve4" => _km_q(),
         # B. Reserve aggregation expressions.
         IOM.ExpressionKey(
             POM.StorageReserveBalanceExpression{
@@ -464,6 +474,12 @@ end
             ReserveCoverageConstraint,
             PSY.EnergyReservoirStorage,
             "$(_km_meta(model, "Reserve3"))_charge",
+        ),
+        # Reserve4 is a down reserve.
+        IOM.ParameterKey(
+            IncrementalPiecewiseLinearSlopeParameter,
+            IOM.ComponentPairKey{PSY.ThermalStandard, PSY.OnlineReserve{PSY.ReserveUp}},
+            "Reserve4",
         ),
     )
         @test_throws ArgumentError IOM.output_key_meaning(model, key)

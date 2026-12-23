@@ -9,6 +9,8 @@
 const _STEP_POSITION = IOM.LabelPosition("step")
 const _DEPLOYMENT_POINT_POSITION = IOM.LabelPosition("deployment_point")
 const _BLOCK_POSITION = IOM.LabelPosition("block")
+const _TRANCHE_POSITION = IOM.LabelPosition("tranche")
+const _BREAKPOINT_POSITION = IOM.LabelPosition("breakpoint")
 const _SERVICE_META_POSITION = IOM.LabelPosition("service")
 const _BOUND_POSITION =
     IOM.RenamedLabelPosition("bound", Dict("1" => "lower", "2" => "upper"))
@@ -168,6 +170,25 @@ IOM.output_index(
     ::IOM.ConstraintKey{ReserveOfferBlockWidthConstraint, D},
 ) where {D <: PSY.Component} =
     IOM.OutputIndex((PSY.AbstractReserve, D, _BLOCK_POSITION), 4)
+
+# A reserve offer parameter has one key per service, so its rows are the offering devices.
+IOM.output_index(
+    ::_PowerOperationModel,
+    ::IOM.ParameterKey{T, IOM.ComponentPairKey{D, S}},
+) where {
+    T <: AbstractPiecewiseLinearSlopeParameter,
+    D <: PSY.Component,
+    S <: PSY.Service,
+} = IOM.OutputIndex((D, _TRANCHE_POSITION), 3)
+
+IOM.output_index(
+    ::_PowerOperationModel,
+    ::IOM.ParameterKey{T, IOM.ComponentPairKey{D, S}},
+) where {
+    T <: AbstractPiecewiseLinearBreakpointParameter,
+    D <: PSY.Component,
+    S <: PSY.Service,
+} = IOM.OutputIndex((D, _BREAKPOINT_POSITION), 3)
 
 #################################################################################
 # Plant keys whose rows are member units or unit groups
