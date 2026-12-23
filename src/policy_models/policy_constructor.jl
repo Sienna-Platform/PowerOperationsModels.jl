@@ -7,6 +7,15 @@ stage, so every variable it constrains exists.
 """
 function construct_policy! end
 
+# The rows exist only after the model stage.
+_check_policy_duals(::OptimizationContainer, ::ArgumentConstructStage, ::PolicyModel) =
+    nothing
+_check_policy_duals(
+    container::OptimizationContainer,
+    ::ModelConstructStage,
+    model::PolicyModel,
+) = _check_duals_assigned(container, model)
+
 function construct_policies!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -19,6 +28,7 @@ function construct_policies!(
             continue
         end
         construct_policy!(container, sys, stage, model, network_model)
+        _check_policy_duals(container, stage, model)
     end
     return
 end
