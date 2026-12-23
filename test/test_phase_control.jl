@@ -289,39 +289,37 @@ end
 
 ################################ static phase shift ####################################
 
-if RUN_POWER_FLOW_TESTS
-    @testset "a non-zero static phase shift agrees with a PowerFlows DC solve (c_sys14)" begin
-        # Guards the sign of the DCP shift offset against an independent DC solve. Static only: a
-        # variable α is not pushed to the power-flow evaluator.
-        for branch_formulation in CONTROL_FORMULATIONS
-            sys = PSB.build_system(PSITestSystems, "c_sys14")
-            transformer =
-                PSY.get_component(PSY.TwoWindingTransformer, sys, "Trans1")
-            PSY.set_alpha!(PSY.get_circuit(transformer), 0.15)
+@testset "a non-zero static phase shift agrees with a PowerFlows DC solve (c_sys14)" begin
+    # Guards the sign of the DCP shift offset against an independent DC solve. Static only: a
+    # variable α is not pushed to the power-flow evaluator.
+    for branch_formulation in CONTROL_FORMULATIONS
+        sys = PSB.build_system(PSITestSystems, "c_sys14")
+        transformer =
+            PSY.get_component(PSY.TwoWindingTransformer, sys, "Trans1")
+        PSY.set_alpha!(PSY.get_circuit(transformer), 0.15)
 
-            template = get_thermal_dispatch_template_network(
-                NetworkModel(DCPNetwork);
-                evaluations = power_flow_evaluations(DCPowerFlow()),
-            )
-            set_device_model!(template, PSY.TwoWindingTransformer, branch_formulation)
-            # Ipopt rather than HiGHS: HiGHS errors out on this QP (issue #230).
-            model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
-            @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
-                  IOM.ModelBuildStatus.BUILT
-            @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+        template = get_thermal_dispatch_template_network(
+            NetworkModel(DCPNetwork);
+            evaluations = power_flow_evaluations(DCPowerFlow()),
+        )
+        set_device_model!(template, PSY.TwoWindingTransformer, branch_formulation)
+        # Ipopt rather than HiGHS: HiGHS errors out on this QP (issue #230).
+        model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+        @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 
-            container = IOM.get_optimization_container(model)
-            flows = _phase_flows(
-                container, branch_formulation, DCPNetwork,
-                PSY.TwoWindingTransformer,
-            )
-            pf_flows = lookup_value(
-                container,
-                AuxVarKey(POM.PowerFlowBranchActivePowerFromTo, PSY.TwoWindingTransformer),
-            )
-            for name in axes(flows)[1], t in get_time_steps(container)
-                @test isapprox(JuMP.value(flows[name, t]), pf_flows[name, t]; atol = 1e-6)
-            end
+        container = IOM.get_optimization_container(model)
+        flows = _phase_flows(
+            container, branch_formulation, DCPNetwork,
+            PSY.TwoWindingTransformer,
+        )
+        pf_flows = lookup_value(
+            container,
+            AuxVarKey(POM.PowerFlowBranchActivePowerFromTo, PSY.TwoWindingTransformer),
+        )
+        for name in axes(flows)[1], t in get_time_steps(container)
+            @test isapprox(JuMP.value(flows[name, t]), pf_flows[name, t]; atol = 1e-6)
         end
     end
 end
