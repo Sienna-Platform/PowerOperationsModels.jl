@@ -37,11 +37,10 @@ pages = OrderedDict(
         "Public API" => Any[
             "Formulation Library" => formulation_library_pages,
             "Models & Problem Setup" => Any[
-                "Operation Models" => "reference/api/operation_models.md",
-                "Custom Formulation Interface" => "reference/api/custom_formulation_interface.md",
-                "Problem Templates & Specifications" => "reference/api/templates_and_specs.md",
-                "Feedforwards" => "reference/api/feedforwards.md",
+                "Templates" => "reference/api/templates_and_specs.md",
                 "Events" => "reference/api/events.md",
+                "Feedforwards" => "reference/api/feedforwards.md",
+                "Operation Models" => "reference/api/operation_models.md",
             ],
             "Outputs & Results" => "reference/api/outputs.md",
             "Optimization Components" => Any[
@@ -52,7 +51,10 @@ pages = OrderedDict(
                 "Auxiliary Variables" => "reference/api/auxiliary_variables.md",
                 "Initial Conditions" => "reference/api/initial_conditions.md",
             ],
-            "Abstract Types & Traits" => "reference/api/abstract_types.md",
+            "Developing New Formulations" => Any[
+                "Custom Formulation Interface" => "reference/api/custom_formulation_interface.md",
+                "Abstract Types & Traits" => "reference/api/abstract_types.md",
+            ],
         ],
         "Developers" => [
             "Developer Guidelines" => "reference/developer_guidelines.md",

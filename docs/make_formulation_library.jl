@@ -20,7 +20,7 @@ const _FORMULATION_CATEGORIES = [
             :TransportHVDCNetworkModel,
             :VoltageDispatchHVDCNetworkModel,
         ],
-        Pair{String, String}["Network Sources" => "reference/api/network_sources.md"],
+        Pair{String, String}[],
     ),
     (
         "Thermal",
@@ -213,6 +213,15 @@ function _write_formulation_family_page(
             ```
             """,
         )
+        if slug == "network"
+            print(
+                io,
+                """
+
+                See [`NetworkModel`](@ref) and [Network Sources](@ref) for configuring network formulations and matrix sources in a problem template.
+                """,
+            )
+        end
         for sym in symbols
             type_name = string(sym)
             print(

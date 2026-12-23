@@ -12,7 +12,9 @@ A [`PowerOperationsProblemTemplate`](@ref) defines the formulation of a power op
 PowerOperationsProblemTemplate
 ```
 
-## Network Models
+## Network Models & Sources
+
+A [`NetworkModel`](@ref) pairs a [Network](@ref) formulation from the Formulation Library with optional [Network Sources](@ref) and network reduction settings.
 
 ```@autodocs
 Modules = [PowerOperationsModels.IOM]
@@ -23,6 +25,25 @@ Filter = t -> t === PowerOperationsModels.IOM.NetworkModel
 set_network_model!
 set_hvdc_network_model!
 ```
+
+### Network Sources
+
+Network source wrappers describe how network matrices and topology data are supplied to a [`NetworkModel`](@ref).
+
+```@docs
+SystemNetworkSource
+PrebuiltMatrixSource
+PrebuiltCoreSource
+```
+
+### Network Matrices & Reductions
+
+```@autodocs
+Modules = [PowerOperationsModels.PNM]
+Filter = t -> t in (PowerOperationsModels.PNM.PTDF, PowerOperationsModels.PNM.VirtualPTDF, PowerOperationsModels.PNM.RadialReduction, PowerOperationsModels.PNM.DegreeTwoReduction, PowerOperationsModels.PNM.WardReduction, PowerOperationsModels.PNM.ZeroImpedanceBranchReduction)
+```
+
+See the PowerNetworkMatrices.jl documentation for [Matrix overview & indexing](https://sienna-platform.github.io/PowerNetworkMatrices.jl/stable/reference/network_matrices_overview/) and [Network reduction theory](https://sienna-platform.github.io/PowerNetworkMatrices.jl/stable/explanation/network_reduction_theory/).
 
 ## Device Models
 
