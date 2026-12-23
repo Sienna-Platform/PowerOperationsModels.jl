@@ -1006,8 +1006,10 @@ _status_value_error(::Type{T}, v, location::String) where {T} = IS.ConflictingIn
 )
 
 # `v + 0.0` turns -0.0 into 0.0, which a Dict lookup tells apart.
-_status_bound(::Type{T}, v::Real) where {T <: StatusScheduleTimeSeriesParameter} =
-    get(_status_value_map(T), v + 0.0, nothing)
+_status_key(v::Real) = v + 0.0
+
+_is_status_value(::Type{T}, v::Real) where {T <: StatusScheduleTimeSeriesParameter} =
+    haskey(_status_value_map(T), _status_key(v))
 
 # Build and simulation updates both write values through this hook, so both get the mapping.
 function IOM.unwrap_for_param(
@@ -1015,9 +1017,8 @@ function IOM.unwrap_for_param(
     v::Real,
     ::Tuple,
 ) where {T <: StatusScheduleTimeSeriesParameter}
-    bound = _status_bound(T, v)
-    isnothing(bound) && throw(_status_value_error(T, v, ""))
-    return bound
+    _is_status_value(T, v) || throw(_status_value_error(T, v, ""))
+    return _status_value_map(T)[_status_key(v)]
 end
 
 # Every stored window of a series as (window start, values). A device can carry more than
@@ -1122,7 +1123,7 @@ function _read_status_series(
             continue
         end
         for (start, values) in device_windows, (t, v) in enumerate(values)
-            isnothing(_status_bound(T, v)) &&
+            _is_status_value(T, v) ||
                 throw(_status_value_error(T, v, " for $name, window $start, step $t"))
         end
         windows[name] = device_windows
