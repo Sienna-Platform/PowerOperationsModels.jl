@@ -19,7 +19,7 @@ end
     system = build_system(PSITestSystems, "c_sys5_uc")
 
     template = get_template_dispatch_with_network(
-        NetworkModel(PTDFNetworkModel);
+        NetworkModel(PTDFNetwork);
         evaluations = power_flow_evaluations(
             ACPowerFlow(;
                 distribute_slack_proportional_to_headroom = true,
@@ -99,7 +99,7 @@ end
     system = build_system(PSITestSystems, "c_sys5_uc_re")
 
     template = get_template_dispatch_with_network(
-        NetworkModel(PTDFNetworkModel; use_slacks = true);
+        NetworkModel(PTDFNetwork; use_slacks = true);
         evaluations = power_flow_evaluations(
             ACPowerFlow(;
                 distribute_slack_proportional_to_headroom = true,
@@ -140,7 +140,7 @@ end
     re_gen.base_power = get_base_power(re_gen, u"NU") / 2
 
     template = get_template_dispatch_with_network(
-        NetworkModel(PTDFNetworkModel; use_slacks = true);
+        NetworkModel(PTDFNetwork; use_slacks = true);
         evaluations = power_flow_evaluations(
             ACPowerFlow(;
                 distribute_slack_proportional_to_headroom = true,
@@ -194,7 +194,7 @@ end
     # c_sys5_uc decommits units in some hours under unit commitment.
     system = build_system(PSITestSystems, "c_sys5_uc")
     template = get_template_dispatch_with_network(
-        NetworkModel(PTDFNetworkModel);
+        NetworkModel(PTDFNetwork);
         evaluations = power_flow_evaluations(
             ACPowerFlow(;
                 distribute_slack_proportional_to_headroom = true,
@@ -263,7 +263,7 @@ end
     #    remove_component!(system, line)
     #
     #    template = get_template_dispatch_with_network(
-    #        NetworkModel(PTDFNetworkModel; network_matrix = PTDF(system));
+    #        NetworkModel(PTDFNetwork; network_matrix = PTDF(system));
     #        evaluations = power_flow_evaluations(ACPowerFlow()),
     #    )
     #    set_device_model!(template, DeviceModel(PhaseShiftingTransformer, PhaseAngleControl))
@@ -323,7 +323,7 @@ end
         end
 
         template = get_template_dispatch_with_network(
-            NetworkModel(PTDFNetworkModel);
+            NetworkModel(PTDFNetwork);
             evaluations = power_flow_evaluations(ACPowerFlow()),
         )
         model_m = DecisionModel(template, system; optimizer = HiGHS_optimizer)
@@ -374,7 +374,7 @@ end
     PSY.set_x!(line3, PSY.get_x(line6, u"SU") * u"SU")
 
     template = get_template_dispatch_with_network(
-        NetworkModel(PTDFNetworkModel);
+        NetworkModel(PTDFNetwork);
         evaluations = power_flow_evaluations(ACPowerFlow()),
     )
     model_m = DecisionModel(template, system; optimizer = HiGHS_optimizer)
@@ -395,7 +395,7 @@ end
         sys = build_system(PSISystems, "2Area 5 Bus System")
 
         template_uc = PowerOperationsProblemTemplate(
-            NetworkModel(PTDFNetworkModel);
+            NetworkModel(PTDFNetwork);
             evaluations = power_flow_evaluations(DCPowerFlow()),
         )
         set_device_model!(template_uc, ThermalStandard, ThermalBasicUnitCommitment)
@@ -414,7 +414,7 @@ end
     system = build_system(PSITestSystems, "c_sys5_uc")
 
     template = get_template_dispatch_with_network(
-        NetworkModel(PTDFNetworkModel);
+        NetworkModel(PTDFNetwork);
         evaluations = power_flow_evaluations(ACPowerFlow()),
     )
     model_m = DecisionModel(template, system; optimizer = HiGHS_optimizer)
@@ -442,7 +442,7 @@ end
 @testset "A power flow is bound only to the aux vars it provides" begin
     system = build_system(PSITestSystems, "c_sys5_uc")
     template = get_template_dispatch_with_network(
-        NetworkModel(PTDFNetworkModel);
+        NetworkModel(PTDFNetwork);
         evaluations = power_flow_evaluations(ACPowerFlow()),
     )
     model = DecisionModel(template, system; optimizer = HiGHS_optimizer)
@@ -480,7 +480,7 @@ end
     system = build_system(PSITestSystems, "c_sys5_uc_re")
 
     template = get_template_dispatch_with_network(
-        NetworkModel(PTDFNetworkModel; use_slacks = true);
+        NetworkModel(PTDFNetwork; use_slacks = true);
         evaluations = power_flow_evaluations(DCPowerFlow()),
     )
     # FixedOutput renewables emit `ActivePowerTimeSeriesParameter`, exercising the
@@ -512,7 +512,7 @@ end
     system = build_system(PSITestSystems, "c_sys5_uc_re")
 
     template = get_template_dispatch_with_network(
-        NetworkModel(PTDFNetworkModel; use_slacks = true);
+        NetworkModel(PTDFNetwork; use_slacks = true);
         evaluations = power_flow_evaluations(ACPowerFlow()),
     )
     set_device_model!(template, RenewableDispatch, FixedOutput)
@@ -568,7 +568,7 @@ end
     set_active_power_setpoint!(hvdc, 0.5 * u"SU")   # a stale system seed the optimization won't reproduce
 
     template = PowerOperationsProblemTemplate(
-        NetworkModel(PTDFNetworkModel);
+        NetworkModel(PTDFNetwork);
         evaluations = power_flow_evaluations(DCPowerFlow()),
     )
     set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
@@ -631,7 +631,7 @@ function _build_rts_hvdc_acpf_model(hvdc_formulation; loss = nothing, stored_flo
     end
     set_bustype!(get_component(ACBus, sys, "Arthur"), ACBusTypes.REF)
     template = PowerOperationsProblemTemplate(
-        NetworkModel(PTDFNetworkModel);
+        NetworkModel(PTDFNetwork);
         evaluations = power_flow_evaluations(ACPowerFlow()),
     )
     set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
@@ -770,7 +770,7 @@ end
 
 function _hvdc_types_pf_model(sys, pf)
     template = get_template_dispatch_with_network(
-        NetworkModel(PTDFNetworkModel);
+        NetworkModel(PTDFNetwork);
         evaluations = power_flow_evaluations(pf),
     )
     set_device_model!(template, DeviceModel(TwoTerminalLCCLine, HVDCTwoTerminalLossless))
@@ -886,7 +886,7 @@ end
 # `hvdc_types` besides the generic line. Return the model and its output directory.
 function _hvdc_types_pf_build(sys, pf, hvdc_types)
     template = get_template_dispatch_with_network(
-        NetworkModel(PTDFNetworkModel);
+        NetworkModel(PTDFNetwork);
         evaluations = power_flow_evaluations(pf),
     )
     for T in hvdc_types
@@ -991,7 +991,7 @@ end
             expected = Set(get_name(l) for l in get_components(Line, sys))
             setdiff!(expected, merged)
             template = get_template_dispatch_with_network(
-                NetworkModel(PTDFNetworkModel);
+                NetworkModel(PTDFNetwork);
                 evaluations = power_flow_evaluations(pf),
             )
             model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
@@ -1033,7 +1033,7 @@ end
     function pf_data_for(pf_eval)
         system = build_system(PSITestSystems, "c_sys5_uc")
         template = get_template_dispatch_with_network(
-            NetworkModel(PTDFNetworkModel);
+            NetworkModel(PTDFNetwork);
             evaluations = power_flow_evaluations(pf_eval),
         )
         model_m = DecisionModel(template, system; optimizer = HiGHS_optimizer)
@@ -1121,7 +1121,7 @@ end
 @testset "PF evaluator reports convergence (issue #305)" begin
     system = build_system(PSITestSystems, "c_sys5_uc")
     template = get_template_dispatch_with_network(
-        NetworkModel(PTDFNetworkModel);
+        NetworkModel(PTDFNetwork);
         evaluations = power_flow_evaluations(ACPowerFlow(; correct_bustypes = true)),
     )
     model = DecisionModel(template, system; optimizer = HiGHS_optimizer)
@@ -1149,7 +1149,7 @@ end
         set_x!(get_component(Line, system, name), 0.35 * u"SU")
     end
     template = get_thermal_dispatch_template_network(
-        NetworkModel(CopperPlateNetworkModel);
+        NetworkModel(CopperPlateNetwork);
         evaluations = power_flow_evaluations(ACPowerFlow(; correct_bustypes = true)),
     )
     model = DecisionModel(template, system; optimizer = HiGHS_optimizer)
@@ -1190,7 +1190,7 @@ end
         IOM.add_evaluator!(evaluations, typeof(ev), POM.PowerFlowEvaluator(ev))
     end
     template = get_template_dispatch_with_network(
-        NetworkModel(PTDFNetworkModel);
+        NetworkModel(PTDFNetwork);
         evaluations = evaluations,
     )
     model = DecisionModel(template, system; optimizer = HiGHS_optimizer)
@@ -1226,7 +1226,7 @@ _exported_active_power(d::PowerLoad) = get_active_power(d, u"SU")
     evaluations = IOM.EvaluationContainer()
     IOM.add_evaluator!(evaluations, typeof(evaluator), POM.PowerFlowEvaluator(evaluator))
     template = get_template_dispatch_with_network(
-        NetworkModel(PTDFNetworkModel);
+        NetworkModel(PTDFNetwork);
         evaluations = evaluations,
     )
     model = DecisionModel(template, system; optimizer = HiGHS_optimizer)
@@ -1299,7 +1299,7 @@ end
 @testset "The PSS/E export System splits a ZIP load into its three parts" begin
     system = build_system(PSITestSystems, "c_sys5_uc")
     _add_zip_load!(system)
-    template = _psse_export_template(NetworkModel(PTDFNetworkModel))
+    template = _psse_export_template(NetworkModel(PTDFNetwork))
     set_device_model!(template, StandardLoad, StaticPowerLoad)
     model = _build_psse_export_model(template, system, HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -1362,7 +1362,7 @@ end
         Y_increase = [0.0 + 0.1im],
     )
     add_component!(system, shunt)
-    template = PowerOperationsProblemTemplate(NetworkModel(ACPNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(ACPNetwork))
     set_device_model!(template, SwitchedAdmittance, ShuntSusceptanceDispatch)
     model = _build_psse_export_model(template, system, ipopt_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -1466,7 +1466,7 @@ const _PF_INJECTION_ARRAYS = (
     zip_load.current_reactive_power = 0.02
     zip_load.impedance_reactive_power = 0.06
     template = PowerOperationsProblemTemplate(
-        NetworkModel(ACPNetworkModel);
+        NetworkModel(ACPNetwork);
         evaluations = power_flow_evaluations(ACPowerFlow(; correct_bustypes = true)),
     )
     set_device_model!(template, StandardLoad, StaticPowerLoad)
@@ -1515,7 +1515,7 @@ end
 @testset "AC PF in the loop sends the power of a converter once" begin
     system = build_system(PSISystems, "sys10_pjm_ac_dc")
     template = PowerOperationsProblemTemplate(
-        NetworkModel(PTDFNetworkModel; use_slacks = true);
+        NetworkModel(PTDFNetwork; use_slacks = true);
         evaluations = power_flow_evaluations(ACPowerFlow(; correct_bustypes = true)),
     )
     set_device_model!(template, ThermalStandard, ThermalStandardUnitCommitment)
@@ -1524,7 +1524,7 @@ end
     set_device_model!(template, DeviceModel(Line, StaticBranch))
     set_device_model!(template, DeviceModel(InterconnectingConverter, LosslessConverter))
     set_device_model!(template, DeviceModel(TModelHVDCLine, LosslessLine))
-    set_hvdc_network_model!(template, TransportHVDCNetworkModel)
+    set_hvdc_network_formulation!(template, TransportHVDCNetwork)
     model = DecisionModel(template, system; optimizer = HiGHS_optimizer, horizon = Hour(2))
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           ModelBuildStatus.BUILT
@@ -1578,7 +1578,7 @@ end
     @test !iszero(expected_p)
 
     template = PowerOperationsProblemTemplate(
-        NetworkModel(ACPNetworkModel);
+        NetworkModel(ACPNetwork);
         evaluations = power_flow_evaluations(ACPowerFlow(; correct_bustypes = true)),
     )
     set_device_model!(template, SwitchedAdmittance, ShuntSusceptanceDispatch)
@@ -1613,7 +1613,7 @@ end
             IOM.add_evaluator!(evaluations, typeof(ev), POM.PowerFlowEvaluator(ev))
         end
         template = get_template_dispatch_with_network(
-            NetworkModel(PTDFNetworkModel);
+            NetworkModel(PTDFNetwork);
             evaluations = evaluations,
         )
         model = DecisionModel(template, system; optimizer = HiGHS_optimizer)
@@ -1649,7 +1649,7 @@ function _solve_dc_pf_model(system, template)
 end
 
 _dc_pf_template() = get_template_dispatch_with_network(
-    NetworkModel(PTDFNetworkModel; use_slacks = true);
+    NetworkModel(PTDFNetwork; use_slacks = true);
     evaluations = power_flow_evaluations(DCPowerFlow()),
 )
 
@@ -1762,7 +1762,7 @@ end
 end
 
 _ac_pf_template() = get_template_dispatch_with_network(
-    NetworkModel(PTDFNetworkModel; use_slacks = true);
+    NetworkModel(PTDFNetwork; use_slacks = true);
     evaluations = power_flow_evaluations(ACPowerFlow(; correct_bustypes = true)),
 )
 
@@ -1864,7 +1864,7 @@ end
     transform_single_time_series!(sys, Hour(24), Hour(1))
 
     template = get_template_dispatch_with_network(
-        NetworkModel(PTDFNetworkModel);
+        NetworkModel(PTDFNetwork);
         evaluations = power_flow_evaluations(
             ACPolarPowerFlow(;
                 correct_bustypes = true,
@@ -1932,7 +1932,7 @@ end
     transform_single_time_series!(sys, Hour(24), Hour(1))
 
     template = get_template_dispatch_with_network(
-        NetworkModel(AreaPTDFNetworkModel);
+        NetworkModel(AreaPTDFNetwork);
         evaluations = power_flow_evaluations(
             ACPolarPowerFlow(;
                 correct_bustypes = true,
@@ -2007,7 +2007,7 @@ end
             ),
         )
         template = get_template_dispatch_with_network(
-            NetworkModel(PTDFNetworkModel);
+            NetworkModel(PTDFNetwork);
             evaluations = power_flow_evaluations(pf),
         )
         container = _solve_dc_pf_model(sys, template)
@@ -2022,7 +2022,7 @@ end
 @testset "A power flow writes the flow of each three-winding transformer winding" begin
     for pf in (DCPowerFlow(), ACPowerFlow(; correct_bustypes = true))
         template = get_template_dispatch_with_network(
-            NetworkModel(PTDFNetworkModel; use_slacks = true);
+            NetworkModel(PTDFNetwork; use_slacks = true);
             evaluations = power_flow_evaluations(pf),
         )
         set_device_model!(template, PSY.ThreeWindingTransformer, StaticBranch)
@@ -2054,7 +2054,7 @@ end
 
 @testset "DC PF in the loop matches the optimized flow of each winding" begin
     template = get_template_dispatch_with_network(
-        NetworkModel(PTDFNetworkModel; use_slacks = true);
+        NetworkModel(PTDFNetwork; use_slacks = true);
         evaluations = power_flow_evaluations(DCPowerFlow()),
     )
     set_device_model!(template, PSY.ThreeWindingTransformer, StaticBranch)

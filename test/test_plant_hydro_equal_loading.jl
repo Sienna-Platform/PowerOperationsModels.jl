@@ -10,7 +10,7 @@ function _equal_loading_template(
     turbine_formulation;
     plant_model = PlantModel(HydroPowerPlant, EqualUnitLoading),
 )
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, HydroTurbine, turbine_formulation)
@@ -18,7 +18,7 @@ function _equal_loading_template(
         template,
         DeviceModel(
             HydroReservoir,
-            HydroEnergyModelReservoir;
+            HydroReservoirEnergy;
             attributes = Dict{String, Any}(
                 "energy_target" => false,
                 "hydro_budget" => true,

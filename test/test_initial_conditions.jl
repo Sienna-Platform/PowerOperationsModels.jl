@@ -2,8 +2,10 @@
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     template = get_thermal_dispatch_template_network(
         NetworkModel(
-            POM.DCPNetworkModel;
+            POM.DCPNetwork;
             network_source = SystemNetworkSource(PNM.RadialReduction()),
+            use_slacks = true,
+            slack_penalty = 5.0e4,
         ),
     )
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
@@ -19,12 +21,17 @@
     @test get_network_reduction(ic) === get_network_reduction(main)
     @test get_subnetworks(ic) == get_subnetworks(main)
     @test get_irreducible_components(ic) == get_irreducible_components(main)
+    @test POM.get_slack_penalty(ic) == 5.0e4
+
+    main.subsystem = "1"
+    ic_subsystem = get_network_model(POM.get_initial_conditions_template(model))
+    @test IOM.get_subsystem(ic_subsystem) == "1"
 end
 
 @testset "IC build shares the network data and holds no evaluation data" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
     template = get_template_dispatch_with_network(
-        NetworkModel(PTDFNetworkModel);
+        NetworkModel(PTDFNetwork);
         evaluations = power_flow_evaluations(ACPowerFlow()),
     )
     set_device_model!(template, ThermalStandard, ThermalStandardUnitCommitment)
@@ -51,7 +58,7 @@ struct GuardProbeData <: IOM.AbstractEvaluationData end
 
 @testset "IC build refuses to copy a container that holds evaluation data" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
-    template = get_template_dispatch_with_network(NetworkModel(PTDFNetworkModel))
+    template = get_template_dispatch_with_network(NetworkModel(PTDFNetwork))
     set_device_model!(template, ThermalStandard, ThermalStandardUnitCommitment)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     POM.build_pre_step!(model)

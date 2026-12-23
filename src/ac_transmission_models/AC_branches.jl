@@ -135,7 +135,7 @@ _branch_uses_control(
     network_model::NetworkModel,
 ) = _phase_controlled(branch, device_model, network_model)
 
-_warn_tap_nonconvex(::Type{TapRatioVariable}, ::NetworkModel{LPACCNetworkModel}, branches) =
+_warn_tap_nonconvex(::Type{TapRatioVariable}, ::NetworkModel{LPACCNetwork}, branches) =
     isempty(branches) ||
     @warn "Tap control makes LPAC network models non-convex. Use Ipopt or change circuit controls."
 _warn_tap_nonconvex(::Type{<:VariableType}, ::NetworkModel, _) = nothing
@@ -325,7 +325,7 @@ _step_branch_variable_bounds(
     ::Type{V},
     rep::RepresentativeBranch,
     device_model::DeviceModel{D, StaticBranchBounds},
-    network_model::NetworkModel{DCPLLNetworkModel},
+    network_model::NetworkModel{DCPLLNetwork},
     time_steps,
 ) where {V <: AbstractACActivePowerFlow, D <: PSY.ACTransmission} =
     _branch_variable_bounds(V, rep, device_model, network_model)
@@ -345,7 +345,7 @@ function add_variables!(
     ::Vector{T},
     device_model::DeviceModel{T, F},
     network_model::NetworkModel{
-        <:Union{AbstractPTDFNetworkModel, NativeNodalNetworkModel},
+        <:Union{AbstractPTDFNetwork, NativeNodalNetwork},
     },
 ) where {V <: VariableType, T <: PSY.ACTransmission, F <: AbstractBranchFormulation}
     _control_var_enabled(V, device_model) || return
@@ -550,24 +550,26 @@ function _series_member_names(entry::PNM.AbstractReductionAggregate, ts_type, ts
     )
 end
 
-# An operational-limit time series is a factor on the static limit. The constraint applies
-# the static limit of the arc, so the stored multiplier is 1.0.
-_resolve_branch_multiplier(
-    ::Type{FromToFlowLimitParameter},
-    ::Any,
+# An operational-limit time series is the limit itself, converted to system base by its units
+# labels.
+const OperationalLimitSeriesParameter =
+    Union{FromToFlowLimitParameter, ToFromFlowLimitParameter}
+
+time_series_quantity(
+    ::Type{<:OperationalLimitSeriesParameter},
+    ::PSY.ACTransmission,
     ::Type{<:AbstractBranchFormulation},
-    ::DeviceModel,
-    ::Any,
-    ::Any,
-) = 1.0
+) = :ActivePower
+
 _resolve_branch_multiplier(
-    ::Type{ToFromFlowLimitParameter},
-    ::Any,
-    ::Type{<:AbstractBranchFormulation},
+    ::Type{P},
+    ::PSY.ACTransmission,
+    ::Type{F},
     ::DeviceModel,
-    ::Any,
-    ::Any,
-) = 1.0
+    member::PSY.ACTransmission,
+    md::IS.TimeSeriesMetadata,
+) where {P <: OperationalLimitSeriesParameter, F <: AbstractBranchFormulation} =
+    time_series_unit_factor(P, member, F, md)
 
 # Which rating applies to the arc at a step. The arc's own entry, which also stands while
 # the arc is out and its rating row is inert, takes `param_t * stored`. Another entry in
@@ -687,7 +689,7 @@ function _add_flow_rate_constraint!(
 end
 
 """
-Add branch rate limit constraints for ACBranch with AbstractActivePowerModel
+Add branch rate limit constraints for ACBranch with AbstractActivePowerNetwork
 """
 function add_constraints!(
     container::OptimizationContainer,
@@ -698,7 +700,7 @@ function add_constraints!(
 ) where {
     T <: PSY.ACTransmission,
     U <: AbstractBranchFormulation,
-    V <: AbstractActivePowerModel,
+    V <: AbstractActivePowerNetwork,
 }
     time_steps = get_time_steps(container)
     reps = _representative_branches(network_model, T, cons_type)
@@ -751,7 +753,7 @@ function add_constraints!(
 ) where {
     T <: PSY.ACTransmission,
     U <: AbstractBranchFormulation,
-    V <: AbstractPTDFNetworkModel,
+    V <: AbstractPTDFNetwork,
 }
     _add_flow_rate_constraints!(
         container,
@@ -1087,7 +1089,7 @@ function add_ptdf_branch_flow_expressions!(
     container::OptimizationContainer,
     devices::Vector{B},
     device_model::DeviceModel{B, <:AbstractBranchFormulation},
-    network_model::NetworkModel{<:AbstractPTDFNetworkModel},
+    network_model::NetworkModel{<:AbstractPTDFNetwork},
 ) where {B <: PSY.ACTransmission}
     branches = _all_branches(network_model, B)
     time_steps = get_time_steps(container)
@@ -1142,14 +1144,14 @@ function add_ptdf_branch_flow_expressions!(
 end
 
 """
-Add network flow constraints for ACBranch and NetworkModel with <: AbstractPTDFNetworkModel
+Add network flow constraints for ACBranch and NetworkModel with <: AbstractPTDFNetwork
 """
 function add_constraints!(
     container::OptimizationContainer,
     cons_type::Type{NetworkFlowConstraint},
     devices::Vector{T},
     device_model::DeviceModel{T, StaticBranchBounds},
-    network_model::NetworkModel{<:AbstractPTDFNetworkModel},
+    network_model::NetworkModel{<:AbstractPTDFNetwork},
 ) where {T <: PSY.ACTransmission}
     time_steps = get_time_steps(container)
     flow_expr = get_expression(container, PTDFBranchFlow, T)
@@ -1198,7 +1200,7 @@ function add_constraints!(
     cons_type::Type{NetworkFlowConstraint},
     ::Vector{B},
     ::DeviceModel{B, T},
-    ::NetworkModel{<:AbstractPTDFNetworkModel},
+    ::NetworkModel{<:AbstractPTDFNetwork},
 ) where {B <: PSY.ACTransmission, T <: Union{StaticBranchUnbounded, StaticBranch}}
     @debug "PTDF Branch Flows with $T do not require network flow constraints $cons_type. Flow values are given by PTDFBranchFlow."
     return
@@ -1221,7 +1223,11 @@ function add_to_objective_function!(
     ::Vector{T},
     device_model::DeviceModel{T, F},
     ::Type{N},
-) where {T <: PSY.ACTransmission, F <: AbstractBranchFormulation, N <: AbstractNetworkModel}
+) where {
+    T <: PSY.ACTransmission,
+    F <: AbstractBranchFormulation,
+    N <: AbstractNetworkFormulation,
+}
     if get_use_slacks(device_model)
         cost = _branch_slack_cost(container, device_model)
         _price_slack_spec!(container, T, slack_spec(F, N), cost)
@@ -1324,7 +1330,7 @@ end
 
 """
 Shared builder for directional apparent-power rate limit constraints under
-ACPNetworkModel.
+ACPNetwork.
 
 Constrains `pflow^2 + qflow^2 ≤ rating^2` for the directional active/reactive flow variable
 pair (`PVar`/`QVar`) and stores the result under the constraint key `ConsKey`. Under an
@@ -1438,7 +1444,7 @@ function add_constraints!(
     devices::Vector{T},
     device_model::DeviceModel{T, U},
     network_model::NetworkModel{
-        <:Union{ACPNetworkModel, ACRNetworkModel, LPACCNetworkModel, IVRNetworkModel},
+        <:Union{ACPNetwork, ACRNetwork, LPACCNetwork, IVRNetwork},
     },
 ) where {T <: PSY.ACTransmission, U <: AbstractBranchFormulation}
     _add_directional_flow_rate_limits!(
@@ -1464,7 +1470,7 @@ function add_constraints!(
     devices::Vector{T},
     device_model::DeviceModel{T, U},
     network_model::NetworkModel{
-        <:Union{ACPNetworkModel, ACRNetworkModel, LPACCNetworkModel, IVRNetworkModel},
+        <:Union{ACPNetwork, ACRNetwork, LPACCNetwork, IVRNetwork},
     },
 ) where {T <: PSY.ACTransmission, U <: AbstractBranchFormulation}
     _add_directional_flow_rate_limits!(
@@ -1643,7 +1649,7 @@ end
 
 function _voltage_products(
     container::OptimizationContainer,
-    ::NetworkModel{ACPNetworkModel},
+    ::NetworkModel{ACPNetwork},
     ::Type{<:PSY.ACTransmission},
     ::String,
     from_bus::String,
@@ -1673,7 +1679,7 @@ end
 
 function _voltage_products(
     container::OptimizationContainer,
-    ::NetworkModel{ACRNetworkModel},
+    ::NetworkModel{ACRNetwork},
     ::Type{<:PSY.ACTransmission},
     ::String,
     from_bus::String,
@@ -1703,7 +1709,7 @@ end
 
 function _voltage_products(
     container::OptimizationContainer,
-    ::NetworkModel{LPACCNetworkModel},
+    ::NetworkModel{LPACCNetwork},
     ::Type{D},
     name::String,
     from_bus::String,
@@ -1796,7 +1802,7 @@ function add_constraints!(
 ) where {
     T <: PSY.ACTransmission,
     U <: AbstractBranchFormulation,
-    N <: Union{ACPNetworkModel, ACRNetworkModel, LPACCNetworkModel},
+    N <: Union{ACPNetwork, ACRNetwork, LPACCNetwork},
 }
     time_steps = get_time_steps(container)
 
@@ -1899,12 +1905,12 @@ function _branches_for_cons(
     return members
 end
 
-_voltage_magnitude(container, name, ::NetworkModel{ACPNetworkModel}) =
+_voltage_magnitude(container, name, ::NetworkModel{ACPNetwork}) =
     get_variable(container, VoltageMagnitude, PSY.ACBus)[name, :]
 _voltage_magnitude(
     container,
     name,
-    ::NetworkModel{<:Union{ACRNetworkModel, IVRNetworkModel}},
+    ::NetworkModel{<:Union{ACRNetwork, IVRNetwork}},
 ) =
     JuMP.@expression(
         get_jump_model(container),
@@ -1912,13 +1918,13 @@ _voltage_magnitude(
         get_variable(container, VoltageReal, PSY.ACBus)[name, t]^2 +
         get_variable(container, VoltageImaginary, PSY.ACBus)[name, t]^2
     )
-_voltage_magnitude(container, name, ::NetworkModel{LPACCNetworkModel}) =
+_voltage_magnitude(container, name, ::NetworkModel{LPACCNetwork}) =
     get_variable(container, VoltageDeviation, PSY.ACBus)[name, :]
 
-_voltage_limits(limits, ::NetworkModel{ACPNetworkModel}) = limits
-_voltage_limits(limits, ::NetworkModel{<:Union{ACRNetworkModel, IVRNetworkModel}}) =
+_voltage_limits(limits, ::NetworkModel{ACPNetwork}) = limits
+_voltage_limits(limits, ::NetworkModel{<:Union{ACRNetwork, IVRNetwork}}) =
     (min = limits.min^2, max = limits.max^2)
-_voltage_limits(limits, ::NetworkModel{LPACCNetworkModel}) =
+_voltage_limits(limits, ::NetworkModel{LPACCNetwork}) =
     (min = limits.min - 1, max = limits.max - 1)
 
 function _add_voltage_control_constraints!(
@@ -1979,26 +1985,26 @@ _flow_array(
     container::OptimizationContainer,
     ::Type{ActivePowerFlowControlConstraint},
     ::DeviceModel{T, StaticBranch},
-    ::NetworkModel{DCPNetworkModel},
+    ::NetworkModel{DCPNetwork},
 ) where {T <: _TRANSFORMERS} = get_expression(container, BThetaBranchFlow, T)
 _flow_array(
     container::OptimizationContainer,
     ::Type{ActivePowerFlowControlConstraint},
     ::DeviceModel{T, <:Union{StaticBranch, StaticBranchBounds}},
-    ::NetworkModel{DCPLLNetworkModel},
+    ::NetworkModel{DCPLLNetwork},
 ) where {T <: _TRANSFORMERS} =
     get_variable(container, FlowActivePowerFromToVariable, T)
 _flow_array(
     container::OptimizationContainer,
     ::Type{ActivePowerFlowControlConstraint},
     ::DeviceModel{T, StaticBranch},
-    ::NetworkModel{<:AbstractPTDFNetworkModel},
+    ::NetworkModel{<:AbstractPTDFNetwork},
 ) where {T <: _TRANSFORMERS} = get_expression(container, PTDFBranchFlow, T)
 _flow_array(
     container::OptimizationContainer,
     ::Type{ActivePowerFlowControlConstraint},
     ::DeviceModel{T, StaticBranchBounds},
-    ::NetworkModel{<:Union{DCPNetworkModel, AbstractPTDFNetworkModel}},
+    ::NetworkModel{<:Union{DCPNetwork, AbstractPTDFNetwork}},
 ) where {T <: _TRANSFORMERS} = get_variable(container, FlowActivePowerVariable, T)
 
 # Security-constrained models carry the base-case flow in the same object the rating
@@ -2008,13 +2014,13 @@ _flow_array(
     container::OptimizationContainer,
     ::Type{ActivePowerFlowControlConstraint},
     ::DeviceModel{T, <:AbstractSecurityConstrainedStaticBranch},
-    ::NetworkModel{<:AbstractPTDFNetworkModel},
+    ::NetworkModel{<:AbstractPTDFNetwork},
 ) where {T <: _TRANSFORMERS} = get_expression(container, PTDFBranchFlow, T)
 _flow_array(
     container::OptimizationContainer,
     ::Type{ActivePowerFlowControlConstraint},
     ::DeviceModel{T, <:AbstractSecurityConstrainedStaticBranch},
-    ::NetworkModel{DCPNetworkModel},
+    ::NetworkModel{DCPNetwork},
 ) where {T <: _TRANSFORMERS} = get_variable(container, FlowActivePowerVariable, T)
 
 function _add_flow_control_constraints!(
@@ -2108,10 +2114,10 @@ function _add_transformer_control_constraints!(
     return
 end
 
-################################## LPACCNetworkModel branch constraints ###############
+################################## LPACCNetwork branch constraints ###############
 
 """
-Add the LPAC convex cosine relaxation for ACBranch under LPACCNetworkModel:
+Add the LPAC convex cosine relaxation for ACBranch under LPACCNetwork:
 
     cs ≤ 1 - (1 - cos(vad_max))/vad_max² · (va_fr - va_to)²
 
@@ -2124,7 +2130,7 @@ function add_constraints!(
     ::Type{CosineRelaxationConstraint},
     devices::Vector{T},
     ::DeviceModel{T, U},
-    network_model::NetworkModel{LPACCNetworkModel},
+    network_model::NetworkModel{LPACCNetwork},
 ) where {T <: PSY.ACTransmission, U <: AbstractBranchFormulation}
     time_steps = get_time_steps(container)
     va = get_variable(container, VoltageAngle, PSY.ACBus)
@@ -2159,10 +2165,10 @@ function add_constraints!(
     return
 end
 
-################################## IVRNetworkModel branch constraints ##################
+################################## IVRNetwork branch constraints ##################
 
 """
-Add IVR branch constraints for ACBranch under IVRNetworkModel.
+Add IVR branch constraints for ACBranch under IVRNetwork.
 
 Ten constraints per branch per time step:
   (1-4)  Bilinear power-current linking:
@@ -2188,7 +2194,7 @@ function add_constraints!(
     ::Type{NetworkFlowConstraint},
     devices::Vector{T},
     device_model::DeviceModel{T, U},
-    network_model::NetworkModel{IVRNetworkModel},
+    network_model::NetworkModel{IVRNetwork},
 ) where {T <: PSY.ACTransmission, U <: AbstractBranchFormulation}
     time_steps = get_time_steps(container)
 
@@ -2359,7 +2365,7 @@ function add_constraints!(
 end
 
 """
-Add terminal current-magnitude limit for ACBranch under IVRNetworkModel.
+Add terminal current-magnitude limit for ACBranch under IVRNetwork.
 
 Constrains cr² + ci² ≤ c_rating² for both from- and to-terminal currents, where
 c_rating = rate_a / vmin (Principle 0: always finite).
@@ -2370,7 +2376,7 @@ function add_constraints!(
     ::Type{CurrentLimitConstraint},
     devices::Vector{T},
     device_model::DeviceModel{T, U},
-    network_model::NetworkModel{IVRNetworkModel},
+    network_model::NetworkModel{IVRNetwork},
 ) where {T <: PSY.ACTransmission, U <: AbstractBranchFormulation}
     rating2 = [
         rep.name => _rate_rhs_squared(_current_rating(rep, device_model)) for
@@ -2425,7 +2431,7 @@ end
 ################################## DCP branch constraints ###################################
 
 """
-Add branch flow rate (rating) constraints for ACBranch under DCPNetworkModel: one lb/ub pair
+Add branch flow rate (rating) constraints for ACBranch under DCPNetwork: one lb/ub pair
 per reduced arc on the `FlowActivePowerVariable`, rated at each step by the entry in service.
 """
 function add_constraints!(
@@ -2433,7 +2439,7 @@ function add_constraints!(
     ::Type{FlowRateConstraint},
     devices::Vector{T},
     device_model::DeviceModel{T, U},
-    network_model::NetworkModel{DCPNetworkModel},
+    network_model::NetworkModel{DCPNetwork},
 ) where {T <: PSY.ACTransmission, U <: AbstractBranchFormulation}
     _add_flow_rate_constraints!(
         container,
@@ -2500,7 +2506,7 @@ function add_constraints!(
     ::Type{NetworkFlowConstraint},
     devices::Vector{T},
     device_model::DeviceModel{T, U},
-    network_model::NetworkModel{DCPNetworkModel},
+    network_model::NetworkModel{DCPNetwork},
 ) where {T <: PSY.ACTransmission, U <: AbstractBranchFormulation}
     time_steps = get_time_steps(container)
     va = get_variable(container, VoltageAngle, PSY.ACBus)
@@ -2550,7 +2556,7 @@ function add_constraints!(
 end
 
 """
-Add the B-θ branch-flow expression for ACBranch StaticBranch under DCPNetworkModel:
+Add the B-θ branch-flow expression for ACBranch StaticBranch under DCPNetwork:
 
     BThetaBranchFlow = b * (va_fr - va_to) - b·α
 
@@ -2564,7 +2570,7 @@ function add_btheta_branch_flow_expressions!(
     sys::PSY.System,
     devices::Vector{T},
     device_model::DeviceModel{T, StaticBranch},
-    network_model::NetworkModel{DCPNetworkModel},
+    network_model::NetworkModel{DCPNetwork},
 ) where {T <: PSY.ACTransmission}
     time_steps = get_time_steps(container)
     va = get_variable(container, VoltageAngle, PSY.ACBus)
@@ -2604,7 +2610,7 @@ end
 
 """
 Add branch flow rate (rating) inequalities for ACBranch StaticBranch under
-DCPNetworkModel, directly on the `BThetaBranchFlow` expression (no defining
+DCPNetwork, directly on the `BThetaBranchFlow` expression (no defining
 equality/variable to bound instead), mirroring the variable-based `FlowRateConstraint` DCP
 builder above.
 """
@@ -2613,7 +2619,7 @@ function add_constraints!(
     ::Type{FlowRateConstraint},
     devices::Vector{T},
     device_model::DeviceModel{T, StaticBranch},
-    network_model::NetworkModel{DCPNetworkModel},
+    network_model::NetworkModel{DCPNetwork},
 ) where {T <: PSY.ACTransmission}
     _add_flow_rate_constraints!(
         container,
@@ -2638,7 +2644,7 @@ function add_constraints!(
     devices::Vector{T},
     ::DeviceModel{T, U},
     network_model::NetworkModel{
-        <:Union{DCPNetworkModel, ACPNetworkModel, DCPLLNetworkModel, LPACCNetworkModel},
+        <:Union{DCPNetwork, ACPNetwork, DCPLLNetwork, LPACCNetwork},
     },
 ) where {T <: PSY.ACTransmission, U <: AbstractBranchFormulation}
     any(_constrains_angle_difference, devices) || return
@@ -2765,7 +2771,7 @@ function add_constraints!(
     ::Type{AngleDifferenceConstraint},
     devices::Vector{T},
     ::DeviceModel{T, U},
-    network_model::NetworkModel{<:Union{ACRNetworkModel, IVRNetworkModel}},
+    network_model::NetworkModel{<:Union{ACRNetwork, IVRNetwork}},
 ) where {T <: PSY.ACTransmission, U <: AbstractBranchFormulation}
     any(_constrains_angle_difference, devices) || return
 
@@ -2807,7 +2813,7 @@ function add_constraints!(
     return
 end
 
-################################## DCPLLNetworkModel branch constraints #################
+################################## DCPLLNetwork branch constraints #################
 
 # Bound DCPLL directional active flows by the branch rating (system base). Finite bounds are
 # mandatory for QCP performance (Principle 0). A zero rating is a data error. Bounds are
@@ -2819,7 +2825,7 @@ function _set_dcpll_flow_bounds!(
     sys::PSY.System,
     devices::Vector{T},
     device_model::DeviceModel,
-    network_model::NetworkModel{DCPLLNetworkModel},
+    network_model::NetworkModel{DCPLLNetwork},
 ) where {T <: PSY.ACTransmission}
     time_steps = get_time_steps(container)
     pft = get_variable(container, FlowActivePowerFromToVariable, T)
@@ -2848,7 +2854,7 @@ function add_constraints!(
     ::Type{FlowRateConstraint},
     devices::Vector{T},
     device_model::DeviceModel{T, U},
-    network_model::NetworkModel{DCPLLNetworkModel},
+    network_model::NetworkModel{DCPLLNetwork},
 ) where {T <: PSY.ACTransmission, U <: AbstractBranchFormulation}
     if !get_use_slacks(device_model)
         return
@@ -2906,7 +2912,7 @@ function add_constraints!(
     ::Type{NetworkFlowConstraint},
     devices::Vector{T},
     device_model::DeviceModel{T, U},
-    network_model::NetworkModel{DCPLLNetworkModel},
+    network_model::NetworkModel{DCPLLNetwork},
 ) where {T <: PSY.ACTransmission, U <: AbstractBranchFormulation}
     time_steps = get_time_steps(container)
     va = get_variable(container, VoltageAngle, PSY.ACBus)
@@ -2961,7 +2967,7 @@ function add_constraints!(
     ::Type{NetworkLossConstraint},
     devices::Vector{T},
     device_model::DeviceModel{T, U},
-    network_model::NetworkModel{DCPLLNetworkModel},
+    network_model::NetworkModel{DCPLLNetwork},
 ) where {T <: PSY.ACTransmission, U <: AbstractBranchFormulation}
     time_steps = get_time_steps(container)
     pft = get_variable(container, FlowActivePowerFromToVariable, T)

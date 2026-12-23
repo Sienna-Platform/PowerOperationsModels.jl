@@ -138,7 +138,7 @@ struct EnergyBalanceConstraint <: ConstraintType end
 
 """
 Struct to create the energy balance constraint of a cascade of
-[`PowerSystems.HydroReservoir`](@extref)s under the [`HydroEnergyModelReservoir`](@ref)
+[`PowerSystems.HydroReservoir`](@extref)s under the [`HydroReservoirEnergy`](@ref)
 formulation.
 
 A cascade is a set of reservoirs that turbines, pump-turbines, or spillage connect. The
@@ -170,7 +170,7 @@ The terms for each member ``r`` are:
     has no head in the model.
   - ``s`` is the spillage of ``r``. Spillage between members is a link in the cascade, so no
     member gets a spillage credit. An upstream reservoir must be in the same
-    `HydroEnergyModelReservoir` device model, or the build raises an error.
+    `HydroReservoirEnergy` device model, or the build raises an error.
 
 At ``t = 1``, ``e_{r,0}`` is the initial energy of the member. With `use_slacks`, the balance
 slacks of the members add to the first and the last row.
@@ -935,7 +935,7 @@ struct EnergyTargetConstraint <: ConstraintType end
 
 """
 Struct to create the constraint that sets the head target of `HEAD` reservoirs under
-[`HydroWaterModelReservoir`](@ref). The level ``l_t`` is the head (m). See
+[`HydroReservoirWater`](@ref). The level ``l_t`` is the head (m). See
 [`WaterVolumeTargetConstraint`](@ref) for volume reservoirs.
 
 For more information check [HydroPowerSimulations Formulations](@ref HydroPowerSimulations-Formulations).
@@ -954,7 +954,7 @@ struct WaterTargetConstraint <: ConstraintType end
 
 """
 Struct to create the constraint that sets the volume target of `USABLE_VOLUME` and
-`TOTAL_VOLUME` reservoirs under [`HydroWaterModelReservoir`](@ref). The level ``v_t`` is the
+`TOTAL_VOLUME` reservoirs under [`HydroReservoirWater`](@ref). The level ``v_t`` is the
 volume (km3). See [`WaterTargetConstraint`](@ref) for `HEAD` reservoirs.
 
 For more information check [HydroPowerSimulations Formulations](@ref HydroPowerSimulations-Formulations).

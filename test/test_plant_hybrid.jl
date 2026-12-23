@@ -137,9 +137,9 @@ end
 
 @testset "Plant formulation matches the device model: renewable and storage" begin
     for (label, network, out_max, in_max) in (
-        ("copper plate, loose limits", POM.CopperPlateNetworkModel, 1000.0, 1000.0),
-        ("copper plate, tight limits", POM.CopperPlateNetworkModel, 150.0, 150.0),
-        ("PTDF, tight limits", POM.PTDFNetworkModel, 150.0, 150.0),
+        ("copper plate, loose limits", POM.CopperPlateNetwork, 1000.0, 1000.0),
+        ("copper plate, tight limits", POM.CopperPlateNetwork, 150.0, 150.0),
+        ("PTDF, tight limits", POM.PTDFNetwork, 150.0, 150.0),
     )
         objective, flow = _solve_case(
             label, network; thermal = false, reserves = false, out_max = out_max,
@@ -154,10 +154,10 @@ end
 @testset "Plant formulation matches the device model with reserves" begin
     for (prefix, deployed) in (("reserves", 0.0), ("deployed 0.3", 0.3)),
         (case, network, out_max, in_max) in (
-            ("copper plate, loose limits", POM.CopperPlateNetworkModel, 1000.0, 1000.0),
-            ("copper plate, tight limits", POM.CopperPlateNetworkModel, 150.0, 150.0),
-            ("copper plate, no input", POM.CopperPlateNetworkModel, 400.0, 0.0),
-            ("PTDF, tight limits", POM.PTDFNetworkModel, 150.0, 150.0),
+            ("copper plate, loose limits", POM.CopperPlateNetwork, 1000.0, 1000.0),
+            ("copper plate, tight limits", POM.CopperPlateNetwork, 150.0, 150.0),
+            ("copper plate, no input", POM.CopperPlateNetwork, 400.0, 0.0),
+            ("PTDF, tight limits", POM.PTDFNetwork, 150.0, 150.0),
         )
 
         label = prefix * ", " * case
@@ -174,10 +174,10 @@ end
     for reserves in (false, true)
         label = reserves ? "thermal member and reserves" : "thermal member"
         held_on, _ = _solve_case(
-            label, POM.CopperPlateNetworkModel; thermal = true, reserves = reserves,
+            label, POM.CopperPlateNetwork; thermal = true, reserves = reserves,
             out_max = 1000.0, in_max = 1000.0, must_run = true)
         free, _ = _solve_case(
-            label, POM.CopperPlateNetworkModel; thermal = true, reserves = reserves,
+            label, POM.CopperPlateNetwork; thermal = true, reserves = reserves,
             out_max = 1000.0, in_max = 1000.0)
         @test isapprox(held_on, HYBRID_PLANT_REGRESSION[label * ", held on"]; rtol = 1e-6)
         @test free <= held_on + 1e-6
@@ -189,7 +189,7 @@ end
 @testset "A member on another bus injects at the interconnection bus" begin
     label = "PTDF, thermal member on another bus, held on"
     objective, _ = _solve_case(
-        label, POM.PTDFNetworkModel; thermal = true, reserves = false, out_max = 1000.0,
+        label, POM.PTDFNetwork; thermal = true, reserves = false, out_max = 1000.0,
         in_max = 1000.0, must_run = true)
     @test isapprox(objective, HYBRID_PLANT_REGRESSION[label]; rtol = 1e-6)
 end
@@ -198,7 +198,7 @@ end
     sys, plant = _plant_system(; thermal = false, reserves = true, load = true,
         out_max = 300.0, in_max = 200.0, efficiency = (in = 0.95, out = 0.9),
         deployed = 0.25)
-    template = _plant_template(POM.CopperPlateNetworkModel, sys; reserves = true)
+    template = _plant_template(POM.CopperPlateNetwork, sys; reserves = true)
     model =
         POM.DecisionModel(template, sys; optimizer = _PLANT_EXACT, horizon = _PLANT_HORIZON,
             system_to_file = false)
@@ -271,7 +271,7 @@ end
 @testset "Deployed reserve moves the interconnection flow as it moves the members" begin
     sys, plant = _plant_system(; thermal = false, renewable = false, reserves = true,
         load = true, out_max = 1000.0, in_max = 1000.0, deployed = 0.3)
-    model = _solve(_plant_template(POM.CopperPlateNetworkModel, sys; reserves = true), sys)
+    model = _solve(_plant_template(POM.CopperPlateNetwork, sys; reserves = true), sys)
     container = IOM.get_optimization_container(model)
     P, S = PSY.HybridPowerPlant, PSY.EnergyReservoirStorage
     name = PSY.get_name(plant)
@@ -313,7 +313,7 @@ end
 @testset "A member on another bus is warned about" begin
     sys, _ = _plant_system(; thermal = true, reserves = false, out_max = 1000.0,
         in_max = 1000.0)
-    template = _plant_template(POM.CopperPlateNetworkModel, sys; reserves = false)
+    template = _plant_template(POM.CopperPlateNetwork, sys; reserves = false)
     plant_model = only(values(POM.get_plant_models(template)))
     @test_logs (:warn, r"318_CC_1.*moved to the plant bus Chuhsi") match_mode = :any POM.validate_plant_model(
         plant_model, sys, POM.get_device_models(template))
@@ -326,7 +326,7 @@ end
         name = "priced", bus = bus, operation_cost = PSY.MarketBidCost(nothing))
     wind = PSY.get_component(PSY.StaticInjection, sys, _PLANT_MEMBER_NAMES.renewable)
     PSY.add_supplemental_attribute!(sys, wind, plant)
-    template = _plant_template(POM.CopperPlateNetworkModel, sys; reserves = false)
+    template = _plant_template(POM.CopperPlateNetwork, sys; reserves = false)
     model =
         POM.DecisionModel(template, sys; optimizer = _PLANT_EXACT, horizon = _PLANT_HORIZON,
             system_to_file = false)
@@ -358,7 +358,7 @@ struct _UnknownRenewableFormulation <: POM.AbstractRenewableDispatchFormulation 
 
     sys, _ = _plant_system(; thermal = false, reserves = false, out_max = 1000.0,
         in_max = 1000.0)
-    template = _plant_template(POM.CopperPlateNetworkModel, sys; reserves = false)
+    template = _plant_template(POM.CopperPlateNetwork, sys; reserves = false)
     POM.set_device_model!(template, PSY.RenewableDispatch, _UnknownRenewableFormulation)
     @test_throws r"317_WIND_1.*_UnknownRenewableFormulation" POM.validate_plant_model(
         _plant_model(template), sys, POM.get_device_models(template))
@@ -373,7 +373,7 @@ end
     for s in _hybrid_reserves(sys)
         PSY.add_service!(load, s, sys)
     end
-    template = _plant_template(POM.CopperPlateNetworkModel, sys; reserves = true)
+    template = _plant_template(POM.CopperPlateNetwork, sys; reserves = true)
     @test_throws "StaticPowerLoad, which cannot bound a reserve award" POM.DecisionModel(
         template, sys; optimizer = _PLANT_EXACT, horizon = _PLANT_HORIZON,
         system_to_file = false)
@@ -382,10 +382,10 @@ end
 @testset "Hybrid plants without a plant model are warned about" begin
     sys, plant = _plant_system(; thermal = false, reserves = false, out_max = 1000.0,
         in_max = 1000.0)
-    template = _template(POM.CopperPlateNetworkModel, nothing)
+    template = _template(POM.CopperPlateNetwork, nothing)
     @test_logs (:warn, Regex(PSY.get_name(plant))) match_mode = :any POM.warn_unmodeled_hybrid_plants(
         sys, POM.get_plant_models(template))
-    modeled = _plant_template(POM.CopperPlateNetworkModel, sys; reserves = false)
+    modeled = _plant_template(POM.CopperPlateNetwork, sys; reserves = false)
     @test_logs POM.warn_unmodeled_hybrid_plants(sys, POM.get_plant_models(modeled))
 end
 
@@ -394,7 +394,7 @@ end
         in_max = 1000.0)
     wind = PSY.get_component(PSY.RenewableDispatch, sys, _PLANT_MEMBER_NAMES.renewable)
     PSY.set_available!(wind, false)
-    model = _solve(_plant_template(POM.CopperPlateNetworkModel, sys; reserves = false), sys)
+    model = _solve(_plant_template(POM.CopperPlateNetwork, sys; reserves = false), sys)
     container = IOM.get_optimization_container(model)
     balance =
         JuMP.constraint_object(
@@ -409,7 +409,7 @@ end
 @testset "A member outside the plant bus's area is refused under an area balance" begin
     sys, plant = _plant_system(; thermal = false, reserves = false, out_max = 1000.0,
         in_max = 1000.0)
-    template = _plant_template(POM.AreaBalanceNetworkModel, sys; reserves = false)
+    template = _plant_template(POM.AreaBalanceNetwork, sys; reserves = false)
     _, status = _build(template, sys)
     @test status == IOM.ModelBuildStatus.BUILT
 
@@ -421,7 +421,7 @@ end
     PSY.clear_services!(outsider)
     PSY.add_supplemental_attribute!(sys, outsider, plant)
     model, status =
-        _build(_plant_template(POM.AreaBalanceNetworkModel, sys; reserves = false), sys)
+        _build(_plant_template(POM.AreaBalanceNetwork, sys; reserves = false), sys)
     @test status == IOM.ModelBuildStatus.FAILED
     @test occursin(
         "$(PSY.get_name(outsider)) of HybridPowerPlant $(PSY.get_name(plant)) is outside",
@@ -432,7 +432,7 @@ end
     sys, plant = _plant_system(; thermal = false, reserves = false, out_max = nothing,
         in_max = nothing, efficiency = (in = 0.8, out = 1.0))
     model, status = _build(
-        _plant_template(POM.CopperPlateNetworkModel, sys; reserves = false), sys)
+        _plant_template(POM.CopperPlateNetwork, sys; reserves = false), sys)
     @test status == IOM.ModelBuildStatus.BUILT
     container = IOM.get_optimization_container(model)
     P = PSY.HybridPowerPlant
@@ -459,7 +459,7 @@ end
 @testset "SharedInterconnection duals" begin
     sys, _ = _plant_system(; thermal = false, reserves = false, out_max = 1000.0,
         in_max = 1000.0)
-    template = _template(POM.CopperPlateNetworkModel, nothing)
+    template = _template(POM.CopperPlateNetwork, nothing)
     POM.set_device_model!(
         template,
         PSY.EnergyReservoirStorage,
@@ -478,10 +478,10 @@ end
 
 @testset "A plant with no limits is not bound by its interconnection" begin
     unlimited, _ = _solve_case(
-        "no limits", POM.CopperPlateNetworkModel; thermal = false, reserves = true,
+        "no limits", POM.CopperPlateNetwork; thermal = false, reserves = true,
         out_max = nothing, in_max = nothing, deployed = 0.3)
     wide, _ = _solve_case(
-        "wide limits", POM.CopperPlateNetworkModel; thermal = false, reserves = true,
+        "wide limits", POM.CopperPlateNetwork; thermal = false, reserves = true,
         out_max = 1e5, in_max = 1e5, deployed = 0.3)
     # HiGHS meets its constraints to a 1e-7 tolerance, so the two optima agree to about that.
     @test isapprox(unlimited, wide; rtol = 1e-6)
@@ -491,7 +491,7 @@ end
     sys, plant = _plant_system(; thermal = true, reserves = false, out_max = 1000.0,
         in_max = 1000.0, must_run = true)
     model, status =
-        _build(_plant_template(POM.PTDFNetworkModel, sys; reserves = false), sys)
+        _build(_plant_template(POM.PTDFNetwork, sys; reserves = false), sys)
     @test status == IOM.ModelBuildStatus.BUILT
     container = IOM.get_optimization_container(model)
     nodal = IOM.get_expression(container, POM.ActivePowerBalance, PSY.ACBus)
@@ -527,7 +527,7 @@ end
 @testset "A nodal network model moves the injections as the PTDF model does" begin
     label = "PTDF, thermal member on another bus, held on"
     objective, _ = _solve_case(
-        label, POM.DCPNetworkModel; thermal = true, reserves = false, out_max = 1000.0,
+        label, POM.DCPNetwork; thermal = true, reserves = false, out_max = 1000.0,
         in_max = 1000.0, must_run = true)
     @test isapprox(objective, HYBRID_PLANT_REGRESSION[label]; rtol = 1e-5)
 end
@@ -542,14 +542,14 @@ end
         PSY.PowerLoad("bare_load", true, PSY.get_bus(plant), 0.1, 0.0, 100.0, 0.1, 0.0)
     PSY.add_component!(sys, bare)
     PSY.add_supplemental_attribute!(sys, bare, plant)
-    template = _plant_template(POM.CopperPlateNetworkModel, sys; reserves = false)
+    template = _plant_template(POM.CopperPlateNetwork, sys; reserves = false)
     @test_throws r"bare_load.*time series" POM.validate_plant_model(
         _plant_model(template), sys, POM.get_device_models(template))
 
     # Any series is not enough: the plant reads the one the device model names.
     sys, _ = _plant_system(; thermal = false, reserves = false, load = true,
         out_max = 1000.0, in_max = 1000.0)
-    template = _plant_template(POM.CopperPlateNetworkModel, sys; reserves = false)
+    template = _plant_template(POM.CopperPlateNetwork, sys; reserves = false)
     POM.set_device_model!(
         template,
         POM.DeviceModel(PSY.PowerLoad, POM.StaticPowerLoad;
@@ -564,7 +564,7 @@ end
 @testset "A member its device model filters out is refused" begin
     sys, _ = _plant_system(; thermal = false, reserves = false, out_max = 1000.0,
         in_max = 1000.0)
-    template = _plant_template(POM.CopperPlateNetworkModel, sys; reserves = false)
+    template = _plant_template(POM.CopperPlateNetwork, sys; reserves = false)
     POM.set_device_model!(
         template,
         POM.DeviceModel(PSY.RenewableDispatch, POM.RenewableFullDispatch;
@@ -585,7 +585,7 @@ end
     twin = PSY.HybridPowerPlant(; name = PSY.get_name(plant), bus = PSY.get_bus(plant))
     thermal = PSY.get_component(PSY.StaticInjection, sys, _PLANT_MEMBER_NAMES.thermal)
     PSY.add_supplemental_attribute!(sys, thermal, twin)
-    template = _plant_template(POM.CopperPlateNetworkModel, sys; reserves = false)
+    template = _plant_template(POM.CopperPlateNetwork, sys; reserves = false)
     @test_throws r"317_Hybrid.*not unique" POM.validate_plant_model(
         _plant_model(template), sys, POM.get_device_models(template))
 end
@@ -594,7 +594,7 @@ end
     sys = _rts_for_hybrid()
     bus = PSY.get_component(PSY.ACBus, sys, "Chuhsi")
     wind = PSY.get_component(PSY.StaticInjection, sys, _PLANT_MEMBER_NAMES.renewable)
-    template = _plant_template(POM.CopperPlateNetworkModel, sys; reserves = false)
+    template = _plant_template(POM.CopperPlateNetwork, sys; reserves = false)
     for limits in (
         (; interconnection_rating = NaN),
         (; interconnection_rating = -1.0),
@@ -614,7 +614,7 @@ end
 
 # The post-contingency rows read a device at its own bus, outside the interconnection.
 function _contingency_template(sys)
-    template = _template(POM.PTDFNetworkModel, nothing)
+    template = _template(POM.PTDFNetwork, nothing)
     POM.set_device_model!(
         template,
         PSY.EnergyReservoirStorage,
@@ -670,7 +670,7 @@ end
         out_max = 1000.0, in_max = 1000.0)
     _set_battery_reactive_limits!(on_bus)
     model, _ =
-        _build(_plant_template(POM.ACPNetworkModel, on_bus; reserves = false), on_bus)
+        _build(_plant_template(POM.ACPNetwork, on_bus; reserves = false), on_bus)
     @test !occursin(refusal, read(IOM.get_log_file(model), String))
     @test isnothing(
         POM.check_members_in_region(
@@ -681,7 +681,7 @@ end
         in_max = 1000.0)
     _set_battery_reactive_limits!(off_bus)
     model, status =
-        _build(_plant_template(POM.ACPNetworkModel, off_bus; reserves = false), off_bus)
+        _build(_plant_template(POM.ACPNetwork, off_bus; reserves = false), off_bus)
     @test status == IOM.ModelBuildStatus.FAILED
     @test occursin(
         _PLANT_MEMBER_NAMES.thermal * " " * refusal,
@@ -694,21 +694,21 @@ end
         in_max = 1000.0, reactive_limits = limits)
     _set_battery_reactive_limits!(sys)
     model, status =
-        _build(_plant_template(POM.ACPNetworkModel, sys; reserves = false), sys)
+        _build(_plant_template(POM.ACPNetwork, sys; reserves = false), sys)
     @test status == IOM.ModelBuildStatus.FAILED
     @test occursin(
         "HybridPowerPlant 317_Hybrid has reactive_power_limits",
         read(IOM.get_log_file(model), String))
     # Without reactive power in the network the limits bound nothing and the plant builds.
     _, status =
-        _build(_plant_template(POM.CopperPlateNetworkModel, sys; reserves = false), sys)
+        _build(_plant_template(POM.CopperPlateNetwork, sys; reserves = false), sys)
     @test status == IOM.ModelBuildStatus.BUILT
 end
 
 @testset "Duals of the sparse reserve split are refused by name" begin
     sys, _ = _plant_system(; thermal = false, reserves = true, out_max = 1000.0,
         in_max = 1000.0)
-    template = _plant_template(POM.CopperPlateNetworkModel, sys; reserves = true)
+    template = _plant_template(POM.CopperPlateNetwork, sys; reserves = true)
     POM.set_plant_model!(
         template,
         POM.PlantModel(PSY.HybridPowerPlant, POM.SharedInterconnection;
@@ -730,7 +730,7 @@ end
 @testset "Plant rows are written under the plant's id" begin
     sys, plant = _plant_system(; thermal = false, reserves = true, out_max = 1000.0,
         in_max = 1000.0)
-    model = _solve(_plant_template(POM.CopperPlateNetworkModel, sys; reserves = true), sys)
+    model = _solve(_plant_template(POM.CopperPlateNetwork, sys; reserves = true), sys)
     (reader, name, entry) = open_model_outputs(model)
     plants = IS.read_axis_data(reader, name, "HybridPowerPlant")
     @test vec(IS.get_ids(plants)) == [IS.get_id(plant)]
@@ -746,7 +746,7 @@ end
     sys = _rts_for_hybrid()
     bus = PSY.get_component(PSY.ACBus, sys, "Chuhsi")
     wind = PSY.get_component(PSY.StaticInjection, sys, _PLANT_MEMBER_NAMES.renewable)
-    template = _plant_template(POM.CopperPlateNetworkModel, sys; reserves = false)
+    template = _plant_template(POM.CopperPlateNetwork, sys; reserves = false)
     # A side with no limit is bound at three times the members' range.
     reach = POM.UNLIMITED_SIDE_RANGE_FACTOR * PSY.get_max_active_power(wind, u"NU")
     plant = PSY.HybridPowerPlant(; name = "far_min", bus = bus,
@@ -772,7 +772,7 @@ end
     # model's forecast type and skips this load.
     PSY.remove_time_series!(
         sys, PSY.DeterministicSingleTimeSeries, load, "max_active_power")
-    template = _plant_template(POM.CopperPlateNetworkModel, sys; reserves = false)
+    template = _plant_template(POM.CopperPlateNetwork, sys; reserves = false)
     status, log = _build_failure_log(template, sys)
     @test status == IOM.ModelBuildStatus.FAILED
     @test occursin("Clark of a HybridPowerPlant has no column", log)
@@ -783,7 +783,7 @@ end
         out_max = 1000.0, in_max = 1000.0)
     load = PSY.get_component(PSY.PowerLoad, sys, _PLANT_MEMBER_NAMES.load)
     attach_fixed_forced_outage!(sys, load)
-    template = _plant_template(POM.CopperPlateNetworkModel, sys; reserves = false)
+    template = _plant_template(POM.CopperPlateNetwork, sys; reserves = false)
     event_model = fixed_outage_event()
     set_event_model!(template, event_model)
     fill_event_model!(event_model, sys)

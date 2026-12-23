@@ -55,18 +55,16 @@ function get_initial_conditions_template(model::IOM.AbstractOptimizationModel)
     network_model = NetworkModel(
         get_network_formulation(model.template);
         use_slacks = get_use_slacks(main_network_model),
+        slack_penalty = get_slack_penalty(main_network_model),
         network_source = get_network_source(main_network_model),
         irreducible_components = get_irreducible_components(main_network_model),
         attributes = get_attributes(main_network_model),
     )
-    set_hvdc_network_model!(
-        network_model,
-        deepcopy(get_hvdc_network_model(model.template)),
-    )
+    network_model.subsystem = get_subsystem(main_network_model)
     # The IC sub-model never runs `instantiate_network_model!`: it reads the main model's
     # derived matrices and reduction by reference, so the IC and main networks cannot diverge.
     # Its branch models carry no outages, so it builds no N-1 rows.
-    IOM.set_network_data!(network_model, get_network_data(main_network_model))
+    set_network_data!(network_model, get_network_data(main_network_model))
     network_model.subnetworks = get_subnetworks(main_network_model)
     bus_area_map = get_bus_area_map(get_network_model(model.template))
 
@@ -74,8 +72,9 @@ function get_initial_conditions_template(model::IOM.AbstractOptimizationModel)
         network_model.bus_area_map = get_bus_area_map(get_network_model(model.template))
     end
     network_model.modeled_branch_types =
-        IOM.get_modeled_branch_types(get_network_model(model.template))
+        get_modeled_branch_types(get_network_model(model.template))
     ic_template = PowerOperationsProblemTemplate(network_model)
+    set_hvdc_network_formulation!(ic_template, get_hvdc_network_formulation(model.template))
     # Do not copy events here for initialization
     for device_model in values(get_device_models(model.template))
         set_device_model!(ic_template, _initialization_device_model(model, device_model))

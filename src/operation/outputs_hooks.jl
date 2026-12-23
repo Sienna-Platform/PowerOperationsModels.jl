@@ -24,7 +24,7 @@ IOM.output_document_check(::_PowerOperationModel) =
     PowerOutputSchemas.check_power_convention
 
 # `WaterSpillageVariable` and `InflowTimeSeriesParameter` of a `HydroReservoir` are power in
-# `HydroEnergyModelReservoir` and a flow rate in `HydroWaterModelReservoir`. The 1-argument
+# `HydroReservoirEnergy` and a flow rate in `HydroReservoirWater`. The 1-argument
 # traits give the energy-model labels for callers that have no model.
 const _ReservoirFlowKey = Union{WaterSpillageVariable, InflowTimeSeriesParameter}
 
@@ -32,12 +32,12 @@ _reservoir_formulation(::Nothing) =
     throw(ArgumentError("The template has no device model for HydroReservoir."))
 _reservoir_formulation(m::DeviceModel) = get_formulation(m)
 
-_reservoir_flow_kind(::Type, ::Type{HydroEnergyModelReservoir}) = "ActivePower"
-_reservoir_flow_kind(::Type, ::Type{HydroWaterModelReservoir}) = "VolumeFlowRate"
+_reservoir_flow_kind(::Type, ::Type{HydroReservoirEnergy}) = "ActivePower"
+_reservoir_flow_kind(::Type, ::Type{HydroReservoirWater}) = "VolumeFlowRate"
 function _reservoir_flow_kind(::Type{T}, ::Type{F}) where {T, F}
     throw(
         ArgumentError(
-            "No output units of $T for PSY.HydroReservoir with formulation $F. It supports HydroEnergyModelReservoir and HydroWaterModelReservoir.",
+            "No output units of $T for PSY.HydroReservoir with formulation $F. It supports HydroReservoirEnergy and HydroReservoirWater.",
         ),
     )
 end
@@ -345,7 +345,7 @@ function _aggregate_rows(
     )
     members = _AggregateMembers()
     for (reference, numbers) in
-        IOM.get_subnetworks(get_network_model(get_template(model)))
+        get_subnetworks(get_network_model(get_template(model)))
         label = string(reference)
         unknown = sort!([n for n in numbers if !haskey(bus_by_number, n)])
         if !isempty(unknown)
@@ -476,11 +476,12 @@ end
 
 # The formulation level comes first: CopperPlate and DCP never declare the attachment,
 # whatever network data they hold. DCP computes its own flows.
-_factor_attachments(::NetworkModel{<:IOM.AbstractNetworkModel}) = IS.OutputAttachment[]
-function _factor_attachments(m::NetworkModel{<:AbstractPTDFNetworkModel})
+_factor_attachments(::NetworkModel{<:IOM.AbstractNetworkFormulation}) =
+    IS.OutputAttachment[]
+function _factor_attachments(m::NetworkModel{<:AbstractPTDFNetwork})
     return _factor_attachments(get_network_data(m))
 end
-_factor_attachments(::IOM.AbstractNetworkData) = IS.OutputAttachment[]
+_factor_attachments(::AbstractNetworkData) = IS.OutputAttachment[]
 function _factor_attachments(::PTDFNetworkData{<:Any, <:Any, NoTopologySchedule})
     return [network_factors_attachment()]
 end
@@ -491,7 +492,7 @@ end
 
 function _write_network_factors!(
     group,
-    m::NetworkModel{<:AbstractPTDFNetworkModel},
+    m::NetworkModel{<:AbstractPTDFNetwork},
     sys::PSY.System,
 )
     data = get_network_data(m)
