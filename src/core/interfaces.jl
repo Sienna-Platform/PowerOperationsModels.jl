@@ -220,16 +220,17 @@ time_series_multiplier(
 
 """
 Default fallback for `add_power_flow_data!`: a no-op unless a power flow evaluator is
-registered. The PowerFlows extension provides the concrete method that handles them.
+registered in the evaluations of `template`. The PowerFlows extension provides the concrete
+method that handles them; it reads the device models of `template` to check hybrid plants.
 If a power flow evaluator is registered without the PowerFlows extension loaded, this
 errors with guidance to load it.
 """
 function add_power_flow_data!(
     ::IOM.OptimizationContainer,
-    evaluations::IOM.EvaluationContainer,
+    template::IOM.AbstractProblemTemplate,
     ::IS.ComponentContainer,
 )
-    for evaluator in values(IOM.get_evaluators(evaluations))
+    for evaluator in values(IOM.get_evaluators(IOM.get_evaluations(template)))
         _check_power_flow_loaded(evaluator)
     end
     return
@@ -284,6 +285,9 @@ get_power_flow_model(ev::PowerFlowEvaluator) = ev.model
 
 _needs_balance_contributions(::IOM.AbstractEvaluator) = false
 _needs_balance_contributions(::PowerFlowEvaluator) = true
+
+# Whether the evaluator reads the reactive power of loads. An AC power flow does.
+_needs_load_reactive_power(::IOM.AbstractEvaluator) = false
 
 function _check_power_flow_loaded(::PowerFlowEvaluator)
     error(

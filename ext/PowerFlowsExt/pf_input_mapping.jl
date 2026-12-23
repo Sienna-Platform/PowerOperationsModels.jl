@@ -102,6 +102,13 @@ function _make_temp_component_map(pf_data::PFS.PowerFlowData, sys::PSY.System)
             PSY.get_name(c) => PNM.get_bus_index(PSY.get_number(c), bus_lookup, nrd) for
             c in PSY.get_available_components(PSY.ACBus, sys)
         )
+    # A hybrid plant is a supplemental attribute, so the StaticInjection map misses it.
+    temp_component_map[PSY.HybridPowerPlant] =
+        Dict(
+            PSY.get_name(p) =>
+                PNM.get_bus_index(PSY.get_number(PSY.get_bus(p)), bus_lookup, nrd) for
+            p in PSY.get_supplemental_attributes(PSY.HybridPowerPlant, sys)
+        )
     return temp_component_map
 end
 
@@ -127,6 +134,7 @@ end
 function _make_pf_input_map!(
     pf_e_data::PowerFlowEvaluationData,
     container::OptimizationContainer,
+    devices_template::POM.DevicesModelContainer,
     sys::PSY.System,
 )
     pf_data = IOM.get_inner_data(pf_e_data)
@@ -153,7 +161,117 @@ function _make_pf_input_map!(
         )
         pf_e_data.input_key_map[category] = pf_data_opt_container_map
     end
+    _reconcile_plant_members!(pf_data, pf_e_data.input_key_map, container, devices_template, sys)
     _add_two_terminal_elements_map!(sys, pf_data, available_keys, pf_e_data.input_key_map)
+    return
+end
+
+# A system-backed container writes component fields, and a plant has none, so the members
+# stay mapped. Their own outputs must then equal the plant's net flow.
+function _reconcile_plant_members!(
+    pf_data::PFS.SystemPowerFlowContainer,
+    ::Dict{Symbol, <:Dict{OptimizationContainerKey, <:Dict}},
+    container::OptimizationContainer,
+    devices_template::POM.DevicesModelContainer,
+    sys::PSY.System,
+)
+    P = PSY.HybridPowerPlant
+    if !has_container_key(container, POM.ActivePowerBalanceContribution, P)
+        return
+    end
+    contribution = IOM.get_expression(container, POM.ActivePowerBalanceContribution, P)
+    modeled_plants = axes(contribution, 1)
+    for plant in POM.sorted_hybrid_plants(sys)
+        if PSY.get_name(plant) in modeled_plants
+            reasons = _plant_flow_mismatches(container, devices_template, sys, plant)
+            if !isempty(reasons)
+                throw(
+                    IS.ConflictingInputsError(
+                        "HybridPowerPlant $(PSY.get_name(plant)) cannot reach " *
+                        "$(nameof(typeof(pf_data))), which writes each member's own " *
+                        "output at the member's bus. Those outputs differ from the " *
+                        "plant's net flow: $(join(reasons, "; ")). Use a PowerFlowData " *
+                        "evaluator such as DCPowerFlow or ACPowerFlow, or remove each " *
+                        "listed cause.",
+                    ),
+                )
+            end
+        end
+    end
+    return
+end
+
+"""
+The reasons the members' own outputs differ from the net flow of `plant`: a lossy
+interconnection, a member off the plant bus, or a member reserve with a deployed share.
+"""
+function _plant_flow_mismatches(
+    container::OptimizationContainer,
+    devices_template::POM.DevicesModelContainer,
+    sys::PSY.System,
+    plant::PSY.HybridPowerPlant,
+)
+    reasons = String[]
+    efficiency = POM.plant_efficiency(PSY.get_interconnection_efficiency(plant))
+    if !(isone(efficiency.in) && isone(efficiency.out))
+        push!(
+            reasons,
+            "its interconnection_efficiency is $(efficiency), not 1 on both sides",
+        )
+    end
+    bus = PSY.get_bus(plant)
+    members = POM.hybrid_members(sys, plant)
+    for member in members
+        member_bus = PSY.get_bus(member)
+        if IS.get_id(member_bus) != IS.get_id(bus)
+            push!(
+                reasons,
+                "member $(PSY.get_name(member)) is at bus $(PSY.get_name(member_bus)), " *
+                "not at the plant bus $(PSY.get_name(bus))",
+            )
+        end
+    end
+    for entry in POM.plant_services(container, devices_template, members)
+        if any(!iszero, entry.deployed_fractions)
+            push!(
+                reasons,
+                "its members hold reserve in service $(PSY.get_name(entry.service)), " *
+                "whose deployed fraction is not 0",
+            )
+        end
+    end
+    return reasons
+end
+
+"""
+Remove from the active power map every member of a plant that has a row in the plant's
+balance contribution, which already carries the members' power to the plant bus.
+"""
+function _reconcile_plant_members!(
+    ::PFS.PowerFlowData,
+    input_key_map::Dict{Symbol, <:Dict{OptimizationContainerKey, <:Dict}},
+    ::OptimizationContainer,
+    ::POM.DevicesModelContainer,
+    sys::PSY.System,
+)
+    active = input_key_map[:active_power]
+    plant_key = IOM.ExpressionKey(POM.ActivePowerBalanceContribution, PSY.HybridPowerPlant)
+    if !haskey(active, plant_key)
+        return
+    end
+    modeled_plants = keys(active[plant_key])
+    members = Set{Tuple{DataType, String}}()
+    for plant in PSY.get_supplemental_attributes(PSY.HybridPowerPlant, sys)
+        if PSY.get_name(plant) in modeled_plants
+            for member in POM.hybrid_members(sys, plant)
+                push!(members, (typeof(member), PSY.get_name(member)))
+            end
+        end
+    end
+    for (key, names) in active
+        component_type = get_component_type(key)
+        filter!(entry -> (component_type, first(entry)) ∉ members, names)
+    end
     return
 end
 
@@ -446,11 +564,11 @@ _collect_power_flow_evaluator!(::Vector, ::DataType, ::IOM.AbstractEvaluator) = 
 
 function POM.add_power_flow_data!(
     container::OptimizationContainer,
-    evaluations::IOM.EvaluationContainer,
+    template::POM.PowerOperationsProblemTemplate,
     sys::PSY.System,
 )
     power_flow_evaluators = Pair{DataType, POM.PowerFlowEvaluator}[]
-    for (T, evaluator) in pairs(get_evaluators(evaluations))
+    for (T, evaluator) in pairs(get_evaluators(get_evaluations(template)))
         _collect_power_flow_evaluator!(power_flow_evaluators, T, evaluator)
     end
     isempty(power_flow_evaluators) && return
@@ -502,7 +620,12 @@ function POM.add_power_flow_data!(
 
     # Make the input maps after adding aux vars so output of one power flow can be input of another
     for (T, _) in power_flow_evaluators
-        _make_pf_input_map!(get_evaluation_data(container, T), container, sys)
+        _make_pf_input_map!(
+            get_evaluation_data(container, T),
+            container,
+            POM.get_device_models(template),
+            sys,
+        )
     end
     return
 end

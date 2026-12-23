@@ -423,3 +423,109 @@ end
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
 end
+
+_ac_contribution_template(network = PTDFNetwork) = get_template_dispatch_with_network(
+    NetworkModel(network);
+    evaluations = power_flow_evaluations(ACPowerFlow()),
+)
+
+# Each load has q_max / p_max times its active contribution, at every step.
+function _test_load_power_factor(template, sys, ::Type{V}, ratio) where {V}
+    container = get_optimization_container(_build_balance_contribution_model(template, sys))
+    @test IOM.has_container_key(container, POM.ReactivePowerBalanceContribution, V)
+    @test !IOM.has_container_key(container, ReactivePowerBalance, ACBus)
+    active = IOM.get_expression(container, POM.ActivePowerBalanceContribution, V)
+    reactive = IOM.get_expression(container, POM.ReactivePowerBalanceContribution, V)
+    for name in axes(reactive, 1), t in axes(reactive, 2)
+        expected = ratio(get_component(V, sys, name)) * active[name, t]
+        @test !iszero(expected)
+        @test _balance_matches_contributions(reactive[name, t], expected, ())
+    end
+    return container
+end
+
+_q_to_p(d) = PSY.get_max_reactive_power(d, u"SU") / PSY.get_max_active_power(d, u"SU")
+
+@testset "static loads have reactive power for AC power flow on active power networks" begin
+    for network in (PTDFNetwork, CopperPlateNetwork, DCPNetwork)
+        sys = build_system(PSITestSystems, "c_sys5_uc")
+        template = _ac_contribution_template(network)
+        container = _test_load_power_factor(template, sys, PowerLoad, _q_to_p)
+        @test !IOM.has_container_key(
+            container, POM.ReactivePowerBalanceContribution, ThermalStandard)
+        @test !IOM.has_container_key(
+            container, ReactivePowerTimeSeriesParameter, PowerLoad)
+    end
+end
+
+@testset "a controllable load has reactive power for AC power flow on PTDF" begin
+    sys = deepcopy(build_system(PSITestSystems, "c_sys5_il"))
+    load = get_component(InterruptiblePowerLoad, sys, "IloadBus4")
+    PSY.set_max_reactive_power!(load, 0.75 * PSY.get_max_active_power(load, u"SU") * u"SU")
+    template = _ac_contribution_template()
+    set_device_model!(template, InterruptiblePowerLoad, PowerLoadDispatch)
+    _test_load_power_factor(template, sys, InterruptiblePowerLoad, _ -> 0.75)
+    set_device_model!(template, InterruptiblePowerLoad, PowerLoadInterruption)
+    _test_load_power_factor(template, sys, InterruptiblePowerLoad, _ -> 0.75)
+end
+
+@testset "a shiftable load has reactive power for AC power flow on PTDF" begin
+    sys = _shiftable_load_system()
+    load = only(get_components(ShiftablePowerLoad, sys))
+    PSY.set_max_reactive_power!(load, 0.5 * PSY.get_max_active_power(load, u"SU") * u"SU")
+    template = _ac_contribution_template()
+    attributes = Dict{String, Any}("additional_balance_interval" => Hour(12))
+    set_device_model!(template, DeviceModel(ShiftablePowerLoad, PowerLoadShift; attributes))
+    _test_load_power_factor(template, sys, ShiftablePowerLoad, _ -> 0.5)
+end
+
+@testset "motor and ZIP loads have reactive power for AC power flow on PTDF" begin
+    sys = deepcopy(build_system(PSITestSystems, "c_sys5_uc"))
+    _add_motor_load!(sys, get_component(PowerLoad, sys, "Bus2"))
+    PSY.set_max_constant_reactive_power!(_add_zip_load!(sys), 0.06 * u"SU")
+    template = _ac_contribution_template()
+    set_device_model!(template, MotorLoad, StaticPowerLoad)
+    set_device_model!(template, StandardLoad, StaticPowerLoad)
+    motor_ratio(d) = PSY.get_reactive_power(d, u"SU") / PSY.get_active_power(d, u"SU")
+    _test_load_power_factor(template, sys, MotorLoad, motor_ratio)
+    # The active parts of the ZIP load add up to 0.6.
+    _test_load_power_factor(template, sys, StandardLoad, _ -> 0.1)
+end
+
+@testset "a mapped reactive series reaches the AC power flow on PTDF" begin
+    sys = deepcopy(build_system(PSITestSystems, "c_sys5_uc"))
+    for load in get_components(PowerLoad, sys)
+        data = SortedDict(
+            it => collect(1.0:24.0) for it in PSY.get_forecast_initial_times(sys))
+        labels = PSB.natural_units("reactive_power", "MVAr")
+        PSY.add_time_series!(sys, load, Deterministic("q_load", data, Hour(1); labels...))
+    end
+    template = _ac_contribution_template()
+    names = Dict(
+        ActivePowerTimeSeriesParameter => "max_active_power",
+        ReactivePowerTimeSeriesParameter => "q_load",
+    )
+    set_device_model!(
+        template, DeviceModel(PowerLoad, StaticPowerLoad; time_series_names = names))
+    container = get_optimization_container(_build_balance_contribution_model(template, sys))
+    reactive =
+        IOM.get_expression(container, POM.ReactivePowerBalanceContribution, PowerLoad)
+    for name in axes(reactive, 1), t in axes(reactive, 2)
+        @test JuMP.constant(reactive[name, t]) ≈ -t / 100.0
+    end
+end
+
+@testset "a load outage offset scales the reactive power for AC power flow on PTDF" begin
+    sys = deepcopy(build_system(PSITestSystems, "c_sys5_uc"))
+    load = get_component(PowerLoad, sys, "Bus2")
+    model, status, _ = build_outage_model(
+        sys, load; template = _ac_contribution_template(), recurrent = true)
+    @test status == IOM.ModelBuildStatus.BUILT
+    container = get_optimization_container(model)
+    offset = IOM.get_parameter_array(container, ActivePowerOffsetParameter(), PowerLoad)
+    reactive =
+        IOM.get_expression(container, POM.ReactivePowerBalanceContribution, PowerLoad)
+    for t in axes(reactive, 2)
+        @test JuMP.coefficient(reactive["Bus2", t], offset["Bus2", t]) ≈ _q_to_p(load)
+    end
+end

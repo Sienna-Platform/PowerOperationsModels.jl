@@ -275,6 +275,84 @@ function _controllable_load_q_to_p(d::PSY.ElectricLoad)
     return PSY.get_max_reactive_power(d, u"SU") / p_max
 end
 
+# True when a static load maps a series of its own for reactive power.
+_maps_reactive_series(::DeviceModel) = false
+function _maps_reactive_series(model::DeviceModel{<:PSY.ElectricLoad, StaticPowerLoad})
+    names = get_time_series_names(model)
+    haskey(names, ReactivePowerTimeSeriesParameter) || return false
+    return names[ReactivePowerTimeSeriesParameter] !=
+           get(names, ActivePowerTimeSeriesParameter, nothing)
+end
+
+# A static load with no active power keeps its static reactive power.
+_reactive_power_at_zero_active(d::PSY.ElectricLoad, ::Type{StaticPowerLoad}) =
+    _unscheduled_load_multiplier(ReactivePowerTimeSeriesParameter, d, StaticPowerLoad)
+_reactive_power_at_zero_active(::PSY.ElectricLoad, ::Type{<:AbstractLoadFormulation}) = 0.0
+
+"""
+Add the reactive power of loads that an AC power flow reads on a network model without a
+reactive power balance. Do nothing when no evaluator reads it. Call it after every active
+power term, outage offsets included, is in `ActivePowerBalance`.
+"""
+function add_load_reactive_contribution!(
+    container::OptimizationContainer,
+    devices::Vector{V},
+    model::DeviceModel{V, W},
+    network_model::NetworkModel{<:AbstractActivePowerNetwork},
+) where {V <: PSY.ElectricLoad, W <: AbstractLoadFormulation}
+    has_container_key(container, ReactivePowerBalanceContribution, V) || return
+    if _maps_reactive_series(model)
+        add_parameters!(container, ReactivePowerTimeSeriesParameter, devices, model)
+        add_to_expression!(
+            container,
+            ReactivePowerBalance,
+            ReactivePowerTimeSeriesParameter,
+            devices,
+            model,
+            network_model,
+        )
+    else
+        _add_constant_power_factor_contribution!(container, devices, W, network_model)
+    end
+    return
+end
+
+function _add_constant_power_factor_contribution!(
+    container::OptimizationContainer,
+    devices::Vector{V},
+    ::Type{W},
+    ::NetworkModel,
+) where {V <: PSY.ElectricLoad, W <: AbstractLoadFormulation}
+    active = get_expression(container, ActivePowerBalanceContribution, V)
+    reactive = get_expression(container, ReactivePowerBalanceContribution, V)
+    status = get_component_statuses(container, V)
+    time_steps = get_time_steps(container)
+    for d in devices
+        name = PSY.get_name(d)
+        if iszero(_static_active_power(d))
+            q = _reactive_power_at_zero_active(d, W)
+            status_row = _status_row(status, name, time_steps)
+            for t in time_steps
+                add_proportional_to_jump_expression!(reactive[name, t], status_row[t], q)
+            end
+            continue
+        end
+        ratio = _load_reactive_to_active_ratio(d)
+        for t in time_steps
+            add_proportional_to_jump_expression!(reactive[name, t], active[name, t], ratio)
+        end
+    end
+    return
+end
+
+# A motor load has its own constant reactive power.
+_add_constant_power_factor_contribution!(
+    container::OptimizationContainer,
+    devices::Vector{PSY.MotorLoad},
+    ::Type{<:AbstractLoadFormulation},
+    network_model::NetworkModel,
+) = _add_constant_power_to_balance!(container, ReactivePowerBalance, devices, network_model)
+
 """
 Reactive Power Constraints on Controllable Loads Assume Constant power_factor
 """
