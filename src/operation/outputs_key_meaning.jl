@@ -81,6 +81,9 @@ _has_container_meta(service::PSY.Service, meta::String) =
 _has_coverage_meta(service::Union{UP_RESERVE, PSY.Reserve{PSY.ReserveDown}}, meta::String) =
     _service_coverage_meta(service) == meta
 _has_coverage_meta(::PSY.Service, ::String) = false
+_has_offer_meta(service::S, meta::String, ::Type{S}) where {S <: PSY.Service} =
+    PSY.get_name(service) == meta
+_has_offer_meta(::PSY.Service, ::String, ::Type{<:PSY.Service}) = false
 
 """
 Return the one service of the system of `model` whose meta, as `has_meta` builds it, is the
@@ -164,7 +167,7 @@ function IOM.output_key_meaning(
     return _service_meaning(
         model,
         key,
-        (service, meta) -> service isa S && PSY.get_name(service) == meta,
+        (service, meta) -> _has_offer_meta(service, meta, S),
     )
 end
 
