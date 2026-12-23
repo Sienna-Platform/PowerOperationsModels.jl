@@ -12,9 +12,9 @@ struct MyCustomDeviceFormulation <: IOM.AbstractDeviceFormulation end
 
 ########################### Thermal Generation Formulations ################################
 
-"Supertype of thermal formulations for [`PowerSystems.ThermalGen`](@extref) without commitment variables."
+"Supertype of thermal formulations for [`PowerSystems.ThermalGen`](@extref) without commitment variables ([`ThermalBasicDispatch`](@ref), [`ThermalStandardDispatch`](@ref), [`ThermalCompactDispatch`](@ref), [`ThermalDispatchNoMin`](@ref)). See [Thermal](@ref formulation_library_thermal)."
 abstract type AbstractThermalDispatchFormulation <: AbstractThermalFormulation end
-"Supertype of thermal formulations for [`PowerSystems.ThermalGen`](@extref) with commitment variables."
+"Supertype of thermal formulations for [`PowerSystems.ThermalGen`](@extref) with commitment variables ([`ThermalBasicUnitCommitment`](@ref), [`ThermalStandardUnitCommitment`](@ref), [`ThermalBasicCompactUnitCommitment`](@ref), [`ThermalCompactUnitCommitment`](@ref), [`ThermalMultiStartUnitCommitment`](@ref)). See [Thermal](@ref formulation_library_thermal)."
 abstract type AbstractThermalUnitCommitment <: AbstractThermalFormulation end
 abstract type AbstractStandardUnitCommitment <: AbstractThermalUnitCommitment end
 abstract type AbstractCompactUnitCommitment <: AbstractThermalUnitCommitment end
@@ -367,11 +367,11 @@ DeviceModel(ThermalStandard, ThermalCompactDispatch)
 struct ThermalCompactDispatch <: AbstractThermalDispatchFormulation end
 
 ########################### Logical Generation Unit Formulations ###########################
-"Abstract supertype of formulations for [`PowerSystems.LogicalGenerationUnit`](@extref)."
+"Abstract supertype of formulations for [`PowerSystems.LogicalGenerationUnit`](@extref) ([`AbstractLogicalUnitDispatch`](@ref) and [`AbstractLogicalUnitCommitment`](@ref)). See [Logical Generation Units](@ref formulation_library_logical_generation_units) for concrete formulations."
 abstract type AbstractLogicalUnitFormulation <: AbstractDeviceFormulation end
-"Abstract supertype of [`PowerSystems.LogicalGenerationUnit`](@extref) formulations without commitment variables."
+"Abstract supertype of [`PowerSystems.LogicalGenerationUnit`](@extref) formulations without commitment variables ([`LogicalUnitBasicDispatch`](@ref), [`LogicalUnitStandardDispatch`](@ref)). See [Logical Generation Units](@ref formulation_library_logical_generation_units)."
 abstract type AbstractLogicalUnitDispatch <: AbstractLogicalUnitFormulation end
-"Abstract supertype of [`PowerSystems.LogicalGenerationUnit`](@extref) formulations with commitment variables."
+"Abstract supertype of [`PowerSystems.LogicalGenerationUnit`](@extref) formulations with commitment variables ([`LogicalUnitBasicCommitment`](@ref), [`LogicalUnitStandardCommitment`](@ref)). See [Logical Generation Units](@ref formulation_library_logical_generation_units)."
 abstract type AbstractLogicalUnitCommitment <: AbstractLogicalUnitFormulation end
 
 """
@@ -844,7 +844,7 @@ struct SynchronousCondenserBasicDispatch <: AbstractReactivePowerDeviceFormulati
 
 ########################### Controllable Shunt Formulations ################################
 """
-Abstract supertype for controllable shunt formulations applied to [`PowerSystems.SwitchedAdmittance`](@extref) and [`PowerSystems.FACTSControlDevice`](@extref PowerSystems FACTSControlDevice) devices. Only valid under AC network models; automatically dropped from active-power-only templates via `models_reactive_power`.
+Abstract supertype for controllable shunt formulations applied to [`PowerSystems.SwitchedAdmittance`](@extref) and [`PowerSystems.FACTSControlDevice`](@extref PowerSystems FACTSControlDevice) devices ([`ShuntSusceptanceDispatch`](@ref), [`FixedShuntAdmittance`](@ref); see [Load, Source, SynCon & Shunt](@ref formulation_library_load_source_syncon_shunt)). Only valid under AC network models; automatically dropped from active-power-only templates via `models_reactive_power`.
 """
 abstract type AbstractShuntFormulation <: AbstractDeviceFormulation end
 
@@ -901,6 +901,8 @@ models_reactive_power(::Type{<:AbstractShuntFormulation}) = true
 
 """
 Abstract type for branch formulations (a.k.a. branch models) applied to [`PowerSystems.Branch`](@extref) and [`PowerSystems.AreaInterchange`](@extref) components.
+
+See [AC Branches](@ref formulation_library_ac_branches) for concrete AC branch formulations ([`StaticBranch`](@ref), [`StaticBranchBounds`](@ref), [`StaticBranchUnbounded`](@ref), [`SecurityConstrainedStaticBranch`](@ref)) and [HVDC Branches, Converters & DC Lines](@ref formulation_library_hvdc) for concrete HVDC and DC line formulations.
 
 # Example
 
@@ -1327,7 +1329,7 @@ DeviceModel(InterconnectingConverter, LinearLossConverter)
 struct LinearLossConverter <: AbstractConverterFormulation end
 
 """
-Abstract supertype for [`PowerSystems.InterconnectingConverter`](@extref) formulations with current-dependent quadratic losses under [`VoltageDispatchHVDCNetworkModel`](@ref).
+Abstract supertype for [`PowerSystems.InterconnectingConverter`](@extref) formulations with current-dependent quadratic losses under [`VoltageDispatchHVDCNetworkModel`](@ref) ([`QuadraticLossConverter`](@ref), [`VoltageControlConverter`](@ref); see [HVDC Branches, Converters & DC Lines](@ref formulation_library_hvdc)).
 """
 abstract type AbstractQuadraticLossConverter <: AbstractConverterFormulation end
 
@@ -2279,12 +2281,12 @@ struct StorageDispatchWithReserves <: AbstractStorageFormulation end
 
 ############################ Hybrid System Formulations ###################################
 """
-Abstract supertype for device formulations applied to [`PowerSystems.HybridSystem`](@extref) components.
+Abstract supertype for device formulations applied to [`PowerSystems.HybridSystem`](@extref) components (see [`AbstractHybridFormulationWithReserves`](@ref), [`HybridDispatchWithReserves`](@ref), and [Hybrid](@ref formulation_library_hybrid)).
 """
 abstract type AbstractHybridFormulation <: IOM.AbstractDeviceFormulation end
 
 """
-Abstract supertype for [`PowerSystems.HybridSystem`](@extref) formulations that support participation in ancillary service reserve markets.
+Abstract supertype for [`PowerSystems.HybridSystem`](@extref) formulations that support participation in ancillary service reserve markets ([`HybridDispatchWithReserves`](@ref); see [Hybrid](@ref formulation_library_hybrid)).
 """
 abstract type AbstractHybridFormulationWithReserves <: AbstractHybridFormulation end
 
@@ -2432,7 +2434,7 @@ ServiceModel(OnlineReserve{ReserveUp}, SecurityConstrainedRampReserve; use_slack
 struct SecurityConstrainedRampReserve <: AbstractSecurityConstrainedReservesFormulation end
 
 """
-Abstract type for plant formulations that a [`PlantModel`](@ref) attaches to a [`PowerSystems.PowerPlant`](@extref) supplemental attribute. A plant formulation couples the devices a plant groups; it owns no device of its own.
+Abstract type for plant formulations that a [`PlantModel`](@ref) attaches to a [`PowerSystems.PowerPlant`](@extref) supplemental attribute ([`SharedHRSGHeatBalance`](@ref), [`EqualUnitLoading`](@ref); see [Plants](@ref formulation_library_plants)). A plant formulation couples the devices a plant groups; it owns no device of its own.
 """
 abstract type AbstractPlantFormulation end
 

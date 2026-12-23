@@ -4,6 +4,8 @@
 CurrentModule = PowerOperationsModels
 ```
 
+All feedforward types below subtype `AbstractAffectFeedforward` and can be passed via `feedforwards` on [`DeviceModel`](@ref) or [`ServiceModel`](@ref), or attached to a template with [`attach_feedforward!`](@ref).
+
 ## [Feedforward Summary](@id ff_formulations_table)
 
 | Feedforward                           | Parameter                                                                                                                                                        | Constraint                                                                                            | Effect                                                                                                                                                                                                                                                             |

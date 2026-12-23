@@ -4,7 +4,11 @@
 CurrentModule = PowerOperationsModels
 ```
 
+These abstract supertypes and traits organize dispatch across `PowerOperationsModels` and serve as extension points for custom formulations. For concrete formulations to pass to [`NetworkModel`](@ref), [`DeviceModel`](@ref), [`ServiceModel`](@ref), or [`PlantModel`](@ref), see [Problem Templates & Specifications](@ref) and the Formulation Library.
+
 ## Abstract Network Models
+
+See [Network](@ref formulation_library_network) in the Formulation Library for concrete AC, DC, PTDF, zonal, and HVDC network formulations.
 
 ```@autodocs
 Modules = [PowerOperationsModels.IOM]
@@ -23,6 +27,8 @@ AbstractIVRNetworkModel
 ```
 
 ## Abstract Device, Plant & Service Formulations
+
+See the Formulation Library ([Thermal](@ref formulation_library_thermal), [Logical Generation Units](@ref formulation_library_logical_generation_units), [Renewable](@ref formulation_library_renewable), [Hydro](@ref formulation_library_hydro), [Storage](@ref formulation_library_storage), [Hybrid](@ref formulation_library_hybrid), [Load, Source, SynCon & Shunt](@ref formulation_library_load_source_syncon_shunt), [AC Branches](@ref formulation_library_ac_branches), [HVDC Branches, Converters & DC Lines](@ref formulation_library_hvdc), [Plants](@ref formulation_library_plants), and [Services](@ref formulation_library_services)) for concrete subtypes.
 
 ```@autodocs
 Modules = [PowerOperationsModels.IOM]

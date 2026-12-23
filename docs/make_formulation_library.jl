@@ -201,7 +201,7 @@ function _write_formulation_family_page(
         print(
             io,
             """
-            # $(category_name)
+            # [$(category_name)](@id formulation_library_$(slug))
 
             ```@meta
             CurrentModule = PowerOperationsModels

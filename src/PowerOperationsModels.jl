@@ -96,13 +96,13 @@ import InfrastructureOptimizationModels:
     AbstractServiceFormulation,
     AbstractHVDCNetworkModel
 
-"Supertype of the thermal generator formulations."
+"Supertype of the thermal generator formulations ([`AbstractThermalUnitCommitment`](@ref) and [`AbstractThermalDispatchFormulation`](@ref)). See [Thermal](@ref formulation_library_thermal) for concrete formulations."
 abstract type AbstractThermalFormulation <: AbstractDeviceFormulation end
-"Supertype of the renewable generator formulations."
+"Supertype of the renewable generator formulations ([`RenewableFullDispatch`](@ref), [`RenewableConstantPowerFactor`](@ref)). See [Renewable](@ref formulation_library_renewable)."
 abstract type AbstractRenewableFormulation <: AbstractDeviceFormulation end
-"Supertype of the load formulations."
+"Supertype of the load formulations ([`StaticPowerLoad`](@ref), [`PowerLoadInterruption`](@ref), [`PowerLoadDispatch`](@ref), [`PowerLoadShift`](@ref)). See [Load, Source, SynCon & Shunt](@ref formulation_library_load_source_syncon_shunt)."
 abstract type AbstractLoadFormulation <: AbstractDeviceFormulation end
-"Supertype of the reserve service formulations."
+"Supertype of the reserve service formulations (e.g., [`RangeReserve`](@ref), [`StepwiseCostReserve`](@ref), [`RampReserve`](@ref), [`NonSpinningReserve`](@ref), [`GroupRangeReserve`](@ref), [`GroupStepwiseCostReserve`](@ref), [`SecurityConstrainedContingencyReserve`](@ref), [`SecurityConstrainedRampReserve`](@ref)). See [Services](@ref formulation_library_services)."
 abstract type AbstractReservesFormulation <: AbstractServiceFormulation end
 
 #################################################################################
