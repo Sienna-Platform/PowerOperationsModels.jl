@@ -14,7 +14,7 @@
     @test get_network_source(network_model) === source
     @test !isnothing(get_network_data(network_model))
 
-    copied = IOM._deepcopy_template(built_template)
+    copied = IOM.copy_template(built_template)
     copied_network_model = get_network_model(copied)
     @test copied_network_model !== network_model
     @test get_network_source(copied_network_model) === source
@@ -35,7 +35,6 @@ end
     @test IOM.get_duals(network_model) == [CopperPlateBalanceConstraint]
     @test isnothing(IOM.get_subsystem(network_model))
     @test IOM.get_use_slacks(network_model)
-    @test IOM.component_for_network_dual(network_model) === PSY.ACBus
 end
 
 @testset "NetworkModel construction" begin

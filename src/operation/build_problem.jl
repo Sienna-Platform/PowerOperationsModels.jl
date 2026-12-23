@@ -274,6 +274,8 @@ function build_problem!(
             ModelConstructStage(),
         )
         construct_hvdc_network!(container, sys, transmission_model, hvdc_model, template)
+        # After the HVDC network: a balance constraint can have both AC and DC bus rows.
+        add_constraint_dual!(container, sys, transmission_model)
         @debug "Problem size:" get_problem_size(container) _group =
             LOG_GROUP_OPTIMIZATION_CONTAINER
     end

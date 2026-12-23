@@ -48,6 +48,34 @@
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 end
 
+@testset "Network duals cover the AC and DC bus balances" begin
+    sys = build_system(PSISystems, "sys10_pjm_ac_dc")
+    template = PowerOperationsProblemTemplate(
+        NetworkModel(DCPNetwork; duals = [NodalBalanceActiveConstraint]),
+    )
+    set_device_model!(template, ThermalStandard, ThermalStandardUnitCommitment)
+    set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    set_device_model!(template, DeviceModel(Line, StaticBranch))
+    set_device_model!(template, DeviceModel(InterconnectingConverter, LosslessConverter))
+    set_device_model!(template, DeviceModel(TModelHVDCLine, LosslessLine))
+    set_hvdc_network_formulation!(template, TransportHVDCNetwork)
+    model = DecisionModel(
+        template, sys;
+        name = "UC", optimizer = HiGHS_optimizer, horizon = _SHORT_HORIZON,
+    )
+    @test build!(model; output_dir = mktempdir()) == IOM.ModelBuildStatus.BUILT
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    container = IOM.get_optimization_container(model)
+    for bus_type in (PSY.ACBus, PSY.DCBus)
+        key = IOM.ConstraintKey(NodalBalanceActiveConstraint, bus_type)
+        dual = IOM.get_duals(container)[key]
+        @test axes(dual) == axes(IOM.get_constraint(container, key))
+        @test all(isfinite, dual.data)
+        @test any(!iszero, dual.data)
+    end
+end
+
 function _generate_test_hvdc_sys()
     sys = build_system(PSISystems, "sys10_pjm_ac_dc")
     th_names_2 = ["Alta-2", "Sundance-2", "Park City-2", "Solitude-2", "Brighton-2"]

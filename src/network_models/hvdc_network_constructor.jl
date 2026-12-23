@@ -22,8 +22,6 @@ function construct_hvdc_network!(
         transmission_model,
         hvdc_model,
     )
-    # TODO: duals
-    #add_constraint_dual!(container, sys, hvdc_model)
     return
 end
 
@@ -41,7 +39,5 @@ function construct_hvdc_network!(
         transmission_model,
         hvdc_model,
     )
-    # TODO: duals
-    #add_constraint_dual!(container, sys, hvdc_model)
     return
 end

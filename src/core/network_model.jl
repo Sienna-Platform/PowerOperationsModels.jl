@@ -96,7 +96,7 @@ mutable struct NetworkModel{T <: AbstractNetworkFormulation} <: IOM.AbstractNetw
         attributes = Dict{String, Any}(),
     ) where {T <: AbstractNetworkFormulation}
         _check_network_formulation(T)
-        IOM._check_slack_penalty(slack_penalty)
+        check_slack_penalty(slack_penalty)
         new{T}(
             use_slacks,
             slack_penalty,
@@ -122,7 +122,6 @@ get_network_data(m::NetworkModel) = m.network_data
 IOM.get_duals(m::NetworkModel) = m.duals
 IOM.get_attributes(m::NetworkModel) = m.attributes
 IOM.get_attribute(m::NetworkModel, key::String) = get(m.attributes, key, nothing)
-IOM.component_for_network_dual(::NetworkModel) = PSY.ACBus
 
 """The network matrix derived during instantiation."""
 function get_network_matrix end

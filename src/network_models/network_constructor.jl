@@ -336,7 +336,6 @@ function _construct_copper_plate_model!(
     end
     add_constraints!(container, CopperPlateBalanceConstraint, sys, model)
     add_constraints!(container, NetInterchangeConstraint, sys, model)
-    add_constraint_dual!(container, sys, model)
     return
 end
 
@@ -393,7 +392,6 @@ function _construct_voltage_network!(
     if reactive
         add_constraints!(container, NodalBalanceReactiveConstraint, sys, model)
     end
-    add_constraint_dual!(container, sys, model)
     return
 end
 
@@ -419,7 +417,6 @@ function construct_network!(
         add_to_objective_function!(container, sys, model)
     end
     add_constraints!(container, NodalBalanceActiveConstraint, sys, model)
-    add_constraint_dual!(container, sys, model)
     return
 end
 
@@ -449,7 +446,6 @@ function construct_network!(
     add_zip_voltage_magnitude!(container, sys, model)
     add_constraints!(container, NodalBalanceActiveConstraint, sys, model)
     add_constraints!(container, NodalBalanceReactiveConstraint, sys, model)
-    add_constraint_dual!(container, sys, model)
     return
 end
 
@@ -466,7 +462,6 @@ function construct_network!(
     add_constraints!(container, ReferenceBusConstraint, sys, model)
     add_constraints!(container, NodalBalanceActiveConstraint, sys, model)
     add_constraints!(container, NodalBalanceReactiveConstraint, sys, model)
-    add_constraint_dual!(container, sys, model)
     return
 end
 

@@ -185,7 +185,6 @@ import InfrastructureOptimizationModels:
     get_pwl_offset_multipliers,
     has_pwl_offset,
     add_constraint_dual!,
-    assign_dual_variable!,
     _calculate_dual_variable_value!,
     add_dual_container!,
     variable_cost,
