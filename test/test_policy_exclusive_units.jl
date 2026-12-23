@@ -266,6 +266,17 @@ end
         _exclusive_template((without_alta,)),
     )
 
+    # FixedOutput ignores feedforwards.
+    fixed = DeviceModel(
+        PSY.ThermalStandard, FixedOutput;
+        feedforwards = [_on_status_feedforward(PSY.ThermalStandard)],
+    )
+    refused(
+        "Park City of MutuallyExclusiveUnits cc is under FixedOutput",
+        _exclusive_system(; logical = ["Alta"]),
+        _exclusive_template((_logical_model(LogicalUnitBasicCommitment), fixed)),
+    )
+
     # The system refuses a second set with the same name.
     repeated = ("cc" => ["Alta", "Park City"], "cc" => ["Alta", "Solitude"])
     @test_throws ArgumentError _exclusive_system(repeated)

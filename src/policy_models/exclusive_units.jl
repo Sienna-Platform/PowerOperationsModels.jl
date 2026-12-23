@@ -34,9 +34,10 @@ function exclusive_member_problem(
         return "is not selected by its DeviceModel (device filter or subsystem)"
     elseif !is_must_run(member) &&
            !IOM.uses_commitment_formulation(formulation) &&
-           !has_semicontinuous_feedforward(model)
+           (formulation === FixedOutput || !has_semicontinuous_feedforward(model))
         return "is under $(nameof(formulation)), which does not decide its on status. " *
-               "Use a unit commitment formulation or a SemiContinuousFeedforward"
+               "Use a unit commitment formulation, or a dispatch formulation with a " *
+               "SemiContinuousFeedforward"
     end
     return ""
 end

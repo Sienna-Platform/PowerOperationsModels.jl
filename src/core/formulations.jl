@@ -534,9 +534,9 @@ What each member adds to the row of its set:
     `OnStatusParameter`.
 
 Validation refuses a member with no `DeviceModel`, one that its `DeviceModel` does not
-select, and one under a dispatch formulation or `FixedOutput` with no
-`SemiContinuousFeedforward`, unless it is must-run. The build fails when
-two must-run members are in service at the same step.
+select, and, unless it is must-run, one under `FixedOutput` or under a dispatch formulation
+with no `SemiContinuousFeedforward`. The build fails when two must-run members are in service
+at the same step.
 
 A set with fewer than two available members has no row. Neither has a set where no member
 has a commitment variable, because its on statuses are decided elsewhere.
