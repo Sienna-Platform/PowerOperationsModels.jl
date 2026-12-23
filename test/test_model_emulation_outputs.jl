@@ -13,7 +13,7 @@ _row_labels(a, model_name, axis_name) =
     path = mktempdir(; cleanup = true)
     sys = PSB.build_system(PSITestSystems, "c_sys5"; add_single_time_series = true)
     template = get_thermal_dispatch_template_network(
-        NetworkModel(CopperPlateNetworkModel; duals = [CopperPlateBalanceConstraint]),
+        NetworkModel(CopperPlateNetwork; duals = [CopperPlateBalanceConstraint]),
     )
     model = EmulationModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; executions = 2, output_dir = path) == IOM.ModelBuildStatus.BUILT

@@ -98,7 +98,7 @@ function _cc_template_with_plant(plant::PlantModel)
 end
 
 function _cc_dispatch_template(formulation; exhaust = "piecewise")
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, PSY.PowerLoad, StaticPowerLoad)
     set_device_model!(template, PSY.ThermalStandard, formulation)
     set_plant_model!(template, _cc_plant(exhaust))
@@ -463,7 +463,7 @@ end
 
 @testset "Combined cycle piecewise exhaust returns finite duals" begin
     template = PowerOperationsProblemTemplate(
-        NetworkModel(CopperPlateNetworkModel; duals = [CopperPlateBalanceConstraint]),
+        NetworkModel(CopperPlateNetwork; duals = [CopperPlateBalanceConstraint]),
     )
     set_device_model!(template, PSY.PowerLoad, StaticPowerLoad)
     set_device_model!(template, PSY.ThermalStandard, ThermalBasicUnitCommitment)
@@ -693,7 +693,7 @@ end
         ),
     ]
     # Members the template does not build, or builds without a power variable.
-    no_thermal_model = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    no_thermal_model = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(no_thermal_model, PSY.PowerLoad, StaticPowerLoad)
     set_plant_model!(no_thermal_model, _cc_plant("max_load"))
     filtered = _cc_dispatch_template(ThermalBasicDispatch)
@@ -780,7 +780,7 @@ end
 end
 
 @testset "Combined cycle under a compact unit commitment" begin
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, PSY.PowerLoad, StaticPowerLoad)
     set_device_model!(template, PSY.ThermalStandard, ThermalCompactUnitCommitment)
     set_plant_model!(template, PSY.CombinedCycleBlock, SharedHRSGHeatBalance)

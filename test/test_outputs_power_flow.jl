@@ -25,7 +25,7 @@ the model. Throw if the build or the solve fails.
 """
 function _pfo_solved_model()
     template = get_template_dispatch_with_network(
-        NetworkModel(PTDFNetworkModel);
+        NetworkModel(PTDFNetwork);
         evaluations = power_flow_evaluations(_PFO_POWER_FLOW),
     )
     model = DecisionModel(

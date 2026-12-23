@@ -9,14 +9,14 @@ _step_hours(step::Dates.Period) = Dates.value(Dates.Millisecond(step)) / 3_600_0
 # Every thermal capped at zero, so the balance slack carries the whole load.
 function _balance_slack_model(
     sys_name::String;
-    slack_penalty::Float64 = IOM.BALANCE_SLACK_COST,
+    slack_penalty::Float64 = POM.BALANCE_SLACK_COST,
 )
     sys = PSB.build_system(PSITestSystems, sys_name)
     for g in PSY.get_components(PSY.ThermalStandard, sys)
         PSY.set_active_power_limits!(g, (min = 0.0 * u"SU", max = 0.0 * u"SU"))
     end
     net = NetworkModel(
-        CopperPlateNetworkModel;
+        CopperPlateNetwork;
         use_slacks = true,
         slack_penalty = slack_penalty,
         duals = [CopperPlateBalanceConstraint],
@@ -36,7 +36,7 @@ function _capped_branch_model(
 )
     sys = PSB.build_system(PSITestSystems, sys_name)
     foreach(l -> PSY.set_rating!(l, 1e-3 * u"SU"), PSY.get_components(PSY.Line, sys))
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(
         template,
         DeviceModel(
@@ -61,7 +61,7 @@ end
         dt = _step_hours(step)
         @test IOM.get_resolution_in_hours(container) == dt
         obj = JuMP.objective_function(IOM.get_jump_model(container))
-        expected = IOM.BALANCE_SLACK_COST * dt
+        expected = POM.BALANCE_SLACK_COST * dt
         for S in (SystemBalanceSlackUp, SystemBalanceSlackDown)
             slack = IOM.get_variable(container, S, PSY.System)
             @test all(JuMP.coefficient(obj, v) == expected for v in slack)
@@ -70,7 +70,7 @@ end
         up = IOM.get_variable(container, SystemBalanceSlackUp, PSY.System)
         @test all(JuMP.value(v) > 1e-6 for v in up)
         balance = IOM.get_constraint(container, CopperPlateBalanceConstraint, PSY.System)
-        @test all(abs(JuMP.dual(c)) / dt ≈ IOM.BALANCE_SLACK_COST for c in balance)
+        @test all(abs(JuMP.dual(c)) / dt ≈ POM.BALANCE_SLACK_COST for c in balance)
     end
 end
 
@@ -156,7 +156,7 @@ end
     end
 
     sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
     device_model = DeviceModel(
         PSY.ThermalStandard,
         ThermalStandardUnitCommitment;
@@ -187,7 +187,7 @@ function _feedforward_slack_coefs(sys_name::String, formulation, var)
         ),
     )
     sys = PSB.build_system(PSITestSystems, sys_name)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
     mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
     container = IOM.get_optimization_container(model)
     slack = IOM.get_variable(
@@ -207,7 +207,7 @@ end
         @test IOM.get_resolution(container) == Dates.Millisecond(step)
         dt = _step_hours(step)
         @test IOM.get_resolution_in_hours(container) == dt
-        @test all(c == IOM.BALANCE_SLACK_COST * dt for c in coefs)
+        @test all(c == POM.BALANCE_SLACK_COST * dt for c in coefs)
     end
 end
 

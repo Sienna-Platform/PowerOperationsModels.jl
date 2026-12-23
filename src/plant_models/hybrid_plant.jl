@@ -288,7 +288,7 @@ end
 
 "The system balance a bus belongs to: its area under an area model, else its subnetwork."
 function balance_region(
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
     bus::PSY.ACBus,
 )
     number = PNM.get_mapped_bus_number(get_network_reduction(network_model), bus)
@@ -303,9 +303,9 @@ function balance_region(
         ),
     )
 end
-balance_region(::NetworkModel{AreaBalanceNetworkModel}, bus::PSY.ACBus) =
+balance_region(::NetworkModel{AreaBalanceNetwork}, bus::PSY.ACBus) =
     PSY.get_name(PSY.get_area(bus))
-balance_region(::NetworkModel{AreaPTDFNetworkModel}, bus::PSY.ACBus) =
+balance_region(::NetworkModel{AreaPTDFNetwork}, bus::PSY.ACBus) =
     PSY.get_name(PSY.get_area(bus))
 
 """
@@ -318,7 +318,7 @@ function check_members_in_region(
     plant::PSY.HybridPowerPlant,
     bus::PSY.ACBus,
     members::Vector,
-) where {T <: AbstractNetworkModel}
+) where {T <: AbstractNetworkFormulation}
     region = balance_region(network_model, bus)
     for member in members
         member_bus = PSY.get_bus(member)
@@ -350,7 +350,7 @@ end
 function check_plant_reactive_limits(
     ::NetworkModel{T},
     plant::PSY.HybridPowerPlant,
-) where {T <: AbstractNetworkModel}
+) where {T <: AbstractNetworkFormulation}
     limits = PSY.get_reactive_power_limits(plant)
     if network_has_reactive_power(T) && !isnothing(limits)
         throw(

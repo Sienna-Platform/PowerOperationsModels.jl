@@ -12,7 +12,7 @@ function IOM.DecisionModel(
     sys::PSY.System;
     name = nothing,
     kwargs...,
-) where {T <: AbstractNetworkModel}
+) where {T <: AbstractNetworkFormulation}
     settings = IOM.Settings(sys; kwargs...)
     available_resolutions = PSY.get_time_series_resolutions(sys)
     if length(available_resolutions) == 1
@@ -78,7 +78,7 @@ function IOM.DecisionModel(::Type{MockOperationProblem}; name = nothing, kwargs.
         horizon = get(kwargs, :horizon, Hour(24)),
         resolution = get(kwargs, :resolution, Hour(1)))
     return DecisionModel{MockOperationProblem}(
-        PowerOperationsProblemTemplate(CopperPlateNetworkModel),
+        PowerOperationsProblemTemplate(CopperPlateNetwork),
         sys,
         settings,
         nothing;
@@ -106,7 +106,7 @@ function IOM.EmulationModel(::Type{MockEmulationProblem}; name = nothing, kwargs
         horizon = get(kwargs, :resolution, Hour(1)),
         resolution = get(kwargs, :resolution, Hour(1)))
     return EmulationModel{MockEmulationProblem}(
-        PowerOperationsProblemTemplate(CopperPlateNetworkModel),
+        PowerOperationsProblemTemplate(CopperPlateNetwork),
         sys,
         settings,
         nothing;
@@ -195,7 +195,7 @@ function _mock_prepare!(
     # bus through `get_mapped_bus_number(network_reduction, ...)`, so the network model
     # must carry a reduction. The mock applies none, so use the identity reduction.
     mock_ybus = PNM.Ybus(IOM.get_system(problem))
-    IOM.set_network_data!(
+    POM.set_network_data!(
         IOM.get_network_model(template),
         POM.YbusNetworkData(
             mock_ybus,

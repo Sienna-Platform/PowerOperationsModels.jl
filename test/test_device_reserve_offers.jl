@@ -894,7 +894,7 @@ end
         )
     end
 
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, ThermalStandard, ThermalStandardUnitCommitment)
     set_device_model!(
@@ -970,7 +970,7 @@ function _offline_hourly_model(
     )
     ts_names = POM.get_default_time_series_names(ThermalStandard, formulation)
     ts_names[ActivePowerTimeSeriesParameter] = "max_active_power"
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(
         template,
@@ -1069,7 +1069,7 @@ function _offline_shutdown_model(attributes::Dict{String, Any}; mustrun::Bool = 
         g = first(g for g in get_components(ThermalStandard, sys) if g !== offunit)
         PSY.set_commitment_mode!(g, PSY.CommitmentModes.MUST_RUN)
     end
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
     set_service_model!(
@@ -1561,7 +1561,7 @@ function _hydro_offline_model(
     )
     add_service!(sys, offline_reserve, PSY.Device[hydro])
     # `get_thermal_standard_uc_template()` with the thermal formulation swappable.
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, ThermalStandard, thermal)
     set_device_model!(template, HydroDispatch, HydroCommitmentRunOfRiver)

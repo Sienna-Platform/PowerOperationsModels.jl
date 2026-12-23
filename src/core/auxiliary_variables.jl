@@ -23,7 +23,7 @@ struct DCLineLosses <: AuxVariableType end
 Active power consumed by a ZIP load at the solved bus voltage, `P0 * (c + z*|V|^2 + i*|V|)`,
 with `P0` the `ActivePowerTimeSeriesParameter` load and `c`, `z`, `i` its constant power,
 impedance and current fractions. Computed after the solve under `StaticPowerLoad` in
-`ACPNetworkModel`, `ACRNetworkModel` and `IVRNetworkModel`. Positive for consumption.
+`ACPNetwork`, `ACRNetwork` and `IVRNetwork`. Positive for consumption.
 """
 struct ZipLoadActivePower <: AuxVariableType end
 

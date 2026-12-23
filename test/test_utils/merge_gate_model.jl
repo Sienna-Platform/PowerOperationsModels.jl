@@ -135,7 +135,7 @@ end
 "Return the template of the merge-gate model."
 function merge_gate_template()
     network = NetworkModel(
-        PTDFNetworkModel;
+        PTDFNetwork;
         network_source = SystemNetworkSource([
             PNM.RadialReduction(),
             PNM.DegreeTwoReduction(),

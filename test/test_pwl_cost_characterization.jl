@@ -895,7 +895,7 @@ end
         template,
         DeviceModel(
             Source,
-            ImportExportSourceModel;
+            ImportExportSourceDispatch;
             attributes = Dict("reservation" => false),
         ),
     )
@@ -1070,7 +1070,7 @@ function _set_plain_cost!(comp, curve)
 end
 
 function _plain_model(sys, device_models)
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     for (D, F) in device_models
         set_device_model!(template, D, F)

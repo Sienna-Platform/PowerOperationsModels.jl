@@ -297,7 +297,7 @@ function construct_plant!(
     ::ArgumentConstructStage,
     model::HybridPlantModel,
     devices_template::DevicesModelContainer,
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 )
     plants = sorted_hybrid_plants(sys)
     if isempty(plants)
@@ -316,7 +316,7 @@ function construct_plant!(
     ::ModelConstructStage,
     model::HybridPlantModel,
     devices_template::DevicesModelContainer,
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 )
     plants = sorted_hybrid_plants(sys)
     if isempty(plants)

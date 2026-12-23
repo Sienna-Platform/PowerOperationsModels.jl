@@ -1,7 +1,7 @@
 @testset "Duals + solver SOS2 constraints error at build time" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_pwl_ed_nonconvex")
     template = PowerOperationsProblemTemplate(
-        NetworkModel(CopperPlateNetworkModel; duals = [CopperPlateBalanceConstraint]),
+        NetworkModel(CopperPlateNetwork; duals = [CopperPlateBalanceConstraint]),
     )
     set_device_model!(template, ThermalStandard, ThermalStandardDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
@@ -17,7 +17,7 @@ end
 
 @testset "Duals + solver SOS2 constraints non-vacuity: SOS2 is actually present without duals" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_pwl_ed_nonconvex")
-    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
     set_device_model!(template, ThermalStandard, ThermalStandardDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
@@ -36,7 +36,7 @@ end
 @testset "Duals on a binary MILP without SOS constraints still builds" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
     template = PowerOperationsProblemTemplate(
-        NetworkModel(CopperPlateNetworkModel; duals = [CopperPlateBalanceConstraint]),
+        NetworkModel(CopperPlateNetwork; duals = [CopperPlateBalanceConstraint]),
     )
     set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
@@ -66,7 +66,7 @@ end
 
     template = PowerOperationsProblemTemplate(
         NetworkModel(
-            PTDFNetworkModel;
+            PTDFNetwork;
             duals = [CopperPlateBalanceConstraint],
         ),
     )
@@ -85,7 +85,7 @@ end
             ),
         ),
     )
-    set_hvdc_network_model!(template, VoltageDispatchHVDCNetworkModel)
+    set_hvdc_network_formulation!(template, VoltageDispatchHVDCNetwork)
     model = DecisionModel(
         template,
         sys;

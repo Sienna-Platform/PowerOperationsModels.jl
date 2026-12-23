@@ -4,7 +4,7 @@ function construct_plant!(
     ::ArgumentConstructStage,
     ::PlantModel{PSY.CombinedCycleBlock, SharedHRSGHeatBalance},
     devices_template::DevicesModelContainer,
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 )
     blocks = resolve_combined_cycle_blocks(sys, devices_template)
     add_heat_allocation_variables!(container, blocks)
@@ -18,7 +18,7 @@ function construct_plant!(
     ::ModelConstructStage,
     model::PlantModel{PSY.CombinedCycleBlock, SharedHRSGHeatBalance},
     devices_template::DevicesModelContainer,
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 )
     blocks = resolve_combined_cycle_blocks(sys, devices_template)
     isempty(blocks) && return

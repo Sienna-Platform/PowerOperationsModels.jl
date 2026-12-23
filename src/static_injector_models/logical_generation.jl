@@ -74,7 +74,7 @@ function add_to_expression!(
     U <: OnStatusParameter,
     V <: PSY.LogicalGenerationUnit,
     W <: AbstractDeviceFormulation,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     _add_onstatus_parameter_to_balance!(container, T, U, devices, network_model, model)
     return
@@ -87,7 +87,7 @@ function add_to_expression!(
     ::Type{U},
     devices::Vector{V},
     model::DeviceModel{V, W},
-    network_model::NetworkModel{CopperPlateNetworkModel},
+    network_model::NetworkModel{CopperPlateNetwork},
 ) where {
     T <: ActivePowerBalance,
     U <: OnStatusParameter,
@@ -733,7 +733,7 @@ function add_constraints!(
 ) where {
     V <: PSY.LogicalGenerationUnit,
     W <: AbstractLogicalUnitDispatch,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     if !has_semicontinuous_feedforward(model, U)
         add_range_constraints!(container, T, U, devices, model, X)
@@ -750,7 +750,7 @@ function add_constraints!(
 ) where {
     V <: PSY.LogicalGenerationUnit,
     W <: AbstractLogicalUnitCommitment,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     if !has_semicontinuous_feedforward(model, U)
         add_semicontinuous_range_constraints!(container, T, U, devices, model, X)
@@ -767,7 +767,7 @@ function add_constraints!(
 ) where {
     V <: PSY.LogicalGenerationUnit,
     W <: AbstractLogicalUnitCommitment,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     add_parameterized_upper_bound_range_constraints(
         container,
@@ -789,7 +789,7 @@ function add_constraints!(
 ) where {
     V <: PSY.LogicalGenerationUnit,
     W <: AbstractLogicalUnitCommitment,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     has_container_key(container, CommitmentStatusTimeSeriesParameter, V) || return
     add_parameterized_lower_bound_range_constraints(
@@ -812,7 +812,7 @@ function add_constraints!(
 ) where {
     V <: PSY.LogicalGenerationUnit,
     W <: AbstractLogicalUnitCommitment,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     has_container_key(container, OperationalStatusTimeSeriesParameter, V) || return
     add_parameterized_upper_bound_range_constraints(
@@ -890,7 +890,7 @@ function add_constraints!(
 ) where {
     U <: PSY.LogicalGenerationUnit,
     V <: AbstractLogicalUnitCommitment,
-    W <: AbstractNetworkModel,
+    W <: AbstractNetworkFormulation,
 }
     add_semicontinuous_ramp_constraints!(
         container,
@@ -913,7 +913,7 @@ function add_constraints!(
 ) where {
     U <: PSY.LogicalGenerationUnit,
     V <: AbstractLogicalUnitDispatch,
-    W <: AbstractNetworkModel,
+    W <: AbstractNetworkFormulation,
 }
     _add_status_gated_ramp_constraints!(container, T, devices, model, W)
     return

@@ -46,7 +46,7 @@ function construct_device!(
     ::ArgumentConstructStage,
     model::DeviceModel{H, FixedOutput},
     network_model::NetworkModel{S},
-) where {H <: PSY.HydroGen, S <: AbstractNetworkModel}
+) where {H <: PSY.HydroGen, S <: AbstractNetworkFormulation}
     devices = get_device_cache(model)
 
     add_parameters!(container, ActivePowerTimeSeriesParameter, devices, model)
@@ -72,9 +72,9 @@ function construct_device!(
     ::ModelConstructStage,
     ::DeviceModel{H, FixedOutput},
     ::NetworkModel{S},
-) where {H <: PSY.HydroGen, S <: AbstractNetworkModel}
+) where {H <: PSY.HydroGen, S <: AbstractNetworkFormulation}
     # FixedOutput doesn't add any constraints to the model. This function covers
-    # AbstractNetworkModel and AbstractActivePowerModel
+    # AbstractNetworkFormulation and AbstractActivePowerNetwork
     return
 end
 
@@ -84,7 +84,7 @@ function construct_device!(
     ::ArgumentConstructStage,
     model::DeviceModel{H, FixedOutput},
     network_model::NetworkModel{S},
-) where {H <: PSY.HydroGen, S <: AbstractActivePowerModel}
+) where {H <: PSY.HydroGen, S <: AbstractActivePowerNetwork}
     devices = get_device_cache(model)
 
     add_parameters!(container, ActivePowerTimeSeriesParameter, devices, model)
@@ -164,7 +164,7 @@ function construct_device!(
 ) where {
     H <: PSY.HydroGen,
     D <: AbstractHydroDispatchFormulation,
-    S <: AbstractNetworkModel,
+    S <: AbstractNetworkFormulation,
 }
     devices = get_device_cache(model)
 
@@ -245,7 +245,7 @@ function construct_device!(
 ) where {
     H <: PSY.HydroGen,
     D <: AbstractHydroDispatchFormulation,
-    S <: AbstractNetworkModel,
+    S <: AbstractNetworkFormulation,
 }
     devices = get_device_cache(model)
 
@@ -320,7 +320,7 @@ function construct_device!(
 ) where {
     H <: PSY.HydroGen,
     D <: AbstractHydroDispatchFormulation,
-    S <: AbstractActivePowerModel,
+    S <: AbstractActivePowerNetwork,
 }
     devices = get_device_cache(model)
 
@@ -389,7 +389,7 @@ function construct_device!(
     ::ArgumentConstructStage,
     model::DeviceModel{H, D},
     network_model::NetworkModel{S},
-) where {H <: PSY.HydroGen, D <: HydroCommitmentRunOfRiver, S <: AbstractNetworkModel}
+) where {H <: PSY.HydroGen, D <: HydroCommitmentRunOfRiver, S <: AbstractNetworkFormulation}
     devices = get_device_cache(model)
 
     add_variables!(
@@ -481,7 +481,7 @@ function construct_device!(
 ) where {
     H <: PSY.HydroGen,
     D <: HydroCommitmentRunOfRiver,
-    S <: AbstractActivePowerModel,
+    S <: AbstractActivePowerNetwork,
 }
     devices = get_device_cache(model)
 
@@ -551,7 +551,7 @@ function _add_hydro_commitment_run_of_river_constraints!(
     model::DeviceModel{H, D},
     network_model::NetworkModel{S},
     devices,
-) where {H <: PSY.HydroGen, D <: HydroCommitmentRunOfRiver, S <: AbstractNetworkModel}
+) where {H <: PSY.HydroGen, D <: HydroCommitmentRunOfRiver, S <: AbstractNetworkFormulation}
     if has_service_model(model)
         add_to_expression!(
             container,
@@ -618,7 +618,7 @@ function construct_device!(
 ) where {
     H <: PSY.HydroGen,
     D <: HydroCommitmentRunOfRiver,
-    S <: AbstractNetworkModel,
+    S <: AbstractNetworkFormulation,
 }
     devices = get_device_cache(model)
     _maybe_add_reactive_power_constraints!(
@@ -640,11 +640,11 @@ function construct_device!(
 end
 
 ################################################################################################
-############################ HydroEnergyModelReservoir #########################################
+############################ HydroReservoirEnergy #########################################
 ################################################################################################
 
 """
-Construct model for [`PowerSystems.HydroReservoir`](@extref) with [`HydroEnergyModelReservoir`](@ref) Formulation
+Construct model for [`PowerSystems.HydroReservoir`](@extref) with [`HydroReservoirEnergy`](@ref) Formulation
 """
 function construct_device!(
     container::OptimizationContainer,
@@ -654,12 +654,12 @@ function construct_device!(
     network_model::NetworkModel{S},
 ) where {
     H <: PSY.HydroReservoir,
-    D <: HydroEnergyModelReservoir,
-    S <: AbstractNetworkModel,
+    D <: HydroReservoirEnergy,
+    S <: AbstractNetworkFormulation,
 }
     devices = get_device_cache(model)
     _check_spillage_sources(devices, model)
-    T = HydroEnergyModelReservoir
+    T = HydroReservoirEnergy
     add_variables!(
         container,
         EnergyVariable,
@@ -732,15 +732,15 @@ function construct_device!(
     network_model::NetworkModel{S},
 ) where {
     H <: PSY.HydroReservoir,
-    D <: HydroEnergyModelReservoir,
-    S <: AbstractNetworkModel,
+    D <: HydroReservoirEnergy,
+    S <: AbstractNetworkFormulation,
 }
     devices = get_device_cache(model)
 
     add_initial_condition!(
         container,
         devices,
-        HydroEnergyModelReservoir(),
+        HydroReservoirEnergy(),
         InitialEnergyLevel(),
     )
     # Update expressions that depend on turbine variables
@@ -811,7 +811,7 @@ function construct_device!(
 ) where {
     H <: PSY.HydroTurbine,
     D <: HydroTurbineEnergyDispatch,
-    S <: AbstractNetworkModel,
+    S <: AbstractNetworkFormulation,
 }
     # why is there no add_parameters here?
     devices = get_device_cache(model)
@@ -890,7 +890,7 @@ function construct_device!(
 ) where {
     H <: PSY.HydroTurbine,
     D <: HydroTurbineEnergyDispatch,
-    S <: AbstractNetworkModel,
+    S <: AbstractNetworkFormulation,
 }
     devices = get_device_cache(model)
 
@@ -961,7 +961,7 @@ function construct_device!(
 ) where {
     H <: PSY.HydroTurbine,
     D <: HydroTurbineEnergyDispatch,
-    S <: AbstractActivePowerModel,
+    S <: AbstractActivePowerNetwork,
 }
     devices = get_device_cache(model)
 
@@ -1031,7 +1031,7 @@ function construct_device!(
 ) where {
     H <: PSY.HydroTurbine,
     D <: HydroTurbineEnergyCommitment,
-    S <: AbstractNetworkModel,
+    S <: AbstractNetworkFormulation,
 }
     devices = get_device_cache(model)
 
@@ -1114,7 +1114,7 @@ function construct_device!(
 ) where {
     H <: PSY.HydroTurbine,
     D <: HydroTurbineEnergyCommitment,
-    S <: AbstractNetworkModel,
+    S <: AbstractNetworkFormulation,
 }
     devices = get_device_cache(model)
 
@@ -1183,7 +1183,7 @@ function construct_device!(
 ) where {
     H <: PSY.HydroTurbine,
     D <: HydroTurbineEnergyCommitment,
-    S <: AbstractActivePowerModel,
+    S <: AbstractActivePowerNetwork,
 }
     devices = get_device_cache(model)
 
@@ -1251,7 +1251,7 @@ end
 function _add_water_target_arguments!(
     container::OptimizationContainer,
     devices,
-    model::DeviceModel{H, HydroWaterModelReservoir},
+    model::DeviceModel{H, HydroReservoirWater},
     kind::ReservoirLevelKind,
 ) where {H <: PSY.HydroReservoir}
     level_devices = _level_devices(devices, kind)
@@ -1274,7 +1274,7 @@ function construct_device!(
     ::ArgumentConstructStage,
     model::DeviceModel{H, R},
     network_model::NetworkModel{S},
-) where {H <: PSY.HydroReservoir, R <: HydroWaterModelReservoir, S <: AbstractNetworkModel}
+) where {H <: PSY.HydroReservoir, R <: HydroReservoirWater, S <: AbstractNetworkFormulation}
     devices = get_device_cache(model)
 
     add_variables!(
@@ -1329,7 +1329,7 @@ function construct_device!(
     ::ModelConstructStage,
     model::DeviceModel{H, R},
     network_model::NetworkModel{S},
-) where {H <: PSY.HydroReservoir, R <: HydroWaterModelReservoir, S <: AbstractNetworkModel}
+) where {H <: PSY.HydroReservoir, R <: HydroReservoirWater, S <: AbstractNetworkFormulation}
     devices = get_device_cache(model)
 
     add_expressions!(
@@ -1457,7 +1457,7 @@ function _add_hydro_turbine_water_arguments!(
 ) where {
     H <: PSY.HydroTurbine,
     D <: HydroTurbineWaterFormulation,
-    S <: AbstractNetworkModel,
+    S <: AbstractNetworkFormulation,
 }
     add_variables!(
         container,
@@ -1526,7 +1526,7 @@ function construct_device!(
 ) where {
     H <: PSY.HydroTurbine,
     D <: HydroTurbineWaterFormulation,
-    S <: AbstractActivePowerModel,
+    S <: AbstractActivePowerNetwork,
 }
     devices = get_device_cache(model)
     reservoirs = get_available_reservoirs(model, sys)
@@ -1550,7 +1550,7 @@ function construct_device!(
 ) where {
     H <: PSY.HydroTurbine,
     D <: HydroTurbineWaterFormulation,
-    S <: AbstractNetworkModel,
+    S <: AbstractNetworkFormulation,
 }
     devices = get_device_cache(model)
     reservoirs = get_available_reservoirs(model, sys)
@@ -1589,7 +1589,7 @@ function _add_hydro_turbine_water_constraints!(
 ) where {
     H <: PSY.HydroTurbine,
     D <: HydroTurbineWaterFormulation,
-    S <: AbstractNetworkModel,
+    S <: AbstractNetworkFormulation,
 }
     add_hydro_turbine_flow_expressions!(
         container,
@@ -1669,7 +1669,7 @@ function construct_device!(
 ) where {
     H <: PSY.HydroTurbine,
     D <: HydroTurbineWaterFormulation,
-    S <: AbstractNetworkModel,
+    S <: AbstractNetworkFormulation,
 }
     devices = get_device_cache(model)
     _maybe_add_reactive_power_constraints!(
@@ -1697,7 +1697,7 @@ function construct_device!(
 ) where {
     H <: PSY.HydroPumpTurbine,
     D <: HydroPumpEnergyDispatch,
-    S <: AbstractNetworkModel,
+    S <: AbstractNetworkFormulation,
 }
     devices = get_device_cache(model)
     _handle_pump_min_active_power_parameters!(container, devices, model)
@@ -1793,7 +1793,7 @@ function construct_device!(
 ) where {
     H <: PSY.HydroPumpTurbine,
     D <: HydroPumpEnergyDispatch,
-    S <: AbstractActivePowerModel,
+    S <: AbstractActivePowerNetwork,
 }
     devices = get_device_cache(model)
     _handle_pump_min_active_power_parameters!(container, devices, model)
@@ -1871,7 +1871,11 @@ function _add_hydro_pump_energy_dispatch_constraints!(
     model::DeviceModel{H, D},
     network_model::NetworkModel{S},
     devices,
-) where {H <: PSY.HydroPumpTurbine, D <: HydroPumpEnergyDispatch, S <: AbstractNetworkModel}
+) where {
+    H <: PSY.HydroPumpTurbine,
+    D <: HydroPumpEnergyDispatch,
+    S <: AbstractNetworkFormulation,
+}
     add_constraints!(
         container,
         ActivePowerVariableLimitsConstraint,
@@ -1917,7 +1921,7 @@ function construct_device!(
 ) where {
     H <: PSY.HydroPumpTurbine,
     D <: HydroPumpEnergyDispatch,
-    S <: AbstractNetworkModel,
+    S <: AbstractNetworkFormulation,
 }
     devices = get_device_cache(model)
     _maybe_add_reactive_power_constraints!(
@@ -1950,7 +1954,7 @@ function construct_device!(
 ) where {
     H <: PSY.HydroPumpTurbine,
     D <: HydroPumpEnergyCommitment,
-    S <: AbstractNetworkModel,
+    S <: AbstractNetworkFormulation,
 }
     devices = get_device_cache(model)
     _handle_pump_min_active_power_parameters!(container, devices, model)
@@ -2051,7 +2055,7 @@ function construct_device!(
 ) where {
     H <: PSY.HydroPumpTurbine,
     D <: HydroPumpEnergyCommitment,
-    S <: AbstractActivePowerModel,
+    S <: AbstractActivePowerNetwork,
 }
     devices = get_device_cache(model)
     _handle_pump_min_active_power_parameters!(container, devices, model)
@@ -2137,7 +2141,7 @@ function _add_hydro_pump_energy_commitment_constraints!(
 ) where {
     H <: PSY.HydroPumpTurbine,
     D <: HydroPumpEnergyCommitment,
-    S <: AbstractNetworkModel,
+    S <: AbstractNetworkFormulation,
 }
     add_constraints!(
         container,
@@ -2191,7 +2195,7 @@ function construct_device!(
 ) where {
     H <: PSY.HydroPumpTurbine,
     D <: HydroPumpEnergyCommitment,
-    S <: AbstractNetworkModel,
+    S <: AbstractNetworkFormulation,
 }
     devices = get_device_cache(model)
     _maybe_add_reactive_power_constraints!(
