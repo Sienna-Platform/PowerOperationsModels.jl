@@ -613,6 +613,7 @@ Metas on thermal keys: `"lb"`/`"ub"` (range limits), `"up"`/`"dn"` (ramp and dur
 
 The unit commitment formulations (`AbstractThermalUnitCommitment`) read two optional per-step series that bound `OnVariable`.
 A device opts in by carrying either series; each name is configurable through the `DeviceModel` `time_series_names` entry of its parameter.
+A `time_series_names` dict passed to `DeviceModel` replaces the defaults, so it must list both parameters to keep both schedules.
 
 | Series                | Parameter                                      | Values                  | Constraint                            |
 |:--------------------- |:---------------------------------------------- |:----------------------- |:------------------------------------- |

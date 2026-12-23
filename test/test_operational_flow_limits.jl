@@ -448,27 +448,32 @@ end
     end
 end
 
-function _add_ofl_time_series!(sys, line, factors_ft, factors_tf)
+# The limits are in MW unless `labels` says otherwise.
+function _add_ofl_time_series!(
+    sys, line, limits_ft, limits_tf;
+    labels = PSB.natural_units("active_power", "MW"),
+)
     resolution = Dates.Hour(1)
-    for (name, factors) in (
-        ("operational_flow_limit_from_to", factors_ft),
-        ("operational_flow_limit_to_from", factors_tf),
+    for (name, limits) in (
+        ("operational_flow_limit_from_to", limits_ft),
+        ("operational_flow_limit_to_from", limits_tf),
     )
-        data = Dict(it => factors for it in PSY.get_forecast_initial_times(sys))
+        data = Dict(it => limits for it in PSY.get_forecast_initial_times(sys))
         PSY.add_time_series!(
             sys, line,
-            PSY.Deterministic(; name = name, data = data, resolution = resolution),
+            PSY.Deterministic(;
+                name = name, data = data, resolution = resolution, labels...),
         )
     end
     return
 end
 
-@testset "Operational limit time series scales the static limit" begin
+@testset "Operational limit time series replaces the static limit" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     line = PSY.get_component(PSY.Line, sys, "1")
     _set_operational_limit!(line, 2.0, 4.0)
     steps = Int(PSY.get_forecast_horizon(sys) / Dates.Hour(1))
-    _add_ofl_time_series!(sys, line, fill(0.5, steps), fill(1.0, steps))
+    _add_ofl_time_series!(sys, line, fill(1.0, steps), fill(3.0, steps))
     template = get_thermal_dispatch_template_network(NetworkModel(NFANetwork))
     set_device_model!(template, DeviceModel(PSY.Line, StaticBranch))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
@@ -481,7 +486,7 @@ end
         IOM.get_constraint(container, POM.OperationalFlowLimitConstraint, PSY.Line, "tf")
     t = first(IOM.get_time_steps(container))
     @test JuMP.normalized_rhs(con_ft["1", t]) ≈ 0.01
-    @test JuMP.normalized_rhs(con_tf["1", t]) ≈ 0.04
+    @test JuMP.normalized_rhs(con_tf["1", t]) ≈ 0.03
 end
 
 @testset "Operational limit time series with StaticBranchBounds is rejected" begin
@@ -527,13 +532,13 @@ function _ofl_nfa_container(sys)
     return IOM.get_optimization_container(model)
 end
 
-@testset "Operational limit time series scales max above the rating" begin
+@testset "Operational limit time series below a static limit above the rating" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     line = PSY.get_component(PSY.Line, sys, "1")
     rating = PSY.get_rating(line, u"SU")
     _set_operational_limit!(line, 2 * rating * 100.0, 2 * rating * 100.0)
     steps = Int(PSY.get_forecast_horizon(sys) / Dates.Hour(1))
-    _add_ofl_time_series!(sys, line, fill(0.4, steps), fill(0.4, steps))
+    _add_ofl_time_series!(sys, line, fill(80.0 * rating, steps), fill(80.0 * rating, steps))
     container = _ofl_nfa_container(sys)
     con_ft =
         IOM.get_constraint(container, POM.OperationalFlowLimitConstraint, PSY.Line, "ft")
@@ -548,7 +553,7 @@ end
     _set_operational_limit!(l1, 2.0, 4.0)
     _set_operational_limit!(l2, 3.0, 5.0)
     steps = Int(PSY.get_forecast_horizon(sys) / Dates.Hour(1))
-    _add_ofl_time_series!(sys, l1, fill(0.5, steps), fill(0.5, steps))
+    _add_ofl_time_series!(sys, l1, fill(1.0, steps), fill(2.0, steps))
     container = _ofl_nfa_container(sys)
     con_ft =
         IOM.get_constraint(container, POM.OperationalFlowLimitConstraint, PSY.Line, "ft")
@@ -574,4 +579,42 @@ end
     log_contents = read(joinpath(output_dir, "operation_problem.log"), String)
     @test occursin("has no operational_flow_limit", log_contents)
     @test occursin("operational_flow_limit_from_to", log_contents)
+end
+
+@testset "Operational limit time series is read in its labeled units" begin
+    # 150 MW on a 100 MVA base, under a static limit of 200 MW.
+    for (labels, value) in (
+        (PSB.natural_units("active_power", "MW"), 150.0),
+        (PSB.natural_units("active_power", "kW"), 150.0e3),
+        (PSB.component_base("active_power"), 1.5),
+    )
+        sys = PSB.build_system(PSITestSystems, "c_sys5")
+        line = PSY.get_component(PSY.Line, sys, "1")
+        _set_operational_limit!(line, 200.0, 200.0)
+        steps = Int(PSY.get_forecast_horizon(sys) / Dates.Hour(1))
+        _add_ofl_time_series!(sys, line, fill(value, steps), fill(value, steps); labels)
+        container = _ofl_nfa_container(sys)
+        for meta in ("ft", "tf"), t in IOM.get_time_steps(container)
+            con = IOM.get_constraint(
+                container, POM.OperationalFlowLimitConstraint, PSY.Line, meta)
+            @test JuMP.normalized_rhs(con["1", t]) ≈ 1.5
+        end
+    end
+end
+
+@testset "Unlabeled operational limit time series is rejected" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5")
+    line = PSY.get_component(PSY.Line, sys, "1")
+    _set_operational_limit!(line, 200.0, 200.0)
+    steps = Int(PSY.get_forecast_horizon(sys) / Dates.Hour(1))
+    factors = fill(0.75, steps)
+    _add_ofl_time_series!(sys, line, factors, factors; labels = (;))
+    template = get_thermal_dispatch_template_network(NetworkModel(NFANetwork))
+    set_device_model!(template, DeviceModel(PSY.Line, StaticBranch))
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    output_dir = mktempdir(; cleanup = true)
+    @test build!(model; console_level = Logging.AboveMaxLevel, output_dir = output_dir) ==
+          IOM.ModelBuildStatus.FAILED
+    log_contents = read(joinpath(output_dir, "operation_problem.log"), String)
+    @test occursin("has no units labels", log_contents)
 end

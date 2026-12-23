@@ -550,24 +550,26 @@ function _series_member_names(entry::PNM.AbstractReductionAggregate, ts_type, ts
     )
 end
 
-# An operational-limit time series is a factor on the static limit. The constraint applies
-# the static limit of the arc, so the stored multiplier is 1.0.
-_resolve_branch_multiplier(
-    ::Type{FromToFlowLimitParameter},
-    ::Any,
+# An operational-limit time series is the limit itself, converted to system base by its units
+# labels.
+const OperationalLimitSeriesParameter =
+    Union{FromToFlowLimitParameter, ToFromFlowLimitParameter}
+
+time_series_quantity(
+    ::Type{<:OperationalLimitSeriesParameter},
+    ::PSY.ACTransmission,
     ::Type{<:AbstractBranchFormulation},
-    ::DeviceModel,
-    ::Any,
-    ::Any,
-) = 1.0
+) = :ActivePower
+
 _resolve_branch_multiplier(
-    ::Type{ToFromFlowLimitParameter},
-    ::Any,
-    ::Type{<:AbstractBranchFormulation},
+    ::Type{P},
+    ::PSY.ACTransmission,
+    ::Type{F},
     ::DeviceModel,
-    ::Any,
-    ::Any,
-) = 1.0
+    member::PSY.ACTransmission,
+    md::IS.TimeSeriesMetadata,
+) where {P <: OperationalLimitSeriesParameter, F <: AbstractBranchFormulation} =
+    time_series_unit_factor(P, member, F, md)
 
 # Which rating applies to the arc at a step. The arc's own entry, which also stands while
 # the arc is out and its rating row is inert, takes `param_t * stored`. Another entry in

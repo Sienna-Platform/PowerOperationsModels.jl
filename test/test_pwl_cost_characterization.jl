@@ -716,7 +716,18 @@ function _check_reserve_offer_pair(
     invariant = IOM.get_invariant_terms(objective)
     variant = IOM.get_variant_terms(objective)
     bad = String[]
+    # Every step has blocks for the most segments any window offers; the rest are padding.
+    n_blocks = maximum(step -> length(step.slopes), steps)
     for (t, step) in enumerate(steps)
+        for k in (length(step.slopes) + 1):n_blocks
+            var = blk[(sname, gname, k, t)]
+            if !iszero(JuMP.coefficient(obj, var))
+                push!(bad, "padded block (k=$k, t=$t) is priced")
+            end
+            if !_close(JuMP.normalized_rhs(widths[(sname, gname, k, t)]), 0.0)
+                push!(bad, "padded block (k=$k, t=$t) has a width")
+            end
+        end
         for k in eachindex(step.slopes)
             var = blk[(sname, gname, k, t)]
             want_coef = dt * step.slopes[k]
@@ -724,10 +735,10 @@ function _check_reserve_offer_pair(
             if !_close(got_coef, want_coef)
                 push!(bad, "objective (k=$k, t=$t) got $got_coef want $want_coef")
             end
-            # Reserve offers sit in the invariant part and outside `ProductionCostExpression`.
-            got_invariant = JuMP.coefficient(invariant, var)
-            if !_close(got_invariant, want_coef) || !iszero(JuMP.coefficient(variant, var))
-                push!(bad, "split (k=$k, t=$t) invariant $got_invariant want $want_coef")
+            # Reserve offers sit in the variant part and outside `ProductionCostExpression`.
+            got_variant = JuMP.coefficient(variant, var)
+            if !_close(got_variant, want_coef) || !iszero(JuMP.coefficient(invariant, var))
+                push!(bad, "split (k=$k, t=$t) variant $got_variant want $want_coef")
             end
             if !iszero(_pce_coefficient(container, PSY.ThermalStandard, gname, t, var))
                 push!(bad, "expression (k=$k, t=$t) holds the block")
@@ -744,7 +755,7 @@ function _check_reserve_offer_pair(
         end
         row = links[(sname, gname, t)]
         # Row form is award == Σ blocks since the IOM driver writes every PWL link row this way.
-        for k in eachindex(step.slopes)
+        for k in 1:n_blocks
             if !_close(JuMP.normalized_coefficient(row, blk[(sname, gname, k, t)]), -1.0)
                 push!(bad, "link (k=$k, t=$t) block coefficient")
             end
@@ -755,7 +766,7 @@ function _check_reserve_offer_pair(
         if !_close(JuMP.normalized_rhs(row), 0.0)
             push!(bad, "link t=$t rhs")
         end
-        _check_link_shape!(bad, row, 1 + length(step.slopes), "link t=$t")
+        _check_link_shape!(bad, row, 1 + n_blocks, "link t=$t")
     end
     @test isempty(bad)
     return
@@ -763,7 +774,8 @@ end
 
 function _expected_reserve_keys(service_name::String, gen_name::String, steps)
     expected = Set{Tuple{String, String, Int, Int}}()
-    for (t, step) in enumerate(steps), k in eachindex(step.slopes)
+    n_blocks = maximum(step -> length(step.slopes), steps)
+    for t in eachindex(steps), k in 1:n_blocks
         push!(expected, (service_name, gen_name, k, t))
     end
     return expected
