@@ -14,7 +14,7 @@
 
     add_component!(sys, syncon)
 
-    template = PowerOperationsProblemTemplate(ACPNetworkModel)
+    template = PowerOperationsProblemTemplate(ACPNetwork)
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, Line, StaticBranch)
@@ -40,7 +40,7 @@
     )
     @test any(q_syncon[!, 2] != 0.0)
 
-    template = PowerOperationsProblemTemplate(PTDFNetworkModel)
+    template = PowerOperationsProblemTemplate(PTDFNetwork)
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, Line, StaticBranch)
@@ -74,7 +74,7 @@ end
     add_component!(sys, syncon)
     transform_single_time_series!(sys, Hour(24), Hour(24))
 
-    template = PowerOperationsProblemTemplate(PTDFNetworkModel)
+    template = PowerOperationsProblemTemplate(PTDFNetwork)
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, Line, StaticBranch)

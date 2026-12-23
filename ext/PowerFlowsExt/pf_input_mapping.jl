@@ -499,11 +499,40 @@ branch_aux_vars(pf_data::PFS.PowerFlowContainer) =
     _provided_aux_vars(pf_data, PSY.ACBranch)
 bus_aux_vars(pf_data::PFS.PowerFlowContainer) = _provided_aux_vars(pf_data, PSY.ACBus)
 
-# TODO: Needs update for MultiTerminal HVDC
-_get_branch_component_tuples(sys::PSY.System) = [
-    (typeof(c), PSY.get_name(c)) for
-    c in PSY.get_available_components(PSY.ACBranch, sys)
-]
+"""
+Call `f(arc, branch, entry)` for every branch in the direct and parallel branch maps of the
+network reduction. `entry` is what the maps hold on `arc`: `branch` itself, or its parallel group.
+
+Registration and readback of the branch aux variables both use this function, so every
+registered row is written. The maps do not hold open switches, branches whose ends the reduction
+merged into one bus, or two-terminal HVDC lines. An AC power flow solves LCC and VSC lines, but
+stores their results outside the arcs of these maps, and they are not read back.
+"""
+function _foreach_network_branch(f::F, nrd::PNM.NetworkReductionData) where {F <: Function}
+    for (arc, branch) in PNM.get_direct_branch_map(nrd)
+        f(arc, branch, branch)
+    end
+    for (arc, group) in PNM.get_parallel_branch_map(nrd), branch in group
+        f(arc, branch, group)
+    end
+    return
+end
+
+# The component type and name of a branch in the aux variable containers. Each winding of a
+# three-winding transformer has its own row under the type of the transformer.
+_branch_component_type(::T) where {T <: PSY.ACTransmission} = T
+_branch_component_type(::PNM.ThreeWindingTransformerCircuit) = PSY.ThreeWindingTransformer
+
+function _get_branch_component_tuples(pf_data::PFS.PowerFlowData)
+    tuples = Tuple{DataType, String}[]
+    _foreach_network_branch(PFS.get_network_reduction_data(pf_data)) do _, branch, _
+        push!(tuples, (_branch_component_type(branch), PNM.get_name(branch)))
+    end
+    return tuples
+end
+
+# These containers provide no aux variables.
+_get_branch_component_tuples(::PFS.SystemPowerFlowContainer) = Tuple{DataType, String}[]
 
 _get_bus_component_tuples(pfd::PFS.PowerFlowData) =
     tuple.(PSY.ACBus, keys(PFS.get_bus_lookup(pfd)))
@@ -558,7 +587,7 @@ function POM.add_power_flow_data!(
         my_branch_aux_vars = branch_aux_vars(pf_data)
         my_bus_aux_vars = bus_aux_vars(pf_data)
 
-        my_branch_components = _get_branch_component_tuples(sys)
+        my_branch_components = _get_branch_component_tuples(pf_data)
         for branch_aux_var in my_branch_aux_vars
             to_add_to = get!(
                 branch_aux_var_components,

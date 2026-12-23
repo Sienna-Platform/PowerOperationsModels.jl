@@ -3,7 +3,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     model::DeviceModel{PSY.InterconnectingConverter, LosslessConverter},
-    network_model::NetworkModel{<:AbstractDCPNetworkModel},
+    network_model::NetworkModel{<:AbstractDCPNetwork},
 )
     devices = get_device_cache(model)
     add_variables!(
@@ -30,7 +30,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     model::DeviceModel{PSY.InterconnectingConverter, LosslessConverter},
-    network_model::NetworkModel{<:AbstractDCPNetworkModel},
+    network_model::NetworkModel{<:AbstractDCPNetwork},
 )
     devices = get_device_cache(model)
     add_feedforward_constraints!(container, sys, model, devices)
@@ -69,7 +69,7 @@ function _add_converter_loss_current_var!(
     container::OptimizationContainer,
     devices,
     model::DeviceModel{PSY.InterconnectingConverter, F},
-    ::NetworkModel{<:AbstractActivePowerModel},
+    ::NetworkModel{<:AbstractActivePowerNetwork},
 ) where {F <: AbstractQuadraticLossConverter}
     add_variables!(
         container,
@@ -87,7 +87,7 @@ function _add_converter_loss_current_var!(
     container::OptimizationContainer,
     devices,
     model::DeviceModel{PSY.InterconnectingConverter, F},
-    ::NetworkModel{LPACCNetworkModel},
+    ::NetworkModel{LPACCNetwork},
 ) where {F <: AbstractQuadraticLossConverter}
     add_variables!(
         container,
@@ -113,7 +113,7 @@ function _add_converter_loss_current_constraints!(
     container::OptimizationContainer,
     devices,
     model::DeviceModel{PSY.InterconnectingConverter, <:AbstractQuadraticLossConverter},
-    network_model::NetworkModel{<:AbstractActivePowerModel},
+    network_model::NetworkModel{<:AbstractActivePowerNetwork},
 )
     _add_abs_value_constraints!(
         container, devices, model, network_model, ConverterCurrent,
@@ -126,7 +126,7 @@ function _add_converter_loss_current_constraints!(
     container::OptimizationContainer,
     devices,
     model::DeviceModel{PSY.InterconnectingConverter, <:AbstractQuadraticLossConverter},
-    network_model::NetworkModel{LPACCNetworkModel},
+    network_model::NetworkModel{LPACCNetwork},
 )
     _add_abs_value_constraints!(
         container, devices, model, network_model, ConverterCurrent,
@@ -209,7 +209,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     model::DeviceModel{PSY.InterconnectingConverter, T},
-    network_model::NetworkModel{<:AbstractDCPNetworkModel},
+    network_model::NetworkModel{<:AbstractDCPNetwork},
 ) where {T <: AbstractQuadraticLossConverter}
     devices = get_device_cache(model)
     _add_converter_dc_arguments!(container, devices, model, network_model)
@@ -250,7 +250,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     model::DeviceModel{PSY.InterconnectingConverter, T},
-    network_model::NetworkModel{<:AbstractDCPNetworkModel},
+    network_model::NetworkModel{<:AbstractDCPNetwork},
 ) where {T <: AbstractQuadraticLossConverter}
     devices = get_device_cache(model)
     _add_converter_dc_model!(container, devices, model, network_model)
@@ -271,7 +271,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     model::DeviceModel{PSY.InterconnectingConverter, T},
-    network_model::NetworkModel{<:NativeACNetworkModel},
+    network_model::NetworkModel{<:NativeACNetwork},
 ) where {T <: AbstractQuadraticLossConverter}
     devices = get_device_cache(model)
     _add_converter_dc_arguments!(container, devices, model, network_model)
@@ -287,7 +287,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     model::DeviceModel{PSY.InterconnectingConverter, T},
-    network_model::NetworkModel{<:NativeACNetworkModel},
+    network_model::NetworkModel{<:NativeACNetwork},
 ) where {T <: AbstractQuadraticLossConverter}
     devices = get_device_cache(model)
     _add_converter_dc_model!(container, devices, model, network_model)
@@ -305,7 +305,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     model::DeviceModel{PSY.InterconnectingConverter, LosslessConverter},
-    network_model::NetworkModel{<:NativeACNetworkModel},
+    network_model::NetworkModel{<:NativeACNetwork},
 )
     devices = get_device_cache(model)
     add_variables!(
@@ -335,7 +335,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     model::DeviceModel{PSY.InterconnectingConverter, LosslessConverter},
-    network_model::NetworkModel{<:NativeACNetworkModel},
+    network_model::NetworkModel{<:NativeACNetwork},
 )
     devices = get_device_cache(model)
     _add_ic_apparent_power_limit!(container, devices, model, network_model)
@@ -358,7 +358,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     model::DeviceModel{PSY.InterconnectingConverter, LinearLossConverter},
-    network_model::NetworkModel{<:AbstractDCPNetworkModel},
+    network_model::NetworkModel{<:AbstractDCPNetwork},
 )
     devices = get_device_cache(model)
     add_variables!(
@@ -393,7 +393,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     model::DeviceModel{PSY.InterconnectingConverter, LinearLossConverter},
-    network_model::NetworkModel{<:AbstractDCPNetworkModel},
+    network_model::NetworkModel{<:AbstractDCPNetwork},
 )
     devices = get_device_cache(model)
     _add_abs_value_constraints!(
@@ -415,7 +415,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     model::DeviceModel{PSY.InterconnectingConverter, LinearLossConverter},
-    network_model::NetworkModel{<:NativeACNetworkModel},
+    network_model::NetworkModel{<:NativeACNetwork},
 )
     devices = get_device_cache(model)
     add_variables!(
@@ -453,7 +453,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     model::DeviceModel{PSY.InterconnectingConverter, LinearLossConverter},
-    network_model::NetworkModel{<:NativeACNetworkModel},
+    network_model::NetworkModel{<:NativeACNetwork},
 )
     devices = get_device_cache(model)
     _add_abs_value_constraints!(
@@ -478,7 +478,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     model::DeviceModel{PSY.TModelHVDCLine, LosslessLine},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 )
     devices = get_device_cache(model)
     add_variables!(
@@ -505,7 +505,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     model::DeviceModel{PSY.TModelHVDCLine, LosslessLine},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 )
 end
 
@@ -514,7 +514,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     model::DeviceModel{PSY.TModelHVDCLine, DCLossyLine},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 )
     devices = get_device_cache(model)
 
@@ -542,7 +542,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     model::DeviceModel{PSY.TModelHVDCLine, DCLossyLine},
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 )
     devices = get_device_cache(model)
     add_constraints!(

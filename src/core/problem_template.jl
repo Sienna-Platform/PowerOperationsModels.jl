@@ -1,12 +1,12 @@
 """
-    PowerOperationsProblemTemplate(::Type{T}; evaluations) where {T<:AbstractNetworkModel}
+    PowerOperationsProblemTemplate(::Type{T}; evaluations) where {T<:AbstractNetworkFormulation}
     PowerOperationsProblemTemplate(network::NetworkModel; evaluations)
 
 Creates a model reference of the InfrastructureOptimizationModels Optimization Problem.
 
 # Arguments
 
-  - `model::Type{T<:AbstractNetworkModel}`:
+  - `model::Type{T<:AbstractNetworkFormulation}`:
   - `evaluations::IOM.EvaluationContainer = IOM.EvaluationContainer()`: the evaluators
     that run after each solve, such as power flows. Power flows run first, in the order
     they were added, followed by the other evaluators in the order they were added.
@@ -15,14 +15,15 @@ Creates a model reference of the InfrastructureOptimizationModels Optimization P
 
 # Example
 
-template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+template = PowerOperationsProblemTemplate(CopperPlateNetwork)
 template = PowerOperationsProblemTemplate(
-    NetworkModel(PTDFNetworkModel);
+    NetworkModel(PTDFNetwork);
     evaluations = power_flow_evaluations(ACPowerFlow()),
 )
 """
 mutable struct PowerOperationsProblemTemplate <: IOM.AbstractProblemTemplate
-    network_model::NetworkModel{<:AbstractNetworkModel}
+    network_model::NetworkModel{<:AbstractNetworkFormulation}
+    hvdc_network_formulation::Union{Nothing, Type{<:AbstractHVDCNetworkFormulation}}
     devices::DevicesModelContainer
     branches::BranchModelContainer
     services::ServicesModelContainer
@@ -32,9 +33,10 @@ mutable struct PowerOperationsProblemTemplate <: IOM.AbstractProblemTemplate
     function PowerOperationsProblemTemplate(
         network::NetworkModel{T};
         evaluations::IOM.EvaluationContainer = IOM.EvaluationContainer(),
-    ) where {T <: AbstractNetworkModel}
+    ) where {T <: AbstractNetworkFormulation}
         new(
             network,
+            nothing,
             DevicesModelContainer(),
             BranchModelContainer(),
             ServicesModelContainer(),
@@ -59,10 +61,13 @@ function Base.isempty(template::PowerOperationsProblemTemplate)
     end
 end
 
-PowerOperationsProblemTemplate(::Type{T}; kwargs...) where {T <: AbstractNetworkModel} =
+PowerOperationsProblemTemplate(
+    ::Type{T};
+    kwargs...,
+) where {T <: AbstractNetworkFormulation} =
     PowerOperationsProblemTemplate(NetworkModel(T); kwargs...)
 
-PowerOperationsProblemTemplate() = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+PowerOperationsProblemTemplate() = PowerOperationsProblemTemplate(CopperPlateNetwork)
 
 get_device_models(template::PowerOperationsProblemTemplate) = template.devices
 get_branch_models(template::PowerOperationsProblemTemplate) = template.branches
@@ -93,8 +98,12 @@ _reads_schedule(
 
 get_network_formulation(template::PowerOperationsProblemTemplate) =
     get_network_formulation(get_network_model(template))
-get_hvdc_network_model(template::PowerOperationsProblemTemplate) =
-    template.network_model.hvdc_network_model
+
+"""
+Return the HVDC network formulation type of a template, or `nothing` when none is set.
+"""
+get_hvdc_network_formulation(template::PowerOperationsProblemTemplate) =
+    template.hvdc_network_formulation
 
 """
 The `IOM.AbstractSolveContext` of one solve of a `PowerOperationsProblemTemplate`.
@@ -159,31 +168,29 @@ Sets the network model in a template.
 """
 function set_network_model!(
     template::PowerOperationsProblemTemplate,
-    model::NetworkModel{<:AbstractNetworkModel},
+    model::NetworkModel{<:AbstractNetworkFormulation},
 )
     template.network_model = model
     return
 end
 
 """
-Sets the network model in a template.
+Sets the HVDC network formulation in a template from its formulation type.
+The template keeps it across later calls to `set_network_model!`.
 """
-function set_hvdc_network_model!(
+function set_hvdc_network_formulation!(
     template::PowerOperationsProblemTemplate,
-    model::Union{Nothing, AbstractHVDCNetworkModel},
-)
-    set_hvdc_network_model!(template.network_model, model)
+    ::Type{U},
+) where {U <: AbstractHVDCNetworkFormulation}
+    template.hvdc_network_formulation = U
     return
 end
 
 """
-Sets the network model in a template.
+Removes the HVDC network formulation from a template.
 """
-function set_hvdc_network_model!(
-    template::PowerOperationsProblemTemplate,
-    model::Type{U},
-) where {U <: AbstractHVDCNetworkModel}
-    set_hvdc_network_model!(template.network_model, model())
+function set_hvdc_network_formulation!(template::PowerOperationsProblemTemplate, ::Nothing)
+    template.hvdc_network_formulation = nothing
     return
 end
 
@@ -244,14 +251,31 @@ function IOM.set_event_model!(
     return
 end
 
-# The build copy shares the event models by reference: a simulation fills the map of the
-# event model passed to `set_event_model!`, and every build reads that same map.
-function IOM.share_template_references!(
-    template_::PowerOperationsProblemTemplate,
-    template::PowerOperationsProblemTemplate,
-)
-    template_.events = copy(template.events)
-    return
+# The network source and data can hold PNM matrices whose solver caches carry raw
+# factorization handles and error on deepcopy (PNM #312), so the build copy shares both.
+# It also shares the event models: a simulation fills the map of the event model passed to
+# `set_event_model!`, and every build reads that same map.
+function IOM.copy_template(template::PowerOperationsProblemTemplate)
+    network_model = get_network_model(template)
+    source = network_model.network_source
+    network_data = network_model.network_data
+    events = template.events
+    network_model.network_source = DefaultNetworkSource()
+    network_model.network_data = nothing
+    template.events = empty(events)
+    # Restore the input even if the copy throws, so a failed copy does not strip it.
+    template_ = try
+        deepcopy(template)
+    finally
+        network_model.network_source = source
+        network_model.network_data = network_data
+        template.events = events
+    end
+    copied_network_model = get_network_model(template_)
+    copied_network_model.network_source = source
+    copied_network_model.network_data = network_data
+    template_.events = copy(events)
+    return template_
 end
 
 """

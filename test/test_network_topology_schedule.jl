@@ -32,7 +32,7 @@ end
     line = first(_sorted(PSY.Line, sys))
     _schedule_outage!(sys, line, _out_at(1:2))
     template = get_template_basic_uc_simulation()
-    set_network_model!(template, NetworkModel(PTDFNetworkModel))
+    set_network_model!(template, NetworkModel(PTDFNetwork))
     model =
         DecisionModel(template, sys; optimizer = HiGHS_optimizer, initialize_model = true)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -48,7 +48,7 @@ end
     line = first(_sorted(PSY.Line, sys))
     _schedule_outage!(sys, line, _out_at(2:5))
     template = get_template_basic_uc_simulation()
-    set_network_model!(template, NetworkModel(PTDFNetworkModel))
+    set_network_model!(template, NetworkModel(PTDFNetwork))
     model =
         DecisionModel(template, sys; optimizer = HiGHS_optimizer, initialize_model = true)
     IOM.set_output_dir!(model, mktempdir(; cleanup = true))
@@ -177,7 +177,7 @@ end
 @testset "An HVDC line in service into a cut-off pocket fails the build" begin
     _, status, log = _build_ptdf(
         _pocket_with_hvdc(Int[]);
-        template = _hvdc_template(PTDFNetworkModel, HVDCTwoTerminalLossless),
+        template = _hvdc_template(PTDFNetwork, HVDCTwoTerminalLossless),
     )
     @test status == IOM.ModelBuildStatus.FAILED
     @test occursin("Islands are not modeled", log)
@@ -188,7 +188,7 @@ end
 @testset "An HVDC line out while its pocket is cut off builds" begin
     _, status, _ = _build_ptdf(
         _pocket_with_hvdc(_OUT_STEPS);
-        template = _hvdc_template(PTDFNetworkModel, HVDCTwoTerminalLossless),
+        template = _hvdc_template(PTDFNetwork, HVDCTwoTerminalLossless),
     )
     @test status == IOM.ModelBuildStatus.BUILT
 end
@@ -313,7 +313,7 @@ end
     _schedule_outage!(sys, line, _out_at(3:5))
     ts = POM.get_topology_sequence(_network_model(_ptdf_model(sys)))
     copper_plate = _built_model(
-        get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetworkModel)),
+        get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetwork)),
         sys,
     )
     nm = _network_model(copper_plate)

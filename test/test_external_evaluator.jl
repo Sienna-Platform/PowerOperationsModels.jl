@@ -66,7 +66,7 @@ end
 
 function _external_template(evaluations)
     return get_template_dispatch_with_network(
-        NetworkModel(PTDFNetworkModel);
+        NetworkModel(PTDFNetwork);
         evaluations = evaluations,
     )
 end
@@ -75,7 +75,7 @@ end
     ec = IOM.EvaluationContainer()
     IOM.add_evaluator!(ec, CountingEvaluator, CountingEvaluator())
     template = PowerOperationsProblemTemplate(
-        NetworkModel(PTDFNetworkModel);
+        NetworkModel(PTDFNetwork);
         evaluations = ec,
     )
     @test IOM.get_evaluations(template) === ec
@@ -157,13 +157,13 @@ function IOM.calculate_aux_variable_value!(
     ::PSY.System,
     context::POM.PowerSolveContext,
 )
-    PROBED_NETWORK_MATRIX[] = IOM.get_network_matrix(get_network_model(context))
+    PROBED_NETWORK_MATRIX[] = POM.get_network_matrix(get_network_model(context))
     return
 end
 
 @testset "A standalone aux variable reads the template matrix through the solve context" begin
     sys = build_system(PSITestSystems, "c_sys5_uc")
-    template = get_template_dispatch_with_network(NetworkModel(PTDFNetworkModel))
+    template = get_template_dispatch_with_network(NetworkModel(PTDFNetwork))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           ModelBuildStatus.BUILT
@@ -178,7 +178,7 @@ end
         @test solve!(model) == RunStatus.SUCCESSFULLY_FINALIZED
         @test _is_factorized(PROBED_NETWORK_MATRIX[])
         @test PROBED_NETWORK_MATRIX[] ===
-              IOM.get_network_matrix(get_network_model(get_template(model)))
+              POM.get_network_matrix(get_network_model(get_template(model)))
     finally
         PROBED_NETWORK_MATRIX[] = nothing
     end
@@ -187,7 +187,7 @@ end
 @testset "A rebuild makes new evaluation data and keeps the network data" begin
     sys = build_system(PSITestSystems, "c_sys5_uc")
     template = get_template_dispatch_with_network(
-        NetworkModel(PTDFNetworkModel);
+        NetworkModel(PTDFNetwork);
         evaluations = power_flow_evaluations(ACPowerFlow()),
     )
     # A simulation model rebuilds with these settings.
@@ -245,8 +245,8 @@ function _test_template_copy_and_gc(model, get_matrix)
     copied_network_model = get_network_model(get_template(copied))
     @test copied_network_model !== network_model
     @test get_network_data(copied_network_model) === get_network_data(network_model)
-    @test IOM.get_network_matrix(copied_network_model) ===
-          IOM.get_network_matrix(network_model)
+    @test POM.get_network_matrix(copied_network_model) ===
+          POM.get_network_matrix(network_model)
     @test get_matrix(copied_network_model) === matrix
     copied = nothing
     copied_network_model = nothing
@@ -284,7 +284,7 @@ function _copy_case_system_and_template(sc, klu, outages, evaluations)
     if klu
         network_source = _klu_ptdf_source(sys)
     end
-    network_model = NetworkModel(PTDFNetworkModel; network_source = network_source)
+    network_model = NetworkModel(PTDFNetwork; network_source = network_source)
     if outages
         return sys, _sc_pf_template(network_model; evaluations = evaluations)
     end
@@ -292,10 +292,10 @@ function _copy_case_system_and_template(sc, klu, outages, evaluations)
 end
 
 const TEMPLATE_COPY_CASES = [
-    ("VirtualPTDF", "c_sys5_uc", false, false, IOM.get_network_matrix),
-    ("KLU VirtualPTDF", "c_sys5_uc", true, false, IOM.get_network_matrix),
-    ("VirtualMODF", "c_sys5", false, true, IOM.get_contingency_matrix),
-    ("KLU VirtualMODF", "c_sys5", true, true, IOM.get_contingency_matrix),
+    ("VirtualPTDF", "c_sys5_uc", false, false, POM.get_network_matrix),
+    ("KLU VirtualPTDF", "c_sys5_uc", true, false, POM.get_network_matrix),
+    ("VirtualMODF", "c_sys5", false, true, POM.get_contingency_matrix),
+    ("KLU VirtualMODF", "c_sys5", true, true, POM.get_contingency_matrix),
 ]
 
 @testset "A solved $name model with AC power flow copies its template safely" for (

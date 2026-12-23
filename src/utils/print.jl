@@ -6,6 +6,30 @@ function Base.show(io::IO, ::MIME"text/html", input::PowerOperationsProblemTempl
     _show_method(io, input, :html; stand_alone = false, table_format = PSY.tf_html_simple)
 end
 
+function _show_method(io::IO, network_model::NetworkModel, backend::Symbol; kwargs...)
+    table = [
+        "Network Formulation" string(get_network_formulation(network_model))
+        "Slacks" get_use_slacks(network_model)
+        "Network Data" !isnothing(get_network_data(network_model))
+        "Duals" join(string.(get_duals(network_model)), " ")
+    ]
+
+    PrettyTables.pretty_table(
+        io,
+        table;
+        backend = backend,
+        column_labels = ["Field", "Value"],
+        title = "Network Model",
+        alignment = :l,
+        kwargs...,
+    )
+    return
+end
+
+_hvdc_formulation_label(::Nothing) = "None"
+_hvdc_formulation_label(::Type{T}) where {T <: AbstractHVDCNetworkFormulation} =
+    string(nameof(T))
+
 function _show_method(
     io::IO,
     template::PowerOperationsProblemTemplate,
@@ -13,12 +37,17 @@ function _show_method(
     kwargs...,
 )
     network_model = get_network_model(template)
+    if isempty(get_duals(network_model))
+        duals_label = "None"
+    else
+        duals_label = join(string.(get_duals(network_model)), " ")
+    end
     table = [
-        "Network Model" string(get_network_formulation(network_model))
+        "Network Formulation" string(get_network_formulation(network_model))
         "Slacks" get_use_slacks(network_model)
         "Network Data" !isnothing(get_network_data(network_model))
-        "Duals" isempty(get_duals(network_model)) ? "None" : string.(get_duals(network_model))
-        "HVDC Network Model" isnothing(get_hvdc_network_model(network_model)) ? "None" : replace(string(get_hvdc_network_model(network_model)), r"[()]" => "")
+        "Duals" duals_label
+        "HVDC Network Formulation" _hvdc_formulation_label(get_hvdc_network_formulation(template))
     ]
 
     PrettyTables.pretty_table(

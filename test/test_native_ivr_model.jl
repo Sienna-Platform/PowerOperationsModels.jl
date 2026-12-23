@@ -1,8 +1,8 @@
 import PowerNetworkMatrices as PNM
 
-@testset "native IVRNetworkModel builds and solves (c_sys5)" begin
+@testset "native IVRNetwork builds and solves (c_sys5)" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    template = get_thermal_dispatch_template_network(NetworkModel(IVRNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(IVRNetwork))
     model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
@@ -42,20 +42,20 @@ import PowerNetworkMatrices as PNM
     end
 end
 
-@testset "IVRNetworkModel objective ≈ ACPNetworkModel objective (c_sys5)" begin
+@testset "IVRNetwork objective ≈ ACPNetwork objective (c_sys5)" begin
     # IVR and ACP are the same nonlinear AC optimal power flow (exact AC physics,
     # different variable space); on the same system they must converge to the same
     # optimal value.
     sys = PSB.build_system(PSITestSystems, "c_sys5")
 
-    template_acp = get_thermal_dispatch_template_network(NetworkModel(ACPNetworkModel))
+    template_acp = get_thermal_dispatch_template_network(NetworkModel(ACPNetwork))
     model_acp = DecisionModel(template_acp, sys; optimizer = ipopt_optimizer)
     @test build!(model_acp; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     @test solve!(model_acp) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     acp_obj = IOM.get_objective_value(IOM.OptimizationProblemOutputs(model_acp))
 
-    template_ivr = get_thermal_dispatch_template_network(NetworkModel(IVRNetworkModel))
+    template_ivr = get_thermal_dispatch_template_network(NetworkModel(IVRNetwork))
     model_ivr = DecisionModel(template_ivr, sys; optimizer = ipopt_optimizer)
     @test build!(model_ivr; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
@@ -70,7 +70,7 @@ end
     # with a one-sided current slack ("c_from"/"c_to"). The apparent-power quadratic keeps
     # its existing meta-less slack, and both current slacks are priced.
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    template = get_thermal_dispatch_template_network(NetworkModel(IVRNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(IVRNetwork))
     set_device_model!(template, DeviceModel(PSY.Line, StaticBranch; use_slacks = true))
     model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -111,7 +111,7 @@ end
     # ci_fr, cr_to, ci_to) with independent metaed slack pairs, while the CurrentLimit
     # quadratic stays hard and the directional flow variables keep their ±rating box bounds.
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    template = get_thermal_dispatch_template_network(NetworkModel(IVRNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(IVRNetwork))
     set_device_model!(
         template, DeviceModel(PSY.Line, StaticBranchBounds; use_slacks = true),
     )
@@ -176,19 +176,19 @@ end
     end
 end
 
-@testset "IVRNetworkModel objective ≈ ACPNetworkModel objective (c_sys14, non-unit taps)" begin
+@testset "IVRNetwork objective ≈ ACPNetwork objective (c_sys14, non-unit taps)" begin
     # c_sys14 has TwoWindingTransformers with tap ratios ~0.93–0.98, exercising the /tm²
     # shunt path. IVR and ACP must converge to the same optimal value.
     sys = PSB.build_system(PSITestSystems, "c_sys14")
 
-    template_acp = get_thermal_dispatch_template_network(NetworkModel(ACPNetworkModel))
+    template_acp = get_thermal_dispatch_template_network(NetworkModel(ACPNetwork))
     model_acp = DecisionModel(template_acp, sys; optimizer = ipopt_optimizer)
     @test build!(model_acp; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     @test solve!(model_acp) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     acp_obj = IOM.get_objective_value(IOM.OptimizationProblemOutputs(model_acp))
 
-    template_ivr = get_thermal_dispatch_template_network(NetworkModel(IVRNetworkModel))
+    template_ivr = get_thermal_dispatch_template_network(NetworkModel(IVRNetwork))
     model_ivr = DecisionModel(template_ivr, sys; optimizer = ipopt_optimizer)
     @test build!(model_ivr; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
@@ -210,7 +210,7 @@ end
     cut = 0.98
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     PSY.set_rating!(PSY.get_component(PSY.Line, sys, "1"), cut * u"SU")
-    template = get_thermal_dispatch_template_network(NetworkModel(IVRNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(IVRNetwork))
     set_device_model!(template, DeviceModel(PSY.Line, StaticBranch; use_slacks = true))
     model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -242,7 +242,7 @@ end
     cut = 0.5
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     PSY.set_rating!(PSY.get_component(PSY.Line, sys, "1"), cut * u"SU")
-    template = get_thermal_dispatch_template_network(NetworkModel(IVRNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(IVRNetwork))
     set_device_model!(
         template, DeviceModel(PSY.Line, StaticBranchBounds; use_slacks = true),
     )
