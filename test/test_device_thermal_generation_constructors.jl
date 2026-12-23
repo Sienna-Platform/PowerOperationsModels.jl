@@ -6,7 +6,7 @@ const TIME1 = DateTime("2024-01-01T00:00:00")
         ("linear_cost_test", 4664.88, ThermalBasicUnitCommitment),
         ("linear_fuel_test", 4664.88, ThermalBasicUnitCommitment),
         ("quadratic_cost_test", 3301.81, ThermalDispatchNoMin),
-        ("quadratic_fuel_test", 3331.12, ThermalDispatchNoMin),
+        ("quadratic_fuel_test", 3348.87, ThermalDispatchNoMin),
         ("pwl_io_cost_test", 3421.64, ThermalBasicUnitCommitment),
         ("pwl_io_fuel_test", 3421.64, ThermalBasicUnitCommitment),
         ("pwl_incremental_cost_test", 3424.43, ThermalBasicUnitCommitment),
@@ -75,6 +75,9 @@ const TIME1 = DateTime("2024-01-01T00:00:00")
                 @test all(expr_sd[!, unit] .>= -tol)
                 @test all(expr_fixed[!, unit] .>= -tol)
                 @test all(expr_VOM[!, unit] .>= -tol)
+            elseif i == "quadratic_fuel_test"
+                # No off state: at 0 MW the unit pays 0.35509 MMBtu/h at 10 USD/MMBtu.
+                @test expr[!, unit][end] ≈ 0.35509 * 10.0
             else
                 @test expr[!, unit][end] == 0.0
             end
@@ -288,6 +291,7 @@ end
     power = IOM.get_variable(container, ActivePowerVariable, PSY.ThermalStandard)
     heat_use = IOM.get_expression(container, HeatConsumptionExpression, PSY.ThermalStandard)
     heat_cost = IOM.get_expression(container, HeatCostExpression, PSY.ThermalStandard)
+    on = IOM.get_variable(container, OnVariable, PSY.ThermalStandard)
     @test axes(heat_use)[1] == [name]
     @test axes(heat_cost)[1] == [name]
     @test !IOM.has_container_key(
@@ -295,8 +299,109 @@ end
     for t in IOM.get_time_steps(container)
         @test JuMP.coefficient(heat_use[name, t], power[name, t]) ≈ rate
         @test JuMP.coefficient(heat_cost[name, t], power[name, t]) ≈ rate * heat_price
+        @test JuMP.coefficient(heat_use[name, t], on[name, t]) ≈ 5.0 * dt
+        @test JuMP.coefficient(heat_cost[name, t], on[name, t]) ≈ 5.0 * dt * heat_price
     end
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+end
+
+function _no_load_container(::Type{F}, curve; must_run, series_price) where {F}
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
+    unit = get_component(PSY.ThermalStandard, sys, "Park City")
+    must_run && PSY.set_commitment_mode!(unit, PSY.CommitmentModes.MUST_RUN)
+    price = if series_price
+        _add_fuel_cost_series!(sys, unit)
+    else
+        3.0
+    end
+    fuel = PSY.EnergyInputCurve(
+        curve, PSY.MMBtu, price, u"USD" / PSY.MMBtu, PSY.EnergyInputType.FUEL)
+    PSY.set_operation_cost!(unit, _static_cost(fuel))
+    template = get_thermal_dispatch_template_network()
+    set_device_model!(template, ThermalStandard, F)
+    model = DecisionModel(
+        template, sys; optimizer = HiGHS_optimizer, initialize_model = false)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    return IOM.get_optimization_container(model)
+end
+
+# Park City's totals and the objective with each OnVariable at `on` and the rest at 1.
+function _no_load_totals(container, on)
+    on_refs = Set{JuMP.VariableRef}()
+    if IOM.has_container_key(container, OnVariable, ThermalStandard)
+        union!(on_refs, IOM.get_variable(container, OnVariable, ThermalStandard).data)
+    end
+    point(v) = v in on_refs ? on : 1.0
+    total(E) = sum(
+        JuMP.value(
+            point,
+            IOM.get_expression(container, E, ThermalStandard)["Park City", t],
+        )
+        for t in IOM.get_time_steps(container)
+    )
+    objective = JuMP.objective_function(IOM.get_jump_model(container))
+    return [
+        total(FuelConsumptionExpression), total(FuelCostExpression),
+        total(FixedCostExpression), total(ProductionCostExpression),
+        JuMP.value(point, objective),
+    ]
+end
+
+@testset "No-load fuel is booked and paid once: $F, must run $must_run, series price $series_price" for (
+        F, must_run) in (
+        (ThermalBasicUnitCommitment, false), (ThermalBasicUnitCommitment, true),
+        (ThermalStandardUnitCommitment, false),
+        (ThermalCompactUnitCommitment, false), (ThermalCompactUnitCommitment, true),
+        (ThermalBasicDispatch, false), (ThermalStandardDispatch, false),
+        (ThermalDispatchNoMin, false), (ThermalCompactDispatch, false),
+    ), series_price in (false, true)
+    with, without = (
+        _no_load_container(F, PSY.LinearCurve(9.0, c); must_run, series_price) for
+        c in (50.0, 0.0)
+    )
+    commits = F <: AbstractThermalUnitCommitment && !must_run
+    # The series price is 10 + t in the first window.
+    price_sum = series_price ? sum(11.0:34.0) : 24 * 3.0
+    for on in (0.0, 1.0)
+        status = commits ? on : 1.0
+        cost = 50.0 * price_sum * status
+        @test _no_load_totals(with, on) .- _no_load_totals(without, on) ≈
+              [50.0 * 24 * status, cost, 0.0, cost, cost] atol = 1e-4
+    end
+end
+
+@testset "No-load fuel of a quadratic curve is booked and paid under dispatch" begin
+    with, without = (
+        _no_load_container(ThermalStandardDispatch, PSY.QuadraticCurve(0.05, 1.0, c);
+            must_run = false, series_price = false) for c in (50.0, 0.0)
+    )
+    @test _no_load_totals(with, 1.0) .- _no_load_totals(without, 1.0) ≈
+          [1200.0, 3600.0, 0.0, 3600.0, 3600.0] atol = 1e-4
+end
+
+@testset "No-load fuel of a multi-start unit follows its commitment" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_pglib"))
+    name = "115_STEAM_1"
+    fuel = PSY.EnergyInputCurve(;
+        value_curve = PSY.LinearCurve(0.0, 50.0),
+        energy_input_units = PSY.MMBtu, energy_input_cost_units = u"USD" / PSY.MMBtu,
+        energy_input_cost = 3.0, energy_input_type = PSY.EnergyInputType.FUEL,
+    )
+    PSY.set_operation_cost!(
+        get_component(ThermalMultiStart, sys, name), _static_cost(fuel))
+    model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
+    mock_construct_device!(
+        model, DeviceModel(ThermalMultiStart, ThermalMultiStartUnitCommitment))
+    container = IOM.get_optimization_container(model)
+    dt = IOM.get_resolution_in_hours(container)
+    on = IOM.get_variable(container, OnVariable, ThermalMultiStart)
+    fuel_use = IOM.get_expression(container, FuelConsumptionExpression, ThermalMultiStart)
+    fuel_cost = IOM.get_expression(container, FuelCostExpression, ThermalMultiStart)
+    for t in IOM.get_time_steps(container)
+        @test JuMP.coefficient(fuel_use[name, t], on[name, t]) ≈ 50.0 * dt
+        @test JuMP.coefficient(fuel_cost[name, t], on[name, t]) ≈ 150.0 * dt
+    end
 end
 
 @testset "A thermal unit priced per another energy unit is refused until POM converts" begin
