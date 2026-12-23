@@ -396,7 +396,7 @@ get_min_max_bounds(
 # An unoffered load ignores `min` everywhere. Its power variable is fixed at 0 and its
 # up-reserve sheds from the full `max_active_power`. An event-covered load has a
 # status-gated floor instead (see `_add_outage_load_floor!`).
-function IOM.get_min_max_bound_values(
+function get_min_max_bound_values(
     container::OptimizationContainer,
     ::Type{ActivePowerVariableLimitsConstraint},
     d::V,

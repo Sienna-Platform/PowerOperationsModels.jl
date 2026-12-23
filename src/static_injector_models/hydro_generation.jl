@@ -1041,7 +1041,7 @@ function get_min_max_bounds(
     return (min = 0.0, max = PSY.get_max_active_power(x, u"SU"))
 end
 
-function IOM.get_min_max_bound_values(
+function get_min_max_bound_values(
     container::OptimizationContainer,
     ::Type{ActivePowerVariableLimitsConstraint},
     d::V,
@@ -1078,7 +1078,7 @@ function set_min_power_variable_bounds!(
 end
 
 # The pump rows read the minimum of each side per step. Without a series it is the static one.
-function IOM.get_min_max_bound_values(
+function get_min_max_bound_values(
     container::OptimizationContainer,
     ::Type{ActivePowerVariableLimitsConstraint},
     d::V,
@@ -1092,7 +1092,7 @@ function IOM.get_min_max_bound_values(
     )
 end
 
-function IOM.get_min_max_bound_values(
+function get_min_max_bound_values(
     container::OptimizationContainer,
     ::Type{InputActivePowerVariableLimitsConstraint},
     d::V,
@@ -1147,7 +1147,7 @@ _get_initial_condition_type(
 ) = DevicePower
 
 # The pump generation variable has a lower bound of 0: a reservation turns generation off.
-function IOM.get_min_max_bound_values(
+function get_min_max_bound_values(
     container::OptimizationContainer,
     ::Type{RampConstraint},
     d::V,
@@ -1202,7 +1202,7 @@ end
 function _ramp_slack_devices(devices::Vector{U}, ::Type{F}) where {U <: PSY.HydroGen, F}
     ramp_devices = Vector{U}()
     for d in devices
-        if IOM.has_ramp_limits(d, RampConstraint, F)
+        if has_ramp_limits(d, RampConstraint, F)
             push!(ramp_devices, d)
         end
     end
@@ -2074,7 +2074,7 @@ function _add_turbine_flow_bound!(
     devices::Vector{V},
     model::DeviceModel{V, HydroTurbineWaterLinearCommitment},
 ) where {V <: PSY.HydroTurbine}
-    IOM.add_commitment_bound_range_constraints!(
+    add_commitment_bound_range_constraints!(
         container, TurbineFlowLimitConstraint, dir, flow, devices, model)
     return
 end
@@ -2087,7 +2087,7 @@ function _add_turbine_flow_bound!(
     devices::Vector{V},
     model::DeviceModel{V},
 ) where {V <: PSY.HydroTurbine}
-    IOM._add_bound_range_constraints_impl!(
+    _add_bound_range_constraints_impl!(
         container, TurbineFlowLimitConstraint, dir, flow, devices, model)
     return
 end
@@ -3128,7 +3128,7 @@ function add_constraints!(
         add_range_constraints!(container, T, U, devices, model, X)
     else
         array = get_expression(container, U, V)
-        IOM.add_reserve_bound_range_constraints!(
+        add_reserve_bound_range_constraints!(
             container, T, IOM.LowerBound(), array, devices, model, false)
     end
     return
@@ -3153,7 +3153,7 @@ function add_constraints!(
         add_range_constraints!(container, T, U, devices, model, X)
     else
         array = get_expression(container, U, V)
-        IOM.add_reserve_bound_range_constraints!(
+        add_reserve_bound_range_constraints!(
             container, T, IOM.UpperBound(), array, devices, model, false)
     end
     return
@@ -3198,7 +3198,7 @@ function add_constraints!(
         add_semicontinuous_range_constraints!(container, T, U, devices, model, X)
     else
         array = get_expression(container, U, V)
-        IOM.add_reserve_bound_range_constraints!(
+        add_reserve_bound_range_constraints!(
             container, T, IOM.LowerBound(), array, devices, model, false)
     end
     return
@@ -3223,7 +3223,7 @@ function add_constraints!(
         add_semicontinuous_range_constraints!(container, T, U, devices, model, X)
     else
         array = get_expression(container, U, V)
-        IOM.add_reserve_bound_range_constraints!(
+        add_reserve_bound_range_constraints!(
             container, T, IOM.UpperBound(), array, devices, model, false)
     end
     return
@@ -3340,7 +3340,7 @@ function add_constraints!(
     X <: AbstractNetworkFormulation,
 }
     array = get_variable(container, ActivePowerPumpVariable, V)
-    IOM.add_reserve_bound_range_constraints!(
+    add_reserve_bound_range_constraints!(
         container, T, IOM.UpperBound(), array, devices, model, true)
     return
 end

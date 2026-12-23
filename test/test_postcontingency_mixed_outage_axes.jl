@@ -6,7 +6,7 @@
 #     constraint accessors take the *type* (no instance `()`), matching POM's
 #     `IOM.get_expression(container, POM.X, T)` convention.
 #   * only `PSY.UnplannedOutage`s are contingencies; planned outages are ignored.
-#   * the bus-pinning unit tests populate `IOM.get_outages(dm)` directly (the same
+#   * the bus-pinning unit tests populate `POM.get_outages(dm)` directly (the same
 #     dict `_assign_outage_to_sc_models!` writes), so the pinning is tested without
 #     a build.
 
@@ -149,9 +149,9 @@ end
     # branch DeviceModel. The constructor `outages` kwarg cannot accept the
     # supplemental attribute, so populate the DeviceModel's outage dict directly
     # (the same dict `_assign_outage_to_sc_models!` writes during validation).
-    branch_models = IOM.BranchModelContainer()
+    branch_models = POM.BranchModelContainer()
     dm = DeviceModel(PSY.Line, POM.SecurityConstrainedStaticBranch)
-    IOM.get_outages(dm)[outage_uuid] =
+    POM.get_outages(dm)[outage_uuid] =
         Dict{DataType, Set{String}}(
             PSY.Line => Set([PSY.get_name(monitored_only_line)]),
         )
@@ -192,7 +192,7 @@ end
     PSY.add_supplemental_attribute!(sys, outaged_line, transition)
     outage_uuid = IS.get_id(transition)
 
-    branch_models = IOM.BranchModelContainer()
+    branch_models = POM.BranchModelContainer()
     dm = DeviceModel(PSY.Line, POM.StaticBranch)
     # Even if an outage dict were present, StaticBranch is not outage-aware so
     # `_pin_outage_buses!` skips it.

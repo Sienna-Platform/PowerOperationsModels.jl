@@ -88,7 +88,7 @@ end
 const _PP_THERMAL_NAME = "thermal1"
 const _PP_INITIAL_TIME = DateTime("2020-01-01")
 const _PP_MODEL =
-    IOM.DeviceModel(PSY.ThermalStandard, POM.ThermalBasicUnitCommitment)
+    POM.DeviceModel(PSY.ThermalStandard, POM.ThermalBasicUnitCommitment)
 
 # `build_test_container` leaves `initial_time` at its sentinel default; the TS we attach
 # start at 2020-01-01, so align the container's initial_time before reading values.
@@ -318,7 +318,7 @@ end
     )
 
     devs = collect(PSY.get_components(PSY.Source, sys))
-    iec_model = IOM.DeviceModel(PSY.Source, POM.ImportExportSourceDispatch)
+    iec_model = POM.DeviceModel(PSY.Source, POM.ImportExportSourceDispatch)
 
     # incremental → import slopes [5, 10]
     cont_incr = _pp_build_container(sys, 1:3)

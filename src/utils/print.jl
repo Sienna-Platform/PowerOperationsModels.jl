@@ -128,3 +128,117 @@ function _show_method(
     end
     return
 end
+
+function Base.show(io::IO, ::MIME"text/plain", input::Union{ServiceModel, DeviceModel})
+    _show_method(io, input, :auto)
+end
+
+function Base.show(io::IO, ::MIME"text/html", input::Union{ServiceModel, DeviceModel})
+    _show_method(io, input, :html; stand_alone = false, table_format = PSY.tf_html_simple)
+end
+
+function _show_method(
+    io::IO,
+    model::Union{ServiceModel, DeviceModel},
+    backend::Symbol;
+    kwargs...,
+)
+    println(io)
+    header = ["Device Type", "Formulation", "Slacks"]
+
+    table = Matrix{String}(undef, 1, length(header))
+    table[1, 1] = string(get_component_type(model))
+    table[1, 2] = string(get_formulation(model))
+    table[1, 3] = string(model.use_slacks)
+
+    PrettyTables.pretty_table(
+        io,
+        table;
+        column_labels = header,
+        backend = backend,
+        title = "Device Model",
+        alignment = :l,
+        kwargs...,
+    )
+
+    if !isempty(model.attributes)
+        println(io)
+        header = ["Name", "Value"]
+
+        table = Matrix{String}(undef, length(model.attributes), length(header))
+        for (ix, (k, v)) in enumerate(model.attributes)
+            table[ix, 1] = string(k)
+            table[ix, 2] = string(v)
+        end
+
+        PrettyTables.pretty_table(
+            io,
+            table;
+            column_labels = header,
+            backend = backend,
+            title = "Attributes",
+            alignment = :l,
+            kwargs...,
+        )
+    end
+
+    if !isempty(model.time_series_names)
+        println(io)
+        header = ["Parameter Name", "Time Series Name"]
+
+        table = Matrix{String}(undef, length(model.time_series_names), length(header))
+        for (ix, (k, v)) in enumerate(model.time_series_names)
+            table[ix, 1] = string(k)
+            table[ix, 2] = string(v)
+        end
+
+        PrettyTables.pretty_table(
+            io,
+            table;
+            column_labels = header,
+            backend = backend,
+            title = "Time Series Names",
+            alignment = :l,
+            kwargs...,
+        )
+    end
+
+    if !isempty(model.duals)
+        println(io)
+
+        table = string.(model.duals)
+
+        PrettyTables.pretty_table(
+            io,
+            table;
+            show_column_labels = false,
+            backend = backend,
+            title = "Duals",
+            alignment = :l,
+            kwargs...,
+        )
+    end
+
+    if !isempty(model.feedforwards)
+        println(io)
+        header = ["Type", "Source", "Affected Values"]
+        table = Matrix{String}(undef, length(model.feedforwards), length(header))
+        for (ix, v) in enumerate(model.feedforwards)
+            table[ix, 1] = string(typeof(v))
+            table[ix, 2] = encode_key_as_string(get_optimization_container_key(v))
+            table[ix, 3] = first(encode_key_as_string.(get_affected_values(v)))
+        end
+        PrettyTables.pretty_table(
+            io,
+            table;
+            column_labels = header,
+            backend = backend,
+            title = "Feedforwards",
+            alignment = :l,
+            kwargs...,
+        )
+    else
+        println(io)
+        print(io, "No FeedForwards Assigned")
+    end
+end

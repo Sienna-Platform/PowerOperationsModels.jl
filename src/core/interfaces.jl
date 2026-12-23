@@ -13,7 +13,7 @@ function construct_device!(
     ::IOM.OptimizationContainer,
     ::IS.ComponentContainer,
     ::M,
-    model::IOM.DeviceModel{D, F},
+    model::DeviceModel{D, F},
     network_model::NetworkModel{S},
 ) where {
     M <: IOM.ConstructStage,
@@ -31,8 +31,8 @@ function construct_service!(
     ::IOM.OptimizationContainer,
     ::IS.ComponentContainer,
     ::IOM.ConstructStage,
-    model::IOM.ServiceModel{S, F},
-    devices_template::Dict{Symbol, IOM.DeviceModel},
+    model::ServiceModel{S, F},
+    devices_template::Dict{Symbol, DeviceModel},
     incompatible_device_types::Set{<:DataType},
     network_model::NetworkModel{N},
 ) where {S <: PSY.Service, F <: IOM.AbstractServiceFormulation, N}
@@ -47,7 +47,7 @@ Add objective function contributions for devices.
 function add_to_objective_function!(
     ::IOM.OptimizationContainer,
     ::Vector{U},
-    ::IOM.DeviceModel{U, F},
+    ::DeviceModel{U, F},
     ::Type{S},
 ) where {
     U <: IS.InfrastructureSystemsComponent,
@@ -67,7 +67,7 @@ function add_constraints!(
     ::IOM.OptimizationContainer,
     ::Type{T},
     devices::Vector{U},
-    model::IOM.DeviceModel{U, F},
+    model::DeviceModel{U, F},
     network_model::NetworkModel{S},
 ) where {
     T <: IOM.ConstraintType,
@@ -327,9 +327,9 @@ carries no feedforwards, duals, events or outages, and switches off the device a
 """
 initialization_formulation(
     ::Type{<:PSY.Device},
-    ::Type{IOM.FixedOutput},
+    ::Type{FixedOutput},
     ::IOM.AbstractOptimizationModel,
-) = IOM.FixedOutput
+) = FixedOutput
 
 initialization_formulation(
     ::Type{D},

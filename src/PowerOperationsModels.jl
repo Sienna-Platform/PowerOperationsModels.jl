@@ -105,16 +105,12 @@ import InfrastructureOptimizationModels:
 # Import functions that POM extends with device-specific implementations
 import InfrastructureOptimizationModels:
     add_variables!,
-    add_to_expression!,
     # Variable property functions (IOM has default stubs, POM adds device-specific methods)
     get_variable_binary,
     get_variable_lower_bound,
     get_variable_upper_bound,
     get_variable_warm_start_value,
     skip_variable,
-    # Device/formulation attribute defaults (IOM has stubs, POM specializes)
-    get_default_attributes,
-    get_default_time_series_names,
     # proportional cost
     proportional_cost,
     is_time_variant_proportional,
@@ -125,8 +121,6 @@ import InfrastructureOptimizationModels:
     add_variable_cost!,
     # Network model instantiation (POM extends for concrete network formulations)
     instantiate_network_model!,
-    # Parameter addition (POM provides concrete implementations)
-    add_parameters!,
     # Per-device cost hooks (IOM has error defaults, POM reads the PSY operation cost)
     add_variable_cost_per_device!,
     add_start_up_cost_per_device!,
@@ -151,32 +145,25 @@ import InfrastructureOptimizationModels:
     # Functions POM extends with new methods
     _onvar_cost,
     add_cost_to_expression!,
-    add_linear_ramp_constraints!,
-    add_service_variables!,
     add_proportional_cost_invariant!,
     requires_initialization,
-    get_min_max_bounds,
     get_variable_cost_bounds,
     start_up_cost,
-    _get_initial_condition_type,
     set_ic_quantity!,
     update_container_parameter_values!,
     # Feedforwards machinery
     AbstractAffectFeedforward,
-    get_feedforwards,
     get_optimization_container_key,
     get_component_type
 
 # Market bid cost: import IOM functions that POM extends with device-specific methods
 import InfrastructureOptimizationModels:
-    _consider_parameter,
     add_variable_cost_to_objective!,
     # Internal utilities used by market bid overrides and proportional_cost
     is_time_variant,
     apply_maybe_across_time_series,
     _validate_eltype,
     objective_function_multiplier,
-    has_service_model,
     add_pwl_cost_term!,
     get_pwl_anchor_points,
     get_pwl_offset_multipliers,
@@ -186,7 +173,6 @@ import InfrastructureOptimizationModels:
     add_dual_container!,
     variable_cost,
     # Extend IOM interface functions so POM methods are added to the same functions
-    get_device_models,
     get_branch_models,
     get_service_models,
     get_network_model,
@@ -194,15 +180,24 @@ import InfrastructureOptimizationModels:
     get_component_types,
     get_model,
     set_network_model!,
-    set_device_model!,
-    set_service_model!,
     finalize_template!,
     validate_time_series!,
     validate_template,
     DecisionModel,
     EmulationModel,
     make_empty_jump_model_with_settings,
-    set_model!
+    # Accessors shared by the IOM containers and the POM device and service models
+    get_attributes,
+    get_duals,
+    get_subsystem,
+    set_subsystem!,
+    # Used by the device and service models
+    CONSTRAINT_VIOLATION_SLACK_COST,
+    SERVICES_SLACK_COST,
+    UpDownPair,
+    dual_assigned_later,
+    encode_key_as_string,
+    get_deferred_duals
 
 using InfrastructureOptimizationModels # TODO: use explicit imports.
 
@@ -233,6 +228,9 @@ import InfrastructureOptimizationModels:
 # and extend should_write_resulting_value/convert_output_to_natural_units
 #################################################################################
 include("core/definitions.jl")
+include("core/service_model.jl")
+include("core/device_model.jl")
+include("core/device_model_interface.jl")
 include("core/network_model.jl")
 include("core/offer_curve_types.jl")
 include("core/problem_types.jl")
@@ -280,6 +278,10 @@ include("common_models/out_of_service.jl")
 include("feedforward/feedforward_arguments.jl")
 include("feedforward/feedforward_constraints.jl")
 include("common_models/make_system_expressions.jl")
+include("common_models/add_constraint_dual.jl")
+include("common_models/add_service_variables.jl")
+include("common_models/range_constraint.jl")
+include("common_models/rateofchange_constraints.jl")
 include("common_models/reserve_range_constraints.jl")
 include("common_models/branch_rating_constraints.jl")
 include("common_models/quadratic_converter_loss.jl")
@@ -456,6 +458,22 @@ export validate_network_model
 # Model Container Types
 export DeviceModel
 export ServiceModel
+export DevicesModelContainer, ServicesModelContainer, BranchModelContainer
+export DeviceModelForBranches, FixedOutput, AbstractEventModel, AbstractEventKey
+export get_events, get_outages, get_selected_outage_ids, supports_outages
+export get_attribute, get_slack_penalty, get_use_slacks
+export get_device_cache, get_device_models, add_contributing_device!
+export contributing_device_types, get_incompatible_devices, get_time_series_names
+export get_services, get_contributing_devices, get_contributing_devices_map
+export add_to_expression!, add_service_variables!, get_min_max_bounds
+export get_min_max_bound_values, add_range_constraints!
+export add_parameterized_upper_bound_range_constraints
+export add_parameterized_lower_bound_range_constraints
+export add_reserve_bound_range_constraints!, add_commitment_bound_range_constraints!
+export add_semicontinuous_range_constraints!, add_slacked_range_constraints!
+export fill_slacked_range_constraints!, add_semicontinuous_ramp_constraints!
+export add_linear_ramp_constraints!, add_commitment_gated_linear_ramp_constraints!
+export get_ramp_constraint_devices, default_ramp_constraint_devices
 export OptimizationContainer
 
 # Event Model Container Types

@@ -784,7 +784,7 @@ function _build_sc_model(template, sys::PSY.System)
 end
 
 _resolved_line_outages(model) =
-    Set(keys(IOM.get_outages(IOM.get_model(IOM.get_template(model), PSY.Line))))
+    Set(keys(POM.get_outages(IOM.get_model(IOM.get_template(model), PSY.Line))))
 
 function _post_contingency_outage_axis(model)
     container = IOM.get_optimization_container(model)
@@ -977,7 +977,7 @@ end
     outage = _add_line_outage!(c_sys5, "1")
     @test_logs (:warn, r"does not support") match_mode = :any begin
         dm = DeviceModel(PSY.Line, POM.StaticBranch; selected_outages = [outage])
-        @test IOM.get_selected_outage_ids(dm) === nothing
+        @test POM.get_selected_outage_ids(dm) === nothing
     end
 end
 
@@ -1018,8 +1018,8 @@ end
     line_dm = IOM.get_model(template_under_test, PSY.Line)
     transformer_dm = IOM.get_model(template_under_test, PSY.TwoWindingTransformer)
 
-    @test haskey(IOM.get_outages(line_dm), outage_uuid)
-    @test haskey(IOM.get_outages(transformer_dm), outage_uuid)
+    @test haskey(POM.get_outages(line_dm), outage_uuid)
+    @test haskey(POM.get_outages(transformer_dm), outage_uuid)
 
     container = IOM.get_optimization_container(ps_model)
     line_pcbf = IOM.get_expression(container, POM.PostContingencyBranchFlow, PSY.Line)
@@ -1760,7 +1760,7 @@ end
         if ix == 1
             template_under_test = IOM.get_template(ps_model)
             line_dm = IOM.get_model(template_under_test, PSY.Line)
-            line_outages = IOM.get_outages(line_dm)
+            line_outages = POM.get_outages(line_dm)
             @test !isempty(line_outages)
             container = IOM.get_optimization_container(ps_model)
             time_steps = IOM.get_time_steps(container)
@@ -1871,7 +1871,7 @@ end
         if ix == 1
             template_under_test = IOM.get_template(ps_model)
             line_dm = IOM.get_model(template_under_test, PSY.Line)
-            line_outages = IOM.get_outages(line_dm)
+            line_outages = POM.get_outages(line_dm)
             @test !isempty(line_outages)
             container = IOM.get_optimization_container(ps_model)
             time_steps = IOM.get_time_steps(container)
@@ -2907,8 +2907,8 @@ end
 
     container = IOM.get_optimization_container(model)
     branch_models = get_branch_models(get_template(model))
-    @test isempty(IOM.get_outages(branch_models[:Line]))
-    @test !isempty(IOM.get_outages(branch_models[:TwoWindingTransformer]))
+    @test isempty(POM.get_outages(branch_models[:Line]))
+    @test !isempty(POM.get_outages(branch_models[:TwoWindingTransformer]))
     @test IOM.has_container_key(
         container, POM.PostContingencyBranchRatingTimeSeriesParameter, PSY.Line,
     )

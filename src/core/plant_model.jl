@@ -45,10 +45,10 @@ mutable struct PlantModel{P <: PSY.PowerPlant, F <: AbstractPlantFormulation}
 end
 
 get_component_type(::PlantModel{P, F}) where {P <: PSY.PowerPlant, F} = P
-IOM.get_formulation(::PlantModel{P, F}) where {P <: PSY.PowerPlant, F} = F
+get_formulation(::PlantModel{P, F}) where {P <: PSY.PowerPlant, F} = F
 IOM.get_duals(m::PlantModel) = m.duals
 IOM.get_attributes(m::PlantModel) = m.attributes
-IOM.get_attribute(m::PlantModel, key::String) = get(m.attributes, key, nothing)
+get_attribute(m::PlantModel, key::String) = get(m.attributes, key, nothing)
 
 get_default_attributes(
     ::Type{<:PSY.PowerPlant},

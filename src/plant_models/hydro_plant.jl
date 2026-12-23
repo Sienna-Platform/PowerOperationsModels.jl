@@ -90,7 +90,7 @@ commitment_order_flag(value) = throw(
 )
 
 commitment_order(model::PlantModel{PSY.HydroPowerPlant, EqualUnitLoading}) =
-    commitment_order_flag(IOM.get_attribute(model, COMMITMENT_ORDER_ATTRIBUTE))
+    commitment_order_flag(get_attribute(model, COMMITMENT_ORDER_ATTRIBUTE))
 
 unit_group_label(plant::PSY.HydroPowerPlant, number::Int) =
     "unit group $(number) of plant $(PSY.get_name(plant))"

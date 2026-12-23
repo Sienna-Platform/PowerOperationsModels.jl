@@ -5,7 +5,7 @@ Key identifying an event of contingency type `T` applied to devices of concrete 
 Used as the key of the `DeviceModel.events` dict. Errors if `U` is abstract.
 """
 struct EventKey{T <: PSY.Contingency, U <: PSY.Component} <:
-       IOM.AbstractEventKey
+       AbstractEventKey
     meta::String
 end
 
@@ -129,7 +129,7 @@ model's own system do not affect events (they may serve other formulations, such
 security-constrained ones).
 """
 mutable struct EventModel{D <: PSY.Contingency, B <: AbstractEventCondition} <:
-               IOM.AbstractEventModel
+               AbstractEventModel
     condition::B
     timeseries_mapping::Dict{Symbol, Union{String, Nothing}}
     attribute_device_map::Dict{Int, Dict{DataType, Set{String}}}

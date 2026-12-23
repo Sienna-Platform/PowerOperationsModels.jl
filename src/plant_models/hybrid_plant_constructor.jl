@@ -289,7 +289,7 @@ end
 
 ################################### Constructor ############################################
 
-reservation_flag(model::HybridPlantModel) = IOM.get_attribute(model, "reservation")::Bool
+reservation_flag(model::HybridPlantModel) = get_attribute(model, "reservation")::Bool
 
 function construct_plant!(
     container::OptimizationContainer,
