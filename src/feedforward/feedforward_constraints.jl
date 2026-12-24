@@ -44,10 +44,9 @@ end
 # IOM's `upper_bound_range_with_parameter!` / `lower_bound_range_with_parameter!` read the
 # multiplier straight out of the parameter container. The semicontinuous feedforward supplies
 # its own -- zeros when the status already sits inside the range expressions, the variable's
-# own bounds otherwise -- and has to skip must-run units, so it keeps this loop. The per-entry
-# constraint is IOM's `add_range_bound_constraint!`, and the direction is IOM's `BoundDirection`.
-# Named apart from IOM's own `_bound_range_with_parameter!`, which this deliberately does not
-# call.
+# own bounds otherwise -- so it keeps this loop. The per-entry constraint is IOM's
+# `add_range_bound_constraint!`, and the direction is IOM's `BoundDirection`. Named apart from
+# IOM's own `_bound_range_with_parameter!`, which this deliberately does not call.
 #
 # `param_multiplier` also accepts a scalar (every device/time shares one value, e.g. the
 # semicontinuous path's zero) or a `Dict` keyed by device name (constant across time, e.g. a
@@ -82,7 +81,6 @@ function _feedforward_bound_range_with_parameter!(
 ) where {V <: PSY.Component}
     time_steps = axes(constraint_container)[2]
     for device in devices
-        is_must_run(device) && continue
         name = PSY.get_name(device)
         status_row = _status_row(status, name, time_steps)
         for t in time_steps
@@ -216,16 +214,15 @@ function add_feedforward_constraints!(
     parameter_type = get_default_parameter_type(ff, T)
     time_steps = get_time_steps(container)
     devices_names = PSY.get_name.(devices)
+    # A must-run unit is never turned off, so it gets no semicontinuous row and keeps its
+    # own lower bound.
+    committable = filter(!is_must_run, devices)
     for var in get_affected_values(ff)
         variable = get_variable(container, var)
         _check_device_time_axes(variable, devices_names, time_steps)
         # A non-zero lower bound left on the variable would fight the semicontinuous
-        # constraint and can make the model infeasible when the unit is off. A must-run
-        # unit keeps its own lower bound instead: it is never turned off, and
-        # `_feedforward_bound_range_with_parameter!` skips it, so clearing the bound here
-        # would leave it with no lower bound at all.
-        for d in devices
-            is_must_run(d) && continue
+        # constraint and can make the model infeasible when the unit is off.
+        for d in committable
             for v in variable[PSY.get_name(d), :]
                 if JuMP.has_lower_bound(v) && JuMP.lower_bound(v) > 0.0
                     @debug "lb reset $(PSY.get_name(d))" JuMP.lower_bound(v) v _group =
@@ -239,7 +236,7 @@ function add_feedforward_constraints!(
             FeedforwardSemiContinuousConstraint,
             parameter_type,
             var,
-            devices,
+            committable,
             model,
         )
     end

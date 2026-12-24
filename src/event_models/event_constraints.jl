@@ -39,6 +39,63 @@ function _add_active_power_outage_constraint!(
         device_model,
         W,
     )
+    _add_outage_minimum!(container, devices_with_attributes, device_model)
+    return
+end
+
+# A unit without a commitment variable cannot switch off, so its minimum follows the
+# availability: `p >= Pmin * status`. The native lower row is rewritten in place, and a
+# positive variable lower bound moves into it.
+_has_outage_minimum(::DeviceModel, ::PSY.StaticInjection) = false
+_has_outage_minimum(
+    ::DeviceModel{<:PSY.ThermalGen, <:AbstractThermalDispatchFormulation},
+    ::PSY.ThermalGen,
+) = true
+_has_outage_minimum(
+    ::DeviceModel{<:PSY.ThermalGen, <:AbstractThermalUnitCommitment},
+    d::PSY.ThermalGen,
+) = is_must_run(d)
+_has_outage_minimum(
+    ::DeviceModel{<:PSY.HydroGen, <:AbstractHydroDispatchFormulation},
+    ::PSY.HydroGen,
+) = true
+
+function _add_outage_minimum!(
+    container::OptimizationContainer,
+    devices::Vector{U},
+    device_model::DeviceModel{U},
+) where {U <: PSY.StaticInjection}
+    if has_semicontinuous_feedforward(device_model, ActivePowerRangeExpressionLB)
+        return
+    end
+    floored = [d for d in devices if _has_outage_minimum(device_model, d)]
+    isempty(floored) && return
+    variable = get_variable(container, ActivePowerVariable, U)
+    status = get_parameter_array(container, AvailableStatusParameter(), U)
+    component_status = get_component_statuses(container, U)
+    lower = IOM.get_constraint(container, ActivePowerVariableLimitsConstraint, U, "lb")
+    for d in floored
+        name = PSY.get_name(d)
+        minimum_power =
+            IOM.get_min_max_bound_values(
+                container,
+                ActivePowerVariableLimitsConstraint,
+                d,
+                device_model,
+            ).min
+        for t in get_time_steps(container)
+            v = variable[name, t]
+            in_service = IOM.get_component_status(component_status, name, t)
+            native = minimum_power[t] * in_service
+            bound = native
+            if JuMP.has_lower_bound(v) && JuMP.lower_bound(v) > 0.0
+                bound = max(native, JuMP.lower_bound(v) * in_service)
+                JuMP.set_lower_bound(v, 0.0)
+            end
+            _add_to_row_coefficient!(lower[name, t], 1.0, native)
+            _add_to_row_coefficient!(lower[name, t], status[name, t], -bound)
+        end
+    end
     return
 end
 

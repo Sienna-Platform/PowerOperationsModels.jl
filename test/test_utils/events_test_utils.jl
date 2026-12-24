@@ -130,6 +130,34 @@ function hydro_pump_energy_system()
     return sys
 end
 
+# `sys` with the minimum active power of every `T` at `fraction` of its maximum, system base.
+function with_minimum!(
+    sys,
+    ::Type{T},
+    fraction;
+    must_run = false,
+) where {T <: PSY.Component}
+    for g in PSY.get_components(T, sys)
+        limits = PSY.get_active_power_limits(g, u"SU")
+        PSY.set_active_power_limits!(
+            g,
+            (min = fraction * limits.max * u"SU", max = limits.max * u"SU"),
+        )
+        if must_run
+            PSY.set_commitment_mode!(g, PSY.CommitmentModes.MUST_RUN)
+        end
+    end
+    return sys
+end
+
+function run_of_river_system()
+    sys = deepcopy(
+        PSB.build_system(PSITestSystems, "c_sys5_hy"; add_single_time_series = true),
+    )
+    transform_single_time_series!(sys, Hour(24), Hour(24))
+    return with_minimum!(sys, HydroDispatch, 0.2)
+end
+
 # Device families whose outage must drive one or more power variables to zero. Each case
 # names the variables the outage is supposed to suppress; `maximize_under_outage` pushes
 # on exactly those.
@@ -164,5 +192,54 @@ outage_zero_output_cases() = (
         network = CopperPlateNetwork,
         build_sys = hydro_pump_energy_system,
         vars = [ActivePowerVariable, ActivePowerPumpVariable],
+    ),
+    (
+        name = "thermal dispatch with a minimum",
+        minimum = true,
+        dtype = PSY.ThermalStandard,
+        device_model = DeviceModel(PSY.ThermalStandard, ThermalBasicDispatch),
+        network = DCPNetwork,
+        build_sys = () -> with_minimum!(
+            deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc")),
+            PSY.ThermalStandard,
+            0.2,
+        ),
+        vars = [ActivePowerVariable],
+    ),
+    (
+        name = "must-run thermal commitment with a minimum",
+        minimum = true,
+        dtype = PSY.ThermalStandard,
+        device_model = DeviceModel(PSY.ThermalStandard, ThermalBasicUnitCommitment),
+        network = DCPNetwork,
+        build_sys = () -> with_minimum!(
+            deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc")),
+            PSY.ThermalStandard,
+            0.2;
+            must_run = true,
+        ),
+        vars = [ActivePowerVariable],
+    ),
+    (
+        name = "hydro turbine dispatch with a minimum",
+        minimum = true,
+        dtype = HydroTurbine,
+        device_model = DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch),
+        network = DCPNetwork,
+        build_sys = () -> with_minimum!(
+            deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")),
+            HydroTurbine,
+            0.2,
+        ),
+        vars = [ActivePowerVariable],
+    ),
+    (
+        name = "hydro run of river with a minimum",
+        minimum = true,
+        dtype = HydroDispatch,
+        device_model = DeviceModel(HydroDispatch, HydroDispatchRunOfRiver),
+        network = DCPNetwork,
+        build_sys = run_of_river_system,
+        vars = [ActivePowerVariable],
     ),
 )
