@@ -230,9 +230,7 @@ end
 @output_kind VoltageMagnitude "Voltage"
 @output_kind ZipVoltageMagnitude "Voltage"
 @output_kind VoltageReal "Voltage"
-# Energy-model labels for callers with no model. A HydroReservoir under HydroReservoirWater
-# is a flow rate: the 3-argument traits in outputs_hooks.jl choose by formulation.
-@output_kind WaterSpillageVariable "ActivePower"
+@output_kind WaterSpillageVariable "VolumeFlowRate"
 
 # The heat an HRSG allocates is a rate of energy input, and the duals of the heat rows are a
 # cost per unit of energy input: quantity kinds that the outputs vocabulary lacks, so the
@@ -286,8 +284,7 @@ IOM.writes_output_dataset(::Type{SteamHeatDrawConstraint}) = false
 @output_kind FromToFlowLimitParameter "ActivePower"
 @output_kind HydroUsageLimitParameter "ElectricalEnergy"
 @output_kind HydroEnergyInflowTimeSeriesParameter "ActivePower"
-# Energy-model label; see WaterSpillageVariable.
-@output_kind InflowTimeSeriesParameter "ActivePower"
+@output_kind InflowTimeSeriesParameter "VolumeFlowRate"
 @output_kind LowerBoundValueParameter "ActivePower"
 @output_kind MaxInterfaceFlowLimitParameter "ActivePower"
 @output_kind <:AbstractMinActivePowerParameter "ActivePower"
@@ -354,7 +351,6 @@ IOM.writes_output_dataset(::Type{SteamHeatDrawConstraint}) = false
 @output_kind DuctFiringSegmentConstraint "CostPerEnergy"
 @output_kind EnergyBalanceConstraint "CostPerEnergy"
 @output_kind EnergyBudgetConstraint "CostPerEnergy"
-@output_kind EnergyCapacityTimeSeriesLimitsConstraint "CostPerEnergy"
 @output_kind EnergyOfferCapConstraint "CostPerEnergy"
 @output_kind EnergyTargetConstraint "CostPerEnergy"
 @output_kind EqualityConstraint "CostPerEnergy"
@@ -613,7 +609,6 @@ for T in (
     # step length, and limits and targets of a stored quantity.
     EnergyBalanceConstraint,
     EnergyBudgetConstraint,
-    EnergyCapacityTimeSeriesLimitsConstraint,
     EnergyTargetConstraint,
     FeedForwardHydroUsageLimitConstraint,
     FeedforwardVolumeLimitConstraint,

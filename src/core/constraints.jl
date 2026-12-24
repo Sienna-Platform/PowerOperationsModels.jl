@@ -1081,19 +1081,6 @@ Together with pumping bounds based on `OnVariable - ReservationVariable`, this p
 struct HydroPumpReservationCommitmentConstraint <: ConstraintType end
 
 """
-Struct to create the constraint that limits the pump power  for hydro pump formulations.
-
-For more information check [HydroPowerSimulations Formulations](@ref HydroPowerSimulations-Formulations).
-
-The specified constraint is formulated as:
-
-```math
-e^\\text{pump}_t \\le E^\\text{cap}_t,
-```
-"""
-struct EnergyCapacityTimeSeriesLimitsConstraint <: ConstraintType end
-
-"""
 Struct to create the constraint that limits the hydro usage for hydro formulations.
 
 For more information check [HydroPowerSimulations Formulations](@ref HydroPowerSimulations-Formulations).

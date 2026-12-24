@@ -84,54 +84,16 @@ import PowerOutputSchemas
     @test !isnothing(entry)
 end
 
-function _reservoir_model(system_name, turbine_formulation, reservoir_formulation)
-    template = PowerOperationsProblemTemplate()
-    set_device_model!(template, HydroTurbine, turbine_formulation)
-    set_device_model!(template, HydroReservoir, reservoir_formulation)
-    return DecisionModel(template, PSB.build_system(PSITestSystems, system_name))
-end
-
-@testset "test_reservoir_flow_traits_follow_the_formulation" begin
-    energy = _reservoir_model(
-        "c_sys5_hy_turbine_energy", HydroTurbineEnergyDispatch,
-        HydroReservoirEnergy,
-    )
-    water = _reservoir_model(
-        "c_sys5_hy_turbine_head", HydroTurbineBilinearDispatch, HydroReservoirWater,
-    )
-    keys = (
-        IOM.VariableKey(POM.WaterSpillageVariable, PSY.HydroReservoir),
-        IOM.ParameterKey(POM.InflowTimeSeriesParameter, PSY.HydroReservoir),
-    )
-    for key in keys
-        @test IOM.quantity_kind(key, energy) == "ActivePower"
-        @test IOM.output_unit_system(key, energy) === IS.SU
-        @test IOM.quantity_kind(key, water) == "VolumeFlowRate"
-        @test IOM.output_unit_system(key, water) === IS.NU
-        @test IOM.natural_units(key, water) == "m3/s"
-        # The 1-argument traits are the energy-model labels.
-        @test IOM.quantity_kind(IOM.get_entry_type(key)) == "ActivePower"
+@testset "test_reservoir_water_is_a_flow_and_energy_is_power" begin
+    for T in (POM.WaterSpillageVariable, POM.InflowTimeSeriesParameter)
+        @test IOM.quantity_kind(T) == "VolumeFlowRate"
+        @test IOM.output_unit_system(T) === IS.NU
+        @test IOM.natural_units(T) == "m3/s"
     end
-    # Other component types keep the 1-argument traits.
-    turbine_key = IOM.ParameterKey(POM.InflowTimeSeriesParameter, PSY.HydroTurbine)
-    @test IOM.quantity_kind(turbine_key, water) == "ActivePower"
-end
-
-@testset "test_reservoir_flow_traits_reject_unknown_formulation" begin
-    template = PowerOperationsProblemTemplate()
-    model = DecisionModel(
-        template,
-        PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy"),
-    )
-    err = @test_throws ArgumentError IOM.quantity_kind(
-        IOM.VariableKey(POM.WaterSpillageVariable, PSY.HydroReservoir), model,
-    )
-    @test occursin("HydroReservoir", sprint(showerror, err.value))
-    err = @test_throws ArgumentError POM._reservoir_flow_kind(
-        POM.WaterSpillageVariable, HydroDispatchRunOfRiver,
-    )
-    @test occursin("WaterSpillageVariable", sprint(showerror, err.value))
-    @test occursin("HydroDispatchRunOfRiver", sprint(showerror, err.value))
+    for T in (POM.HydroEnergySpillageVariable, POM.HydroEnergyInflowTimeSeriesParameter)
+        @test IOM.quantity_kind(T) == "ActivePower"
+        @test IOM.output_unit_system(T) === IS.SU
+    end
 end
 
 #################################################################################
