@@ -1216,7 +1216,7 @@ function _g1_hydro_run_of_river_model(
     )
     set_service_model!(template, OnlineReserve{ReserveDown}, RangeReserve)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
-    IOM.get_optimization_container(model).built_for_recurrent_solves = recurrent
+    IOM.set_built_for_recurrent_solves!(model, recurrent)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     return model, sys

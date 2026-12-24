@@ -128,7 +128,7 @@ function build_initial_conditions_model!(
     number_of_steps = min(init_horizon, main_problem_horizon)
     template = get_initial_conditions_template(model)
     ic_container.settings = ic_settings
-    ic_container.built_for_recurrent_solves = false
+    set_built_for_recurrent_solves!(ic_container, false)
     set_horizon!(ic_settings, number_of_steps)
     init_optimization_container!(
         get_initial_conditions_model_container(internal),

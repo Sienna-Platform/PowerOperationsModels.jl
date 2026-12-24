@@ -3909,7 +3909,7 @@ end
 # In a recurrent build each parameter is a fixed variable that later solves update.
 function _recurrent_hydro_build(template, sys)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
-    IOM.get_optimization_container(model).built_for_recurrent_solves = true
+    IOM.set_built_for_recurrent_solves!(model, true)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           ModelBuildStatus.BUILT
     return IOM.get_optimization_container(model)
