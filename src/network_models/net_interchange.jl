@@ -1,4 +1,4 @@
-# Scheduled net interchange of an Area for AreaBalanceNetworkModel and AreaPTDFNetworkModel.
+# Scheduled net interchange of an Area for AreaBalanceNetwork and AreaPTDFNetwork.
 # The net export of an area is the sum of the flows of the AreaInterchange devices that leave
 # it minus the sum of the flows that enter it. The schedule is the `scheduled_net_interchange`
 # time series of the Area (MW) if it exists, else the `scheduled_net_interchange` field.
@@ -13,7 +13,7 @@ _add_net_interchange_parameters!(::OptimizationContainer, ::PSY.System, ::Networ
 function _add_net_interchange_parameters!(
     container::OptimizationContainer,
     sys::PSY.System,
-    network_model::NetworkModel{<:Union{AreaBalanceNetworkModel, AreaPTDFNetworkModel}},
+    network_model::NetworkModel{<:Union{AreaBalanceNetwork, AreaPTDFNetwork}},
 )
     ts_type = get_default_time_series_type(container)
     areas = filter(
@@ -136,7 +136,7 @@ function add_constraints!(
     container::OptimizationContainer,
     ::Type{NetInterchangeConstraint},
     sys::PSY.System,
-    network_model::NetworkModel{<:Union{AreaBalanceNetworkModel, AreaPTDFNetworkModel}},
+    network_model::NetworkModel{<:Union{AreaBalanceNetwork, AreaPTDFNetwork}},
 )
     areas = filter(
         a -> _has_net_interchange_schedule(container, a),

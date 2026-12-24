@@ -111,6 +111,16 @@ end
             IOM.OutputIndex((T, IOM.LabelPosition("tranche")), 3),
         IOM.ParameterKey(DecrementalPiecewiseLinearBreakpointParameter, R) =>
             IOM.OutputIndex((R, IOM.LabelPosition("breakpoint")), 3),
+        IOM.ParameterKey(
+            IncrementalPiecewiseLinearSlopeParameter,
+            IOM.ComponentPairKey{T, R},
+            "Reserve3",
+        ) => IOM.OutputIndex((T, IOM.LabelPosition("tranche")), 3),
+        IOM.ParameterKey(
+            IncrementalPiecewiseLinearBreakpointParameter,
+            IOM.ComponentPairKey{T, R},
+            "Reserve3",
+        ) => IOM.OutputIndex((T, IOM.LabelPosition("breakpoint")), 3),
     ]
     model = storage_reserve_model()
     for (key, expected) in rows
@@ -191,7 +201,7 @@ end
             monitored_components = [outaged],
         ),
     )
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(template, PSY.Line, SecurityConstrainedStaticBranch)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(

@@ -31,7 +31,7 @@ end
     attach_feedforward!(device_model, ff_ub)
 
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
 
     container = IOM.get_optimization_container(model)
@@ -80,7 +80,7 @@ end
     attach_feedforward!(device_model, ff_ub)
 
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
 
     container = IOM.get_optimization_container(model)
@@ -108,7 +108,7 @@ end
     # An unpenalized slack would make the bound vacuous; assert the objective cost.
     obj = JuMP.objective_function(IOM.get_jump_model(container))
     for name in names, t in time_steps
-        @test get(obj.terms, slack[name, t], 0.0) == IOM.BALANCE_SLACK_COST
+        @test get(obj.terms, slack[name, t], 0.0) == POM.BALANCE_SLACK_COST
     end
 end
 
@@ -122,7 +122,7 @@ end
     attach_feedforward!(device_model, ff_lb)
 
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
 
     container = IOM.get_optimization_container(model)
@@ -162,7 +162,7 @@ end
     attach_feedforward!(device_model, ff_lb)
 
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
 
     container = IOM.get_optimization_container(model)
@@ -190,7 +190,7 @@ end
     # An unpenalized slack would make the bound vacuous; assert the objective cost.
     obj = JuMP.objective_function(IOM.get_jump_model(container))
     for name in names, t in time_steps
-        @test get(obj.terms, slack[name, t], 0.0) == IOM.BALANCE_SLACK_COST
+        @test get(obj.terms, slack[name, t], 0.0) == POM.BALANCE_SLACK_COST
     end
 end
 
@@ -205,7 +205,7 @@ end
 
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
     limits = _ff_limits(c_sys5)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
 
     container = IOM.get_optimization_container(model)
@@ -252,6 +252,36 @@ end
     end
 end
 
+@testset "SemiContinuousFeedforward on ThermalStandardDispatch: no-load fuel follows the parameter" begin
+    device_model = DeviceModel(PSY.ThermalStandard, ThermalStandardDispatch)
+    ff_sc = SemiContinuousFeedforward(;
+        component_type = PSY.ThermalStandard,
+        source = OnVariable,
+        affected_values = [ActivePowerVariable],
+    )
+    attach_feedforward!(device_model, ff_sc)
+
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"))
+    unit = first(PSY.get_components(PSY.ThermalStandard, sys))
+    name = PSY.get_name(unit)
+    fuel = PSY.EnergyInputCurve(;
+        value_curve = PSY.LinearCurve(9.0, 50.0),
+        energy_input_units = PSY.MMBtu, energy_input_cost_units = u"USD" / PSY.MMBtu,
+        energy_input_cost = 3.0, energy_input_type = PSY.EnergyInputType.FUEL,
+    )
+    PSY.set_operation_cost!(unit, _static_cost(fuel))
+    model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
+    mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
+
+    container = IOM.get_optimization_container(model)
+    dt = IOM.get_resolution_in_hours(container)
+    param = IOM.get_parameter_array(container, OnStatusParameter, PSY.ThermalStandard)
+    fuel_use = IOM.get_expression(container, FuelConsumptionExpression, PSY.ThermalStandard)
+    for t in IOM.get_time_steps(container)
+        @test JuMP.coefficient(fuel_use[name, t], param[name, t]) ≈ 50.0 * dt
+    end
+end
+
 @testset "SemiContinuousFeedforward on ThermalCompactDispatch: native range constraints are suppressed" begin
     ff_sc = SemiContinuousFeedforward(;
         component_type = PSY.ThermalStandard,
@@ -264,7 +294,7 @@ end
 
     # Without the feedforward the formulation builds its own range constraints.
     plain_model = DeviceModel(PSY.ThermalStandard, ThermalCompactDispatch)
-    plain = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    plain = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(plain, plain_model; built_for_recurrent_solves = true)
     plain_container = IOM.get_optimization_container(plain)
     @test IOM.has_container_key(
@@ -280,7 +310,7 @@ end
     # without the compact-specific method both sets of bounds would be built.
     device_model = DeviceModel(PSY.ThermalStandard, ThermalCompactDispatch)
     attach_feedforward!(device_model, ff_sc)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
     container = IOM.get_optimization_container(model)
 
@@ -329,7 +359,7 @@ end
 
     # Without the feedforward the formulation builds its own range constraints.
     plain_model = DeviceModel(PSY.ThermalStandard, ThermalBasicUnitCommitment)
-    plain = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    plain = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(plain, plain_model; built_for_recurrent_solves = true)
     plain_container = IOM.get_optimization_container(plain)
     @test IOM.has_container_key(
@@ -345,7 +375,7 @@ end
     # methods, so the unit ended up double-constrained.
     device_model = DeviceModel(PSY.ThermalStandard, ThermalBasicUnitCommitment)
     attach_feedforward!(device_model, ff_sc)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
     container = IOM.get_optimization_container(model)
 
@@ -398,7 +428,7 @@ end
         PSY.get_name(d) => PSY.get_active_power_limits(d, u"SU") for
         d in PSY.get_components(PSY.HydroDispatch, c_sys5_hy)
     )
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_hy)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_hy)
     mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
 
     container = IOM.get_optimization_container(model)
@@ -456,7 +486,7 @@ end
     # Without the feedforward the formulation builds its own semicontinuous range
     # constraints keyed by its own `OnVariable`.
     plain_model = DeviceModel(PSY.HydroDispatch, HydroCommitmentRunOfRiver)
-    plain = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_hy)
+    plain = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_hy)
     mock_construct_device!(plain, plain_model; built_for_recurrent_solves = true)
     plain_container = IOM.get_optimization_container(plain)
     @test IOM.has_container_key(
@@ -472,7 +502,7 @@ end
     # as the thermal unit commitment bug above.
     device_model = DeviceModel(PSY.HydroDispatch, HydroCommitmentRunOfRiver)
     attach_feedforward!(device_model, ff_sc)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_hy)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_hy)
     mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
     container = IOM.get_optimization_container(model)
 
@@ -523,7 +553,7 @@ end
     )
     attach_feedforward!(device_model, ff_sc)
 
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
     container = IOM.get_optimization_container(model)
 
@@ -567,7 +597,7 @@ end
         affected_values = [ActivePowerVariable],
     )
     attach_feedforward!(device_model, ff_sc)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
 
     mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
     container = IOM.get_optimization_container(model)
@@ -602,7 +632,7 @@ end
                 affected_values = [ActivePowerVariable],
             ),
         )
-        model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+        model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
         mock_construct_device!(model, device_model)
         container = IOM.get_optimization_container(model)
         status = IOM.get_initial_condition(container, DeviceStatus(), PSY.ThermalStandard)
@@ -637,7 +667,7 @@ function _gated_hydro_ramp_model(online::Bool)
             affected_values = [ActivePowerVariable],
         ),
     )
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_device_model!(template, device_model)
     model = DecisionModel(
         template,
@@ -723,7 +753,7 @@ end
         affected_values = [PowerAboveMinimumVariable],
     )
     attach_feedforward!(device_model, ff_sc)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
     container = IOM.get_optimization_container(model)
 
@@ -754,7 +784,7 @@ end
     attach_feedforward!(device_model, ff_ub)
 
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
 
     container = IOM.get_optimization_container(model)
@@ -802,7 +832,7 @@ function _build_subset_ff(FF, components; device_model_attributes = Dict{String,
         ),
     )
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
     return IOM.get_optimization_container(model), c_sys5
 end
@@ -1067,7 +1097,7 @@ end
     attach_feedforward!(device_model, ff_fix)
 
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
 
     container = IOM.get_optimization_container(model)
@@ -1129,7 +1159,7 @@ end
     attach_feedforward!(device_model, ff_fix)
 
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
 
     container = IOM.get_optimization_container(model)
@@ -1313,7 +1343,7 @@ end
     attach_feedforward!(device_model, ff_fix)
 
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     # Readable error rather than a `get_variable` MethodError.
     @test_throws ErrorException mock_construct_device!(
         model,
@@ -1346,7 +1376,7 @@ end
 end
 
 @testset "WaterLevelBudgetFeedforward attaches to a HydroReservoir DeviceModel" begin
-    reservoir_model = DeviceModel(HydroReservoir, HydroWaterModelReservoir)
+    reservoir_model = DeviceModel(HydroReservoir, HydroReservoirWater)
     ff = WaterLevelBudgetFeedforward(;
         component_type = HydroReservoir,
         source = TotalHydroFlowRateReservoirOutgoing,
@@ -1359,7 +1389,7 @@ end
 # `WaterLevelBudgetParameter` and its constraint are keyed only by component type, so a
 # second, differing feedforward would collide at build; it is rejected when attached.
 @testset "WaterLevelBudgetFeedforward rejects a second, differing feedforward" begin
-    reservoir_model = DeviceModel(HydroReservoir, HydroWaterModelReservoir)
+    reservoir_model = DeviceModel(HydroReservoir, HydroReservoirWater)
     ff(meta) = WaterLevelBudgetFeedforward(;
         component_type = HydroReservoir,
         source = TotalHydroFlowRateReservoirOutgoing,
@@ -1372,7 +1402,7 @@ end
 end
 
 @testset "has_waterbudget_feedforward" begin
-    with_ff = DeviceModel(HydroReservoir, HydroWaterModelReservoir)
+    with_ff = DeviceModel(HydroReservoir, HydroReservoirWater)
     attach_feedforward!(
         with_ff,
         WaterLevelBudgetFeedforward(;
@@ -1383,7 +1413,7 @@ end
     )
     @test POM.has_waterbudget_feedforward(with_ff)
 
-    without_ff = DeviceModel(HydroReservoir, HydroWaterModelReservoir)
+    without_ff = DeviceModel(HydroReservoir, HydroReservoirWater)
     @test !POM.has_waterbudget_feedforward(without_ff)
 end
 
@@ -1396,14 +1426,14 @@ end
 end
 
 @testset "WaterLevelBudgetFeedforward builds the constraint against WaterLevelBudgetParameter" begin
-    # `HydroWaterModelReservoir` + `HydroTurbineWaterLinearCommitment` is the reservoir/
+    # `HydroReservoirWater` + `HydroTurbineWaterLinearCommitment` is the reservoir/
     # turbine pairing already exercised through `mock_construct_devices!` in
     # test_device_hydro_constructors.jl (their expressions cross-reference each other, so
     # both device models' ArgumentConstructStage must run before either's
     # ModelConstructStage -- `mock_construct_devices!` sequences that; `mock_construct_device!`
     # (singular) cannot).
     c_sys5_hy = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
-    reservoir_model = DeviceModel(HydroReservoir, HydroWaterModelReservoir)
+    reservoir_model = DeviceModel(HydroReservoir, HydroReservoirWater)
     attach_feedforward!(
         reservoir_model,
         WaterLevelBudgetFeedforward(;
@@ -1414,7 +1444,7 @@ end
     )
     turbine_model = DeviceModel(HydroTurbine, HydroTurbineWaterLinearCommitment)
 
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_hy)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_hy)
     mock_construct_devices!(
         model,
         (reservoir_model, turbine_model);
@@ -1470,7 +1500,7 @@ end
 end
 
 @testset "ReservoirTargetFeedforward attaches to a HydroReservoir DeviceModel" begin
-    reservoir_model = DeviceModel(HydroReservoir, HydroWaterModelReservoir)
+    reservoir_model = DeviceModel(HydroReservoir, HydroReservoirWater)
     ff = ReservoirTargetFeedforward(;
         component_type = HydroReservoir,
         source = HydroReservoirVolumeVariable,
@@ -1483,7 +1513,7 @@ end
 end
 
 @testset "attach_feedforward! rejects a second differing ReservoirTargetFeedforward" begin
-    reservoir_model = DeviceModel(HydroReservoir, HydroWaterModelReservoir)
+    reservoir_model = DeviceModel(HydroReservoir, HydroReservoirWater)
     attach_feedforward!(
         reservoir_model,
         ReservoirTargetFeedforward(;
@@ -1533,7 +1563,7 @@ end
 
 @testset "ReservoirTargetFeedforward with a volume source builds the volume target row" begin
     c_sys5_hy = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
-    reservoir_model = DeviceModel(HydroReservoir, HydroWaterModelReservoir)
+    reservoir_model = DeviceModel(HydroReservoir, HydroReservoirWater)
     penalty_cost = 5e4
     attach_feedforward!(
         reservoir_model,
@@ -1547,7 +1577,7 @@ end
     )
     turbine_model = DeviceModel(HydroTurbine, HydroTurbineWaterLinearCommitment)
 
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_hy)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_hy)
     mock_construct_devices!(
         model,
         (reservoir_model, turbine_model);
@@ -1591,13 +1621,13 @@ end
     for (sys_name, reservoir_formulation, turbine_model, source) in (
         (
             "c_sys5_hy_turbine_head",
-            HydroWaterModelReservoir,
+            HydroReservoirWater,
             DeviceModel(HydroTurbine, HydroTurbineWaterLinearCommitment),
             EnergyVariable,
         ),
         (
             "c_sys5_hy_turbine_energy",
-            HydroEnergyModelReservoir,
+            HydroReservoirEnergy,
             DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch),
             HydroReservoirVolumeVariable,
         ),
@@ -1614,13 +1644,13 @@ end
                 penalty_cost = 5e4,
             ),
         )
-        model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
+        model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
         @test_throws IS.ConflictingInputsError mock_construct_devices!(
             model,
             (reservoir_model, turbine_model);
             built_for_recurrent_solves = true,
         )
-        model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
+        model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
         err = try
             mock_construct_devices!(
                 model,
@@ -1658,7 +1688,7 @@ end
     )
     attach_feedforward!(device_model, ff)
     sys = PSB.build_system(PSITestSystems, "c_sys5_bat")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
     mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
     container = IOM.get_optimization_container(model)
 
@@ -1707,7 +1737,7 @@ end
     )
     attach_feedforward!(device_model, ff)
     sys = PSB.build_system(PSITestSystems, "c_sys5_bat")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
     @test_throws ErrorException mock_construct_device!(
         model,
         device_model;
@@ -1736,7 +1766,7 @@ end
     )
     attach_feedforward!(device_model, ff)
     sys = PSB.build_system(PSITestSystems, "c_sys5_bat")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
     # `energy_target = true` and this feedforward both call
     # `add_variables!(container, StorageEnergyShortageVariable, ...)`; the second call
     # collides on the container key and IOM raises `InvalidValue`, not `ErrorException`.
@@ -1748,7 +1778,7 @@ end
 end
 
 @testset "ReservoirLimitFeedforward attaches to a HydroReservoir DeviceModel" begin
-    reservoir_model = DeviceModel(HydroReservoir, HydroWaterModelReservoir)
+    reservoir_model = DeviceModel(HydroReservoir, HydroReservoirWater)
     ff = ReservoirLimitFeedforward(;
         component_type = HydroReservoir,
         source = HydroReservoirVolumeVariable,
@@ -1770,7 +1800,7 @@ end
 
 @testset "ReservoirLimitFeedforward with a volume source builds the volume limit rows" begin
     c_sys5_hy = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
-    reservoir_model = DeviceModel(HydroReservoir, HydroWaterModelReservoir)
+    reservoir_model = DeviceModel(HydroReservoir, HydroReservoirWater)
     attach_feedforward!(
         reservoir_model,
         ReservoirLimitFeedforward(;
@@ -1782,7 +1812,7 @@ end
     )
     turbine_model = DeviceModel(HydroTurbine, HydroTurbineWaterLinearCommitment)
 
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_hy)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_hy)
     mock_construct_devices!(
         model,
         (reservoir_model, turbine_model);
@@ -1836,7 +1866,7 @@ end
     name = get_name(res)
     penalty_cost = 5e4
     target_period = 12
-    reservoir_model = DeviceModel(HydroReservoir, HydroWaterModelReservoir)
+    reservoir_model = DeviceModel(HydroReservoir, HydroReservoirWater)
     attach_feedforward!(
         reservoir_model,
         ReservoirTargetFeedforward(;
@@ -1860,7 +1890,7 @@ end
         sys,
         reservoir_model,
         DeviceModel(HydroTurbine, HydroTurbineWaterLinearDispatch),
-        CopperPlateNetworkModel,
+        CopperPlateNetwork,
     )
 
     var = IOM.get_variable(container, HydroReservoirVolumeVariable, HydroReservoir)
@@ -1903,12 +1933,12 @@ end
     @test !IOM.has_container_key(container, HydroEnergyShortageVariable, HydroReservoir)
 end
 
-@testset "Reservoir feedforwards on HydroEnergyModelReservoir read EnergyVariable" begin
+@testset "Reservoir feedforwards on HydroReservoirEnergy read EnergyVariable" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")
     name = get_name(only(get_components(HydroReservoir, sys)))
     penalty_cost = 5e4
     target_period = 12
-    reservoir_model = DeviceModel(HydroReservoir, HydroEnergyModelReservoir)
+    reservoir_model = DeviceModel(HydroReservoir, HydroReservoirEnergy)
     attach_feedforward!(
         reservoir_model,
         ReservoirTargetFeedforward(;
@@ -1932,7 +1962,7 @@ end
         sys,
         reservoir_model,
         DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch),
-        DCPNetworkModel,
+        DCPNetwork,
     )
 
     energy = IOM.get_variable(container, EnergyVariable, HydroReservoir)
@@ -1990,7 +2020,7 @@ _reservoir_feedforward(::Type{ReservoirLimitFeedforward}, source, affected) =
 @testset "Reservoir feedforwards reject a head source at build" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
     for ff_type in (ReservoirTargetFeedforward, ReservoirLimitFeedforward)
-        reservoir_model = DeviceModel(HydroReservoir, HydroWaterModelReservoir)
+        reservoir_model = DeviceModel(HydroReservoir, HydroReservoirWater)
         attach_feedforward!(
             reservoir_model,
             _reservoir_feedforward(
@@ -2003,20 +2033,20 @@ _reservoir_feedforward(::Type{ReservoirLimitFeedforward}, source, affected) =
         ] _reservoir_feedforward_container(
             sys, reservoir_model,
             DeviceModel(HydroTurbine, HydroTurbineWaterLinearDispatch),
-            CopperPlateNetworkModel)
+            CopperPlateNetwork)
     end
 end
 
 @testset "Reservoir feedforwards reject a source and an affected value of different units" begin
     cases = (
         (
-            "c_sys5_hy_turbine_head", HydroWaterModelReservoir,
-            HydroTurbineWaterLinearDispatch, CopperPlateNetworkModel,
+            "c_sys5_hy_turbine_head", HydroReservoirWater,
+            HydroTurbineWaterLinearDispatch, CopperPlateNetwork,
             EnergyVariable, HydroReservoirVolumeVariable,
         ),
         (
-            "c_sys5_hy_turbine_energy", HydroEnergyModelReservoir,
-            HydroTurbineEnergyDispatch, DCPNetworkModel,
+            "c_sys5_hy_turbine_energy", HydroReservoirEnergy,
+            HydroTurbineEnergyDispatch, DCPNetwork,
             HydroReservoirVolumeVariable, EnergyVariable,
         ),
     )
@@ -2042,7 +2072,7 @@ end
 
 # `level_shortage_cost = 0` makes `EnergyTargetConstraint` set the upper bound of the
 # formulation's `HydroEnergyShortageVariable` to 0. The feedforward slack must stay free.
-@testset "ReservoirTargetFeedforward on HydroEnergyModelReservoir has its own slack" begin
+@testset "ReservoirTargetFeedforward on HydroReservoirEnergy has its own slack" begin
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy"))
     res = only(get_components(HydroReservoir, sys))
     cost = get_operation_cost(res)
@@ -2055,7 +2085,7 @@ end
     target_period = 24
     reservoir_model = DeviceModel(
         HydroReservoir,
-        HydroEnergyModelReservoir;
+        HydroReservoirEnergy;
         attributes = Dict{String, Any}("energy_target" => true, "hydro_budget" => false),
     )
     attach_feedforward!(
@@ -2068,7 +2098,7 @@ end
             penalty_cost = penalty_cost,
         ),
     )
-    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetwork))
     set_device_model!(template, HydroTurbine, HydroTurbineEnergyDispatch)
     set_device_model!(template, reservoir_model)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
@@ -2153,7 +2183,7 @@ end
 
 @testset "HydroUsageLimitFeedforward builds the usage limit constraint" begin
     c_sys5_hy = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
-    reservoir_model = DeviceModel(HydroReservoir, HydroWaterModelReservoir)
+    reservoir_model = DeviceModel(HydroReservoir, HydroReservoirWater)
     turbine_model = DeviceModel(PSY.HydroTurbine, HydroTurbineWaterLinearCommitment)
     attach_feedforward!(
         turbine_model,
@@ -2164,7 +2194,7 @@ end
         ),
     )
 
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_hy)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_hy)
     mock_construct_devices!(
         model,
         (reservoir_model, turbine_model);
@@ -2210,7 +2240,7 @@ end
 # run after `using PowerOperationsModels` passes even without the guard fix.
 @testset "A rebuild reuses a FixValueFeedforward's parameter" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
-    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
     device_model = DeviceModel(PSY.ThermalStandard, ThermalBasicUnitCommitment)
     attach_feedforward!(
         device_model,
@@ -2285,7 +2315,7 @@ end
             ),
         )
     end
-    template = _vsc_reactive_template(ACRNetworkModel)
+    template = _vsc_reactive_template(ACRNetwork)
     set_device_model!(template, device_model)
     model = DecisionModel(template, sys; optimizer = ipopt_optimizer, rebuild_model = true)
     container = IOM.get_optimization_container(model)

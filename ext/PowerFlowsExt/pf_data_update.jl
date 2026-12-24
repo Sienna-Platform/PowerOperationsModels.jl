@@ -251,13 +251,14 @@ _add_pf_power!(::PFS.PowerFlowData, ::PFReactiveQuantity, ::PSY.SwitchedAdmittan
     nothing
 
 # Row `i` of `result.data` is the net injection of device `i` at every time step. The call passes
-# a view of that row to PowerFlows.
+# a view of that row to PowerFlows. Only mapped devices are written: a plant member's power
+# reaches PowerFlows through the plant row.
 function _write_value_to_pf_data!(
     pf_data::PFS.PowerFlowData,
     ::Val,
     container::OptimizationContainer,
     key::OptimizationContainerKey{T, U},
-    _,
+    component_map,
     sys::PSY.System,
 ) where {
     T <: Union{POM.ActivePowerBalanceContribution, POM.ReactivePowerBalanceContribution},
@@ -266,13 +267,36 @@ function _write_value_to_pf_data!(
     result = lookup_value(container, key)
     quantity = _contribution_quantity(T)
     for (i, name) in enumerate(axes(result, 1))
-        _add_pf_power!(
-            pf_data,
-            quantity,
-            PSY.get_component(U, sys, name),
-            view(result.data, i, :),
-        )
+        if haskey(component_map, name)
+            _add_pf_power!(
+                pf_data,
+                quantity,
+                PSY.get_component(U, sys, name),
+                view(result.data, i, :),
+            )
+        end
     end
+    return
+end
+
+# A plant is no PowerFlows component, so its net flow goes to the injections of its bus. It adds
+# to them, since another plant or a device can share the bus.
+function _write_value_to_pf_data!(
+    pf_data::PFS.PowerFlowData,
+    ::Val,
+    container::OptimizationContainer,
+    key::OptimizationContainerKey{POM.ActivePowerBalanceContribution, PSY.HybridPowerPlant},
+    component_map,
+    ::PSY.System,
+)
+    _write_pf_array!(
+        PFS.get_bus_active_power_injections(pf_data),
+        false,
+        1.0,
+        component_map,
+        container,
+        lookup_value(container, key),
+    )
     return
 end
 

@@ -22,7 +22,7 @@ function construct_plants!(
     stage::Union{ArgumentConstructStage, ModelConstructStage},
     plants_template::PlantsModelContainer,
     devices_template::DevicesModelContainer,
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
 )
     for plant_model in values(plants_template)
         construct_plant!(

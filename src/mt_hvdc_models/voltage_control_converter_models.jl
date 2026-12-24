@@ -64,7 +64,7 @@ function _add_ic_power_factor_constraints!(
     container::OptimizationContainer,
     devices,
     ::DeviceModel{PSY.InterconnectingConverter, VoltageControlConverter},
-    ::NetworkModel{<:NativeACNetworkModel},
+    ::NetworkModel{<:NativeACNetwork},
 )
     pf_devices = filter(
         d -> PSY.get_ac_control(d) == PSY.VSCACControlModes.AC_REACTIVE_POWER,
@@ -130,7 +130,7 @@ function _add_ic_apparent_power_limit!(
     container::OptimizationContainer,
     devices,
     ::DeviceModel{PSY.InterconnectingConverter, <:AbstractConverterFormulation},
-    ::NetworkModel{<:NativeACNetworkModel},
+    ::NetworkModel{<:NativeACNetwork},
 )
     time_steps = get_time_steps(container)
     names = [PSY.get_name(d) for d in devices]
@@ -167,7 +167,7 @@ function _apply_ic_control_objective!(
     container::OptimizationContainer,
     devices,
     ::DeviceModel{PSY.InterconnectingConverter, VoltageControlConverter},
-    ::NetworkModel{ACPNetworkModel},
+    ::NetworkModel{ACPNetwork},
 )
     time_steps = get_time_steps(container)
     vm = get_variable(container, VoltageMagnitude, PSY.ACBus)
@@ -204,7 +204,7 @@ function _apply_ic_control_objective!(
     container::OptimizationContainer,
     devices,
     ::DeviceModel{PSY.InterconnectingConverter, VoltageControlConverter},
-    network_model::NetworkModel{<:Union{ACRNetworkModel, IVRNetworkModel}},
+    network_model::NetworkModel{<:Union{ACRNetwork, IVRNetwork}},
 )
     time_steps = get_time_steps(container)
     p_var = get_variable(container, ActivePowerVariable, PSY.InterconnectingConverter)
@@ -241,7 +241,7 @@ function _apply_ic_control_objective!(
     container::OptimizationContainer,
     devices,
     ::DeviceModel{PSY.InterconnectingConverter, VoltageControlConverter},
-    ::NetworkModel{LPACCNetworkModel},
+    ::NetworkModel{LPACCNetwork},
 )
     time_steps = get_time_steps(container)
     phi = get_variable(container, VoltageDeviation, PSY.ACBus)
@@ -281,7 +281,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     model::DeviceModel{PSY.InterconnectingConverter, VoltageControlConverter},
-    network_model::NetworkModel{<:NativeACNetworkModel},
+    network_model::NetworkModel{<:NativeACNetwork},
 )
     devices = get_device_cache(model)
     _add_converter_dc_arguments!(container, devices, model, network_model)
@@ -302,7 +302,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     model::DeviceModel{PSY.InterconnectingConverter, VoltageControlConverter},
-    network_model::NetworkModel{<:NativeACNetworkModel},
+    network_model::NetworkModel{<:NativeACNetwork},
 )
     devices = get_device_cache(model)
     _add_converter_dc_model!(container, devices, model, network_model)

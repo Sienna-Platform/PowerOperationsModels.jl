@@ -93,7 +93,7 @@ end
     load = get_component(PowerLoad, sys, "Bus3")
     q_max = PSY.get_max_reactive_power(load, u"SU")
     PSY.set_max_active_power!(load, 0.0 * u"SU")
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, sys)
     @test_logs (:warn, r"Bus3.*max_active_power = 0") match_mode = :any mock_construct_device!(
         model,
         DeviceModel(PowerLoad, StaticPowerLoad),
@@ -112,7 +112,7 @@ end
         active_parts = (0.0, 0.0, 0.0),
         reactive_parts = (0.1, 0.0, 0.0),
     )
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, sys)
     @test_logs (:warn, r"zip_bus2.*max_active_power = 0") match_mode = :any mock_construct_device!(
         model,
         DeviceModel(StandardLoad, StaticPowerLoad),
@@ -129,7 +129,7 @@ end
     hydro = first(get_components(HydroDispatch, sys))
     PSY.set_reactive_power_limits!(hydro, (min = -0.2 * u"SU", max = 0.3 * u"SU"))
     PSY.set_active_power_limits!(hydro, (min = 0.0 * u"SU", max = 0.0 * u"SU"))
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, sys)
     device_model = DeviceModel(
         HydroDispatch,
         FixedOutput;

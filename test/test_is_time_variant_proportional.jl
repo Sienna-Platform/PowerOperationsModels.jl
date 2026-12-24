@@ -8,15 +8,10 @@ Not to be confused with `IOM.is_time_variant`, which asks whether *any* field on
 the cost object is time-varying. `is_time_variant_proportional` is narrower: it asks
 about the one field that feeds into this particular term.
 
-For `ThermalGenerationCost`, the OnVariable proportional term rate is
-`onvar_cost + vom_constant + fixed`. The part that can be time-varying in current
-POM is `onvar_cost`, which for Linear/Quadratic FuelCurves equals
-`constant_term × fuel_cost` — so it varies if the value curve is TS-backed
-(constant_term varies) OR if `fuel_cost::TimeSeriesKey` (price varies).
-
-The non-obvious case this test guards: `EnergyInputCurve.fuel_cost::Union{Float64,
-TimeSeriesKey}` is type-invariant but *instance*-dependent, so the trait must
-look at the value, not just the type parameters.
+For `ThermalGenerationCost`, the OnVariable proportional term rate is the constant term of a
+`CostCurve`, the VOM constant and `fixed`; none is a time series. The no-load input of an
+`EnergyInputCurve` is booked and priced as energy input, so a time series price or value curve
+does not make this rate time-varying.
 """
 
 # Fabricated keys: this file only exercises the trait, never a store read, and each
@@ -40,130 +35,15 @@ _thermal_gen_cost(variable) = PSY.ThermalGenerationCost(;
 )
 
 @testset "is_time_variant_proportional: ThermalGenerationCost" begin
-    # CostCurve has no `_onvar_cost` overload — the OnVariable term never depends on
-    # its value curve, so the trait is false regardless.
-    @test POM.is_time_variant_proportional(
-        _thermal_gen_cost(PSY.CostCurve(_linear_vc())),
-    ) == false
+    @test !POM.is_time_variant_proportional(_thermal_gen_cost(PSY.CostCurve(_linear_vc())))
+    for vc in
+        (_linear_vc(), _quadratic_vc(), _pwl_vc(), _ts_linear_vc(), _ts_quadratic_vc()),
+        price in (4.0, _FUEL_PRICE_KEY)
 
-    # EnergyInputCurve{PWL}: `_onvar_cost ≡ 0` regardless of fuel_cost — term is static.
-    @test POM.is_time_variant_proportional(
-        _thermal_gen_cost(
-            PSY.EnergyInputCurve(
-                _pwl_vc(),
-                PSY.MMBtu,
-                4.0,
-                u"USD" / PSY.MMBtu,
-                PSY.EnergyInputType.FUEL,
-            ),
-        ),
-    ) == false
-    @test POM.is_time_variant_proportional(
-        _thermal_gen_cost(
-            PSY.EnergyInputCurve(
-                _pwl_vc(),
-                PSY.MMBtu,
-                _FUEL_PRICE_KEY,
-                u"USD" / PSY.MMBtu,
-                PSY.EnergyInputType.FUEL,
-            ),
-        ),
-    ) ==
-          false
-
-    # EnergyInputCurve{Linear/Quadratic}: `_onvar_cost = constant_term * fuel_cost_at_t`,
-    # so the term varies if either the value curve is TS-backed (constant_term
-    # varies) or fuel_cost is a TimeSeriesKey (price varies). 2x2 for each shape:
-    # static vs TS value curve × Float64 vs TimeSeriesKey fuel_cost.
-
-    # LinearCurve
-    @test POM.is_time_variant_proportional(
-        _thermal_gen_cost(
-            PSY.EnergyInputCurve(
-                _linear_vc(),
-                PSY.MMBtu,
-                4.0,
-                u"USD" / PSY.MMBtu,
-                PSY.EnergyInputType.FUEL,
-            ),
-        ),
-    ) == false
-    @test POM.is_time_variant_proportional(
-        _thermal_gen_cost(
-            PSY.EnergyInputCurve(
-                _linear_vc(),
-                PSY.MMBtu,
-                _FUEL_PRICE_KEY,
-                u"USD" / PSY.MMBtu, PSY.EnergyInputType.FUEL,
-            ),
-        ),
-    ) == true
-    @test POM.is_time_variant_proportional(
-        _thermal_gen_cost(
-            PSY.EnergyInputCurve(
-                _ts_linear_vc(),
-                PSY.MMBtu,
-                4.0,
-                u"USD" / PSY.MMBtu,
-                PSY.EnergyInputType.FUEL,
-            ),
-        ),
-    ) == true
-    @test POM.is_time_variant_proportional(
-        _thermal_gen_cost(
-            PSY.EnergyInputCurve(
-                _ts_linear_vc(),
-                PSY.MMBtu,
-                _FUEL_PRICE_KEY,
-                u"USD" / PSY.MMBtu, PSY.EnergyInputType.FUEL,
-            ),
-        ),
-    ) == true
-
-    # QuadraticCurve
-    @test POM.is_time_variant_proportional(
-        _thermal_gen_cost(
-            PSY.EnergyInputCurve(
-                _quadratic_vc(),
-                PSY.MMBtu,
-                4.0,
-                u"USD" / PSY.MMBtu,
-                PSY.EnergyInputType.FUEL,
-            ),
-        ),
-    ) ==
-          false
-    @test POM.is_time_variant_proportional(
-        _thermal_gen_cost(
-            PSY.EnergyInputCurve(
-                _quadratic_vc(),
-                PSY.MMBtu,
-                _FUEL_PRICE_KEY,
-                u"USD" / PSY.MMBtu, PSY.EnergyInputType.FUEL,
-            ),
-        ),
-    ) == true
-    @test POM.is_time_variant_proportional(
-        _thermal_gen_cost(
-            PSY.EnergyInputCurve(
-                _ts_quadratic_vc(),
-                PSY.MMBtu,
-                4.0,
-                u"USD" / PSY.MMBtu,
-                PSY.EnergyInputType.FUEL,
-            ),
-        ),
-    ) == true
-    @test POM.is_time_variant_proportional(
-        _thermal_gen_cost(
-            PSY.EnergyInputCurve(
-                _ts_quadratic_vc(),
-                PSY.MMBtu,
-                _FUEL_PRICE_KEY,
-                u"USD" / PSY.MMBtu, PSY.EnergyInputType.FUEL,
-            ),
-        ),
-    ) == true
+        curve = PSY.EnergyInputCurve(
+            vc, PSY.MMBtu, price, u"USD" / PSY.MMBtu, PSY.EnergyInputType.FUEL)
+        @test !POM.is_time_variant_proportional(_thermal_gen_cost(curve))
+    end
 end
 
 @testset "is_time_variant_proportional: MarketBidCost / ImportExportCost static vs TS" begin

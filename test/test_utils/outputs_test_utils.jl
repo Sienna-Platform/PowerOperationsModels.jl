@@ -21,7 +21,7 @@ function storage_reserve_model(;
     )
         PSY.set_sustained_time!(PSY.get_component(R, sys, name), sustained_hours * 3600.0)
     end
-    template = get_thermal_dispatch_template_network(NetworkModel(DCPNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(DCPNetwork))
     set_device_model!(
         template,
         DeviceModel(

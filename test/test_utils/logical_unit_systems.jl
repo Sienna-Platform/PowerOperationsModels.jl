@@ -79,8 +79,8 @@ end
 
 _objective(model) = IOM.get_optimization_container(model).optimizer_stats.objective_value
 
-logical_unit_objective(sys, ::Type{F}; network = CopperPlateNetworkModel, kw...) where {F} =
+logical_unit_objective(sys, ::Type{F}; network = CopperPlateNetwork, kw...) where {F} =
     _objective(solved_model(sys, PSY.LogicalGenerationUnit, F, network; kw...))
 
-thermal_objective(sys, ::Type{F}; network = CopperPlateNetworkModel, kw...) where {F} =
+thermal_objective(sys, ::Type{F}; network = CopperPlateNetwork, kw...) where {F} =
     _objective(solved_model(sys, PSY.ThermalStandard, F, network; kw...))

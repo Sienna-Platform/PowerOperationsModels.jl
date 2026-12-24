@@ -59,7 +59,7 @@ end
 # apparent current I_ac = sqrt(p^2 + q^2)/|V_ac| (Beerten/MATACDC VSC loss) so that
 # reactive loading incurs loss. Active-power-only networks keep the DC-current loss.
 const _ConverterACVoltageNetwork =
-    Union{ACPNetworkModel, ACRNetworkModel, IVRNetworkModel}
+    Union{ACPNetwork, ACRNetwork, IVRNetwork}
 
 # Finite upper bound S_max / vmin for the AC apparent-current variable
 # (I_ac = sqrt(p^2+q^2)/|V_ac| <= S_max/vmin). Errors on a non-finite bound
@@ -149,7 +149,7 @@ function _add_abs_value_constraints!(
     container::OptimizationContainer,
     devices,
     ::DeviceModel{D, F},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
     parent_var_type::Type{<:VariableType},
 ) where {D <: PSY.Device, F}
     time_steps = get_time_steps(container)

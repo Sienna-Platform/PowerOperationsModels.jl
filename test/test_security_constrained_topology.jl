@@ -109,7 +109,7 @@ _step_row_is_empty(ts, arc, t) = isempty(
     _schedule_outage!(sys, PSY.get_component(PSY.Line, sys, "3"), _maintenance)
     template = get_thermal_dispatch_template_network(
         NetworkModel(
-            PTDFNetworkModel;
+            PTDFNetwork;
             network_source = SystemNetworkSource(; tolerance = 0.05),
         ),
     )
@@ -178,7 +178,7 @@ end
         end
         template = get_thermal_dispatch_template_network(
             NetworkModel(
-                PTDFNetworkModel;
+                PTDFNetwork;
                 network_source = SystemNetworkSource(; tolerance = 0.05),
             ),
         )
@@ -189,7 +189,7 @@ end
         end
         model = _built_model(template, sys)
         nm = _network_model(model)
-        matrix = IOM.get_contingency_matrix(nm)
+        matrix = POM.get_contingency_matrix(nm)
         arc = _arc_of(model, PSY.TwoWindingTransformer, "T4")
         n = _n_steps(model)
         if scheduled
@@ -215,7 +215,7 @@ end
 
 @testset "DCP post-contingency flows follow the step topology" begin
     sys, ids = _c_sys5_with_scheduled_contingencies(("1", "2", "3"))
-    model = _built_model(_sc_template(; network = DCPNetworkModel), sys)
+    model = _built_model(_sc_template(; network = DCPNetwork), sys)
     _check_post_contingency_entries(model, ids)
     _check_post_contingency_flows(
         model,
@@ -229,7 +229,7 @@ end
 end
 
 @testset "A schedule with everything in service matches the static security-constrained model" begin
-    for network in (PTDFNetworkModel, DCPNetworkModel)
+    for network in (PTDFNetwork, DCPNetwork)
         static_sys = _c_sys5()
         scheduled_sys = _c_sys5()
         static_ids = String[]
@@ -391,7 +391,7 @@ end
     _schedule_outage!(sys, PSY.get_component(PSY.Line, sys, "3"), _maintenance)
     model = _built_model(
         _sc_template(;
-            network = DCPNetworkModel,
+            network = DCPNetwork,
             sc_types = (PSY.Line, PSY.TwoWindingTransformer),
         ),
         sys,
@@ -498,7 +498,7 @@ const _DCP_SHIFTER_SCHEDULES = (
             PSY.get_component(scheduled[1], sys, scheduled[2]),
             _maintenance,
         )
-        template = _sc_template(; network = DCPNetworkModel)
+        template = _sc_template(; network = DCPNetwork)
         set_device_model!(
             template,
             DeviceModel(
@@ -1015,7 +1015,7 @@ end
     sys, ids = _c_sys5_with_scheduled_contingencies(("1", "2", "3"))
     model = _built_model(_sc_template(), sys)
     network_model = _network_model(model)
-    matrix = IOM.get_contingency_matrix(network_model)
+    matrix = POM.get_contingency_matrix(network_model)
     @test _holds_no_contingency_caches(matrix)
     @test length(PNM.get_registered_contingencies(matrix)) == 3
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
@@ -1039,7 +1039,7 @@ end
 @testset "A model built for recurrent solves keeps its contingency caches" begin
     sys, _ = _c_sys5_with_scheduled_contingencies(("1", "2"))
     model = _built_recurrent_model(_sc_template(), sys)
-    matrix = IOM.get_contingency_matrix(_network_model(model))
+    matrix = POM.get_contingency_matrix(_network_model(model))
     @test _holds_contingency_caches(matrix)
     @test !isempty(PNM.get_contingency_factor_cache(matrix))
 end
@@ -1073,7 +1073,7 @@ end
 # Solves the post-contingency row of line "4" under the registered contingency, which fills
 # the contingency caches.
 function _solve_a_post_contingency_row!(model)
-    matrix = IOM.get_contingency_matrix(_network_model(model))
+    matrix = POM.get_contingency_matrix(_network_model(model))
     uuid = only(keys(PNM.get_registered_contingencies(matrix)))
     PNM.get_post_contingency_ptdf_rows(
         matrix,
@@ -1092,7 +1092,7 @@ end
         _container(model).built_for_recurrent_solves = recurrent
         _build_through_initialization!(model, _solve_a_post_contingency_row!)
         @test isfile(IOM.get_initial_conditions_file(model))
-        @test _holds_contingency_caches(IOM.get_contingency_matrix(_network_model(model)))
+        @test _holds_contingency_caches(POM.get_contingency_matrix(_network_model(model)))
 
         # Only the end of a build that is not recurrent frees them.
         template, sys = _uc_with_contingency()
@@ -1102,7 +1102,7 @@ end
             model = _built_model(template, sys)
         end
         @test isfile(IOM.get_initial_conditions_file(model))
-        matrix = IOM.get_contingency_matrix(_network_model(model))
+        matrix = POM.get_contingency_matrix(_network_model(model))
         @test _holds_contingency_caches(matrix) == recurrent
         @test _holds_no_contingency_caches(matrix) == !recurrent
     end
@@ -1117,9 +1117,9 @@ end
 # the model's last log is cleared first.
 function _log_post_contingency_islands(model)
     network_model = _network_model(model)
-    if POM.has_contingency_matrix(IOM.get_network_data(network_model))
+    if POM.has_contingency_matrix(POM.get_network_data(network_model))
         POM._record_islanding_log!(
-            POM.get_islanding_log(IOM.get_network_data(network_model)),
+            POM.get_islanding_log(POM.get_network_data(network_model)),
             Dates.DateTime(0),
             String[],
         )
@@ -1351,7 +1351,7 @@ end
     end
     model = _built_model(_pocket_template(), sys)
     network_model = _network_model(model)
-    matrix = IOM.get_contingency_matrix(network_model)
+    matrix = POM.get_contingency_matrix(network_model)
     post_contingency = POM.get_post_contingency_networks(POM.get_topology(network_model))
     networks = post_contingency[parse(Int, outage_id)]
     bus_lookup = PNM.get_bus_lookup(matrix)

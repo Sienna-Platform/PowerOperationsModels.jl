@@ -123,7 +123,7 @@ bid = get_services_bid(first(contributors), cost, reserve; len = 1)
 # unit-commitment template and add a `RangeReserve` service model for the reserve type.
 # One `ServiceModel` covers every service of that type in the system.
 
-template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+template = PowerOperationsProblemTemplate(CopperPlateNetwork)
 set_device_model!(template, PowerLoad, StaticPowerLoad)
 set_device_model!(template, ThermalStandard, ThermalStandardUnitCommitment)
 set_service_model!(template, ServiceModel(VariableReserve{ReserveUp}, RangeReserve))

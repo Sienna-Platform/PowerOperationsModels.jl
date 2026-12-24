@@ -2,25 +2,25 @@
 get_variable_binary(
     ::Type{DCVoltage},
     ::Type{PSY.DCBus},
-    ::Type{<:AbstractHVDCNetworkModel},
+    ::Type{<:AbstractHVDCNetworkFormulation},
 ) = false
 get_variable_warm_start_value(
     ::Type{DCVoltage},
     ::PSY.DCBus,
-    ::Type{<:AbstractHVDCNetworkModel},
+    ::Type{<:AbstractHVDCNetworkFormulation},
 ) =
     nothing
 # bus voltage limits are already per-unit
 get_variable_lower_bound(
     ::Type{DCVoltage},
     d::PSY.DCBus,
-    ::Type{<:AbstractHVDCNetworkModel},
+    ::Type{<:AbstractHVDCNetworkFormulation},
 ) =
     PSY.get_voltage_limits(d, u"CU").min
 get_variable_upper_bound(
     ::Type{DCVoltage},
     d::PSY.DCBus,
-    ::Type{<:AbstractHVDCNetworkModel},
+    ::Type{<:AbstractHVDCNetworkFormulation},
 ) =
     PSY.get_voltage_limits(d, u"CU").max
 
@@ -29,8 +29,8 @@ function add_constraints!(
     ::Type{NodalBalanceActiveConstraint},
     sys::PSY.System,
     model::NetworkModel{V},
-    hvdc_model::W,
-) where {V <: AbstractNetworkModel, W <: TransportHVDCNetworkModel}
+    ::Type{W},
+) where {V <: AbstractNetworkFormulation, W <: TransportHVDCNetwork}
     dc_buses = PSY.get_components(PSY.DCBus, sys)
     if isempty(dc_buses)
         return
@@ -59,8 +59,8 @@ function add_constraints!(
     ::Type{NodalBalanceCurrentConstraint},
     sys::PSY.System,
     model::NetworkModel{V},
-    hvdc_model::W,
-) where {V <: AbstractNetworkModel, W <: VoltageDispatchHVDCNetworkModel}
+    ::Type{W},
+) where {V <: AbstractNetworkFormulation, W <: VoltageDispatchHVDCNetwork}
     dc_buses = PSY.get_components(PSY.DCBus, sys)
     if isempty(dc_buses)
         return

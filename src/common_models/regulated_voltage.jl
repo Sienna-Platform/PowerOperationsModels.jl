@@ -49,7 +49,7 @@ function add_regulated_voltage_magnitude!(
     container::OptimizationContainer,
     components::Vector{T},
     sys::PSY.System,
-    ::NetworkModel{<:Union{ACRNetworkModel, IVRNetworkModel}},
+    ::NetworkModel{<:Union{ACRNetwork, IVRNetwork}},
 ) where {T <: PSY.Component}
     time_steps = get_time_steps(container)
     names = [PSY.get_name(d) for d in components]
@@ -98,7 +98,7 @@ function add_regulated_voltage_magnitude!(
     ::OptimizationContainer,
     ::Vector,
     ::PSY.System,
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 )
     return
 end
@@ -109,7 +109,7 @@ function add_regulated_voltage_magnitude_constraints!(
     container::OptimizationContainer,
     components::Vector{T},
     sys::PSY.System,
-    ::NetworkModel{<:Union{ACRNetworkModel, IVRNetworkModel}},
+    ::NetworkModel{<:Union{ACRNetwork, IVRNetwork}},
 ) where {T <: PSY.Component}
     time_steps = get_time_steps(container)
     vr = get_variable(container, VoltageReal, PSY.ACBus)
@@ -147,7 +147,7 @@ function add_regulated_voltage_magnitude_constraints!(
     ::OptimizationContainer,
     ::Vector,
     ::PSY.System,
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 )
     return
 end
@@ -179,7 +179,7 @@ function fix_regulated_voltage!(
     ::String,
     reg_bus::PSY.ACBus,
     setpoint::Float64,
-    ::NetworkModel{ACPNetworkModel},
+    ::NetworkModel{ACPNetwork},
 ) where {T <: PSY.Component}
     time_steps = get_time_steps(container)
     vm = get_variable(container, VoltageMagnitude, PSY.ACBus)
@@ -201,7 +201,7 @@ function fix_regulated_voltage!(
     tag::String,
     ::PSY.ACBus,
     setpoint::Float64,
-    ::NetworkModel{<:Union{ACRNetworkModel, IVRNetworkModel}},
+    ::NetworkModel{<:Union{ACRNetwork, IVRNetwork}},
 ) where {T <: PSY.Component}
     time_steps = get_time_steps(container)
     vm_reg = get_variable(container, RegulatedVoltageMagnitude, T, tag)
