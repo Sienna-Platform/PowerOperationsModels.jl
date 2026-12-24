@@ -53,7 +53,7 @@ end
 
 function _water_units_model(resolution::Dates.Period; hydro_budget::Bool = true)
     sys, res = _water_units_system(resolution)
-    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, HydroTurbine, HydroTurbineWaterLinearDispatch)
@@ -61,7 +61,7 @@ function _water_units_model(resolution::Dates.Period; hydro_budget::Bool = true)
         template,
         DeviceModel(
             HydroReservoir,
-            HydroWaterModelReservoir;
+            HydroReservoirWater;
             attributes = Dict(
                 "hydro_target" => false,
                 "hydro_budget" => hydro_budget,
@@ -72,7 +72,7 @@ function _water_units_model(resolution::Dates.Period; hydro_budget::Bool = true)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
-    # The constructor of HydroWaterModelReservoir does not assign requested duals, so the
+    # The constructor of HydroReservoirWater does not assign requested duals, so the
     # test assigns the duals of the inventory and budget rows to the built rows. A budget
     # window of one step gives the budget row the model's time steps as its last axis, so
     # its dual goes through `solve!` like any other.
@@ -82,14 +82,14 @@ function _water_units_model(resolution::Dates.Period; hydro_budget::Bool = true)
         container,
         ReservoirInventoryConstraint,
         reservoirs,
-        HydroWaterModelReservoir,
+        HydroReservoirWater,
     )
     if hydro_budget
         IOM.assign_dual_variable!(
             container,
             WaterBudgetConstraint,
             reservoirs,
-            HydroWaterModelReservoir,
+            HydroReservoirWater,
         )
     end
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED

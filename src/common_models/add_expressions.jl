@@ -3,11 +3,14 @@
 # These create expression containers for devices and services
 #################################################################################
 
-function _ref_index(network_model::NetworkModel{<:AbstractNetworkModel}, bus::PSY.ACBus)
+function _ref_index(
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
+    bus::PSY.ACBus,
+)
     return get_reference_bus(network_model, bus)
 end
 
-function _ref_index(::NetworkModel{AreaPTDFNetworkModel}, device_bus::PSY.ACBus)
+function _ref_index(::NetworkModel{AreaPTDFNetwork}, device_bus::PSY.ACBus)
     return PSY.get_name(PSY.get_area(device_bus))
 end
 
@@ -43,7 +46,7 @@ _value_curve_is_quadratic(::PSY.AverageRateCurve) = false
 function get_reference_bus(
     model::NetworkModel{T},
     b::PSY.ACBus,
-)::Int where {T <: AbstractNetworkModel}
+)::Int where {T <: AbstractNetworkFormulation}
     if isempty(model.bus_area_map)
         return first(keys(model.subnetworks))
     else
@@ -264,25 +267,40 @@ function add_balance_contribution_expressions!(
     if !any(_needs_balance_contributions, evaluators)
         return
     end
+    load_reactive = any(_needs_load_reactive_power, evaluators)
     network_model = get_network_model(template)
     for model in values(get_device_models(template))
         validate_available_devices(model, sys) || continue
-        _add_balance_contribution_expressions!(container, model, network_model)
+        _add_balance_contribution_expressions!(
+            container, model, network_model, load_reactive,
+        )
+    end
+    for model in values(get_plant_models(template))
+        _add_plant_balance_contribution_expressions!(container, model, sys)
     end
     return
 end
+
+# Plant formulations that move member power to another bus define their own method.
+_add_plant_balance_contribution_expressions!(
+    ::OptimizationContainer,
+    ::PlantModel,
+    ::PSY.System,
+) = nothing
 
 function _add_balance_contribution_expressions!(
     container::OptimizationContainer,
     model::DeviceModel{V},
     ::NetworkModel{N},
-) where {V <: PSY.StaticInjection, N <: AbstractNetworkModel}
+    load_reactive::Bool,
+) where {V <: PSY.StaticInjection, N <: AbstractNetworkFormulation}
     time_steps = get_time_steps(container)
     names = PSY.get_name.(get_device_cache(model))
     add_expression_container!(
         container, ActivePowerBalanceContribution, V, names, time_steps,
     )
-    if network_has_reactive_power(N)
+    # Shunts are not `StaticLoad`: the power flow takes their admittance from the System.
+    if network_has_reactive_power(N) || (load_reactive && V <: PSY.StaticLoad)
         add_expression_container!(
             container, ReactivePowerBalanceContribution, V, names, time_steps,
         )
@@ -294,6 +312,7 @@ function _add_balance_contribution_expressions!(
     ::OptimizationContainer,
     ::DeviceModel,
     ::NetworkModel,
+    ::Bool,
 )
     return
 end

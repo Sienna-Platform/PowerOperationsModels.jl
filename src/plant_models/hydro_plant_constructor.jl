@@ -4,7 +4,7 @@ function construct_plant!(
     ::ArgumentConstructStage,
     ::PlantModel{PSY.HydroPowerPlant, EqualUnitLoading},
     ::DevicesModelContainer,
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 )
     groups = resolve_unit_groups(sys)
     if isempty(groups)
@@ -20,7 +20,7 @@ function construct_plant!(
     ::ModelConstructStage,
     model::PlantModel{PSY.HydroPowerPlant, EqualUnitLoading},
     devices_template::DevicesModelContainer,
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 )
     groups = resolve_unit_groups(sys)
     if isempty(groups)

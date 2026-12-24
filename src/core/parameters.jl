@@ -222,22 +222,22 @@ struct WaterBudgetTimeSeriesParameter <: TimeSeriesParameter end
 
 """
 Parameter to define the water inflow time series of a reservoir under
-[`HydroWaterModelReservoir`](@ref), in m3/s. See
-[`HydroEnergyInflowTimeSeriesParameter`](@ref) for [`HydroEnergyModelReservoir`](@ref).
+[`HydroReservoirWater`](@ref), in m3/s. See
+[`HydroEnergyInflowTimeSeriesParameter`](@ref) for [`HydroReservoirEnergy`](@ref).
 """
 struct InflowTimeSeriesParameter <: TimeSeriesParameter end
 
 """
 Parameter to define the inflow time series of a reservoir under
-[`HydroEnergyModelReservoir`](@ref). The series is power. The model takes it on the system
-base. See [`InflowTimeSeriesParameter`](@ref) for [`HydroWaterModelReservoir`](@ref).
+[`HydroReservoirEnergy`](@ref). The series is power. The model takes it on the system
+base. See [`InflowTimeSeriesParameter`](@ref) for [`HydroReservoirWater`](@ref).
 """
 struct HydroEnergyInflowTimeSeriesParameter <: TimeSeriesParameter end
 
 """
 Parameter to define the water outflow time series of a reservoir under
-[`HydroWaterModelReservoir`](@ref), in m3/s. The model subtracts it from the reservoir volume
-in `ReservoirInventoryConstraint`. [`HydroEnergyModelReservoir`](@ref) does not use it.
+[`HydroReservoirWater`](@ref), in m3/s. The model subtracts it from the reservoir volume
+in `ReservoirInventoryConstraint`. [`HydroReservoirEnergy`](@ref) does not use it.
 """
 struct OutflowTimeSeriesParameter <: TimeSeriesParameter end
 
@@ -281,11 +281,6 @@ Reservoir water usage budget read from the system state
 """
 struct WaterLevelBudgetParameter <: VariableValueParameter end
 
-"""
-Reservoir level target read from the system state
-"""
-struct LevelTargetParameter <: VariableValueParameter end
-
 #################################################################################
 # Energy Storage Parameters
 #################################################################################
@@ -318,11 +313,6 @@ struct LowerBoundValueParameter <: VariableValueParameter end
 #################################################################################
 # Objective Function Parameters
 #################################################################################
-
-"""
-Parameter to define cost function coefficient
-"""
-struct CostFunctionParameter <: ObjectiveFunctionParameter end
 
 # startup, shutdown, fuel cost parameters: in IOM
 

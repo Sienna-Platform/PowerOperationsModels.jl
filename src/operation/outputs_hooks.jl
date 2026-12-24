@@ -24,7 +24,7 @@ IOM.output_document_check(::_PowerOperationModel) =
     PowerOutputSchemas.check_power_convention
 
 # `WaterSpillageVariable` and `InflowTimeSeriesParameter` of a `HydroReservoir` are power in
-# `HydroEnergyModelReservoir` and a flow rate in `HydroWaterModelReservoir`. The 1-argument
+# `HydroReservoirEnergy` and a flow rate in `HydroReservoirWater`. The 1-argument
 # traits give the energy-model labels for callers that have no model.
 const _ReservoirFlowKey = Union{WaterSpillageVariable, InflowTimeSeriesParameter}
 
@@ -32,12 +32,12 @@ _reservoir_formulation(::Nothing) =
     throw(ArgumentError("The template has no device model for HydroReservoir."))
 _reservoir_formulation(m::DeviceModel) = get_formulation(m)
 
-_reservoir_flow_kind(::Type, ::Type{HydroEnergyModelReservoir}) = "ActivePower"
-_reservoir_flow_kind(::Type, ::Type{HydroWaterModelReservoir}) = "VolumeFlowRate"
+_reservoir_flow_kind(::Type, ::Type{HydroReservoirEnergy}) = "ActivePower"
+_reservoir_flow_kind(::Type, ::Type{HydroReservoirWater}) = "VolumeFlowRate"
 function _reservoir_flow_kind(::Type{T}, ::Type{F}) where {T, F}
     throw(
         ArgumentError(
-            "No output units of $T for PSY.HydroReservoir with formulation $F. It supports HydroEnergyModelReservoir and HydroWaterModelReservoir.",
+            "No output units of $T for PSY.HydroReservoir with formulation $F. It supports HydroReservoirEnergy and HydroReservoirWater.",
         ),
     )
 end
@@ -200,15 +200,6 @@ const _STEAM_TURBINE_PART_LABELS = ["duct_firing"]
 const _AggregateMembers = Dict{String, Vector{IS.InfrastructureSystemsType}}
 const _PartEntities = Dict{String, Tuple{IS.InfrastructureSystemsType, Int}}
 
-struct _BranchRows
-    aggregates::_AggregateMembers
-    parts::_PartEntities
-end
-
-function _BranchRows()
-    return _BranchRows(_AggregateMembers(), _PartEntities())
-end
-
 # The name-to-arc maps of the branch types a position holds: its own type's, or every type's
 # for the abstract monitored position.
 _name_to_arc_maps(catalog::PNM.BranchCatalog, ::Type{T}) where {T <: PSY.ACTransmission} =
@@ -278,37 +269,29 @@ function _aggregate_members(aggregate::PNM.AbstractReductionAggregate)
     return members
 end
 
-_add_branch_row!(::_BranchRows, ::PSY.ACTransmission, ::String) = nothing
+_add_aggregate_row!(::_AggregateMembers, ::PSY.ACTransmission, ::String) = nothing
 
-function _add_branch_row!(
-    rows::_BranchRows,
+function _add_aggregate_row!(
+    members::_AggregateMembers,
     aggregate::PNM.AbstractReductionAggregate,
     name::String,
 )
-    rows.aggregates[name] = _aggregate_members(aggregate)
+    members[name] = _aggregate_members(aggregate)
     return
 end
 
-function _add_branch_row!(
-    rows::_BranchRows,
-    circuit::PNM.ThreeWindingTransformerCircuit,
-    name::String,
-)
-    rows.parts[name] = (PNM.get_transformer(circuit), PNM.get_winding_number(circuit))
-    return
-end
-
-function _branch_rows(
+# The rows that stand for a reduction aggregate, from the branch catalog of the optimization.
+function _branch_aggregates(
     ::Type{T},
     model::_PowerOperationModel,
     key::IOM.OptimizationContainerKey,
 ) where {T <: PSY.ACTransmission}
     catalog = get_branch_catalog(get_network_model(get_template(model)))
-    rows = _BranchRows()
+    members = _AggregateMembers()
     for name_to_arc in _name_to_arc_maps(catalog, T), (name, arc) in name_to_arc
-        _add_branch_row!(rows, _row_entry(model, key, catalog, name, arc), name)
+        _add_aggregate_row!(members, _row_entry(model, key, catalog, name, arc), name)
     end
-    return rows
+    return members
 end
 
 function IOM.output_aggregate_rows(
@@ -329,7 +312,7 @@ function _aggregate_rows(
 ) where {T <: PSY.ACTransmission}
     return IOM.AggregateRows(
         _BRANCH_AGGREGATES_AXIS,
-        _branch_rows(T, model, key).aggregates,
+        _branch_aggregates(T, model, key),
     )
 end
 
@@ -345,7 +328,7 @@ function _aggregate_rows(
     )
     members = _AggregateMembers()
     for (reference, numbers) in
-        IOM.get_subnetworks(get_network_model(get_template(model)))
+        get_subnetworks(get_network_model(get_template(model)))
         label = string(reference)
         unknown = sort!([n for n in numbers if !haskey(bus_by_number, n)])
         if !isempty(unknown)
@@ -422,16 +405,28 @@ end
 _part_rows(::Any, ::_PowerOperationModel, ::IOM.OptimizationContainerKey) =
     IOM.PartRows("", String[], _PartEntities())
 
+# The System gives the winding that a row names, because the branch catalog of the
+# optimization has no entry for a winding that a `device_filter` or a network reduction leaves
+# out, and a power flow in the loop still has a row for it. A constraint row of a series chain
+# has the name of a segment, which can be a winding; it stands for the chain, so it is an
+# aggregate row.
 function _part_rows(
-    ::Type{T},
+    position_type::Union{Type{PSY.ACTransmission}, Type{PSY.ThreeWindingTransformer}},
     model::_PowerOperationModel,
     key::IOM.OptimizationContainerKey,
-) where {T <: PSY.ACTransmission}
-    return IOM.PartRows(
-        _WINDING_AXIS,
-        copy(_WINDING_LABELS),
-        _branch_rows(T, model, key).parts,
-    )
+)
+    rows = _PartEntities()
+    for transformer in
+        PSY.get_components(PSY.ThreeWindingTransformer, IOM.get_system(model))
+        for winding_number in eachindex(_WINDING_LABELS)
+            winding = PNM.ThreeWindingTransformerCircuit(transformer, winding_number)
+            rows[PNM.get_name(winding)] = (transformer, winding_number)
+        end
+    end
+    for name in keys(_branch_aggregates(position_type, model, key))
+        delete!(rows, name)
+    end
+    return IOM.PartRows(_WINDING_AXIS, copy(_WINDING_LABELS), rows)
 end
 
 # A duct firing row of a combined cycle block is about the duct burner of a steam turbine, a
@@ -476,11 +471,12 @@ end
 
 # The formulation level comes first: CopperPlate and DCP never declare the attachment,
 # whatever network data they hold. DCP computes its own flows.
-_factor_attachments(::NetworkModel{<:IOM.AbstractNetworkModel}) = IS.OutputAttachment[]
-function _factor_attachments(m::NetworkModel{<:AbstractPTDFNetworkModel})
+_factor_attachments(::NetworkModel{<:IOM.AbstractNetworkFormulation}) =
+    IS.OutputAttachment[]
+function _factor_attachments(m::NetworkModel{<:AbstractPTDFNetwork})
     return _factor_attachments(get_network_data(m))
 end
-_factor_attachments(::IOM.AbstractNetworkData) = IS.OutputAttachment[]
+_factor_attachments(::AbstractNetworkData) = IS.OutputAttachment[]
 function _factor_attachments(::PTDFNetworkData{<:Any, <:Any, NoTopologySchedule})
     return [network_factors_attachment()]
 end
@@ -491,7 +487,7 @@ end
 
 function _write_network_factors!(
     group,
-    m::NetworkModel{<:AbstractPTDFNetworkModel},
+    m::NetworkModel{<:AbstractPTDFNetwork},
     sys::PSY.System,
 )
     data = get_network_data(m)

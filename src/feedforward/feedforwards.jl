@@ -874,8 +874,8 @@ _reservoir_target_constraint(source::Type, component::Type) =
     _unsupported_reservoir_source(ReservoirTargetFeedforward, source, component)
 
 # Each reservoir formulation has the slack bounds of one source only.
-_reservoir_target_source(::Type{HydroEnergyModelReservoir}) = EnergyVariable
-_reservoir_target_source(::Type{HydroWaterModelReservoir}) = HydroReservoirVolumeVariable
+_reservoir_target_source(::Type{HydroReservoirEnergy}) = EnergyVariable
+_reservoir_target_source(::Type{HydroReservoirWater}) = HydroReservoirVolumeVariable
 
 function _check_reservoir_target_source(
     ff::ReservoirTargetFeedforward,

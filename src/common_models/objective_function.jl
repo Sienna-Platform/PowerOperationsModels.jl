@@ -51,11 +51,20 @@ get_variable_cost_bounds(
     ::Type{<:AbstractDeviceFormulation},
 ) = PSY.get_active_power_limits(c, u"SU")
 
+# These types have no active power limits: read the variable bounds.
 get_variable_cost_bounds(
-    ::Type{<:VariableType},
-    c::PSY.RenewableGen,
-    ::Type{<:AbstractDeviceFormulation},
-) = (min = 0.0, max = PSY.get_max_active_power(c, u"SU"))
+    ::Type{T},
+    d::Union{
+        PSY.RenewableGen,
+        PSY.Storage,
+        PSY.InterruptiblePowerLoad,
+        PSY.InterruptibleStandardLoad,
+    },
+    ::Type{F},
+) where {T <: VariableType, F <: AbstractDeviceFormulation} = (
+    min = get_variable_lower_bound(T, d, F),
+    max = get_variable_upper_bound(T, d, F),
+)
 
 #################################################################################
 # Compact linear cost: the offset `slope * Pmin_t * u_t`
@@ -599,6 +608,87 @@ function check_energy_input_cost_units(owner::String, curve::PSY.EnergyInputCurv
     return
 end
 
+# Book the no-load input `c * dt * on` of linear and quadratic energy input curves. A fixed
+# price is applied here; the variable cost step applies a time series price.
+add_no_load_energy_input!(
+    ::OptimizationContainer,
+    ::PSY.Component,
+    ::PSY.OperationalCost,
+    ::Type{<:AbstractDeviceFormulation},
+) = nothing
+
+function add_no_load_energy_input!(
+    container::OptimizationContainer,
+    d::PSY.Component,
+    cost::PSY.ThermalGenerationCost,
+    ::Type{U},
+) where {U <: AbstractDeviceFormulation}
+    _add_no_load_energy_input!(container, d, PSY.get_variable_operation_cost(cost), U)
+    return
+end
+
+_add_no_load_energy_input!(
+    ::OptimizationContainer,
+    ::PSY.Component,
+    ::PSY.ProductionVariableCostCurve,
+    ::Type{<:AbstractDeviceFormulation},
+) = nothing
+
+function _add_no_load_energy_input!(
+    container::OptimizationContainer,
+    d::T,
+    curve::PSY.EnergyInputCurve{<:Union{PSY.LinearCurve, PSY.QuadraticCurve}},
+    ::Type{U},
+) where {T <: PSY.Component, U <: AbstractDeviceFormulation}
+    constant = PSY.get_constant_term(PSY.get_function_data(PSY.get_value_curve(curve)))
+    iszero(constant) && return
+    rate = constant * IOM.get_resolution_in_hours(container)
+    name = PSY.get_name(d)
+    on_var_type = typeof(get_default_on_variable(d))
+    on_status = [
+        IOM.get_on_status(container, U, d, t; on_var_type, commitment_first = true) for
+        t in get_time_steps(container)
+    ]
+    _book_no_load_input!(
+        container, on_status, rate, IOM.energy_input_consumption_expression(curve), T, name,
+    )
+    IS.is_time_series_backed(curve) && return
+    _price_no_load_input!(
+        container, on_status, rate * PSY.get_energy_input_cost(curve),
+        IOM.energy_input_cost_expression(curve), T, name)
+    return
+end
+
+# Function barriers: the element type of `on_status` and the expression type `E` are known
+# only at run time.
+function _book_no_load_input!(
+    container::OptimizationContainer,
+    on_status::Vector,
+    rate::Float64,
+    ::Type{E},
+    ::Type{T},
+    name::String,
+) where {E <: EnergyInputConsumptionExpression, T <: PSY.Component}
+    for (t, on) in zip(get_time_steps(container), on_status)
+        IOM.add_cost_term_to_expression!(container, on, rate, E, T, name, t)
+    end
+    return
+end
+
+function _price_no_load_input!(
+    container::OptimizationContainer,
+    on_status::Vector,
+    rate::Float64,
+    ::Type{E},
+    ::Type{T},
+    name::String,
+) where {E <: IOM.CostExpressions, T <: PSY.Component}
+    for (t, on) in zip(get_time_steps(container), on_status)
+        IOM.add_cost_term_invariant!(container, on, rate, E, T, name, t)
+    end
+    return
+end
+
 function add_variable_cost_per_device!(
     container::OptimizationContainer,
     ::Type{U},
@@ -607,6 +697,8 @@ function add_variable_cost_per_device!(
 ) where {U <: VariableType, V <: AbstractDeviceFormulation}
     op_cost = PSY.get_operation_cost(d)
     check_energy_input_cost_units("$(nameof(typeof(d))) $(PSY.get_name(d))", op_cost)
+    # A time series price applies to the whole consumption, so book the no-load input first.
+    add_no_load_energy_input!(container, d, op_cost, V)
     add_variable_cost_to_objective!(container, U, d, op_cost, V)
     add_vom_cost_to_objective!(container, U, d, op_cost, V)
     return

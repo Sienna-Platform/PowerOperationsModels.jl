@@ -57,7 +57,7 @@ function _retained_number_to_name(sys::PSY.System, network_model)
     )
 end
 
-# Shared between DCPNetworkModel and ACPNetworkModel — both put VoltageAngle on every
+# Shared between DCPNetwork and ACPNetwork — both put VoltageAngle on every
 # bus axis with no bounds. Slack-bus pinning is applied by ReferenceBusConstraint.
 function add_variables!(
     container::OptimizationContainer,
@@ -106,7 +106,7 @@ function add_constraints!(
     ::Type{ReferenceBusConstraint},
     sys::PSY.System,
     network_model::NetworkModel{
-        <:Union{DCPNetworkModel, DCPLLNetworkModel, LPACCNetworkModel},
+        <:Union{DCPNetwork, DCPLLNetwork, LPACCNetwork},
     },
 )
     time_steps = get_time_steps(container)

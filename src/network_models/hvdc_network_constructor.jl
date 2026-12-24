@@ -4,7 +4,7 @@ function construct_hvdc_network!(
     transmission_model::NetworkModel{T},
     hvdc_model::Nothing,
     ::PowerOperationsProblemTemplate,
-) where {T <: AbstractNetworkModel}
+) where {T <: AbstractNetworkFormulation}
     return
 end
 
@@ -12,9 +12,9 @@ function construct_hvdc_network!(
     container::OptimizationContainer,
     sys::PSY.System,
     transmission_model::NetworkModel{T},
-    hvdc_model::TransportHVDCNetworkModel,
+    hvdc_model::Type{TransportHVDCNetwork},
     ::PowerOperationsProblemTemplate,
-) where {T <: AbstractNetworkModel}
+) where {T <: AbstractNetworkFormulation}
     add_constraints!(
         container,
         NodalBalanceActiveConstraint,
@@ -22,8 +22,6 @@ function construct_hvdc_network!(
         transmission_model,
         hvdc_model,
     )
-    # TODO: duals
-    #add_constraint_dual!(container, sys, hvdc_model)
     return
 end
 
@@ -31,9 +29,9 @@ function construct_hvdc_network!(
     container::OptimizationContainer,
     sys::PSY.System,
     transmission_model::NetworkModel{T},
-    hvdc_model::VoltageDispatchHVDCNetworkModel,
+    hvdc_model::Type{VoltageDispatchHVDCNetwork},
     ::PowerOperationsProblemTemplate,
-) where {T <: AbstractNetworkModel}
+) where {T <: AbstractNetworkFormulation}
     add_constraints!(
         container,
         NodalBalanceCurrentConstraint,
@@ -41,7 +39,5 @@ function construct_hvdc_network!(
         transmission_model,
         hvdc_model,
     )
-    # TODO: duals
-    #add_constraint_dual!(container, sys, hvdc_model)
     return
 end

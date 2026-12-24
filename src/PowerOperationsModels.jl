@@ -32,25 +32,22 @@ using DocStringExtensions
 import JSON
 import OrderedCollections: OrderedDict
 
-# Network-formulation abstract types: the two roots are IS-owned consts; the
-# intermediates are POM-native. AbstractNetworkModel is brought in via the import
-# block below.
-import InfrastructureOptimizationModels: AbstractNetworkModel
+import InfrastructureOptimizationModels: AbstractNetworkFormulation
 
-# POM owns the network-formulation taxonomy; it roots at IOM's neutral AbstractNetworkModel.
-abstract type AbstractActivePowerModel <: AbstractNetworkModel end
+# POM owns the network-formulation taxonomy; it roots at IOM's neutral AbstractNetworkFormulation.
+abstract type AbstractActivePowerNetwork <: AbstractNetworkFormulation end
 """
 Networks that carry a reactive power balance and an AC voltage representation: ACP, ACR,
-IVR and LPACC. This is the exact complement of `AbstractActivePowerModel` among the
+IVR and LPACC. This is the exact complement of `AbstractActivePowerNetwork` among the
 network models, and it is the set of networks the LCC converter and other reactive-aware
 branch formulations require. Dispatch on it instead of enumerating the concrete networks;
 a new reactive-capable network formulation should subtype it to inherit those methods.
 """
-abstract type AbstractReactivePowerNetworkModel <: AbstractNetworkModel end
-abstract type AbstractACPModel <: AbstractReactivePowerNetworkModel end
-abstract type AbstractDCPNetworkModel <: AbstractActivePowerModel end
-abstract type AbstractNFANetworkModel <: AbstractDCPNetworkModel end
-abstract type AbstractDCPLLNetworkModel <: AbstractDCPNetworkModel end
+abstract type AbstractReactivePowerNetwork <: AbstractNetworkFormulation end
+abstract type AbstractACPNetwork <: AbstractReactivePowerNetwork end
+abstract type AbstractDCPNetwork <: AbstractActivePowerNetwork end
+abstract type AbstractNFANetwork <: AbstractDCPNetwork end
+abstract type AbstractDCPLLNetwork <: AbstractDCPNetwork end
 
 @template (FUNCTIONS, METHODS) = """
                                  $(TYPEDSIGNATURES)
@@ -77,8 +74,7 @@ import InfrastructureOptimizationModels:
 
 import InfrastructureOptimizationModels:
     AbstractDeviceFormulation,
-    AbstractServiceFormulation,
-    AbstractHVDCNetworkModel
+    AbstractServiceFormulation
 
 "Supertype of the thermal generator formulations."
 abstract type AbstractThermalFormulation <: AbstractDeviceFormulation end
@@ -103,11 +99,6 @@ import InfrastructureOptimizationModels:
     # Printing dispatch shared with IOM (POM adds the template method in utils/print.jl);
     # without this import POM would shadow IOM._show_method and break show(::DecisionModel).
     _show_method,
-    # Network model compatibility checks (extended in core/network_formulations.jl)
-    requires_all_branch_models,
-    supports_branch_filtering,
-    ignores_branch_filtering,
-    branches_modeled,
     # Model rebuilds (`IOM.rebuild_model!`) build through this extension point
     build_problem!
 
@@ -191,7 +182,6 @@ import InfrastructureOptimizationModels:
     get_pwl_offset_multipliers,
     has_pwl_offset,
     add_constraint_dual!,
-    assign_dual_variable!,
     _calculate_dual_variable_value!,
     add_dual_container!,
     variable_cost,
@@ -201,11 +191,9 @@ import InfrastructureOptimizationModels:
     get_service_models,
     get_network_model,
     get_network_formulation,
-    get_hvdc_network_model,
     get_component_types,
     get_model,
     set_network_model!,
-    set_hvdc_network_model!,
     set_device_model!,
     set_service_model!,
     finalize_template!,
@@ -218,7 +206,7 @@ import InfrastructureOptimizationModels:
 
 using InfrastructureOptimizationModels # TODO: use explicit imports.
 
-# Cost expression types are imported explicitly so re-exports below are detected as
+# Cost expression and parameter types are imported explicitly so re-exports below are detected as
 # defined bindings in POM (Aqua.test_undefined_exports requirement).
 import InfrastructureOptimizationModels:
     ProductionCostExpression,
@@ -232,7 +220,11 @@ import InfrastructureOptimizationModels:
     FixedCostExpression,
     VOMCostExpression,
     CurtailmentCostExpression,
-    HeatCostExpression
+    HeatCostExpression,
+    FixValueParameter,
+    FuelCostParameter,
+    StartupCostParameter,
+    ShutdownCostParameter
 
 # Note: add_feedforward_arguments!, add_feedforward_constraints!,
 # get_default_on_variable, get_default_off_variable are defined in POM, not IOM
@@ -245,6 +237,7 @@ import InfrastructureOptimizationModels:
 # and extend should_write_resulting_value/convert_output_to_natural_units
 #################################################################################
 include("core/definitions.jl")
+include("core/network_model.jl")
 include("core/offer_curve_types.jl")
 include("core/problem_types.jl")
 include("core/interfaces.jl")
@@ -389,7 +382,7 @@ include("mt_hvdc_models/HVDCsystems.jl")
 include("mt_hvdc_models/hvdcsystems_constructor.jl")
 include("mt_hvdc_models/voltage_control_converter_models.jl")
 
-# HVDC Network Models
+# HVDC Network Formulations
 include("network_models/hvdc_networks.jl")
 include("network_models/hvdc_network_constructor.jl")
 
@@ -455,6 +448,14 @@ export DefaultPowerEmulationProblem
 
 # Network
 export NetworkModel
+export AbstractNetworkSource, AbstractNetworkData, DefaultNetworkSource
+export get_network_matrix, get_contingency_matrix, get_network_reduction
+export get_network_source, get_irreducible_components, get_network_data, set_network_data!
+export get_reference_buses, get_subnetworks, get_bus_area_map, has_subnetworks
+export get_reduced_branch_tracker, set_reduced_branch_tracker!, get_modeled_branch_types
+export add_dual!
+export requires_all_branch_models, supports_branch_filtering, ignores_branch_filtering
+export validate_network_model
 
 # Model Container Types
 export DeviceModel
@@ -507,11 +508,13 @@ export ActivePowerPumpOutageConstraint
 
 # Initial Conditions Quantities
 export DevicePower
+export DeviceAboveMinPower
 export DeviceStatus
 export DeviceReservationStatus
 export InitialTimeDurationOn
 export InitialTimeDurationOff
 export InitialEnergyLevel
+# export AreaControlError  # AGC
 
 # Functions
 export build!
@@ -524,8 +527,8 @@ export set_device_model!
 export set_service_model!
 export set_network_model!
 export get_network_formulation
-export get_hvdc_network_model
-export set_hvdc_network_model!
+export get_hvdc_network_formulation
+export set_hvdc_network_formulation!
 export validate_time_series!
 export init_optimization_container!
 export get_network_model
@@ -538,6 +541,16 @@ export TimeDurationOn
 export TimeDurationOff
 export ZipLoadActivePower
 export ZipLoadReactivePower
+export PowerOutput
+export PowerFlowVoltageAngle
+export PowerFlowVoltageMagnitude
+export PowerFlowLossFactors
+export PowerFlowVoltageStabilityFactors
+export PowerFlowBranchActivePowerFromTo
+export PowerFlowBranchActivePowerToFrom
+export PowerFlowBranchReactivePowerFromTo
+export PowerFlowBranchReactivePowerToFrom
+export PowerFlowBranchActivePowerLoss
 
 # Re-export TableFormat from InfrastructureSystems (via IOM)
 export TableFormat
@@ -628,16 +641,17 @@ export ActivePowerReserveVariable
 export ServiceRequirementVariable
 
 # Auxiliary Variables
-export LiftVariable
+# export LiftVariable  # AGC
 
 # System Balance Variables
-export SteadyStateFrequencyDeviation
-export AreaMismatchVariable
-export DeltaActivePowerUpVariable
-export DeltaActivePowerDownVariable
-export AdditionalDeltaActivePowerUpVariable
-export AdditionalDeltaActivePowerDownVariable
-export SmoothACE
+# AGC: not exported while `services_models/agc.jl` is not included.
+# export SteadyStateFrequencyDeviation
+# export AreaMismatchVariable
+# export DeltaActivePowerUpVariable
+# export DeltaActivePowerDownVariable
+# export AdditionalDeltaActivePowerUpVariable
+# export AdditionalDeltaActivePowerDownVariable
+# export SmoothACE
 export SystemBalanceSlackUp
 export SystemBalanceSlackDown
 export ReserveRequirementSlack
@@ -713,6 +727,27 @@ export HVDCFromDCVoltage
 export HVDCToDCVoltage
 export HVDCReactivePowerFromVariable
 export HVDCReactivePowerToVariable
+export HVDCActivePowerReceivedFromVariable
+export HVDCActivePowerReceivedToVariable
+export HVDCPiecewiseLossVariable
+export HVDCPiecewiseBinaryLossVariable
+export DCLineCurrentFlowVariable
+export HVDCRectifierActivePowerVariable
+export HVDCInverterActivePowerVariable
+export HVDCRectifierReactivePowerVariable
+export HVDCInverterReactivePowerVariable
+export HVDCRectifierDelayAngleVariable
+export HVDCInverterExtinctionAngleVariable
+export HVDCRectifierPowerFactorAngleVariable
+export HVDCInverterPowerFactorAngleVariable
+export HVDCRectifierOverlapAngleVariable
+export HVDCInverterOverlapAngleVariable
+export HVDCRectifierDCVoltageVariable
+export HVDCInverterDCVoltageVariable
+export HVDCRectifierACCurrentVariable
+export HVDCInverterACCurrentVariable
+export HVDCRectifierTapSettingVariable
+export HVDCInverterTapSettingVariable
 
 # Load Variables
 export ShiftUpActivePowerVariable
@@ -727,11 +762,11 @@ export PostGeneratorContingencyFlowSlackLowerBound
 ######## Hydro Formulations ########
 export HydroDispatchRunOfRiver
 export HydroCommitmentRunOfRiver
-export HydroWaterModelReservoir
+export HydroReservoirWater
 export HydroTurbineBilinearDispatch
 export HydroTurbineWaterLinearDispatch
 export HydroTurbineWaterLinearCommitment
-export HydroEnergyModelReservoir
+export HydroReservoirEnergy
 export HydroTurbineEnergyDispatch
 export HydroTurbineEnergyCommitment
 export HydroPumpEnergyDispatch
@@ -881,6 +916,8 @@ export FlowLimitToFromConstraint
 export ImportExportBudgetConstraint
 export ActivePowerVariableLimitsConstraint
 export InputActivePowerVariableLimitsConstraint
+export OutputActivePowerVariableLimitsConstraint
+export ReactivePowerVariableLimitsConstraint
 export ActivePowerVariableTimeSeriesLimitsConstraint
 export ActivePowerOutVariableTimeSeriesLimitsConstraint
 export ActivePowerInVariableTimeSeriesLimitsConstraint
@@ -907,12 +944,18 @@ export CostCurvePiecewiseLinearBreakpointParameter
 export PiecewiseLinearBlockIncrementalOffer
 export PiecewiseLinearBlockDecrementalOffer
 export PiecewiseLinearBlockCostCurve
+export PiecewiseLinearBlockReserveOffer
 export RampConstraint
 export RampLimitConstraint
 export CopperPlateBalanceConstraint
 export NetInterchangeConstraint
 export ActiveRangeICConstraint
 export NodalBalanceActiveConstraint
+export NodalBalanceReactiveConstraint
+export NetworkFlowConstraint
+export NetworkLossConstraint
+export LineFlowBoundConstraint
+export InterfaceFlowLimit
 export ReferenceBusConstraint
 export VoltageMagnitudeConstraint
 export ReactivePowerFlowControlConstraint
@@ -923,11 +966,19 @@ export CurrentLimitConstraint
 export AngleDifferenceConstraint
 export CosineRelaxationConstraint
 export RequirementConstraint
+export ReservePowerConstraint
+export ParticipationFractionConstraint
+export ReserveOfferLinkingConstraint
+export OfflineReserveShutdownConstraint
+export OfflineReserveBandConstraint
+export OfflineReserveOffStateConstraint
 export DurationConstraint
 export CommitmentConstraint
 export CommitmentStatusConstraint
 export OperationalStatusConstraint
 export StartTypeConstraint
+export StartupInitialConditionConstraint
+export EqualityConstraint
 export StartupTimeLimitTemperatureConstraint
 export ShiftedActivePowerBalanceConstraint
 export ShiftUpActivePowerVariableLimitsConstraint
@@ -935,6 +986,36 @@ export ShiftDownActivePowerVariableLimitsConstraint
 export RealizedShiftedLoadMinimumBoundConstraint
 export NonAnticipativityConstraint
 export HVDCDCControlConstraint
+export HVDCPowerBalance
+export HVDCFlowCalculationConstraint
+export HVDCRectifierDCLineVoltageConstraint
+export HVDCInverterDCLineVoltageConstraint
+export HVDCRectifierOverlapAngleConstraint
+export HVDCInverterOverlapAngleConstraint
+export HVDCRectifierPowerFactorAngleConstraint
+export HVDCInverterPowerFactorAngleConstraint
+export HVDCRectifierACCurrentFlowConstraint
+export HVDCInverterACCurrentFlowConstraint
+export HVDCRectifierPowerCalculationConstraint
+export HVDCInverterPowerCalculationConstraint
+export HVDCTransmissionDCLineConstraint
+export HVDCVSCConverterPowerConstraint
+export HVDCCableOhmsLawConstraint
+export HVDCVSCApparentPowerLimitConstraint
+export DCLineCurrentConstraint
+export NodalBalanceCurrentConstraint
+export ConverterLossConstraint
+export ConverterPowerCapabilityConstraint
+export ConverterACCurrentConstraint
+export CurrentAbsoluteValueConstraint
+# AGC: not exported while `services_models/agc.jl` is not included.
+# export AbsoluteValueConstraint
+# export BalanceAuxConstraint
+# export FrequencyResponseConstraint
+# export SACEPIDAreaConstraint
+# export AreaParticipationAssignmentConstraint
+# export ParticipationAssignmentConstraint
+# export RegulationLimitsConstraint
 export PostContingencyBalanceConstraint
 export PostContingencyGenerationConstraint
 export PostContingencyDeploymentConstraint
@@ -989,6 +1070,11 @@ export DCCurrentBalance
 export InterfaceTotalFlow
 export PTDFBranchFlow
 export BThetaBranchFlow
+export RealizedShiftedLoad
+export ActivePowerBalanceContribution
+export ReactivePowerBalanceContribution
+export EnergyBalanceExpression
+export StorageReserveBalanceExpression
 export PostContingencyLocationalDeployment
 export PostContingencyTotalDeployment
 
@@ -1001,6 +1087,12 @@ export ActivePowerOutTimeSeriesParameter
 export ActivePowerInTimeSeriesParameter
 export ReactivePowerTimeSeriesParameter
 export RequirementTimeSeriesParameter
+export ShiftUpActivePowerTimeSeriesParameter
+export ShiftDownActivePowerTimeSeriesParameter
+export FromToFlowLimitParameter
+export ToFromFlowLimitParameter
+export MaxInterfaceFlowLimitParameter
+export MinInterfaceFlowLimitParameter
 export DeployedFractionParameter
 export DistributionFactorParameter
 export ScheduledNetInterchangeParameter
@@ -1011,7 +1103,10 @@ export OperationalStatusTimeSeriesParameter
 export UpperBoundValueParameter
 export LowerBoundValueParameter
 export OnStatusParameter
-# FixValueParameter: moved into IOM, re-exported via `using IOM`
+export FixValueParameter
+export FuelCostParameter
+export StartupCostParameter
+export ShutdownCostParameter
 
 #################################################################################
 # Exports - Formulation Types (defined in core/formulations.jl)
@@ -1056,7 +1151,7 @@ export RenewableFullDispatch
 export RenewableConstantPowerFactor
 
 # Source Formulations
-export ImportExportSourceModel
+export ImportExportSourceDispatch
 
 # SynCons Formulations
 export SynchronousCondenserBasicDispatch
@@ -1095,15 +1190,15 @@ export VoltageControlConverter
 export DCLossyLine
 export LosslessLine
 
-# HVDC Network Model Formulations
-export AbstractHVDCNetworkModel
-export TransportHVDCNetworkModel
-export VoltageDispatchHVDCNetworkModel
+# HVDC Network Formulations
+export AbstractHVDCNetworkFormulation
+export TransportHVDCNetwork
+export VoltageDispatchHVDCNetwork
 
 # Service Formulations
 export AbstractServiceFormulation
 export AbstractReservesFormulation
-export PIDSmoothACE
+# export PIDSmoothACE  # AGC
 export GroupRangeReserve
 export GroupStepwiseCostReserve
 export RangeReserve
@@ -1125,34 +1220,34 @@ export SecurityConstrainedRampReserve
 #################################################################################
 # Exports - Network Formulation Types (defined in core/network_formulations.jl)
 #################################################################################
-export AbstractNetworkModel
+export AbstractNetworkFormulation
 
 # Concrete Network Formulations
-export AbstractPTDFNetworkModel
-export PTDFNetworkModel
-export CopperPlateNetworkModel
-export AreaBalanceNetworkModel
-export AreaPTDFNetworkModel
+export AbstractPTDFNetwork
+export PTDFNetwork
+export CopperPlateNetwork
+export AreaBalanceNetwork
+export AreaPTDFNetwork
 
 # JuMP utilities
 export optimizer_with_attributes
 
-# Network formulation types (DCPNetworkModel/ACPNetworkModel/ACRNetworkModel/NFANetworkModel
+# Network formulation types (DCPNetwork/ACPNetwork/ACRNetwork/NFANetwork
 # defined in core/network_formulations.jl; abstract roots come from IOM or POM)
-export DCPNetworkModel
-export ACPNetworkModel
-export ACRNetworkModel
-export LPACCNetworkModel
-export IVRNetworkModel
-export AbstractDCPNetworkModel
-export AbstractACPModel
-export AbstractACRNetworkModel
-export AbstractLPACCNetworkModel
-export AbstractIVRNetworkModel
-export AbstractActivePowerModel
-export AbstractReactivePowerNetworkModel
-export NFANetworkModel
-export DCPLLNetworkModel
+export DCPNetwork
+export ACPNetwork
+export ACRNetwork
+export LPACCNetwork
+export IVRNetwork
+export AbstractDCPNetwork
+export AbstractACPNetwork
+export AbstractACRNetwork
+export AbstractLPACCNetwork
+export AbstractIVRNetwork
+export AbstractActivePowerNetwork
+export AbstractReactivePowerNetwork
+export NFANetwork
+export DCPLLNetwork
 
 # Network source declarations (network_models/network_sources.jl); the derived
 # network-data containers stay unexported — they are build outputs, not user inputs.
@@ -1176,7 +1271,7 @@ export get_resolution
 export BranchRatingTimeSeriesParameter
 export PostContingencyBranchRatingTimeSeriesParameter
 
-# Network model capability traits (IOM default + POM overrides in core/network_formulations.jl)
+# Network model capability traits (overrides in core/network_formulations.jl)
 export branches_modeled
 
 end

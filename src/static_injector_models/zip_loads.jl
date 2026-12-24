@@ -189,7 +189,7 @@ function record_zip_load_term!(
     d::ZipLoad,
     injection::AbstractVector,
 ) where {
-    N <: AbstractNetworkModel,
+    N <: AbstractNetworkFormulation,
     U <: Union{ActivePowerTimeSeriesParameter, ReactivePowerTimeSeriesParameter},
 }
     _record_zip_load_term!(zip_load_support(N), network_model, U, d, injection)
@@ -255,7 +255,7 @@ end
 function record_unmodeled_zip_load!(
     network_model::NetworkModel{N},
     d::ZipLoad,
-) where {N <: AbstractNetworkModel}
+) where {N <: AbstractNetworkFormulation}
     _record_unmodeled_zip_load!(zip_load_support(N), network_model, d)
     return
 end
@@ -283,7 +283,7 @@ function add_zip_load_outputs!(
     devices::Vector{<:ZipLoad},
     model::DeviceModel,
     ::NetworkModel{N},
-) where {N <: AbstractNetworkModel}
+) where {N <: AbstractNetworkFormulation}
     _add_zip_load_outputs!(zip_load_support(N), container, devices, model)
     return
 end
