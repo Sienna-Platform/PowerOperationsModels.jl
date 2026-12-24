@@ -367,6 +367,10 @@ end
             _km_q("contingency" => "branch"),
         IOM.ExpressionKey(PostContingencyBranchFlow, PSY.Line, "G1") =>
             _km_q("contingency" => "generator"),
+        IOM.VariableKey(FlowActivePowerVariable, PSY.Line, "G1") =>
+            _km_q("relation" => "definition"),
+        IOM.ConstraintKey(NetworkFlowConstraint, PSY.Line, "G1") =>
+            _km_q("relation" => "definition"),
         IOM.ConstraintKey(PostContingencyFlowRateConstraint, PSY.Line) =>
             _km_q("contingency" => "branch"),
         IOM.ConstraintKey(PostContingencyFlowRateConstraint, PSY.Line, "ub") =>
