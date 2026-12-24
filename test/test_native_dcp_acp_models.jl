@@ -861,9 +861,7 @@ end
 end
 
 @testset "NFANetwork + StaticBranchBounds enforces the rating as hard flow bounds" begin
-    # NFA has no ModelConstructStage override for StaticBranchBounds, so it falls to the
-    # generic `NetworkModel{<:AbstractActivePowerNetwork}` fallback, which calls
-    # `branch_rate_bounds!` and sets ±rate directly on FlowActivePowerVariable.
+    # The argument stage sets ±rate as bounds when it creates FlowActivePowerVariable.
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     template = get_thermal_dispatch_template_network(NetworkModel(NFANetwork))
     set_device_model!(template, DeviceModel(PSY.Line, StaticBranchBounds))

@@ -324,9 +324,11 @@ end
 end
 
 function _make_hvdc_area_system(; same_area, loss_factor)
-    sys = PSB.build_system(
-        PSISystems, "two_area_pjm_DA";
-        add_reserves = false, time_series_in_memory = true,
+    sys = deepcopy(
+        PSB.build_system(
+            PSISystems, "two_area_pjm_DA";
+            add_reserves = false, time_series_in_memory = true,
+        ),
     )
     arc = get_arc(get_component(Line, sys, "inter_area_line"))
     if same_area
@@ -355,14 +357,19 @@ function _make_hvdc_area_system(; same_area, loss_factor)
     return sys, hvdc
 end
 
-function _hvdc_area_model(sys, network_type, formulation)
+function _hvdc_area_model(
+    sys,
+    network_type,
+    formulation;
+    interchange = network_type == AreaPTDFNetwork,
+)
     template = PowerOperationsProblemTemplate(NetworkModel(network_type))
     set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
     set_device_model!(template, RenewableDispatch, FixedOutput)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, Line, StaticBranchUnbounded)
     set_device_model!(template, TwoTerminalGenericHVDCLine, formulation)
-    if network_type == AreaPTDFNetwork
+    if interchange
         set_device_model!(template, AreaInterchange, StaticBranch)
     else
         remove_component!(sys, get_component(AreaInterchange, sys, "1_2"))
@@ -435,6 +442,100 @@ function _solve_fixed_hvdc_transfer(network_type, formulation, same_area)
     end
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     return container
+end
+
+# Removes every AC branch between two areas, so each area is its own subnetwork.
+function _island_areas!(sys)
+    for branch in collect(get_components(PSY.ACTransmission, sys))
+        arc = get_arc(branch)
+        if get_area(get_from(arc)) != get_area(get_to(arc))
+            remove_component!(sys, branch)
+        end
+    end
+    return
+end
+
+# The balance rows a terminal flow of the HVDC arc enters under `network`: the nodal row of
+# its bus and the row of its region (the area, or the reference bus of the subnetwork).
+function _hvdc_terminal_rows(sys, ::Type{AreaPTDFNetwork}, bus)
+    return (get_number(bus), get_name(get_area(bus)))
+end
+
+function _hvdc_terminal_rows(sys, ::Type{PTDFNetwork}, bus)
+    ref = first(
+        ref_no for (ref_no, bus_numbers) in PNM.find_subnetworks(sys) if
+        get_number(bus) in bus_numbers
+    )
+    return (get_number(bus), ref)
+end
+
+_region_type(::Type{AreaPTDFNetwork}) = PSY.Area
+_region_type(::Type{PTDFNetwork}) = PSY.System
+
+@testset "HVDCTwoTerminalDispatch balance rows on $network, $tie tie" for network in
+                                                                          (
+        PTDFNetwork, AreaPTDFNetwork,
+    ),
+    tie in (:internal, :crossing)
+
+    sys, hvdc = _make_hvdc_area_system(; same_area = tie == :internal, loss_factor = 0.02)
+    _island_areas!(sys)
+    model = _hvdc_area_model(sys, network, HVDCTwoTerminalDispatch; interchange = false)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    ft = IOM.get_variable(
+        container,
+        FlowActivePowerFromToVariable,
+        TwoTerminalGenericHVDCLine,
+    )
+    tf = IOM.get_variable(
+        container,
+        FlowActivePowerToFromVariable,
+        TwoTerminalGenericHVDCLine,
+    )
+    losses = IOM.get_variable(container, POM.HVDCLosses, TwoTerminalGenericHVDCLine)
+    nodal = IOM.get_expression(container, ActivePowerBalance, ACBus)
+    region = IOM.get_expression(container, ActivePowerBalance, _region_type(network))
+    arc = get_arc(hvdc)
+    node_f, row_f = _hvdc_terminal_rows(sys, network, get_from(arc))
+    node_t, row_t = _hvdc_terminal_rows(sys, network, get_to(arc))
+    # Under PTDF a region row only sees the terminal flows of a tie that crosses regions;
+    # a tie inside one region adds its losses instead. Under AreaPTDF the flows always enter.
+    flows_enter_region = network == AreaPTDFNetwork || tie == :crossing
+    for t in 1:2
+        @test JuMP.coefficient(nodal[node_f, t], ft["test_hvdc", t]) == -1.0
+        @test JuMP.coefficient(nodal[node_t, t], tf["test_hvdc", t]) == -1.0
+        @test JuMP.coefficient(nodal[node_f, t], tf["test_hvdc", t]) == 0.0
+        @test JuMP.coefficient(nodal[node_t, t], ft["test_hvdc", t]) == 0.0
+        @test JuMP.coefficient(region[row_f, t], ft["test_hvdc", t]) ==
+              -Float64(flows_enter_region)
+        @test JuMP.coefficient(region[row_t, t], tf["test_hvdc", t]) ==
+              -Float64(flows_enter_region)
+        if tie == :crossing
+            @test JuMP.coefficient(region[row_f, t], tf["test_hvdc", t]) == 0.0
+            @test JuMP.coefficient(region[row_t, t], ft["test_hvdc", t]) == 0.0
+        end
+        loss_enters_region = network == PTDFNetwork && tie == :internal
+        for row in axes(region, 1)
+            @test JuMP.coefficient(region[row, t], losses["test_hvdc", t]) ==
+                  -Float64(loss_enters_region && row == row_f)
+        end
+    end
+end
+
+@testset "$formulation builds no flows under AreaBalanceNetwork" for formulation in (
+    HVDCTwoTerminalUnbounded, HVDCTwoTerminalLossless, HVDCTwoTerminalDispatch,
+)
+    sys, _ = _make_hvdc_area_system(; same_area = false, loss_factor = 0.0)
+    model = DecisionModel(MockOperationProblem, AreaBalanceNetwork, sys)
+    @test_logs (:warn, r"doesn't model individual line flows") match_mode = :any mock_construct_device!(
+        model, DeviceModel(TwoTerminalGenericHVDCLine, formulation),
+    )
+    container = IOM.get_optimization_container(model)
+    area_balance = IOM.get_expression(container, ActivePowerBalance, PSY.Area)
+    @test isempty(IOM.get_variables(container))
+    @test all(row -> iszero(JuMP.constant(row)) && isempty(row.terms), area_balance)
 end
 
 @testset "PTDFNetwork PWL HVDC losses enter the system row" begin
