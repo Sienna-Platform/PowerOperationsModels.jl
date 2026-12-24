@@ -2,10 +2,12 @@
 
 ## [Introduction](@id formulation_intro)
 
-A `PowerOperationsModels` problem is assembled from three kinds of formulation choices:
+A `PowerOperationsModels` problem is assembled from four kinds of formulation choices:
 
   - one **network formulation** (`NetworkModel{N}`) for the whole problem — how the transmission
     system is represented,
+  - an optional **HVDC network formulation** (`HVDCNetworkModel{T}`) — how the DC buses of a
+    multi-terminal HVDC system are represented,
   - a **device formulation** (`DeviceModel{D, F}`) *per device type* — how each component type is
     modelled,
   - a **service formulation** (`ServiceModel{S, F}`) *per service* — how each service is modelled.
@@ -568,12 +570,19 @@ and each tie and its losses count once in the area balance.
 proportional/constant terms, approximating `|I|` by `|P|` at nominal DC voltage; a
 non-zero quadratic term is rejected at build.
 
-The HVDC network formulation is a separate template slot from the AC network model:
+The HVDC network formulation is a separate template slot from the AC network model.
+`set_hvdc_network_model!` stores the `HVDCNetworkModel` in this slot:
 
 | HVDC network formulation     | Adds                                                             | Required by                                                        |
 |:---------------------------- |:---------------------------------------------------------------- |:------------------------------------------------------------------ |
 | `TransportHVDCNetwork`       | `NodalBalanceActiveConstraint` on each DC bus                    | `LosslessConverter`, `LinearLossConverter`, `LosslessLine`         |
 | `VoltageDispatchHVDCNetwork` | `DCVoltage` variable per DC bus; `NodalBalanceCurrentConstraint` | `QuadraticLossConverter`, `VoltageControlConverter`, `DCLossyLine` |
+
+  - `use_slacks = true` adds `SystemBalanceSlackUp`/`SystemBalanceSlackDown` (power) or
+    `DCCurrentBalanceSlackUp`/`DCCurrentBalanceSlackDown` (current) per DC bus.
+  - The penalty is the cost of one per-unit of slack for one hour. The current slack is priced per unit, without conversion.
+  - The duals of the DC bus rows come from `duals` of the `HVDCNetworkModel`.
+    `NetworkModel` duals cover the AC rows only.
 
 ## [ThermalGen Formulations](@id ThermalGen-Formulations)
 

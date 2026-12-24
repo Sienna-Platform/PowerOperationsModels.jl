@@ -24,62 +24,56 @@ get_variable_upper_bound(
 ) =
     PSY.get_voltage_limits(d, u"CU").max
 
-function add_constraints!(
+function _add_dc_balance_rows!(
     container::OptimizationContainer,
-    ::Type{NodalBalanceActiveConstraint},
-    sys::PSY.System,
-    model::NetworkModel{V},
-    ::Type{W},
-) where {V <: AbstractNetworkFormulation, W <: TransportHVDCNetwork}
-    dc_buses = PSY.get_components(PSY.DCBus, sys)
-    if isempty(dc_buses)
-        return
-    end
-
-    time_steps = get_time_steps(container)
-    dc_expr = get_expression(container, ActivePowerBalance, PSY.DCBus)
-    balance_constraint =
-        add_constraints_container!(container, NodalBalanceActiveConstraint,
-            PSY.DCBus,
-            axes(dc_expr)[1],
-            time_steps,
-        )
-    for d in dc_buses
-        dc_bus_no = PSY.get_number(d)
-        for t in time_steps
-            balance_constraint[dc_bus_no, t] =
-                JuMP.@constraint(get_jump_model(container), dc_expr[dc_bus_no, t] == 0)
-        end
+    ::Type{C},
+    ::Type{E},
+) where {C <: ConstraintType, E <: ExpressionType}
+    expression = get_expression(container, E, PSY.DCBus)
+    dc_bus_numbers, time_steps = axes(expression)
+    rows = add_constraints_container!(container, C, PSY.DCBus, dc_bus_numbers, time_steps)
+    for t in time_steps, n in dc_bus_numbers
+        rows[n, t] = JuMP.@constraint(get_jump_model(container), expression[n, t] == 0)
     end
     return
 end
 
 function add_constraints!(
     container::OptimizationContainer,
-    ::Type{NodalBalanceCurrentConstraint},
-    sys::PSY.System,
-    model::NetworkModel{V},
-    ::Type{W},
-) where {V <: AbstractNetworkFormulation, W <: VoltageDispatchHVDCNetwork}
-    dc_buses = PSY.get_components(PSY.DCBus, sys)
-    if isempty(dc_buses)
-        return
-    end
+    ::Type{NodalBalanceActiveConstraint},
+    ::PSY.System,
+    ::HVDCNetworkModel{TransportHVDCNetwork},
+)
+    _add_dc_balance_rows!(container, NodalBalanceActiveConstraint, ActivePowerBalance)
+    return
+end
 
-    time_steps = get_time_steps(container)
-    dc_expr = get_expression(container, DCCurrentBalance, PSY.DCBus)
-    balance_constraint =
-        add_constraints_container!(container, NodalBalanceCurrentConstraint,
-            PSY.DCBus,
-            axes(dc_expr)[1],
-            time_steps,
-        )
-    for d in dc_buses
-        dc_bus_no = PSY.get_number(d)
-        for t in time_steps
-            balance_constraint[dc_bus_no, t] =
-                JuMP.@constraint(get_jump_model(container), dc_expr[dc_bus_no, t] == 0)
+function add_constraints!(
+    container::OptimizationContainer,
+    ::Type{NodalBalanceCurrentConstraint},
+    ::PSY.System,
+    ::HVDCNetworkModel{VoltageDispatchHVDCNetwork},
+)
+    _add_dc_balance_rows!(container, NodalBalanceCurrentConstraint, DCCurrentBalance)
+    return
+end
+
+function add_constraint_dual!(
+    container::OptimizationContainer,
+    ::PSY.System,
+    model::HVDCNetworkModel{T},
+) where {T <: AbstractHVDCNetworkFormulation}
+    for constraint_type in get_duals(model)
+        if !IOM.has_container_key(container, constraint_type, PSY.DCBus)
+            throw(
+                IS.InvalidValue(
+                    "No constraint of type $(nameof(constraint_type)) is stored for DCBus " *
+                    "under HVDCNetworkModel{$(nameof(T))}; cannot assign a dual variable.",
+                ),
+            )
         end
+        constraint = get_constraint(container, constraint_type, PSY.DCBus)
+        add_dual_container!(container, constraint_type, PSY.DCBus, axes(constraint)...)
     end
     return
 end

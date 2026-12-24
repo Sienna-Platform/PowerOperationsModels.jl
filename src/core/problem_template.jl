@@ -23,7 +23,7 @@ template = PowerOperationsProblemTemplate(
 """
 mutable struct PowerOperationsProblemTemplate <: IOM.AbstractProblemTemplate
     network_model::NetworkModel{<:AbstractNetworkFormulation}
-    hvdc_network_formulation::Union{Nothing, Type{<:AbstractHVDCNetworkFormulation}}
+    hvdc_network_model::Union{Nothing, HVDCNetworkModel}
     devices::DevicesModelContainer
     branches::BranchModelContainer
     services::ServicesModelContainer
@@ -100,10 +100,10 @@ get_network_formulation(template::PowerOperationsProblemTemplate) =
     get_network_formulation(get_network_model(template))
 
 """
-Return the HVDC network formulation type of a template, or `nothing` when none is set.
+Return the `HVDCNetworkModel` of a template, or `nothing` when none is set.
 """
-get_hvdc_network_formulation(template::PowerOperationsProblemTemplate) =
-    template.hvdc_network_formulation
+get_hvdc_network_model(template::PowerOperationsProblemTemplate) =
+    template.hvdc_network_model
 
 """
 The `IOM.AbstractSolveContext` of one solve of a `PowerOperationsProblemTemplate`.
@@ -175,22 +175,33 @@ function set_network_model!(
 end
 
 """
-Sets the HVDC network formulation in a template from its formulation type.
+Sets the `HVDCNetworkModel` in a template.
 The template keeps it across later calls to `set_network_model!`.
 """
-function set_hvdc_network_formulation!(
+function set_hvdc_network_model!(
     template::PowerOperationsProblemTemplate,
-    ::Type{U},
-) where {U <: AbstractHVDCNetworkFormulation}
-    template.hvdc_network_formulation = U
+    model::HVDCNetworkModel,
+)
+    template.hvdc_network_model = model
     return
 end
 
 """
-Removes the HVDC network formulation from a template.
+Sets the HVDC network model in a template from its formulation type, with default options.
 """
-function set_hvdc_network_formulation!(template::PowerOperationsProblemTemplate, ::Nothing)
-    template.hvdc_network_formulation = nothing
+function set_hvdc_network_model!(
+    template::PowerOperationsProblemTemplate,
+    ::Type{U},
+) where {U <: AbstractHVDCNetworkFormulation}
+    set_hvdc_network_model!(template, HVDCNetworkModel(U))
+    return
+end
+
+"""
+Removes the HVDC network model from a template.
+"""
+function set_hvdc_network_model!(template::PowerOperationsProblemTemplate, ::Nothing)
+    template.hvdc_network_model = nothing
     return
 end
 

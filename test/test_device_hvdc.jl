@@ -13,7 +13,7 @@
     set_device_model!(template_uc, DeviceModel(Line, StaticBranch))
     set_device_model!(template_uc, DeviceModel(InterconnectingConverter, LosslessConverter))
     set_device_model!(template_uc, DeviceModel(TModelHVDCLine, LosslessLine))
-    set_hvdc_network_formulation!(template_uc, TransportHVDCNetwork)
+    set_hvdc_network_model!(template_uc, TransportHVDCNetwork)
     model = DecisionModel(
         template_uc, sys_5;
         name = "UC", optimizer = HiGHS_optimizer, horizon = _SHORT_HORIZON,
@@ -38,7 +38,7 @@
     set_device_model!(template_uc, DeviceModel(Line, StaticBranch))
     set_device_model!(template_uc, DeviceModel(InterconnectingConverter, LosslessConverter))
     set_device_model!(template_uc, DeviceModel(TModelHVDCLine, LosslessLine))
-    set_hvdc_network_formulation!(template_uc, TransportHVDCNetwork)
+    set_hvdc_network_model!(template_uc, TransportHVDCNetwork)
     model = DecisionModel(
         template_uc, sys_5;
         name = "UC", optimizer = HiGHS_optimizer, horizon = _SHORT_HORIZON,
@@ -48,32 +48,195 @@
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 end
 
-@testset "Network duals cover the AC and DC bus balances" begin
+@testset "Each network model registers the duals of its own bus balances" begin
     sys = build_system(PSISystems, "sys10_pjm_ac_dc")
-    template = PowerOperationsProblemTemplate(
-        NetworkModel(DCPNetwork; duals = [NodalBalanceActiveConstraint]),
+    for dc_duals in (true, false)
+        template = PowerOperationsProblemTemplate(
+            NetworkModel(DCPNetwork; duals = [NodalBalanceActiveConstraint]),
+        )
+        set_device_model!(template, ThermalStandard, ThermalStandardUnitCommitment)
+        set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
+        set_device_model!(template, PowerLoad, StaticPowerLoad)
+        set_device_model!(template, DeviceModel(Line, StaticBranch))
+        set_device_model!(
+            template,
+            DeviceModel(InterconnectingConverter, LosslessConverter),
+        )
+        set_device_model!(template, DeviceModel(TModelHVDCLine, LosslessLine))
+        if dc_duals
+            set_hvdc_network_model!(
+                template,
+                HVDCNetworkModel(
+                    TransportHVDCNetwork;
+                    duals = [NodalBalanceActiveConstraint],
+                ),
+            )
+        else
+            set_hvdc_network_model!(template, TransportHVDCNetwork)
+        end
+        model = DecisionModel(
+            template, sys;
+            name = "UC", optimizer = HiGHS_optimizer, horizon = _SHORT_HORIZON,
+        )
+        @test build!(model; output_dir = mktempdir()) == IOM.ModelBuildStatus.BUILT
+        if dc_duals
+            @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+        end
+        container = IOM.get_optimization_container(model)
+        ac_key = IOM.ConstraintKey(NodalBalanceActiveConstraint, PSY.ACBus)
+        dc_key = IOM.ConstraintKey(NodalBalanceActiveConstraint, PSY.DCBus)
+        @test haskey(IOM.get_duals(container), ac_key)
+        @test haskey(IOM.get_duals(container), dc_key) == dc_duals
+        if dc_duals
+            for key in (ac_key, dc_key)
+                dual = IOM.get_duals(container)[key]
+                @test axes(dual) == axes(IOM.get_constraint(container, key))
+                @test all(isfinite, dual.data)
+                @test any(!iszero, dual.data)
+            end
+        end
+    end
+end
+
+@testset "DC bus balance slacks enter the rows and the objective" begin
+    sys = build_system(PSISystems, "sys10_pjm_ac_dc")
+    network_model = NetworkModel(PTDFNetwork)
+    template = PowerOperationsProblemTemplate(network_model)
+    penalty = 5.0e4
+    for (F, E, C, Up, Dn) in (
+            (
+                TransportHVDCNetwork, ActivePowerBalance, NodalBalanceActiveConstraint,
+                SystemBalanceSlackUp, SystemBalanceSlackDown,
+            ),
+            (
+                VoltageDispatchHVDCNetwork, DCCurrentBalance,
+                NodalBalanceCurrentConstraint,
+                DCCurrentBalanceSlackUp, DCCurrentBalanceSlackDown,
+            ),
+        ),
+        (step, dt) in ((Dates.Hour(1), 1.0), (Dates.Minute(5), 1 / 12))
+
+        container = build_test_container(sys, 1:2; resolution = step)
+        hvdc_model =
+            HVDCNetworkModel(F; use_slacks = true, slack_penalty = penalty, duals = [C])
+        POM.initialize_hvdc_system!(container, network_model, hvdc_model, sys)
+        POM.construct_hvdc_network!(container, sys, network_model, hvdc_model, template)
+        expression = IOM.get_expression(container, E, DCBus)
+        rows = IOM.get_constraint(container, C, DCBus)
+        objective = IOM.get_invariant_terms(IOM.get_objective_expression(container))
+        for (S, sign) in ((Up, 1.0), (Dn, -1.0))
+            slack = IOM.get_variable(container, S, DCBus)
+            @test axes(slack) == axes(expression)
+            for n in axes(slack, 1), t in axes(slack, 2)
+                @test JuMP.lower_bound(slack[n, t]) == 0.0
+                @test JuMP.normalized_coefficient(rows[n, t], slack[n, t]) == sign
+                @test JuMP.coefficient(objective, slack[n, t]) ≈ penalty * dt
+            end
+        end
+        dual = IOM.get_duals(container)[IOM.ConstraintKey(C, DCBus)]
+        @test axes(dual) == axes(rows)
+    end
+end
+
+@testset "DC bus balance without slacks and a dual request on a missing row" begin
+    sys = build_system(PSISystems, "sys10_pjm_ac_dc")
+    network_model = NetworkModel(PTDFNetwork)
+    template = PowerOperationsProblemTemplate(network_model)
+    container = build_test_container(sys, 1:2)
+    hvdc_model = HVDCNetworkModel(TransportHVDCNetwork)
+    POM.initialize_hvdc_system!(container, network_model, hvdc_model, sys)
+    POM.construct_hvdc_network!(container, sys, network_model, hvdc_model, template)
+    @test !IOM.has_container_key(container, SystemBalanceSlackUp, DCBus)
+    @test_throws IS.InvalidValue IOM.add_constraint_dual!(
+        container,
+        sys,
+        HVDCNetworkModel(
+            TransportHVDCNetwork;
+            duals = [NodalBalanceCurrentConstraint],
+        ),
     )
-    set_device_model!(template, ThermalStandard, ThermalStandardUnitCommitment)
-    set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
-    set_device_model!(template, PowerLoad, StaticPowerLoad)
-    set_device_model!(template, DeviceModel(Line, StaticBranch))
-    set_device_model!(template, DeviceModel(InterconnectingConverter, LosslessConverter))
-    set_device_model!(template, DeviceModel(TModelHVDCLine, LosslessLine))
-    set_hvdc_network_formulation!(template, TransportHVDCNetwork)
-    model = DecisionModel(
-        template, sys;
-        name = "UC", optimizer = HiGHS_optimizer, horizon = _SHORT_HORIZON,
+end
+
+@testset "DC bus balance rows skip an unavailable DC bus" begin
+    sys = deepcopy(build_system(PSISystems, "sys10_pjm_ac_dc"))
+    unused_number = maximum(get_number.(get_components(DCBus, sys))) + 1
+    add_component!(
+        sys,
+        DCBus(;
+            number = unused_number,
+            name = "unused_dc_bus",
+            available = false,
+            voltage_limits = (min = 0.9, max = 1.1),
+            base_voltage = 500.0,
+            input_basis = u"CU",
+        ),
     )
-    @test build!(model; output_dir = mktempdir()) == IOM.ModelBuildStatus.BUILT
+    for (F, C) in (
+        (TransportHVDCNetwork, NodalBalanceActiveConstraint),
+        (VoltageDispatchHVDCNetwork, NodalBalanceCurrentConstraint),
+    )
+        network_model = NetworkModel(PTDFNetwork)
+        template = PowerOperationsProblemTemplate(network_model)
+        container = build_test_container(sys, 1:2)
+        hvdc_model = HVDCNetworkModel(F)
+        POM.initialize_hvdc_system!(container, network_model, hvdc_model, sys)
+        POM.construct_hvdc_network!(container, sys, network_model, hvdc_model, template)
+        rows = IOM.get_constraint(container, C, DCBus)
+        @test unused_number ∉ axes(rows, 1)
+        @test !isempty(axes(rows, 1))
+    end
+end
+
+@testset "DC bus balance slacks absorb an infeasible DC balance" begin
+    sys = deepcopy(build_system(PSISystems, "sys10_pjm_ac_dc"))
+    converters = collect(get_components(InterconnectingConverter, sys))
+    for converter in converters
+        PSY.set_active_power_limits!(
+            converter,
+            (min = 0.1 * u"SU", max = 1.0 * u"SU"),
+        )
+    end
+    function build_model(hvdc_model)
+        template = PowerOperationsProblemTemplate(NetworkModel(DCPNetwork))
+        set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
+        set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
+        set_device_model!(template, PowerLoad, StaticPowerLoad)
+        set_device_model!(template, DeviceModel(Line, StaticBranch))
+        set_device_model!(template, TModelHVDCLine, LosslessLine)
+        set_device_model!(template, InterconnectingConverter, LosslessConverter)
+        set_hvdc_network_model!(template, hvdc_model)
+        model = DecisionModel(
+            template, sys;
+            optimizer = HiGHS_optimizer, horizon = _SHORT_HORIZON,
+        )
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+        return model
+    end
+
+    @test solve!(build_model(HVDCNetworkModel(TransportHVDCNetwork))) ==
+          IOM.RunStatus.FAILED
+
+    model = build_model(
+        HVDCNetworkModel(
+            TransportHVDCNetwork;
+            use_slacks = true,
+            duals = [NodalBalanceActiveConstraint],
+        ),
+    )
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     container = IOM.get_optimization_container(model)
-    for bus_type in (PSY.ACBus, PSY.DCBus)
-        key = IOM.ConstraintKey(NodalBalanceActiveConstraint, bus_type)
-        dual = IOM.get_duals(container)[key]
-        @test axes(dual) == axes(IOM.get_constraint(container, key))
-        @test all(isfinite, dual.data)
-        @test any(!iszero, dual.data)
+    up = IOM.get_variable(container, SystemBalanceSlackUp, DCBus)
+    down = IOM.get_variable(container, SystemBalanceSlackDown, DCBus)
+    for t in axes(up, 2)
+        @test sum(JuMP.value(up[n, t]) for n in axes(up, 1)) ≈
+              0.1 * length(converters) atol = 1e-5
+        @test all(n -> JuMP.value(down[n, t]) < 1e-5, axes(down, 1))
     end
+    dc_key = IOM.ConstraintKey(NodalBalanceActiveConstraint, DCBus)
+    @test collect(keys(IOM.get_duals(container))) == [dc_key]
+    dual = IOM.get_duals(container)[dc_key]
+    @test all(d -> isapprox(abs(d), POM.BALANCE_SLACK_COST; rtol = 1e-4), dual.data)
 end
 
 function _generate_test_hvdc_sys()
@@ -125,7 +288,7 @@ end
     set_device_model!(template, DeviceModel(Line, StaticBranch))
     set_device_model!(template, TModelHVDCLine, LosslessLine)
     set_device_model!(template, InterconnectingConverter, LosslessConverter)
-    set_hvdc_network_formulation!(template, TransportHVDCNetwork)
+    set_hvdc_network_model!(template, TransportHVDCNetwork)
     model =
         DecisionModel(
             template,
@@ -188,7 +351,7 @@ end
             ),
         ),
     )
-    set_hvdc_network_formulation!(template, VoltageDispatchHVDCNetwork)
+    set_hvdc_network_model!(template, VoltageDispatchHVDCNetwork)
     model = DecisionModel(
         template, sys;
         store_variable_names = true, optimizer = HiGHS_optimizer,
@@ -233,7 +396,7 @@ end
                 attributes = Dict{String, Any}("bilinear_approximation" => scheme),
             ),
         )
-        set_hvdc_network_formulation!(template, VoltageDispatchHVDCNetwork)
+        set_hvdc_network_model!(template, VoltageDispatchHVDCNetwork)
         model = DecisionModel(
             template,
             sys;
@@ -551,7 +714,7 @@ end
             ),
         ),
     )
-    set_hvdc_network_formulation!(template, VoltageDispatchHVDCNetwork)
+    set_hvdc_network_model!(template, VoltageDispatchHVDCNetwork)
     model = DecisionModel(
         template, sys;
         store_variable_names = true, optimizer = HiGHS_optimizer,

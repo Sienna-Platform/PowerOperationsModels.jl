@@ -58,7 +58,7 @@ network from the system with no reductions applied.
 """
 struct DefaultNetworkSource <: AbstractNetworkSource end
 
-function _check_network_formulation(::Type{T}) where {T <: AbstractNetworkFormulation}
+function _check_network_formulation(::Type{T}) where {T}
     if !isconcretetype(T)
         throw(
             ArgumentError(

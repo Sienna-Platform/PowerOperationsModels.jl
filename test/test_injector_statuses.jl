@@ -929,7 +929,7 @@ end
     set_device_model!(template, DeviceModel(Line, StaticBranch))
     set_device_model!(template, TModelHVDCLine, LosslessLine)
     set_device_model!(template, InterconnectingConverter, LosslessConverter)
-    set_hvdc_network_formulation!(template, TransportHVDCNetwork)
+    set_hvdc_network_model!(template, TransportHVDCNetwork)
     model = _built_model(template, sys; horizon = _SHORT_HORIZON)
     flow = _var(model, FlowActivePowerVariable, PSY.TModelHVDCLine)
     _check_fixed_only_when_out(flow, PSY.get_name(line), 2:2)
@@ -981,7 +981,7 @@ end
     set_device_model!(template, DeviceModel(Line, StaticBranch))
     set_device_model!(template, TModelHVDCLine, LosslessLine)
     set_device_model!(template, InterconnectingConverter, LinearLossConverter)
-    set_hvdc_network_formulation!(template, TransportHVDCNetwork)
+    set_hvdc_network_model!(template, TransportHVDCNetwork)
     model = DecisionModel(
         template,
         sys;

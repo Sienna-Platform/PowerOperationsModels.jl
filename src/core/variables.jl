@@ -271,6 +271,18 @@ Docs abbreviation: ``v^{dc}``
 struct DCVoltage <: VariableType end
 
 """
+Struct to dispatch the creation of the nonnegative slack that adds current to the balance of
+a DC bus under `VoltageDispatchHVDCNetwork`
+"""
+struct DCCurrentBalanceSlackUp <: VariableType end
+
+"""
+Struct to dispatch the creation of the nonnegative slack that removes current from the balance
+of a DC bus under `VoltageDispatchHVDCNetwork`
+"""
+struct DCCurrentBalanceSlackDown <: VariableType end
+
+"""
 Struct to dispatch the variable of DC Current Variables for DC Lines formulations
 Docs abbreviation: ``i_l^{dc}``
 """

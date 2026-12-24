@@ -85,7 +85,7 @@ end
             ),
         ),
     )
-    set_hvdc_network_formulation!(template, VoltageDispatchHVDCNetwork)
+    set_hvdc_network_model!(template, VoltageDispatchHVDCNetwork)
     model = DecisionModel(
         template,
         sys;
