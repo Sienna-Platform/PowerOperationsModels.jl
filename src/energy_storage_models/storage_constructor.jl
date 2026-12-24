@@ -138,44 +138,58 @@ function _add_ancillary_services!(
     return
 end
 
+function gather_dispatch_inputs(
+    container::OptimizationContainer,
+    devices::Vector{T},
+    device_model::DeviceModel{T, U},
+    network_model::NetworkModel,
+) where {T <: PSY.Storage, U <: StorageDispatchWithReserves}
+    initial_energy = Dict(
+        PSY.get_name(IOM.get_component(ic)) => get_value(ic) for
+        ic in get_initial_condition(container, InitialEnergyLevel(), T)
+    )
+    return (;
+        charge_limits = [
+            get_min_max_bounds(d, InputActivePowerVariableLimitsConstraint, U) for
+            d in devices
+        ],
+        discharge_limits = [
+            get_min_max_bounds(d, OutputActivePowerVariableLimitsConstraint, U) for
+            d in devices
+        ],
+        energy_limits = [
+            get_min_max_bounds(d, StateofChargeLimitsConstraint, U) for d in devices
+        ],
+        efficiency = [PSY.get_efficiency(d) for d in devices],
+        initial_energy = [initial_energy[PSY.get_name(d)] for d in devices],
+        balance_targets = [
+            _balance_expression_targets(container, ActivePowerBalance, network_model, d)
+            for d in devices
+        ],
+        start_energy = [
+            get_variable_warm_start_value(EnergyVariable, d, U) for d in devices
+        ],
+        reservation = get_attribute(device_model, "reservation"),
+        relax_binaries = get_attribute(device_model, RELAX_BINARIES_ATTRIBUTE),
+    )
+end
+
 function _active_power_variables_and_expressions(
     container::OptimizationContainer,
     devices::Vector{T},
     model::DeviceModel{T, U},
     network_model::NetworkModel,
 ) where {T <: PSY.Storage, U <: StorageDispatchWithReserves}
-    add_variables!(
+    initial_conditions!(container, devices, U())
+    inputs = gather_dispatch_inputs(container, devices, model, network_model)
+    storage_dispatch!(
         container,
-        ActivePowerInVariable,
-        devices,
-        U,
-        get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
-    )
-    add_variables!(
-        container,
-        ActivePowerOutVariable,
-        devices,
-        U,
-        get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
-    )
-    add_variables!(
-        container,
-        EnergyVariable,
-        devices,
-        U,
-        get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
+        ArgumentConstructStage(),
+        T,
+        PSY.get_name.(devices);
+        inputs...,
     )
     add_variables!(container, StorageEnergyOutput, devices, U)
-
-    if get_attribute(model, "reservation")
-        add_variables!(
-            container,
-            ReservationVariable,
-            devices,
-            U,
-            get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
-        )
-    end
 
     if get_attribute(model, "energy_target")
         add_variables!(
@@ -220,25 +234,6 @@ function _active_power_variables_and_expressions(
             get_attribute(model, RELAX_BINARIES_ATTRIBUTE),
         )
     end
-
-    initial_conditions!(container, devices, U())
-
-    add_to_expression!(
-        container,
-        ActivePowerBalance,
-        ActivePowerInVariable,
-        devices,
-        model,
-        network_model,
-    )
-    add_to_expression!(
-        container,
-        ActivePowerBalance,
-        ActivePowerOutVariable,
-        devices,
-        model,
-        network_model,
-    )
     return
 end
 
@@ -304,32 +299,24 @@ function _active_power_and_energy_bounds(
                 network_model,
             )
         end
-    else
         add_constraints!(
             container,
-            OutputActivePowerVariableLimitsConstraint,
-            ActivePowerOutVariable,
+            StateofChargeLimitsConstraint,
+            EnergyVariable,
             devices,
             model,
             network_model,
         )
-        add_constraints!(
+    else
+        inputs = gather_dispatch_inputs(container, devices, model, network_model)
+        storage_dispatch!(
             container,
-            InputActivePowerVariableLimitsConstraint,
-            ActivePowerInVariable,
-            devices,
-            model,
-            network_model,
+            ModelConstructStage(),
+            T,
+            PSY.get_name.(devices);
+            inputs...,
         )
     end
-    add_constraints!(
-        container,
-        StateofChargeLimitsConstraint,
-        EnergyVariable,
-        devices,
-        model,
-        network_model,
-    )
     return
 end
 
@@ -402,15 +389,14 @@ function _energy_constraints_and_objective!(
     U <: StorageDispatchWithReserves,
     S <: AbstractNetworkFormulation,
 }
-    add_constraints!(
-        container,
-        EnergyBalanceConstraint,
-        devices,
-        model,
-        network_model,
-    )
-
     if has_service_model(model)
+        add_constraints!(
+            container,
+            EnergyBalanceConstraint,
+            devices,
+            model,
+            network_model,
+        )
         _add_ancillary_services!(container, devices, stage, model, network_model)
     end
 

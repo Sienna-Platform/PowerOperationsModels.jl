@@ -265,6 +265,18 @@ function _check_series_on_devices(
     )
 end
 
+function _series_power(
+    container::OptimizationContainer,
+    ::Type{U},
+    ::Type{V},
+    name::String,
+) where {U <: TimeSeriesParameter, V <: PSY.Component}
+    param_container = get_parameter(container, U, V)
+    multiplier = get_multiplier_array(param_container)
+    refs = get_parameter_column_refs(param_container, name)
+    return [refs[t] * multiplier[name, t] for t in get_time_steps(container)]
+end
+
 """
 Add a device time-series parameter to a balance expression. The contributed term is
 `multiplier[name, t] * parameter[name, t]`, scaled by the device's injector status, with
@@ -291,28 +303,26 @@ function _add_ts_parameter_to_balance!(
     ]
     static_names = Set(PSY.get_name.(static_devices))
     _check_series_on_devices(U, devices, W, ts_name, union(names_with_series, static_names))
-    time_steps = get_time_steps(container)
-    status = get_component_statuses(container, V)
-    for d in static_devices
-        targets = _balance_expression_targets(container, T, network_model, d)
+    injecting = [
+        d for d in devices if PSY.get_name(d) in names_with_series ||
+        PSY.get_name(d) in static_names
+    ]
+    power = map(injecting) do d
         name = PSY.get_name(d)
-        status_row = _status_row(status, name, time_steps)
-        value = _static_parameter_value(U, d, W)
-        for t in time_steps
-            _apply_term_to_targets!(targets, status_row[t], value, t)
+        if name in static_names
+            return _static_parameter_value(U, d, W)
         end
+        return _series_power(container, U, V, name)
     end
-    isempty(names_with_series) && return
-    param_container = get_parameter(container, U, V)
-    multiplier = get_multiplier_array(param_container)
-    for d in devices
-        name = PSY.get_name(d)
-        name in names_with_series || continue
-        targets = _balance_expression_targets(container, T, network_model, d)
-        refs = get_parameter_column_refs(param_container, name)
-        status_row = _status_row(status, name, time_steps)
-        _apply_ts_terms_to_targets!(targets, refs, multiplier, status_row, name, time_steps)
-    end
+    fixed_injection!(
+        container,
+        V,
+        PSY.get_name.(injecting);
+        power = power,
+        balance_targets = [
+            _balance_expression_targets(container, T, network_model, d) for d in injecting
+        ],
+    )
     return
 end
 
@@ -335,50 +345,27 @@ function _add_load_ts_parameter_to_balance!(
     ts_name = get_time_series_names(model)[U]
     ts_type = get_default_time_series_type(container)
     time_steps = get_time_steps(container)
-    status = get_component_statuses(container, V)
-    for d in devices
-        targets = _balance_expression_targets(container, T, network_model, d)
+    power = map(devices) do d
         name = PSY.get_name(d)
-        status_row = _status_row(status, name, time_steps)
-        if name in names_with_series
-            param_container = get_parameter(container, U, V)
-            multiplier = get_multiplier_array(param_container)
-            refs = get_parameter_column_refs(param_container, name)
-            _apply_ts_terms_to_targets!(
-                targets,
-                refs,
-                multiplier,
-                status_row,
-                name,
-                time_steps,
-            )
-            record_zip_load_term!(
-                network_model,
-                U,
-                d,
-                [
-                    status_row[t] * multiplier[name, t] * refs[t]
-                    for t in time_steps
-                ],
-            )
-        else
-            if !PSY.has_time_series(d, ts_type, ts_name)
-                @warn "Device $(name) does not have time series of type $(ts_type) with name $(ts_name). Using default value of 1.0 for all time steps."
-            end
-            fallback_multiplier = _unscheduled_load_multiplier(U, d, W)
-            for t in time_steps
-                _apply_term_to_targets!(targets, status_row[t], fallback_multiplier, t)
-            end
-            record_zip_load_term!(
-                network_model,
-                U,
-                d,
-                [
-                    status_row[t] * fallback_multiplier
-                    for t in time_steps
-                ],
-            )
+        name in names_with_series && return _series_power(container, U, V, name)
+        if !PSY.has_time_series(d, ts_type, ts_name)
+            @warn "Device $(name) does not have time series of type $(ts_type) with name $(ts_name). Using default value of 1.0 for all time steps."
         end
+        return fill(_unscheduled_load_multiplier(U, d, W), length(time_steps))
+    end
+    fixed_injection!(
+        container,
+        V,
+        PSY.get_name.(devices);
+        power = power,
+        balance_targets = [
+            _balance_expression_targets(container, T, network_model, d) for d in devices
+        ],
+    )
+    statuses = get_component_statuses(container, V)
+    for (d, values) in zip(devices, power)
+        status_row = _status_row(statuses, PSY.get_name(d), time_steps)
+        record_zip_load_term!(network_model, U, d, status_row .* values)
     end
     return
 end
@@ -395,17 +382,15 @@ function _add_constant_power_to_balance!(
     devices::Vector{V},
     network_model::NetworkModel,
 ) where {T <: ExpressionType, V <: PSY.Component}
-    time_steps = get_time_steps(container)
-    status = get_component_statuses(container, V)
-    for d in devices
-        targets = _balance_expression_targets(container, T, network_model, d)
-        name = PSY.get_name(d)
-        status_row = _status_row(status, name, time_steps)
-        value = _constant_power(T, d)
-        for t in time_steps
-            _apply_term_to_targets!(targets, value * status_row[t], -1.0, t)
-        end
-    end
+    fixed_injection!(
+        container,
+        V,
+        PSY.get_name.(devices);
+        power = [-_constant_power(T, d) for d in devices],
+        balance_targets = [
+            _balance_expression_targets(container, T, network_model, d) for d in devices
+        ],
+    )
     return
 end
 
