@@ -271,6 +271,7 @@ include("common_models/add_expressions.jl")
 # Device-specific add_to_expression! implementations
 include("static_injector_models/zip_loads.jl")
 include("common_models/add_to_expression.jl")
+include("common_models/value_builders.jl")
 # Device-specific objective function helpers (curtailment cost, compact-form guards)
 include("common_models/objective_function.jl")
 # add_param_container.jl: moved into IOM
@@ -305,8 +306,12 @@ include("initial_conditions/device_initial_conditions.jl")
 include("initial_conditions/update_initial_conditions.jl")
 
 # Device Models - Static Injectors
+include("static_injector_models/linear_dispatch_costs.jl")
+include("static_injector_models/basic_dispatch.jl")
+include("static_injector_models/renewable_dispatch.jl")
 include("static_injector_models/thermal_generation.jl")
 include("static_injector_models/thermalgeneration_constructor.jl")
+include("static_injector_models/thermal_basic_dispatch.jl")
 include("static_injector_models/logical_generation.jl")
 include("static_injector_models/logicalgeneration_constructor.jl")
 include("static_injector_models/renewable_generation.jl")
@@ -331,6 +336,7 @@ include("plant_models/hybrid_plant.jl")
 include("plant_models/hybrid_plant_constructor.jl")
 
 # Energy Storage Models
+include("energy_storage_models/storage_dispatch.jl")
 include("energy_storage_models/storage_models.jl")
 include("energy_storage_models/storage_constructor.jl")
 
