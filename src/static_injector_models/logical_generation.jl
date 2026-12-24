@@ -770,52 +770,6 @@ function add_constraints!(
     )
     return
 end
-function add_constraints!(
-    container::OptimizationContainer,
-    ::Type{CommitmentStatusConstraint},
-    devices::Vector{V},
-    model::DeviceModel{V, W},
-    ::NetworkModel{X},
-) where {
-    V <: PSY.LogicalGenerationUnit,
-    W <: AbstractLogicalUnitCommitment,
-    X <: AbstractNetworkFormulation,
-}
-    has_container_key(container, CommitmentStatusTimeSeriesParameter, V) || return
-    add_parameterized_lower_bound_range_constraints(
-        container,
-        CommitmentStatusConstraint,
-        OnVariable,
-        CommitmentStatusTimeSeriesParameter,
-        filter(!is_must_run, devices),
-        model,
-        X,
-    )
-    return
-end
-function add_constraints!(
-    container::OptimizationContainer,
-    ::Type{OperationalStatusConstraint},
-    devices::Vector{V},
-    model::DeviceModel{V, W},
-    ::NetworkModel{X},
-) where {
-    V <: PSY.LogicalGenerationUnit,
-    W <: AbstractLogicalUnitCommitment,
-    X <: AbstractNetworkFormulation,
-}
-    has_container_key(container, OperationalStatusTimeSeriesParameter, V) || return
-    add_parameterized_upper_bound_range_constraints(
-        container,
-        OperationalStatusConstraint,
-        OnVariable,
-        OperationalStatusTimeSeriesParameter,
-        filter(!is_must_run, devices),
-        model,
-        X,
-    )
-    return
-end
 function initial_conditions!(
     container::OptimizationContainer,
     devices::Vector{T},

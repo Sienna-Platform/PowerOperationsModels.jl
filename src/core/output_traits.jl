@@ -390,6 +390,7 @@ IOM.writes_output_dataset(::Type{SteamHeatDrawConstraint}) = false
 @output_kind NonAnticipativityConstraint "CostPerEnergy"
 @output_kind OfflineReserveBandConstraint "CostPerEnergy"
 @output_kind OfflineReserveOffStateConstraint "CostPerEnergy"
+@output_kind OfflineReserveOutOfServiceConstraint "CostPerEnergy"
 @output_kind OfflineReserveShutdownConstraint "CostPerEnergy"
 @output_kind OperationalFlowLimitConstraint "CostPerEnergy"
 @output_kind OutputActivePowerVariableLimitsConstraint "CostPerEnergy"
@@ -541,6 +542,7 @@ for T in (
     NonAnticipativityConstraint,
     OfflineReserveBandConstraint,
     OfflineReserveOffStateConstraint,
+    OfflineReserveOutOfServiceConstraint,
     OfflineReserveShutdownConstraint,
     OperationalFlowLimitConstraint,
     ParticipationAssignmentConstraint,

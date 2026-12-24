@@ -98,45 +98,51 @@ power. The model converts it to the system base. Default time series name:
 """
 struct MinActivePowerInTimeSeriesParameter <: AbstractMinActivePowerParameter end
 
-"Per-step enum series that bound `OnVariable` of a unit commitment `ThermalGen`."
+"Per-step enum series that bound `OnVariable` of a thermal or logical unit commitment."
 abstract type StatusScheduleTimeSeriesParameter <: TimeSeriesParameter end
 
 """
-Per-step commitment mode of a `ThermalGen` under a unit commitment formulation. Each value
-is the integer of a `PSY.CommitmentModes` value and bounds `OnVariable` in that step through
+Per-step commitment mode of a `ThermalGen` or `LogicalGenerationUnit` under a unit commitment
+formulation: what the model may do with the unit. Each value is the integer of a
+`PSY.CommitmentModes` value and bounds `OnVariable` in that step through
 [`CommitmentStatusConstraint`](@ref):
 
-| Value                                   | Bound on `OnVariable` |
-|:--------------------------------------- |:--------------------- |
-| `UNCOMMITTED`, `SELF_SCHEDULED`         | free                  |
-| `COMMITTED`, `RELIABILITY`, `MUST_RUN`  | forced on             |
+| Value                                                    | Bound on `OnVariable` |
+|:-------------------------------------------------------- |:--------------------- |
+| `UNCOMMITTED`                                            | free                  |
+| `COMMITTED`, `SELF_SCHEDULED`, `RELIABILITY`, `MUST_RUN` | forced on             |
+| `NOT_COMMITTABLE`                                        | forced off            |
 
-A step is forced off through [`OperationalStatusTimeSeriesParameter`](@ref), not here.
+A `NOT_COMMITTABLE` unit can still supply `OfflineReserve`. An `OUT` step in
+[`OperationalStatusTimeSeriesParameter`](@ref) forces the unit off whatever the value here.
+
 The parameter is opt-in: it is built only for devices that carry the series, so a model where
 no device has it is unchanged. A unit with a static `commitment_mode` of `MUST_RUN` has no
-`OnVariable`, so its series is ignored with a warning.
+`OnVariable`: its series is ignored with a warning, and a `NOT_COMMITTABLE` step fails the
+build. Without the series, a static `SELF_SCHEDULED` or `NOT_COMMITTABLE` is ignored with a
+warning.
 Default time series name: `"commitment_status"`.
 """
 struct CommitmentStatusTimeSeriesParameter <: StatusScheduleTimeSeriesParameter end
 
 """
-Per-step operational state of a `ThermalGen` under a unit commitment formulation, for example
-a planned outage. Each value is the integer of a `PSY.OperationalStates` value and bounds
-`OnVariable` in that step through [`OperationalStatusConstraint`](@ref):
+Per-step operational state of a `ThermalGen` or `LogicalGenerationUnit` under a unit commitment
+formulation: what condition the unit is in. Each value is the integer of a
+`PSY.OperationalStates` value and bounds `OnVariable` in that step through
+[`OperationalStatusConstraint`](@ref):
 
-| Value                           | Bound on `OnVariable` |
-|:------------------------------- |:--------------------- |
-| `OFFLINE`                       | forced off            |
-| `ONLINE`, `STARTUP`, `SHUTDOWN` | free                  |
+| Value                                      | Bound on `OnVariable` |
+|:------------------------------------------ |:--------------------- |
+| `OUT`                                      | forced off            |
+| `OFFLINE`, `ONLINE`, `STARTUP`, `SHUTDOWN` | free                  |
 
-In this series `ONLINE` means "not forced off", not "synchronized": a unit that is off but
-committable carries `ONLINE`. A step is forced on through
-[`CommitmentStatusTimeSeriesParameter`](@ref), not here.
-An `OFFLINE` step must be `UNCOMMITTED` in [`CommitmentStatusTimeSeriesParameter`](@ref);
-any other pairing fails the build, naming the device and the step.
-An `OFFLINE` step only forces the unit off: it may still supply `OfflineReserve` up to its
-`ActivePowerTimeSeriesParameter`, so a unit on outage also needs that series at 0.
-The parameter is opt-in, and a static `MUST_RUN` unit ignores it with a warning.
+An `OUT` unit gives no power and no reserve, online or offline
+([`OfflineReserveOutOfServiceConstraint`](@ref)), whatever its
+[`CommitmentStatusTimeSeriesParameter`](@ref) value.
+
+The parameter is opt-in. A static `MUST_RUN` unit ignores it with a warning, and an `OUT` step
+fails the build. An `OUT` step also fails the build under a formulation without a commitment
+decision, unless a `SemiContinuousFeedforward` supplies the commitment.
 Default time series name: `"status"`.
 """
 struct OperationalStatusTimeSeriesParameter <: StatusScheduleTimeSeriesParameter end
