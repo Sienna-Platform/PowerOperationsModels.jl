@@ -202,3 +202,46 @@ function add_to_objective_function!(
     end
     return
 end
+
+# Slacks of the DC bus balance `E`. Call before the balance rows exist: a slack that enters
+# the expression later never reaches them.
+function _add_dc_balance_slacks!(
+    container::OptimizationContainer,
+    hvdc_model::HVDCNetworkModel,
+    ::Type{E},
+    ::Type{U},
+    ::Type{D},
+) where {E <: ExpressionType, U <: VariableType, D <: VariableType}
+    get_use_slacks(hvdc_model) || return
+    cost = get_slack_penalty(hvdc_model) * IOM.get_resolution_in_hours(container)
+    _add_dc_balance_slack!(container, E, U, 1.0, cost)
+    _add_dc_balance_slack!(container, E, D, -1.0, cost)
+    return
+end
+
+function _add_dc_balance_slack!(
+    container::OptimizationContainer,
+    ::Type{E},
+    ::Type{S},
+    multiplier::Float64,
+    cost::Float64,
+) where {E <: ExpressionType, S <: VariableType}
+    expression = get_expression(container, E, PSY.DCBus)
+    dc_bus_numbers, time_steps = axes(expression)
+    variable =
+        add_variable_container!(container, S, PSY.DCBus, dc_bus_numbers, time_steps)
+    for t in time_steps, n in dc_bus_numbers
+        variable[n, t] = JuMP.@variable(
+            get_jump_model(container),
+            base_name = "slack_{$(S), $n, $t}",
+            lower_bound = 0.0
+        )
+        add_proportional_to_jump_expression!(
+            expression[n, t],
+            variable[n, t],
+            multiplier,
+        )
+        add_to_objective_invariant_expression!(container, variable[n, t] * cost)
+    end
+    return
+end

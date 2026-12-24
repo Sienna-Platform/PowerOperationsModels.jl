@@ -242,7 +242,7 @@ end
 function initialize_hvdc_system!(
     container::OptimizationContainer,
     network_model::NetworkModel{T},
-    ::Type{U},
+    hvdc_model::HVDCNetworkModel{U},
     system::PSY.System,
 ) where {T <: AbstractNetworkFormulation, U <: TransportHVDCNetwork}
     dc_buses = get_available_components(network_model, PSY.DCBus, system)
@@ -250,13 +250,20 @@ function initialize_hvdc_system!(
     dc_bus_numbers = sort(PSY.get_number.(dc_buses))
     container.expressions[ExpressionKey(ActivePowerBalance, PSY.DCBus)] =
         make_container_array(dc_bus_numbers, get_time_steps(container))
+    _add_dc_balance_slacks!(
+        container,
+        hvdc_model,
+        ActivePowerBalance,
+        SystemBalanceSlackUp,
+        SystemBalanceSlackDown,
+    )
     return
 end
 
 function initialize_hvdc_system!(
     container::OptimizationContainer,
     network_model::NetworkModel{T},
-    ::Type{U},
+    hvdc_model::HVDCNetworkModel{U},
     system::PSY.System,
 ) where {T <: AbstractNetworkFormulation, U <: VoltageDispatchHVDCNetwork}
     dc_buses = get_available_components(network_model, PSY.DCBus, system)
@@ -265,5 +272,12 @@ function initialize_hvdc_system!(
     container.expressions[ExpressionKey(DCCurrentBalance, PSY.DCBus)] =
         make_container_array(dc_bus_numbers, get_time_steps(container))
     add_variables!(container, DCVoltage, dc_buses, U, false)
+    _add_dc_balance_slacks!(
+        container,
+        hvdc_model,
+        DCCurrentBalance,
+        DCCurrentBalanceSlackUp,
+        DCCurrentBalanceSlackDown,
+    )
     return
 end

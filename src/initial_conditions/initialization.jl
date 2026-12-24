@@ -47,6 +47,15 @@ function _initialization_service_model(
     return ic_model
 end
 
+# The initial conditions build records no duals.
+_initialization_hvdc_network_model(::Nothing) = nothing
+_initialization_hvdc_network_model(model::HVDCNetworkModel{T}) where {T} =
+    HVDCNetworkModel(
+        T;
+        use_slacks = get_use_slacks(model),
+        slack_penalty = get_slack_penalty(model),
+    )
+
 function get_initial_conditions_template(model::IOM.AbstractOptimizationModel)
     # This is done to avoid passing the duals but also not re-allocating the PTDF when it
     # exists
@@ -74,7 +83,10 @@ function get_initial_conditions_template(model::IOM.AbstractOptimizationModel)
     network_model.modeled_branch_types =
         get_modeled_branch_types(get_network_model(model.template))
     ic_template = PowerOperationsProblemTemplate(network_model)
-    set_hvdc_network_formulation!(ic_template, get_hvdc_network_formulation(model.template))
+    set_hvdc_network_model!(
+        ic_template,
+        _initialization_hvdc_network_model(get_hvdc_network_model(model.template)),
+    )
     # Do not copy events here for initialization
     for device_model in values(get_device_models(model.template))
         set_device_model!(ic_template, _initialization_device_model(model, device_model))

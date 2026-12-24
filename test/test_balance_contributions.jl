@@ -347,7 +347,7 @@ function _test_converter_ac_side_contribution(
     set_device_model!(template, DeviceModel(Line, StaticBranch))
     set_device_model!(template, DeviceModel(TModelHVDCLine, line_formulation))
     set_device_model!(template, converter_model)
-    set_hvdc_network_formulation!(template, hvdc_model)
+    set_hvdc_network_model!(template, hvdc_model)
     model = _build_balance_contribution_model(template, sys)
     container = get_optimization_container(model)
 

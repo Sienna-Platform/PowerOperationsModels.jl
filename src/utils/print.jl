@@ -26,9 +26,19 @@ function _show_method(io::IO, network_model::NetworkModel, backend::Symbol; kwar
     return
 end
 
-_hvdc_formulation_label(::Nothing) = "None"
-_hvdc_formulation_label(::Type{T}) where {T <: AbstractHVDCNetworkFormulation} =
-    string(nameof(T))
+function _duals_label(duals::Vector{DataType})
+    if isempty(duals)
+        return "None"
+    end
+    return join(string.(duals), " ")
+end
+
+_hvdc_network_rows(::Nothing) = ["HVDC Network Formulation" "None"]
+_hvdc_network_rows(model::HVDCNetworkModel{T}) where {T} = [
+    "HVDC Network Formulation" string(nameof(T))
+    "HVDC Slacks" get_use_slacks(model)
+    "HVDC Duals" _duals_label(get_duals(model))
+]
 
 function _show_method(
     io::IO,
@@ -37,18 +47,15 @@ function _show_method(
     kwargs...,
 )
     network_model = get_network_model(template)
-    if isempty(get_duals(network_model))
-        duals_label = "None"
-    else
-        duals_label = join(string.(get_duals(network_model)), " ")
-    end
-    table = [
-        "Network Formulation" string(get_network_formulation(network_model))
-        "Slacks" get_use_slacks(network_model)
-        "Network Data" !isnothing(get_network_data(network_model))
-        "Duals" duals_label
-        "HVDC Network Formulation" _hvdc_formulation_label(get_hvdc_network_formulation(template))
-    ]
+    table = vcat(
+        [
+            "Network Formulation" string(get_network_formulation(network_model))
+            "Slacks" get_use_slacks(network_model)
+            "Network Data" !isnothing(get_network_data(network_model))
+            "Duals" _duals_label(get_duals(network_model))
+        ],
+        _hvdc_network_rows(get_hvdc_network_model(template)),
+    )
 
     PrettyTables.pretty_table(
         io,

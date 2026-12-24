@@ -1524,7 +1524,7 @@ end
     set_device_model!(template, DeviceModel(Line, StaticBranch))
     set_device_model!(template, DeviceModel(InterconnectingConverter, LosslessConverter))
     set_device_model!(template, DeviceModel(TModelHVDCLine, LosslessLine))
-    set_hvdc_network_formulation!(template, TransportHVDCNetwork)
+    set_hvdc_network_model!(template, TransportHVDCNetwork)
     model = DecisionModel(template, system; optimizer = HiGHS_optimizer, horizon = Hour(2))
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           ModelBuildStatus.BUILT
