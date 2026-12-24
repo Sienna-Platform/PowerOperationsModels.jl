@@ -280,7 +280,7 @@ end
                     IOM.OptimizationContainer,
                     PSY.System,
                     stage,
-                    IOM.DeviceModel{D, ShuntSusceptanceDispatch},
+                    POM.DeviceModel{D, ShuntSusceptanceDispatch},
                     POM.NetworkModel{ACPNetwork},
                 },
             )
@@ -295,7 +295,7 @@ end
                     IOM.OptimizationContainer,
                     PSY.System,
                     stage,
-                    IOM.DeviceModel{D, ShuntSusceptanceDispatch},
+                    POM.DeviceModel{D, ShuntSusceptanceDispatch},
                     POM.NetworkModel{ACPNetwork},
                 },
             )

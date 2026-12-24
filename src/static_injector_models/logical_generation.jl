@@ -292,12 +292,12 @@ get_pwl_priced_variable(
 
 # From common_models/min_active_power.jl
 
-IOM.has_ramp_limits(
+has_ramp_limits(
     d::PSY.LogicalGenerationUnit,
     ::Type{RampConstraint},
     ::Type{<:AbstractLogicalUnitFormulation},
 ) = !isnothing(PSY.get_ramp_limits(d, u"SU/minute"))
-IOM.get_ramp_limits(
+get_ramp_limits(
     d::PSY.LogicalGenerationUnit,
     ::Type{RampConstraint},
     ::Type{<:AbstractLogicalUnitFormulation},
@@ -307,7 +307,7 @@ get_min_max_bounds(
     ::Type{RampConstraint},
     ::Type{<:AbstractLogicalUnitFormulation},
 ) = PSY.get_active_power_limits(d, u"SU")
-function IOM.get_min_max_bound_values(
+function get_min_max_bound_values(
     container::OptimizationContainer,
     ::Type{RampConstraint},
     d::V,
@@ -700,7 +700,7 @@ function get_min_max_bounds(
 )
     return PSY.get_active_power_limits(device, u"SU")
 end
-function IOM.get_min_max_bound_values(
+function get_min_max_bound_values(
     container::OptimizationContainer,
     ::Type{ActivePowerVariableLimitsConstraint},
     d::V,

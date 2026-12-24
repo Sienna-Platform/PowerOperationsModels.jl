@@ -426,7 +426,7 @@ end
     for formulation in (ThermalBasicDispatch, ThermalStandardDispatch)
         template = _ol_template(_OL_CAP; sys, formulation)
         attach_feedforward!(
-            IOM.get_device_models(template)[:ThermalStandard],
+            POM.get_device_models(template)[:ThermalStandard],
             SemiContinuousFeedforward(;
                 component_type = ThermalStandard,
                 source = OnVariable,

@@ -150,7 +150,7 @@ end
             container,
             POM.ImportExportBudgetConstraint,
             collect(PSY.get_components(PSY.Source, sys)),
-            IOM.DeviceModel(PSY.Source, POM.ImportExportSourceDispatch),
+            POM.DeviceModel(PSY.Source, POM.ImportExportSourceDispatch),
             POM.NetworkModel(POM.CopperPlateNetwork),
         )
 
@@ -183,7 +183,7 @@ end
         container,
         POM.ImportExportBudgetConstraint,
         collect(PSY.get_components(PSY.Source, sys)),
-        IOM.DeviceModel(PSY.Source, POM.ImportExportSourceDispatch),
+        POM.DeviceModel(PSY.Source, POM.ImportExportSourceDispatch),
         POM.NetworkModel(POM.CopperPlateNetwork),
     )
 

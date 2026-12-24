@@ -224,7 +224,7 @@ function check_flow_variable_values(
     psi_cont = IOM.get_optimization_container(model)
     template = model.template
     device_model = IOM.get_model(template, U)
-    dev_formulation = IOM.get_formulation(device_model)
+    dev_formulation = POM.get_formulation(device_model)
     net_formulation = IOM.get_network_formulation(template)
     if dev_formulation <: Union{StaticBranch, StaticBranchUnbounded} &&
        net_formulation <: PTDFNetwork
@@ -274,7 +274,7 @@ function check_flow_variable_values(
     psi_cont = IOM.get_optimization_container(model)
     template = model.template
     device_model = IOM.get_model(template, U)
-    dev_formulation = IOM.get_formulation(device_model)
+    dev_formulation = POM.get_formulation(device_model)
     net_formulation = IOM.get_network_formulation(template)
     if dev_formulation <: Union{StaticBranch, StaticBranchUnbounded} &&
        net_formulation <: PTDFNetwork
@@ -570,10 +570,10 @@ function check_constraint_count(
     ::Type{T},
 ) where {T <: PSY.Component}
     container = IOM.get_optimization_container(model)
-    device_model = IOM.get_device_models(IOM.get_template(model))[nameof(T)]
+    device_model = POM.get_device_models(IOM.get_template(model))[nameof(T)]
     device_name_set =
         PSY.get_name.(
-            IOM.default_ramp_constraint_devices(
+            POM.default_ramp_constraint_devices(
                 container,
                 POM.RampConstraint,
                 PSY.get_available_components(T, model.sys),

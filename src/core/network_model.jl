@@ -147,14 +147,14 @@ mutable struct NetworkModel{T <: AbstractNetworkFormulation} <: IOM.AbstractNetw
     end
 end
 
-IOM.get_use_slacks(m::NetworkModel) = m.use_slacks
-IOM.get_slack_penalty(m::NetworkModel) = m.slack_penalty
+get_use_slacks(m::NetworkModel) = m.use_slacks
+get_slack_penalty(m::NetworkModel) = m.slack_penalty
 get_network_source(m::NetworkModel) = m.network_source
 get_irreducible_components(m::NetworkModel) = m.irreducible_components
 get_network_data(m::NetworkModel) = m.network_data
 IOM.get_duals(m::NetworkModel) = m.duals
 IOM.get_attributes(m::NetworkModel) = m.attributes
-IOM.get_attribute(m::NetworkModel, key::String) = get(m.attributes, key, nothing)
+get_attribute(m::NetworkModel, key::String) = get(m.attributes, key, nothing)
 
 get_reduced_branch_tracker(m::NetworkModel) = m.reduced_branch_tracker
 """Return the branch types that the network model represents."""

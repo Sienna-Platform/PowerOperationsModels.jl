@@ -53,8 +53,8 @@ function _unit_commitment_case()
     return get_thermal_standard_uc_template(), sys, HiGHS_optimizer
 end
 
-# Each case pairs a fixture with the variables whose start values come from POM's own
-# builders rather than IOM's device/service builders.
+# Each case pairs a fixture with the variables whose start values come from the formulation-specific
+# builders rather than the generic device/service builders.
 const WARM_START_CASES = (
     "thermal unit commitment" => (
         _unit_commitment_case,

@@ -307,7 +307,7 @@ function get_min_max_bounds(
     return (min = 0.0, max = PSY.get_active_power_limits(device, u"SU").max)
 end
 
-function IOM.get_min_max_bound_values(
+function get_min_max_bound_values(
     container::OptimizationContainer,
     ::Type{ActivePowerVariableLimitsConstraint},
     d::V,
@@ -322,7 +322,7 @@ function IOM.get_min_max_bound_values(
 end
 
 # ThermalDispatchNoMin ignores the minimum power: its limits stay static.
-function IOM.get_min_max_bound_values(
+function get_min_max_bound_values(
     container::OptimizationContainer,
     ::Type{ActivePowerVariableLimitsConstraint},
     d::V,
@@ -537,7 +537,7 @@ function _add_total_power_upper_bound!(
         end
     end
     con = add_constraints_container!(container, T, V, names, time_steps; meta = "ub")
-    IOM.upper_bound_range_with_parameter!(container, T, con, lhs, P, devices, model)
+    upper_bound_range_with_parameter!(container, T, con, lhs, P, devices, model)
     return
 end
 
@@ -708,7 +708,7 @@ function add_constraints!(
     for device in devices
         name = PSY.get_name(device)
         status_row = _status_row(status, name, time_steps)
-        limit_values = IOM.get_min_max_bound_values(container, T, device, model)
+        limit_values = get_min_max_bound_values(container, T, device, model)
         startup_shutdown_limits = get_startup_shutdown_limits(device, T, W)
         @assert !isnothing(startup_shutdown_limits) "$(name)"
         p_max = PSY.get_active_power_limits(device, u"SU").max
@@ -1447,7 +1447,7 @@ IOM.uses_commitment_formulation(::Type{<:AbstractThermalUnitCommitment}) = true
 # a constant for a unit whose status neither the `OnVariable` nor a semicontinuous
 # feedforward supplies, such as a must-run unit or a dispatch unit without a feedforward,
 # including `ThermalCompactDispatch`, whose `OnStatusParameter` then holds the constant 1.0.
-function IOM.get_ramp_constraint_devices(
+function get_ramp_constraint_devices(
     container::OptimizationContainer,
     ::Type{T},
     devices,
@@ -1455,7 +1455,7 @@ function IOM.get_ramp_constraint_devices(
 ) where {T <: ConstraintType, U <: PSY.StaticInjection, W <: AbstractDeviceFormulation}
     kept = Set{String}(
         PSY.get_name(d) for
-        d in IOM.default_ramp_constraint_devices(container, T, devices, model)
+        d in default_ramp_constraint_devices(container, T, devices, model)
     )
     scheduled = _parameter_names(container, InjectorStatusParameter, U)
     committed = _committed_names(container, model)
@@ -1463,7 +1463,7 @@ function IOM.get_ramp_constraint_devices(
     for d in devices
         name = PSY.get_name(d)
         if name in kept ||
-           (name in scheduled && !(name in committed) && IOM.has_ramp_limits(d, T, W))
+           (name in scheduled && !(name in committed) && has_ramp_limits(d, T, W))
             push!(selected, d)
         end
     end
@@ -2439,7 +2439,7 @@ function add_constraints!(
         isempty(awards) && continue
         q_limit = PSY.get_active_power_limits(d, u"SU").max
         gated =
-            IOM.get_min_max_bound_values(
+            get_min_max_bound_values(
                 container, ActivePowerVariableLimitsConstraint, d, model).max
         # The step's available max (static pmax without a max_active_power series).
         limit = _offline_hourly_limit(container, model, d, q_limit)

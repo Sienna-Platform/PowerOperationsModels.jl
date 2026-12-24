@@ -41,12 +41,12 @@ function add_feedforward_constraints!(
     return
 end
 
-# IOM's `upper_bound_range_with_parameter!` / `lower_bound_range_with_parameter!` read the
+# `upper_bound_range_with_parameter!` / `lower_bound_range_with_parameter!` read the
 # multiplier straight out of the parameter container. The semicontinuous feedforward supplies
 # its own -- zeros when the status already sits inside the range expressions, the variable's
 # own bounds otherwise -- and has to skip must-run units, so it keeps this loop. The per-entry
 # constraint is IOM's `add_range_bound_constraint!`, and the direction is IOM's `BoundDirection`.
-# Named apart from IOM's own `_bound_range_with_parameter!`, which this deliberately does not
+# Named apart from `_bound_range_with_parameter!`, which this deliberately does not
 # call.
 #
 # `param_multiplier` also accepts a scalar (every device/time shares one value, e.g. the

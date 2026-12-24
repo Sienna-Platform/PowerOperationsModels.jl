@@ -581,7 +581,7 @@ end
 end
 
 # POM leaves must-run units out of the `OnStatusParameter` container; this covers the
-# must-run path through IOM's ramp constraints.
+# must-run path through the ramp constraints.
 @testset "must-run unit under SemiContinuousFeedforward with ramp constraints" begin
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
     # Solitude is the only unit whose ramp limits bind; the others are filtered out
@@ -1205,7 +1205,7 @@ end
     )
     attach_feedforward!(device_model, ff)
     attach_feedforward!(device_model, ff)
-    @test length(IOM.get_feedforwards(device_model)) == 1
+    @test length(POM.get_feedforwards(device_model)) == 1
 
     service_model = ServiceModel(OnlineReserve{ReserveUp}, RangeReserve)
     @test_throws ErrorException attach_feedforward!(service_model, ff)
@@ -1230,11 +1230,11 @@ end
         add_slacks = true,
     )
     @test_throws ArgumentError attach_feedforward!(device_model, ff2)
-    @test length(IOM.get_feedforwards(device_model)) == 1
+    @test length(POM.get_feedforwards(device_model)) == 1
 
     # Field-for-field identical to an attached feedforward is still a silent no-op.
     attach_feedforward!(device_model, ff1)
-    @test length(IOM.get_feedforwards(device_model)) == 1
+    @test length(POM.get_feedforwards(device_model)) == 1
 end
 
 @testset "attach_feedforward! rejects a second Upper/LowerBoundFeedforward with a different source" begin
@@ -1258,7 +1258,7 @@ end
             affected_values = [ActivePowerVariable],
         ),
     )
-    @test length(IOM.get_feedforwards(ub_model)) == 1
+    @test length(POM.get_feedforwards(ub_model)) == 1
 
     lb_model = DeviceModel(PSY.ThermalStandard, ThermalStandardDispatch)
     attach_feedforward!(
@@ -1277,7 +1277,7 @@ end
             affected_values = [ActivePowerVariable],
         ),
     )
-    @test length(IOM.get_feedforwards(lb_model)) == 1
+    @test length(POM.get_feedforwards(lb_model)) == 1
 end
 
 @testset "attach_feedforward! rejects a second differing SemiContinuousFeedforward" begin
@@ -1300,11 +1300,11 @@ end
         meta = "other",
     )
     @test_throws ErrorException attach_feedforward!(device_model, ff2)
-    @test length(IOM.get_feedforwards(device_model)) == 1
+    @test length(POM.get_feedforwards(device_model)) == 1
 
     # Attaching the exact same feedforward again is still a silent no-op.
     attach_feedforward!(device_model, ff1)
-    @test length(IOM.get_feedforwards(device_model)) == 1
+    @test length(POM.get_feedforwards(device_model)) == 1
 
     @test POM.has_semicontinuous_feedforward(device_model, ActivePowerVariable)
     @test !POM.has_semicontinuous_feedforward(device_model, PowerAboveMinimumVariable)
@@ -1329,7 +1329,7 @@ end
             affected_values = [PowerAboveMinimumVariable],
         ),
     )
-    @test length(IOM.get_feedforwards(mixed_model)) == 2
+    @test length(POM.get_feedforwards(mixed_model)) == 2
     @test POM.has_semicontinuous_feedforward(mixed_model, PowerAboveMinimumVariable)
 end
 
@@ -1383,7 +1383,7 @@ end
         affected_values = [WaterLevelBudgetParameter],
     )
     attach_feedforward!(reservoir_model, ff)
-    @test length(IOM.get_feedforwards(reservoir_model)) == 1
+    @test length(POM.get_feedforwards(reservoir_model)) == 1
 end
 
 # `WaterLevelBudgetParameter` and its constraint are keyed only by component type, so a
@@ -1398,7 +1398,7 @@ end
     )
     attach_feedforward!(reservoir_model, ff(IOM.CONTAINER_KEY_EMPTY_META))
     @test_throws ArgumentError attach_feedforward!(reservoir_model, ff("second"))
-    @test length(IOM.get_feedforwards(reservoir_model)) == 1
+    @test length(POM.get_feedforwards(reservoir_model)) == 1
 end
 
 @testset "has_waterbudget_feedforward" begin
@@ -1509,7 +1509,7 @@ end
         penalty_cost = 1e5,
     )
     attach_feedforward!(reservoir_model, ff)
-    @test length(IOM.get_feedforwards(reservoir_model)) == 1
+    @test length(POM.get_feedforwards(reservoir_model)) == 1
 end
 
 @testset "attach_feedforward! rejects a second differing ReservoirTargetFeedforward" begin
@@ -1538,7 +1538,7 @@ end
             penalty_cost = 1e5,
         ),
     )
-    @test length(IOM.get_feedforwards(reservoir_model)) == 1
+    @test length(POM.get_feedforwards(reservoir_model)) == 1
 end
 
 @testset "attach_feedforward! rejects a second differing EnergyTargetFeedforward" begin
@@ -1786,7 +1786,7 @@ end
         number_of_periods = 1,
     )
     attach_feedforward!(reservoir_model, ff)
-    @test length(IOM.get_feedforwards(reservoir_model)) == 1
+    @test length(POM.get_feedforwards(reservoir_model)) == 1
 end
 
 @testset "ReservoirLimitFeedforward rejects a non-VariableType affected value" begin
@@ -2153,7 +2153,7 @@ end
         affected_values = [HydroUsageLimitParameter],
     )
     attach_feedforward!(turbine_model, ff)
-    @test length(IOM.get_feedforwards(turbine_model)) == 1
+    @test length(POM.get_feedforwards(turbine_model)) == 1
 end
 
 @testset "attach_feedforward! rejects a second differing HydroUsageLimitFeedforward" begin
@@ -2178,7 +2178,7 @@ end
             affected_values = [HydroUsageLimitParameter],
         ),
     )
-    @test length(IOM.get_feedforwards(turbine_model)) == 1
+    @test length(POM.get_feedforwards(turbine_model)) == 1
 end
 
 @testset "HydroUsageLimitFeedforward builds the usage limit constraint" begin

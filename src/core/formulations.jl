@@ -276,7 +276,7 @@ Outage modeling notes:
 """
 struct SecurityConstrainedStaticBranch <: AbstractSecurityConstrainedStaticBranch end
 
-IOM.supports_outages(::Type{<:AbstractSecurityConstrainedStaticBranch}) = true
+supports_outages(::Type{<:AbstractSecurityConstrainedStaticBranch}) = true
 
 ############################### DC Branch Formulations #####################################
 abstract type AbstractTwoTerminalDCLineFormulation <: AbstractBranchFormulation end

@@ -209,7 +209,7 @@ _pin_time_series_branch_buses!(
 ) = nothing
 
 function _pin_outage_buses!(buses::Set{Int}, m::DeviceModel, sys::PSY.System)
-    IOM.supports_outages(get_formulation(m)) || return
+    supports_outages(get_formulation(m)) || return
     for outage_id in keys(get_outages(m))
         outage = PSY.get_supplemental_attribute(sys, outage_id)
         _pin_monitored_buses!(buses, outage, sys)

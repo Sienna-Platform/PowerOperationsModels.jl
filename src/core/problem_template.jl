@@ -28,7 +28,7 @@ mutable struct PowerOperationsProblemTemplate <: IOM.AbstractProblemTemplate
     branches::BranchModelContainer
     services::ServicesModelContainer
     plants::PlantsModelContainer
-    events::Vector{IOM.AbstractEventModel}
+    events::Vector{AbstractEventModel}
     evaluations::IOM.EvaluationContainer
     function PowerOperationsProblemTemplate(
         network::NetworkModel{T};
@@ -41,7 +41,7 @@ mutable struct PowerOperationsProblemTemplate <: IOM.AbstractProblemTemplate
             BranchModelContainer(),
             ServicesModelContainer(),
             PlantsModelContainer(),
-            Vector{IOM.AbstractEventModel}(),
+            Vector{AbstractEventModel}(),
             evaluations,
         )
     end
@@ -240,9 +240,9 @@ distributed to every `DeviceModel` whose device type appears in its
 emulator's system (see [`discover_event_attribute_device_map`](@ref)). Building a model
 whose event models have empty maps throws.
 """
-function IOM.set_event_model!(
+function set_event_model!(
     template::PowerOperationsProblemTemplate,
-    event_model::IOM.AbstractEventModel,
+    event_model::AbstractEventModel,
 )
     if any(e -> e === event_model, template.events)
         error("This event model is already attached to the template")
@@ -295,15 +295,15 @@ function set_service_model!(
     template::PowerOperationsProblemTemplate,
     model::ServiceModel{<:PSY.Service, <:AbstractServiceFormulation},
 )
-    # IOM's `ServiceModel` constructor still accepts a `feedforwards` kwarg, but POM's
+    # The `ServiceModel` constructor still accepts a `feedforwards` kwarg, but
     # `add_feedforward_arguments!(::ServiceModel, ...)` always throws (service feedforwards
     # are not implemented; see `feedforward/feedforwards.jl`). Reject it here, at template
     # definition, rather than let it reach `build!` and fail deep inside argument construction.
-    if !isempty(IOM.get_feedforwards(model))
+    if !isempty(get_feedforwards(model))
         throw(
             ArgumentError(
                 "Service feedforwards are not supported yet: $(get_component_type(model)) " *
-                "was given $(length(IOM.get_feedforwards(model))) feedforward(s). Construct " *
+                "was given $(length(get_feedforwards(model))) feedforward(s). Construct " *
                 "the `ServiceModel` without the `feedforwards` kwarg.",
             ),
         )
@@ -344,7 +344,7 @@ function _add_contributing_device_by_type!(
     if T ∈ incompatible_device_types || T ∉ modeled_devices
         return
     end
-    IOM.add_contributing_device!(service_model, service_name, contributing_device)
+    add_contributing_device!(service_model, service_name, contributing_device)
     return
 end
 
@@ -455,7 +455,7 @@ function _add_services_to_device_model!(template::PowerOperationsProblemTemplate
         (S <: PSY.AGC || S <: PSY.GroupReserve) && continue
         device_types = Set{DataType}()
         for service_name in keys(get_contributing_devices_map(service_model))
-            for device_type in IOM.contributing_device_types(service_model, service_name)
+            for device_type in contributing_device_types(service_model, service_name)
                 push!(device_types, device_type)
             end
         end
