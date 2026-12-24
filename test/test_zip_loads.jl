@@ -229,7 +229,7 @@ end
         horizon = Dates.Hour(1),
     )
     container = IOM.get_optimization_container(model)
-    container.built_for_recurrent_solves = true
+    IOM.set_built_for_recurrent_solves!(container, true)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED

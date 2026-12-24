@@ -59,7 +59,7 @@ function build_pre_step!(model::EmulationModel)
         # `reset!` installs a fresh container, so the flag is set after it and before
         # `validate_template`: the template checks read `built_for_recurrent_solves`.
         container = get_optimization_container(model)
-        container.built_for_recurrent_solves = true
+        set_built_for_recurrent_solves!(container, true)
         validate_template(model)
 
         @info "Initializing Optimization Container For an EmulationModel"

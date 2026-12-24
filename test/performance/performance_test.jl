@@ -130,7 +130,7 @@ try
         )
 
         # The transfer needs parameter-valued initial conditions on the ED.
-        IOM.get_optimization_container(ed).built_for_recurrent_solves = true
+        IOM.set_built_for_recurrent_solves!(ed, true)
 
         # Build
         _, time_build, _, _ = @timed begin

@@ -59,7 +59,7 @@ function build_outage_model(
     fill_event_model!(event, sys)
     model = DecisionModel(template, sys; optimizer = optimizer)
     if recurrent
-        IOM.get_optimization_container(model).built_for_recurrent_solves = true
+        IOM.set_built_for_recurrent_solves!(model, true)
     end
     status = build!(model; output_dir = mktempdir(; cleanup = true))
     return model, status, event

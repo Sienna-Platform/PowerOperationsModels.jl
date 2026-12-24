@@ -167,7 +167,7 @@ end
     sys, _ = _ol_system(; up = _OL_TWO_SERVICES)
     container = get_optimization_container(_ol_model(sys))
     @test POM._require_numeric_params(container, "Linked reserve offers") === nothing
-    container.built_for_recurrent_solves = true
+    IOM.set_built_for_recurrent_solves!(container, true)
     @test_throws ErrorException POM._require_numeric_params(
         container, "Linked reserve offers",
     )

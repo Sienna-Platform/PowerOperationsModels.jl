@@ -355,7 +355,7 @@ end
     model = DecisionModel(template, fixture.sys; optimizer = HiGHS_optimizer,
         rebuild_model = true)
     container = IOM.get_optimization_container(model)
-    container.built_for_recurrent_solves = true
+    IOM.set_built_for_recurrent_solves!(container, true)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     bound(has, get, v) = has(v) ? get(v) : nothing
