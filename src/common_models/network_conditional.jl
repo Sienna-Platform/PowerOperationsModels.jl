@@ -42,6 +42,11 @@ _maybe_add_reactive_power_variables!(
     _var_types,
 ) where {D <: PSY.Device, F} = nothing
 
+_reactive_limit_min(::Nothing) = nothing
+_reactive_limit_min(limits::PSY.MinMax) = limits.min
+_reactive_limit_max(::Nothing) = nothing
+_reactive_limit_max(limits::PSY.MinMax) = limits.max
+
 """
 Add a reactive-power-related constraint for a device on AC networks.
 """

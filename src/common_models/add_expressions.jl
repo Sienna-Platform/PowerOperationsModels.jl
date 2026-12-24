@@ -267,12 +267,12 @@ function add_balance_contribution_expressions!(
     if !any(_needs_balance_contributions, evaluators)
         return
     end
-    load_reactive = any(_needs_load_reactive_power, evaluators)
+    reactive_needed = any(_needs_reactive_power, evaluators)
     network_model = get_network_model(template)
     for model in values(get_device_models(template))
         validate_available_devices(model, sys) || continue
         _add_balance_contribution_expressions!(
-            container, model, network_model, load_reactive,
+            container, model, network_model, reactive_needed,
         )
     end
     for model in values(get_plant_models(template))
@@ -292,7 +292,7 @@ function _add_balance_contribution_expressions!(
     container::OptimizationContainer,
     model::DeviceModel{V},
     ::NetworkModel{N},
-    load_reactive::Bool,
+    reactive_needed::Bool,
 ) where {V <: PSY.StaticInjection, N <: AbstractNetworkFormulation}
     time_steps = get_time_steps(container)
     names = PSY.get_name.(get_device_cache(model))
@@ -300,7 +300,8 @@ function _add_balance_contribution_expressions!(
         container, ActivePowerBalanceContribution, V, names, time_steps,
     )
     # Shunts are not `StaticLoad`: the power flow takes their admittance from the System.
-    if network_has_reactive_power(N) || (load_reactive && V <: PSY.StaticLoad)
+    if network_has_reactive_power(N) ||
+       (reactive_needed && (V <: PSY.StaticLoad || _injects_system_reactive(V)))
         add_expression_container!(
             container, ReactivePowerBalanceContribution, V, names, time_steps,
         )
@@ -314,5 +315,86 @@ function _add_balance_contribution_expressions!(
     ::NetworkModel,
     ::Bool,
 )
+    return
+end
+
+# A generator injects its System reactive power setpoint into the power flow when its network
+# model has no reactive balance.
+_injects_system_reactive(::Type{<:PSY.Device}) = false
+_injects_system_reactive(::Type{<:PSY.Generator}) = true
+_injects_system_reactive(::Type{<:PSY.LogicalGenerationUnit}) = true
+_injects_system_reactive(::Type{<:PSY.Storage}) = true
+_injects_system_reactive(::Type{<:PSY.Source}) = true
+
+# The on status of `d` at each step: the status schedule for a must-run unit or a unit without
+# commitment, otherwise its `OnVariable`, or its `OnStatusParameter` scaled by the schedule.
+function _on_status_row(
+    container::OptimizationContainer,
+    d::V,
+    time_steps,
+) where {V <: PSY.StaticInjection}
+    name = PSY.get_name(d)
+    status_row = _status_row(get_component_statuses(container, V), name, time_steps)
+    if is_must_run(d)
+        return status_row
+    elseif has_container_key(container, OnVariable, V)
+        return _status_column(get_variable(container, OnVariable, V), name, time_steps)
+    elseif has_container_key(container, OnStatusParameter, V)
+        return _scaled_status_column(
+            get_parameter_array(container, OnStatusParameter, V),
+            status_row,
+            name,
+            time_steps,
+        )
+    end
+    return status_row
+end
+
+"""
+Add the System reactive power setpoint of generators to their `ReactivePowerBalanceContribution`
+on a network model without a reactive balance, for the AC power flow evaluators that read it.
+The term is the setpoint times the on status: the commitment and the status schedule. A unit
+without a commitment, or a must-run unit, is committed. The availability of an outage event
+multiplies the value in the power flow update. The power flow update also sets the value of a
+generator to zero at each step where its active power is zero, also when it is on. Storage and
+`PSY.Source` keep the setpoint at zero power.
+Call it after every device `ArgumentConstructStage`.
+"""
+function add_generator_reactive_contributions!(
+    container::OptimizationContainer,
+    template::PowerOperationsProblemTemplate,
+)
+    network_model = get_network_model(template)
+    for model in values(get_device_models(template))
+        _add_generator_reactive_contribution!(container, model, network_model)
+    end
+    return
+end
+
+_add_generator_reactive_contribution!(
+    ::OptimizationContainer,
+    ::DeviceModel,
+    ::NetworkModel,
+) = nothing
+
+function _add_generator_reactive_contribution!(
+    container::OptimizationContainer,
+    model::DeviceModel{V},
+    ::NetworkModel{<:AbstractActivePowerNetwork},
+) where {V <: PSY.StaticInjection}
+    if !_injects_system_reactive(V) ||
+       !has_container_key(container, ReactivePowerBalanceContribution, V)
+        return
+    end
+    reactive = get_expression(container, ReactivePowerBalanceContribution, V)
+    time_steps = get_time_steps(container)
+    for d in get_device_cache(model)
+        name = PSY.get_name(d)
+        on = _on_status_row(container, d, time_steps)
+        setpoint = _value_or(PSY.get_reactive_power_setpoint(d, u"SU"), 0.0)
+        for t in time_steps
+            add_proportional_to_jump_expression!(reactive[name, t], on[t], setpoint)
+        end
+    end
     return
 end
