@@ -244,7 +244,6 @@ IOM.writes_output_dataset(::Type{SteamHeatDrawConstraint}) = false
 ################################################################################
 # Auxiliary variables
 ################################################################################
-@output_kind DCLineLosses "ActivePower"
 @output_kind ZipLoadActivePower "ActivePower"
 @output_kind ZipLoadReactivePower "ReactivePower"
 @output_kind HydroEnergyOutput "ElectricalEnergy"
@@ -279,7 +278,6 @@ IOM.writes_output_dataset(::Type{SteamHeatDrawConstraint}) = false
 @output_kind AvailableStatusChangeCountdownParameter "Dimensionless"
 @output_kind AvailableStatusParameter "Dimensionless"
 @output_kind <:AbstractBranchRatingTimeSeriesParameter "ActivePower"
-@output_kind CostFunctionParameter "Money"
 @output_kind DeployedFractionParameter "Fraction"
 @output_kind EnergyBudgetTimeSeriesParameter "ElectricalEnergy"
 @output_kind EnergyLimitParameter "ElectricalEnergy"
@@ -290,7 +288,6 @@ IOM.writes_output_dataset(::Type{SteamHeatDrawConstraint}) = false
 @output_kind HydroEnergyInflowTimeSeriesParameter "ActivePower"
 # Energy-model label; see WaterSpillageVariable.
 @output_kind InflowTimeSeriesParameter "ActivePower"
-@output_kind LevelTargetParameter "Volume" "m3"
 @output_kind LowerBoundValueParameter "ActivePower"
 @output_kind MaxInterfaceFlowLimitParameter "ActivePower"
 @output_kind <:AbstractMinActivePowerParameter "ActivePower"
@@ -357,11 +354,8 @@ IOM.writes_output_dataset(::Type{SteamHeatDrawConstraint}) = false
 @output_kind DuctFiringSegmentConstraint "CostPerEnergy"
 @output_kind EnergyBalanceConstraint "CostPerEnergy"
 @output_kind EnergyBudgetConstraint "CostPerEnergy"
-@output_kind EnergyCapacityConstraint "CostPerEnergy"
 @output_kind EnergyCapacityTimeSeriesLimitsConstraint "CostPerEnergy"
-@output_kind EnergyLimitConstraint "CostPerEnergy"
 @output_kind EnergyOfferCapConstraint "CostPerEnergy"
-@output_kind EnergyShortageVariableLimitsConstraint "CostPerEnergy"
 @output_kind EnergyTargetConstraint "CostPerEnergy"
 @output_kind EqualityConstraint "CostPerEnergy"
 @output_kind EqualUnitLoadingConstraint "CostPerEnergy"
@@ -401,7 +395,6 @@ IOM.writes_output_dataset(::Type{SteamHeatDrawConstraint}) = false
 @output_kind OutputActivePowerVariableLimitsConstraint "CostPerEnergy"
 @output_kind ParticipationAssignmentConstraint "CostPerEnergy"
 @output_kind ParticipationFractionConstraint "CostPerEnergy"
-@output_kind PiecewiseLinearUpperBoundConstraint "CostPerEnergy"
 @output_kind PiecewiseLinearBlockCostCurveConstraint "CostPerEnergy"
 @output_kind PiecewiseLinearBlockCostCurveWidthConstraint "CostPerEnergy"
 @output_kind PiecewiseLinearBlockDecrementalOfferConstraint "CostPerEnergy"
@@ -417,7 +410,6 @@ IOM.writes_output_dataset(::Type{SteamHeatDrawConstraint}) = false
 @output_kind PostContingencyGenerationConstraint "CostPerEnergy"
 @output_kind RampConstraint "CostPerEnergy"
 @output_kind RampLimitConstraint "CostPerEnergy"
-@output_kind RangeLimitConstraint "CostPerEnergy"
 @output_kind ReactivePowerFlowControlConstraint "CostPerEnergy"
 @output_kind ReactivePowerOutageConstraint "CostPerEnergy"
 @output_kind ReactivePowerVariableLimitsConstraint "CostPerEnergy"
@@ -432,7 +424,6 @@ IOM.writes_output_dataset(::Type{SteamHeatDrawConstraint}) = false
 @output_kind ReserveCoverageConstraintEndOfPeriod "CostPerEnergy"
 @output_kind ReserveCoverageConstraintPerStep "CostPerEnergy"
 @output_kind ReserveDischargeConstraint "CostPerEnergy"
-@output_kind ReserveEnergyCoverageConstraint "CostPerEnergy"
 @output_kind ReserveOfferLinkingConstraint "CostPerEnergy"
 @output_kind ReservePowerConstraint "CostPerEnergy"
 @output_kind SACEPIDAreaConstraint "CostPerEnergy"
@@ -560,7 +551,6 @@ for T in (
     PiecewiseLinearBlockDecrementalWidthConstraint,
     PiecewiseLinearBlockIncrementalOfferConstraint,
     PiecewiseLinearBlockIncrementalWidthConstraint,
-    PiecewiseLinearUpperBoundConstraint,
     PostContingencyBalanceConstraint,
     PostContingencyConstraintType,
     PostContingencyDeploymentConstraint,
@@ -568,7 +558,6 @@ for T in (
     PowerVariableLimitsConstraint,
     RampConstraint,
     RampLimitConstraint,
-    RangeLimitConstraint,
     RealizedShiftedLoadMinimumBoundConstraint,
     RegulationLimitsConstraint,
     RequirementConstraint,
@@ -624,10 +613,7 @@ for T in (
     # step length, and limits and targets of a stored quantity.
     EnergyBalanceConstraint,
     EnergyBudgetConstraint,
-    EnergyCapacityConstraint,
     EnergyCapacityTimeSeriesLimitsConstraint,
-    EnergyLimitConstraint,
-    EnergyShortageVariableLimitsConstraint,
     EnergyTargetConstraint,
     FeedForwardHydroUsageLimitConstraint,
     FeedforwardVolumeLimitConstraint,
@@ -640,7 +626,6 @@ for T in (
     ReserveCoverageConstraint,
     ReserveCoverageConstraintEndOfPeriod,
     ReserveCoverageConstraintPerStep,
-    ReserveEnergyCoverageConstraint,
     ReservoirHeadToVolumeConstraint,
     ReservoirInventoryConstraint,
     ReservoirLevelLimitConstraint,

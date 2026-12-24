@@ -281,11 +281,6 @@ Reservoir water usage budget read from the system state
 """
 struct WaterLevelBudgetParameter <: VariableValueParameter end
 
-"""
-Reservoir level target read from the system state
-"""
-struct LevelTargetParameter <: VariableValueParameter end
-
 #################################################################################
 # Energy Storage Parameters
 #################################################################################
@@ -318,11 +313,6 @@ struct LowerBoundValueParameter <: VariableValueParameter end
 #################################################################################
 # Objective Function Parameters
 #################################################################################
-
-"""
-Parameter to define cost function coefficient
-"""
-struct CostFunctionParameter <: ObjectiveFunctionParameter end
 
 # startup, shutdown, fuel cost parameters: in IOM
 
