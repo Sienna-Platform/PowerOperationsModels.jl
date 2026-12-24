@@ -355,8 +355,10 @@ Add the System reactive power setpoint of generators to their `ReactivePowerBala
 on a network model without a reactive balance, for the AC power flow evaluators that read it.
 The term is the setpoint times the on status: the commitment and the status schedule. A unit
 without a commitment, or a must-run unit, is committed. The availability of an outage event
-multiplies the value in the power flow update. Call it after every device
-`ArgumentConstructStage`.
+multiplies the value in the power flow update. The power flow update also sets the value of a
+generator to zero at each step where its active power is zero, also when it is on. Storage and
+`PSY.Source` keep the setpoint at zero power.
+Call it after every device `ArgumentConstructStage`.
 """
 function add_generator_reactive_contributions!(
     container::OptimizationContainer,

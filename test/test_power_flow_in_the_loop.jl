@@ -2459,6 +2459,99 @@ end
     @test seen == Set([true, false])
 end
 
+# A PQ bus at each PV bus of the generators of `type`, with the setpoint `setpoint` for them
+# of `type` and zero for the others. Returns the solved container.
+function _pq_setpoint_container(sys, type, setpoint, device_models)
+    for d in get_components(PSY.Generator, sys)
+        PSY.set_reactive_power_setpoint!(d, 0.0 * u"SU")
+    end
+    for d in get_components(type, sys)
+        PSY.set_reactive_power_setpoint!(d, setpoint * u"SU")
+        if PSY.get_bustype(get_bus(d)) == PSY.ACBusTypes.PV
+            PSY.set_bustype!(get_bus(d), PSY.ACBusTypes.PQ)
+        end
+    end
+    template = get_template_dispatch_with_network(
+        NetworkModel(PTDFNetwork);
+        evaluations = power_flow_evaluations(ACPowerFlow()),
+    )
+    for (device, formulation) in device_models
+        set_device_model!(template, device, formulation)
+    end
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          ModelBuildStatus.BUILT
+    @test solve!(model) == RunStatus.SUCCESSFULLY_FINALIZED
+    return get_optimization_container(model)
+end
+
+@testset "AC PF in the loop gives a renewable unit its reactive setpoint only at positive power" begin
+    sys = deepcopy(build_system(PSITestSystems, "c_sys5_re"))
+    expensive = get_component(RenewableDispatch, sys, "WindBusA")
+    base_cost = get_operation_cost(expensive)
+    PSY.set_operation_cost!(
+        expensive,
+        PSY.RenewableGenerationCost(;
+            variable_operation_cost = CostCurve(LinearCurve(1000.0)),
+            curtailment_cost = base_cost.curtailment_cost,
+            fixed = base_cost.fixed,
+        ),
+    )
+    container = _pq_setpoint_container(
+        sys, RenewableDispatch, 0.1, [(RenewableDispatch, RenewableFullDispatch)],
+    )
+    data = get_inner_data(only(values(get_evaluation_data(container))))
+    lookup = PFS.get_bus_lookup(data)
+    injections = PFS.get_bus_reactive_power_injections(data)
+    power = lookup_value(container, VariableKey(ActivePowerVariable, RenewableDispatch))
+    seen = Set{Bool}()
+    # The power flow solves the reactive power at the REF bus, so its injection is no input.
+    pq = filter(
+        d -> PSY.get_bustype(get_bus(d)) == PSY.ACBusTypes.PQ,
+        collect(get_components(RenewableDispatch, sys)),
+    )
+    for d in pq, t in get_time_steps(container)
+        positive = power[get_name(d), t] > 1e-6
+        push!(seen, positive)
+        @test injections[lookup[get_number(get_bus(d))], t] ≈ 0.1 * positive atol = 1e-9
+    end
+    @test seen == Set([true, false])
+end
+
+@testset "AC PF in the loop gives storage its reactive setpoint at zero power" begin
+    sys = deepcopy(build_system(PSITestSystems, "c_sys5_bat"))
+    container = _pq_setpoint_container(
+        sys, EnergyReservoirStorage, 0.1,
+        [(EnergyReservoirStorage, StorageDispatchWithReserves)],
+    )
+    data = get_inner_data(only(values(get_evaluation_data(container))))
+    lookup = PFS.get_bus_lookup(data)
+    injections = PFS.get_bus_reactive_power_injections(data)
+    bus = lookup[get_number(get_bus(only(get_components(EnergyReservoirStorage, sys))))]
+    power = lookup_value(
+        container,
+        IOM.ExpressionKey(POM.ActivePowerBalanceContribution, EnergyReservoirStorage),
+    )
+    @test any(
+        abs(power[only(axes(power, 1)), t]) <= 1e-6 for t in get_time_steps(container)
+    )
+    @test all(injections[bus, t] ≈ 0.1 for t in get_time_steps(container))
+end
+
+@testset "A generator keeps its reactive setpoint only at nonzero power" begin
+    ext = Base.get_extension(PowerOperationsModels, :PowerFlowsExt)
+    for T in (ThermalStandard, RenewableDispatch, HydroDispatch, HydroPumpTurbine)
+        @test ext._zero_reactive_without_active(T)
+    end
+    for T in (EnergyReservoirStorage, PSY.Source, PSY.SynchronousCondenser, PowerLoad)
+        @test !ext._zero_reactive_without_active(T)
+    end
+    scaled = JuMP.Containers.DenseAxisArray(fill(0.1, 1, 4), ["g"], 1:4)
+    active = JuMP.Containers.DenseAxisArray([0.0 1e-7 -0.5 0.3], ["g"], 1:4)
+    ext._zero_without_active!(scaled, active)
+    @test collect(scaled["g", :]) == [0.0, 0.0, 0.1, 0.1]
+end
+
 @testset "AC PF in the loop gets the reactive load of each bus at each step on PTDF" begin
     sys = deepcopy(build_system(PSITestSystems, "c_sys5_uc"))
     template = get_template_dispatch_with_network(

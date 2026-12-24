@@ -256,27 +256,54 @@ _contribution_result(
 ) where {T, U} = lookup_value(container, key)
 
 # A generator injects its System reactive power setpoint times its commitment. An outage event
-# multiplies it by the availability. The product of two parameters is no model expression, so
-# it is formed from their values here.
+# multiplies it by the availability. A generator injects the setpoint only at the steps where its
+# active power is not zero, also when it is on. Storage and a source keep the setpoint at zero
+# power. The product of two values is no model expression, so it is formed from their values here.
 function _contribution_result(
     container::OptimizationContainer,
     key::OptimizationContainerKey{POM.ReactivePowerBalanceContribution, U},
 ) where {U}
     result = lookup_value(container, key)
     if has_container_key(container, POM.ReactivePowerBalance, PSY.ACBus) ||
-       !POM._injects_system_reactive(U) ||
-       !has_container_key(container, POM.AvailableStatusParameter, U)
+       !POM._injects_system_reactive(U)
         return result
     end
-    available = lookup_value(container, POM.AvailableStatusParameter, U)
+    has_available = has_container_key(container, POM.AvailableStatusParameter, U)
+    if !has_available && !_zero_reactive_without_active(U)
+        return result
+    end
     scaled = JuMP.Containers.DenseAxisArray(copy(result.data), axes(result)...)
-    _scale_by_availability!(scaled, available)
+    if has_available
+        available = lookup_value(container, POM.AvailableStatusParameter, U)
+        _scale_by_availability!(scaled, available)
+    end
+    if _zero_reactive_without_active(U)
+        active_key = IOM.ExpressionKey(POM.ActivePowerBalanceContribution, U)
+        _zero_without_active!(scaled, lookup_value(container, active_key))
+    end
     return scaled
 end
+
+_zero_reactive_without_active(::Type{<:PSY.Device}) = false
+_zero_reactive_without_active(::Type{<:PSY.Generator}) = true
+_zero_reactive_without_active(::Type{<:PSY.LogicalGenerationUnit}) = true
 
 function _scale_by_availability!(scaled, available)
     for name in axes(available, 1), t in axes(available, 2)
         scaled[name, t] *= available[name, t]
+    end
+    return
+end
+
+# Solver noise in the active power counts as zero: 1e-6 per unit is far below the smallest plant.
+# A pumping unit has negative active power and keeps its setpoint.
+const ZERO_ACTIVE_POWER = 1e-6
+
+function _zero_without_active!(scaled, active)
+    for name in axes(active, 1), t in axes(active, 2)
+        if abs(active[name, t]) <= ZERO_ACTIVE_POWER
+            scaled[name, t] = 0.0
+        end
     end
     return
 end

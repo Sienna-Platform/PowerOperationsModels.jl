@@ -659,7 +659,11 @@ end
     model, status, _ = build_outage_model(
         sys, thermal; template = _ac_contribution_template(), recurrent = true)
     @test status == IOM.ModelBuildStatus.BUILT
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     container = get_optimization_container(model)
+    active = lookup_value(
+        container,
+        IOM.ExpressionKey(POM.ActivePowerBalanceContribution, ThermalStandard))
     available =
         IOM.get_parameter_array(container, AvailableStatusParameter(), ThermalStandard)
     reactive = IOM.get_expression(
@@ -670,13 +674,21 @@ end
     key = IOM.ExpressionKey(POM.ReactivePowerBalanceContribution, ThermalStandard)
     ext = Base.get_extension(PowerOperationsModels, :PowerFlowsExt)
     result = ext._contribution_result(container, key)
-    @test all(result["Brighton", t] ≈ 0.1 for t in axes(result, 2))
+    @test any(abs(active["Brighton", t]) > 1e-6 for t in axes(active, 2))
+    @test all(
+        result["Brighton", t] ≈ 0.1 * (abs(active["Brighton", t]) > 1e-6) for
+        t in axes(result, 2)
+    )
     for t in axes(available, 2)
         JuMP.fix(available["Brighton", t], 0.0; force = true)
     end
+    JuMP.optimize!(IOM.get_jump_model(container))
+    active = lookup_value(
+        container,
+        IOM.ExpressionKey(POM.ActivePowerBalanceContribution, ThermalStandard))
     result = ext._contribution_result(container, key)
     for t in axes(result, 2)
         @test iszero(result["Brighton", t])
-        @test result["Sundance", t] ≈ 0.1
+        @test result["Sundance", t] ≈ 0.1 * (abs(active["Sundance", t]) > 1e-6)
     end
 end
