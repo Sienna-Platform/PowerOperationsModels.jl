@@ -2277,30 +2277,9 @@ end
 function _sys5_with_two_3w()
     sys = _sys5_with_3w()
     first_transformer = get_component(PSY.ThreeWindingTransformer, sys, T3W_NAME)
-    bus = get_component(ACBus, sys, "nodeD")
-    star_bus = ACBus(;
-        input_basis = u"CU",
-        number = 104,
-        name = "Star_Bus_T3W_2",
-        available = true,
-        bustype = ACBusTypes.PQ,
-        voltage_setpoint = 1.0,
-        voltage_limits = (min = 0.9, max = 1.1),
-        base_voltage = 230.0,
-        area = get_area(bus),
-        load_zone = get_load_zone(bus),
-    )
-    add_component!(sys, star_bus)
+    star_bus = _add_t3w_bus!(sys, 104, "Star_Bus_T3W_2")
     legs = map(PSY.get_circuits(first_transformer)) do circuit
-        PSY.TransformerCircuit(;
-            available = true,
-            arc = PSY.Arc(; from = PSY.get_from(PSY.get_arc(circuit)), to = star_bus),
-            r = 0.01,
-            x = 0.1,
-            rating = 1.0,
-            base_power = 100.0,
-            input_basis = u"CU",
-        )
+        _t3w_star_leg(PSY.get_from(PSY.get_arc(circuit)), star_bus)
     end
     add_component!(
         sys,

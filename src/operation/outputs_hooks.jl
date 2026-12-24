@@ -405,35 +405,26 @@ end
 _part_rows(::Any, ::_PowerOperationModel, ::IOM.OptimizationContainerKey) =
     IOM.PartRows("", String[], _PartEntities())
 
-# The three-winding transformers whose windings a position of the given type can hold.
-_winding_transformers(::Type{<:PSY.ACTransmission}, ::PSY.System) =
-    PSY.ThreeWindingTransformer[]
-_winding_transformers(
-    ::Union{Type{PSY.ACTransmission}, Type{PSY.ThreeWindingTransformer}},
-    sys::PSY.System,
-) = PSY.get_components(PSY.ThreeWindingTransformer, sys)
-
 # The System gives the winding that a row names, because the branch catalog of the
 # optimization has no entry for a winding that a `device_filter` or a network reduction leaves
 # out, and a power flow in the loop still has a row for it. A constraint row of a series chain
 # has the name of a segment, which can be a winding; it stands for the chain, so it is an
 # aggregate row.
 function _part_rows(
-    ::Type{T},
+    position_type::Union{Type{PSY.ACTransmission}, Type{PSY.ThreeWindingTransformer}},
     model::_PowerOperationModel,
     key::IOM.OptimizationContainerKey,
-) where {T <: PSY.ACTransmission}
+)
     rows = _PartEntities()
-    for transformer in _winding_transformers(T, IOM.get_system(model))
+    for transformer in
+        PSY.get_components(PSY.ThreeWindingTransformer, IOM.get_system(model))
         for winding_number in eachindex(_WINDING_LABELS)
             winding = PNM.ThreeWindingTransformerCircuit(transformer, winding_number)
             rows[PNM.get_name(winding)] = (transformer, winding_number)
         end
     end
-    if !isempty(rows)
-        for name in keys(_branch_aggregates(T, model, key))
-            delete!(rows, name)
-        end
+    for name in keys(_branch_aggregates(position_type, model, key))
+        delete!(rows, name)
     end
     return IOM.PartRows(_WINDING_AXIS, copy(_WINDING_LABELS), rows)
 end

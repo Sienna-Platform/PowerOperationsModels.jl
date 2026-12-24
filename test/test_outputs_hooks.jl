@@ -285,23 +285,7 @@ end
     sys = _sys5_with_3w()
     PSY.remove_component!(PSY.PowerLoad, sys, "Load_Bus3WT")
     PSY.remove_component!(PSY.ThermalStandard, sys, "Gen_Bus3WT_1")
-    PSY.add_component!(
-        sys,
-        PSY.Line(;
-            name = "chain_line",
-            available = true,
-            arc = PSY.Arc(;
-                from = PSY.get_bus(sys, T3W_TERMINALS[1]),
-                to = PSY.get_component(PSY.ACBus, sys, "nodeA"),
-            ),
-            r = 0.01,
-            x = 0.1,
-            b = (from = 0.0, to = 0.0),
-            rating = 1.0,
-            angle_limits = (min = -π / 2, max = π / 2),
-            input_basis = u"CU",
-        ),
-    )
+    _tie_t3w_terminal!(sys, 1; to = "nodeA")
     template = get_thermal_dispatch_template_network(
         NetworkModel(
             PTDFNetwork;
@@ -321,7 +305,8 @@ end
     # The constraint row stands for the chain, the flow row for the winding.
     limit = IOM.ConstraintKey(FlowRateConstraint, PSY.ThreeWindingTransformer, "ub")
     members = IOM.output_aggregate_rows(model, limit, 1).members
-    @test Set(PSY.get_name(m) for m in members[in_chain]) == Set([T3W_NAME, "chain_line"])
+    @test Set(PSY.get_name(m) for m in members[in_chain]) ==
+          Set([T3W_NAME, "Line_Bus3WT_1"])
     @test keys(IOM.output_part_rows(model, limit, 1).rows) ==
           Set(T3W_WINDINGS[[1, 3]])
     flow = IOM.ExpressionKey(POM.PTDFBranchFlow, PSY.ThreeWindingTransformer)
