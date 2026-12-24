@@ -9,7 +9,7 @@
     template =
         () -> _template_with_line_model(
             _sum_of_max_line_model(StaticBranch);
-            network = DCPNetworkModel,
+            network = DCPNetwork,
         )
     model = _dcp_model(sys; template = template())
     out = _out_by_step(_n_steps(model), _OUT_STEPS, [(PSY.Line, "1_copy2")])
@@ -179,7 +179,7 @@ end
     model = _dcp_model(sys)
     group = POM._representative_branch(_network_model(model), PSY.Line, "1")
     a, b = _arc_bus_names(sys, "1")
-    nr = IOM.get_network_reduction(_network_model(model))
+    nr = POM.get_network_reduction(_network_model(model))
     @test PNM.get_arc_tuple(PSY.get_component(PSY.Line, sys, "1_rev"), nr) ==
           reverse(group.arc)
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
@@ -228,7 +228,7 @@ end
     template =
         () -> _template_with_line_model(
             DeviceModel(PSY.Line, StaticBranch; attributes = attributes);
-            network = DCPNetworkModel,
+            network = DCPNetwork,
         )
     rows(model) = (
         ft = IOM.get_constraint(
@@ -239,7 +239,7 @@ end
     sys = builder(; out = true)
     model = _dcp_model(sys; template = template())
     group = POM._representative_branch(_network_model(model), PSY.Line, "1")
-    nr = IOM.get_network_reduction(_network_model(model))
+    nr = POM.get_network_reduction(_network_model(model))
     @test PNM.get_arc_tuple(PSY.get_component(PSY.Line, sys, "1_rev"), nr) ==
           reverse(group.arc)
     static = _dcp_model(builder(; out = false); template = template())
@@ -334,7 +334,7 @@ end
     template =
         () -> _template_with_line_model(
             DeviceModel(PSY.Line, StaticBranchBounds);
-            network = DCPNetworkModel,
+            network = DCPNetwork,
         )
     model = _dcp_model(sys; template = template())
     container = _container(model)
@@ -527,7 +527,7 @@ end
         end
         model = _dcp_model(sys)
         nm = _network_model(model)
-        nr = IOM.get_network_reduction(nm)
+        nr = POM.get_network_reduction(nm)
         rep = POM._representative_branch(nm, PSY.TwoWindingTransformer, "T")
         @test rep.branch isa PNM.AbstractBranchesParallel
         flows = _arc_flows(model, POM.BThetaBranchFlow)[rep.name]
@@ -565,7 +565,7 @@ end
     )
     # DCPLL subtracts the same offset: `p_ft == b·(θ_from − θ_to) − b·α`.
     dcpll = DecisionModel(
-        get_thermal_dispatch_template_network(NetworkModel(DCPLLNetworkModel)),
+        get_thermal_dispatch_template_network(NetworkModel(DCPLLNetwork)),
         builder();
         optimizer = ipopt_optimizer,
     )
@@ -573,7 +573,7 @@ end
           IOM.ModelBuildStatus.BUILT
     nm = _network_model(dcpll)
     rep = POM._representative_branch(nm, PSY.TwoWindingTransformer, "T")
-    injection = PNM.arc_dc_shift_injection(IOM.get_network_reduction(nm), rep.arc)
+    injection = PNM.arc_dc_shift_injection(POM.get_network_reduction(nm), rep.arc)
     rows = [
         IOM.get_constraint(_container(dcpll), POM.NetworkFlowConstraint, T)
         for T in (PSY.Line, PSY.TwoWindingTransformer) if

@@ -102,6 +102,13 @@ function _make_temp_component_map(pf_data::PFS.PowerFlowData, sys::PSY.System)
             PSY.get_name(c) => PNM.get_bus_index(PSY.get_number(c), bus_lookup, nrd) for
             c in PSY.get_available_components(PSY.ACBus, sys)
         )
+    # A hybrid plant is a supplemental attribute, so the StaticInjection map misses it.
+    temp_component_map[PSY.HybridPowerPlant] =
+        Dict(
+            PSY.get_name(p) =>
+                PNM.get_bus_index(PSY.get_number(PSY.get_bus(p)), bus_lookup, nrd) for
+            p in PSY.get_supplemental_attributes(PSY.HybridPowerPlant, sys)
+        )
     return temp_component_map
 end
 
@@ -127,6 +134,7 @@ end
 function _make_pf_input_map!(
     pf_e_data::PowerFlowEvaluationData,
     container::OptimizationContainer,
+    devices_template::POM.DevicesModelContainer,
     sys::PSY.System,
 )
     pf_data = IOM.get_inner_data(pf_e_data)
@@ -153,7 +161,117 @@ function _make_pf_input_map!(
         )
         pf_e_data.input_key_map[category] = pf_data_opt_container_map
     end
+    _reconcile_plant_members!(pf_data, pf_e_data.input_key_map, container, devices_template, sys)
     _add_two_terminal_elements_map!(sys, pf_data, available_keys, pf_e_data.input_key_map)
+    return
+end
+
+# A system-backed container writes component fields, and a plant has none, so the members
+# stay mapped. Their own outputs must then equal the plant's net flow.
+function _reconcile_plant_members!(
+    pf_data::PFS.SystemPowerFlowContainer,
+    ::Dict{Symbol, <:Dict{OptimizationContainerKey, <:Dict}},
+    container::OptimizationContainer,
+    devices_template::POM.DevicesModelContainer,
+    sys::PSY.System,
+)
+    P = PSY.HybridPowerPlant
+    if !has_container_key(container, POM.ActivePowerBalanceContribution, P)
+        return
+    end
+    contribution = IOM.get_expression(container, POM.ActivePowerBalanceContribution, P)
+    modeled_plants = axes(contribution, 1)
+    for plant in POM.sorted_hybrid_plants(sys)
+        if PSY.get_name(plant) in modeled_plants
+            reasons = _plant_flow_mismatches(container, devices_template, sys, plant)
+            if !isempty(reasons)
+                throw(
+                    IS.ConflictingInputsError(
+                        "HybridPowerPlant $(PSY.get_name(plant)) cannot reach " *
+                        "$(nameof(typeof(pf_data))), which writes each member's own " *
+                        "output at the member's bus. Those outputs differ from the " *
+                        "plant's net flow: $(join(reasons, "; ")). Use a PowerFlowData " *
+                        "evaluator such as DCPowerFlow or ACPowerFlow, or remove each " *
+                        "listed cause.",
+                    ),
+                )
+            end
+        end
+    end
+    return
+end
+
+"""
+The reasons the members' own outputs differ from the net flow of `plant`: a lossy
+interconnection, a member off the plant bus, or a member reserve with a deployed share.
+"""
+function _plant_flow_mismatches(
+    container::OptimizationContainer,
+    devices_template::POM.DevicesModelContainer,
+    sys::PSY.System,
+    plant::PSY.HybridPowerPlant,
+)
+    reasons = String[]
+    efficiency = POM.plant_efficiency(PSY.get_interconnection_efficiency(plant))
+    if !(isone(efficiency.in) && isone(efficiency.out))
+        push!(
+            reasons,
+            "its interconnection_efficiency is $(efficiency), not 1 on both sides",
+        )
+    end
+    bus = PSY.get_bus(plant)
+    members = POM.hybrid_members(sys, plant)
+    for member in members
+        member_bus = PSY.get_bus(member)
+        if IS.get_id(member_bus) != IS.get_id(bus)
+            push!(
+                reasons,
+                "member $(PSY.get_name(member)) is at bus $(PSY.get_name(member_bus)), " *
+                "not at the plant bus $(PSY.get_name(bus))",
+            )
+        end
+    end
+    for entry in POM.plant_services(container, devices_template, members)
+        if any(!iszero, entry.deployed_fractions)
+            push!(
+                reasons,
+                "its members hold reserve in service $(PSY.get_name(entry.service)), " *
+                "whose deployed fraction is not 0",
+            )
+        end
+    end
+    return reasons
+end
+
+"""
+Remove from the active power map every member of a plant that has a row in the plant's
+balance contribution, which already carries the members' power to the plant bus.
+"""
+function _reconcile_plant_members!(
+    ::PFS.PowerFlowData,
+    input_key_map::Dict{Symbol, <:Dict{OptimizationContainerKey, <:Dict}},
+    ::OptimizationContainer,
+    ::POM.DevicesModelContainer,
+    sys::PSY.System,
+)
+    active = input_key_map[:active_power]
+    plant_key = IOM.ExpressionKey(POM.ActivePowerBalanceContribution, PSY.HybridPowerPlant)
+    if !haskey(active, plant_key)
+        return
+    end
+    modeled_plants = keys(active[plant_key])
+    members = Set{Tuple{DataType, String}}()
+    for plant in PSY.get_supplemental_attributes(PSY.HybridPowerPlant, sys)
+        if PSY.get_name(plant) in modeled_plants
+            for member in POM.hybrid_members(sys, plant)
+                push!(members, (typeof(member), PSY.get_name(member)))
+            end
+        end
+    end
+    for (key, names) in active
+        component_type = get_component_type(key)
+        filter!(entry -> (component_type, first(entry)) ∉ members, names)
+    end
     return
 end
 
@@ -381,11 +499,40 @@ branch_aux_vars(pf_data::PFS.PowerFlowContainer) =
     _provided_aux_vars(pf_data, PSY.ACBranch)
 bus_aux_vars(pf_data::PFS.PowerFlowContainer) = _provided_aux_vars(pf_data, PSY.ACBus)
 
-# TODO: Needs update for MultiTerminal HVDC
-_get_branch_component_tuples(sys::PSY.System) = [
-    (typeof(c), PSY.get_name(c)) for
-    c in PSY.get_available_components(PSY.ACBranch, sys)
-]
+"""
+Call `f(arc, branch, entry)` for every branch in the direct and parallel branch maps of the
+network reduction. `entry` is what the maps hold on `arc`: `branch` itself, or its parallel group.
+
+Registration and readback of the branch aux variables both use this function, so every
+registered row is written. The maps do not hold open switches, branches whose ends the reduction
+merged into one bus, or two-terminal HVDC lines. An AC power flow solves LCC and VSC lines, but
+stores their results outside the arcs of these maps, and they are not read back.
+"""
+function _foreach_network_branch(f::F, nrd::PNM.NetworkReductionData) where {F <: Function}
+    for (arc, branch) in PNM.get_direct_branch_map(nrd)
+        f(arc, branch, branch)
+    end
+    for (arc, group) in PNM.get_parallel_branch_map(nrd), branch in group
+        f(arc, branch, group)
+    end
+    return
+end
+
+# The component type and name of a branch in the aux variable containers. Each winding of a
+# three-winding transformer has its own row under the type of the transformer.
+_branch_component_type(::T) where {T <: PSY.ACTransmission} = T
+_branch_component_type(::PNM.ThreeWindingTransformerCircuit) = PSY.ThreeWindingTransformer
+
+function _get_branch_component_tuples(pf_data::PFS.PowerFlowData)
+    tuples = Tuple{DataType, String}[]
+    _foreach_network_branch(PFS.get_network_reduction_data(pf_data)) do _, branch, _
+        push!(tuples, (_branch_component_type(branch), PNM.get_name(branch)))
+    end
+    return tuples
+end
+
+# These containers provide no aux variables.
+_get_branch_component_tuples(::PFS.SystemPowerFlowContainer) = Tuple{DataType, String}[]
 
 _get_bus_component_tuples(pfd::PFS.PowerFlowData) =
     tuple.(PSY.ACBus, keys(PFS.get_bus_lookup(pfd)))
@@ -417,11 +564,11 @@ _collect_power_flow_evaluator!(::Vector, ::DataType, ::IOM.AbstractEvaluator) = 
 
 function POM.add_power_flow_data!(
     container::OptimizationContainer,
-    evaluations::IOM.EvaluationContainer,
+    template::POM.PowerOperationsProblemTemplate,
     sys::PSY.System,
 )
     power_flow_evaluators = Pair{DataType, POM.PowerFlowEvaluator}[]
-    for (T, evaluator) in pairs(get_evaluators(evaluations))
+    for (T, evaluator) in pairs(get_evaluators(get_evaluations(template)))
         _collect_power_flow_evaluator!(power_flow_evaluators, T, evaluator)
     end
     isempty(power_flow_evaluators) && return
@@ -440,7 +587,7 @@ function POM.add_power_flow_data!(
         my_branch_aux_vars = branch_aux_vars(pf_data)
         my_bus_aux_vars = bus_aux_vars(pf_data)
 
-        my_branch_components = _get_branch_component_tuples(sys)
+        my_branch_components = _get_branch_component_tuples(pf_data)
         for branch_aux_var in my_branch_aux_vars
             to_add_to = get!(
                 branch_aux_var_components,
@@ -473,7 +620,12 @@ function POM.add_power_flow_data!(
 
     # Make the input maps after adding aux vars so output of one power flow can be input of another
     for (T, _) in power_flow_evaluators
-        _make_pf_input_map!(get_evaluation_data(container, T), container, sys)
+        _make_pf_input_map!(
+            get_evaluation_data(container, T),
+            container,
+            POM.get_device_models(template),
+            sys,
+        )
     end
     return
 end

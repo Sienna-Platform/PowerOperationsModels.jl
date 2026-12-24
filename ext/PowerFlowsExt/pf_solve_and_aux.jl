@@ -90,6 +90,23 @@ function _write_aux_variable_value!(
     return
 end
 
+# The part of the flow or the loss of an arc that `branch` carries. The susceptance weights
+# handle parallel branches with unequal impedances.
+_parallel_share(
+    ::Type{<:POM.PowerFlowAuxVariableType},
+    ::PSY.ACTransmission,
+    ::PSY.ACTransmission,
+) = 1.0
+function _parallel_share(
+    ::Type{T},
+    group::PNM.AbstractBranchesParallel,
+    branch::PSY.ACTransmission,
+) where {T <: POM.PowerFlowAuxVariableType}
+    IS.@assert_op T <: POM.BranchFlowAuxVariableType ||
+                  (T == POM.PowerFlowBranchActivePowerLoss)
+    return PNM.compute_parallel_multiplier(group, branch)
+end
+
 function _write_aux_variable_value!(
     container::OptimizationContainer,
     key::AuxVarKey{T, U},
@@ -103,26 +120,11 @@ function _write_aux_variable_value!(
     arc_lookup = PFS.get_arc_lookup(pf_data)
     # PERF: could pre-compute a Dict of branch type to arcs, then intersect the arcs
     # for the type U with the keys of the branch maps.
-    for (arc, br) in PNM.get_direct_branch_map(nrd)
-        if br isa U
-            name = PSY.get_name(br)
-            arc_ix = arc_lookup[arc]
-            dest[name, :] = src[arc_ix, :]
-        end
-    end
-    for (arc, parallel_brs) in PNM.get_parallel_branch_map(nrd)
-        # `PNM.compute_parallel_multiplier` susceptance-weights each branch, so parallel
-        # branches with unequal impedances are handled correctly.
-        for br in parallel_brs
-            if br isa U
-                name = PSY.get_name(br)
-                IS.@assert_op T <: POM.BranchFlowAuxVariableType ||
-                              (T == POM.PowerFlowBranchActivePowerLoss)
-                multiplier = PNM.compute_parallel_multiplier(parallel_brs, name)
-                arc_ix = arc_lookup[arc]
-                dest[name, :] = multiplier .* src[arc_ix, :]
-            end
-        end
+    _foreach_network_branch(nrd) do arc, branch, entry
+        _branch_component_type(branch) === U || return
+        share = _parallel_share(T, entry, branch)
+        dest[PNM.get_name(branch), :] = share .* src[arc_lookup[arc], :]
+        return
     end
     return
 end

@@ -6,7 +6,7 @@ const TIME1 = DateTime("2024-01-01T00:00:00")
         ("linear_cost_test", 4664.88, ThermalBasicUnitCommitment),
         ("linear_fuel_test", 4664.88, ThermalBasicUnitCommitment),
         ("quadratic_cost_test", 3301.81, ThermalDispatchNoMin),
-        ("quadratic_fuel_test", 3331.12, ThermalDispatchNoMin),
+        ("quadratic_fuel_test", 3348.87, ThermalDispatchNoMin),
         ("pwl_io_cost_test", 3421.64, ThermalBasicUnitCommitment),
         ("pwl_io_fuel_test", 3421.64, ThermalBasicUnitCommitment),
         ("pwl_incremental_cost_test", 3424.43, ThermalBasicUnitCommitment),
@@ -16,7 +16,7 @@ const TIME1 = DateTime("2024-01-01T00:00:00")
     for (i, cost_reference, thermal_formulation) in test_cases
         @testset "$i" begin
             sys = build_system(PSITestSystems, "c_$(i)")
-            template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+            template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
             set_device_model!(template, ThermalStandard, thermal_formulation)
             set_device_model!(template, PowerLoad, StaticPowerLoad)
             model = DecisionModel(
@@ -75,6 +75,9 @@ const TIME1 = DateTime("2024-01-01T00:00:00")
                 @test all(expr_sd[!, unit] .>= -tol)
                 @test all(expr_fixed[!, unit] .>= -tol)
                 @test all(expr_VOM[!, unit] .>= -tol)
+            elseif i == "quadratic_fuel_test"
+                # No off state: at 0 MW the unit pays 0.35509 MMBtu/h at 10 USD/MMBtu.
+                @test expr[!, unit][end] ≈ 0.35509 * 10.0
             else
                 @test expr[!, unit][end] == 0.0
             end
@@ -82,7 +85,7 @@ const TIME1 = DateTime("2024-01-01T00:00:00")
     end
 
     @testset "Test startup cost tracking" begin
-        template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+        template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
         set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
         set_device_model!(template, PowerLoad, StaticPowerLoad)
         unit = "Test Unit"
@@ -155,7 +158,7 @@ end
     for i in test_cases
         @testset "$i" begin
             sys = build_system(PSITestSystems, "c_$(i)")
-            template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+            template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
             set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
             #=
             model = DecisionModel(
@@ -191,9 +194,6 @@ function _add_fuel_cost_series!(sys::PSY.System, unit::PSY.ThermalStandard)
         ),
     )
 end
-
-_static_cost(curve) = PSY.ThermalGenerationCost(;
-    variable_operation_cost = curve, fixed = 0.0, start_up = 0.0, shut_down = 0.0)
 
 @testset "FuelCostParameter rows only for an EnergyInputCurve with a fuel cost series" begin
     # Every unit carries a "fuel_cost" series, but only the first unit's cost reads it.
@@ -288,6 +288,7 @@ end
     power = IOM.get_variable(container, ActivePowerVariable, PSY.ThermalStandard)
     heat_use = IOM.get_expression(container, HeatConsumptionExpression, PSY.ThermalStandard)
     heat_cost = IOM.get_expression(container, HeatCostExpression, PSY.ThermalStandard)
+    on = IOM.get_variable(container, OnVariable, PSY.ThermalStandard)
     @test axes(heat_use)[1] == [name]
     @test axes(heat_cost)[1] == [name]
     @test !IOM.has_container_key(
@@ -295,8 +296,109 @@ end
     for t in IOM.get_time_steps(container)
         @test JuMP.coefficient(heat_use[name, t], power[name, t]) ≈ rate
         @test JuMP.coefficient(heat_cost[name, t], power[name, t]) ≈ rate * heat_price
+        @test JuMP.coefficient(heat_use[name, t], on[name, t]) ≈ 5.0 * dt
+        @test JuMP.coefficient(heat_cost[name, t], on[name, t]) ≈ 5.0 * dt * heat_price
     end
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+end
+
+function _no_load_container(::Type{F}, curve; must_run, series_price) where {F}
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
+    unit = get_component(PSY.ThermalStandard, sys, "Park City")
+    must_run && PSY.set_commitment_mode!(unit, PSY.CommitmentModes.MUST_RUN)
+    price = if series_price
+        _add_fuel_cost_series!(sys, unit)
+    else
+        3.0
+    end
+    fuel = PSY.EnergyInputCurve(
+        curve, PSY.MMBtu, price, u"USD" / PSY.MMBtu, PSY.EnergyInputType.FUEL)
+    PSY.set_operation_cost!(unit, _static_cost(fuel))
+    template = get_thermal_dispatch_template_network()
+    set_device_model!(template, ThermalStandard, F)
+    model = DecisionModel(
+        template, sys; optimizer = HiGHS_optimizer, initialize_model = false)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    return IOM.get_optimization_container(model)
+end
+
+# Park City's totals and the objective with each OnVariable at `on` and the rest at 1.
+function _no_load_totals(container, on)
+    on_refs = Set{JuMP.VariableRef}()
+    if IOM.has_container_key(container, OnVariable, ThermalStandard)
+        union!(on_refs, IOM.get_variable(container, OnVariable, ThermalStandard).data)
+    end
+    point(v) = v in on_refs ? on : 1.0
+    total(E) = sum(
+        JuMP.value(
+            point,
+            IOM.get_expression(container, E, ThermalStandard)["Park City", t],
+        )
+        for t in IOM.get_time_steps(container)
+    )
+    objective = JuMP.objective_function(IOM.get_jump_model(container))
+    return [
+        total(FuelConsumptionExpression), total(FuelCostExpression),
+        total(FixedCostExpression), total(ProductionCostExpression),
+        JuMP.value(point, objective),
+    ]
+end
+
+@testset "No-load fuel is booked and paid once: $F, must run $must_run, series price $series_price" for (
+        F, must_run) in (
+        (ThermalBasicUnitCommitment, false), (ThermalBasicUnitCommitment, true),
+        (ThermalStandardUnitCommitment, false),
+        (ThermalCompactUnitCommitment, false), (ThermalCompactUnitCommitment, true),
+        (ThermalBasicDispatch, false), (ThermalStandardDispatch, false),
+        (ThermalDispatchNoMin, false), (ThermalCompactDispatch, false),
+    ), series_price in (false, true)
+    with, without = (
+        _no_load_container(F, PSY.LinearCurve(9.0, c); must_run, series_price) for
+        c in (50.0, 0.0)
+    )
+    commits = F <: AbstractThermalUnitCommitment && !must_run
+    # The series price is 10 + t in the first window.
+    price_sum = series_price ? sum(11.0:34.0) : 24 * 3.0
+    for on in (0.0, 1.0)
+        status = commits ? on : 1.0
+        cost = 50.0 * price_sum * status
+        @test _no_load_totals(with, on) .- _no_load_totals(without, on) ≈
+              [50.0 * 24 * status, cost, 0.0, cost, cost] atol = 1e-4
+    end
+end
+
+@testset "No-load fuel of a quadratic curve is booked and paid under dispatch" begin
+    with, without = (
+        _no_load_container(ThermalStandardDispatch, PSY.QuadraticCurve(0.05, 1.0, c);
+            must_run = false, series_price = false) for c in (50.0, 0.0)
+    )
+    @test _no_load_totals(with, 1.0) .- _no_load_totals(without, 1.0) ≈
+          [1200.0, 3600.0, 0.0, 3600.0, 3600.0] atol = 1e-4
+end
+
+@testset "No-load fuel of a multi-start unit follows its commitment" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_pglib"))
+    name = "115_STEAM_1"
+    fuel = PSY.EnergyInputCurve(;
+        value_curve = PSY.LinearCurve(0.0, 50.0),
+        energy_input_units = PSY.MMBtu, energy_input_cost_units = u"USD" / PSY.MMBtu,
+        energy_input_cost = 3.0, energy_input_type = PSY.EnergyInputType.FUEL,
+    )
+    PSY.set_operation_cost!(
+        get_component(ThermalMultiStart, sys, name), _static_cost(fuel))
+    model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
+    mock_construct_device!(
+        model, DeviceModel(ThermalMultiStart, ThermalMultiStartUnitCommitment))
+    container = IOM.get_optimization_container(model)
+    dt = IOM.get_resolution_in_hours(container)
+    on = IOM.get_variable(container, OnVariable, ThermalMultiStart)
+    fuel_use = IOM.get_expression(container, FuelConsumptionExpression, ThermalMultiStart)
+    fuel_cost = IOM.get_expression(container, FuelCostExpression, ThermalMultiStart)
+    for t in IOM.get_time_steps(container)
+        @test JuMP.coefficient(fuel_use[name, t], on[name, t]) ≈ 50.0 * dt
+        @test JuMP.coefficient(fuel_cost[name, t], on[name, t]) ≈ 150.0 * dt
+    end
 end
 
 @testset "A thermal unit priced per another energy unit is refused until POM converts" begin
@@ -353,25 +455,25 @@ end
     device_model = DeviceModel(ThermalStandard, ThermalStandardUnitCommitment)
 
     c_sys5_uc = PSB.build_system(PSITestSystems, "c_sys5_uc")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_uc)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_uc)
     mock_construct_device!(model, device_model)
     moi_tests(model, 480, 0, 480, 120, 120, true)
     psi_constraint_test(model, uc_constraint_keys)
     psi_checkbinvar_test(model, bin_variable_keys)
     psi_checkobjfun_test(model, GAEVF)
     psi_aux_variable_test(model, aux_variables_keys)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_uc)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_uc)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 480, 0, 504, 120, 120, true)
 
     c_sys14 = PSB.build_system(PSITestSystems, "c_sys14")
     device_model = DeviceModel(ThermalStandard, ThermalStandardUnitCommitment)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys14)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys14)
     mock_construct_device!(model, device_model)
     moi_tests(model, 480, 0, 240, 120, 120, true)
     psi_checkbinvar_test(model, bin_variable_keys)
     psi_checkobjfun_test(model, GQEVF)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys14)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys14)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 480, 0, 264, 120, 120, true)
 end
@@ -383,7 +485,7 @@ end
         attributes = Dict{String, Any}(POM.RELAX_BINARIES_ATTRIBUTE => true),
     )
     c_sys5_uc = PSB.build_system(PSITestSystems, "c_sys5_uc")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_uc)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_uc)
     mock_construct_device!(model, device_model)
     jump_model = IOM.get_jump_model(model)
     @test JuMP.num_variables(jump_model) == 480
@@ -416,26 +518,26 @@ end
     device_model = DeviceModel(ThermalStandard, ThermalStandardUnitCommitment)
 
     c_sys5_uc = PSB.build_system(PSITestSystems, "c_sys5_uc")
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_uc)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_uc)
     mock_construct_device!(model, device_model)
     moi_tests(model, 600, 0, 600, 240, 120, true)
     psi_constraint_test(model, uc_constraint_keys)
     psi_checkbinvar_test(model, bin_variable_keys)
     psi_checkobjfun_test(model, GAEVF)
     psi_aux_variable_test(model, aux_variables_keys)
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_uc)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_uc)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 600, 0, 624, 240, 120, true, 24)
 
     device_model = DeviceModel(ThermalStandard, ThermalStandardUnitCommitment)
 
     c_sys14 = PSB.build_system(PSITestSystems, "c_sys14")
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys14;)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys14;)
     mock_construct_device!(model, device_model)
     moi_tests(model, 600, 0, 360, 240, 120, true)
     psi_checkbinvar_test(model, bin_variable_keys)
     psi_checkobjfun_test(model, GQEVF)
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys14;)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys14;)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 600, 0, 384, 240, 120, true, 24)
 end
@@ -455,13 +557,13 @@ end
     device_model = DeviceModel(ThermalMultiStart, ThermalStandardUnitCommitment)
 
     c_sys5_uc = PSB.build_system(PSITestSystems, "c_sys5_pglib")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_uc;)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_uc;)
     mock_construct_device!(model, device_model)
     moi_tests(model, 384, 0, 240, 48, 144, true)
     psi_constraint_test(model, uc_constraint_keys)
     psi_checkbinvar_test(model, bin_variable_keys)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_uc;)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_uc;)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 384, 0, 264, 48, 144, true)
 end
@@ -481,13 +583,13 @@ end
     device_model = DeviceModel(ThermalMultiStart, ThermalStandardUnitCommitment)
 
     c_sys5_uc = PSB.build_system(PSITestSystems, "c_sys5_pglib")
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_uc;)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_uc;)
     mock_construct_device!(model, device_model)
     moi_tests(model, 432, 0, 288, 96, 144, true)
     psi_constraint_test(model, uc_constraint_keys)
     psi_checkbinvar_test(model, bin_variable_keys)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_uc;)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_uc;)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 432, 0, 312, 96, 144, true, 24)
 end
@@ -502,24 +604,24 @@ end
     device_model = DeviceModel(ThermalStandard, ThermalBasicUnitCommitment)
 
     c_sys5_uc = PSB.build_system(PSITestSystems, "c_sys5_uc")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_uc)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_uc)
     mock_construct_device!(model, device_model)
     moi_tests(model, 480, 0, 240, 120, 120, true)
     psi_checkbinvar_test(model, bin_variable_keys)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_uc)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_uc)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 480, 0, 264, 120, 120, true)
 
     device_model = DeviceModel(ThermalStandard, ThermalBasicUnitCommitment)
 
     c_sys14 = PSB.build_system(PSITestSystems, "c_sys14")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys14;)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys14;)
     mock_construct_device!(model, device_model)
     moi_tests(model, 480, 0, 240, 120, 120, true)
     psi_checkbinvar_test(model, bin_variable_keys)
     psi_checkobjfun_test(model, GQEVF)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys14;)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys14;)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 480, 0, 264, 120, 120, true)
 end
@@ -533,24 +635,24 @@ end
     device_model = DeviceModel(ThermalStandard, ThermalBasicUnitCommitment)
 
     c_sys5_uc = PSB.build_system(PSITestSystems, "c_sys5_uc")
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_uc)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_uc)
     mock_construct_device!(model, device_model)
     moi_tests(model, 600, 0, 360, 240, 120, true)
     psi_checkbinvar_test(model, bin_variable_keys)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_uc)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_uc)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 600, 0, 384, 240, 120, true, 24)
 
     device_model = DeviceModel(ThermalStandard, ThermalBasicUnitCommitment)
 
     c_sys14 = PSB.build_system(PSITestSystems, "c_sys14")
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys14;)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys14;)
     mock_construct_device!(model, device_model)
     moi_tests(model, 600, 0, 360, 240, 120, true)
     psi_checkbinvar_test(model, bin_variable_keys)
     psi_checkobjfun_test(model, GQEVF)
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys14;)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys14;)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 600, 0, 384, 240, 120, true, 24)
 end
@@ -564,12 +666,12 @@ end
     device_model = DeviceModel(ThermalMultiStart, ThermalBasicUnitCommitment)
 
     c_sys5_uc = PSB.build_system(PSITestSystems, "c_sys5_pglib")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_uc;)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_uc;)
     mock_construct_device!(model, device_model)
     moi_tests(model, 384, 0, 96, 48, 144, true)
     psi_checkbinvar_test(model, bin_variable_keys)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_uc;)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_uc;)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 384, 0, 120, 48, 144, true)
 end
@@ -583,12 +685,12 @@ end
     device_model = DeviceModel(ThermalMultiStart, ThermalBasicUnitCommitment)
 
     c_sys5_uc = PSB.build_system(PSITestSystems, "c_sys5_pglib")
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_uc;)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_uc;)
     mock_construct_device!(model, device_model)
     moi_tests(model, 432, 0, 144, 96, 144, true)
     psi_checkbinvar_test(model, bin_variable_keys)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_uc;)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_uc;)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 432, 0, 168, 96, 144, true, 24)
 end
@@ -597,13 +699,13 @@ end
 @testset "ThermalStandard with ThermalBasicDispatch With DC - PF" begin
     device_model = DeviceModel(ThermalStandard, ThermalBasicDispatch)
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(model, device_model)
     moi_tests(model, 120, 0, 120, 120, 0, false)
     psi_checkobjfun_test(model, GAEVF)
 
     c_sys14 = PSB.build_system(PSITestSystems, "c_sys14")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys14)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys14)
     mock_construct_device!(model, device_model)
     moi_tests(model, 120, 0, 120, 120, 0, false)
     psi_checkobjfun_test(model, GQEVF)
@@ -612,21 +714,21 @@ end
 @testset "ThermalStandard  with ThermalBasicDispatch With AC - PF" begin
     device_model = DeviceModel(ThermalStandard, ThermalBasicDispatch)
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5)
     mock_construct_device!(model, device_model)
     moi_tests(model, 240, 0, 240, 240, 0, false)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 240, 0, 264, 240, 0, false, 24)
 
     device_model = DeviceModel(ThermalStandard, ThermalBasicDispatch)
     c_sys14 = PSB.build_system(PSITestSystems, "c_sys14")
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys14;)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys14;)
     mock_construct_device!(model, device_model)
     moi_tests(model, 240, 0, 240, 240, 0, false)
     psi_checkobjfun_test(model, GQEVF)
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys14;)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys14;)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 240, 0, 264, 240, 0, false, 24)
 end
@@ -635,11 +737,11 @@ end
 @testset "ThermalMultiStart with ThermalBasicDispatch With DC - PF" begin
     device_model = DeviceModel(ThermalMultiStart, ThermalBasicDispatch)
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5_pglib")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(model, device_model)
     moi_tests(model, 240, 0, 48, 48, 96, false)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 240, 0, 72, 48, 96, false)
 end
@@ -647,11 +749,11 @@ end
 @testset "ThermalMultiStart with ThermalBasicDispatch With AC - PF" begin
     device_model = DeviceModel(ThermalMultiStart, ThermalBasicDispatch)
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5_pglib")
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5)
     mock_construct_device!(model, device_model)
     moi_tests(model, 288, 0, 96, 96, 96, false)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 288, 0, 120, 96, 96, false, 24)
 end
@@ -660,25 +762,25 @@ end
 @testset "Thermal Dispatch NoMin With DC - PF" begin
     device_model = DeviceModel(ThermalStandard, ThermalDispatchNoMin)
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(model, device_model)
     moi_tests(model, 120, 0, 120, 120, 0, false)
     key = IOM.ConstraintKey(ActivePowerVariableLimitsConstraint, ThermalStandard, "lb")
     moi_lbvalue_test(model, key, 0.0)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 120, 0, 144, 120, 0, false)
 
     device_model = DeviceModel(ThermalStandard, ThermalDispatchNoMin)
     c_sys14 = PSB.build_system(PSITestSystems, "c_sys14")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys14)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys14)
     mock_construct_device!(model, device_model)
     moi_tests(model, 120, 0, 120, 120, 0, false)
     key = IOM.ConstraintKey(ActivePowerVariableLimitsConstraint, ThermalStandard, "lb")
     moi_lbvalue_test(model, key, 0.0)
     psi_checkobjfun_test(model, GQEVF)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys14)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys14)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 120, 0, 144, 120, 0, false)
 end
@@ -686,25 +788,25 @@ end
 @testset "Thermal Dispatch NoMin With AC - PF" begin
     device_model = DeviceModel(ThermalStandard, ThermalDispatchNoMin)
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5)
     mock_construct_device!(model, device_model)
     moi_tests(model, 240, 0, 240, 240, 0, false)
     key = IOM.ConstraintKey(ActivePowerVariableLimitsConstraint, ThermalStandard, "lb")
     moi_lbvalue_test(model, key, 0.0)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 240, 0, 264, 240, 0, false, 24)
 
     device_model = DeviceModel(ThermalStandard, ThermalDispatchNoMin)
     c_sys14 = PSB.build_system(PSITestSystems, "c_sys14")
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys14;)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys14;)
     mock_construct_device!(model, device_model)
     moi_tests(model, 240, 0, 240, 240, 0, false)
     key = IOM.ConstraintKey(ActivePowerVariableLimitsConstraint, ThermalStandard, "lb")
     moi_lbvalue_test(model, key, 0.0)
     psi_checkobjfun_test(model, GQEVF)
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys14;)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys14;)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 240, 0, 264, 240, 0, false, 24)
 end
@@ -712,14 +814,14 @@ end
 @testset "Thermal Dispatch NoMin With DC - PF" begin
     device_model = DeviceModel(ThermalMultiStart, ThermalDispatchNoMin)
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5_pglib")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     @test_throws IS.ConflictingInputsError mock_construct_device!(model, device_model)
 end
 
 @testset "ThermalMultiStart Dispatch NoMin With AC - PF" begin
     device_model = DeviceModel(ThermalMultiStart, ThermalDispatchNoMin)
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5_pglib")
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5;)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5;)
     @test_throws IS.ConflictingInputsError mock_construct_device!(model, device_model)
 end
 
@@ -729,7 +831,7 @@ end
     set_device_model!(template, DeviceModel(ThermalStandard, ThermalDispatchNoMin))
     model = DecisionModel(
         MockOperationProblem,
-        CopperPlateNetworkModel,
+        CopperPlateNetwork,
         c_sys5_pwl_ed_nonconvex;
         export_pwl_vars = true,
         initialize_model = false,
@@ -748,22 +850,22 @@ end
     ]
     device_model = DeviceModel(ThermalStandard, ThermalStandardDispatch)
     c_sys5_uc = PSB.build_system(PSITestSystems, "c_sys5_uc")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_uc;)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_uc;)
     mock_construct_device!(model, device_model)
     moi_tests(model, 120, 0, 216, 120, 0, false)
     psi_constraint_test(model, constraint_keys)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_uc;)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_uc;)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 120, 0, 240, 120, 0, false)
 
     device_model = DeviceModel(ThermalStandard, ThermalStandardDispatch)
     c_sys14 = PSB.build_system(PSITestSystems, "c_sys14")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys14;)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys14;)
     mock_construct_device!(model, device_model)
     moi_tests(model, 120, 0, 120, 120, 0, false)
     psi_checkobjfun_test(model, GQEVF)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys14;)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys14;)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 120, 0, 144, 120, 0, false)
 end
@@ -775,22 +877,22 @@ end
     ]
     device_model = DeviceModel(ThermalStandard, ThermalStandardDispatch)
     c_sys5_uc = PSB.build_system(PSITestSystems, "c_sys5_uc")
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_uc;)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_uc;)
     mock_construct_device!(model, device_model)
     moi_tests(model, 240, 0, 336, 240, 0, false)
     psi_constraint_test(model, constraint_keys)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_uc;)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_uc;)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 240, 0, 360, 240, 0, false, 24)
 
     device_model = DeviceModel(ThermalStandard, ThermalStandardDispatch)
     c_sys14 = PSB.build_system(PSITestSystems, "c_sys14")
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys14;)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys14;)
     mock_construct_device!(model, device_model)
     moi_tests(model, 240, 0, 240, 240, 0, false)
     psi_checkobjfun_test(model, GQEVF)
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys14;)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys14;)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 240, 0, 264, 240, 0, false, 24)
 end
@@ -802,12 +904,12 @@ end
     ]
     device_model = DeviceModel(ThermalMultiStart, ThermalStandardDispatch)
     c_sys5_uc = PSB.build_system(PSITestSystems, "c_sys5_pglib")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_uc;)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_uc;)
     mock_construct_device!(model, device_model)
     moi_tests(model, 240, 0, 144, 48, 96, false)
     psi_constraint_test(model, constraint_keys)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_uc;)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_uc;)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 240, 0, 168, 48, 96, false)
 end
@@ -819,12 +921,12 @@ end
     ]
     device_model = DeviceModel(ThermalMultiStart, ThermalStandardDispatch)
     c_sys5_uc = PSB.build_system(PSITestSystems, "c_sys5_pglib")
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_uc;)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_uc;)
     mock_construct_device!(model, device_model)
     moi_tests(model, 288, 0, 192, 96, 96, false)
     psi_constraint_test(model, constraint_keys)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_uc;)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_uc;)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 288, 0, 216, 96, 96, false, 24)
 end
@@ -858,12 +960,12 @@ end
     ]
     device_model = DeviceModel(PSY.ThermalMultiStart, ThermalMultiStartUnitCommitment)
     c_sys5_pglib = PSB.build_system(PSITestSystems, "c_sys5_pglib")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_pglib;)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_pglib;)
     mock_construct_device!(model, device_model)
     moi_tests(model, 528, 0, 332, 62, 192, true)
     psi_constraint_test(model, constraint_keys)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_pglib;)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_pglib;)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 528, 0, 356, 62, 192, true)
 end
@@ -895,12 +997,12 @@ end
     ]
     device_model = DeviceModel(PSY.ThermalMultiStart, ThermalMultiStartUnitCommitment)
     c_sys5_pglib = PSB.build_system(PSITestSystems, "c_sys5_pglib")
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_pglib;)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_pglib;)
     mock_construct_device!(model, device_model)
     moi_tests(model, 576, 0, 380, 110, 192, true)
     psi_constraint_test(model, constraint_keys)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_pglib;)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_pglib;)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 576, 0, 404, 110, 192, true, 24)
 end
@@ -911,7 +1013,7 @@ end
     must_run = first(PSY.get_components(PSY.ThermalMultiStart, c_sys5_pglib))
     must_run_name = PSY.get_name(must_run)
     PSY.set_commitment_mode!(must_run, PSY.CommitmentModes.MUST_RUN)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_pglib)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_pglib)
     mock_construct_device!(model, device_model)
     container = IOM.get_optimization_container(model)
 
@@ -947,7 +1049,7 @@ end
 @testset "Thermal MultiStart UC ramp-down rows bound the decrease" begin
     device_model = DeviceModel(PSY.ThermalMultiStart, ThermalMultiStartUnitCommitment)
     c_sys5_pglib = PSB.build_system(PSITestSystems, "c_sys5_pglib")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_pglib)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_pglib)
     mock_construct_device!(model, device_model)
     container = IOM.get_optimization_container(model)
     minutes_per_period = Dates.value(Dates.Minute(IOM.get_resolution(container)))
@@ -972,11 +1074,11 @@ end
 @testset "Thermal Standard with Compact UC and DC - PF" begin
     device_model = DeviceModel(PSY.ThermalStandard, ThermalCompactUnitCommitment)
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(model, device_model)
     moi_tests(model, 480, 0, 480, 120, 120, true)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 480, 0, 504, 120, 120, true)
 end
@@ -984,11 +1086,11 @@ end
 @testset "Thermal MultiStart with Compact UC and DC - PF" begin
     device_model = DeviceModel(PSY.ThermalMultiStart, ThermalCompactUnitCommitment)
     c_sys5_pglib = PSB.build_system(PSITestSystems, "c_sys5_pglib")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_pglib;)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_pglib;)
     mock_construct_device!(model, device_model)
     moi_tests(model, 384, 0, 240, 48, 144, true)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_pglib;)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_pglib;)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 384, 0, 264, 48, 144, true)
 end
@@ -996,11 +1098,11 @@ end
 @testset "Thermal Standard with Compact UC and AC - PF" begin
     device_model = DeviceModel(PSY.ThermalStandard, ThermalCompactUnitCommitment)
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5)
     mock_construct_device!(model, device_model)
     moi_tests(model, 600, 0, 600, 240, 120, true)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 600, 0, 624, 240, 120, true, 24)
 end
@@ -1008,11 +1110,11 @@ end
 @testset "Thermal MultiStart with Compact UC and AC - PF" begin
     device_model = DeviceModel(PSY.ThermalMultiStart, ThermalCompactUnitCommitment)
     c_sys5_pglib = PSB.build_system(PSITestSystems, "c_sys5_pglib")
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_pglib;)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_pglib;)
     mock_construct_device!(model, device_model)
     moi_tests(model, 432, 0, 288, 96, 144, true)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_pglib;)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_pglib;)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 432, 0, 312, 96, 144, true, 24)
 end
@@ -1021,11 +1123,11 @@ end
 @testset "Thermal Standard with Compact UC and DC - PF" begin
     device_model = DeviceModel(PSY.ThermalStandard, ThermalBasicCompactUnitCommitment)
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(model, device_model)
     moi_tests(model, 480, 0, 240, 120, 120, true)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 480, 0, 264, 120, 120, true)
 end
@@ -1033,11 +1135,11 @@ end
 @testset "Thermal MultiStart with Compact UC and DC - PF" begin
     device_model = DeviceModel(PSY.ThermalMultiStart, ThermalBasicCompactUnitCommitment)
     c_sys5_pglib = PSB.build_system(PSITestSystems, "c_sys5_pglib")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_pglib;)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_pglib;)
     mock_construct_device!(model, device_model)
     moi_tests(model, 384, 0, 96, 48, 144, true)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_pglib;)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_pglib;)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 384, 0, 120, 48, 144, true)
 end
@@ -1045,11 +1147,11 @@ end
 @testset "Thermal Standard with Compact UC and AC - PF" begin
     device_model = DeviceModel(PSY.ThermalStandard, ThermalBasicCompactUnitCommitment)
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5)
     mock_construct_device!(model, device_model)
     moi_tests(model, 600, 0, 360, 240, 120, true)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 600, 0, 384, 240, 120, true, 24)
 end
@@ -1057,11 +1159,11 @@ end
 @testset "Thermal MultiStart with Compact UC and AC - PF" begin
     device_model = DeviceModel(PSY.ThermalMultiStart, ThermalBasicCompactUnitCommitment)
     c_sys5_pglib = PSB.build_system(PSITestSystems, "c_sys5_pglib")
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_pglib;)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_pglib;)
     mock_construct_device!(model, device_model)
     moi_tests(model, 432, 0, 144, 96, 144, true)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_pglib;)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_pglib;)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 432, 0, 168, 96, 144, true, 24)
 end
@@ -1070,11 +1172,11 @@ end
 @testset "Thermal Standard with Compact Dispatch and DC - PF" begin
     device_model = DeviceModel(PSY.ThermalStandard, ThermalCompactDispatch)
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
     moi_tests(model, 245, 0, 168, 120, 0, false)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(
         model,
         device_model;
@@ -1087,11 +1189,11 @@ end
 @testset "Thermal MultiStart with Compact Dispatch and DC - PF" begin
     device_model = DeviceModel(PSY.ThermalMultiStart, ThermalCompactDispatch)
     c_sys5_pglib = PSB.build_system(PSITestSystems, "c_sys5_pglib")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_pglib)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_pglib)
     mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
     moi_tests(model, 290, 0, 144, 48, 96, false)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_pglib)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_pglib)
     mock_construct_device!(
         model,
         device_model;
@@ -1104,11 +1206,11 @@ end
 @testset "Thermal Standard with Compact Dispatch and AC - PF" begin
     device_model = DeviceModel(PSY.ThermalStandard, ThermalCompactDispatch)
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5)
     mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
     moi_tests(model, 365, 0, 288, 240, 0, false)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5)
     mock_construct_device!(
         model,
         device_model;
@@ -1121,11 +1223,11 @@ end
 @testset "Thermal MultiStart with Compact Dispatch and AC - PF" begin
     device_model = DeviceModel(PSY.ThermalMultiStart, ThermalCompactDispatch)
     c_sys5_pglib = PSB.build_system(PSITestSystems, "c_sys5_pglib")
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_pglib)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_pglib)
     mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
     moi_tests(model, 338, 0, 192, 96, 96, false)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_pglib)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_pglib)
     mock_construct_device!(
         model,
         device_model;
@@ -1139,7 +1241,7 @@ end
 
 @testset "Solving ED with CopperPlate for testing Ramping Constraints" begin
     ramp_test_sys = PSB.build_system(PSITestSystems, "c_ramp_test")
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, ThermalStandard, ThermalStandardDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     ED = DecisionModel(
@@ -1176,10 +1278,10 @@ end
     c_sys5_dc = PSB.build_system(PSITestSystems, "c_sys5_dc")
     systems = [c_sys5, c_sys5_dc]
     networks = [
-        DCPNetworkModel,
-        NFANetworkModel,
-        PTDFNetworkModel,
-        CopperPlateNetworkModel,
+        DCPNetwork,
+        NFANetwork,
+        PTDFNetwork,
+        CopperPlateNetwork,
     ]
     commitment_models = [ThermalStandardUnitCommitment, ThermalCompactUnitCommitment]
 
@@ -1214,10 +1316,10 @@ end
     IOM.attach_feedforward!(device_model, ff_sc)
     IOM.attach_feedforward!(device_model, ff_ub)
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
     moi_tests(model, 365, 0, 288, 120, 0, false)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(
         model,
         device_model;
@@ -1244,10 +1346,10 @@ end
     IOM.attach_feedforward!(device_model, ff_sc)
     IOM.attach_feedforward!(device_model, ff_ub)
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
     moi_tests(model, 360, 0, 240, 120, 0, false)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(
         model,
         device_model;
@@ -1274,10 +1376,10 @@ end
     IOM.attach_feedforward!(device_model, ff_sc)
     IOM.attach_feedforward!(device_model, ff_ub)
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
     moi_tests(model, 365, 0, 264, 144, 0, false)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(
         model,
         device_model;
@@ -1304,10 +1406,10 @@ end
     IOM.attach_feedforward!(device_model, ff_sc)
     IOM.attach_feedforward!(device_model, ff_ub)
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5_pglib")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
     moi_tests(model, 338, 0, 192, 48, 96, false)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(
         model,
         device_model;
@@ -1334,10 +1436,10 @@ end
     IOM.attach_feedforward!(device_model, ff_sc)
     IOM.attach_feedforward!(device_model, ff_ub)
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5_pglib")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
     moi_tests(model, 336, 0, 96, 48, 96, false)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(
         model,
         device_model;
@@ -1366,10 +1468,10 @@ end
     IOM.attach_feedforward!(device_model, ff_sc)
     IOM.attach_feedforward!(device_model, ff_ub)
     c_sys5 = PSB.build_system(PSITestSystems, "c_sys5_pglib")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
     moi_tests(model, 338, 0, 144, 96, 96, false)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5)
     mock_construct_device!(
     model,
     device_model;
@@ -1382,7 +1484,7 @@ end =#
 @testset "Test Must Run ThermalGen" begin
     sys_5 = build_system(PSITestSystems, "c_sys5_uc")
     template_uc =
-        PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+        PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
     set_device_model!(template_uc, ThermalStandard, ThermalStandardUnitCommitment)
     #set_device_model!(template_uc, RenewableDispatch, FixedOutput)
     set_device_model!(template_uc, PowerLoad, StaticPowerLoad)
@@ -1452,7 +1554,7 @@ end
 
     model = DecisionModel(
         MockOperationProblem,
-        DCPNetworkModel,
+        DCPNetwork,
         c_sys5)
 
     mock_construct_device!(model, device_model)
@@ -1470,7 +1572,7 @@ end
     psi_checkobjfun_test(model, GAEVF)
     model = DecisionModel(
         MockOperationProblem,
-        DCPNetworkModel,
+        DCPNetwork,
         c_sys5)
 
     mock_construct_device!(model, device_model; add_event_model = true)
@@ -1483,7 +1585,7 @@ end
 
     template = PowerOperationsProblemTemplate(
         NetworkModel(
-            CopperPlateNetworkModel;
+            CopperPlateNetwork;
             duals = [CopperPlateBalanceConstraint],
         ),
     )
@@ -1571,7 +1673,7 @@ end =#
 
     template = PowerOperationsProblemTemplate(
         NetworkModel(
-            CopperPlateNetworkModel;
+            CopperPlateNetwork;
             duals = [CopperPlateBalanceConstraint],
         ),
     )
@@ -1647,14 +1749,14 @@ end =#
         DeviceModel(ThermalStandard, ThermalStandardUnitCommitment; use_slacks = true)
 
     c_sys5_uc = PSB.build_system(PSITestSystems, "c_sys5_uc")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_uc)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_uc)
     mock_construct_device!(model, device_model)
     moi_tests(model, 720, 0, 480, 120, 120, true)
     psi_constraint_test(model, uc_constraint_keys)
     psi_checkbinvar_test(model, bin_variable_keys)
     psi_checkobjfun_test(model, GAEVF)
     psi_aux_variable_test(model, aux_variables_keys)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_uc)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_uc)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 720, 0, 504, 120, 120, true)
 
@@ -1662,12 +1764,12 @@ end =#
         DeviceModel(ThermalStandard, ThermalStandardUnitCommitment; use_slacks = true)
 
     c_sys14 = PSB.build_system(PSITestSystems, "c_sys14")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys14)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys14)
     mock_construct_device!(model, device_model)
     moi_tests(model, 720, 0, 240, 120, 120, true)
     psi_checkbinvar_test(model, bin_variable_keys)
     psi_checkobjfun_test(model, GQEVF)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys14)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys14)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 720, 0, 264, 120, 120, true)
 
@@ -1680,23 +1782,23 @@ end =#
     ]
 
     c_sys5_uc = PSB.build_system(PSITestSystems, "c_sys5_uc")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_uc)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_uc)
     mock_construct_device!(model, device_model)
     moi_tests(model, 360, 0, 216, 120, 0, false)
     psi_constraint_test(model, uc_constraint_keys)
     psi_checkobjfun_test(model, GAEVF)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_uc)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_uc)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 360, 0, 240, 120, 0, false)
 
     device_model =
         DeviceModel(ThermalStandard, ThermalStandardDispatch; use_slacks = true)
     c_sys14 = PSB.build_system(PSITestSystems, "c_sys14")
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys14)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys14)
     mock_construct_device!(model, device_model)
     moi_tests(model, 360, 0, 120, 120, 0, false)
     psi_checkobjfun_test(model, GQEVF)
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys14)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys14)
     mock_construct_device!(model, device_model; add_event_model = true)
     moi_tests(model, 360, 0, 144, 120, 0, false)
 end
@@ -1704,7 +1806,7 @@ end
 @testset "ThermalDispatchNoMin with PWL Costs" begin
     sys = build_system(PSISystems, "modified_RTS_GMLC_DA_sys")
 
-    template = PowerOperationsProblemTemplate(NetworkModel(PTDFNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(PTDFNetwork))
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, Line, StaticBranchBounds)
     set_device_model!(template, TwoWindingTransformer, StaticBranchBounds)
@@ -1754,7 +1856,7 @@ end
     for formulation in (ThermalCompactUnitCommitment, ThermalBasicCompactUnitCommitment)
         device_model = DeviceModel(PSY.ThermalStandard, formulation)
         c_sys5 = PSB.build_system(PSITestSystems, "c_sys5")
-        model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5)
+        model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5)
         mock_construct_device!(model, device_model)
 
         container = IOM.get_optimization_container(model)
@@ -1772,7 +1874,7 @@ end
 end
 
 @testset "ThermalGen FixedOutput builds on active-power and AC networks" begin
-    for network_formulation in (DCPNetworkModel, ACPNetworkModel)
+    for network_formulation in (DCPNetwork, ACPNetwork)
         c_sys5_uc = PSB.build_system(PSITestSystems, "c_sys5_uc")
         # thermal units carry no time series; FixedOutput is driven by max_active_power
         forecast = PSY.get_time_series(
@@ -1836,7 +1938,7 @@ function _solve_uc_objective(
     optimizer = JuMP.optimizer_with_attributes(
         HiGHS.Optimizer, "mip_rel_gap" => 0.0, "log_to_console" => false,
     )
-    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
     set_device_model!(template, DeviceModel(ThermalStandard, F; use_slacks = use_slacks))
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     model = DecisionModel(template, sys; optimizer = optimizer, initialize_model = false)
@@ -1898,7 +2000,7 @@ function _mock_container(
     sys::PSY.System,
     device_type::Type{<:PSY.Device},
     formulation::Type{<:AbstractDeviceFormulation};
-    network = DCPNetworkModel,
+    network = DCPNetwork,
     kwargs...,
 )
     model = DecisionModel(MockOperationProblem, network, sys)
@@ -1953,7 +2055,7 @@ end
         ThermalCompactUnitCommitment;
         time_series_names = Dict(ActivePowerTimeSeriesParameter => "max_active_power"),
     )
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
     mock_construct_device!(model, device_model)
     container = IOM.get_optimization_container(model)
     con = IOM.get_constraint(
@@ -1991,7 +2093,7 @@ end
             affected_values = [PowerAboveMinimumVariable],
         ),
     )
-    model = DecisionModel(MockOperationProblem, PTDFNetworkModel, c_sys5)
+    model = DecisionModel(MockOperationProblem, PTDFNetwork, c_sys5)
     mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
     balance = IOM.get_expression(
         IOM.get_optimization_container(model), ActivePowerBalance, PSY.System,
@@ -2002,7 +2104,7 @@ end
     # AreaPTDF, no feedforward.
     sys = PSB.build_system(PSB.PSISystems, "two_area_pjm_DA")
     transform_single_time_series!(sys, Hour(24), Hour(1))
-    template = get_thermal_dispatch_template_network(NetworkModel(AreaPTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(AreaPTDFNetwork))
     set_device_model!(template, ThermalStandard, ThermalCompactDispatch)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -2039,7 +2141,7 @@ end
         unit,
         (startup = 0.5 * p_min * u"SU", shutdown = 0.5 * p_min * u"SU"),
     )
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
     @test_throws IS.ConflictingInputsError mock_construct_device!(
         model, DeviceModel(ThermalMultiStart, ThermalMultiStartUnitCommitment),
     )
@@ -2286,7 +2388,7 @@ end
         PSY.get_name(device) == "Solitude" && continue
         PSY.add_time_series!(c_sys5_uc, device, forecast)
     end
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, c_sys5_uc)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, c_sys5_uc)
     err = try
         mock_construct_device!(model, DeviceModel(PSY.ThermalStandard, FixedOutput))
         nothing
@@ -2310,7 +2412,7 @@ end
     unit = first(PSY.get_components(PSY.ThermalStandard, c_sys5_uc))
 
     # No reactive series by default, so FixedOutput injects no reactive power.
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_uc)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_uc)
     @test_logs (:warn, r"inject no reactive power") match_mode = :any mock_construct_device!(
         model,
         DeviceModel(PSY.ThermalStandard, FixedOutput),
@@ -2331,7 +2433,7 @@ end
             ReactivePowerTimeSeriesParameter => "max_active_power",
         ),
     )
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_uc)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_uc)
     mock_construct_device!(model, device_model)
     mult = IOM.get_parameter_multiplier_array(
         IOM.get_optimization_container(model),
@@ -2350,7 +2452,7 @@ end
     sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
     must_run = PSY.get_component(PSY.ThermalStandard, sys, "Alta")
     PSY.set_commitment_mode!(must_run, PSY.CommitmentModes.MUST_RUN)
-    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
     set_device_model!(template, ThermalStandard, ThermalStandardUnitCommitment)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     model = DecisionModel(
@@ -2400,7 +2502,7 @@ end
 end
 
 @testset "Thermal dispatch registers requested device duals on every network" begin
-    for network in (CopperPlateNetworkModel, ACPNetworkModel)
+    for network in (CopperPlateNetwork, ACPNetwork)
         sys = PSB.build_system(PSITestSystems, "c_sys5")
         template = get_thermal_dispatch_template_network(network)
         set_device_model!(

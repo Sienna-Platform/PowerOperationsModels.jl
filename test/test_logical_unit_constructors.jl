@@ -11,7 +11,7 @@ end
             (LogicalUnitBasicCommitment, ThermalBasicUnitCommitment),
             (LogicalUnitStandardCommitment, ThermalStandardUnitCommitment),
         ),
-        network in (CopperPlateNetworkModel, PTDFNetworkModel)
+        network in (CopperPlateNetwork, PTDFNetwork)
 
         thermal = PSB.build_system(PSITestSystems, "c_sys5_uc")
         logical = replace_thermals_with_logical_units!(
@@ -38,7 +38,7 @@ end
         logical,
         PSY.LogicalGenerationUnit,
         LogicalUnitStandardCommitment,
-        CopperPlateNetworkModel,
+        CopperPlateNetwork,
     )
     @test _objective(model) ≈ thermal_objective(thermal, ThermalStandardUnitCommitment) rtol =
         1e-6
@@ -69,7 +69,7 @@ end
         names = ("Alta", "Brighton"),
     )
     @test length(PSY.get_components(PSY.LogicalGenerationUnit, sys)) == 2
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_device_model!(template, ThermalStandard, ThermalStandardUnitCommitment)
     set_device_model!(template, PSY.LogicalGenerationUnit, LogicalUnitStandardCommitment)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
@@ -89,7 +89,7 @@ end
     logical = replace_thermals_with_logical_units!(
         PSB.build_system(PSITestSystems, "c_sys5_uc"),
     )
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     delete!(IOM.get_device_models(template), :ThermalStandard)
     set_device_model!(template, PSY.LogicalGenerationUnit, ThermalStandardUnitCommitment)
     model = DecisionModel(
@@ -132,7 +132,7 @@ function ramp_rows(model)
 end
 
 @testset "Logical unit basic dispatch matches its thermal twin" begin
-    for network in (CopperPlateNetworkModel, PTDFNetworkModel)
+    for network in (CopperPlateNetwork, PTDFNetwork)
         thermal = PSB.build_system(PSITestSystems, "c_sys5_uc")
         logical = replace_thermals_with_logical_units!(
             PSB.build_system(PSITestSystems, "c_sys5_uc"),
@@ -144,7 +144,7 @@ end
 
 # c_sys5, not c_sys5_uc: the thermal ThermalStandardDispatch twin is infeasible on c_sys5_uc.
 @testset "Logical standard dispatch with binding ramps matches its thermal twin" begin
-    for network in (CopperPlateNetworkModel, PTDFNetworkModel)
+    for network in (CopperPlateNetwork, PTDFNetwork)
         unramped = PSB.build_system(PSITestSystems, "c_sys5")
         for d in PSY.get_components(PSY.ThermalStandard, unramped)
             PSY.set_ramp_limits!(d, nothing)
@@ -191,7 +191,7 @@ end
         logical,
         PSY.LogicalGenerationUnit,
         LogicalUnitStandardDispatch,
-        CopperPlateNetworkModel,
+        CopperPlateNetwork,
     )
     @test _objective(model) ≈
           thermal_objective(thermal, ThermalStandardDispatch) rtol = 1e-6
@@ -217,7 +217,7 @@ end
         logical,
         PSY.LogicalGenerationUnit,
         LogicalUnitStandardCommitment,
-        CopperPlateNetworkModel,
+        CopperPlateNetwork,
     )
     @test haskey(
         IOM.get_variables(IOM.get_optimization_container(model)),
@@ -250,9 +250,9 @@ end
     )
         thermal = market_bid_system("Park City"; case)
         logical = replace_thermals_with_logical_units!(deepcopy(thermal))
-        t_model = solved_model(thermal, PSY.ThermalStandard, tf, CopperPlateNetworkModel)
+        t_model = solved_model(thermal, PSY.ThermalStandard, tf, CopperPlateNetwork)
         l_model =
-            solved_model(logical, PSY.LogicalGenerationUnit, lf, CopperPlateNetworkModel)
+            solved_model(logical, PSY.LogicalGenerationUnit, lf, CopperPlateNetwork)
         @test blocks_cover_power_above_min(
             t_model,
             thermal,
@@ -268,7 +268,7 @@ end
         @test _objective(l_model) ≈ _objective(t_model) rtol = 1e-6
     end
     # ThermalDispatchNoMin has no constant p_min offset to use, so it still fails to build.
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_device_model!(template, PSY.ThermalStandard, ThermalDispatchNoMin)
     model =
         DecisionModel(template, market_bid_system("Park City"); optimizer = TWIN_OPTIMIZER)
@@ -308,7 +308,7 @@ end
         (LogicalUnitBasicDispatch, ThermalBasicDispatch),
     )
         model =
-            solved_model(logical, PSY.LogicalGenerationUnit, lf, CopperPlateNetworkModel)
+            solved_model(logical, PSY.LogicalGenerationUnit, lf, CopperPlateNetwork)
         power = IOM.get_variable(
             IOM.get_optimization_container(model),
             ActivePowerVariable,
@@ -329,7 +329,7 @@ end
         T == PSY.LogicalGenerationUnit && replace_thermals_with_logical_units!(sys)
         dir = mktempdir()
         model = solved_model(
-            sys, T, F, CopperPlateNetworkModel;
+            sys, T, F, CopperPlateNetwork;
             output_dir = dir, initialize_model = false,
         )
         starts = IOM.get_variable(IOM.get_optimization_container(model), StartVariable, T)
@@ -387,7 +387,7 @@ end
         logical,
         PSY.LogicalGenerationUnit,
         lf,
-        CopperPlateNetworkModel;
+        CopperPlateNetwork;
         time_series_names = ts_names(PSY.LogicalGenerationUnit, lf),
     )
     @test haskey(
@@ -418,7 +418,7 @@ end
             PSY.get_name.(PSY.get_services(twin)),
         )
     end
-    net = CopperPlateNetworkModel
+    net = CopperPlateNetwork
     t_model = solved_model(
         thermal, PSY.ThermalStandard, ThermalStandardUnitCommitment, net;
         services = reserves,
@@ -480,7 +480,7 @@ end
             thermal,
             PSY.ThermalStandard,
             tf,
-            CopperPlateNetworkModel;
+            CopperPlateNetwork;
             services,
         )
         l_model =
@@ -488,7 +488,7 @@ end
                 logical,
                 PSY.LogicalGenerationUnit,
                 lf,
-                CopperPlateNetworkModel;
+                CopperPlateNetwork;
                 services,
             )
         blocks = IOM.get_variable(
@@ -523,7 +523,7 @@ end
             thermal,
             PSY.ThermalStandard,
             tf,
-            CopperPlateNetworkModel;
+            CopperPlateNetwork;
             services,
         )
         l_model =
@@ -531,7 +531,7 @@ end
                 logical,
                 PSY.LogicalGenerationUnit,
                 lf,
-                CopperPlateNetworkModel;
+                CopperPlateNetwork;
                 services,
             )
         container = IOM.get_optimization_container(l_model)
@@ -562,7 +562,7 @@ function built_model(
     sys,
     ::Type{T},
     ::Type{F};
-    network = CopperPlateNetworkModel,
+    network = CopperPlateNetwork,
     initialize_model = true,
     kw...,
 ) where {T, F}
@@ -604,14 +604,17 @@ end
     ) rtol = 1e-6
 end
 
-# Alta's quadratic and linear fuel coefficients in the first step.
+# Alta's quadratic, linear and no-load fuel coefficients in the first step.
 function alta_fuel_terms(curve, ::Type{T}, ::Type{F}; logical::Bool) where {T, F}
     c = IOM.get_optimization_container(
         built_model(fuel_curve_system(curve; logical), T, F; initialize_model = false),
     )
     expr = IOM.get_expression(c, FuelConsumptionExpression, T)["Alta", 1]
     p = IOM.get_variable(c, ActivePowerVariable, T)["Alta", 1]
-    return (JuMP.coefficient(expr, p, p), JuMP.coefficient(expr, p))
+    on = IOM.get_variable(c, OnVariable, T)["Alta", 1]
+    return (
+        JuMP.coefficient(expr, p, p), JuMP.coefficient(expr, p), JuMP.coefficient(expr, on),
+    )
 end
 
 # Quadratic costs make the commitment an MIQP, which HiGHS cannot initialize or solve, so
@@ -625,7 +628,16 @@ end
         curve, PSY.LogicalGenerationUnit, LogicalUnitStandardCommitment; logical = true,
     )
     @test logical[1] > 0.0
+    @test logical[3] ≈ 3.0
     @test all(logical .≈ thermal)
+end
+
+@testset "The no-load fuel of a linear curve on a logical unit follows its commitment" begin
+    logical = alta_fuel_terms(
+        PSY.LinearCurve(1.0, 3.0), PSY.LogicalGenerationUnit,
+        LogicalUnitStandardCommitment; logical = true,
+    )
+    @test logical[3] ≈ 3.0
 end
 
 @testset "A logical unit with a HEAT energy input curve is refused" begin
@@ -634,7 +646,7 @@ end
         logical = true,
         energy_input_type = PSY.EnergyInputType.HEAT,
     )
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     delete!(IOM.get_device_models(template), :ThermalStandard)
     set_device_model!(
         template, DeviceModel(PSY.LogicalGenerationUnit, LogicalUnitStandardCommitment),
@@ -654,7 +666,7 @@ end
         logical = true,
         energy_input_cost_units = u"USD/GJ",
     )
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     delete!(IOM.get_device_models(template), :ThermalStandard)
     set_device_model!(
         template, DeviceModel(PSY.LogicalGenerationUnit, LogicalUnitStandardCommitment),
@@ -727,7 +739,7 @@ end
                 affected_values = [ActivePowerVariable],
             ),
         )
-        template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+        template = get_thermal_dispatch_template_network(CopperPlateNetwork)
         delete!(IOM.get_device_models(template), :ThermalStandard)
         set_device_model!(template, device_model)
         model = DecisionModel(template, sys; optimizer = TWIN_OPTIMIZER)

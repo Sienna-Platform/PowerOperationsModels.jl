@@ -288,7 +288,7 @@ end
 
 "The system balance a bus belongs to: its area under an area model, else its subnetwork."
 function balance_region(
-    network_model::NetworkModel{<:AbstractNetworkModel},
+    network_model::NetworkModel{<:AbstractNetworkFormulation},
     bus::PSY.ACBus,
 )
     number = PNM.get_mapped_bus_number(get_network_reduction(network_model), bus)
@@ -303,9 +303,9 @@ function balance_region(
         ),
     )
 end
-balance_region(::NetworkModel{AreaBalanceNetworkModel}, bus::PSY.ACBus) =
+balance_region(::NetworkModel{AreaBalanceNetwork}, bus::PSY.ACBus) =
     PSY.get_name(PSY.get_area(bus))
-balance_region(::NetworkModel{AreaPTDFNetworkModel}, bus::PSY.ACBus) =
+balance_region(::NetworkModel{AreaPTDFNetwork}, bus::PSY.ACBus) =
     PSY.get_name(PSY.get_area(bus))
 
 """
@@ -318,7 +318,7 @@ function check_members_in_region(
     plant::PSY.HybridPowerPlant,
     bus::PSY.ACBus,
     members::Vector,
-) where {T <: AbstractNetworkModel}
+) where {T <: AbstractNetworkFormulation}
     region = balance_region(network_model, bus)
     for member in members
         member_bus = PSY.get_bus(member)
@@ -350,7 +350,7 @@ end
 function check_plant_reactive_limits(
     ::NetworkModel{T},
     plant::PSY.HybridPowerPlant,
-) where {T <: AbstractNetworkModel}
+) where {T <: AbstractNetworkFormulation}
     limits = PSY.get_reactive_power_limits(plant)
     if network_has_reactive_power(T) && !isnothing(limits)
         throw(
@@ -363,6 +363,48 @@ function check_plant_reactive_limits(
         )
     end
     return
+end
+
+"""
+Add the plant's balance contribution row, which carries its net flow to the power flow.
+`add_balance_contribution_expressions!` calls it only when an evaluator needs it.
+"""
+function _add_plant_balance_contribution_expressions!(
+    container::OptimizationContainer,
+    ::HybridPlantModel,
+    sys::PSY.System,
+)
+    plants = sorted_hybrid_plants(sys)
+    if isempty(plants)
+        return
+    end
+    add_expression_container!(
+        container,
+        ActivePowerBalanceContribution,
+        PSY.HybridPowerPlant,
+        PSY.get_name.(plants),
+        get_time_steps(container),
+    )
+    return
+end
+
+"""
+The balance entries of the plant's net flow at `bus`, plus the plant's balance contribution
+row when the container has one.
+"""
+function _plant_balance_targets(
+    container::OptimizationContainer,
+    network_model::NetworkModel,
+    plant::PSY.HybridPowerPlant,
+    bus::PSY.ACBus,
+)
+    P = PSY.HybridPowerPlant
+    targets = _bus_balance_targets(container, ActivePowerBalance, network_model, bus)
+    if has_container_key(container, ActivePowerBalanceContribution, P)
+        contribution = get_expression(container, ActivePowerBalanceContribution, P)
+        return (targets..., (contribution, PSY.get_name(plant)))
+    end
+    return targets
 end
 
 """
@@ -384,8 +426,7 @@ function move_injections_to_interconnection!(
         bus = PSY.get_bus(plant)
         check_plant_reactive_limits(network_model, plant)
         check_members_in_region(network_model, plant, bus, hybrid_members(sys, plant))
-        plant_targets =
-            _bus_balance_targets(container, ActivePowerBalance, network_model, bus)
+        plant_targets = _plant_balance_targets(container, network_model, plant, bus)
         for t in get_time_steps(container)
             _apply_term_to_targets!(plant_targets, p_out[name, t], 1.0, t)
             _apply_term_to_targets!(plant_targets, p_in[name, t], -1.0, t)

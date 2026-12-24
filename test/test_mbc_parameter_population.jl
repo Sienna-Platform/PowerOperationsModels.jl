@@ -318,7 +318,7 @@ end
     )
 
     devs = collect(PSY.get_components(PSY.Source, sys))
-    iec_model = IOM.DeviceModel(PSY.Source, POM.ImportExportSourceModel)
+    iec_model = IOM.DeviceModel(PSY.Source, POM.ImportExportSourceDispatch)
 
     # incremental → import slopes [5, 10]
     cont_incr = _pp_build_container(sys, 1:3)

@@ -513,7 +513,7 @@ function _build_shiftable_load_system(; prepare! = (_, _) -> nothing)
         PSB.build_system(PSITestSystems, "c_sys5_il"; add_single_time_series = true),
     )
 
-    # AreaBalanceNetworkModel/AreaPTDFNetworkModel require at least one Area; c_sys5_il
+    # AreaBalanceNetwork/AreaPTDFNetwork require at least one Area; c_sys5_il
     # ships with none.
     area = PSY.Area(; name = "area1", input_basis = u"CU")
     PSY.add_component!(c_sys5_il, area)
@@ -715,3 +715,6 @@ function add_identical_hydro_units!(sys::PSY.System; n::Int = 2, plant_name = "d
     end
     return units
 end
+
+_static_cost(curve) = PSY.ThermalGenerationCost(;
+    variable_operation_cost = curve, fixed = 0.0, start_up = 0.0, shut_down = 0.0)
