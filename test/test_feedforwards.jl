@@ -571,13 +571,50 @@ end
             "$(nameof(ActivePowerVariable))_ub",
         ),
     )
-    time_steps = JuMP.axes(con_ub)[2]
-    ix = con_ub.lookup[1][must_run_name]
-    for t in time_steps
-        @test !isassigned(con_ub.data, ix, t)
-    end
+    @test must_run_name ∉ JuMP.axes(con_ub)[1]
+    @test all(i -> isassigned(con_ub.data, i), eachindex(con_ub.data))
 
     PSY.set_commitment_mode!(must_run_unit, PSY.CommitmentModes.COMMITTED)
+end
+
+@testset "SemiContinuousFeedforward constraint with a must-run unit has duals and indices" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"))
+    must_run_unit = first(PSY.get_components(PSY.ThermalStandard, sys))
+    must_run_name = PSY.get_name(must_run_unit)
+    PSY.set_commitment_mode!(must_run_unit, PSY.CommitmentModes.MUST_RUN)
+    device_model = DeviceModel(
+        PSY.ThermalStandard,
+        ThermalBasicDispatch;
+        duals = [FeedforwardSemiContinuousConstraint],
+    )
+    attach_feedforward!(
+        device_model,
+        SemiContinuousFeedforward(;
+            component_type = PSY.ThermalStandard,
+            source = OnVariable,
+            affected_values = [ActivePowerVariable],
+        ),
+    )
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
+    set_device_model!(template, device_model)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    container = IOM.get_optimization_container(model)
+    for meta in ("ActivePowerVariable_lb", "ActivePowerVariable_ub")
+        key = IOM.ConstraintKey(
+            FeedforwardSemiContinuousConstraint,
+            PSY.ThermalStandard,
+            meta,
+        )
+        con = IOM.get_constraint(container, key)
+        @test must_run_name ∉ JuMP.axes(con)[1]
+        @test all(isfinite, JuMP.dual.(con))
+    end
+    @test length(IOM.get_all_constraint_index(model)) ==
+          sum(length, values(IOM.get_constraints(container)))
 end
 
 # POM leaves must-run units out of the `OnStatusParameter` container; this covers the

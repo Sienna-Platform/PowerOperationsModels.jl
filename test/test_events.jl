@@ -943,3 +943,48 @@ end
     @test JuMP.coefficient(row.func, status[name, 1]) ≈
           get_active_power_limits(unit, u"SU").min
 end
+
+# The outage scales the minimum of a unit that has no commitment variable to switch it off:
+# `p >= Pmin * status` in one lower row, with no positive lower bound left on the variable.
+@testset "An outage scales the minimum of $(name), recurrent = $(recurrent)" for name in [
+        c.name for c in outage_zero_output_cases() if hasproperty(c, :minimum)
+    ],
+    recurrent in (true, false)
+
+    # A fresh case each time: a device model keeps the event model attached to it.
+    case = only(filter(c -> c.name == name, outage_zero_output_cases()))
+    container, sys = mock_event_container(
+        case.device_model,
+        case.network;
+        sys = case.build_sys(),
+        recurrent = recurrent,
+    )
+    device_name = outaged_name(container, case.dtype)
+    pmin =
+        PSY.get_active_power_limits(
+            PSY.get_component(case.dtype, sys, device_name),
+            u"SU",
+        ).min
+    @test pmin > 0.0
+    lower = IOM.get_constraint(
+        container,
+        ActivePowerVariableLimitsConstraint,
+        case.dtype,
+        "lb",
+    )
+    status = IOM.get_parameter_array(container, AvailableStatusParameter(), case.dtype)
+    power = IOM.get_variable(container, ActivePowerVariable, case.dtype)
+    for t in IOM.get_time_steps(container)
+        @test !JuMP.has_lower_bound(power[device_name, t]) ||
+              JuMP.lower_bound(power[device_name, t]) <= 0.0
+        if recurrent
+            @test JuMP.normalized_coefficient(
+                lower[device_name, t],
+                status[device_name, t],
+            ) ≈ -pmin
+            @test JuMP.normalized_rhs(lower[device_name, t]) ≈ 0.0
+        else
+            @test JuMP.normalized_rhs(lower[device_name, t]) ≈ pmin
+        end
+    end
+end
