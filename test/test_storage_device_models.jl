@@ -1649,7 +1649,7 @@ end
             ),
         ),
     )
-    model = DecisionModel(MockOperationProblem, DCPNetworkModel, sys)
+    model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
     mock_construct_devices!(model, models)
     container = IOM.get_optimization_container(model)
     IOM.set_resolution!(IOM.get_settings(container), Second(90))
