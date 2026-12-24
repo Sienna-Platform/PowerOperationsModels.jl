@@ -176,7 +176,7 @@ function _flow_entry_name(
         PNM.get_component_to_reduction_name_map(get_branch_catalog(network_model), T)
     haskey(entry_names, name) || throw(
         IS.ConflictingInputsError(
-            "Monitored component $name ($T) is not in the network, or the branch or one of its endpoint buses is unavailable.",
+            "Monitored component $name ($T) is not in the network. A likely cause is an open switch.",
         ),
     )
     return entry_names[name]
@@ -211,6 +211,7 @@ function _monitored_components(
     network_model::NetworkModel,
 )
     monitored_components = Dict{Int, Dict{DataType, Set{String}}}()
+    unavailable_counts = Dict{Int, Int}()
     for (outage_id, outage) in outages
         monitored = Dict{DataType, Set{String}}()
         for component_uuid in PSY.get_monitored_components(outage)
@@ -222,7 +223,16 @@ function _monitored_components(
                     LOG_GROUP_SERVICE_CONSTUCTORS
                 continue
             end
-            for (monitored_name, _) in _monitored_entries(component)
+            if !PSY.get_available(component)
+                unavailable_counts[outage_id] = get(unavailable_counts, outage_id, 0) + 1
+                continue
+            end
+            for (monitored_name, available) in _monitored_entries(component)
+                if !available
+                    unavailable_counts[outage_id] =
+                        get(unavailable_counts, outage_id, 0) + 1
+                    continue
+                end
                 entry_name = _flow_entry_name(network_model, T, monitored_name)
                 if _monitored_is_modeled(container, T, entry_name, network_model)
                     push!(get!(Set{String}, monitored, T), entry_name)
@@ -234,6 +244,7 @@ function _monitored_components(
         end
         monitored_components[outage_id] = monitored
     end
+    _warn_unavailable_monitored_components(unavailable_counts)
     return monitored_components
 end
 
@@ -713,6 +724,43 @@ function _add_post_contingency_flow!(
     return
 end
 
+# The pre-contingency flow of each monitored entry as a variable, so that a post-contingency
+# expression holds one term for it instead of a copy of the `PTDFBranchFlow` expression.
+function _pre_contingency_flow!(
+    container::OptimizationContainer,
+    ::Type{T},
+    names::Vector{String},
+    time_steps::UnitRange{Int},
+) where {T <: PSY.ACTransmission}
+    jump_model = get_jump_model(container)
+    pre_flow = get_expression(container, PTDFBranchFlow, T)
+    flow = add_variable_container!(
+        container,
+        FlowActivePowerVariable,
+        T,
+        names,
+        time_steps;
+        meta = _G1_META,
+    )
+    ties = add_constraints_container!(
+        container,
+        NetworkFlowConstraint,
+        T,
+        names,
+        time_steps;
+        meta = _G1_META,
+    )
+    for name in names, t in time_steps
+        flow[name, t] = JuMP.@variable(
+            jump_model,
+            base_name = "FlowActivePowerVariable_$(T)_{$(name), $(t)}",
+        )
+        ties[name, t] =
+            JuMP.@constraint(jump_model, pre_flow[name, t] - flow[name, t] == 0.0)
+    end
+    return flow
+end
+
 function _add_post_contingency_branch_flow!(
     container::OptimizationContainer,
     monitored_components::Dict{Int, Dict{DataType, Set{String}}},
@@ -726,6 +774,20 @@ function _add_post_contingency_branch_flow!(
 
     nodal = get_expression(container, PostContingencyLocationalDeployment, PSY.ACBus)
     buses = _outage_buses_by_outage(nodal)
+
+    monitored_names = Dict{DataType, Set{String}}()
+    for per_type in values(monitored_components), (line_type, names) in per_type
+        _is_branch_flow_type(line_type) || continue
+        union!(get!(Set{String}, monitored_names, line_type), names)
+    end
+    pre_flows = Dict{DataType, Any}(
+        line_type => _pre_contingency_flow!(
+            container,
+            line_type,
+            sort!(collect(names)),
+            time_steps,
+        ) for (line_type, names) in monitored_names
+    )
 
     # Per reduced entry, its PTDF row at every step keyed by the nodal bus key, dropping
     # entries below PTDF_ZERO_TOL.
@@ -745,7 +807,6 @@ function _add_post_contingency_branch_flow!(
                 sparse = true,
                 meta = _G1_META,
             )
-            pre_flow = get_expression(container, PTDFBranchFlow, line_type)
             arc_map = PNM.get_name_to_arc_map(catalog, line_type)
             for entry_name in names
                 factors = get!(nonzero_factors, (line_type, entry_name)) do
@@ -753,7 +814,7 @@ function _add_post_contingency_branch_flow!(
                 end
                 _add_entry_post_contingency_flows!(
                     expr,
-                    pre_flow,
+                    pre_flows[line_type],
                     factors,
                     nodal,
                     outage_buses,
@@ -781,9 +842,7 @@ function _add_entry_post_contingency_flows!(
 )
     exprs = Vector{JuMP.AffExpr}(undef, length(time_steps))
     for t in time_steps
-        ex = IOM.get_hinted_aff_expr(
-            length(JuMP.linear_terms(pre_flow[entry_name, t])) + length(outage_buses),
-        )
+        ex = IOM.get_hinted_aff_expr(1 + length(outage_buses))
         JuMP.add_to_expression!(ex, pre_flow[entry_name, t])
         exprs[t] = expr[entry_name, outage_id, t] = ex
     end

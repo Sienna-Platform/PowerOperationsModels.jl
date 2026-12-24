@@ -182,6 +182,10 @@ models — adds only the upper slack.
 | `LPACCNetwork`       | same as ACP, **plus** `CosineApproximation`                                                                                                                                                          | same as ACP, **plus** `CosineRelaxationConstraint`                                                                                                    |
 | `IVRNetwork`         | same as ACP, **plus** the six branch current variables (`BranchCurrent{FromTo,ToFrom}{Real,Imaginary}`, `BranchSeriesCurrent{Real,Imaginary}`)                                                       | same as ACP, **plus** `CurrentLimitConstraint` (`"from"`/`"to"`). `NetworkFlowConstraint` carries ten metas here                                      |
 
+On `PTDFNetwork`, a branch that security-constrained reserves monitor is the exception to "no flow
+variables" and "no `NetworkFlowConstraint`": it gets a `FlowActivePowerVariable` and a
+`NetworkFlowConstraint` row, both with meta `"G1"`, that tie the variable to `PTDFBranchFlow`.
+
 `DCPLLNetwork` enforces the rating either with slacks *or* with hard JuMP bounds on the
 directional flow variables, never both: when `use_slacks = false` the `FlowRateConstraint` builder
 returns without emitting anything and the rating lives entirely in the variable bounds.

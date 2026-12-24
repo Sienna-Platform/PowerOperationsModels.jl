@@ -471,9 +471,9 @@ end
     deployments = _deployments(container)
     power = IOM.get_variable(container, ActivePowerVariable, ThermalStandard)
     post_flow = IOM.get_expression(container, PostContingencyBranchFlow, Line, "G1")
-    pre_flow = IOM.get_expression(container, PTDFBranchFlow, Line)
+    pre_flow = IOM.get_variable(container, FlowActivePowerVariable, Line, "G1")
     for t in IOM.get_time_steps(container)
-        expected = copy(pre_flow[entry_name, t])
+        expected = JuMP.AffExpr(0.0, pre_flow[entry_name, t] => 1.0)
         for ((D, _, _, d, u, tt), var) in deployments
             (u == uuid && tt == t) || continue
             JuMP.add_to_expression!(expected, factor(get_component(D, sys, d)), var)
@@ -485,10 +485,91 @@ end
         )
         @test aff_exprs_approx_equal(post_flow[entry_name, uuid, t], expected)
     end
-    # The lost output cancels the outaged generator's pre-contingency term exactly.
-    coefficients =
-        [c for e in values(post_flow.data) for (c, _) in JuMP.linear_terms(e)]
-    @test !any(c -> 0 < abs(c) <= IOM.EXPRESSION_ROUNDING_TOL, coefficients)
+end
+
+# Optimal objective of `g1_system()` with the post-contingency limit of line 2_2 binding, for
+# each branch model, before the pre-contingency flow became a variable.
+const _G1_BINDING_OBJECTIVE = 458558.94912365166
+
+function _g1_binding_model(line_formulation, line_slacks)
+    sys, _ = g1_system()
+    set_rating!(get_component(Line, sys, "2_2"), 1.5 * u"SU")
+    template = g1_template(PTDFNetwork)
+    set_device_model!(
+        template,
+        DeviceModel(
+            Line,
+            line_formulation;
+            use_slacks = line_slacks,
+            duals = [PostContingencyFlowRateConstraint],
+        ),
+    )
+    model = DecisionModel(
+        template,
+        sys;
+        resolution = Hour(1),
+        optimizer = HiGHS_optimizer,
+        initialize_model = false,
+    )
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    return sys, model
+end
+
+@testset "G-1 post-contingency flows start from one pre-contingency flow variable" begin
+    for (line_formulation, line_slacks) in
+        ((StaticBranch, false), (StaticBranchBounds, true))
+        sys, model = _g1_binding_model(line_formulation, line_slacks)
+        container = IOM.get_optimization_container(model)
+        time_steps = IOM.get_time_steps(container)
+        post_flow = IOM.get_expression(container, PostContingencyBranchFlow, Line, "G1")
+        @test !isempty(post_flow.data)
+
+        # Each monitored entry has one variable and one row, whatever the number of outages.
+        names = Set(entry_name for (entry_name, _, _) in keys(post_flow.data))
+        pre_flow = IOM.get_variable(container, FlowActivePowerVariable, Line, "G1")
+        ties = IOM.get_constraint(container, NetworkFlowConstraint, Line, "G1")
+        @test Set(axes(pre_flow, 1)) == names
+        @test Set(axes(ties, 1)) == names
+
+        # The row ties the variable to an independently built PTDF flow.
+        network_model = IOM.get_network_model(IOM.get_template(model))
+        arc_map = PNM.get_name_to_arc_map(POM.get_branch_catalog(network_model), Line)
+        ptdf = PNM.VirtualPTDF(sys)
+        bus_axis = PNM.get_bus_axis(ptdf)
+        balance = IOM.get_expression(container, ActivePowerBalance, ACBus)
+        for name in names, t in time_steps
+            expected = JuMP.AffExpr(0.0)
+            for (factor, bus) in zip(ptdf[arc_map[name], :], bus_axis)
+                iszero(factor) && continue
+                JuMP.add_to_expression!(expected, factor, balance[bus, t])
+            end
+            row = JuMP.AffExpr(-JuMP.normalized_rhs(ties[name, t]))
+            JuMP.add_to_expression!(row, JuMP.constraint_object(ties[name, t]).func)
+            JuMP.add_to_expression!(row, pre_flow[name, t])
+            @test aff_exprs_approx_equal(row, expected)
+        end
+
+        # A post-contingency flow holds the variable with unit coefficient.
+        for ((name, _, t), flow) in post_flow.data
+            @test JuMP.coefficient(flow, pre_flow[name, t]) == 1.0
+        end
+
+        @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+        @test isapprox(
+            JuMP.objective_value(IOM.get_jump_model(container)),
+            _G1_BINDING_OBJECTIVE;
+            rtol = 1e-6,
+        )
+        # The limit binds: some post-contingency rows have a nonzero dual.
+        priced = 0
+        for meta in ("G1_lb", "G1_ub")
+            rows =
+                IOM.get_constraint(container, PostContingencyFlowRateConstraint, Line, meta)
+            priced += count(!iszero, JuMP.dual(row) for row in values(rows.data))
+        end
+        @test priced > 0
+    end
 end
 
 @testset "G-1 reserves monitoring one circuit of a parallel pair" begin
@@ -516,61 +597,89 @@ end
 end
 
 @testset "G-1 reserves monitoring a ThreeWindingTransformer limit each winding" begin
-    sys = _sys5_with_3w()
-    reserve = OnlineReserve{ReserveUp}(;
-        name = _G1_STATIC_RESERVE,
-        available = true,
-        time_frame = 30.0,
-        requirement = 0.0,
-        sustained_time = 3600,
-        max_output_fraction = 1.0,
-        max_participation_factor = 1.0,
-        deployed_fraction = 0.0,
+    # A winding out of service is skipped and counted; a transformer with every winding out is
+    # counted once.
+    for (windings_out, expected_windings, unavailable) in (
+        (0, T3W_WINDINGS, 0),
+        (1, T3W_WINDINGS[1:2], 1),
+        (3, String[], 1),
     )
-    add_service!(sys, reserve, collect(get_components(ThermalStandard, sys)))
-    transformer = get_component(PSY.ThreeWindingTransformer, sys, T3W_NAME)
-    outage = _attach_outage!(
-        sys,
-        [get_component(ThermalStandard, sys, "Alta")],
-        [reserve],
-        [transformer],
-    )
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
-    set_device_model!(template, PSY.ThreeWindingTransformer, StaticBranch)
-    set_service_model!(
-        template,
-        ServiceModel(
-            OnlineReserve{ReserveUp},
-            SecurityConstrainedContingencyReserve;
-            use_slacks = true,
-        ),
-    )
-    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
-    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
-          IOM.ModelBuildStatus.BUILT
-
-    container = IOM.get_optimization_container(model)
-    expected = Set(
-        (winding, IS.get_id(outage), t) for winding in T3W_WINDINGS,
-        t in IOM.get_time_steps(container)
-    )
-    post_flow = IOM.get_expression(
-        container,
-        PostContingencyBranchFlow,
-        PSY.ThreeWindingTransformer,
-        "G1",
-    )
-    @test Set(keys(post_flow.data)) == expected
-    for meta in ("G1_ub", "G1_lb")
-        limits = IOM.get_constraint(
-            container,
-            PostContingencyFlowRateConstraint,
-            PSY.ThreeWindingTransformer,
-            meta,
+        sys = _sys5_with_3w()
+        reserve = OnlineReserve{ReserveUp}(;
+            name = _G1_STATIC_RESERVE,
+            available = true,
+            time_frame = 30.0,
+            requirement = 0.0,
+            sustained_time = 3600,
+            max_output_fraction = 1.0,
+            max_participation_factor = 1.0,
+            deployed_fraction = 0.0,
         )
-        @test Set(keys(limits.data)) == expected
+        add_service!(sys, reserve, collect(get_components(ThermalStandard, sys)))
+        transformer = get_component(PSY.ThreeWindingTransformer, sys, T3W_NAME)
+        if windings_out == 1
+            PSY.set_available!(PSY.get_tertiary_circuit(transformer), false)
+            _tie_t3w_terminal!(sys, 2)
+        elseif windings_out == 3
+            _tie_t3w_terminals!(sys)
+            PSY.set_available!(transformer, false)
+        end
+        outage = _attach_outage!(
+            sys,
+            [get_component(ThermalStandard, sys, "Alta")],
+            [reserve],
+            [transformer],
+        )
+        template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
+        set_device_model!(template, PSY.ThreeWindingTransformer, StaticBranch)
+        set_service_model!(
+            template,
+            ServiceModel(
+                OnlineReserve{ReserveUp},
+                SecurityConstrainedContingencyReserve;
+                use_slacks = true,
+            ),
+        )
+        model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+        @test occursin(
+            "$unavailable monitored component(s) across 1 outage(s) are unavailable",
+            read(IOM.get_log_file(model), String),
+        ) == (unavailable > 0)
+
+        container = IOM.get_optimization_container(model)
+        if isempty(expected_windings)
+            @test !IOM.has_container_key(
+                container,
+                PostContingencyBranchFlow,
+                PSY.ThreeWindingTransformer,
+                "G1",
+            )
+            continue
+        end
+        expected = Set(
+            (winding, IS.get_id(outage), t) for winding in expected_windings,
+            t in IOM.get_time_steps(container)
+        )
+        post_flow = IOM.get_expression(
+            container,
+            PostContingencyBranchFlow,
+            PSY.ThreeWindingTransformer,
+            "G1",
+        )
+        @test Set(keys(post_flow.data)) == expected
+        for meta in ("G1_ub", "G1_lb")
+            limits = IOM.get_constraint(
+                container,
+                PostContingencyFlowRateConstraint,
+                PSY.ThreeWindingTransformer,
+                meta,
+            )
+            @test Set(keys(limits.data)) == expected
+        end
+        @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     end
-    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 end
 
 # A scheduled outage of the parallel circuit of the monitored "4_1" changes the network the
@@ -652,7 +761,7 @@ end
     deployments = _deployments(container)
     power = IOM.get_variable(container, ActivePowerVariable, ThermalStandard)
     post_flow = IOM.get_expression(container, PostContingencyBranchFlow, Line, "G1")
-    pre_flow = IOM.get_expression(container, PTDFBranchFlow, Line)
+    pre_flow = IOM.get_variable(container, FlowActivePowerVariable, Line, "G1")
     expected_keys = [
         (entry_name, IS.get_id(outage), t) for outage in values(outages) for
         t in time_steps
@@ -660,7 +769,7 @@ end
     @test all(key -> haskey(post_flow, key), expected_keys)
     for outage in values(outages), t in time_steps
         uuid = IS.get_id(outage)
-        expected = copy(pre_flow[entry_name, t])
+        expected = JuMP.AffExpr(0.0, pre_flow[entry_name, t] => 1.0)
         for ((D, _, _, d, u, tt), var) in deployments
             (u == uuid && tt == t) || continue
             JuMP.add_to_expression!(expected, factor(t, get_component(D, sys, d)), var)
@@ -728,19 +837,30 @@ end
     @test occursin(r"Monitored component 1_2 .* is not modeled", log_text)
 end
 
-@testset "unavailable monitored branch is rejected" begin
-    sys, _ = g1_system()
+@testset "unavailable monitored branch is skipped with a warning" begin
+    sys, outages = g1_system()
     PSY.set_available!(get_component(Line, sys, "2_2"), false)
     model = g1_model(g1_template(PTDFNetwork), sys)
-    @test build!(
-        model;
-        console_level = Logging.AboveMaxLevel,
-        output_dir = mktempdir(; cleanup = true),
-    ) ==
-          IOM.ModelBuildStatus.FAILED
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    # Every outage monitors "2_2".
     @test occursin(
-        r"Monitored component 2_2 .* endpoint buses is unavailable",
+        "$(length(outages)) monitored component(s) across $(length(outages)) outage(s) are unavailable",
         read(IOM.get_log_file(model), String),
+    )
+
+    container = IOM.get_optimization_container(model)
+    post_flow = IOM.get_expression(container, PostContingencyBranchFlow, Line, "G1")
+    monitored = Set(entry_name for (entry_name, _, _) in keys(post_flow.data))
+    network_model = IOM.get_network_model(IOM.get_template(model))
+    catalog = POM.get_branch_catalog(network_model)
+    entry_name = PNM.get_component_to_reduction_name_map(catalog, Line)["4_1"]
+    @test monitored == Set([entry_name])
+
+    @test_throws IS.ConflictingInputsError POM._flow_entry_name(
+        network_model,
+        Line,
+        "not_a_line",
     )
 end
 
