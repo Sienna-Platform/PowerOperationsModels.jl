@@ -1127,7 +1127,7 @@ There are **two** piecewise-linear cost formulations, and which one you get is d
 |:------------------ |:----------------------------------------------------------------------- |:----------------------------------------------------------------------------------------------------------------- |
 | Triggered by       | `PiecewisePointCurve` — absolute (power, cost) breakpoints              | `PiecewiseIncrementalCurve` / `PiecewiseAverageCurve` — per-segment slopes                                        |
 | Variable           | `PiecewiseLinearCostVariable` (``\lambda \in [0,1]``)                   | `PiecewiseLinearBlockIncrementalOffer` / `…DecrementalOffer` / `PiecewiseLinearBlockCostCurve` (``\delta \ge 0``) |
-| Linking constraint | `PiecewiseLinearCostConstraint`: ``p = \sum_i \lambda_i P_i``           | block-offer constraint: ``p = \sum_k \delta_k + P_{min}``                                                         |
+| Linking constraint | `PiecewiseLinearCostConstraint`: ``p = \sum_i \lambda_i P_i``           | block-offer constraint: ``p = \sum_k \delta_k + P_1 u``                                                           |
 | Normalization      | `PiecewiseLinearCostNormalizationConstraint`: ``\sum_i \lambda_i = u``  | none                                                                                                              |
 | Segment bounds     | none                                                                    | ``\delta_k \le P_{k+1} - P_k``                                                                                    |
 | SOS2               | **only when the curve is non-convex** — then the problem becomes a MILP | **never** — the segment-width bounds enforce ordering, so even a non-convex curve stays an LP                     |
@@ -1143,6 +1143,30 @@ willingness-to-pay curve is concave. A plain time series `CostCurve` that is not
 `CostCurveSense` and the `PiecewiseLinearBlockCostCurve` variables. Only the dispatch
 formulations of thermal, renewable and hydro units support it; unit commitment, controllable
 loads and `StorageCost` throw an `ArgumentError`.
+
+### The curve range also bounds power
+
+A unit runs only where both its limits and its curve allow.
+This holds for each cost side that the build links to power. `FixedOutput` has no link row, and neither has the side that a one-sided offer leaves empty.
+The link row above starts the curve at ``P_1 u``, where ``u`` is the on/off status.
+In a dispatch formulation ``u`` is 1, unless a feedforward such as `SemiContinuousFeedforward` switches the unit off.
+With limits ``[P_{min}, P_{max}]`` and a curve from ``P_1`` to ``P_n``, the power of a unit that is on stays in
+
+```math
+\max(P_{min}, P_1) \le p \le \min(P_{max}, P_n)
+```
+
+For example, a unit with limits of 65 to 170 MW and an offer from 100 to 150 MW runs between 100 and 150 MW.
+A curve can cover part of the unit range on purpose, so the build gives no warning.
+If the two ranges do not meet, the unit has no feasible power while it is on.
+A dispatch formulation that keeps the unit on is then infeasible, for example when a renewable forecast is below ``P_1``.
+
+Some models have no offset for the start of the curve:
+
+  - A storage offer must start at zero. Any other start is an `ArgumentError`.
+  - `ThermalDispatchNoMin` ignores ``P_{min}``, so power can reach zero. A market offer or a plain time series `CostCurve` must start at zero. A static `PiecewisePointCurve` that
+    starts above zero is extended to zero with a warning, and the build fails if the cost at zero is
+    negative.
 
 ## [When to use `meta` versus a new key type](@id meta_vs_key_type)
 
