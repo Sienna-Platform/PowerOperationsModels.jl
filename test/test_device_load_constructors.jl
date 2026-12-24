@@ -1315,8 +1315,6 @@ end
         il_load = get_component(InterruptiblePowerLoad, sys, "IloadBus4")
         @test POM.get_variable_lower_bound(
             ActivePowerVariable, shiftable_load, PowerLoadDispatch) ≈ 0.1
-        @test POM._semicontinuous_lower_bound(
-            ActivePowerVariable, shiftable_load, PowerLoadDispatch) ≈ expected_lb
         @test POM.get_variable_lower_bound(
             ActivePowerVariable, shiftable_load, PowerLoadInterruption) == 0.0
         @test POM.get_variable_lower_bound(
@@ -1328,6 +1326,9 @@ end
         @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
               IOM.ModelBuildStatus.BUILT
         container = get_optimization_container(model)
+        @test POM._semicontinuous_lower_bound(
+            container, ActivePowerVariable, shiftable_load, PowerLoadDispatch,
+        ) ≈ expected_lb
         p = IOM.get_variable(container, ActivePowerVariable, ShiftablePowerLoad)
         for t in get_time_steps(container)
             if offered

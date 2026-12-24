@@ -197,7 +197,6 @@ import InfrastructureOptimizationModels:
     set_device_model!,
     set_service_model!,
     finalize_template!,
-    validate_time_series!,
     validate_template,
     DecisionModel,
     EmulationModel,
@@ -293,7 +292,6 @@ include("common_models/converter_control.jl")
 
 # Market bid cost plumbing (PSY orchestration moved out of IOM). Must be included
 # before device-specific files that reference MBC_TYPES / IEC_TYPES.
-include("core/iom_psy_bridges.jl")
 include("common_models/market_bid_plumbing.jl")
 
 include("event_models/event_arguments.jl")
@@ -529,7 +527,6 @@ export set_network_model!
 export get_network_formulation
 export get_hvdc_network_formulation
 export set_hvdc_network_formulation!
-export validate_time_series!
 export init_optimization_container!
 export get_network_model
 export get_value

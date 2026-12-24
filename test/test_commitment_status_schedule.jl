@@ -337,12 +337,14 @@ end
 end
 
 @testset "A series stored under a type the model does not read fails the build" begin
-    # The model reads Deterministic forecasts; Alta's status is only a SingleTimeSeries.
+    # No decision model reads a NonSequentialTimeSeries.
     sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
     alta = get_component(ThermalStandard, sys, "Alta")
     t0 = first(PSY.get_forecast_initial_times(sys))
     values = fill(Float64(Int(OS.ONLINE)), 48)
-    PSY.add_time_series!(sys, alta, SingleTimeSeries("status", t0, Hour(1), values))
+    stamps = collect(range(t0; step = Hour(1), length = 48))
+    PSY.add_time_series!(
+        sys, alta, PSY.NonSequentialTimeSeries("status", TimeArray(stamps, values)))
     status, log = _build_log(_status_uc_model(sys))
     @test status == ModelBuildStatus.FAILED
     @test occursin("Alta carries a status time series, but not as", log)
@@ -370,31 +372,144 @@ end
     end
 end
 
-@testset "Static series with different $label fail the build" for (label, shift, len) in (
-    ("starts", Hour(2), 24),
+@testset "The status windows of a static series are views of one array" begin
+    t0 = DateTime("2024-01-01T00:00:00")
+    series = collect(1.0:200.0)
+    windows(count, interval) = POM._model_status_windows(
+        IS.ForecastParameters(;
+            horizon = Hour(24),
+            initial_timestamp = t0,
+            interval = interval,
+            count = count,
+            resolution = Hour(1),
+        ),
+        SingleTimeSeries,
+        [(t0 - Hour(2), series)],
+    )
+    few, many = windows(10, Hour(1)), windows(100, Hour(1))
+    @test Base.summarysize(many) - Base.summarysize(few) == 90 * sizeof(eltype(few))
+    @test few[2] == (t0 + Hour(1), series[4:27])
+    # A single window can have a zero interval.
+    @test windows(1, Hour(0)) == [(t0, series[3:26])]
+end
+
+@testset "An EmulationModel rejects static series with different $label" for (
+    label, shift, cut) in (
+    ("starts", Hour(2), 0),
     ("lengths", Hour(0), 12),
 )
     sys = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_single_time_series = true)
     alta = get_component(ThermalStandard, sys, "Alta")
     load = first(get_components(PowerLoad, sys))
-    t0 = IS.get_initial_timestamp(
-        PSY.get_time_series(SingleTimeSeries, load, "max_active_power"),
-    )
-    states = Float64.(Int.(_schedule(OS.ONLINE, OS.OFFLINE, 20:20)))
-    commitment = fill(Float64(Int(CM.UNCOMMITTED)), len)
+    series = PSY.get_time_series(SingleTimeSeries, load, "max_active_power")
+    t0 = IS.get_initial_timestamp(series)
+    len = length(series)
+    states = fill(Float64(Int(OS.ONLINE)), len)
+    commitment = fill(Float64(Int(CM.UNCOMMITTED)), len - cut)
     PSY.add_time_series!(sys, alta, SingleTimeSeries("status", t0, Hour(1), states))
     PSY.add_time_series!(
         sys, alta, SingleTimeSeries("commitment_status", t0 + shift, Hour(1), commitment))
     template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, ThermalStandard, ThermalStandardUnitCommitment)
-    # An explicit initial time skips the system-wide check of the static series grid.
-    model = EmulationModel(template, sys; optimizer = HiGHS_optimizer, initial_time = t0)
-    status, log = _build_log(model)
+    # An explicit initial time does not skip the check.
+    for initial_time in (IOM.UNSET_INI_TIME, t0 + shift)
+        @test_throws IS.ConflictingInputsError EmulationModel(
+            template, sys; optimizer = HiGHS_optimizer, initial_time = initial_time)
+        @test_throws [
+            "(start $t0, length $len)",
+            "(start $(t0 + shift), length $(len - cut))",
+        ] EmulationModel(
+            template, sys; optimizer = HiGHS_optimizer, initial_time = initial_time)
+    end
+end
+
+# `c_sys5_uc` holds two forecast windows of 24 steps. Adds `values` to `d` as a static series
+# that starts `lead` steps before the first window.
+function _add_static_status!(sys, d, ts_name, values; lead = 0)
+    t0 = first(PSY.get_forecast_initial_times(sys))
+    PSY.add_time_series!(
+        sys, d,
+        SingleTimeSeries(ts_name, t0 - Hour(lead), Hour(1), Float64.(values)),
+    )
+    return
+end
+
+_add_forecast_status!(sys, d, ts_name, value) =
+    _add_enum_series!(sys, d, ts_name, fill(fill(value, 24), 2))
+
+_online(len) = fill(Int(OS.ONLINE), len)
+_uncommitted(len) = fill(Int(CM.UNCOMMITTED), len)
+
+@testset "Status series of different storage build: $label" for (label, add!) in (
+    (
+        "commitment forecast, status static",
+        (sys, d) -> begin
+            _add_forecast_status!(sys, d, "commitment_status", CM.UNCOMMITTED)
+            _add_static_status!(sys, d, "status", _online(48))
+        end,
+    ),
+    (
+        "commitment static, status forecast",
+        (sys, d) -> begin
+            _add_static_status!(sys, d, "commitment_status", _uncommitted(48))
+            _add_forecast_status!(sys, d, "status", OS.ONLINE)
+        end,
+    ),
+    (
+        "static series of different lengths",
+        (sys, d) -> begin
+            _add_static_status!(sys, d, "commitment_status", _uncommitted(72))
+            _add_static_status!(sys, d, "status", _online(48))
+        end,
+    ),
+)
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
+    add!(sys, get_component(ThermalStandard, sys, "Alta"))
+    status, _ = _build_log(_status_uc_model(sys))
+    @test status == ModelBuildStatus.BUILT
+end
+
+@testset "A status forecast longer than the model horizon is cut" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
+    alta = get_component(ThermalStandard, sys, "Alta")
+    _add_outage!(sys, alta, 7:18)
+    model = _status_uc_model(sys; horizon = Hour(12))
+    @test first(_build_status_model(model)) == ModelBuildStatus.BUILT
+    ub = _status_constraint(model, OperationalStatusConstraint)
+    @test [JuMP.normalized_rhs(ub["Alta", t]) == 0.0 for t in axes(ub, 2)] ==
+          [t in 7:12 for t in 1:12]
+end
+
+@testset "A static status value outside the model windows is not checked" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
+    alta = get_component(ThermalStandard, sys, "Alta")
+    values = _online(60)
+    values[1] = 99
+    values[end] = 99
+    # One OFFLINE step in the second window: the cut starts at the right row.
+    values[6 + 30] = Int(OS.OFFLINE)
+    _add_static_status!(sys, alta, "status", values; lead = 6)
+    _add_static_status!(sys, alta, "commitment_status", _uncommitted(48))
+    model = _status_uc_model(sys; initial_time = DateTime("2024-01-02T00:00:00"))
+    @test first(_build_status_model(model)) == ModelBuildStatus.BUILT
+    ub = _status_constraint(model, OperationalStatusConstraint)
+    @test [JuMP.normalized_rhs(ub["Alta", t]) == 0.0 for t in 1:24] ==
+          [t == 6 for t in 1:24]
+end
+
+@testset "An invalid static status value in the second window fails the build" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
+    alta = get_component(ThermalStandard, sys, "Alta")
+    values = _online(48)
+    values[30] = 99
+    _add_static_status!(sys, alta, "status", values)
+    second_window = PSY.get_forecast_initial_times(sys)[2]
+    status, log = _build_log(_status_uc_model(sys))
     @test status == ModelBuildStatus.FAILED
     @test occursin(
-        "Alta: the status window at $t0 with 24 steps has no commitment_status window " *
-        "with the same start and length",
+        "OperationalStatusTimeSeriesParameter for Alta, window $second_window, step 6: " *
+        "99.0 is not a",
         log,
     )
 end

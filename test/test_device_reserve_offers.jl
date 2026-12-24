@@ -1366,7 +1366,71 @@ end
         il,
         to_market_bid_ts_cost(sys, il, mbc; new_decremental_offer_curves = curve),
     )
-    @test !POM._is_costless_offer(il, PSY.get_operation_cost(il))
+    @test !POM._is_costless_offer(
+        il,
+        PSY.get_operation_cost(il),
+        DateTime("2024-01-01T00:00:00"),
+    )
+end
+
+@testset "Static market bid that is nonzero only before the model grid is pinned" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_il"; add_reserves = true))
+    il = get_component(PSY.InterruptiblePowerLoad, sys, _IL_NAME)
+    mbc = MarketBidCost()
+    set_operation_cost!(il, mbc)
+    first_step = first(PSY.get_forecast_initial_times(sys))
+    stamps = collect(range(first_step - Hour(5); step = Hour(1), length = 77))
+    bids = fill(PiecewiseStepData([0.0, 0.0], [0.0]), length(stamps))
+    bids[1:5] .= Ref(PiecewiseStepData([0.0, 1.0], [30.0]))
+    series = SingleTimeSeries("decremental_offer_curves", TimeArray(stamps, bids))
+    curve = make_market_bid_ts_curve(add_time_series!(sys, il, series))
+    set_operation_cost!(
+        il,
+        to_market_bid_ts_cost(sys, il, mbc; new_decremental_offer_curves = curve),
+    )
+    cost = PSY.get_operation_cost(il)
+    @test !POM._is_costless_offer(il, cost, first_step - Hour(1))
+    _assert_unoffered_load_pinned(sys)
+end
+
+@testset "Reserve offers at two forecast intervals on one System" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true))
+    reserve = get_component(OnlineReserve{ReserveUp}, sys, "Reserve1")
+    g = first(
+        d for d in get_components(ThermalStandard, sys) if reserve in PSY.get_services(d)
+    )
+    set_operation_cost!(
+        g,
+        MarketBidCost(;
+            minimum_energy_offer = LinearCurve(0.0),
+            start_up = (hot = 0.0, warm = 0.0, cold = 0.0),
+            shut_down = LinearCurve(0.0),
+            incremental_offer_curves = make_market_bid_curve(
+                [0.0, PSY.get_max_active_power(g, u"NU")], [20.0], 0.0;
+                power_units = IS.NaturalUnit()),
+        ),
+    )
+    add_two_window_reserve_offer!(sys, reserve, g)
+    offers = fill(IS.PiecewiseStepData([0.0, 100.0], [10.0]), 24)
+    start = DateTime("2024-01-01T00:00:00")
+    PSY.add_time_series!(
+        sys,
+        g,
+        Deterministic(
+            PSY.get_name(reserve),
+            Dict(start + Hour(12 * k) => offers for k in 0:2),
+            Hour(1),
+        ),
+    )
+    template = get_thermal_dispatch_template_network()
+    set_service_model!(
+        template,
+        ServiceModel(OnlineReserve{ReserveUp}, RangeReserve; use_slacks = true),
+    )
+    model = DecisionModel(
+        template, sys; optimizer = HiGHS_optimizer, interval = Hour(24))
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
 end
 
 @testset "Co-provision: two up-services share one shed headroom" begin

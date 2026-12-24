@@ -59,7 +59,7 @@ function _has_interface_limit_series(
     throw(
         IS.ConflictingInputsError(
             "TransmissionInterface $(PSY.get_name(interface)) carries a $(ts_name) time \
-            series as $(found), but this model reads $(nameof(ts_type)).",
+            series as $(found), but this model reads $(_type_label(ts_type)).",
         ),
     )
 end

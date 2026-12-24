@@ -1280,7 +1280,7 @@ end
         sys;
         optimizer = HiGHS_optimizer,
     )
-    @test IOM.get_initial_time(IOM.get_settings(model)) == IOM.UNSET_INI_TIME
+    @test IOM.get_initial_time(IOM.get_settings(model)) == first_time
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     container = IOM.get_optimization_container(model)
@@ -1302,26 +1302,11 @@ end
     sys_sts = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_single_time_series = true)
     load = first(PSY.get_components(PSY.PowerLoad, sys_sts))
     sts = PSY.get_time_series(PSY.SingleTimeSeries, load, "max_active_power")
-    settings = IOM.Settings(sys_sts; horizon = Dates.Hour(24), resolution = Dates.Hour(1))
-    container = IOM.OptimizationContainer(
-        settings,
-        JuMP.Model(),
-        PSY.SingleTimeSeries;
-        global_normalization_constant = PSY.get_base_power(sys_sts, u"NU"),
-        system_uuid = PSY.get_system_uuid(sys_sts),
+    emulation_model = EmulationModel(
+        get_thermal_dispatch_template_network(),
+        sys_sts;
+        optimizer = HiGHS_optimizer,
     )
-    @test IOM.get_initial_time(container) == IOM.UNSET_INI_TIME
-    IOM.init_optimization_container!(
-        container,
-        NetworkModel(CopperPlateNetwork),
-        sys_sts,
-        length(
-            IOM.get_available_components(
-                NetworkModel(CopperPlateNetwork),
-                PSY.Component,
-                sys_sts,
-            ),
-        ),
-    )
+    container = IOM.get_optimization_container(emulation_model)
     @test IOM.get_initial_time(container) == IS.get_initial_timestamp(sts)
 end

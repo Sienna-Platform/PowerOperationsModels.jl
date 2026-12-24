@@ -142,24 +142,6 @@ function search_for_reduced_branch_argument!(
     return search_for_reduced_branch_parameter!(tracker, arc_tuple, T)
 end
 
-function get_branch_argument_parameter_axes(
-    branch_catalog::PNM.BranchCatalog,
-    ::Vector{T},
-    ::Type{V},
-    ts_name::String;
-    interval::Dates.Millisecond = IOM.UNSET_INTERVAL,
-    resolution::Dates.Millisecond = IOM.UNSET_RESOLUTION,
-) where {T <: IS.InfrastructureSystemsComponent, V <: IS.TimeSeriesData}
-    return get_branch_argument_parameter_axes(
-        branch_catalog,
-        T,
-        V,
-        ts_name;
-        interval = interval,
-        resolution = resolution,
-    )
-end
-
 """
 Find the first device within a reduction entry that has the given time series.
 Delegates to PNM, which handles BranchesParallel, BranchesSeries,
@@ -174,15 +156,14 @@ function get_branch_with_time_series(
 end
 
 function get_branch_argument_parameter_axes(
+    container::OptimizationContainer,
     branch_catalog::PNM.BranchCatalog,
-    ::Type{T},
+    ::Vector{T},
     ::Type{V},
     ts_name::String;
     interval::Dates.Millisecond = IOM.UNSET_INTERVAL,
     resolution::Dates.Millisecond = IOM.UNSET_RESOLUTION,
 ) where {T <: IS.InfrastructureSystemsComponent, V <: IS.TimeSeriesData}
-    is_interval = IOM._to_is_interval(interval)
-    is_resolution = IOM._to_is_resolution(resolution)
     name_axis = Vector{String}()
     ts_hash_axis = Vector{String}()
     arc_map = get(PNM.get_name_to_arc_maps(branch_catalog), T, nothing)
@@ -199,8 +180,8 @@ function get_branch_argument_parameter_axes(
     end
     # One catalog query resolves the content hash of every branch's stored array;
     # branches sharing an array share a hash, which is what keys the parameter rows.
-    hashes = IS.get_time_series_hashes(devices_with_time_series, V, ts_name;
-        interval = is_interval, resolution = is_resolution)
+    hashes = IOM.model_series_hashes(container, devices_with_time_series, V, ts_name;
+        interval = interval, resolution = resolution)
     for (name, device) in zip(name_axis, devices_with_time_series)
         ts_hash = get(hashes, IS.get_id(device), nothing)
         if ts_hash === nothing

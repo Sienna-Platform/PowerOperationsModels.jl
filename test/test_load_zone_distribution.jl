@@ -777,18 +777,17 @@ end
 end
 
 @testset "A factor series of another time series type is rejected" begin
-    # Attached as a SingleTimeSeries only, which the DecisionModel does not read.
+    # Attached as a NonSequentialTimeSeries only, which the DecisionModel does not read.
     sys, zone, zone_buses = _build_zone_system(; with_factors = false)
     forecast = _load_forecast(sys)
+    first_stamp = first(keys(PSY.get_data(forecast)))
+    stamps = range(first_stamp; step = PSY.get_resolution(forecast), length = 48)
     PSY.add_time_series!(
         sys,
         zone,
-        PSY.SingleTimeSeries(
+        PSY.NonSequentialTimeSeries(
             POM.DISTRIBUTION_FACTOR_TS_NAME,
-            first(keys(PSY.get_data(forecast))),
-            PSY.get_resolution(forecast),
-            repeat([0.6 0.4], 48, 1);
-            value_axes = [IS.TimeSeriesAxis("bus", PSY.get_number.(zone_buses))],
+            TimeArray(collect(stamps), fill(0.5, 48)),
         ),
     )
     template = get_thermal_dispatch_template_network(
@@ -799,7 +798,7 @@ end
 end
 
 @testset "A zonal load of another time series type is rejected" begin
-    # The DecisionModel reads forecasts; the zone's load exists only as a static series.
+    # The zone's load is only a NonSequentialTimeSeries, which the DecisionModel does not read.
     sys, zone, _ = _build_zone_system(; with_factors = false)
     forecast = _load_forecast(sys)
     PSY.remove_time_series!(sys, PSY.Deterministic, zone, POM.LOAD_ZONE_LOAD_TS_NAME)
@@ -807,9 +806,8 @@ end
     stamps = range(first_stamp; step = PSY.get_resolution(forecast), length = 48)
     PSY.add_time_series!(
         sys, zone,
-        PSY.SingleTimeSeries(;
-            name = POM.LOAD_ZONE_LOAD_TS_NAME,
-            data = TimeArray(collect(stamps), fill(0.5, 48)),
+        PSY.NonSequentialTimeSeries(
+            POM.LOAD_ZONE_LOAD_TS_NAME, TimeArray(collect(stamps), fill(0.5, 48)),
         ),
     )
     template = get_thermal_dispatch_template_network(

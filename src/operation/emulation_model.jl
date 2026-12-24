@@ -26,27 +26,6 @@ function EmulationModel(
     return EmulationModel{M}(template, sys, jump_model; _system_kwargs(sys)..., kwargs...)
 end
 
-# POM-side implementation of IOM's `validate_time_series!` extension point for
-# emulation problems. Emulation models solve a single step, so horizon == resolution.
-function validate_time_series!(model::EmulationModel{<:GenericPowerEmulationProblem})
-    sys = get_system(model)
-    settings = get_settings(model)
-    _reconcile_resolution!(settings, sys)
-
-    if get_horizon(settings) == IOM.UNSET_HORIZON
-        # Emulation Models only solve one "step" so Horizon and Resolution must match
-        IOM.set_horizon!(settings, get_resolution(settings))
-    end
-
-    counts = PSY.get_time_series_counts(sys)
-    if counts.static_time_series_count < 1
-        error(
-            "The system does not contain Static Time Series data. A EmulationModel can't be built.",
-        )
-    end
-    return
-end
-
 # FIXME untested. Moved to accommodate a few methods dispatching on EmulationModelStore,
 # but not run in the tests and not yet refactored for IOM-POM split.
 function build_pre_step!(model::EmulationModel)
@@ -158,12 +137,13 @@ function reset!(model::EmulationModel{<:AbstractPowerEmulationProblem})
         IOM.set_execution_count!(model, 0)
     end
     sys = get_system(model)
+    time_series = IOM.get_model_time_series(get_optimization_container(model))
     IOM.set_container!(
         get_internal(model),
         OptimizationContainer(
             get_settings(model),
             nothing,
-            PSY.SingleTimeSeries;
+            time_series;
             _system_kwargs(sys)...,
         ),
     )

@@ -655,10 +655,14 @@ end
     sys, _ = _plant_system(; thermal = false, reserves = false, load = true,
         out_max = 1000.0, in_max = 1000.0)
     load = PSY.get_component(PSY.PowerLoad, sys, _PLANT_MEMBER_NAMES.load)
-    # The name check passes on the remaining SingleTimeSeries, but the parameter reads the
-    # model's forecast type and skips this load.
+    # The name check passes on a series of a type no decision model reads, so the parameter
+    # skips this load.
+    static = PSY.get_time_series(PSY.SingleTimeSeries, load, "max_active_power")
     PSY.remove_time_series!(
         sys, PSY.DeterministicSingleTimeSeries, load, "max_active_power")
+    PSY.remove_time_series!(sys, PSY.SingleTimeSeries, load, "max_active_power")
+    PSY.add_time_series!(sys, load,
+        PSY.NonSequentialTimeSeries("max_active_power", IS.get_data(static)))
     template = _plant_template(POM.CopperPlateNetwork, sys; reserves = false)
     status, log = _build_failure_log(template, sys)
     @test status == IOM.ModelBuildStatus.FAILED

@@ -1,33 +1,5 @@
 const _TEMPLATE_VALIDATION_EXCLUSIONS = [PSY.Arc, PSY.Area, PSY.ACBus, PSY.LoadZone]
 
-# Reconcile the model's resolution setting against the resolutions present in the
-# system's time series: set it when unset and a single resolution exists, and error on
-# ambiguous (multiple-resolution) or unavailable resolutions. Shared by the DecisionModel
-# and EmulationModel `validate_time_series!` methods.
-function _reconcile_resolution!(settings, sys)
-    available_resolutions = PSY.get_time_series_resolutions(sys)
-    if get_resolution(settings) == IOM.UNSET_RESOLUTION &&
-       length(available_resolutions) != 1
-        throw(
-            IS.ConflictingInputsError(
-                "Data contains multiple resolutions, the resolution keyword argument must be added to the Model. Time Series Resolutions: $(available_resolutions)",
-            ),
-        )
-    elseif get_resolution(settings) != IOM.UNSET_RESOLUTION &&
-           length(available_resolutions) > 1
-        if get_resolution(settings) ∉ available_resolutions
-            throw(
-                IS.ConflictingInputsError(
-                    "Resolution $(get_resolution(settings)) is not available in the system data. Time Series Resolutions: $(available_resolutions)",
-                ),
-            )
-        end
-    else
-        IOM.set_resolution!(settings, first(available_resolutions))
-    end
-    return
-end
-
 function validate_template_impl!(model::IOM.AbstractOptimizationModel)
     template = get_template(model)
     settings = get_settings(model)
@@ -771,9 +743,9 @@ end
 
 # A component carries `ts_name` only under a time series type the model does not read.
 _time_series_type_mismatch(component, ts_name, ts_type) = IS.ConflictingInputsError(
-    "$(PSY.get_name(component)) carries a $(ts_name) time series, but not as $(ts_type), \
-    which is what this model reads. Attach the series before calling \
-    transform_single_time_series!, or add it directly as $(ts_type).",
+    "$(PSY.get_name(component)) carries a $(ts_name) time series, but not as \
+    $(_type_label(ts_type)), which is what this model reads. Add the series as \
+    $(_type_label(ts_type)).",
 )
 
 # Whether an `AbstractSecurityConstrainedStaticBranch` has a `construct_device!`

@@ -738,7 +738,7 @@ end
     @test POM.is_input_parameter(key, pc)
     d = POM.input_series_descriptor(c_sys5, container, key, pc)
     @test d.name == "max_active_power"
-    @test d.time_series_type <: PSY.Deterministic
+    @test d.time_series_type == IOM.DecisionSeriesType
     @test Set(keys(d.owners)) == Set(PSY.get_name.(get_components(PSY.PowerLoad, c_sys5)))
     @test isempty(d.unresolved)
     # Review Focus 3: a label that is not a component is reported, not fatal.

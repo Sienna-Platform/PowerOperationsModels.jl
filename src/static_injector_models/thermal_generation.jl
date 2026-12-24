@@ -976,6 +976,13 @@ function IOM.unwrap_for_param(
     return _status_value_map(T)[_status_key(v)]
 end
 
+# One window as (window start, values). The values are a view: the windows of a static
+# series share one array.
+const _StatusWindowValues = Tuple{
+    Dates.DateTime,
+    SubArray{Float64, 1, Vector{Float64}, Tuple{UnitRange{Int}}, true},
+}
+
 # Every stored window of a series as (window start, values). A device can carry more than
 # one series of that name; the resolution and the interval select the series of the model.
 function _status_series_windows(
@@ -990,8 +997,13 @@ function _status_series_windows(
         resolution = resolution, interval = interval,
     )
     return [
-        (it, IS.get_time_series_values(d, forecast; start_time = it)) for
-        it in IS.get_initial_times(forecast)
+        (
+            it,
+            convert(
+                Vector{Float64},
+                IS.get_time_series_values(d, forecast; start_time = it),
+            ),
+        ) for it in IS.get_initial_times(forecast)
     ]
 end
 
@@ -1006,12 +1018,47 @@ function _status_series_windows(
         ts_type, d, ts_name;
         resolution = resolution, interval = interval,
     )
-    return [(IS.get_initial_timestamp(ts), IS.get_time_series_values(d, ts))]
+    values = convert(Vector{Float64}, IS.get_time_series_values(d, ts))
+    return [(IS.get_initial_timestamp(ts), values)]
+end
+
+# The windows that the model reads, so that two series of different storage compare step by
+# step. An emulation model has no windows and keeps the stored values.
+_model_status_windows(::IS.StaticTimeSeriesParameters, ::Type, windows) =
+    [(start, view(values, 1:length(values))) for (start, values) in windows]
+
+function _model_status_windows(
+    parameters::IS.ForecastParameters,
+    ::Type{<:PSY.AbstractDeterministic},
+    windows,
+)
+    steps = div(parameters.horizon, parameters.resolution)
+    return [(start, view(values, 1:steps)) for (start, values) in windows]
+end
+
+function _model_status_windows(
+    parameters::IS.ForecastParameters,
+    ::Type{<:PSY.StaticTimeSeries},
+    windows,
+)
+    (first_time, values) = only(windows)
+    steps = div(parameters.horizon, parameters.resolution)
+    offset = IS.get_window_row_offset(parameters, first_time, length(values))
+    starts = IS.get_initial_times(
+        parameters.initial_timestamp,
+        parameters.count,
+        parameters.interval,
+    )
+    return map(starts) do start
+        row = offset + IS.get_window_start_row(parameters, start)
+        return (start, view(values, row:(row + steps - 1)))
+    end
 end
 
 """
-Read every stored window of the `T` series of each device that carries it, checking that each
-value belongs to its enum. A series stored only under a type the model does not read is an
+Read every window of the `T` series of each device that carries it, checking that each value
+belongs to its enum. A decision model reads its own windows. An emulation model reads the
+stored values. A series stored only under a type the model does not read is an
 error. A unit whose static `commitment_mode` is `MUST_RUN` has no `OnVariable`, so its series
 is ignored with a warning.
 """
@@ -1027,23 +1074,23 @@ function _read_status_series(
     T <: StatusScheduleTimeSeriesParameter,
     V <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
 }
-    windows = Dict{String, Vector{Tuple{Dates.DateTime, Vector{Float64}}}}()
+    windows = Dict{String, Vector{_StatusWindowValues}}()
     ts_names = get_time_series_names(model)
     haskey(ts_names, T) || return windows
     ts_name = ts_names[T]
     ts_type = get_default_time_series_type(container)
     settings = get_settings(container)
-    resolution = _to_is_resolution(get_resolution(settings))
-    interval = _to_is_interval(get_interval(settings))
+    resolution = IOM._to_is_resolution(get_resolution(settings))
+    parameters = IOM.get_time_series_parameters(IOM.get_model_time_series(container))
     for d in devices
         PSY.has_time_series(d, ts_name) || continue
         name = PSY.get_name(d)
         if !PSY.has_time_series(d, ts_type, ts_name)
             throw(
                 IS.ConflictingInputsError(
-                    "$name carries a $(ts_name) time series, but not as $(ts_type), which \
-                    is what this model reads. Attach the series before calling \
-                    transform_single_time_series!, or add it directly as $(ts_type).",
+                    "$name carries a $(ts_name) time series, but not as \
+                    $(_type_label(ts_type)), which is what this model reads. Add the \
+                    series as $(_type_label(ts_type)).",
                 ),
             )
         end
@@ -1053,7 +1100,15 @@ function _read_status_series(
                 commitment_mode to COMMITTED to apply it."
             continue
         end
-        device_windows = _status_series_windows(ts_type, d, ts_name, resolution, interval)
+        series_type = IOM.model_series_type(ts_type, d, ts_name, resolution)
+        stored_windows = _status_series_windows(
+            series_type,
+            d,
+            ts_name,
+            resolution,
+            IOM._to_is_interval(series_type, get_interval(settings)),
+        )
+        device_windows = _model_status_windows(parameters, series_type, stored_windows)
         for (start, values) in device_windows, (t, v) in enumerate(values)
             _is_status_value(T, v) ||
                 throw(_status_value_error(T, v, " for $name, window $start, step $t"))
@@ -1076,7 +1131,7 @@ function _validate_offline_steps(status_windows::Dict, commitment_windows::Dict)
                     IS.ConflictingInputsError(
                         "$name: the status window at $start with $(length(status)) steps \
                         has no commitment_status window with the same start and length. \
-                        Both series must store the same windows.",
+                        Both series must give the same windows to the model.",
                     ),
                 )
             end
@@ -1102,7 +1157,7 @@ add_status_schedule_parameters!(::OptimizationContainer, ::Vector, ::DeviceModel
 """
 Add the [`CommitmentStatusTimeSeriesParameter`](@ref) and
 [`OperationalStatusTimeSeriesParameter`](@ref) for the devices that carry their series, after
-validating every stored window. Do nothing for a series no device carries.
+validating every window that the model reads. Do nothing for a series no device carries.
 """
 function add_status_schedule_parameters!(
     container::OptimizationContainer,

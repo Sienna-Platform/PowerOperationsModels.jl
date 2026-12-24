@@ -305,7 +305,7 @@ end
 @testset "Service requirement time series must match the model resolution" begin
     # `ReserveFast` carries a 5-minute requirement while the model runs hourly. That series
     # must be rejected rather than silently read at the wrong resolution. The explicit
-    # `resolution` kwarg is required: `_reconcile_resolution!` errors first without it.
+    # `resolution` kwarg is required: the System has two resolutions.
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true))
     fast = OnlineReserve{ReserveUp}("ReserveFast", true, 60.0, 0.05)
     PSY.add_service!(sys, fast, get_components(ThermalStandard, sys))
@@ -327,20 +327,10 @@ end
 
     template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_service_model!(template, ServiceModel(OnlineReserve{ReserveUp}, RangeReserve))
-    model = DecisionModel(
-        template,
-        sys;
-        optimizer = HiGHS_optimizer,
-        resolution = Hour(1),
-    )
-    output_dir = mktempdir(; cleanup = true)
-    @test build!(model; console_level = Logging.AboveMaxLevel, output_dir = output_dir) ==
-          IOM.ModelBuildStatus.FAILED
-    # The build wraps its logging, so assert on the log rather than at the call site.
-    # The rejection is POM's add_parameters guard; the key-addressed store no longer errors first.
-    log_contents = read(joinpath(output_dir, "operation_problem.log"), String)
-    @test occursin("Deterministic:requirement", log_contents)
-    @test occursin("does not match interval=", log_contents)
+    @test_throws IS.ConflictingInputsError DecisionModel(
+        template, sys; optimizer = HiGHS_optimizer, resolution = Hour(1))
+    @test_throws ["ReserveFast", "requirement", "Available resolutions"] DecisionModel(
+        template, sys; optimizer = HiGHS_optimizer, resolution = Hour(1))
 end
 
 @testset "Per-type populate errors when one service of the type has no contributing devices" begin
@@ -1326,7 +1316,10 @@ end
     add_time_series!(
         sys,
         interface,
-        SingleTimeSeries("max_active_power_flow_limit", TimeArray(stamps, fill(0.5, 48))),
+        PSY.NonSequentialTimeSeries(
+            "max_active_power_flow_limit",
+            TimeArray(collect(stamps), fill(0.5, 48)),
+        ),
     )
     template = get_thermal_dispatch_template_network(DCPNetwork)
     set_service_model!(template, ServiceModel(TransmissionInterface, MaxInterfaceFlow))
@@ -1338,7 +1331,8 @@ end
     log_contents = read(joinpath(output_dir, "operation_problem.log"), String)
     @test occursin(
         "TransmissionInterface west_east carries a max_active_power_flow_limit time " *
-        "series as SingleTimeSeries, but this model reads Deterministic.",
+        "series as NonSequentialTimeSeries, but this model reads Deterministic or " *
+        "SingleTimeSeries.",
         log_contents,
     )
 end

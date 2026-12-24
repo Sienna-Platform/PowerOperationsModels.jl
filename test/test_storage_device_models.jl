@@ -1166,8 +1166,14 @@ end
 @testset "Storage energy target: a series of the wrong type fails the build" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_bat_ems")
     d = only(get_components(EnergyReservoirStorage, sys))
-    # Only the SingleTimeSeries remains; the model reads Deterministic.
+    # No decision model reads a NonSequentialTimeSeries.
     PSY.remove_time_series!(sys, Deterministic, d, "storage_target")
+    stamps = [first(PSY.get_forecast_initial_times(sys)) + Hour(t) for t in (0, 1, 3)]
+    PSY.add_time_series!(
+        sys,
+        d,
+        PSY.NonSequentialTimeSeries("storage_target", TimeArray(stamps, [0.1, 0.2, 0.3])),
+    )
     output_dir = mktempdir(; cleanup = true)
     template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_device_model!(

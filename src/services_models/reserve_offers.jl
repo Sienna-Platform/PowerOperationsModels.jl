@@ -69,14 +69,9 @@ function _reserve_offer_series(
     service::PSY.Service,
 )
     service_name = PSY.get_name(service)
-    bid = PSY.get_services_bid(
-        d, PSY.get_operation_cost(d), service;
-        start_time = IOM.get_initial_time(container),
-        len = length(get_time_steps(container)),
-    )
+    offers = _reserve_offer_data(container, d, service)
     series = IS.PiecewiseStepData[]
-    for (t, curve) in enumerate(values(bid))
-        data = IS.get_function_data(IS.get_value_curve(curve))
+    for (t, data) in enumerate(offers)
         if !IOM.validate_pwl_cost_data(ReserveOffer(service_name), data)
             throw(
                 ArgumentError(
@@ -90,19 +85,35 @@ function _reserve_offer_series(
     return series
 end
 
-# The series type `get_services_bid` reads the offers from.
-function _reserve_offer_ts_type(cost::PSY.OperationalCost)
-    offer_curves = PSY.get_incremental_offer_curves(cost)
-    IS.is_time_series_backed(offer_curves) || return IS.Deterministic
-    return IS.get_time_series_type(
-        IS.get_time_series_key(PSY.get_value_curve(offer_curves)),
+# Read through the container's reader. `get_services_bid` reads only forecast rows, and it
+# also matches the DeterministicSingleTimeSeries rows that a model ignores.
+function _reserve_offer_data(container, d, service)
+    return IOM.get_time_series_initial_values!(
+        container,
+        get_default_time_series_type(container),
+        d,
+        PSY.get_name(service),
     )
 end
 
 # The most blocks `d` offers into `service` in any window, so later windows fit the build.
-function _reserve_offer_max_tranches(d::PSY.Component, service::PSY.Service)
+function _reserve_offer_max_tranches(
+    container::OptimizationContainer,
+    d::PSY.Component,
+    service::PSY.Service,
+)
+    name = PSY.get_name(service)
+    settings = get_settings(container)
+    resolution = get_resolution(settings)
+    series_type = IOM.model_series_type(
+        get_default_time_series_type(container), d, name, resolution)
     ts = PSY.get_time_series(
-        _reserve_offer_ts_type(PSY.get_operation_cost(d)), d, PSY.get_name(service))
+        series_type,
+        d,
+        name;
+        resolution = resolution,
+        interval = IOM._to_is_interval(series_type, get_interval(settings)),
+    )
     return IOM.get_max_tranches(_ordc_ts_data(ts))
 end
 
@@ -143,7 +154,7 @@ function _reserve_offer_parameters!(
     slope_key = ParameterKey(IncrementalPiecewiseLinearSlopeParameter, pair, service_name)
     bp_key = ParameterKey(IncrementalPiecewiseLinearBreakpointParameter, pair, service_name)
     if should_add_parameter(container, slope_key)
-        n = maximum(d -> _reserve_offer_max_tranches(d, service), offering)
+        n = maximum(d -> _reserve_offer_max_tranches(container, d, service), offering)
         names = [PSY.get_name(d) for d in offering]
         series = [_reserve_offer_series(container, d, service) for d in offering]
         _add_reserve_offer_parameter!(container, IncrementalPiecewiseLinearSlopeParameter,

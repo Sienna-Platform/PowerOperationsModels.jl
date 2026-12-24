@@ -158,9 +158,15 @@ StatusWindow(
 )
 
 _series_type(::StatusWindow{T}) where {T} = T
-_schedule_resolution(window::StatusWindow) = _to_is_resolution(window.resolution)
-_schedule_interval(window::StatusWindow{<:IS.Forecast}) = _to_is_interval(window.interval)
-_schedule_interval(::StatusWindow) = nothing
+_schedule_resolution(window::StatusWindow) = IOM._to_is_resolution(window.resolution)
+# The stored type that the model reads for the schedule `name` of `component`.
+_schedule_type(window::StatusWindow, component, name::String) =
+    IOM.model_series_type(
+        _series_type(window),
+        component,
+        name,
+        _schedule_resolution(window),
+    )
 
 """
     compute_component_statuses(container, components, window)
@@ -291,7 +297,7 @@ function _schedule_values(
     if !PSY.has_time_series(component, ts_type, name)
         throw(
             IS.ConflictingInputsError(
-                "$owner has no $(nameof(ts_type)) time series named \"$name\".",
+                "$owner has no $(_type_label(ts_type)) time series named \"$name\".",
             ),
         )
     end
@@ -336,7 +342,7 @@ end
 # A forecast is read from the one window that starts at the read's initial time, so the read
 # is covered from that time to the end of the window's horizon.
 function _read_schedule(
-    reader::IS.ForecastReader,
+    reader::IS.AbstractForecastReader,
     component,
     window::StatusWindow,
     series::String,
@@ -462,7 +468,7 @@ function _status(::_UnreadableStep, component, window::StatusWindow)
     throw(
         ArgumentError(
             "$(nameof(typeof(component))) \"$(PSY.get_name(component))\" has no \
-             $(nameof(_series_type(window))) series named \"$(AVAILABLE_SCHEDULE)\", so \
+             $(_type_label(_series_type(window))) series named \"$(AVAILABLE_SCHEDULE)\", so \
              its status before $(window.initial_time) is not known. Check \
              has_status_before_window first.",
         ),
@@ -485,14 +491,16 @@ function _status(step::_ScheduledStep, component, window::StatusWindow)
     return value
 end
 
-_schedule_metadata(component, name::String, window::StatusWindow) =
-    IS.get_time_series_metadata(
-        _series_type(window),
+function _schedule_metadata(component, name::String, window::StatusWindow)
+    series_type = _schedule_type(window, component, name)
+    return IS.get_time_series_metadata(
+        series_type,
         component,
         name;
         resolution = _schedule_resolution(window),
-        interval = _schedule_interval(window),
+        interval = IOM._to_is_interval(series_type, window.interval),
     )
+end
 
 _step_before(metadata::IS.TimeSeriesMetadata, window::StatusWindow) =
     (window.initial_time - IS.get_resolution(metadata))::Dates.DateTime
@@ -532,7 +540,7 @@ function _schedule_value_at(
     window::StatusWindow,
 )
     values = IS.get_time_series_values(
-        _series_type(window),
+        IS.SingleTimeSeries,
         component,
         name;
         start_time = time,
@@ -581,14 +589,15 @@ function _schedule_value_at(
     window::StatusWindow,
 )
     start, offset = _forecast_window_position(metadata, time)
+    series_type = IS.get_time_series_type(metadata)
     values = IS.get_time_series_values(
-        _series_type(window),
+        series_type,
         component,
         name;
         start_time = start,
         len = offset + 1,
         resolution = _schedule_resolution(window),
-        interval = _schedule_interval(window),
+        interval = IOM._to_is_interval(series_type, window.interval),
     )
     return Float64(last(values))
 end

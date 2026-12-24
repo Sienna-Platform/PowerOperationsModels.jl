@@ -123,7 +123,8 @@ end
         outage_transition_probability = 0.5,
     )
     draws(seed) = [
-        outage_occurred(container, coin, em, t0; rng = Random.MersenneTwister(seed)) for
+        outage_occurred(container, coin, em, t0; rng = Random.MersenneTwister(seed))
+        for
         _ in 1:20
     ]
     @test draws(1) == draws(1)

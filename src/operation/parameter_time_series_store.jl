@@ -456,6 +456,32 @@ function _reader_interval(md::IS.TimeSeriesMetadata{<:IS.Forecast})
     return interval
 end
 
+# The values of the cost `md` of `c` for the window at `t`.
+function _cost_window(reader_of, c, md::IS.TimeSeriesMetadata, t, steps)
+    reader = reader_of(md)
+    IS.read_forecast_window!(reader, t)
+    window = IS.get_forecast_window(reader, IS.get_forecast_entry_index(reader, c))
+    return window[steps]
+end
+
+# The model reads the static series under this row. The model horizon can be longer than
+# the stored horizon.
+_cost_window(
+    _,
+    c,
+    md::IS.TimeSeriesMetadata{<:IS.DeterministicSingleTimeSeries},
+    t,
+    steps,
+) = IS.get_time_series_values(
+    IS.SingleTimeSeries,
+    c,
+    IS.get_name(md);
+    start_time = t,
+    len = length(steps),
+    resolution = IS.get_resolution(md),
+    features = IS.get_features(md),
+)
+
 """
 Re-window the forecast costs `forecasts`, `(component, metadata)` pairs, onto `windows`: one
 window per run execution, `horizon_count` steps each, read starting at each of
@@ -488,10 +514,7 @@ function _copy_forecast_costs!(
     data = [Pair{Dates.DateTime, Any}[] for _ in forecasts]
     for t in windows.initial_times
         for (i, (c, md)) in enumerate(forecasts)
-            reader = reader_of(md)
-            IS.read_forecast_window!(reader, t)
-            window = IS.get_forecast_window(reader, IS.get_forecast_entry_index(reader, c))
-            push!(data[i], t => window[steps])
+            push!(data[i], t => _cost_window(reader_of, c, md, t, steps))
         end
     end
     copies = Vector{IS.TimeSeriesKey}(undef, length(forecasts))
@@ -1045,6 +1068,12 @@ _write_labeled_input!(
         windows.resolution; value_axes = axes, labels = labels,
     )
 
+# The outputs keep `Deterministic` input rows also for windows from static data, so the
+# readers of the outputs see no change.
+_input_row_type(::IOM.ModelTimeSeries{<:Any, IS.ForecastParameters}, ::Type) =
+    IS.Deterministic
+_input_row_type(::IOM.ModelTimeSeries, ::Type{T}) where {T} = T
+
 """
 Recast every time-series parameter of a standalone model as component-owned input series, one
 window at the model's initial time. Skips a horizon under two steps: InfraStore needs at least two
@@ -1060,7 +1089,9 @@ function write_model_inputs!(
     for (key, pc) in IOM.get_parameters(container)
         is_input_parameter(key, pc) || continue
         d = input_series_descriptor(sys, container, key, pc)
-        _write_input!(store, d.time_series_type, d, IOM.get_parameter_values(pc), windows)
+        row_type =
+            _input_row_type(IOM.get_model_time_series(container), d.time_series_type)
+        _write_input!(store, row_type, d, IOM.get_parameter_values(pc), windows)
     end
     return nothing
 end

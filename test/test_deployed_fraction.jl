@@ -186,10 +186,13 @@ end
 end
 
 @testset "A profile of the wrong time series type is rejected" begin
-    # Attached after the transform, the series exists only as a SingleTimeSeries, not as the
-    # forecast type the model reads. Silently falling back to the scalar would hide it.
+    # No decision model reads a NonSequentialTimeSeries. Silently falling back to the scalar
+    # would hide it.
     sys, reserve = _deployed_fraction_test_system()
-    _add_deployed_fraction_ts!(sys, reserve, collect(range(0.1, 0.8; length = 48)))
+    stamps = [DateTime("2024-01-01") + Hour(t) for t in (0, 1, 3)]
+    PSY.add_time_series!(sys, reserve,
+        PSY.NonSequentialTimeSeries(
+            "deployed_fraction", TimeArray(stamps, [0.1, 0.2, 0.3])))
     model = DecisionModel(_deployed_fraction_template(), sys; optimizer = HiGHS_optimizer)
     @test_throws IS.ConflictingInputsError POM.validate_template(model)
 end
