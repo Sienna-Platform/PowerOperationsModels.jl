@@ -2,23 +2,11 @@
 function construct_device!(
     ::OptimizationContainer,
     ::PSY.System,
-    ::ArgumentConstructStage,
+    ::Union{ArgumentConstructStage, ModelConstructStage},
     ::DeviceModel{T, F},
     ::NetworkModel{<:Union{CopperPlateNetwork, AreaBalanceNetwork}},
 ) where {T <: PSY.ACTransmission, F <: Union{StaticBranch, StaticBranchBounds}}
-    @debug "No argument construction needed for CopperPlateNetwork or AreaBalanceNetwork and DeviceModel{$T, $F}" _group =
-        LOG_GROUP_BRANCH_CONSTRUCTIONS
-    return
-end
-
-function construct_device!(
-    ::OptimizationContainer,
-    ::PSY.System,
-    ::ModelConstructStage,
-    ::DeviceModel{T, F},
-    ::NetworkModel{<:Union{CopperPlateNetwork, AreaBalanceNetwork}},
-) where {T <: PSY.ACTransmission, F <: Union{StaticBranch, StaticBranchBounds}}
-    @debug "No model construction needed for CopperPlateNetwork or AreaBalanceNetwork and DeviceModel{$T, $F}" _group =
+    @debug "No construction needed for CopperPlateNetwork or AreaBalanceNetwork and DeviceModel{$T, $F}" _group =
         LOG_GROUP_BRANCH_CONSTRUCTIONS
     return
 end
@@ -26,15 +14,7 @@ end
 construct_device!(
     ::OptimizationContainer,
     ::PSY.System,
-    ::ArgumentConstructStage,
-    ::DeviceModel{<:PSY.ACTransmission, StaticBranchUnbounded},
-    ::NetworkModel{<:AbstractNetworkFormulation},
-) = nothing
-
-construct_device!(
-    ::OptimizationContainer,
-    ::PSY.System,
-    ::ModelConstructStage,
+    ::Union{ArgumentConstructStage, ModelConstructStage},
     ::DeviceModel{<:PSY.ACTransmission, StaticBranchUnbounded},
     ::NetworkModel{<:AbstractNetworkFormulation},
 ) = nothing
@@ -59,7 +39,8 @@ function _add_formulation_variables!(
     devices,
     device_model::DeviceModel,
 ) where {F}
-    relax = get_attribute(device_model, RELAX_BINARIES_ATTRIBUTE)
+    # Without the type assertion the calls below dispatch at run time.
+    relax = get_attribute(device_model, RELAX_BINARIES_ATTRIBUTE)::Bool
     foreach(V -> add_variables!(container, V, devices, F, relax), vars)
     return
 end
@@ -99,25 +80,6 @@ function _maybe_add_branch_parameters!(
     return
 end
 
-function _add_static_branch_flow_variables!(
-    container::OptimizationContainer,
-    devices,
-    device_model::DeviceModel,
-    network_model::NetworkModel,
-)
-    _add_branch_variables!(
-        container,
-        (
-            FlowActivePowerFromToVariable,
-            FlowActivePowerToFromVariable,
-            FlowReactivePowerFromToVariable,
-            FlowReactivePowerToFromVariable,
-        ),
-        devices, device_model, network_model,
-    )
-    return
-end
-
 # Paired flow slacks, upper then lower. No-op unless slacks are requested.
 function _add_flow_slacks!(
     container::OptimizationContainer,
@@ -135,67 +97,31 @@ function _add_flow_slacks!(
     return
 end
 
-# Metaed upper/lower flow-definition slack pairs, one pair per meta. StaticBranchBounds
-# on the AC networks creates the "p_ft"/"p_tf"/"q_ft"/"q_tf" pairs that relax the Ohm's-law
-# equalities (one pair per row so the anti-symmetric p_ft/p_tf rows do not self-cancel);
-# IVR adds the terminal current-definition pairs. No-op unless slacks are requested.
-function _add_flow_definition_slacks!(
+# One slack container per meta and slack type, on the axis of constraint `C`. That axis has
+# one representative per reduced arc. The variable axis has every reduced-arc member, and a
+# slack on a member that is not the representative would be priced but never enter a row.
+function _add_meta_flow_slacks!(
     container::OptimizationContainer,
-    device_model::DeviceModel{U, <:AbstractBranchFormulation},
+    ::Type{C},
+    slacks::Tuple,
     devices::Vector{U},
     network_model::NetworkModel,
     metas,
-) where {U <: PSY.ACTransmission}
-    if !get_use_slacks(device_model)
-        return
-    end
+) where {C <: ConstraintType, U <: PSY.ACTransmission}
     time_steps = get_time_steps(container)
-    # Key on the constraint axis (one representative per reduced arc), not the variable
-    # axis (all reduced-arc member names): the NetworkFlowConstraint equalities that
-    # consume these slacks are written once per arc, so a slack on a non-representative
-    # member would be priced but never enter a row.
     branch_names = get_branch_argument_constraint_axis(
         get_branch_catalog(network_model),
         get_reduced_branch_tracker(network_model),
         devices,
-        NetworkFlowConstraint,
+        C,
     )
     jump_model = get_jump_model(container)
     for meta in metas
-        _add_meta_flow_slack!(
-            container, FlowActivePowerSlackUpperBound, U, meta,
-            branch_names, time_steps, jump_model,
-        )
-        _add_meta_flow_slack!(
-            container, FlowActivePowerSlackLowerBound, U, meta,
-            branch_names, time_steps, jump_model,
-        )
-    end
-    return
-end
-
-# One-sided metaed terminal current-magnitude slacks for StaticBranch under IVR
-# ("c_from"/"c_to"); each relaxes the CurrentLimitConstraint quadratic at one terminal.
-function _add_current_magnitude_slacks!(
-    container::OptimizationContainer,
-    devices::Vector{U},
-    network_model::NetworkModel,
-) where {U <: PSY.ACTransmission}
-    time_steps = get_time_steps(container)
-    # Constraint axis (one representative per reduced arc): these one-sided slacks relax the
-    # per-arc CurrentLimitConstraint rows, so a slack on a non-representative member name
-    # would be priced but never enter a constraint.
-    branch_names = get_branch_argument_constraint_axis(
-        get_branch_catalog(network_model),
-        get_reduced_branch_tracker(network_model),
-        devices,
-        CurrentLimitConstraint,
-    )
-    jump_model = get_jump_model(container)
-    for meta in ("c_from", "c_to")
-        _add_meta_flow_slack!(
-            container, FlowActivePowerSlackUpperBound, U, meta,
-            branch_names, time_steps, jump_model,
+        foreach(
+            V -> _add_meta_flow_slack!(
+                container, V, U, meta, branch_names, time_steps, jump_model,
+            ),
+            slacks,
         )
     end
     return
@@ -244,15 +170,17 @@ function _add_network_branch_variables!(
     return
 end
 
-function _add_static_branch_slacks!(
+_add_current_magnitude_slacks!(::OptimizationContainer, devices, ::NetworkModel) = nothing
+
+# Each slack relaxes the CurrentLimitConstraint quadratic at one terminal.
+function _add_current_magnitude_slacks!(
     container::OptimizationContainer,
     devices,
-    device_model::DeviceModel,
-    network_model::NetworkModel,
+    network_model::NetworkModel{IVRNetwork},
 )
-    get_use_slacks(device_model) || return
-    add_variables!(
-        container, FlowActivePowerSlackUpperBound, devices, device_model, network_model,
+    _add_meta_flow_slacks!(
+        container, CurrentLimitConstraint, (FlowActivePowerSlackUpperBound,),
+        devices, network_model, ("c_from", "c_to"),
     )
     return
 end
@@ -261,7 +189,7 @@ function _add_static_branch_slacks!(
     container::OptimizationContainer,
     devices,
     device_model::DeviceModel,
-    network_model::NetworkModel{IVRNetwork},
+    network_model::NetworkModel,
 )
     get_use_slacks(device_model) || return
     add_variables!(
@@ -291,9 +219,13 @@ function _add_formulation_branch_arguments!(
     device_model::DeviceModel{<:PSY.ACTransmission, StaticBranchBounds},
     network_model::NetworkModel{N},
 ) where {N <: NativeACNetwork}
-    _add_flow_definition_slacks!(
-        container, device_model, devices, network_model,
-        get_pair_metas(slack_spec(StaticBranchBounds, N)),
+    get_use_slacks(device_model) || return
+    # One pair per Ohm's-law row ("p_ft"/"p_tf"/"q_ft"/"q_tf"), so the anti-symmetric
+    # p_ft/p_tf rows do not self-cancel. IVR adds the terminal current-definition pairs.
+    _add_meta_flow_slacks!(
+        container, NetworkFlowConstraint,
+        (FlowActivePowerSlackUpperBound, FlowActivePowerSlackLowerBound),
+        devices, network_model, get_pair_metas(slack_spec(StaticBranchBounds, N)),
     )
     return
 end
@@ -392,16 +324,14 @@ function construct_device!(
     @debug "construct_device $N $F (ArgumentConstructStage)" _group =
         LOG_GROUP_BRANCH_CONSTRUCTIONS
     devices = get_device_cache(device_model)
-    _add_static_branch_flow_variables!(container, devices, device_model, network_model)
+    active = (FlowActivePowerFromToVariable, FlowActivePowerToFromVariable)
+    reactive = (FlowReactivePowerFromToVariable, FlowReactivePowerToFromVariable)
+    _add_branch_variables!(
+        container, (active..., reactive...), devices, device_model, network_model,
+    )
     _add_network_branch_variables!(container, devices, device_model, network_model)
     _add_formulation_branch_arguments!(container, devices, device_model, network_model)
-    _add_to_balance!(
-        container,
-        (FlowActivePowerFromToVariable, FlowActivePowerToFromVariable),
-        (FlowReactivePowerFromToVariable, FlowReactivePowerToFromVariable),
-        device_model,
-        network_model,
-    )
+    _add_to_balance!(container, active, reactive, device_model, network_model)
     _add_transformer_control_variables!(container, devices, device_model, network_model)
     add_feedforward_arguments!(container, sys, device_model, devices)
     return
@@ -412,7 +342,8 @@ ModelConstructStage for StaticBranch/StaticBranchBounds under the native AC netw
 
 Applies the apparent-power rate limits (from-to and to-from), the network's Ohm's law
 constraints plus its extra branch constraints (LPACC cosine relaxation, IVR current
-limits), the angle-difference limits, and (StaticBranch only) the operational flow limits.
+limits), the angle-difference limits (except StaticBranchBounds under IVR), and
+(StaticBranch only) the operational flow limits.
 """
 function construct_device!(
     container::OptimizationContainer,
@@ -669,8 +600,9 @@ ModelConstructStage for StaticBranch/StaticBranchBounds under DCPLLNetwork.
 
 Applies the DC Ohm's law on p_fr (NetworkFlowConstraint), the quadratic line-loss
 coupling p_fr + p_to >= r * p_fr^2 (NetworkLossConstraint), and angle-difference limits.
-For StaticBranchBounds the rating is also a FlowRateConstraint row rather than a variable
-bound, so `_step_branch_variable_bounds` opts DCPLL out of the StaticBranchBounds rating.
+Both formulations enforce the rating the same way: as hard variable bounds without slacks,
+where FlowRateConstraint adds no rows, and as slacked FlowRateConstraint rows with them.
+`_step_branch_variable_bounds` therefore opts DCPLL out of the StaticBranchBounds rating.
 """
 function construct_device!(
     container::OptimizationContainer,
@@ -903,33 +835,6 @@ end
 
 ################################### TwoTerminal HVDC Line Models ###################################
 
-function _add_hvdc_active_flow_arguments!(
-    container::OptimizationContainer,
-    sys::PSY.System,
-    devices,
-    device_model::DeviceModel,
-    network_model::NetworkModel,
-    ::Type{F},
-) where {F}
-    add_variables!(
-        container,
-        FlowActivePowerVariable,
-        devices,
-        F,
-        get_attribute(device_model, RELAX_BINARIES_ATTRIBUTE),
-    )
-    add_to_expression!(
-        container,
-        ActivePowerBalance,
-        FlowActivePowerVariable,
-        devices,
-        device_model,
-        network_model,
-    )
-    add_feedforward_arguments!(container, sys, device_model, devices)
-    return
-end
-
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -983,25 +888,26 @@ function construct_device!(
     return
 end
 
-# DCP/NFA/DCPLL/PTDF HVDC ArgumentConstructStage: a single active-power flow wired into
-# ActivePowerBalance at both terminals, with no angle or Ohm's-law coupling. Lossless and
-# Unbounded differ only in the ModelConstructStage (Unbounded adds no FlowRateConstraint).
+# HVDC ArgumentConstructStage on the active-power networks: a single active-power flow wired
+# into ActivePowerBalance at both terminals, with no angle or Ohm's-law coupling. Lossless
+# under CopperPlate has its own method above, which builds only with subnetworks.
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, F},
     network_model::NetworkModel{
-        <:Union{NativeDCNetwork, AbstractPTDFNetwork},
+        <:Union{NativeDCNetwork, AbstractPTDFNetwork, CopperPlateNetwork},
     },
 ) where {
     T <: PSY.TwoTerminalHVDC,
     F <: Union{HVDCTwoTerminalLossless, HVDCTwoTerminalUnbounded},
 }
     devices = get_device_cache(device_model)
-    _add_hvdc_active_flow_arguments!(
-        container, sys, devices, device_model, network_model, F,
-    )
+    active = (FlowActivePowerVariable,)
+    _add_formulation_variables!(container, F, active, devices, device_model)
+    _add_to_balance!(container, active, (), device_model, network_model)
+    add_feedforward_arguments!(container, sys, device_model, devices)
     return
 end
 
@@ -1044,25 +950,6 @@ function construct_device!(
     devices = get_device_cache(device_model)
     add_constraint_dual!(container, sys, device_model)
     add_feedforward_constraints!(container, sys, device_model, devices)
-    return
-end
-
-function construct_device!(
-    container::OptimizationContainer,
-    sys::PSY.System,
-    ::ArgumentConstructStage,
-    device_model::DeviceModel{T, HVDCTwoTerminalUnbounded},
-    network_model::NetworkModel{CopperPlateNetwork},
-) where {T <: PSY.TwoTerminalHVDC}
-    devices = get_device_cache(device_model)
-    _add_hvdc_active_flow_arguments!(
-        container,
-        sys,
-        devices,
-        device_model,
-        network_model,
-        HVDCTwoTerminalUnbounded,
-    )
     return
 end
 
@@ -1177,35 +1064,6 @@ function construct_device!(
         network_model,
     )
     add_feedforward_arguments!(container, sys, device_model, devices)
-    return
-end
-
-function construct_device!(
-    container::OptimizationContainer,
-    sys::PSY.System,
-    ::ModelConstructStage,
-    device_model::DeviceModel{T, HVDCTwoTerminalDispatch},
-    network_model::NetworkModel{<:AbstractPTDFNetwork},
-) where {T <: PSY.TwoTerminalHVDC}
-    devices = get_device_cache(device_model)
-    add_constraints!(
-        container,
-        FlowRateConstraintFromTo,
-        devices,
-        device_model,
-        network_model,
-    )
-    add_constraints!(
-        container,
-        FlowRateConstraintToFrom,
-        devices,
-        device_model,
-        network_model,
-    )
-    add_constraints!(container, HVDCPowerBalance, devices, device_model, network_model)
-    add_hvdc_operational_flow_limit_constraints!(container, devices, device_model)
-    add_constraint_dual!(container, sys, device_model)
-    add_feedforward_constraints!(container, sys, device_model, devices)
     return
 end
 
