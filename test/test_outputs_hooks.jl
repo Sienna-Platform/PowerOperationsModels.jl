@@ -15,19 +15,19 @@ end
 end
 
 const _EXPECTED_RESOLUTION = (
-    (PTDFNetworkModel, "nodal"), (AreaPTDFNetworkModel, "nodal"),
-    (DCPNetworkModel, "nodal"), (POM.NFANetworkModel, "nodal"),
-    (POM.DCPLLNetworkModel, "nodal"), (ACPNetworkModel, "nodal"),
-    (POM.ACRNetworkModel, "nodal"), (POM.LPACCNetworkModel, "nodal"),
-    (POM.IVRNetworkModel, "nodal"),
-    (CopperPlateNetworkModel, "system"), (AreaBalanceNetworkModel, "area"),
+    (PTDFNetwork, "nodal"), (AreaPTDFNetwork, "nodal"),
+    (DCPNetwork, "nodal"), (POM.NFANetwork, "nodal"),
+    (POM.DCPLLNetwork, "nodal"), (ACPNetwork, "nodal"),
+    (POM.ACRNetwork, "nodal"), (POM.LPACCNetwork, "nodal"),
+    (POM.IVRNetwork, "nodal"),
+    (CopperPlateNetwork, "system"), (AreaBalanceNetwork, "area"),
 )
 
 @testset "test_network_resolution_by_formulation" begin
     for (T, expected) in _EXPECTED_RESOLUTION
         @test POM.network_resolution(T) == expected
     end
-    for T in IS.get_all_concrete_subtypes(IOM.AbstractNetworkModel)
+    for T in IS.get_all_concrete_subtypes(IOM.AbstractNetworkFormulation)
         if parentmodule(T) === POM
             @test POM.network_resolution(T) in ("nodal", "area", "system")
         end
@@ -38,7 +38,7 @@ end
     @test IOM.output_settings(_ptdf_model(_c_sys5_uc())) ==
           Dict{String, Any}("network_resolution" => "nodal")
     @test IOM.output_settings(
-        _ptdf_model(_c_sys5_uc(); network = CopperPlateNetworkModel),
+        _ptdf_model(_c_sys5_uc(); network = CopperPlateNetwork),
     ) == Dict{String, Any}("network_resolution" => "system")
 end
 
@@ -52,7 +52,7 @@ end
     @test isempty(IOM.output_attachments(_dcp_model(_c_sys5_uc())))
     @test isempty(
         IOM.output_attachments(
-            _ptdf_model(_c_sys5_uc(); network = CopperPlateNetworkModel),
+            _ptdf_model(_c_sys5_uc(); network = CopperPlateNetwork),
         ),
     )
     sys = _c_sys5_uc()
@@ -94,10 +94,10 @@ end
 @testset "test_reservoir_flow_traits_follow_the_formulation" begin
     energy = _reservoir_model(
         "c_sys5_hy_turbine_energy", HydroTurbineEnergyDispatch,
-        HydroEnergyModelReservoir,
+        HydroReservoirEnergy,
     )
     water = _reservoir_model(
-        "c_sys5_hy_turbine_head", HydroTurbineBilinearDispatch, HydroWaterModelReservoir,
+        "c_sys5_hy_turbine_head", HydroTurbineBilinearDispatch, HydroReservoirWater,
     )
     keys = (
         IOM.VariableKey(POM.WaterSpillageVariable, PSY.HydroReservoir),
@@ -140,7 +140,7 @@ end
 
 @testset "a subnetwork bus that the System lacks throws" begin
     model = _ptdf_model(_c_sys5_uc())
-    subnetworks = IOM.get_subnetworks(IOM.get_network_model(IOM.get_template(model)))
+    subnetworks = POM.get_subnetworks(IOM.get_network_model(IOM.get_template(model)))
     reference = only(keys(subnetworks))
     push!(subnetworks[reference], 999_999)
     key = IOM.ExpressionKey(ActivePowerBalance, PSY.System)
@@ -186,8 +186,8 @@ end
 @testset "a mixed-type parallel group is written once" begin
     # DCP builds the flow once per arc, under one member type; PTDF builds it under both.
     for (network, flow, holding_count) in (
-        (POM.DCPNetworkModel, BThetaBranchFlow, 1),
-        (PTDFNetworkModel, PTDFBranchFlow, 2),
+        (POM.DCPNetwork, BThetaBranchFlow, 1),
+        (PTDFNetwork, PTDFBranchFlow, 2),
     )
         @testset "$network" begin
             model = _oh_mixed_group_model(network)
@@ -244,7 +244,7 @@ end
 
 @testset "winding rows" begin
     sys = _sys5_with_3w()
-    template = get_thermal_dispatch_template_network(NetworkModel(DCPNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(DCPNetwork))
     set_device_model!(template, PSY.ThreeWindingTransformer, StaticBranch)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(
@@ -278,4 +278,42 @@ end
     time_steps = axes(flows)[2]
     expected = [JuMP.value(flows[T3W_WINDINGS[w], t]) for t in time_steps, w in 1:3]
     @test values[:, :, 1, 1] ≈ expected
+end
+
+@testset "a winding in a series chain" begin
+    # Without injectors, terminal 1 joins winding 2 and a line into one chain.
+    sys = _sys5_with_3w()
+    PSY.remove_component!(PSY.PowerLoad, sys, "Load_Bus3WT")
+    PSY.remove_component!(PSY.ThermalStandard, sys, "Gen_Bus3WT_1")
+    _tie_t3w_terminal!(sys, 1; to = "nodeA")
+    template = get_thermal_dispatch_template_network(
+        NetworkModel(
+            PTDFNetwork;
+            network_source = SystemNetworkSource(PNM.DegreeTwoReduction()),
+        ),
+    )
+    set_device_model!(template, PSY.ThreeWindingTransformer, StaticBranch)
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(
+        model;
+        output_dir = mktempdir(; cleanup = true),
+        console_level = Logging.Error,
+    ) == IOM.ModelBuildStatus.BUILT
+    transformer = PSY.get_component(PSY.ThreeWindingTransformer, sys, T3W_NAME)
+    in_chain = T3W_WINDINGS[2]
+
+    # The constraint row stands for the chain, the flow row for the winding.
+    limit = IOM.ConstraintKey(FlowRateConstraint, PSY.ThreeWindingTransformer, "ub")
+    members = IOM.output_aggregate_rows(model, limit, 1).members
+    @test Set(PSY.get_name(m) for m in members[in_chain]) ==
+          Set([T3W_NAME, "Line_Bus3WT_1"])
+    @test keys(IOM.output_part_rows(model, limit, 1).rows) ==
+          Set(T3W_WINDINGS[[1, 3]])
+    flow = IOM.ExpressionKey(POM.PTDFBranchFlow, PSY.ThreeWindingTransformer)
+    @test !haskey(IOM.output_aggregate_rows(model, flow, 1).members, in_chain)
+    @test IOM.output_part_rows(model, flow, 1).rows[in_chain] == (transformer, 2)
+    line_flow = IOM.ExpressionKey(POM.PTDFBranchFlow, PSY.Line)
+    @test isempty(IOM.output_part_rows(model, line_flow, 1).rows)
+
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 end

@@ -35,9 +35,9 @@ Power outputs are in MW.
 ## The steam turbine's heat entry counts duct-fired output
 
 The device model builds the steam turbine's `HeatConsumptionExpression` from its HEAT curve, on all of its output.
-For a linear HEAT curve ``H_s(p, u) = a_s p + b_s u``, the entry is ``a_s p_s \Delta t``.
-That is the heat at the turbine's heat rate on all of its output, duct-fired output included, without the no-load heat ``b_s u_s``: it is neither the total heat into the turbine nor the heat drawn from the HRSGs.
-A piecewise HEAT curve's entry is the full curve, no-load heat included, but a steam turbine with duct firing must have a linear HEAT curve.
+For a linear HEAT curve ``H_s(p, u) = a_s p + b_s u``, the entry is ``(a_s p_s + b_s u_s) \Delta t``.
+That is the heat at the turbine's heat rate on all of its output, duct-fired output included, plus the no-load heat ``b_s u_s``: it is not the heat drawn from the HRSGs.
+A steam turbine with duct firing must have a linear HEAT curve.
 The device model does not know about the plant, so the duct-fired part ``d_s`` is in that entry too, counted at the turbine's heat rate ``a_s``.
 
 The heat rate the turbine draws from its HRSGs is set by the plant's `SteamHeatDrawConstraint`:
@@ -46,9 +46,7 @@ The heat rate the turbine draws from its HRSGs is set by the plant's `SteamHeatD
 \sum_h q_{s,h} = a_s (p_s - d_s) + b_s u_s
 ```
 
-So over a step, the heat entry and the heat drawn differ by ``(a_s d_s - b_s u_s) \Delta t``.
-The ``a_s d_s`` part is the duct-fired output counted at the turbine's heat rate.
-The ``b_s u_s`` part is the no-load heat, which a linear curve's consumption entry leaves out, as it does for fuel.
+So over a step, the heat entry and the heat drawn differ by ``a_s d_s \Delta t``, the duct-fired output counted at the turbine's heat rate.
 
 ## Why the heat price is zero
 
@@ -65,11 +63,9 @@ For a block with CTs ``g`` and steam turbines ``s``:
 
   - **Plant fuel:** the sum of each CT's `FuelConsumptionExpression` entry and each of the block's `FuelConsumptionExpression` entries.
   - **Plant fuel cost:** the same sums over `FuelCostExpression`. The steam turbines' `HeatCostExpression` entries are zero.
-  - **No-load fuel of a CT with a linear fuel curve:** add the curve's constant term times the CT's commitment and ``\Delta t`` to the plant fuel, and the same times the fuel price to the plant fuel cost.
-    The CT's `FuelConsumptionExpression` and `FuelCostExpression` count only the fuel proportional to its output; the objective still pays the no-load fuel.
   - **Heat from the HRSGs into turbine ``s``:** the sum of its `HRSGHeatAllocationVariable` entries, times ``\Delta t``.
   - **Turbine output by source:** ``d_s`` from duct fuel and ``p_s - d_s`` from recovered heat.
-  - **Turbine heat entry by source:** ``a_s (p_s - d_s) \Delta t`` from recovered heat and ``a_s d_s \Delta t`` from duct fuel.
+  - **Turbine heat entry by source:** ``(a_s (p_s - d_s) + b_s u_s) \Delta t`` from recovered heat and ``a_s d_s \Delta t`` from duct fuel.
 
 The block-keyed duct entries exist only when the block has duct firing.
 

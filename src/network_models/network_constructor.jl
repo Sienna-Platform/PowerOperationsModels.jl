@@ -38,7 +38,7 @@ end
 function construct_network!(
     container::OptimizationContainer,
     sys::PSY.System,
-    model::NetworkModel{ACPNetworkModel},
+    model::NetworkModel{ACPNetwork},
     ::PowerOperationsProblemTemplate,
     ::ArgumentConstructStage,
 )
@@ -52,7 +52,7 @@ end
 function construct_network!(
     container::OptimizationContainer,
     sys::PSY.System,
-    model::NetworkModel{<:Union{ACRNetworkModel, IVRNetworkModel}},
+    model::NetworkModel{<:Union{ACRNetwork, IVRNetwork}},
     ::PowerOperationsProblemTemplate,
     ::ArgumentConstructStage,
 )
@@ -66,7 +66,7 @@ end
 function construct_network!(
     container::OptimizationContainer,
     sys::PSY.System,
-    model::NetworkModel{LPACCNetworkModel},
+    model::NetworkModel{LPACCNetwork},
     ::PowerOperationsProblemTemplate,
     ::ArgumentConstructStage,
 )
@@ -80,7 +80,7 @@ end
 function construct_network!(
     container::OptimizationContainer,
     sys::PSY.System,
-    model::NetworkModel{DCPLLNetworkModel},
+    model::NetworkModel{DCPLLNetwork},
     ::PowerOperationsProblemTemplate,
     ::ArgumentConstructStage,
 )
@@ -97,7 +97,7 @@ _add_static_branch_btheta_expression!(
     ::OptimizationContainer,
     ::PSY.System,
     ::DeviceModel,
-    ::NetworkModel{DCPNetworkModel},
+    ::NetworkModel{DCPNetwork},
 ) = nothing
 
 # StaticBranch under DCP carries its flow as the BThetaBranchFlow expression
@@ -112,7 +112,7 @@ function _add_static_branch_btheta_expression!(
     container::OptimizationContainer,
     sys::PSY.System,
     device_model::DeviceModel{T, StaticBranch},
-    network_model::NetworkModel{DCPNetworkModel},
+    network_model::NetworkModel{DCPNetwork},
 ) where {T <: PSY.ACTransmission}
     devices = get_device_cache(device_model)
     isempty(devices) && return
@@ -129,7 +129,7 @@ end
 function construct_network!(
     container::OptimizationContainer,
     sys::PSY.System,
-    model::NetworkModel{DCPNetworkModel},
+    model::NetworkModel{DCPNetwork},
     template::PowerOperationsProblemTemplate,
     ::ArgumentConstructStage,
 )
@@ -147,7 +147,7 @@ end
 function construct_network!(
     container::OptimizationContainer,
     sys::PSY.System,
-    model::NetworkModel{<:AbstractNetworkModel},
+    model::NetworkModel{<:AbstractNetworkFormulation},
     ::PowerOperationsProblemTemplate,
     ::ArgumentConstructStage,
 )
@@ -163,7 +163,7 @@ end
 # replaces that arc's whole injection.
 function _add_controlled_shift_injections!(
     container::OptimizationContainer,
-    network_model::NetworkModel{<:AbstractPTDFNetworkModel},
+    network_model::NetworkModel{<:AbstractPTDFNetwork},
     branch_model::DeviceModel{T},
     controlled_arcs::Set{Tuple{Int, Int}},
 ) where {T <: PSY.ACTransmission}
@@ -256,7 +256,7 @@ end
 
 function _add_shift_injections!(
     container::OptimizationContainer,
-    network_model::NetworkModel{<:AbstractPTDFNetworkModel},
+    network_model::NetworkModel{<:AbstractPTDFNetwork},
     template::PowerOperationsProblemTemplate,
 )
     controlled_arcs = Set{Tuple{Int, Int}}()
@@ -310,7 +310,7 @@ end
 function construct_network!(
     container::OptimizationContainer,
     sys::PSY.System,
-    model::NetworkModel{<:AbstractPTDFNetworkModel},
+    model::NetworkModel{<:AbstractPTDFNetwork},
     template::PowerOperationsProblemTemplate,
     ::ArgumentConstructStage,
 )
@@ -336,14 +336,13 @@ function _construct_copper_plate_model!(
     end
     add_constraints!(container, CopperPlateBalanceConstraint, sys, model)
     add_constraints!(container, NetInterchangeConstraint, sys, model)
-    add_constraint_dual!(container, sys, model)
     return
 end
 
 function construct_network!(
     container::OptimizationContainer,
     sys::PSY.System,
-    model::NetworkModel{CopperPlateNetworkModel},
+    model::NetworkModel{CopperPlateNetwork},
     ::PowerOperationsProblemTemplate,
     ::ModelConstructStage,
 )
@@ -354,7 +353,7 @@ end
 function construct_network!(
     container::OptimizationContainer,
     sys::PSY.System,
-    model::NetworkModel{AreaBalanceNetworkModel},
+    model::NetworkModel{AreaBalanceNetwork},
     ::PowerOperationsProblemTemplate,
     ::ModelConstructStage,
 )
@@ -365,7 +364,7 @@ end
 function construct_network!(
     container::OptimizationContainer,
     sys::PSY.System,
-    model::NetworkModel{<:AbstractPTDFNetworkModel},
+    model::NetworkModel{<:AbstractPTDFNetwork},
     template::PowerOperationsProblemTemplate,
     ::ModelConstructStage,
 )
@@ -382,7 +381,7 @@ end
 function _construct_voltage_network!(
     container::OptimizationContainer,
     sys::PSY.System,
-    model::NetworkModel{<:Union{DCPNetworkModel, ACPNetworkModel, DCPLLNetworkModel}};
+    model::NetworkModel{<:Union{DCPNetwork, ACPNetwork, DCPLLNetwork}};
     reactive::Bool,
 )
     if get_use_slacks(model)
@@ -393,14 +392,13 @@ function _construct_voltage_network!(
     if reactive
         add_constraints!(container, NodalBalanceReactiveConstraint, sys, model)
     end
-    add_constraint_dual!(container, sys, model)
     return
 end
 
 function construct_network!(
     container::OptimizationContainer,
     sys::PSY.System,
-    model::NetworkModel{DCPNetworkModel},
+    model::NetworkModel{DCPNetwork},
     template::PowerOperationsProblemTemplate,
     ::ModelConstructStage,
 )
@@ -411,7 +409,7 @@ end
 function construct_network!(
     container::OptimizationContainer,
     sys::PSY.System,
-    model::NetworkModel{NFANetworkModel},
+    model::NetworkModel{NFANetwork},
     template::PowerOperationsProblemTemplate,
     ::ModelConstructStage,
 )
@@ -419,14 +417,13 @@ function construct_network!(
         add_to_objective_function!(container, sys, model)
     end
     add_constraints!(container, NodalBalanceActiveConstraint, sys, model)
-    add_constraint_dual!(container, sys, model)
     return
 end
 
 function construct_network!(
     container::OptimizationContainer,
     sys::PSY.System,
-    model::NetworkModel{ACPNetworkModel},
+    model::NetworkModel{ACPNetwork},
     template::PowerOperationsProblemTemplate,
     ::ModelConstructStage,
 )
@@ -437,7 +434,7 @@ end
 function construct_network!(
     container::OptimizationContainer,
     sys::PSY.System,
-    model::NetworkModel{<:Union{ACRNetworkModel, IVRNetworkModel}},
+    model::NetworkModel{<:Union{ACRNetwork, IVRNetwork}},
     template::PowerOperationsProblemTemplate,
     ::ModelConstructStage,
 )
@@ -449,14 +446,13 @@ function construct_network!(
     add_zip_voltage_magnitude!(container, sys, model)
     add_constraints!(container, NodalBalanceActiveConstraint, sys, model)
     add_constraints!(container, NodalBalanceReactiveConstraint, sys, model)
-    add_constraint_dual!(container, sys, model)
     return
 end
 
 function construct_network!(
     container::OptimizationContainer,
     sys::PSY.System,
-    model::NetworkModel{LPACCNetworkModel},
+    model::NetworkModel{LPACCNetwork},
     template::PowerOperationsProblemTemplate,
     ::ModelConstructStage,
 )
@@ -466,7 +462,6 @@ function construct_network!(
     add_constraints!(container, ReferenceBusConstraint, sys, model)
     add_constraints!(container, NodalBalanceActiveConstraint, sys, model)
     add_constraints!(container, NodalBalanceReactiveConstraint, sys, model)
-    add_constraint_dual!(container, sys, model)
     return
 end
 
@@ -476,11 +471,11 @@ function construct_network!(
     ::NetworkModel{T},
     ::PowerOperationsProblemTemplate,
     ::ModelConstructStage,
-) where {T <: AbstractNetworkModel}
+) where {T <: AbstractNetworkFormulation}
     error(
         "Network formulation $(T) is not supported. Supported formulations: \
-        CopperPlateNetworkModel, AreaBalanceNetworkModel, PTDFNetworkModel, AreaPTDFNetworkModel, \
-        DCPNetworkModel, NFANetworkModel, DCPLLNetworkModel, ACPNetworkModel, ACRNetworkModel, \
-        LPACCNetworkModel, IVRNetworkModel.",
+        CopperPlateNetwork, AreaBalanceNetwork, PTDFNetwork, AreaPTDFNetwork, \
+        DCPNetwork, NFANetwork, DCPLLNetwork, ACPNetwork, ACRNetwork, \
+        LPACCNetwork, IVRNetwork.",
     )
 end

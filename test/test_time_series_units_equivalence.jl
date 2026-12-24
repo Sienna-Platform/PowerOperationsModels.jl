@@ -85,7 +85,7 @@ function _units_eq_system(basis::Symbol)
 end
 
 function _units_eq_model(sys, window::Int)
-    template = get_thermal_dispatch_template_network(CopperPlateNetworkModel)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_device_model!(
         template,
         DeviceModel(
@@ -206,7 +206,7 @@ end
                 ),
             )
             balances = map(systems) do sys
-                model = DecisionModel(MockOperationProblem, ACPNetworkModel, sys)
+                model = DecisionModel(MockOperationProblem, ACPNetwork, sys)
                 mock_construct_device!(model, device_model)
                 container = IOM.get_optimization_container(model)
                 steps = get_time_steps(container)
@@ -251,7 +251,7 @@ function _units_eq_rating_model(basis::Symbol)
             _add_series!(sys, d, "branch_rating", labels, profile ./ PSY.get_base_power(d))
         end
     end
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(
         template,
         DeviceModel(

@@ -756,7 +756,7 @@ function add_constraints!(
     T <: PostContingencyFlowRateConstraint,
     V <: PSY.ACTransmission,
     U <: AbstractSecurityConstrainedStaticBranch,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     time_steps = get_time_steps(container)
 
@@ -1509,7 +1509,7 @@ function add_post_contingency_flow_expressions!(
     T <: PostContingencyBranchFlow,
     V <: PSY.ACTransmission,
     F <: AbstractSecurityConstrainedStaticBranch,
-    N <: AbstractPTDFNetworkModel,
+    N <: AbstractPTDFNetwork,
 }
     nodal_injection_expressions =
         get_expression(container, ActivePowerBalance, PSY.ACBus).data
@@ -1531,7 +1531,7 @@ function add_post_contingency_flow_expressions!(
     sys::PSY.System,
     ::Type{T},
     model::DeviceModel{V, F},
-    network_model::NetworkModel{DCPNetworkModel},
+    network_model::NetworkModel{DCPNetwork},
 ) where {
     T <: PostContingencyBranchFlow,
     V <: PSY.ACTransmission,
@@ -1600,7 +1600,7 @@ _add_btheta_flow_injections!(
     ::Matrix{JuMP.AffExpr},
     ::OptimizationContainerKey,
     ::Any,
-    ::NetworkModel{DCPNetworkModel},
+    ::NetworkModel{DCPNetwork},
     ::Dict{Int, Int},
     ::UnitRange{Int},
 ) = nothing
@@ -1611,7 +1611,7 @@ function _add_btheta_flow_injections!(
     injections::Matrix{JuMP.AffExpr},
     ::ExpressionKey{BThetaBranchFlow, T},
     flow_expressions,
-    network_model::NetworkModel{DCPNetworkModel},
+    network_model::NetworkModel{DCPNetwork},
     row_of_bus::Dict{Int, Int},
     time_steps::UnitRange{Int},
 ) where {T <: PSY.ACTransmission}
@@ -1634,7 +1634,7 @@ end
 function _add_dcp_shift_injections!(
     injections::Matrix{JuMP.AffExpr},
     container::OptimizationContainer,
-    network_model::NetworkModel{DCPNetworkModel},
+    network_model::NetworkModel{DCPNetwork},
     row_of_bus::Dict{Int, Int},
     time_steps::UnitRange{Int},
 )
@@ -1678,7 +1678,7 @@ The function then adds each arc's DC shift-injection pair (`+b·α` at `from`, `
 """
 function _dcp_nodal_injection_expressions(
     container::OptimizationContainer,
-    network_model::NetworkModel{DCPNetworkModel},
+    network_model::NetworkModel{DCPNetwork},
     bus_axis::Vector{Int},
 )
     balance = get_expression(container, ActivePowerBalance, PSY.ACBus)
@@ -1754,7 +1754,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, F},
-    network_model::NetworkModel{<:AbstractPTDFNetworkModel},
+    network_model::NetworkModel{<:AbstractPTDFNetwork},
 ) where {T <: PSY.ACTransmission, F <: AbstractSecurityConstrainedStaticBranch}
     devices = get_device_cache(device_model)
     if get_use_slacks(device_model)
@@ -1797,7 +1797,7 @@ function construct_device!(
 ) where {
     V <: PSY.ACTransmission,
     F <: AbstractSecurityConstrainedStaticBranch,
-    X <: AbstractPTDFNetworkModel,
+    X <: AbstractPTDFNetwork,
 }
     devices = get_device_cache(device_model)
 
@@ -1848,7 +1848,7 @@ function construct_device!(
     sys::PSY.System,
     ::ArgumentConstructStage,
     device_model::DeviceModel{T, F},
-    network_model::NetworkModel{DCPNetworkModel},
+    network_model::NetworkModel{DCPNetwork},
 ) where {T <: PSY.ACTransmission, F <: AbstractSecurityConstrainedStaticBranch}
     devices = get_device_cache(device_model)
     add_variables!(
@@ -1901,7 +1901,7 @@ function construct_device!(
     sys::PSY.System,
     ::ModelConstructStage,
     device_model::DeviceModel{V, F},
-    network_model::NetworkModel{DCPNetworkModel},
+    network_model::NetworkModel{DCPNetwork},
 ) where {V <: PSY.ACTransmission, F <: AbstractSecurityConstrainedStaticBranch}
     devices = get_device_cache(device_model)
 
@@ -1916,7 +1916,7 @@ function construct_device!(
         container, sys, devices, device_model, network_model,
     )
     add_feedforward_constraints!(container, sys, device_model, devices)
-    add_to_objective_function!(container, devices, device_model, DCPNetworkModel)
+    add_to_objective_function!(container, devices, device_model, DCPNetwork)
 
     add_post_contingency_flow_expressions!(
         container,
@@ -1953,9 +1953,9 @@ function construct_device!(
     ::ArgumentConstructStage,
     ::DeviceModel{T, F},
     ::Union{
-        NetworkModel{NFANetworkModel},
-        NetworkModel{CopperPlateNetworkModel},
-        NetworkModel{AreaBalanceNetworkModel},
+        NetworkModel{NFANetwork},
+        NetworkModel{CopperPlateNetwork},
+        NetworkModel{AreaBalanceNetwork},
     },
 ) where {T <: PSY.ACTransmission, F <: AbstractSecurityConstrainedStaticBranch}
     @warn "No argument construction for $F under NFA/CopperPlate/AreaBalance; \
@@ -1972,9 +1972,9 @@ function construct_device!(
     ::ModelConstructStage,
     ::DeviceModel{T, F},
     ::Union{
-        NetworkModel{NFANetworkModel},
-        NetworkModel{CopperPlateNetworkModel},
-        NetworkModel{AreaBalanceNetworkModel},
+        NetworkModel{NFANetwork},
+        NetworkModel{CopperPlateNetwork},
+        NetworkModel{AreaBalanceNetwork},
     },
 ) where {T <: PSY.ACTransmission, F <: AbstractSecurityConstrainedStaticBranch}
     @warn "No model construction for $F under NFA/CopperPlate/AreaBalance; \

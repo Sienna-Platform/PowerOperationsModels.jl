@@ -2,24 +2,24 @@
 
 # The active-flow object the ACTIVE_POWER_FLOW band is written against, one per
 # network x formulation pair — the test-side mirror of `POM._flow_array`.
-_phase_flows(container, ::Type{StaticBranch}, ::Type{DCPNetworkModel}, device_type) =
+_phase_flows(container, ::Type{StaticBranch}, ::Type{DCPNetwork}, device_type) =
     IOM.get_expression(container, BThetaBranchFlow, device_type)
 _phase_flows(
     container,
     ::Type{StaticBranch},
-    ::Type{<:AbstractPTDFNetworkModel},
+    ::Type{<:AbstractPTDFNetwork},
     device_type,
 ) = IOM.get_expression(container, PTDFBranchFlow, device_type)
 _phase_flows(
     container,
     ::Type{<:Union{StaticBranch, StaticBranchBounds}},
-    ::Type{DCPLLNetworkModel},
+    ::Type{DCPLLNetwork},
     device_type,
 ) = IOM.get_variable(container, FlowActivePowerFromToVariable, device_type)
 _phase_flows(
     container,
     ::Type{StaticBranchBounds},
-    ::Type{<:Union{DCPNetworkModel, AbstractPTDFNetworkModel}},
+    ::Type{<:Union{DCPNetwork, AbstractPTDFNetwork}},
     device_type,
 ) = IOM.get_variable(container, FlowActivePowerVariable, device_type)
 
@@ -120,7 +120,7 @@ end
     for branch_formulation in CONTROL_FORMULATIONS, index in 1:3
         fixture = _controlled_sys3w(P_FLOW_CONTROL; circuit_index = index)
         model, status = _build_controlled(
-            fixture.sys, DCPNetworkModel, PSY.ThreeWindingTransformer;
+            fixture.sys, DCPNetwork, PSY.ThreeWindingTransformer;
             optimizer = ipopt_optimizer, formulation = branch_formulation,
         )
         @test status == IOM.ModelBuildStatus.BUILT
@@ -139,7 +139,7 @@ end
 end
 
 @testset "a phase control scheme builds nothing on an AC or NFA network" begin
-    for network_formulation in (AC_NETWORKS..., NFANetworkModel),
+    for network_formulation in (AC_NETWORKS..., NFANetwork),
         branch_formulation in CONTROL_FORMULATIONS
 
         fixture = _meshed_fixture()
@@ -257,7 +257,7 @@ end
     # the `-b·α` flow offset against the B-theta Ohm's law.
     for branch_formulation in CONTROL_FORMULATIONS, pinned in (0.0, 0.12, -0.2)
         flows_by_network = Dict{DataType, Dict{String, Float64}}()
-        for network_formulation in (DCPNetworkModel, PTDFNetworkModel)
+        for network_formulation in (DCPNetwork, PTDFNetwork)
             fixture = _meshed_fixture()
             model, status = _build_controlled(
                 fixture.sys, network_formulation, PSY.TwoWindingTransformer;
@@ -281,47 +281,45 @@ end
             flows_by_network[network_formulation] =
                 Dict(name => JuMP.value(flows[name, t1]) for name in axes(flows)[1])
         end
-        for (name, value) in flows_by_network[DCPNetworkModel]
-            @test isapprox(value, flows_by_network[PTDFNetworkModel][name]; atol = 1e-5)
+        for (name, value) in flows_by_network[DCPNetwork]
+            @test isapprox(value, flows_by_network[PTDFNetwork][name]; atol = 1e-5)
         end
     end
 end
 
 ################################ static phase shift ####################################
 
-if RUN_POWER_FLOW_TESTS
-    @testset "a non-zero static phase shift agrees with a PowerFlows DC solve (c_sys14)" begin
-        # Guards the sign of the DCP shift offset against an independent DC solve. Static only: a
-        # variable α is not pushed to the power-flow evaluator.
-        for branch_formulation in CONTROL_FORMULATIONS
-            sys = PSB.build_system(PSITestSystems, "c_sys14")
-            transformer =
-                PSY.get_component(PSY.TwoWindingTransformer, sys, "Trans1")
-            PSY.set_alpha!(PSY.get_circuit(transformer), 0.15)
+@testset "a non-zero static phase shift agrees with a PowerFlows DC solve (c_sys14)" begin
+    # Guards the sign of the DCP shift offset against an independent DC solve. Static only: a
+    # variable α is not pushed to the power-flow evaluator.
+    for branch_formulation in CONTROL_FORMULATIONS
+        sys = PSB.build_system(PSITestSystems, "c_sys14")
+        transformer =
+            PSY.get_component(PSY.TwoWindingTransformer, sys, "Trans1")
+        PSY.set_alpha!(PSY.get_circuit(transformer), 0.15)
 
-            template = get_thermal_dispatch_template_network(
-                NetworkModel(DCPNetworkModel);
-                evaluations = power_flow_evaluations(DCPowerFlow()),
-            )
-            set_device_model!(template, PSY.TwoWindingTransformer, branch_formulation)
-            # Ipopt rather than HiGHS: HiGHS errors out on this QP (issue #230).
-            model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
-            @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
-                  IOM.ModelBuildStatus.BUILT
-            @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+        template = get_thermal_dispatch_template_network(
+            NetworkModel(DCPNetwork);
+            evaluations = power_flow_evaluations(DCPowerFlow()),
+        )
+        set_device_model!(template, PSY.TwoWindingTransformer, branch_formulation)
+        # Ipopt rather than HiGHS: HiGHS errors out on this QP (issue #230).
+        model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+        @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 
-            container = IOM.get_optimization_container(model)
-            flows = _phase_flows(
-                container, branch_formulation, DCPNetworkModel,
-                PSY.TwoWindingTransformer,
-            )
-            pf_flows = lookup_value(
-                container,
-                AuxVarKey(POM.PowerFlowBranchActivePowerFromTo, PSY.TwoWindingTransformer),
-            )
-            for name in axes(flows)[1], t in get_time_steps(container)
-                @test isapprox(JuMP.value(flows[name, t]), pf_flows[name, t]; atol = 1e-6)
-            end
+        container = IOM.get_optimization_container(model)
+        flows = _phase_flows(
+            container, branch_formulation, DCPNetwork,
+            PSY.TwoWindingTransformer,
+        )
+        pf_flows = lookup_value(
+            container,
+            AuxVarKey(POM.PowerFlowBranchActivePowerFromTo, PSY.TwoWindingTransformer),
+        )
+        for name in axes(flows)[1], t in get_time_steps(container)
+            @test isapprox(JuMP.value(flows[name, t]), pf_flows[name, t]; atol = 1e-6)
         end
     end
 end
@@ -332,7 +330,7 @@ end
     for index in 1:length(TRANSFORMER_NAMES)
         fixture = _controlled_sys14(P_FLOW_CONTROL; circuit_index = index)
         model, status = _build_controlled(
-            fixture.sys, DCPNetworkModel, PSY.TwoWindingTransformer;
+            fixture.sys, DCPNetwork, PSY.TwoWindingTransformer;
             optimizer = ipopt_optimizer,
             network_source = SystemNetworkSource([
                 PNM.RadialReduction(),
@@ -353,7 +351,7 @@ end
     # again; the network model's reduced-branch tracker must not hand the new build the
     # previous build's variables, which after the reset point at other variables.
     fixture = _meshed_fixture()
-    template = _controlled_template(PTDFNetworkModel, PSY.TwoWindingTransformer)
+    template = _controlled_template(PTDFNetwork, PSY.TwoWindingTransformer)
     model = DecisionModel(template, fixture.sys; optimizer = HiGHS_optimizer,
         rebuild_model = true)
     container = IOM.get_optimization_container(model)
@@ -417,7 +415,7 @@ end
             input_basis = u"CU",
         ),
     )
-    template = _controlled_template(DCPNetworkModel, PSY.TwoWindingTransformer)
+    template = _controlled_template(DCPNetwork, PSY.TwoWindingTransformer)
     model = DecisionModel(template, fixture.sys; optimizer = ipopt_optimizer)
     out = mktempdir(; cleanup = true)
     @test build!(model; output_dir = out, console_level = Logging.AboveMaxLevel) ==
@@ -493,7 +491,7 @@ end
     # contributes no constant shift, so neither case may be rejected.
     for control in (true, false)
         sys, _, _ = _sc_phase_system(; control = control)
-        model = _sc_phase_model(DCPNetworkModel, sys; enable = false)
+        model = _sc_phase_model(DCPNetwork, sys; enable = false)
         @test isnothing(POM.validate_template(model))
         @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
               IOM.ModelBuildStatus.BUILT
@@ -501,11 +499,11 @@ end
 end
 
 @testset "N-1 on a PTDF network accepts a phase-controlled transformer" begin
-    # `AbstractPTDFNetworkModel <: AbstractDCPNetworkModel`, so a rejection dispatched on
+    # `AbstractPTDFNetwork <: AbstractDCPNetwork`, so a rejection dispatched on
     # the abstract network type would swallow PTDF too. PTDF folds the shift into the nodal
     # balance and must keep building.
     sys, _, _ = _sc_phase_system(; control = true)
-    model = _sc_phase_model(PTDFNetworkModel, sys; enable = true)
+    model = _sc_phase_model(PTDFNetwork, sys; enable = true)
     @test isnothing(POM.validate_template(model))
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
@@ -530,7 +528,7 @@ end
             ),
         )
         return _sc_phase_model(
-            PTDFNetworkModel,
+            PTDFNetwork,
             sys;
             transformer_formulation = POM.SecurityConstrainedStaticBranch,
             enable = control,
@@ -554,7 +552,7 @@ end
     for monitor_transformer in (true, false)
         sys, transformer, outage_id =
             _sc_phase_system(; monitor_transformer = monitor_transformer)
-        model = _sc_phase_model(PTDFNetworkModel, sys; enable = true)
+        model = _sc_phase_model(PTDFNetwork, sys; enable = true)
         @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
               IOM.ModelBuildStatus.BUILT
 
@@ -652,7 +650,7 @@ end
 # Lines and transformers share one formulation so the security-constrained and the plain
 # base-case paths are compared on the same fixture.
 function _base_flow_model(formulation; enable::Bool)
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(template, DeviceModel(PSY.Line, formulation))
     set_device_model!(
         template,
@@ -812,7 +810,7 @@ end
         _sc_phase_system(; control = false, alpha = alpha, monitor_transformer = false)
     pst_outage = _add_pst_outage!(sys, transformer)
     model = _sc_phase_model(
-        PTDFNetworkModel,
+        PTDFNetwork,
         sys;
         transformer_formulation = POM.SecurityConstrainedStaticBranch,
         enable = false,
@@ -822,7 +820,7 @@ end
 
     container = IOM.get_optimization_container(model)
     network_model = IOM.get_network_model(IOM.get_template(model))
-    modf = IOM.get_contingency_matrix(network_model)
+    modf = POM.get_contingency_matrix(network_model)
     nodal_balance = IOM.get_expression(container, POM.ActivePowerBalance, PSY.ACBus).data
     pcbf = _all_post_contingency_rows(container)
 
@@ -855,7 +853,7 @@ end
         _sc_phase_system(; control = true, monitor_transformer = false)
     pst_outage = _add_pst_outage!(sys, transformer)
     model = _sc_phase_model(
-        PTDFNetworkModel,
+        PTDFNetwork,
         sys;
         transformer_formulation = POM.SecurityConstrainedStaticBranch,
         enable = true,
@@ -865,7 +863,7 @@ end
 
     container = IOM.get_optimization_container(model)
     network_model = IOM.get_network_model(IOM.get_template(model))
-    modf = IOM.get_contingency_matrix(network_model)
+    modf = POM.get_contingency_matrix(network_model)
     nodal_balance = IOM.get_expression(container, POM.ActivePowerBalance, PSY.ACBus).data
     pcbf = _all_post_contingency_rows(container)
     angle = IOM.get_variable(container, PhaseShifterAngle, PSY.TwoWindingTransformer)
@@ -912,7 +910,7 @@ end
         _sc_phase_system(; control = false, alpha = alpha, monitor_transformer = false)
     pst_outage = _add_pst_outage!(sys, transformer)
     model = _sc_phase_model(
-        PTDFNetworkModel,
+        PTDFNetwork,
         sys;
         transformer_formulation = POM.SecurityConstrainedStaticBranch,
         enable = false,
@@ -932,7 +930,7 @@ end
         PSY.get_component(PSY.TwoWindingTransformer, reduced, _PST_NAME),
         false,
     )
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(template, DeviceModel(PSY.Line, StaticBranch))
     set_device_model!(template, DeviceModel(PSY.TwoWindingTransformer, StaticBranch))
     reference = DecisionModel(template, reduced; optimizer = HiGHS_optimizer)
@@ -990,7 +988,7 @@ end
     pst_outage = string(IS.get_id(outage))
 
     model = _sc_phase_model(
-        PTDFNetworkModel,
+        PTDFNetwork,
         sys;
         transformer_formulation = POM.SecurityConstrainedStaticBranch,
         enable = false,
@@ -1000,7 +998,7 @@ end
 
     container = IOM.get_optimization_container(model)
     network_model = IOM.get_network_model(IOM.get_template(model))
-    modf = IOM.get_contingency_matrix(network_model)
+    modf = POM.get_contingency_matrix(network_model)
     nr = PNM.get_network_reduction_data(modf)
     nodal_balance = IOM.get_expression(container, POM.ActivePowerBalance, PSY.ACBus).data
     pcbf = _all_post_contingency_rows(container)
@@ -1064,7 +1062,7 @@ end
     outage_id = string(IS.get_id(outage))
 
     model = _sc_phase_model(
-        PTDFNetworkModel,
+        PTDFNetwork,
         sys;
         transformer_formulation = POM.SecurityConstrainedStaticBranch,
         enable = true,
@@ -1099,7 +1097,7 @@ end
     )
     PSY.add_supplemental_attribute!(sys, fixture.device, outage)
 
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(template, DeviceModel(PSY.Line, POM.SecurityConstrainedStaticBranch))
     set_device_model!(
         template,
@@ -1159,13 +1157,13 @@ end
 _phase_flows(
     container,
     ::Type{POM.SecurityConstrainedStaticBranch},
-    ::Type{DCPNetworkModel},
+    ::Type{DCPNetwork},
     device_type,
 ) = IOM.get_variable(container, FlowActivePowerVariable, device_type)
 
 # Kirchhoff's current law on the raw PSY arcs: a flow leaves `from` and arrives at `to`.
 function _add_kcl_flows!(injections, container, sys, ::Type{F}, ::Type{T}) where {F, T}
-    flows = _phase_flows(container, F, DCPNetworkModel, T)
+    flows = _phase_flows(container, F, DCPNetwork, T)
     for branch in get_components(T, sys)
         from_no, to_no = PNM.get_arc_tuple(branch)
         for t in get_time_steps(container)
@@ -1228,7 +1226,7 @@ const _DCP_SHIFT_CASES = (
     for case in _DCP_SHIFT_CASES
         sys, transformer, outage_id =
             _sc_phase_system(; control = case.control, alpha = case.alpha)
-        model = _sc_phase_model(DCPNetworkModel, sys; enable = case.enable)
+        model = _sc_phase_model(DCPNetwork, sys; enable = case.enable)
         @test isnothing(POM.validate_template(model))
         @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
               IOM.ModelBuildStatus.BUILT
@@ -1272,7 +1270,7 @@ end
         )
         pst_outage = _add_pst_outage!(sys, transformer)
         model = _sc_phase_model(
-            DCPNetworkModel,
+            DCPNetwork,
             sys;
             transformer_formulation = POM.SecurityConstrainedStaticBranch,
             enable = case.enable,

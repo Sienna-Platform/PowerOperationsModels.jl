@@ -1,6 +1,6 @@
-@testset "native NFANetworkModel builds and solves (c_sys5)" begin
+@testset "native NFANetwork builds and solves (c_sys5)" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    template = get_thermal_dispatch_template_network(NetworkModel(NFANetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(NFANetwork))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir()) == IOM.ModelBuildStatus.BUILT
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
@@ -30,9 +30,9 @@ end
         return JuMP.objective_value(IOM.get_jump_model(model))
     end
 
-    copper_obj = _solve_obj(CopperPlateNetworkModel)
-    nfa_obj = _solve_obj(NFANetworkModel)
-    dcp_obj = _solve_obj(DCPNetworkModel)
+    copper_obj = _solve_obj(CopperPlateNetwork)
+    nfa_obj = _solve_obj(NFANetwork)
+    dcp_obj = _solve_obj(DCPNetwork)
 
     # Relaxation ordering: looser feasible set ⇒ lower minimized cost.
     tol = 1e-4 * max(1.0, abs(dcp_obj))
@@ -40,13 +40,13 @@ end
     @test nfa_obj <= dcp_obj + tol
 end
 
-@testset "NFANetworkModel + StaticBranch with use_slacks wires the rating slacks" begin
+@testset "NFANetwork + StaticBranch with use_slacks wires the rating slacks" begin
     # The slack pair must genuinely relax the rating, not sit dead: the ub row is
     # `flow - slack_ub <= rating`, the lb row `flow + slack_lb >= -rating`, the
     # FlowActivePowerVariable carries no hard bound that would cap it at the rating and
     # neuter the slack, and both slacks are priced in the objective.
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    template = get_thermal_dispatch_template_network(NetworkModel(NFANetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(NFANetwork))
     set_device_model!(
         template,
         DeviceModel(PSY.Line, StaticBranch; use_slacks = true),

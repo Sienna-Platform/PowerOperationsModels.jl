@@ -25,9 +25,13 @@ The specified constraint is generally formulated as:
 """
 struct AreaParticipationAssignmentConstraint <: ConstraintType end
 struct BalanceAuxConstraint <: ConstraintType end
-# Links a device's per-service reserve OFFER blocks to its reserve award:
-# `ActivePowerReserveVariable[(service, device, t)] == Σ_k δ[(service, device, k, t)]`.
-# The row is stored in this order, so its dual has the opposite sign of the psy5 row.
+
+# The row is stored as award == sum, so its dual has the opposite sign of the psy5 row.
+"""
+Links the blocks of a per-device reserve offer to the reserve award of the device. Sparse,
+keyed `(service_name, device_name, time_step)`: `ActivePowerReserveVariable` is equal to the
+sum over the blocks of `PiecewiseLinearBlockReserveOffer`.
+"""
 struct ReserveOfferLinkingConstraint <: IOM.AbstractPiecewiseLinearBlockConstraint end
 
 """
@@ -138,7 +142,7 @@ struct EnergyBalanceConstraint <: ConstraintType end
 
 """
 Struct to create the energy balance constraint of a cascade of
-[`PowerSystems.HydroReservoir`](@extref)s under the [`HydroEnergyModelReservoir`](@ref)
+[`PowerSystems.HydroReservoir`](@extref)s under the [`HydroReservoirEnergy`](@ref)
 formulation.
 
 A cascade is a set of reservoirs that turbines, pump-turbines, or spillage connect. The
@@ -170,7 +174,7 @@ The terms for each member ``r`` are:
     has no head in the model.
   - ``s`` is the spillage of ``r``. Spillage between members is a link in the cascade, so no
     member gets a spillage credit. An upstream reservoir must be in the same
-    `HydroEnergyModelReservoir` device model, or the build raises an error.
+    `HydroReservoirEnergy` device model, or the build raises an error.
 
 At ``t = 1``, ``e_{r,0}`` is the initial energy of the member. With `use_slacks`, the balance
 slacks of the members add to the first and the last row.
@@ -328,6 +332,14 @@ f_t = \\sum_{i=1}^N \\text{PTDF}_{i,b} \\cdot \\text{Bal}_{i,t}, \\quad \\forall
 ```
 """
 struct NetworkFlowConstraint <: ConstraintType end
+
+"""
+Couples the two directional flows of a branch to its resistive loss in `DCPLLNetwork`.
+
+```math
+p_t^{ft} + p_t^{tf} \\ge r \\cdot (p_t^{ft})^2, \\quad \\forall t \\in \\{1,\\dots, T\\}
+```
+"""
 struct NetworkLossConstraint <: ConstraintType end
 """
 Struct to create the constraint to balance active power in nodal formulation.
@@ -418,13 +430,6 @@ struct ParticipationFractionConstraint <: ConstraintType end
 # PiecewiseLinearCostConstraint: moved into IOM.
 
 """
-Struct to create the PiecewiseLinearUpperBoundConstraint associated with a specified variable.
-
-See [Piecewise linear cost functions](@ref pwl_cost) for more information.
-"""
-struct PiecewiseLinearUpperBoundConstraint <: ConstraintType end
-
-"""
 Struct to create the RampConstraint associated with a specified thermal device or reserve service.
 
 For thermal units, see more information in [Thermal Formulations](@ref ThermalGen-Formulations). The constraint is as follows:
@@ -441,7 +446,6 @@ r_{d,t} \\le R^\\text{th,dn} \\cdot \\text{TF}\\quad  \\forall d\\in \\mathcal{D
 """
 struct RampConstraint <: ConstraintType end
 struct RampLimitConstraint <: ConstraintType end
-struct RangeLimitConstraint <: ConstraintType end
 """
 Constrains the upper and lower bounds of a branch's flow, which is equality-constrained by NetworkFlowConstraints.
 
@@ -499,7 +503,6 @@ The constraint is as follows:
 ```
 """
 struct RequirementConstraint <: ConstraintType end
-struct ReserveEnergyCoverageConstraint <: ConstraintType end
 """
 Struct to create the constraint for ensuring that NonSpinning Reserve can be delivered from turn-off thermal units.
 
@@ -540,7 +543,17 @@ Struct to create the start-up time limit constraints for ThermalMultiStart.
 For more information check [ThermalGen Formulations](@ref ThermalGen-Formulations) for ThermalMultiStartUnitCommitment.
 """
 struct StartupTimeLimitTemperatureConstraint <: ConstraintType end
+
+"""
+Limits the total flow of a `TransmissionInterface` (`InterfaceTotalFlow`) to its minimum and
+maximum active power flow. A time series limit replaces the static limit.
+"""
 struct InterfaceFlowLimit <: ConstraintType end
+
+"""
+Sets the received power at each end of an HVDC line from the segments of its piecewise linear
+loss curve in `HVDCTwoTerminalPiecewiseLoss`, and selects one segment for each time step.
+"""
 struct HVDCFlowCalculationConstraint <: ConstraintType end
 
 """
@@ -818,6 +831,11 @@ For more information check [Device Formulations](@ref formulation_intro).
 """
 struct ImportExportBudgetConstraint <: ConstraintType end
 
+"""
+Limits the sum of the tie-line flows between two areas in a PTDF network model. The upper and
+the lower bound are both the `FlowActivePowerVariable` of the `AreaInterchange`, so the two are
+equal.
+"""
 struct LineFlowBoundConstraint <: ConstraintType end
 
 """
@@ -869,6 +887,10 @@ Struct to create the constraints that set the current flowing through a DC line.
 """
 struct DCLineCurrentConstraint <: ConstraintType end
 
+"""
+Balances the current at each DC bus in `VoltageDispatchHVDCNetwork`: `DCCurrentBalance` is equal
+to zero.
+"""
 struct NodalBalanceCurrentConstraint <: ConstraintType end
 
 """
@@ -917,7 +939,6 @@ struct CurrentAbsoluteValueConstraint <: ConstraintType end
 # Hydro Constraints
 #################################################################################
 
-struct EnergyLimitConstraint <: ConstraintType end
 """
 Struct to create the constraint that set-up the target for reservoir formulations.
 
@@ -935,7 +956,7 @@ struct EnergyTargetConstraint <: ConstraintType end
 
 """
 Struct to create the constraint that sets the head target of `HEAD` reservoirs under
-[`HydroWaterModelReservoir`](@ref). The level ``l_t`` is the head (m). See
+[`HydroReservoirWater`](@ref). The level ``l_t`` is the head (m). See
 [`WaterVolumeTargetConstraint`](@ref) for volume reservoirs.
 
 For more information check [HydroPowerSimulations Formulations](@ref HydroPowerSimulations-Formulations).
@@ -954,7 +975,7 @@ struct WaterTargetConstraint <: ConstraintType end
 
 """
 Struct to create the constraint that sets the volume target of `USABLE_VOLUME` and
-`TOTAL_VOLUME` reservoirs under [`HydroWaterModelReservoir`](@ref). The level ``v_t`` is the
+`TOTAL_VOLUME` reservoirs under [`HydroReservoirWater`](@ref). The level ``v_t`` is the
 volume (km3). See [`WaterTargetConstraint`](@ref) for `HEAD` reservoirs.
 
 For more information check [HydroPowerSimulations Formulations](@ref HydroPowerSimulations-Formulations).
@@ -971,7 +992,6 @@ with ``m`` the factor from the units of the target series to km3. The row is sca
 In a one-step model (an `EmulationModel`, or `horizon == resolution`) the row applies at every step.
 """
 struct WaterVolumeTargetConstraint <: ConstraintType end
-struct EnergyShortageVariableLimitsConstraint <: ConstraintType end
 
 """
 Struct to create the constraint that limits the energy a hydro generator or an energy
@@ -1026,7 +1046,6 @@ The row has no slack.
 In a one-step model (an `EmulationModel`, or `horizon == resolution`) the row applies at every step.
 """
 struct WaterBudgetConstraint <: ConstraintType end
-struct EnergyCapacityConstraint <: ConstraintType end
 
 """
 Struct to create the constraint that limits the pump power  for hydro pump formulations.

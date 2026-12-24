@@ -19,7 +19,7 @@ end
 @testset "DefaultNetworkSource applies no reductions" begin
     sys = PSB.build_system(PSITestSystems, "case11_network_reductions")
     ybus =
-        POM._build_ybus(IOM.DefaultNetworkSource(), sys, Int[], POM.ScheduledComponents())
+        POM._build_ybus(POM.DefaultNetworkSource(), sys, Int[], POM.ScheduledComponents())
     @test isempty(POM.PNM.get_reductions(POM.PNM.get_network_reduction_data(ybus)))
 end
 
@@ -147,7 +147,7 @@ end
 @testset "PTDF and MODF share one reduction after a real build" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     net = NetworkModel(
-        POM.PTDFNetworkModel;
+        POM.PTDFNetwork;
         network_source = POM.SystemNetworkSource(POM.PNM.RadialReduction()),
     )
     template = get_thermal_dispatch_template_network(net)
@@ -156,28 +156,28 @@ end
           IOM.ModelBuildStatus.BUILT
 
     nm = get_network_model(get_template(model))
-    ptdf_nrd = POM.PNM.get_network_reduction_data(IOM.get_network_matrix(nm))
+    ptdf_nrd = POM.PNM.get_network_reduction_data(POM.get_network_matrix(nm))
     @test POM.PNM.get_bus_reduction_map(ptdf_nrd) ==
-          POM.PNM.get_bus_reduction_map(IOM.get_network_reduction(nm))
+          POM.PNM.get_bus_reduction_map(POM.get_network_reduction(nm))
 end
 
 @testset "A prebuilt VirtualPTDF reuses its own core" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     vptdf = POM.PNM.VirtualPTDF(sys)
     net = NetworkModel(
-        POM.PTDFNetworkModel;
+        POM.PTDFNetwork;
         network_source = POM.PrebuiltMatrixSource(vptdf),
     )
     template = get_thermal_dispatch_template_network(net)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
-    @test IOM.get_network_matrix(get_network_model(get_template(model))) === vptdf
+    @test POM.get_network_matrix(get_network_model(get_template(model))) === vptdf
 end
 
 @testset "subnetworks is not a constructor keyword" begin
     @test_throws MethodError NetworkModel(
-        POM.CopperPlateNetworkModel;
+        POM.CopperPlateNetwork;
         subnetworks = Dict(1 => Set([1, 2])),
     )
 end
@@ -212,15 +212,15 @@ end
 
 @testset "PTDF and MODF share one factorization core" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    net = NetworkModel(POM.PTDFNetworkModel)
+    net = NetworkModel(POM.PTDFNetwork)
     template = _sc_template_with_outages(sys, net)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
 
     nm = get_network_model(get_template(model))
-    ptdf = IOM.get_network_matrix(nm)
-    modf = IOM.get_contingency_matrix(nm)
+    ptdf = POM.get_network_matrix(nm)
+    modf = POM.get_contingency_matrix(nm)
     # Object identity, not equality: PTDF and MODF must wrap the exact same
     # VirtualFactorCore. Two independently-built cores would be `==`-comparable
     # in their reduction data but `!==`, which is exactly the regression this
@@ -261,7 +261,7 @@ end
     )
     PSY.add_supplemental_attribute!(sys, uncovered_transformer, uncovered_outage)
 
-    template = get_thermal_dispatch_template_network(NetworkModel(POM.PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(POM.PTDFNetwork))
     set_device_model!(template, PSY.Line, POM.SecurityConstrainedStaticBranch)
 
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
@@ -269,7 +269,7 @@ end
           IOM.ModelBuildStatus.BUILT
 
     nm = get_network_model(get_template(model))
-    registered = PNM.get_registered_contingencies(IOM.get_contingency_matrix(nm))
+    registered = PNM.get_registered_contingencies(POM.get_contingency_matrix(nm))
     @test !isempty(registered)
 
     branch_models = IOM.get_branch_models(get_template(model))
@@ -398,10 +398,10 @@ end
     @test _bus_map(rebuilt) == _bus_map(core)
 end
 
-# AreaBalanceNetworkModel requires a system with Areas; CopperPlate does not.
-_aggregated_case(::Type{POM.CopperPlateNetworkModel}) =
+# AreaBalanceNetwork requires a system with Areas; CopperPlate does not.
+_aggregated_case(::Type{POM.CopperPlateNetwork}) =
     (PSB.build_system(PSITestSystems, "c_sys5"), false)
-function _aggregated_case(::Type{POM.AreaBalanceNetworkModel})
+function _aggregated_case(::Type{POM.AreaBalanceNetwork})
     sys = deepcopy(PSB.build_system(PSISystems, "two_area_pjm_DA"))
     transform_single_time_series!(sys, Hour(24), Hour(1))
     return (sys, true)
@@ -427,7 +427,7 @@ end
 
 @testset "Aggregated formulations reject a network source they cannot honor" begin
     source = POM.SystemNetworkSource(POM.PNM.RadialReduction())
-    for formulation in (POM.CopperPlateNetworkModel, POM.AreaBalanceNetworkModel)
+    for formulation in (POM.CopperPlateNetwork, POM.AreaBalanceNetwork)
         @test !POM.honors_network_reduction(formulation)
         @test_throws IS.ConflictingInputsError POM._validate_network_source(
             formulation,
@@ -442,14 +442,14 @@ end
         )
         # The default source is what these formulations always used.
         @test isnothing(
-            POM._validate_network_source(formulation, IOM.DefaultNetworkSource()),
+            POM._validate_network_source(formulation, POM.DefaultNetworkSource()),
         )
     end
 end
 
 @testset "The aggregated guard blocks a build, and the default source still builds" begin
     source = POM.SystemNetworkSource(POM.PNM.RadialReduction())
-    for formulation in (POM.CopperPlateNetworkModel, POM.AreaBalanceNetworkModel)
+    for formulation in (POM.CopperPlateNetwork, POM.AreaBalanceNetwork)
         sys, needs_interchange = _aggregated_case(formulation)
 
         # `build!` traps the error and reports FAILED rather than propagating it.
@@ -478,10 +478,10 @@ end
 @testset "Bus-level formulations still accept a network source" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     # Falsifiable: if the guard keyed on something broader than the trait, this would throw.
-    @test POM.honors_network_reduction(POM.PTDFNetworkModel)
-    @test POM.honors_network_reduction(POM.DCPNetworkModel)
+    @test POM.honors_network_reduction(POM.PTDFNetwork)
+    @test POM.honors_network_reduction(POM.DCPNetwork)
     net = NetworkModel(
-        POM.PTDFNetworkModel;
+        POM.PTDFNetwork;
         network_source = POM.SystemNetworkSource(POM.PNM.RadialReduction()),
     )
     template = get_thermal_dispatch_template_network(net)
@@ -560,7 +560,7 @@ end
     sys = PSB.build_system(PSITestSystems, "c_sys5")
 
     function _built_ptdf_cutoff(source)
-        net = NetworkModel(POM.PTDFNetworkModel; network_source = source)
+        net = NetworkModel(POM.PTDFNetwork; network_source = source)
         model = DecisionModel(
             get_thermal_dispatch_template_network(net),
             sys;
@@ -568,7 +568,7 @@ end
         )
         @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
               IOM.ModelBuildStatus.BUILT
-        matrix = IOM.get_network_matrix(get_network_model(get_template(model)))
+        matrix = POM.get_network_matrix(get_network_model(get_template(model)))
         return POM.PNM.get_cutoff(POM.PNM.get_core(matrix))
     end
 
@@ -595,7 +595,7 @@ end
     )
 
     net = NetworkModel(
-        POM.DCPNetworkModel;
+        POM.DCPNetwork;
         network_source = POM.SystemNetworkSource(; tolerance = 1e-4),
     )
     template = get_thermal_dispatch_template_network(net)
@@ -605,6 +605,6 @@ end
           IOM.ModelBuildStatus.BUILT
 
     nm = get_network_model(get_template(model))
-    modf = IOM.get_contingency_matrix(nm)
+    modf = POM.get_contingency_matrix(nm)
     @test POM.PNM.get_cutoff(POM.PNM.get_core(modf)) == POM.PNM.AbsoluteCutoff(1e-4)
 end

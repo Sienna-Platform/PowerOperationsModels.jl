@@ -289,12 +289,12 @@ get_pwl_priced_variable(
 get_pwl_priced_variable(
     ::IncrementalOffer,
     ::Type{<:PSY.Source},
-    ::Type{ImportExportSourceModel},
+    ::Type{ImportExportSourceDispatch},
 ) = ActivePowerOutVariable
 get_pwl_priced_variable(
     ::DecrementalOffer,
     ::Type{<:PSY.Source},
-    ::Type{ImportExportSourceModel},
+    ::Type{ImportExportSourceDispatch},
 ) = ActivePowerInVariable
 
 """
@@ -430,7 +430,7 @@ function add_variable_cost_to_objective!(
     ::Type{ActivePowerOutVariable},
     component::PSY.Source,
     cost_function::IEC_TYPES,
-    ::Type{ImportExportSourceModel},
+    ::Type{ImportExportSourceDispatch},
 )
     IOM.is_nontrivial_curve(get_output_offer_curves(cost_function)) || return
     add_pwl_cost_term!(
@@ -438,7 +438,7 @@ function add_variable_cost_to_objective!(
         container,
         component,
         ActivePowerOutVariable,
-        ImportExportSourceModel,
+        ImportExportSourceDispatch,
     )
     return
 end
@@ -448,7 +448,7 @@ function add_variable_cost_to_objective!(
     ::Type{ActivePowerInVariable},
     component::PSY.Source,
     cost_function::IEC_TYPES,
-    ::Type{ImportExportSourceModel},
+    ::Type{ImportExportSourceDispatch},
 )
     IOM.is_nontrivial_curve(get_input_offer_curves(cost_function)) || return
     add_pwl_cost_term!(
@@ -456,7 +456,7 @@ function add_variable_cost_to_objective!(
         container,
         component,
         ActivePowerInVariable,
-        ImportExportSourceModel,
+        ImportExportSourceDispatch,
     )
     return
 end

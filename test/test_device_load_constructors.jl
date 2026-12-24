@@ -1,9 +1,9 @@
 test_path = mktempdir()
 
-@testset "MotorLoad AreaBalanceNetworkModel" begin
+@testset "MotorLoad AreaBalanceNetwork" begin
     c_sys = PSB.build_system(PSISystems, "two_area_pjm_DA")
     transform_single_time_series!(c_sys, Hour(24), Hour(1))
-    template = get_thermal_dispatch_template_network(NetworkModel(AreaBalanceNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(AreaBalanceNetwork))
     set_device_model!(template, AreaInterchange, StaticBranch)
     ps_model =
         DecisionModel(template, c_sys; resolution = Hour(1), optimizer = HiGHS_optimizer)
@@ -51,7 +51,7 @@ end
     c_sys = PSB.build_system(PSISystems, "two_area_pjm_DA")
     transform_single_time_series!(c_sys, Hour(24), Hour(1))
     network = NetworkModel(
-        DCPNetworkModel;
+        DCPNetwork;
         network_source = SystemNetworkSource(
             PNM.RadialReduction(),
             PNM.DegreeTwoReduction(),
@@ -122,10 +122,10 @@ end
 
 @testset "AreaInterchange StaticBranch measures the from-area boundary flow on AC networks" begin
     for (net, run_solve) in (
-        (ACPNetworkModel, true),
-        (ACRNetworkModel, false),
-        (IVRNetworkModel, false),
-        (LPACCNetworkModel, false),
+        (ACPNetwork, true),
+        (ACRNetwork, false),
+        (IVRNetwork, false),
+        (LPACCNetwork, false),
     )
         sys = _two_area_ac_interchange_system()
         template = get_thermal_dispatch_template_network(NetworkModel(net))
@@ -203,7 +203,7 @@ end
     # so assert at the coefficient level.
     sys = _two_area_ac_interchange_system(; include_reverse_tie = false)
     _add_inter_area_hvdc_tie!(sys)
-    template = get_thermal_dispatch_template_network(NetworkModel(ACPNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(ACPNetwork))
     set_device_model!(template, AreaInterchange, StaticBranch)
     set_device_model!(template, TwoTerminalGenericHVDCLine, HVDCTwoTerminalDispatch)
     model = DecisionModel(
@@ -235,7 +235,7 @@ end
     # from -> to, so it enters with the interchange direction multiplier.
     sys_ll = _two_area_ac_interchange_system(; include_reverse_tie = false)
     _add_inter_area_hvdc_tie!(sys_ll)
-    template_ll = get_thermal_dispatch_template_network(NetworkModel(ACPNetworkModel))
+    template_ll = get_thermal_dispatch_template_network(NetworkModel(ACPNetwork))
     set_device_model!(template_ll, AreaInterchange, StaticBranch)
     model_ll = DecisionModel(
         template_ll,
@@ -282,7 +282,7 @@ end
     # received variable.
     sys = _two_area_ac_interchange_system(; include_reverse_tie = false)
     _add_inter_area_hvdc_tie!(sys)
-    template = get_thermal_dispatch_template_network(NetworkModel(ACPNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(ACPNetwork))
     set_device_model!(template, AreaInterchange, StaticBranch)
     set_device_model!(template, TwoTerminalGenericHVDCLine, HVDCTwoTerminalPiecewiseLoss)
     model = DecisionModel(
@@ -346,7 +346,7 @@ end
     sys = _two_area_ac_interchange_system(; include_reverse_tie = false)
     _add_inter_area_hvdc_tie!(sys)
     _add_intra_area_hvdc_line!(sys)
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(template, AreaInterchange, StaticBranch)
     set_device_model!(template, TwoTerminalGenericHVDCLine, HVDCTwoTerminalDispatch)
     model = DecisionModel(
@@ -399,7 +399,7 @@ end
     sys_ll = _two_area_ac_interchange_system(; include_reverse_tie = false)
     _add_inter_area_hvdc_tie!(sys_ll)
     _add_intra_area_hvdc_line!(sys_ll)
-    template_ll = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template_ll = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(template_ll, AreaInterchange, StaticBranch)
     model_ll = DecisionModel(
         template_ll,
@@ -449,7 +449,7 @@ end
     _add_inter_area_hvdc_tie!(sys_ap)
     _add_intra_area_hvdc_line!(sys_ap)
     template_ap =
-        get_thermal_dispatch_template_network(NetworkModel(AreaPTDFNetworkModel))
+        get_thermal_dispatch_template_network(NetworkModel(AreaPTDFNetwork))
     set_device_model!(template_ap, AreaInterchange, StaticBranchUnbounded)
     model_ap = DecisionModel(
         template_ap,
@@ -499,7 +499,7 @@ end
 
     sys = _two_area_ac_interchange_system(; include_reverse_tie = false)
     _add_inter_area_hvdc_tie!(sys)
-    template = get_thermal_dispatch_template_network(NetworkModel(AreaPTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(AreaPTDFNetwork))
     set_device_model!(template, AreaInterchange, StaticBranchUnbounded)
     set_device_model!(template, TwoTerminalGenericHVDCLine, HVDCTwoTerminalPiecewiseLoss)
     model = DecisionModel(
@@ -532,7 +532,7 @@ end
 @testset "StaticPowerLoad" begin
     models = [StaticPowerLoad, PowerLoadDispatch, PowerLoadInterruption]
     c_sys5_il = PSB.build_system(PSITestSystems, "c_sys5_il")
-    networks = [DCPNetworkModel, ACPNetworkModel]
+    networks = [DCPNetwork, ACPNetwork]
     for m in models, n in networks
         device_model = DeviceModel(PowerLoad, m)
         model = DecisionModel(MockOperationProblem, n, c_sys5_il)
@@ -548,7 +548,7 @@ end
 @testset "PowerLoadDispatch DC- PF" begin
     models = [PowerLoadDispatch]
     c_sys5_il = PSB.build_system(PSITestSystems, "c_sys5_il")
-    networks = [DCPNetworkModel]
+    networks = [DCPNetwork]
     for m in models, n in networks
         device_model = DeviceModel(InterruptiblePowerLoad, m)
         model = DecisionModel(MockOperationProblem, n, c_sys5_il)
@@ -564,7 +564,7 @@ end
 @testset "PowerLoadDispatch AC- PF" begin
     models = [PowerLoadDispatch]
     c_sys5_il = PSB.build_system(PSITestSystems, "c_sys5_il")
-    networks = [ACPNetworkModel]
+    networks = [ACPNetwork]
     for m in models, n in networks
         device_model = DeviceModel(InterruptiblePowerLoad, m)
         model = DecisionModel(MockOperationProblem, n, c_sys5_il)
@@ -582,7 +582,7 @@ end
     load = get_component(InterruptiblePowerLoad, c_sys5_il, "IloadBus4")
     set_max_reactive_power!(load, -0.2 * u"SU")
     device_model = DeviceModel(InterruptiblePowerLoad, PowerLoadDispatch)
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_il)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_il)
     mock_construct_device!(model, device_model)
     container = IOM.get_optimization_container(model)
     q = IOM.get_variable(container, ReactivePowerVariable, InterruptiblePowerLoad)
@@ -592,12 +592,38 @@ end
     end
 end
 
+@testset "Interruptible load with quadratic benefit builds objective" begin
+    for F in (PowerLoadDispatch, PowerLoadInterruption)
+        sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_il"))
+        load = get_component(InterruptiblePowerLoad, sys, "IloadBus4")
+        set_operation_cost!(
+            load,
+            LoadCost(;
+                variable_operation_cost = CostCurve(QuadraticCurve(-0.1, 30.0, 0.0)),
+                fixed = 0.0,
+            ),
+        )
+        model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
+        mock_construct_device!(model, DeviceModel(InterruptiblePowerLoad, F))
+        psi_checkobjfun_test(model, GQEVF)
+        container = IOM.get_optimization_container(model)
+        obj = JuMP.objective_function(IOM.get_jump_model(container))
+        p = IOM.get_variable(container, ActivePowerVariable, InterruptiblePowerLoad)
+        v = p["IloadBus4", 1]
+        # The benefit of a load enters with a minus sign, so the objective is convex.
+        @test JuMP.coefficient(obj, v, v) ≈ 1000.0
+        @test JuMP.coefficient(obj, v) ≈ -3000.0
+        @test IOM.get_variable_cost_bounds(ActivePowerVariable, load, F) ==
+              (min = 0.0, max = PSY.get_max_active_power(load, u"SU"))
+    end
+end
+
 @testset "PowerLoadDispatch constant power factor uses Q/P = q_max/p_max" begin
     c_sys5_il = PSB.build_system(PSITestSystems, "c_sys5_il")
     load = get_component(InterruptiblePowerLoad, c_sys5_il, "IloadBus4")
     set_max_reactive_power!(load, 0.75 * get_max_active_power(load, u"SU") * u"SU")
     device_model = DeviceModel(InterruptiblePowerLoad, PowerLoadDispatch)
-    model = DecisionModel(MockOperationProblem, ACPNetworkModel, c_sys5_il)
+    model = DecisionModel(MockOperationProblem, ACPNetwork, c_sys5_il)
     mock_construct_device!(model, device_model)
     container = IOM.get_optimization_container(model)
     p = IOM.get_variable(container, ActivePowerVariable, InterruptiblePowerLoad)
@@ -626,7 +652,7 @@ end
             ),
         ),
     )
-    networks = [ACPNetworkModel]
+    networks = [ACPNetwork]
     for m in models, n in networks
         device_model = DeviceModel(InterruptiblePowerLoad, m)
         model = DecisionModel(MockOperationProblem, n, c_sys5_il)
@@ -650,7 +676,7 @@ end
             ),
         ),
     )
-    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
     set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
     set_device_model!(template, InterruptiblePowerLoad, PowerLoadDispatch)
     model = DecisionModel(template,
@@ -679,7 +705,7 @@ end
 @testset "PowerLoadInterruption DC- PF" begin
     models = [PowerLoadInterruption]
     c_sys5_il = PSB.build_system(PSITestSystems, "c_sys5_il")
-    networks = [DCPNetworkModel]
+    networks = [DCPNetwork]
     for m in models, n in networks
         device_model = DeviceModel(InterruptiblePowerLoad, m)
         model = DecisionModel(MockOperationProblem, n, c_sys5_il)
@@ -695,7 +721,7 @@ end
 @testset "PowerLoadInterruption AC- PF" begin
     models = [PowerLoadInterruption]
     c_sys5_il = PSB.build_system(PSITestSystems, "c_sys5_il")
-    networks = [ACPNetworkModel]
+    networks = [ACPNetwork]
     for m in models, n in networks
         device_model = DeviceModel(InterruptiblePowerLoad, m)
         model = DecisionModel(MockOperationProblem, n, c_sys5_il)
@@ -713,7 +739,7 @@ end
     load = get_component(PowerLoad, sys, "Bus2")
     remove_time_series!(sys, Deterministic, load, "max_active_power")
 
-    networks = [CopperPlateNetworkModel, PTDFNetworkModel, DCPNetworkModel, ACPNetworkModel]
+    networks = [CopperPlateNetwork, PTDFNetwork, DCPNetwork, ACPNetwork]
     solvers = [HiGHS_optimizer, HiGHS_optimizer, HiGHS_optimizer, ipopt_optimizer]
     for (ix, net) in enumerate(networks)
         template = PowerOperationsProblemTemplate(
@@ -757,7 +783,7 @@ end
     )
     add_component!(sys, mload)
 
-    networks = [CopperPlateNetworkModel, PTDFNetworkModel, DCPNetworkModel, ACPNetworkModel]
+    networks = [CopperPlateNetwork, PTDFNetwork, DCPNetwork, ACPNetwork]
     solvers = [HiGHS_optimizer, HiGHS_optimizer, HiGHS_optimizer, ipopt_optimizer]
     for (ix, net) in enumerate(networks)
         template = PowerOperationsProblemTemplate(
@@ -844,7 +870,7 @@ end
 
     template = PowerOperationsProblemTemplate(
         NetworkModel(
-            CopperPlateNetworkModel;
+            CopperPlateNetwork;
             duals = [CopperPlateBalanceConstraint],
         ),
     )
@@ -895,7 +921,7 @@ end
 # reference bus, AreaBalance by area name, and every other network model (PTDF/AreaPTDF
 # included, which also carry a nodal ACBus entry) by the device's bus number.
 _shiftable_load_balance_row(
-    network_model::NetworkModel{CopperPlateNetworkModel},
+    network_model::NetworkModel{CopperPlateNetwork},
     container,
     bus,
 ) = (
@@ -903,7 +929,7 @@ _shiftable_load_balance_row(
     POM.get_reference_bus(network_model, bus),
 )
 _shiftable_load_balance_row(
-    ::NetworkModel{AreaBalanceNetworkModel},
+    ::NetworkModel{AreaBalanceNetwork},
     container,
     bus,
 ) = (
@@ -913,19 +939,19 @@ _shiftable_load_balance_row(
 _shiftable_load_balance_row(::NetworkModel, container, bus) =
     (IOM.get_expression(container, ActivePowerBalance, PSY.ACBus), PSY.get_number(bus))
 
-@testset "PowerLoadShift wires RealizedShiftedLoad into ActivePowerBalance on every network model" begin
+@testset "PowerLoadShift wires RealizedShiftedLoad into ActivePowerBalance on every network formulation" begin
     networks = [
-        (CopperPlateNetworkModel, HiGHS_optimizer),
-        (PTDFNetworkModel, HiGHS_optimizer),
-        (AreaPTDFNetworkModel, HiGHS_optimizer),
-        (AreaBalanceNetworkModel, HiGHS_optimizer),
-        (NFANetworkModel, HiGHS_optimizer),
-        (DCPNetworkModel, HiGHS_optimizer),
-        (DCPLLNetworkModel, ipopt_optimizer),
-        (ACPNetworkModel, ipopt_optimizer),
-        (ACRNetworkModel, ipopt_optimizer),
-        (IVRNetworkModel, ipopt_optimizer),
-        (LPACCNetworkModel, ipopt_optimizer),
+        (CopperPlateNetwork, HiGHS_optimizer),
+        (PTDFNetwork, HiGHS_optimizer),
+        (AreaPTDFNetwork, HiGHS_optimizer),
+        (AreaBalanceNetwork, HiGHS_optimizer),
+        (NFANetwork, HiGHS_optimizer),
+        (DCPNetwork, HiGHS_optimizer),
+        (DCPLLNetwork, ipopt_optimizer),
+        (ACPNetwork, ipopt_optimizer),
+        (ACRNetwork, ipopt_optimizer),
+        (IVRNetwork, ipopt_optimizer),
+        (LPACCNetwork, ipopt_optimizer),
     ]
 
     sys, shiftable_load = _build_shiftable_load_system()
