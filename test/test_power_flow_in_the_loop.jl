@@ -2272,3 +2272,101 @@ const _PLANT_EXPORT_REFUSALS = (
         @test !any(get_component_type(k) === HybridPowerPlant for k in keys(active))
     end
 end
+
+# A second three-winding transformer between the terminals of the one in `_sys5_with_3w()`.
+function _sys5_with_two_3w()
+    sys = _sys5_with_3w()
+    first_transformer = get_component(PSY.ThreeWindingTransformer, sys, T3W_NAME)
+    star_bus = _add_t3w_bus!(sys, 104, "Star_Bus_T3W_2")
+    legs = map(PSY.get_circuits(first_transformer)) do circuit
+        _t3w_star_leg(PSY.get_from(PSY.get_arc(circuit)), star_bus)
+    end
+    add_component!(
+        sys,
+        PSY.ThreeWindingTransformer(;
+            name = "second_3w",
+            primary_circuit = legs[1],
+            secondary_circuit = legs[2],
+            tertiary_circuit = legs[3],
+            star_bus = star_bus,
+            input_basis = u"CU",
+        ),
+    )
+    return sys
+end
+
+# Every branch aux variable of the power flow holds a finite value for each winding of every
+# transformer of the system, and the outputs file holds the same values.
+function _test_winding_outputs(sys, template)
+    T3W = PSY.ThreeWindingTransformer
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          ModelBuildStatus.BUILT
+    @test solve!(model) == RunStatus.SUCCESSFULLY_FINALIZED
+    container = get_optimization_container(model)
+    transformers = Dict(IS.get_id(t) => get_name(t) for t in get_components(T3W, sys))
+    windings = Set("$(name)_winding_$w" for name in values(transformers), w in 1:3)
+    keys_3w = filter(
+        key -> IOM.get_component_type(key) === T3W,
+        _pf_branch_aux_keys(container),
+    )
+    @test !isempty(keys_3w)
+    (reader, name, entry) = open_model_outputs(model)
+    for key in keys_3w
+        flows = lookup_value(container, key)
+        @test Set(axes(flows, 1)) == windings
+        @test all(isfinite, flows.data)
+        dataset_name = IOM.encode_key_as_string(key) * "__ThreeWindingTransformer"
+        axis_names = IS.get_axis_names(IS.get_dataset(entry, dataset_name))
+        @test axis_names[[1, 3, 4]] == ["execution", "winding", "horizon"]
+        # The name of the transformer axis depends on which other datasets share its rows.
+        ids = vec(IS.get_ids(IS.read_axis_data(reader, name, axis_names[2])))
+        @test Set(ids) == keys(transformers)
+        (stored, _) = IS.read_dataset(reader, name, dataset_name)
+        expected = [
+            flows["$(transformers[id])_winding_$w", t] for
+            t in get_time_steps(container), w in 1:3, id in ids
+        ]
+        factor = IOM.output_value_factor(key, model)
+        @test stored[:, :, :, 1] ≈ factor .* expected
+    end
+    return container
+end
+
+@testset "A power flow reports the windings that a device_filter leaves out" begin
+    for pf in (DCPowerFlow(), ACPowerFlow(; correct_bustypes = true))
+        template = get_template_dispatch_with_network(
+            NetworkModel(PTDFNetwork; use_slacks = true);
+            evaluations = power_flow_evaluations(pf),
+        )
+        set_device_model!(
+            template,
+            DeviceModel(
+                PSY.ThreeWindingTransformer,
+                StaticBranch;
+                attributes = Dict(
+                    "device_filter" =>
+                        make_selector(PSY.ThreeWindingTransformer, T3W_NAME),
+                ),
+            ),
+        )
+        container = _test_winding_outputs(_sys5_with_two_3w(), template)
+        optimized =
+            IOM.get_expression(container, POM.PTDFBranchFlow, PSY.ThreeWindingTransformer)
+        @test Set(axes(optimized, 1)) == Set(T3W_WINDINGS)
+    end
+end
+
+@testset "A power flow reports the windings that the optimization network reduces" begin
+    reductions = PNM.NetworkReduction[PNM.RadialReduction(), PNM.DegreeTwoReduction()]
+    template = get_template_dispatch_with_network(
+        NetworkModel(
+            PTDFNetwork;
+            use_slacks = true,
+            network_source = SystemNetworkSource(reductions),
+        );
+        evaluations = power_flow_evaluations(DCPowerFlow()),
+    )
+    set_device_model!(template, PSY.ThreeWindingTransformer, StaticBranch)
+    _test_winding_outputs(_sys5_with_3w(), template)
+end

@@ -279,3 +279,41 @@ end
     expected = [JuMP.value(flows[T3W_WINDINGS[w], t]) for t in time_steps, w in 1:3]
     @test values[:, :, 1, 1] ≈ expected
 end
+
+@testset "a winding in a series chain" begin
+    # Without injectors, terminal 1 joins winding 2 and a line into one chain.
+    sys = _sys5_with_3w()
+    PSY.remove_component!(PSY.PowerLoad, sys, "Load_Bus3WT")
+    PSY.remove_component!(PSY.ThermalStandard, sys, "Gen_Bus3WT_1")
+    _tie_t3w_terminal!(sys, 1; to = "nodeA")
+    template = get_thermal_dispatch_template_network(
+        NetworkModel(
+            PTDFNetwork;
+            network_source = SystemNetworkSource(PNM.DegreeTwoReduction()),
+        ),
+    )
+    set_device_model!(template, PSY.ThreeWindingTransformer, StaticBranch)
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(
+        model;
+        output_dir = mktempdir(; cleanup = true),
+        console_level = Logging.Error,
+    ) == IOM.ModelBuildStatus.BUILT
+    transformer = PSY.get_component(PSY.ThreeWindingTransformer, sys, T3W_NAME)
+    in_chain = T3W_WINDINGS[2]
+
+    # The constraint row stands for the chain, the flow row for the winding.
+    limit = IOM.ConstraintKey(FlowRateConstraint, PSY.ThreeWindingTransformer, "ub")
+    members = IOM.output_aggregate_rows(model, limit, 1).members
+    @test Set(PSY.get_name(m) for m in members[in_chain]) ==
+          Set([T3W_NAME, "Line_Bus3WT_1"])
+    @test keys(IOM.output_part_rows(model, limit, 1).rows) ==
+          Set(T3W_WINDINGS[[1, 3]])
+    flow = IOM.ExpressionKey(POM.PTDFBranchFlow, PSY.ThreeWindingTransformer)
+    @test !haskey(IOM.output_aggregate_rows(model, flow, 1).members, in_chain)
+    @test IOM.output_part_rows(model, flow, 1).rows[in_chain] == (transformer, 2)
+    line_flow = IOM.ExpressionKey(POM.PTDFBranchFlow, PSY.Line)
+    @test isempty(IOM.output_part_rows(model, line_flow, 1).rows)
+
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+end
