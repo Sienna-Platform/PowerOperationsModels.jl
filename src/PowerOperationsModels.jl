@@ -382,6 +382,7 @@ include("services_models/security_constrained_injectors.jl")
 include("policy_models/policy_constructor.jl")
 include("policy_models/transmission_interface.jl")
 include("policy_models/transmission_interface_constructor.jl")
+include("policy_models/exclusive_units.jl")
 
 # Two-Terminal HVDC Models
 include("twoterminal_hvdc_models/TwoTerminalDC_branches.jl")
@@ -972,6 +973,8 @@ export PolicyModel
 export set_policy_model!
 export get_policy_models
 export AbstractPolicyFormulation
+export ExclusiveCommitment
+export ExclusiveCommitmentConstraint
 export SharedHRSGHeatBalance
 export HRSGHeatAllocationVariable
 export DuctFiringVariable

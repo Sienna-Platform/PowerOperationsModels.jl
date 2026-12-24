@@ -7,6 +7,15 @@ stage, so every variable it constrains exists.
 """
 function construct_policy! end
 
+"""
+    validate_policy_model(model::PolicyModel, sys, devices_template)
+
+Check one policy model against the system and the device models during template validation.
+A policy formulation adds a method that throws `IS.ConflictingInputsError` on data that it
+cannot represent. The default accepts every model.
+"""
+validate_policy_model(::PolicyModel, ::PSY.System, ::DevicesModelContainer) = nothing
+
 # The rows exist only after the model stage.
 _check_policy_duals(::OptimizationContainer, ::ArgumentConstructStage, ::PolicyModel) =
     nothing

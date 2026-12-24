@@ -459,6 +459,7 @@ IOM.writes_output_dataset(::Type{SteamHeatDrawConstraint}) = false
 @output_kind CurrentLimitConstraint "Dimensionless"
 @output_kind DCLineCurrentConstraint "Dimensionless"
 @output_kind DurationConstraint "Money"
+@output_kind ExclusiveCommitmentConstraint "Money"
 @output_kind FeedForwardWaterLevelBudgetConstraint "CostPerVolume" "USD/(m3/s*h)"
 @output_kind FeedforwardVolumeLimitConstraint "CostPerVolume" "USD/km3"
 @output_kind FeedforwardVolumeTargetConstraint "CostPerVolume" "USD/km3"
@@ -655,6 +656,7 @@ for T in (
     CommitmentConstraint,
     CommitmentStatusConstraint,
     DurationConstraint,
+    ExclusiveCommitmentConstraint,
     HydroPumpReservationCommitmentConstraint,
     OperationalStatusConstraint,
     StartTypeConstraint,

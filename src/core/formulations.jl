@@ -520,6 +520,35 @@ series when the interface has one named `min_active_power_flow_limit` or \
 `max_active_power_flow_limit` of the time-series type of the model. To keep the static limits, \
 pass `time_series_names = Dict{Type{<:TimeSeriesParameter}, String}()` to the `PolicyModel`."""
 
+"""
+Formulation type for `PSY.MutuallyExclusiveUnits`. At most one available member of each set
+is on at every step ([`ExclusiveCommitmentConstraint`](@ref)). It adds no variables, and a
+unit can be in several sets. The device models are left as built.
+
+What each member adds to the row of its set:
+
+  - A must-run unit: 1 while it is in service and 0 during an outage, so it keeps the other
+    members off.
+  - A unit under a commitment formulation: its commitment variable.
+  - A unit under a dispatch formulation with a [`SemiContinuousFeedforward`](@ref): its
+    `OnStatusParameter`.
+
+Validation refuses a member with no `DeviceModel`, one that its `DeviceModel` does not
+select, and, unless it is must-run, one under `FixedOutput` or under a dispatch formulation
+with no `SemiContinuousFeedforward`. The build fails when two must-run members are in service
+at the same step.
+
+A set with fewer than two available members has no row. Neither has a set where no member
+has a commitment variable, because its on statuses are decided elsewhere.
+
+# Example
+
+```julia
+set_policy_model!(template, MutuallyExclusiveUnits, ExclusiveCommitment)
+```
+"""
+struct ExclusiveCommitment <: AbstractPolicyFormulation end
+
 ############################ Hydro Generation Formulations #################################
 # Defined in PSI copied here for reference
 # abstract type AbstractHydroFormulation <: AbstractDeviceFormulation end
