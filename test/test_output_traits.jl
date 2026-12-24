@@ -223,7 +223,7 @@ end
 
 @testset "the Q balance slacks are reactive power" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    template = get_thermal_dispatch_template_network(NetworkModel(DCPNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(DCPNetwork))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir()) == IOM.ModelBuildStatus.BUILT
     for T in (SystemBalanceSlackUp, SystemBalanceSlackDown)
@@ -240,7 +240,7 @@ end
 
 @testset "a flow slack has the quantity of the row it relaxes" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    template = get_thermal_dispatch_template_network(NetworkModel(DCPNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(DCPNetwork))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     for T in (FlowActivePowerSlackUpperBound, FlowActivePowerSlackLowerBound),
         (meta, kind) in (
@@ -265,7 +265,7 @@ end
 # A template with a feedforward on an affected variable of each quantity kind. The traits of a
 # feedforward key read the template only, so the model is not built.
 function _feedforward_dual_model()
-    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
     thermal = DeviceModel(ThermalStandard, ThermalBasicUnitCommitment)
     for ff in (
         UpperBoundFeedforward(;
@@ -326,7 +326,7 @@ function _feedforward_dual_model()
         ),
     )
     set_device_model!(template, storage)
-    reservoir = DeviceModel(HydroReservoir, HydroWaterModelReservoir)
+    reservoir = DeviceModel(HydroReservoir, HydroReservoirWater)
     attach_feedforward!(
         reservoir,
         FixValueFeedforward(;
@@ -447,7 +447,7 @@ end
 
 @testset "a requested feedforward dual of undeclared units fails before the solve" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    template = PowerOperationsProblemTemplate(NetworkModel(ACPNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(ACPNetwork))
     thermal = DeviceModel(
         ThermalStandard,
         ThermalBasicDispatch;

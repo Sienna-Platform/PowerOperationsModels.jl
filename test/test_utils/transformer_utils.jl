@@ -3,11 +3,11 @@ const Q_FLOW_CONTROL = PSY.TransformerControlObjective.REACTIVE_POWER_FLOW
 const P_FLOW_CONTROL = PSY.TransformerControlObjective.ACTIVE_POWER_FLOW
 const TAP_CONTROLS = (VOLTAGE_CONTROL, Q_FLOW_CONTROL)
 
-const VOLTAGE_NETWORKS = (ACPNetworkModel, ACRNetworkModel, LPACCNetworkModel)
-const AC_NETWORKS = (VOLTAGE_NETWORKS..., IVRNetworkModel)
-const DC_NETWORKS = (DCPNetworkModel, DCPLLNetworkModel)
+const VOLTAGE_NETWORKS = (ACPNetwork, ACRNetwork, LPACCNetwork)
+const AC_NETWORKS = (VOLTAGE_NETWORKS..., IVRNetwork)
+const DC_NETWORKS = (DCPNetwork, DCPLLNetwork)
 # The networks that build a PhaseShifterAngle. NFA is absent: it has no angles.
-const PHASE_NETWORKS = (DCPNetworkModel, DCPLLNetworkModel, PTDFNetworkModel)
+const PHASE_NETWORKS = (DCPNetwork, DCPLLNetwork, PTDFNetwork)
 
 const CONTROL_FORMULATIONS = (StaticBranch, StaticBranchBounds)
 
@@ -133,6 +133,34 @@ _first_three_bus_numbers(sys) =
 
 ################################## three-winding fixture ###############################
 
+function _add_t3w_bus!(sys::PSY.System, number::Int, name::String)
+    busD = PSY.get_component(PSY.ACBus, sys, "nodeD")
+    bus = PSY.ACBus(;
+        input_basis = u"CU",
+        number = number,
+        name = name,
+        available = true,
+        bustype = PSY.ACBusTypes.PQ,
+        voltage_setpoint = 1.0,
+        voltage_limits = (min = 0.9, max = 1.1),
+        base_voltage = 230.0,
+        area = PSY.get_area(busD),
+        load_zone = PSY.get_load_zone(busD),
+    )
+    PSY.add_component!(sys, bus)
+    return bus
+end
+
+_t3w_star_leg(from::PSY.ACBus, star_bus::PSY.ACBus) = PSY.TransformerCircuit(;
+    available = true,
+    arc = PSY.Arc(; from = from, to = star_bus),
+    r = 0.01,
+    x = 0.1,
+    rating = 1.0,
+    base_power = 100.0,
+    input_basis = u"CU",
+)
+
 """
 `c_sys5_ml` plus a three-winding transformer: two new terminal buses carrying a load and a
 generator so every winding sees flow, a star bus, and `T3W_NAME` arcing each terminal into
@@ -154,26 +182,9 @@ function _sys5_with_3w()
     busD = PSY.get_component(PSY.ACBus, sys, "nodeD")
     PSY.set_voltage_limits!(busD, (min = 0.9 * u"CU", max = 1.1 * u"CU"))
 
-    function _add_bus!(number, name)
-        bus = PSY.ACBus(;
-            input_basis = u"CU",
-            number = number,
-            name = name,
-            available = true,
-            bustype = PSY.ACBusTypes.PQ,
-            voltage_setpoint = 1.0,
-            voltage_limits = (min = 0.9, max = 1.1),
-            base_voltage = 230.0,
-            area = PSY.get_area(busD),
-            load_zone = PSY.get_load_zone(busD),
-        )
-        PSY.add_component!(sys, bus)
-        return bus
-    end
-
-    terminal_1 = _add_bus!(T3W_TERMINALS[1], "Bus3WT_1")
-    terminal_2 = _add_bus!(T3W_TERMINALS[2], "Bus3WT_2")
-    star_bus = _add_bus!(T3W_STAR_NUMBER, "Star_Bus_T3W")
+    terminal_1 = _add_t3w_bus!(sys, T3W_TERMINALS[1], "Bus3WT_1")
+    terminal_2 = _add_t3w_bus!(sys, T3W_TERMINALS[2], "Bus3WT_2")
+    star_bus = _add_t3w_bus!(sys, T3W_STAR_NUMBER, "Star_Bus_T3W")
 
     PSY.add_component!(
         sys,
@@ -223,22 +234,13 @@ function _sys5_with_3w()
     _add_gen!(terminal_1, "Gen_Bus3WT_1", 0.1)
     _add_gen!(terminal_2, "Gen_Bus3WT", 0.5)
 
-    _star_leg(from) = PSY.TransformerCircuit(;
-        available = true,
-        arc = PSY.Arc(; from = from, to = star_bus),
-        r = 0.01,
-        x = 0.1,
-        rating = 1.0,
-        base_power = 100.0,
-        input_basis = u"CU",
-    )
     PSY.add_component!(
         sys,
         PSY.ThreeWindingTransformer(;
             name = T3W_NAME,
-            primary_circuit = _star_leg(busD),
-            secondary_circuit = _star_leg(terminal_1),
-            tertiary_circuit = _star_leg(terminal_2),
+            primary_circuit = _t3w_star_leg(busD, star_bus),
+            secondary_circuit = _t3w_star_leg(terminal_1, star_bus),
+            tertiary_circuit = _t3w_star_leg(terminal_2, star_bus),
             star_bus = star_bus,
             input_basis = u"CU",
         ),
@@ -246,9 +248,9 @@ function _sys5_with_3w()
     return sys
 end
 
-# A line from terminal `k` of `_sys5_with_3w()`'s transformer to `nodeD`, so that terminal
+# A line from terminal `k` of `_sys5_with_3w()`'s transformer to the bus `to`, so that terminal
 # stays connected when the transformer or its winding is out.
-function _tie_t3w_terminal!(sys::PSY.System, k::Int)
+function _tie_t3w_terminal!(sys::PSY.System, k::Int; to::String = "nodeD")
     PSY.add_component!(
         sys,
         PSY.Line(;
@@ -256,7 +258,7 @@ function _tie_t3w_terminal!(sys::PSY.System, k::Int)
             available = true,
             arc = PSY.Arc(;
                 from = PSY.get_bus(sys, T3W_TERMINALS[k]),
-                to = PSY.get_component(PSY.ACBus, sys, "nodeD"),
+                to = PSY.get_component(PSY.ACBus, sys, to),
             ),
             r = 0.01,
             x = 0.1,

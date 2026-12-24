@@ -25,7 +25,7 @@ _control_constraints(container, ::Type{ReactivePowerFlowControlConstraint}, devi
 
 _variable_key(variable, device_type) = "$(nameof(variable))__$(nameof(device_type))"
 
-function _voltage_magnitudes(res, bus_name, ::Type{ACPNetworkModel})
+function _voltage_magnitudes(res, bus_name, ::Type{ACPNetwork})
     vm = read_variable(res, "VoltageMagnitude__ACBus"; table_format = TableFormat.WIDE)
     return vm[!, bus_name]
 end
@@ -33,14 +33,14 @@ end
 function _voltage_magnitudes(
     res,
     bus_name,
-    ::Type{<:Union{ACRNetworkModel, IVRNetworkModel}},
+    ::Type{<:Union{ACRNetwork, IVRNetwork}},
 )
     vr = read_variable(res, "VoltageReal__ACBus"; table_format = TableFormat.WIDE)
     vi = read_variable(res, "VoltageImaginary__ACBus"; table_format = TableFormat.WIDE)
     return sqrt.(vr[!, bus_name] .^ 2 .+ vi[!, bus_name] .^ 2)
 end
 
-function _voltage_magnitudes(res, bus_name, ::Type{LPACCNetworkModel})
+function _voltage_magnitudes(res, bus_name, ::Type{LPACCNetwork})
     phi = read_variable(res, "VoltageDeviation__ACBus"; table_format = TableFormat.WIDE)
     return 1.0 .+ phi[!, bus_name]
 end
@@ -367,7 +367,7 @@ end
                 ),
             )
             model, status = _build_controlled(
-                fixture.sys, ACPNetworkModel, case.device_type;
+                fixture.sys, ACPNetwork, case.device_type;
                 optimizer = ipopt_optimizer,
                 network_source = SystemNetworkSource([
                     PNM.RadialReduction(),
@@ -390,7 +390,7 @@ end
 
 function _solved_dcp_model(sys, device_type, branch_formulation)
     template = get_thermal_dispatch_template_network(
-        NetworkModel(DCPNetworkModel);
+        NetworkModel(DCPNetwork);
         evaluations = power_flow_evaluations(DCPowerFlow()),
     )
     set_device_model!(template, device_type, branch_formulation)
@@ -407,34 +407,32 @@ _dc_flows(container, ::Type{StaticBranch}, device_type) =
 _dc_flows(container, ::Type{StaticBranchBounds}, device_type) =
     IOM.get_variable(container, FlowActivePowerVariable, device_type)
 
-if RUN_POWER_FLOW_TESTS
-    @testset "off-nominal two-winding taps agree with a PowerFlows DC solve (c_sys14)" begin
-        for branch_formulation in CONTROL_FORMULATIONS
-            sys = PSB.build_system(PSITestSystems, "c_sys14")
-            # Guard: the test system must actually carry a non-unit tap, else this proves
-            # nothing.
-            @test any(
-                tr -> !isapprox(PSY.get_tap(PSY.get_circuit(tr)), 1.0; atol = 1e-6),
-                PSY.get_components(PSY.TwoWindingTransformer, sys),
-            )
+@testset "off-nominal two-winding taps agree with a PowerFlows DC solve (c_sys14)" begin
+    for branch_formulation in CONTROL_FORMULATIONS
+        sys = PSB.build_system(PSITestSystems, "c_sys14")
+        # Guard: the test system must actually carry a non-unit tap, else this proves
+        # nothing.
+        @test any(
+            tr -> !isapprox(PSY.get_tap(PSY.get_circuit(tr)), 1.0; atol = 1e-6),
+            PSY.get_components(PSY.TwoWindingTransformer, sys),
+        )
 
-            container =
-                _solved_dcp_model(sys, PSY.TwoWindingTransformer, branch_formulation)
-            flows = _dc_flows(container, branch_formulation, PSY.TwoWindingTransformer)
-            pf_flows = lookup_value(
-                container,
-                AuxVarKey(POM.PowerFlowBranchActivePowerFromTo, PSY.TwoWindingTransformer),
-            )
-            for name in axes(flows)[1], t in get_time_steps(container)
-                @test isapprox(JuMP.value(flows[name, t]), pf_flows[name, t]; atol = 1e-6)
-            end
+        container =
+            _solved_dcp_model(sys, PSY.TwoWindingTransformer, branch_formulation)
+        flows = _dc_flows(container, branch_formulation, PSY.TwoWindingTransformer)
+        pf_flows = lookup_value(
+            container,
+            AuxVarKey(POM.PowerFlowBranchActivePowerFromTo, PSY.TwoWindingTransformer),
+        )
+        for name in axes(flows)[1], t in get_time_steps(container)
+            @test isapprox(JuMP.value(flows[name, t]), pf_flows[name, t]; atol = 1e-6)
+        end
 
-            va = IOM.get_variable(container, VoltageAngle, PSY.ACBus)
-            pf_va = lookup_value(container, AuxVarKey(POM.PowerFlowVoltageAngle, PSY.ACBus))
-            for name in axes(va)[1], t in get_time_steps(container)
-                number = PSY.get_number(PSY.get_component(PSY.ACBus, sys, name))
-                @test isapprox(JuMP.value(va[name, t]), pf_va[number, t]; atol = 1e-6)
-            end
+        va = IOM.get_variable(container, VoltageAngle, PSY.ACBus)
+        pf_va = lookup_value(container, AuxVarKey(POM.PowerFlowVoltageAngle, PSY.ACBus))
+        for name in axes(va)[1], t in get_time_steps(container)
+            number = PSY.get_number(PSY.get_component(PSY.ACBus, sys, name))
+            @test isapprox(JuMP.value(va[name, t]), pf_va[number, t]; atol = 1e-6)
         end
     end
 end

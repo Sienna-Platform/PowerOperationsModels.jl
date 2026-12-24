@@ -2,7 +2,7 @@ sys_rts = PSB.build_system(PSISystems, "modified_RTS_GMLC_DA_sys")
 
 # we only do a single timestep because multi time step stuff is the domain of PSI.
 @testset "Initialization with ThermalStandardUnitCommitment" begin
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, ThermalStandard, ThermalStandardUnitCommitment)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
@@ -71,7 +71,7 @@ sys_rts = PSB.build_system(PSISystems, "modified_RTS_GMLC_DA_sys")
 end
 
 @testset "Initialization with ThermalCompactUnitCommitment" begin
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, ThermalStandard, ThermalCompactUnitCommitment)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
@@ -213,7 +213,7 @@ end
 ########### Initialization model with hydro, storage and feedforwards ###########
 
 function _hydro_energy_template(reservoir_model, thermal = ThermalStandardUnitCommitment)
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, ThermalStandard, thermal)
     set_device_model!(template, HydroTurbine, HydroTurbineEnergyDispatch)
@@ -237,7 +237,7 @@ end
     first_balance_rhs = Dict{DataType, Float64}()
     for thermal in (ThermalStandardUnitCommitment, ThermalBasicUnitCommitment)
         template = _hydro_energy_template(
-            DeviceModel(HydroReservoir, HydroEnergyModelReservoir),
+            DeviceModel(HydroReservoir, HydroReservoirEnergy),
             thermal,
         )
         model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
@@ -273,7 +273,7 @@ end
     sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_energy")
     reservoir_model = DeviceModel(
         HydroReservoir,
-        HydroEnergyModelReservoir;
+        HydroReservoirEnergy;
         use_slacks = true,
         slack_penalty = 123.0,
         attributes = Dict{String, Any}("energy_target" => true, "hydro_budget" => true),
@@ -363,7 +363,7 @@ end
 
 @testset "Initialization model: a reservoir feedforward stays in the main model" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
-    reservoir_model = DeviceModel(HydroReservoir, HydroWaterModelReservoir)
+    reservoir_model = DeviceModel(HydroReservoir, HydroReservoirWater)
     attach_feedforward!(
         reservoir_model,
         ReservoirLimitFeedforward(;
@@ -373,7 +373,7 @@ end
             number_of_periods = 24,
         ),
     )
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, ThermalStandard, ThermalStandardUnitCommitment)
     set_device_model!(template, HydroTurbine, HydroTurbineWaterLinearDispatch)
@@ -401,11 +401,11 @@ end
 
 @testset "Initialization model: the water reservoir starts at its initial volume" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, ThermalStandard, ThermalStandardUnitCommitment)
     set_device_model!(template, HydroTurbine, HydroTurbineWaterLinearDispatch)
-    set_device_model!(template, HydroReservoir, HydroWaterModelReservoir)
+    set_device_model!(template, HydroReservoir, HydroReservoirWater)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
@@ -422,7 +422,7 @@ end
         expected = POM.initial_condition_default(
             InitialReservoirVolume(),
             ic.component,
-            HydroWaterModelReservoir(),
+            HydroReservoirWater(),
         )
         @test IOM.jump_value(IOM.get_value(ic)) ≈ expected
     end

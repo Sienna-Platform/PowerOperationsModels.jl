@@ -11,6 +11,11 @@ mapping, plus the interface flow slack variables when the model uses slacks. Und
 struct InterfaceTotalFlow <: ExpressionType end
 
 """
+Current balance expression of a DC bus under `VoltageDispatchHVDCNetwork`.
+"""
+struct DCCurrentBalance <: ExpressionType end
+
+"""
 Branch active-power flow expression for the PTDF network models. The flow is the PTDF row of the
 branch applied to the nodal `ActivePowerBalance` expressions, minus the phase-shift term for a
 phase-controlled branch. It is not a decision variable. `FlowRateConstraint` rows are written
@@ -23,7 +28,7 @@ Branch active-power flow expression for the B-θ (DC) network model: `b·(θ_fro
 with the DC susceptance `b` that `BA_Matrix` uses for the arc (`PNM.get_dc_arc_susceptance`)
 and the arc's DC phase-shift injection `b·α` (`PNM.arc_dc_shift_injection`), which
 `PTDFBranchFlow` also subtracts.
-Under `DCPNetworkModel` with `StaticBranch` the flow is this expression (not a decision
+Under `DCPNetwork` with `StaticBranch` the flow is this expression (not a decision
 variable); `FlowRateConstraint` rows are written directly on it. Reportable as an output,
 mirroring `PTDFBranchFlow`.
 """
@@ -45,8 +50,8 @@ struct ActivePowerBalanceContribution <: ExpressionType end
 """
 Reactive power that one device adds to `ReactivePowerBalance`, indexed `[device name, time]`.
 The sign is the sign of the balance term: an injection is positive. The container exists only
-when a power flow evaluator of the template reads it and the network model has a reactive
-power balance.
+when a power flow evaluator of the template reads it. On a network model without a reactive
+power balance, only the loads have it, for an AC power flow.
 """
 struct ReactivePowerBalanceContribution <: ExpressionType end
 
@@ -165,6 +170,7 @@ struct PostContingencyTotalDeployment <: ExpressionType end
 
 # Method extensions for output writing
 should_write_resulting_value(::Type{InterfaceTotalFlow}) = true
+should_write_resulting_value(::Type{DCCurrentBalance}) = true
 should_write_resulting_value(::Type{PTDFBranchFlow}) = true
 should_write_resulting_value(::Type{BThetaBranchFlow}) = true
 should_write_resulting_value(::Type{RealizedShiftedLoad}) = true

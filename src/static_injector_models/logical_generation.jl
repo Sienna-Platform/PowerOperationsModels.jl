@@ -74,7 +74,7 @@ function add_to_expression!(
     U <: OnStatusParameter,
     V <: PSY.LogicalGenerationUnit,
     W <: AbstractDeviceFormulation,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     _add_onstatus_parameter_to_balance!(container, T, U, devices, network_model, model)
     return
@@ -87,7 +87,7 @@ function add_to_expression!(
     ::Type{U},
     devices::Vector{V},
     model::DeviceModel{V, W},
-    network_model::NetworkModel{CopperPlateNetworkModel},
+    network_model::NetworkModel{CopperPlateNetwork},
 ) where {
     T <: ActivePowerBalance,
     U <: OnStatusParameter,
@@ -619,14 +619,14 @@ initial_condition_variable(
     ::AbstractLogicalUnitFormulation,
 ) = OnVariable()
 function proportional_cost(
-    container::OptimizationContainer,
+    ::OptimizationContainer,
     cost::PSY.ThermalGenerationCost,
-    S::Type{OnVariable},
-    T::PSY.LogicalGenerationUnit,
-    U::Type{<:AbstractLogicalUnitFormulation},
-    t::Int,
+    ::Type{OnVariable},
+    ::PSY.LogicalGenerationUnit,
+    ::Type{<:AbstractLogicalUnitFormulation},
+    ::Int,
 )
-    return onvar_cost(container, cost, S, T, U, t) +
+    return _onvar_cost(PSY.get_variable_operation_cost(cost)) +
            PSY.get_constant_term(PSY.get_vom_cost(PSY.get_variable_operation_cost(cost))) +
            PSY.get_fixed(cost)
 end
@@ -636,16 +636,6 @@ objective_function_multiplier(
     ::Type{<:VariableType},
     ::Type{<:AbstractLogicalUnitFormulation},
 ) = OBJECTIVE_FUNCTION_POSITIVE
-function onvar_cost(
-    container::OptimizationContainer,
-    cost::PSY.ThermalGenerationCost,
-    ::Type{OnVariable},
-    d::PSY.LogicalGenerationUnit,
-    ::Type{<:AbstractLogicalUnitFormulation},
-    t::Int,
-)
-    return _onvar_cost(container, PSY.get_variable_operation_cost(cost), d, t)
-end
 function get_default_time_series_names(
     ::Type{U},
     ::Type{V},
@@ -733,7 +723,7 @@ function add_constraints!(
 ) where {
     V <: PSY.LogicalGenerationUnit,
     W <: AbstractLogicalUnitDispatch,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     if !has_semicontinuous_feedforward(model, U)
         add_range_constraints!(container, T, U, devices, model, X)
@@ -750,7 +740,7 @@ function add_constraints!(
 ) where {
     V <: PSY.LogicalGenerationUnit,
     W <: AbstractLogicalUnitCommitment,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     if !has_semicontinuous_feedforward(model, U)
         add_semicontinuous_range_constraints!(container, T, U, devices, model, X)
@@ -767,7 +757,7 @@ function add_constraints!(
 ) where {
     V <: PSY.LogicalGenerationUnit,
     W <: AbstractLogicalUnitCommitment,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     add_parameterized_upper_bound_range_constraints(
         container,
@@ -789,7 +779,7 @@ function add_constraints!(
 ) where {
     V <: PSY.LogicalGenerationUnit,
     W <: AbstractLogicalUnitCommitment,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     has_container_key(container, CommitmentStatusTimeSeriesParameter, V) || return
     add_parameterized_lower_bound_range_constraints(
@@ -812,7 +802,7 @@ function add_constraints!(
 ) where {
     V <: PSY.LogicalGenerationUnit,
     W <: AbstractLogicalUnitCommitment,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     has_container_key(container, OperationalStatusTimeSeriesParameter, V) || return
     add_parameterized_upper_bound_range_constraints(
@@ -890,7 +880,7 @@ function add_constraints!(
 ) where {
     U <: PSY.LogicalGenerationUnit,
     V <: AbstractLogicalUnitCommitment,
-    W <: AbstractNetworkModel,
+    W <: AbstractNetworkFormulation,
 }
     add_semicontinuous_ramp_constraints!(
         container,
@@ -913,7 +903,7 @@ function add_constraints!(
 ) where {
     U <: PSY.LogicalGenerationUnit,
     V <: AbstractLogicalUnitDispatch,
-    W <: AbstractNetworkModel,
+    W <: AbstractNetworkFormulation,
 }
     _add_status_gated_ramp_constraints!(container, T, devices, model, W)
     return

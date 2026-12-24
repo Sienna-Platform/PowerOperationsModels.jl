@@ -14,6 +14,18 @@ _accumulate_headroom!(
     ::Vector{Dict{Tuple{DataType, String}, Float64}},
 ) = nothing
 
+# A hybrid plant moves its members' power and is no generator, so it adds no headroom.
+_accumulate_headroom!(
+    ::PFS.PowerFlowData,
+    ::OptimizationContainer,
+    ::PSY.System,
+    ::OptimizationContainerKey{<:IOM.OptimizationKeyType, PSY.HybridPowerPlant},
+    ::Dict{String, Int},
+    ::Int,
+    ::Matrix{PSY.ACBusTypes.Value},
+    ::Vector{Dict{Tuple{DataType, String}, Float64}},
+) = nothing
+
 # A fixed output parameter and an in/out pair have no single dispatch value.
 function _has_dispatch_value(
     container::OptimizationContainer,

@@ -176,7 +176,7 @@ function add_to_expression!(
     U <: Union{FlowActivePowerVariable, DCLineCurrent},
     V <: PSY.TModelHVDCLine,
     W <: AbstractDCLineFormulation,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     variable = get_variable(container, U, V)
     expression = get_expression(container, T, PSY.DCBus)
@@ -213,7 +213,7 @@ function add_to_expression!(
     U <: ActivePowerVariable,
     V <: PSY.InterconnectingConverter,
     W <: AbstractConverterFormulation,
-    X <: NativeNodalNetworkModel,
+    X <: NativeNodalNetwork,
 }
     _add_to_expression!(
         container,
@@ -238,7 +238,7 @@ function _add_to_expression!(
     U <: ActivePowerVariable,
     V <: PSY.InterconnectingConverter,
     W <: AbstractConverterFormulation,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     _add_variable_to_balance!(container, T, U, devices, network_model, device_model)
     variable = get_variable(container, U, V)
@@ -269,7 +269,7 @@ function add_to_expression!(
     U <: ActivePowerVariable,
     V <: PSY.InterconnectingConverter,
     W <: AbstractConverterFormulation,
-    X <: AreaPTDFNetworkModel,
+    X <: AreaPTDFNetwork,
 }
     _add_to_expression!(container, T, U, devices, device_model, network_model)
     return
@@ -287,7 +287,7 @@ function add_to_expression!(
     U <: ConverterCurrent,
     V <: PSY.InterconnectingConverter,
     W <: AbstractQuadraticLossConverter,
-    X <: NativeACNetworkModel,
+    X <: NativeACNetwork,
 }
     variable = get_variable(container, U, V)
     expression_dc = get_expression(container, T, PSY.DCBus)
@@ -307,7 +307,7 @@ end
 
 # AC networks: the converter active power injects into its AC bus's
 # ActivePowerBalance only; the DC-side coupling is via ConverterCurrent ->
-# DCCurrentBalance (VoltageDispatchHVDCNetworkModel has no DCBus ActivePowerBalance).
+# DCCurrentBalance (VoltageDispatchHVDCNetwork has no DCBus ActivePowerBalance).
 function add_to_expression!(
     container::OptimizationContainer,
     ::Type{T},
@@ -320,7 +320,7 @@ function add_to_expression!(
     U <: ActivePowerVariable,
     V <: PSY.InterconnectingConverter,
     W <: AbstractQuadraticLossConverter,
-    X <: NativeACNetworkModel,
+    X <: NativeACNetwork,
 }
     _add_variable_to_balance!(container, T, U, devices, network_model, device_model)
     return
@@ -340,7 +340,7 @@ function add_to_expression!(
     U <: ReactivePowerVariable,
     V <: PSY.InterconnectingConverter,
     W <: AbstractConverterFormulation,
-    X <: NativeACNetworkModel,
+    X <: NativeACNetwork,
 }
     _add_variable_to_balance!(container, T, U, devices, network_model, device_model)
     return
@@ -358,7 +358,7 @@ function add_to_expression!(
     U <: ActivePowerVariable,
     V <: PSY.InterconnectingConverter,
     W <: AbstractConverterFormulation,
-    X <: PTDFNetworkModel,
+    X <: PTDFNetwork,
 }
     _add_to_expression!(container, T, U, devices, device_model, network_model)
     return
@@ -366,7 +366,7 @@ end
 
 # QuadraticLossConverter under PTDF: the converter active power injects into the AC
 # side only (System reference bus + ACBus). The DC-side coupling is ConverterCurrent ->
-# DCCurrentBalance; VoltageDispatchHVDCNetworkModel builds no DCBus ActivePowerBalance,
+# DCCurrentBalance; VoltageDispatchHVDCNetwork builds no DCBus ActivePowerBalance,
 # so — unlike the shared AbstractConverterFormulation method above — this must not touch
 # it.
 function add_to_expression!(
@@ -381,7 +381,7 @@ function add_to_expression!(
     U <: ActivePowerVariable,
     V <: PSY.InterconnectingConverter,
     W <: AbstractQuadraticLossConverter,
-    X <: PTDFNetworkModel,
+    X <: PTDFNetwork,
 }
     _add_variable_to_balance!(container, T, U, devices, network_model, device_model)
     return
@@ -399,7 +399,7 @@ function add_to_expression!(
     U <: ConverterCurrent,
     V <: PSY.InterconnectingConverter,
     W <: AbstractQuadraticLossConverter,
-    X <: PTDFNetworkModel,
+    X <: PTDFNetwork,
 }
     variable = get_variable(container, U, V)
     expression_dc = get_expression(container, T, PSY.DCBus)
@@ -444,7 +444,7 @@ end
 function _add_linear_converter_loss_to_dc_balance!(
     container::OptimizationContainer,
     devices::Vector{PSY.InterconnectingConverter},
-    ::NetworkModel{<:AbstractNetworkModel},
+    ::NetworkModel{<:AbstractNetworkFormulation},
 )
     expression_dc = get_expression(container, ActivePowerBalance, PSY.DCBus)
     abs_var =
@@ -489,7 +489,7 @@ function add_constraints!(
     devices::Vector{T},
     model::DeviceModel{T, U},
     network_model::NetworkModel{V},
-) where {T <: PSY.TModelHVDCLine, U <: DCLossyLine, V <: AbstractNetworkModel}
+) where {T <: PSY.TModelHVDCLine, U <: DCLossyLine, V <: AbstractNetworkFormulation}
     variable = get_variable(container, DCLineCurrent, T)
     dc_voltage = get_variable(container, DCVoltage, PSY.DCBus)
     time_steps = get_time_steps(container)
@@ -543,7 +543,7 @@ function add_constraints!(
 ) where {
     U <: PSY.InterconnectingConverter,
     V <: AbstractQuadraticLossConverter,
-    X <: AbstractNetworkModel,
+    X <: AbstractNetworkFormulation,
 }
     time_steps = get_time_steps(container)
     P_ac_var = get_variable(container, ActivePowerVariable, U)
@@ -639,7 +639,7 @@ function add_to_objective_function!(
     ::OptimizationContainer,
     ::Vector{PSY.InterconnectingConverter},
     ::DeviceModel{PSY.InterconnectingConverter, D},
-    ::Type{<:AbstractNetworkModel},
+    ::Type{<:AbstractNetworkFormulation},
 ) where {D <: AbstractConverterFormulation}
     return
 end
