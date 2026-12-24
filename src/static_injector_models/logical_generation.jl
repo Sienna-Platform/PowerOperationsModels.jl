@@ -206,14 +206,14 @@ get_variable_lower_bound(
     ::Type{ReactivePowerVariable},
     d::PSY.LogicalGenerationUnit,
     ::Type{<:AbstractLogicalUnitFormulation},
-) = PSY.get_reactive_power_limits(d, u"SU").min
+) = _reactive_limit_min(PSY.get_reactive_power_limits(d, u"SU"))
 
 # From static_injector_models/thermal_generation.jl
 get_variable_upper_bound(
     ::Type{ReactivePowerVariable},
     d::PSY.LogicalGenerationUnit,
     ::Type{<:AbstractLogicalUnitFormulation},
-) = PSY.get_reactive_power_limits(d, u"SU").max
+) = _reactive_limit_max(PSY.get_reactive_power_limits(d, u"SU"))
 
 # From static_injector_models/thermal_generation.jl
 time_series_quantity(

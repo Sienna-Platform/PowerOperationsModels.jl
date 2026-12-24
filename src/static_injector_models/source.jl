@@ -16,8 +16,8 @@ get_variable_upper_bound(::Type{ActivePowerOutVariable}, d::PSY.Source, ::Type{<
 
 ############## ReactivePowerVariable, Source ####################
 get_variable_binary(::Type{ReactivePowerVariable}, ::Type{<:PSY.Source}, ::Type{<:AbstractSourceFormulation}) = false
-get_variable_lower_bound(::Type{ReactivePowerVariable}, d::PSY.Source, ::Type{<:AbstractSourceFormulation}) = PSY.get_reactive_power_limits(d, u"SU").min
-get_variable_upper_bound(::Type{ReactivePowerVariable}, d::PSY.Source, ::Type{<:AbstractSourceFormulation}) = PSY.get_reactive_power_limits(d, u"SU").max
+get_variable_lower_bound(::Type{ReactivePowerVariable}, d::PSY.Source, ::Type{<:AbstractSourceFormulation}) = _reactive_limit_min(PSY.get_reactive_power_limits(d, u"SU"))
+get_variable_upper_bound(::Type{ReactivePowerVariable}, d::PSY.Source, ::Type{<:AbstractSourceFormulation}) = _reactive_limit_max(PSY.get_reactive_power_limits(d, u"SU"))
 
 const _SourcePowerParameter = Union{ActivePowerTimeSeriesParameter, ActivePowerOutTimeSeriesParameter, ActivePowerInTimeSeriesParameter}
 time_series_quantity(::Type{<:_SourcePowerParameter}, ::PSY.Source, ::Type{<:Union{AbstractSourceFormulation, FixedOutput}}) = :ActivePower

@@ -502,13 +502,13 @@ function construct_device!(
     devices = get_device_cache(model)
     _active_power_and_energy_bounds(container, devices, model, network_model)
 
-    add_constraints!(
+    _maybe_add_reactive_power_constraints!(
         container,
-        ReactivePowerVariableLimitsConstraint,
-        ReactivePowerVariable,
         devices,
         model,
         network_model,
+        ReactivePowerVariableLimitsConstraint,
+        ReactivePowerVariable,
     )
 
     _energy_constraints_and_objective!(

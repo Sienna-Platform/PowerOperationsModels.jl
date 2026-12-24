@@ -452,8 +452,6 @@ _q_to_p(d) = PSY.get_max_reactive_power(d, u"SU") / PSY.get_max_active_power(d, 
         template = _ac_contribution_template(network)
         container = _test_load_power_factor(template, sys, PowerLoad, _q_to_p)
         @test !IOM.has_container_key(
-            container, POM.ReactivePowerBalanceContribution, ThermalStandard)
-        @test !IOM.has_container_key(
             container, ReactivePowerTimeSeriesParameter, PowerLoad)
     end
 end
@@ -527,5 +525,158 @@ end
         IOM.get_expression(container, POM.ReactivePowerBalanceContribution, PowerLoad)
     for t in axes(reactive, 2)
         @test JuMP.coefficient(reactive["Bus2", t], offset["Bus2", t]) ≈ _q_to_p(load)
+    end
+end
+
+_set_reactive_setpoints!(sys, ::Type{V}, value) where {V} =
+    foreach(d -> PSY.set_reactive_power_setpoint!(d, value * u"SU"), get_components(V, sys))
+
+# Each device has its System reactive setpoint times `commitment` at every step.
+function _test_setpoint_contribution(
+    container,
+    ::Type{V},
+    setpoint,
+    commitment,
+) where {V}
+    reactive = IOM.get_expression(container, POM.ReactivePowerBalanceContribution, V)
+    @test !IOM.has_container_key(container, ReactivePowerBalance, ACBus)
+    for name in axes(reactive, 1), t in axes(reactive, 2)
+        @test JuMP.constant(reactive[name, t]) ≈ setpoint * commitment(name, t)[1]
+        @test all(
+            isapprox(c, setpoint * commitment(name, t)[2]; atol = 1e-12) for
+            c in values(reactive[name, t].terms)
+        )
+    end
+    return
+end
+
+_always_on(_, _) = (1.0, 0.0)
+
+@testset "generators have their System reactive setpoint for AC power flow on active power networks" begin
+    for network in (PTDFNetwork, CopperPlateNetwork, DCPNetwork)
+        sys = deepcopy(build_system(PSITestSystems, "c_sys5_uc"))
+        _set_reactive_setpoints!(sys, ThermalStandard, 0.1)
+        container = get_optimization_container(
+            _build_balance_contribution_model(_ac_contribution_template(network), sys))
+        _test_setpoint_contribution(container, ThermalStandard, 0.1, _always_on)
+    end
+end
+
+@testset "a committed generator's reactive setpoint follows its commitment" begin
+    sys = deepcopy(build_system(PSITestSystems, "c_sys5_uc"))
+    _set_reactive_setpoints!(sys, ThermalStandard, 0.1)
+    PSY.set_commitment_mode!(
+        get_component(ThermalStandard, sys, "Sundance"), PSY.CommitmentModes.MUST_RUN)
+    template = _ac_contribution_template()
+    set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
+    container = get_optimization_container(_build_balance_contribution_model(template, sys))
+    reactive = IOM.get_expression(
+        container, POM.ReactivePowerBalanceContribution, ThermalStandard)
+    on = IOM.get_variable(container, OnVariable, ThermalStandard)
+    for t in axes(reactive, 2)
+        @test iszero(JuMP.constant(reactive["Brighton", t]))
+        @test JuMP.coefficient(reactive["Brighton", t], on["Brighton", t]) ≈ 0.1
+        @test length(reactive["Brighton", t].terms) == 1
+        @test JuMP.constant(reactive["Sundance", t]) ≈ 0.1
+        @test isempty(reactive["Sundance", t].terms)
+    end
+end
+
+@testset "a generator with an on-status parameter has its setpoint on that parameter" begin
+    sys = deepcopy(build_system(PSITestSystems, "c_sys5_uc"))
+    _set_reactive_setpoints!(sys, ThermalStandard, 0.1)
+    template = _ac_contribution_template()
+    device_model = DeviceModel(ThermalStandard, ThermalStandardDispatch)
+    attach_feedforward!(
+        device_model,
+        SemiContinuousFeedforward(;
+            component_type = ThermalStandard,
+            source = OnVariable,
+            affected_values = [ActivePowerVariable],
+        ),
+    )
+    set_device_model!(template, device_model)
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    get_optimization_container(model).built_for_recurrent_solves = true
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    container = get_optimization_container(model)
+    reactive = IOM.get_expression(
+        container, POM.ReactivePowerBalanceContribution, ThermalStandard)
+    status = IOM.get_parameter_array(container, OnStatusParameter, ThermalStandard)
+    for name in axes(reactive, 1), t in axes(reactive, 2)
+        @test iszero(JuMP.constant(reactive[name, t]))
+        @test JuMP.coefficient(reactive[name, t], status[name, t]) ≈ 0.1
+    end
+end
+
+@testset "other generator families have their System reactive setpoint for AC power flow on PTDF" begin
+    cases = (
+        ("c_sys5_re", RenewableDispatch, RenewableFullDispatch),
+        ("c_sys5_re", RenewableDispatch, FixedOutput),
+        ("c_sys5_re", RenewableDispatch, RenewableConstantPowerFactor),
+        ("c_sys5_hy", HydroDispatch, HydroDispatchRunOfRiver),
+        ("c_sys5_bat", EnergyReservoirStorage, StorageDispatchWithReserves),
+    )
+    for (name, V, F) in cases
+        sys = deepcopy(build_system(PSITestSystems, name))
+        _set_reactive_setpoints!(sys, V, 0.1)
+        template = _ac_contribution_template()
+        set_device_model!(
+            template,
+            DeviceModel(
+                V,
+                F;
+                attributes = Dict{String, Any}(POM.get_default_attributes(V, F)),
+            ),
+        )
+        container = get_optimization_container(
+            _build_balance_contribution_model(template, sys))
+        _test_setpoint_contribution(container, V, 0.1, _always_on)
+    end
+end
+
+@testset "a renewable with its own reactive series has its System reactive setpoint on PTDF" begin
+    sys = deepcopy(build_system(PSITestSystems, "c_sys5_re"))
+    _set_reactive_setpoints!(sys, RenewableDispatch, 0.1)
+    template = _ac_contribution_template()
+    names = Dict(
+        ActivePowerTimeSeriesParameter => "max_active_power",
+        ReactivePowerTimeSeriesParameter => "max_reactive_power",
+    )
+    set_device_model!(
+        template,
+        DeviceModel(RenewableDispatch, FixedOutput; time_series_names = names),
+    )
+    container = get_optimization_container(_build_balance_contribution_model(template, sys))
+    _test_setpoint_contribution(container, RenewableDispatch, 0.1, _always_on)
+end
+
+@testset "an outage zeroes the generator setpoint that the AC power flow reads" begin
+    sys = deepcopy(build_system(PSITestSystems, "c_sys5_uc"))
+    _set_reactive_setpoints!(sys, ThermalStandard, 0.1)
+    thermal = get_component(ThermalStandard, sys, "Brighton")
+    model, status, _ = build_outage_model(
+        sys, thermal; template = _ac_contribution_template(), recurrent = true)
+    @test status == IOM.ModelBuildStatus.BUILT
+    container = get_optimization_container(model)
+    available =
+        IOM.get_parameter_array(container, AvailableStatusParameter(), ThermalStandard)
+    reactive = IOM.get_expression(
+        container, POM.ReactivePowerBalanceContribution, ThermalStandard)
+    for t in axes(reactive, 2)
+        @test isempty(reactive["Brighton", t].terms)
+    end
+    key = IOM.ExpressionKey(POM.ReactivePowerBalanceContribution, ThermalStandard)
+    ext = Base.get_extension(PowerOperationsModels, :PowerFlowsExt)
+    result = ext._contribution_result(container, key)
+    @test all(result["Brighton", t] ≈ 0.1 for t in axes(result, 2))
+    for t in axes(available, 2)
+        JuMP.fix(available["Brighton", t], 0.0; force = true)
+    end
+    result = ext._contribution_result(container, key)
+    for t in axes(result, 2)
+        @test iszero(result["Brighton", t])
+        @test result["Sundance", t] ≈ 0.1
     end
 end

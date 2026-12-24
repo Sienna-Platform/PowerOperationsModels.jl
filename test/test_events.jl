@@ -736,6 +736,17 @@ end
     @test c_out.set.upper ≈ PSY.get_output_active_power_limits(device, u"SU").max
 end
 
+@testset "An outaged device without reactive_power_limits fails the AC build" begin
+    sys = PSB.build_system(PSB.PSITestSystems, "c_sys5_uc")
+    thermal = first(PSY.get_components(PSY.ThermalStandard, sys))
+    PSY.set_reactive_power_limits!(thermal, nothing)
+    model, status, _ = build_outage_model(sys, thermal; network = ACPNetwork)
+    @test status == IOM.ModelBuildStatus.FAILED
+    log = read(joinpath(IOM.get_output_dir(model), "operation_problem.log"), String)
+    @test occursin(PSY.get_name(thermal), log)
+    @test occursin("no reactive_power_limits", log)
+end
+
 @testset "Reactive outage constraint bounds q^2 by the squared reactive limit" begin
     # `q^2 <= ub * status` with a pre-squared `ub`. A missing or doubled square
     # survives every count assertion, so check the quadratic form directly: tight

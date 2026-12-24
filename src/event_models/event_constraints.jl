@@ -358,9 +358,20 @@ function _add_reactive_power_contingency_constraint_impl!(
     return
 end
 
-_get_reactive_power_upper_bound(device::PSY.StaticInjection) = begin
-    limits = PSY.get_reactive_power_limits(device, u"SU")
+function _get_reactive_power_upper_bound(device::PSY.StaticInjection)
+    return _reactive_outage_bound(PSY.get_reactive_power_limits(device, u"SU"), device)
+end
+
+_reactive_outage_bound(limits::PSY.MinMax, ::PSY.StaticInjection) =
     max(limits.max^2, limits.min^2)
+
+function _reactive_outage_bound(::Nothing, device::PSY.StaticInjection)
+    throw(
+        IS.ConflictingInputsError(
+            "$(typeof(device)) $(PSY.get_name(device)) has an outage event and no " *
+            "reactive_power_limits. The reactive outage constraint needs finite limits.",
+        ),
+    )
 end
 
 _get_reactive_power_upper_bound(device::PSY.ElectricLoad) =

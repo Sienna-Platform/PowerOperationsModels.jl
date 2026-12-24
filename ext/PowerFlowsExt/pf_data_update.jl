@@ -250,6 +250,37 @@ _add_pf_power!(::PFS.PowerFlowData, ::PFActiveQuantity, ::PSY.SwitchedAdmittance
 _add_pf_power!(::PFS.PowerFlowData, ::PFReactiveQuantity, ::PSY.SwitchedAdmittance, _) =
     nothing
 
+_contribution_result(
+    container::OptimizationContainer,
+    key::OptimizationContainerKey{T, U},
+) where {T, U} = lookup_value(container, key)
+
+# A generator injects its System reactive power setpoint times its commitment. An outage event
+# multiplies it by the availability. The product of two parameters is no model expression, so
+# it is formed from their values here.
+function _contribution_result(
+    container::OptimizationContainer,
+    key::OptimizationContainerKey{POM.ReactivePowerBalanceContribution, U},
+) where {U}
+    result = lookup_value(container, key)
+    if has_container_key(container, POM.ReactivePowerBalance, PSY.ACBus) ||
+       !POM._injects_system_reactive(U) ||
+       !has_container_key(container, POM.AvailableStatusParameter, U)
+        return result
+    end
+    available = lookup_value(container, POM.AvailableStatusParameter, U)
+    scaled = JuMP.Containers.DenseAxisArray(copy(result.data), axes(result)...)
+    _scale_by_availability!(scaled, available)
+    return scaled
+end
+
+function _scale_by_availability!(scaled, available)
+    for name in axes(available, 1), t in axes(available, 2)
+        scaled[name, t] *= available[name, t]
+    end
+    return
+end
+
 # Row `i` of `result.data` is the net injection of device `i` at every time step. The call passes
 # a view of that row to PowerFlows. Only mapped devices are written: a plant member's power
 # reaches PowerFlows through the plant row.
@@ -264,7 +295,7 @@ function _write_value_to_pf_data!(
     T <: Union{POM.ActivePowerBalanceContribution, POM.ReactivePowerBalanceContribution},
     U,
 }
-    result = lookup_value(container, key)
+    result = _contribution_result(container, key)
     quantity = _contribution_quantity(T)
     for (i, name) in enumerate(axes(result, 1))
         if haskey(component_map, name)
@@ -537,7 +568,7 @@ function _write_component_contributions!(
     T <: Union{POM.ActivePowerBalanceContribution, POM.ReactivePowerBalanceContribution},
     U,
 }
-    result = lookup_value(container, key)
+    result = _contribution_result(container, key)
     quantity = _contribution_quantity(T)
     sys_base = IOM.get_global_normalization_constant(container)
     for (device_id, device_name) in component_map

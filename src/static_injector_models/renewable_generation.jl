@@ -97,7 +97,10 @@ function add_constraints!(
     W <: AbstractDeviceFormulation,
     X <: AbstractNetworkFormulation,
 }
-    add_range_constraints!(container, T, U, devices, model, X)
+    # A device without reactive power limits gets no row: its reactive power is free.
+    limited = filter(d -> !isnothing(PSY.get_reactive_power_limits(d, u"SU")), devices)
+    isempty(limited) && return
+    add_range_constraints!(container, T, U, limited, model, X)
     return
 end
 

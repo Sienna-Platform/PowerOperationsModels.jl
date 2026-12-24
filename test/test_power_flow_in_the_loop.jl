@@ -2370,3 +2370,121 @@ end
     set_device_model!(template, PSY.ThreeWindingTransformer, StaticBranch)
     _test_winding_outputs(_sys5_with_3w(), template)
 end
+
+# Brighton (nodeE) is on at every step, Solitude (nodeC) only at the first.
+function _pq_generator_model(; pf = ACPowerFlow(), setpoint = 0.1, pv_setpoint = setpoint)
+    sys = deepcopy(build_system(PSITestSystems, "c_sys5_uc"))
+    for d in get_components(ThermalStandard, sys)
+        PSY.set_reactive_power_setpoint!(d, pv_setpoint * u"SU")
+    end
+    for name in ("Brighton", "Solitude")
+        PSY.set_reactive_power_setpoint!(
+            get_component(ThermalStandard, sys, name), setpoint * u"SU")
+        PSY.set_bustype!(
+            get_bus(get_component(ThermalStandard, sys, name)),
+            PSY.ACBusTypes.PQ,
+        )
+    end
+    template = get_template_dispatch_with_network(
+        NetworkModel(PTDFNetwork);
+        evaluations = power_flow_evaluations(pf),
+    )
+    set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          ModelBuildStatus.BUILT
+    @test solve!(model) == RunStatus.SUCCESSFULLY_FINALIZED
+    return get_optimization_container(model), sys
+end
+
+@testset "AC PF in the loop gives a generator on a PQ bus its reactive setpoint while on" begin
+    container, sys = _pq_generator_model()
+    data = get_inner_data(only(values(get_evaluation_data(container))))
+    lookup = PFS.get_bus_lookup(data)
+    injections = PFS.get_bus_reactive_power_injections(data)
+    on = lookup_value(container, VariableKey(OnVariable, ThermalStandard))
+    seen = Set{Bool}()
+    for name in ("Brighton", "Solitude"), t in get_time_steps(container)
+        bus = get_number(get_bus(get_component(ThermalStandard, sys, name)))
+        committed = isone(round(on[name, t]))
+        push!(seen, committed)
+        @test injections[lookup[bus], t] ≈ 0.1 * committed atol = 1e-9
+    end
+    @test seen == Set([true, false])
+end
+
+@testset "AC PF in the loop solves the same at PV and REF buses whatever their setpoints" begin
+    a, _ = _pq_generator_model(; pv_setpoint = 0.0)
+    b, _ = _pq_generator_model(; pv_setpoint = 0.3)
+    data_a = get_inner_data(only(values(get_evaluation_data(a))))
+    data_b = get_inner_data(only(values(get_evaluation_data(b))))
+    @test all(PFS.get_converged(data_a))
+    @test PFS.get_bus_magnitude(data_a) ≈ PFS.get_bus_magnitude(data_b) atol = 1e-7
+    @test PFS.get_bus_angles(data_a) ≈ PFS.get_bus_angles(data_b) atol = 1e-7
+end
+
+@testset "The PSS/E export keeps the reactive setpoint of a unit that is on" begin
+    system = deepcopy(build_system(PSITestSystems, "c_sys5_uc"))
+    for d in get_components(ThermalStandard, system)
+        PSY.set_reactive_power_setpoint!(d, 0.1 * u"SU")
+    end
+    evaluations = IOM.EvaluationContainer()
+    for ev in (
+        ACPowerFlow(),
+        PSSEExportPowerFlow(:v33, mktempdir(; cleanup = true); overwrite = true),
+    )
+        IOM.add_evaluator!(evaluations, typeof(ev), POM.PowerFlowEvaluator(ev))
+    end
+    template = get_template_dispatch_with_network(
+        NetworkModel(PTDFNetwork);
+        evaluations = evaluations,
+    )
+    set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
+    model = DecisionModel(template, system; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          ModelBuildStatus.BUILT
+    @test solve!(model) == RunStatus.SUCCESSFULLY_FINALIZED
+    container = get_optimization_container(model)
+    export_system = PFS.get_system(
+        get_inner_data(get_evaluation_data(container)[PSSEExportPowerFlow]),
+    )
+    last_step = last(get_time_steps(container))
+    on = lookup_value(container, VariableKey(OnVariable, ThermalStandard))
+    seen = Set{Bool}()
+    for d in get_components(ThermalStandard, export_system)
+        committed = isone(round(on[get_name(d), last_step]))
+        push!(seen, committed)
+        @test PSY.get_reactive_power_setpoint(d, u"SU") ≈ 0.1 * committed atol = 1e-9
+    end
+    @test seen == Set([true, false])
+end
+
+@testset "AC PF in the loop gets the reactive load of each bus at each step on PTDF" begin
+    sys = deepcopy(build_system(PSITestSystems, "c_sys5_uc"))
+    template = get_template_dispatch_with_network(
+        NetworkModel(PTDFNetwork);
+        evaluations = power_flow_evaluations(ACPowerFlow()),
+    )
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          ModelBuildStatus.BUILT
+    @test solve!(model) == RunStatus.SUCCESSFULLY_FINALIZED
+    container = get_optimization_container(model)
+    data = get_inner_data(only(values(get_evaluation_data(container))))
+    lookup = PFS.get_bus_lookup(data)
+    withdrawals = PFS.get_bus_reactive_power_withdrawals(data)
+    initial_time = first(PSY.get_forecast_initial_times(sys))
+    steps = length(get_time_steps(container))
+    expected = zeros(size(withdrawals, 1), steps)
+    for load in get_components(PowerLoad, sys)
+        series = PSY.get_time_series_values(
+            Deterministic, load, "max_active_power"; start_time = initial_time,
+            len = steps)
+        ratio =
+            PSY.get_max_reactive_power(load, u"SU") / PSY.get_max_active_power(load, u"SU")
+        bus = lookup[get_number(get_bus(load))]
+        expected[bus, :] .+= ratio .* series .* PSY.get_max_active_power(load, u"SU")
+    end
+    @test any(!iszero, expected)
+    @test withdrawals[:, 1:steps] ≈ expected atol = 1e-8
+end
