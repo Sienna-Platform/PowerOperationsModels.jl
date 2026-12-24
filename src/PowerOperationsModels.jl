@@ -508,11 +508,13 @@ export ActivePowerPumpOutageConstraint
 
 # Initial Conditions Quantities
 export DevicePower
+export DeviceAboveMinPower
 export DeviceStatus
 export DeviceReservationStatus
 export InitialTimeDurationOn
 export InitialTimeDurationOff
 export InitialEnergyLevel
+# export AreaControlError  # AGC
 
 # Functions
 export build!
@@ -639,16 +641,17 @@ export ActivePowerReserveVariable
 export ServiceRequirementVariable
 
 # Auxiliary Variables
-export LiftVariable
+# export LiftVariable  # AGC
 
 # System Balance Variables
-export SteadyStateFrequencyDeviation
-export AreaMismatchVariable
-export DeltaActivePowerUpVariable
-export DeltaActivePowerDownVariable
-export AdditionalDeltaActivePowerUpVariable
-export AdditionalDeltaActivePowerDownVariable
-export SmoothACE
+# AGC: not exported while `services_models/agc.jl` is not included.
+# export SteadyStateFrequencyDeviation
+# export AreaMismatchVariable
+# export DeltaActivePowerUpVariable
+# export DeltaActivePowerDownVariable
+# export AdditionalDeltaActivePowerUpVariable
+# export AdditionalDeltaActivePowerDownVariable
+# export SmoothACE
 export SystemBalanceSlackUp
 export SystemBalanceSlackDown
 export ReserveRequirementSlack
@@ -1005,6 +1008,14 @@ export ConverterLossConstraint
 export ConverterPowerCapabilityConstraint
 export ConverterACCurrentConstraint
 export CurrentAbsoluteValueConstraint
+# AGC: not exported while `services_models/agc.jl` is not included.
+# export AbsoluteValueConstraint
+# export BalanceAuxConstraint
+# export FrequencyResponseConstraint
+# export SACEPIDAreaConstraint
+# export AreaParticipationAssignmentConstraint
+# export ParticipationAssignmentConstraint
+# export RegulationLimitsConstraint
 export PostContingencyBalanceConstraint
 export PostContingencyGenerationConstraint
 export PostContingencyDeploymentConstraint
@@ -1187,7 +1198,7 @@ export VoltageDispatchHVDCNetwork
 # Service Formulations
 export AbstractServiceFormulation
 export AbstractReservesFormulation
-export PIDSmoothACE
+# export PIDSmoothACE  # AGC
 export GroupRangeReserve
 export GroupStepwiseCostReserve
 export RangeReserve
