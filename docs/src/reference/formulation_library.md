@@ -1147,7 +1147,9 @@ loads and `StorageCost` throw an `ArgumentError`.
 ### The curve range also bounds power
 
 A unit runs only where both its limits and its curve allow.
-The link row above starts the curve at ``P_1 u``, where ``u`` is the on/off status, and is 1 in a dispatch formulation.
+This holds for each cost side that the build links to power. `FixedOutput` has no link row, and neither has the side that a one-sided offer leaves empty.
+The link row above starts the curve at ``P_1 u``, where ``u`` is the on/off status.
+In a dispatch formulation ``u`` is 1, unless a feedforward such as `SemiContinuousFeedforward` switches the unit off.
 With limits ``[P_{min}, P_{max}]`` and a curve from ``P_1`` to ``P_n``, the power of a unit that is on stays in
 
 ```math
@@ -1157,12 +1159,12 @@ With limits ``[P_{min}, P_{max}]`` and a curve from ``P_1`` to ``P_n``, the powe
 For example, a unit with limits of 65 to 170 MW and an offer from 100 to 150 MW runs between 100 and 150 MW.
 A curve can cover part of the unit range on purpose, so the build gives no warning.
 If the two ranges do not meet, the unit has no feasible power while it is on.
-A dispatch formulation is then infeasible, for example when a renewable forecast is below ``P_1``.
+A dispatch formulation that keeps the unit on is then infeasible, for example when a renewable forecast is below ``P_1``.
 
 Some models have no offset for the start of the curve:
 
   - A storage offer must start at zero. Any other start is an `ArgumentError`.
-  - `ThermalDispatchNoMin` ignores ``P_{min}``, so power can reach zero. A market offer must start at zero. A `PiecewisePointCurve` that
+  - `ThermalDispatchNoMin` ignores ``P_{min}``, so power can reach zero. A market offer or a plain time series `CostCurve` must start at zero. A static `PiecewisePointCurve` that
     starts above zero is extended to zero with a warning, and the build fails if the cost at zero is
     negative.
 
