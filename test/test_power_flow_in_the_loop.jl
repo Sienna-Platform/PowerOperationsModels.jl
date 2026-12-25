@@ -1491,6 +1491,53 @@ const _PF_INJECTION_ARRAYS = (
     @test any(!iszero, data.bus_reactive_power_constant_impedance_withdrawals)
 end
 
+function _optimized_voltages_and_pf_data(system, pf)
+    template = PowerOperationsProblemTemplate(
+        NetworkModel(ACPNetwork); evaluations = power_flow_evaluations(pf))
+    model = _build_psse_export_model(template, system, ipopt_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          ModelBuildStatus.BUILT
+    @test solve!(model) == RunStatus.SUCCESSFULLY_FINALIZED
+    container = get_optimization_container(model)
+    evaluation = only(values(get_evaluation_data(container)))
+    @test evaluation.is_solved
+    return lookup_value(container, VariableKey(VoltageMagnitude, PSY.ACBus)),
+    get_inner_data(evaluation)
+end
+
+@testset "ACP PF in the loop holds the optimized voltages ($(nameof(typeof(pf))))" for pf in
+                                                                                       (
+    ACPowerFlow(; correct_bustypes = true),
+    ACRectangularPowerFlow(; correct_bustypes = true),
+)
+    system = build_system(PSITestSystems, "c_sys5_uc")
+    optimized, data = _optimized_voltages_and_pf_data(system, pf)
+    held = Float64[]
+    solved = Float64[]
+    for bus in get_components(ACBus, system), t in axes(PFS.get_bus_type(data), 2)
+        row = PFS.get_bus_lookup(data)[get_number(bus)]
+        if PFS.get_bus_type(data)[row, t] != PSY.ACBusTypes.PQ
+            push!(held, optimized[get_name(bus), t])
+            push!(solved, PFS.get_bus_magnitude(data)[row, t])
+        end
+    end
+    @test solved ≈ held atol = 1e-6
+    # The setpoints of the System are 1.0, so the optimized voltages must differ from it.
+    @test maximum(abs, held .- 1.0) > 1e-2
+end
+
+@testset "ACP PF in the loop gives a target to a bus without a voltage setpoint" begin
+    system = build_system(PSITestSystems, "c_sys5_uc"; force_build = true)
+    bus = first(
+        get_components(b -> get_bustype(b) == PSY.ACBusTypes.PV, ACBus, system))
+    PSY.set_voltage_setpoint!(bus, nothing)
+    optimized, data =
+        _optimized_voltages_and_pf_data(system, ACPowerFlow(; correct_bustypes = true))
+    row = PFS.get_bus_lookup(data)[get_number(bus)]
+    @test all(==(PSY.ACBusTypes.PV), PFS.get_bus_type(data)[row, :])
+    @test PFS.get_bus_magnitude(data)[row, :] ≈ optimized[get_name(bus), :].data atol = 1e-6
+end
+
 _is_generation_key(
     ::IOM.ExpressionKey{POM.ActivePowerBalanceContribution, <:PSY.Generator},
 ) = true

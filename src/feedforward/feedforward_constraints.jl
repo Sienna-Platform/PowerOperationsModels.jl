@@ -667,8 +667,7 @@ function add_feedforward_constraints!(
     ::HydroUsageLimitFeedforward,
 ) where {T <: PSY.HydroGen, U <: AbstractHydroFormulation}
     time_steps = get_time_steps(container)
-    resolution = get_resolution(container)
-    fraction_of_hour = Dates.value(Dates.Minute(resolution)) / MINUTES_IN_HOUR
+    fraction_of_hour = IOM.get_resolution_in_hours(container)
     names = PSY.get_name.(devices)
     power_var = get_variable(container, ActivePowerVariable, T)
     param = get_parameter_array(container, HydroUsageLimitParameter, T)
