@@ -419,26 +419,6 @@ function _check_forecast_schedule_start(timeline, initial_time::Dates.DateTime, 
     return
 end
 
-"""
-    has_status_before_window(component, window) -> Bool
-
-Whether the injector status of `component` at the step before `window` starts is known. A
-component without an availability schedule is in service there; a schedule decides wherever
-it has a value at that step, which it does not before the first window of a run.
-"""
-has_status_before_window(component::PSY.StaticInjection, window::StatusWindow)::Bool =
-    _has_status(_step_before_window(component, window))
-
-"""
-    status_before_window(component, window) -> Float64
-
-Injector status of `component` at the step before `window` starts, from its availability
-schedule: 1.0 in service, 0.0 out. A component without the schedule is in service. Throws
-where [`has_status_before_window`](@ref) is false.
-"""
-status_before_window(component::PSY.StaticInjection, window::StatusWindow)::Float64 =
-    _status(_step_before_window(component, window), component, window)
-
 # The step before a window, as the availability schedule of a component sees it: a component
 # without the schedule, one whose schedule has no series of the window's type, or a schedule
 # with its metadata and the timestamp of that step. Built with one metadata read, so a caller
@@ -469,8 +449,7 @@ function _status(::_UnreadableStep, component, window::StatusWindow)
         ArgumentError(
             "$(nameof(typeof(component))) \"$(PSY.get_name(component))\" has no \
              $(_type_label(_series_type(window))) series named \"$(AVAILABLE_SCHEDULE)\", so \
-             its status before $(window.initial_time) is not known. Check \
-             has_status_before_window first.",
+             its status before $(window.initial_time) is not known.",
         ),
     )
 end
@@ -481,7 +460,7 @@ function _status(step::_ScheduledStep, component, window::StatusWindow)
             ArgumentError(
                 "Time series \"$(AVAILABLE_SCHEDULE)\" of $(nameof(typeof(component))) \
                  \"$(PSY.get_name(component))\" has no value at $(step.time), the step \
-                 before $(window.initial_time). Check has_status_before_window first.",
+                 before $(window.initial_time).",
             ),
         )
     end
