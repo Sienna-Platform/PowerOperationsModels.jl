@@ -38,7 +38,7 @@ function _has_net_interchange_series(
     throw(
         IS.ConflictingInputsError(
             "Area $(PSY.get_name(area)) carries a $(ts_name) time series as $(found), \
-            but this model reads $(nameof(ts_type)).",
+            but this model reads $(_type_label(ts_type)).",
         ),
     )
 end
@@ -55,12 +55,13 @@ function _add_net_interchange_series_parameter!(
     ts_name = SCHEDULED_NET_INTERCHANGE_TS_NAME
     model_interval = get_interval(get_settings(container))
     model_resolution = get_resolution(get_settings(container))
-    ts_hashes_by_id = IS.get_time_series_hashes(
+    ts_hashes_by_id = IOM.model_series_hashes(
+        container,
         areas,
         V,
         ts_name;
-        resolution = _to_is_resolution(model_resolution),
-        interval = _to_is_interval(model_interval),
+        resolution = model_resolution,
+        interval = model_interval,
     )
     area_names = String[]
     area_ts_hashes = Dict{String, String}()

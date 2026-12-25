@@ -218,9 +218,7 @@ function _add_time_series_parameters!(
     # device name -> data hash cache so the second loop below doesn't re-query IS.
     device_ts_hashes = Dict{String, String}()
     model_interval = get_interval(get_settings(container))
-    is_ts_interval = _to_is_interval(model_interval)
     model_resolution = get_resolution(get_settings(container))
-    is_ts_resolution = _to_is_resolution(model_resolution)
 
     @debug "adding" T D ts_name ts_type _group = IOM.LOG_GROUP_OPTIMIZATION_CONTAINER
     has_static_devices = false
@@ -228,12 +226,13 @@ function _add_time_series_parameters!(
     # One catalog query resolves the content hash of every device's stored array.
     # Devices whose time series share an array share a hash, so the parameter rows
     # dedupe on it (the role the per-array time series UUID used to play).
-    ts_hashes_by_id = IS.get_time_series_hashes(
+    ts_hashes_by_id = IOM.model_series_hashes(
+        container,
         devices,
         ts_type,
         ts_name;
-        resolution = is_ts_resolution,
-        interval = is_ts_interval,
+        resolution = model_resolution,
+        interval = model_interval,
     )
     for device::D in devices
         if !PSY.has_time_series(device, ts_type, ts_name)
@@ -350,6 +349,7 @@ function _add_time_series_parameters!(
     model_resolution = get_resolution(get_settings(container))
     device_name_axis, ts_hash_axis =
         get_branch_argument_parameter_axes(
+            container,
             catalog,
             devices,
             ts_type,
@@ -904,20 +904,19 @@ function _add_parameters!(
     ts_name = get_time_series_names(model)[T]
     time_steps = get_time_steps(container)
     model_interval = get_interval(get_settings(container))
-    is_ts_interval = _to_is_interval(model_interval)
     model_resolution = get_resolution(get_settings(container))
-    is_ts_resolution = _to_is_resolution(model_resolution)
     names = [PSY.get_name(s) for s in services]
 
     # Services can share one stored array, so the hash parameter axis is deduplicated while
     # the multiplier axis stays one row per service, joined by the name -> hash map.
     # `resolution` accompanies `interval` so an off-resolution series is rejected, not read.
-    ts_hashes = IS.get_time_series_hashes(
+    ts_hashes = IOM.model_series_hashes(
+        container,
         services,
         ts_type,
         ts_name;
-        resolution = is_ts_resolution,
-        interval = is_ts_interval,
+        resolution = model_resolution,
+        interval = model_interval,
     )
     service_ts_hashes = Dict{String, String}()
     initial_values = Dict{String, AbstractArray}()

@@ -50,7 +50,7 @@ PowerMatricesCore = {rev = "psy6", subdir = "PowerMatricesCore.jl", url = "https
 PowerNetworkMatrices = {rev = "psy6", subdir = "PowerNetworkMatrices.jl", url = "https://github.com/Sienna-Platform/PowerNetworkMatrices.jl"}
 PowerOperationsModels = {path = ".."}
 PowerOutputSchemas = {url = "https://github.com/Sienna-Platform/PowerAnalytics.jl", rev = "psy6", subdir = "PowerOutputSchemas.jl"}
-PowerSystemCaseBuilder = {rev = "rh/import-export-case", url = "https://github.com/Sienna-Platform/PowerSystemCaseBuilder.jl.git"}
+PowerSystemCaseBuilder = {rev = "psy6", url = "https://github.com/Sienna-Platform/PowerSystemCaseBuilder.jl.git"}
 PowerSystems = {rev = "psy6", url = "https://github.com/Sienna-Platform/PowerSystems.jl.git"}
 PowerTableDataParser = {rev = "psy6", url = "https://github.com/NLR-Sienna/PowerTableDataParser.jl.git"}
 

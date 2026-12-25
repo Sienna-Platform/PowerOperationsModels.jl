@@ -35,7 +35,7 @@ end
 function _device_count(template::IOM.AbstractProblemTemplate, sys::PSY.System)
     return length(
         IOM.get_available_components(
-            get_network_model(template), IS.InfrastructureSystemsComponent, sys),
+            get_network_model(template), PSY.Component, sys),
     )
 end
 
@@ -160,13 +160,13 @@ function reset!(model::DecisionModel{<:GenericPowerDecisionProblem})
         IOM.set_execution_count!(model, 0)
     end
     sys = get_system(model)
-    ts_type = IOM.get_deterministic_time_series_type(sys)
+    time_series = IOM.get_model_time_series(get_optimization_container(model))
     IOM.set_container!(
         get_internal(model),
         OptimizationContainer(
             get_settings(model),
             nothing,
-            ts_type;
+            time_series;
             _system_kwargs(sys)...,
         ),
     )
@@ -359,51 +359,6 @@ function validate_template(model::DecisionModel{<:GenericPowerDecisionProblem})
     return
 end
 
-# IOM declares `validate_time_series!` as a pure extension-point stub (no methods);
-# POM provides the concrete check for its template-driven problem types. It reconciles
-# the model's resolution/interval/horizon settings against the forecast data in the
-# system and errors when the system has no forecast data.
-function validate_time_series!(model::DecisionModel{<:GenericPowerDecisionProblem})
-    sys = get_system(model)
-    settings = get_settings(model)
-    _reconcile_resolution!(settings, sys)
-
-    model_interval = IOM.get_interval(settings)
-    available_intervals = IOM.get_forecast_intervals(sys)
-    if model_interval == IOM.UNSET_INTERVAL && length(available_intervals) > 1
-        throw(
-            IS.ConflictingInputsError(
-                "The system contains multiple forecast intervals $(available_intervals). " *
-                "The `interval` keyword argument must be provided to the DecisionModel constructor " *
-                "to select which interval to use.",
-            ),
-        )
-    elseif model_interval != IOM.UNSET_INTERVAL && !isempty(available_intervals)
-        if model_interval ∉ available_intervals
-            throw(
-                IS.ConflictingInputsError(
-                    "Interval $(Dates.canonicalize(model_interval)) is not available in the system data. " *
-                    "Available forecast intervals: $(available_intervals)",
-                ),
-            )
-        end
-    end
-    if get_horizon(settings) == IOM.UNSET_HORIZON
-        IOM.set_horizon!(
-            settings,
-            PSY.get_forecast_horizon(sys; interval = IOM._to_is_interval(model_interval)),
-        )
-    end
-
-    counts = IOM.get_time_series_counts(sys)
-    if counts.forecast_count < 1
-        error(
-            "The system does not contain forecast data. A DecisionModel can't be built.",
-        )
-    end
-    return
-end
-
 function _make_device_cache(
     is_selected::Function,
     devices::IS.FlattenIteratorWrapper{T},
@@ -433,10 +388,12 @@ _filter_key(::ServiceModel) = SERVICE_FILTER_KEY
 _has_filter(model::Union{DeviceModel, ServiceModel}) =
     haskey(get_attributes(model), _filter_key(model))
 
-function _selected_ids(model::Union{DeviceModel, ServiceModel}, sys::PSY.System)
-    selector = get_attribute(model, _filter_key(model))
-    return Set{Int}(IS.get_id(c) for c in PSY.get_components(selector, sys))
-end
+_selected_ids(model::Union{DeviceModel, ServiceModel}, sys::PSY.System) =
+    _selected_ids(get_attribute(model, _filter_key(model)), sys)
+_selected_ids(selector::IS.ComponentSelector, sys::PSY.System) =
+    Set{Int}(IS.get_id(c) for c in PSY.get_components(selector, sys))
+# Not a selector: `validate_template` rejects the model.
+_selected_ids(_, ::PSY.System) = Set{Int}()
 
 function _component_filter(model::Union{DeviceModel, ServiceModel}, sys::PSY.System)
     _has_filter(model) && return _SelectedIds(_selected_ids(model, sys))

@@ -534,6 +534,81 @@ end
     POM.close_parameter_store!(store)
 end
 
+# Two fuel costs that differ only in features. The cost of `gen` names the one with "y".
+function _two_fuel_costs_system()
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"))
+    gen = first(get_components(PSY.ThermalStandard, sys))
+    t0 = Dates.DateTime(2024, 1, 1)
+    for (s, price) in (("x", 1.0), ("y", 5.0))
+        data = Dict(t0 + Dates.Day(k) => fill(price + k, 24) for k in 0:1)
+        PSY.add_time_series!(
+            sys,
+            gen,
+            PSY.Deterministic(;
+                name = "fuel_cost", data = data, resolution = Dates.Hour(1),
+                interval = Dates.Hour(24),
+            );
+            features = Dict{String, Any}("s" => s),
+        )
+    end
+    md = only(
+        filter(
+            m -> IS.get_features(m)["s"] == "y",
+            IS.list_time_series_metadata(gen; name = "fuel_cost"),
+        ),
+    )
+    PSY.set_operation_cost!(
+        gen,
+        PSY.ThermalGenerationCost(
+            PSY.EnergyInputCurve(
+                PSY.LinearCurve(1.0),
+                PSY.MMBtu,
+                IS.get_time_series_key(md),
+                u"USD" / PSY.MMBtu,
+                PSY.EnergyInputType.FUEL,
+            ),
+            0.0, 0.0, 0.0,
+        ),
+    )
+    return sys, gen
+end
+
+@testset "copy_cost_time_series! copies the forecast that the cost names" begin
+    sys, gen = _two_fuel_costs_system()
+    t0 = Dates.DateTime(2024, 1, 1)
+    store = POM.ParameterTimeSeriesStore()
+    POM.copy_cost_time_series!(
+        store, sys, POM.RunWindows(t0, 2, 24, Dates.Hour(1), Dates.Hour(24)))
+    copied_md = only(
+        IS.list_time_series_metadata(
+            store.store; owner_id = IS.get_id(gen), name = "fuel_cost",
+        ),
+    )
+    copied = IS.get_data(
+        IS.get_time_series(store.store, IS.get_time_series_key(copied_md)),
+    )
+    @test copied[t0] == fill(5.0, 24)
+    @test copied[t0 + Dates.Day(1)] == fill(6.0, 24)
+    POM.close_parameter_store!(store)
+end
+
+@testset "An unused generator with two fuel cost forecasts does not stop a model" begin
+    sys, gen = _two_fuel_costs_system()
+    PSY.set_available!(gen, false)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+end
+
+@testset "Two fuel cost forecasts of one name fail the constructor" begin
+    sys, gen = _two_fuel_costs_system()
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
+    @test_throws [get_name(gen), "fuel_cost", "differ only in features"] DecisionModel(
+        template, sys; optimizer = HiGHS_optimizer)
+end
+
 @testset "copy_cost_time_series! copies a static cost verbatim" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     gen = first(get_components(PSY.ThermalStandard, sys))
@@ -738,7 +813,7 @@ end
     @test POM.is_input_parameter(key, pc)
     d = POM.input_series_descriptor(c_sys5, container, key, pc)
     @test d.name == "max_active_power"
-    @test d.time_series_type <: PSY.Deterministic
+    @test d.time_series_type == IOM.DecisionSeriesType
     @test Set(keys(d.owners)) == Set(PSY.get_name.(get_components(PSY.PowerLoad, c_sys5)))
     @test isempty(d.unresolved)
     # Review Focus 3: a label that is not a component is reported, not fatal.

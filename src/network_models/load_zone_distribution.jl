@@ -369,12 +369,13 @@ function _loaded_zones(
     settings = get_settings(container)
     resolution = get_resolution(settings)
     interval = get_interval(settings)
-    hashes = IS.get_time_series_hashes(
+    hashes = IOM.model_series_hashes(
+        container,
         zones,
         ts_type,
         LOAD_ZONE_LOAD_TS_NAME;
-        resolution = _to_is_resolution(resolution),
-        interval = _to_is_interval(interval),
+        resolution = resolution,
+        interval = interval,
     )
     loaded = PSY.LoadZone[]
     for zone in zones
@@ -636,9 +637,8 @@ function _check_load_zone_time_series_types(
                 throw(
                     IS.ConflictingInputsError(
                         "$(summary(zone)) carries a $(ts_name) time series, but not as " *
-                        "$(ts_type), which is what this model reads. Attach the series " *
-                        "before calling transform_single_time_series!, or add it " *
-                        "directly as $(ts_type).",
+                        "$(_type_label(ts_type)), which is what this model reads. Add " *
+                        "the series as $(_type_label(ts_type)).",
                     ),
                 )
             end

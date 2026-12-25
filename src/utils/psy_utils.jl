@@ -1,9 +1,3 @@
-_to_is_interval(interval::Dates.Millisecond) =
-    interval == UNSET_INTERVAL ? nothing : interval
-
-_to_is_resolution(resolution::Dates.Millisecond) =
-    resolution == UNSET_RESOLUTION ? nothing : resolution
-
 function get_available_reservoirs(sys::PSY.System)
     # Materialized: the build path hands this straight to the `Vector`-typed builders.
     return collect(
@@ -88,21 +82,25 @@ function list_model_series_metadata(
     settings = get_settings(container)
     resolution = get_resolution(settings)
     interval = get_interval(settings)
+    series_type =
+        IOM.model_series_type(ts_type, owner, name, IOM._to_is_resolution(resolution))
     matched = IS.list_time_series_metadata(
         owner;
-        time_series_type = ts_type,
+        time_series_type = series_type,
         name = name,
-        resolution = _to_is_resolution(resolution),
-        interval = _to_is_interval(interval),
+        resolution = IOM._to_is_resolution(resolution),
+        interval = IOM._to_is_interval(series_type, interval),
     )
     if isempty(matched)
+        # The series can exist at this resolution as neither type, but at another one.
+        _check_readable_resolutions(ts_type, owner, name, resolution)
         available = IS.list_time_series_metadata(
-            owner; time_series_type = ts_type, name = name,
+            owner; time_series_type = series_type, name = name,
         )
         if !isempty(available)
             throw(
                 IS.ConflictingInputsError(
-                    "$(summary(owner)): series $(name) has no $(ts_type) matching " *
+                    "$(summary(owner)): series $(name) has no $(series_type) matching " *
                     "resolution=$(resolution) interval=$(interval). Available: " *
                     "$([(IS.get_resolution(md), IS.get_interval(md)) for md in available]).",
                 ),
@@ -110,6 +108,31 @@ function list_model_series_metadata(
         end
     end
     return matched
+end
+
+_is_readable(::IS.TimeSeriesMetadata{<:IOM.DecisionSeriesType}) = true
+_is_readable(::IS.TimeSeriesMetadata) = false
+
+# A decision model does not resample and does not skip a series that it can read, but that
+# has only other resolutions.
+_check_readable_resolutions(::Type, owner, name, resolution) = nothing
+function _check_readable_resolutions(
+    ::Type{IOM.DecisionSeriesType},
+    owner,
+    name,
+    resolution,
+)
+    readable = filter(_is_readable, IS.list_time_series_metadata(owner; name = name))
+    is_resolution = IOM._to_is_resolution(resolution)
+    resolutions = IS.get_resolution.(readable)
+    (isempty(resolutions) || is_resolution in resolutions) && return
+    available = unique(Dates.canonicalize.(resolutions))
+    throw(
+        IS.ConflictingInputsError(
+            "$(summary(owner)): series $name has no data at resolution " *
+            "$(Dates.canonicalize(is_resolution)). Available resolutions: $available",
+        ),
+    )
 end
 
 """
@@ -122,12 +145,14 @@ function get_model_series_metadata(
     name::AbstractString,
 )::IS.TimeSeriesMetadata
     settings = get_settings(container)
+    resolution = IOM._to_is_resolution(get_resolution(settings))
+    series_type = IOM.model_series_type(ts_type, owner, name, resolution)
     return IS.get_time_series_metadata(
-        ts_type,
+        series_type,
         owner,
         name;
-        resolution = _to_is_resolution(get_resolution(settings)),
-        interval = _to_is_interval(get_interval(settings)),
+        resolution = resolution,
+        interval = IOM._to_is_interval(series_type, get_interval(settings)),
     )
 end
 
@@ -137,3 +162,7 @@ _is_valid_power_factor(pf::Float64) = 0.0 < abs(pf) <= 1.0
 # Q/P ratio at a power factor, k = sign(pf) * tan(acos(|pf|)). With pf > 0, Q has the
 # sign of P; with pf < 0, the opposite sign.
 _power_factor_to_reactive_ratio(pf::Float64) = sign(pf) * tan(acos(abs(pf)))
+
+# The series type a model reads, for messages.
+_type_label(::Type{T}) where {T} = nameof(T)
+_type_label(::Type{IOM.DecisionSeriesType}) = "Deterministic or SingleTimeSeries"

@@ -53,21 +53,25 @@ end
     em = fixed_outage_event()
     resolution = first(PSY.get_time_series_resolutions(sys))
     t0 = PSY.get_forecast_initial_timestamp(sys)
+    container = build_test_container(sys, 1:1)
 
     # The value read is the step *after* current_time: at t0 the next step is still
     # available, at t0 + one step the outage begins.
-    @test !outage_occurred(outage, em, t0)
-    @test outage_occurred(outage, em, t0 + resolution)
+    @test !outage_occurred(container, outage, em, t0)
+    @test outage_occurred(container, outage, em, t0 + resolution)
     # Mid-outage the profile still reads as out.
-    @test outage_occurred(outage, em, t0 + 2 * resolution)
+    @test outage_occurred(container, outage, em, t0 + 2 * resolution)
     # Once the profile returns to available, so does the answer.
-    @test !outage_occurred(outage, em, t0 + 5 * resolution)
+    @test !outage_occurred(container, outage, em, t0 + 5 * resolution)
 
     # Three out steps starting at t0 + resolution.
-    @test time_to_recover(outage, em, t0 + resolution) == 3 * resolution
-    @test countdown_steps(time_to_recover(outage, em, t0 + resolution), resolution) == 3
+    @test time_to_recover(container, outage, em, t0 + resolution) == 3 * resolution
+    @test countdown_steps(
+        time_to_recover(container, outage, em, t0 + resolution),
+        resolution,
+    ) == 3
     # Reading from inside the outage counts only what is left of it.
-    @test time_to_recover(outage, em, t0 + 2 * resolution) == 2 * resolution
+    @test time_to_recover(container, outage, em, t0 + 2 * resolution) == 2 * resolution
 end
 
 @testset "An outage profile that never recovers is out for the rest of the series" begin
@@ -84,18 +88,21 @@ end
     em = fixed_outage_event()
     resolution = first(PSY.get_time_series_resolutions(sys))
     t0 = PSY.get_forecast_initial_timestamp(sys)
+    container = build_test_container(sys, 1:1)
 
     # Reading at t0: values[1] is now, values[2:end] are all out -> horizon - 1 steps.
-    @test outage_occurred(outage, em, t0)
-    @test time_to_recover(outage, em, t0) == (horizon - 1) * resolution
+    @test outage_occurred(container, outage, em, t0)
+    @test time_to_recover(container, outage, em, t0) == (horizon - 1) * resolution
     # One step from the end of the series there is a single out step left.
-    @test time_to_recover(outage, em, t0 + (horizon - 2) * resolution) == resolution
+    @test time_to_recover(container, outage, em, t0 + (horizon - 2) * resolution) ==
+          resolution
 end
 
 @testset "Geometric outage occurrence is a Bernoulli draw on the rng" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
     thermal = first(PSY.get_components(PSY.ThermalStandard, sys))
     t0 = PSY.get_forecast_initial_timestamp(sys)
+    container = build_test_container(sys, 1:1)
     em = EventModel(PSY.GeometricDistributionForcedOutage, ContinuousCondition())
 
     never = PSY.GeometricDistributionForcedOutage(;
@@ -108,25 +115,27 @@ end
     )
     PSY.add_supplemental_attribute!(sys, thermal, never)
     rng = Random.MersenneTwister(1234)
-    @test !any(outage_occurred(never, em, t0; rng = rng) for _ in 1:50)
-    @test all(outage_occurred(always, em, t0; rng = rng) for _ in 1:50)
+    @test !any(outage_occurred(container, never, em, t0; rng = rng) for _ in 1:50)
+    @test all(outage_occurred(container, always, em, t0; rng = rng) for _ in 1:50)
     # The draw has to come from the passed rng, or a simulation cannot reproduce itself.
     coin = PSY.GeometricDistributionForcedOutage(;
         mean_time_to_recovery = 120.0,
         outage_transition_probability = 0.5,
     )
     draws(seed) = [
-        outage_occurred(coin, em, t0; rng = Random.MersenneTwister(seed)) for _ in 1:20
+        outage_occurred(container, coin, em, t0; rng = Random.MersenneTwister(seed))
+        for
+        _ in 1:20
     ]
     @test draws(1) == draws(1)
     @test draws(1) != draws(2)
     # A stochastic event with no rng is an error, not a silent default.
-    @test_throws ErrorException outage_occurred(coin, em, t0)
+    @test_throws ErrorException outage_occurred(container, coin, em, t0)
 
     # `mean_time_to_recovery` is documented in minutes by PowerSystems and read as hours
     # by PSI; the units are the caller's to state.
-    @test time_to_recover(coin, em, t0) == Minute(120)
-    @test time_to_recover(coin, em, t0; mttr_units = Hour) == Hour(120)
+    @test time_to_recover(container, coin, em, t0) == Minute(120)
+    @test time_to_recover(container, coin, em, t0; mttr_units = Hour) == Hour(120)
 end
 
 @testset "A runtime step reports countdown, availability and offsets together" begin
@@ -137,10 +146,12 @@ end
     em = fixed_outage_event()
     resolution = first(PSY.get_time_series_resolutions(sys))
     t0 = PSY.get_forecast_initial_timestamp(sys)
+    container = build_test_container(sys, 1:1)
 
     # Step where the outage fires: two steps of downtime, device unavailable, an
     # injection of 1.2 cancelled out of the balance.
     now = event_step_values(
+        container,
         outage,
         em,
         t0,
@@ -156,17 +167,18 @@ end
 
     # The following step decrements without re-reading the profile, and the last one
     # returns the device to service.
-    next = event_step_values(outage, em, t0 + resolution, now.countdown;
+    next = event_step_values(container, outage, em, t0 + resolution, now.countdown;
         resolution = resolution)
     @test !next.occurred
     @test next.countdown == 1.0
     @test next.availability == 0.0
-    last = event_step_values(outage, em, t0 + 2 * resolution, next.countdown;
+    last = event_step_values(container, outage, em, t0 + 2 * resolution, next.countdown;
         resolution = resolution)
     @test last.countdown == 0.0
     # A condition that does not hold blocks a new outage but never freezes a running one:
     # the countdown decays either way, so a runtime calls this every step.
     blocked = event_step_values(
+        container,
         outage,
         em,
         t0,
@@ -177,6 +189,7 @@ end
     @test !blocked.occurred
     @test blocked.countdown == 0.0
     still_decaying = event_step_values(
+        container,
         outage,
         em,
         t0,

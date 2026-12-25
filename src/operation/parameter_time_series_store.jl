@@ -424,56 +424,124 @@ function run_windows(model)
 end
 
 """
-Copy a static series verbatim into `store`, under `c`'s own document id and type. No
-`make_time_array` round trip: the original series object goes in as-is. Statics have no
-cross-forecast compatibility constraint, so no re-windowing is needed.
+Copy a series verbatim into `store`, under `c`'s own document id and type: a static series,
+or a forecast on a horizon too short to re-window. No `make_time_array` round trip: the
+original series object goes in as-is.
 """
-function _copy_cost_time_series!(
+_copy_cost_time_series!(
     store::ParameterTimeSeriesStore,
     c::PSY.Component,
     ::IS.TimeSeriesKey,
-    ts::IS.StaticTimeSeries,
-    ::RunWindows,
-)::IS.TimeSeriesKey
-    return _add_row!(store, c, ts)
+    ts::IS.TimeSeriesData,
+)::IS.TimeSeriesKey = _add_row!(store, c, ts)
+
+# A forecast is re-windowed only on a horizon of at least two steps (InfraStore's own floor;
+# see `parameter_store_from_model` for the identical constraint on parameter rows). A shorter
+# run writes no parameter rows either, so nothing downstream depends on this cost sharing
+# their grid, and the original series is copied verbatim instead. Skipping it outright is not
+# an option: `sys`'s own cost still points at the original series, and every reader of the
+# key map (`write_outputs_system_bundle!`'s `PSY.to_openapi` remap, called by `solve!` and
+# `run!` for every outputs artifact) requires an entry for every association id `sys` still
+# references.
+_rewindows(::IS.TimeSeriesMetadata, ::RunWindows) = false
+_rewindows(::IS.TimeSeriesMetadata{<:IS.Forecast}, windows::RunWindows) =
+    windows.horizon_count >= 2
+
+# A single-window forecast has a zero interval, which a reader does not filter on.
+function _reader_interval(md::IS.TimeSeriesMetadata{<:IS.Forecast})
+    interval = IS.get_interval(md)
+    if iszero(interval)
+        return nothing
+    end
+    return interval
 end
 
-"""
-Re-window a forecast cost onto `windows`: one window per run execution, `horizon_count` steps
-each, read starting at each of `windows.initial_times`.
+# Where the windows of the cost `md` of `c` come from. A reader selects by the association
+# id: an owner can have forecasts that differ only in features.
+function _cost_source(reader_of, c, md::IS.TimeSeriesMetadata)
+    reader, index_by_id = reader_of(md)
+    return (reader, index_by_id[IS.get_association_id(md)])
+end
 
-A horizon under two steps cannot hold a re-windowed forecast (InfraStore's own floor; see
-[`parameter_store_from_model`](@ref) for the identical constraint on parameter rows) — every
-run this short writes no parameter rows either, so nothing downstream depends on this cost
-sharing their grid, and the original series is copied verbatim instead. Skipping it outright
-is not an option: `sys`'s own cost still points at the original series, and every reader of the
-key map (`write_outputs_system_bundle!`'s `PSY.to_openapi` remap, called by `solve!` and `run!`
-for every outputs artifact) requires an entry for every association id `sys` still references.
+# The model reads the static series under this row. The model horizon can be longer than
+# the stored horizon.
+_cost_source(_, c, md::IS.TimeSeriesMetadata{<:IS.DeterministicSingleTimeSeries}) = (c, md)
+
+# The values of a cost for the window at `t`.
+function _cost_window((reader, index)::Tuple{IS.ForecastReader, Int}, t, steps)
+    IS.read_forecast_window!(reader, t)
+    return IS.get_forecast_window(reader, index)[steps]
+end
+
+_cost_window((c, md)::Tuple{PSY.Component, IS.TimeSeriesMetadata}, t, steps) =
+    IS.get_time_series_values(
+        IS.SingleTimeSeries,
+        c,
+        IS.get_name(md);
+        start_time = t,
+        len = length(steps),
+        resolution = IS.get_resolution(md),
+        features = IS.get_features(md),
+    )
+
 """
-function _copy_cost_time_series!(
+Re-window the forecast costs `forecasts`, `(component, metadata)` pairs, onto `windows`: one
+window per run execution, `horizon_count` steps each, read starting at each of
+`windows.initial_times`. Each window is read through a reader per series, so forecasts that
+share stored data are read once per window.
+"""
+function _copy_forecast_costs!(
     store::ParameterTimeSeriesStore,
-    c::PSY.Component,
-    key::IS.TimeSeriesKey,
-    ts::IS.Forecast,
+    sys::PSY.System,
+    forecasts::Vector{<:Tuple{PSY.Component, IS.TimeSeriesMetadata}},
     windows::RunWindows,
-)::IS.TimeSeriesKey
-    windows.horizon_count < 2 && return _add_row!(store, c, ts)
-    data = Dict(
-        t => collect(
-            IS.get_time_series_values(c, key; start_time = t, len = windows.horizon_count),
+)
+    readers = Dict{
+        Tuple{Type, String, Dates.Period, Any},
+        Tuple{IS.ForecastReader, Dict{Int64, Int}},
+    }()
+    function reader_of(md)
+        T = IS.get_time_series_type(md)
+        name = IS.get_name(md)
+        resolution = IS.get_resolution(md)
+        interval = _reader_interval(md)
+        return get!(readers, (T, name, resolution, interval)) do
+            reader = IS.build_forecast_reader(
+                sys,
+                T;
+                resolution = resolution,
+                name = name,
+                interval = interval,
+            )
+            index_by_id = Dict{Int64, Int}(
+                IS.get_association_id(entry.key) => i for
+                (i, entry) in enumerate(IS.get_forecast_reader_entries(reader))
+            )
+            return (reader, index_by_id)
+        end
+    end
+    steps = 1:(windows.horizon_count)
+    sources = [_cost_source(reader_of, c, md) for (c, md) in forecasts]
+    data = [Pair{Dates.DateTime, Any}[] for _ in forecasts]
+    for t in windows.initial_times
+        for (i, source) in enumerate(sources)
+            push!(data[i], t => _cost_window(source, t, steps))
+        end
+    end
+    copies = Vector{IS.TimeSeriesKey}(undef, length(forecasts))
+    for (i, (c, md)) in enumerate(forecasts)
+        copy = PSY.Deterministic(
+            IS.get_name(md),
+            Dict(p for p in data[i]),
+            windows.resolution,
+            windows.interval;
+            units = IS.get_units(md),
+            quantity_kind = IS.get_quantity_kind(md),
+            per_unit_of = IS.get_per_unit_of(md),
         )
-        for t in windows.initial_times
-    )
-    copy = PSY.Deterministic(
-        IS.get_name(ts),
-        data,
-        windows.resolution,
-        windows.interval;
-        units = IS.get_units(ts),
-        quantity_kind = IS.get_quantity_kind(ts),
-        per_unit_of = IS.get_per_unit_of(ts),
-    )
-    return _add_row!(store, c, copy)
+        copies[i] = _add_row!(store, c, copy)
+    end
+    return copies
 end
 
 """
@@ -492,14 +560,25 @@ function copy_cost_time_series!(
     windows::RunWindows,
 )::Dict{Int64, Int64}
     key_map = Dict{Int64, Int64}()
+    forecasts = Tuple{PSY.Component, IS.TimeSeriesMetadata}[]
+    forecast_ids = Int64[]
     for c in PSY.get_components(PSY.Component, sys)
         for key in _cost_time_series_keys(c)
             original_id = IS.get_association_id(key)
-            haskey(key_map, original_id) && continue
-            ts = IS.get_time_series(c, key)
-            new_key = _copy_cost_time_series!(store, c, key, ts, windows)
-            key_map[original_id] = IS.get_association_id(new_key)
+            (haskey(key_map, original_id) || original_id in forecast_ids) && continue
+            md = IS.get_time_series_metadata(c, key)
+            if _rewindows(md, windows)
+                push!(forecasts, (c, md))
+                push!(forecast_ids, original_id)
+            else
+                new_key = _copy_cost_time_series!(store, c, key, IS.get_time_series(c, key))
+                key_map[original_id] = IS.get_association_id(new_key)
+            end
         end
+    end
+    copies = _copy_forecast_costs!(store, sys, forecasts, windows)
+    for (original_id, new_key) in zip(forecast_ids, copies)
+        key_map[original_id] = IS.get_association_id(new_key)
     end
     return key_map
 end
@@ -1000,6 +1079,12 @@ _write_labeled_input!(
         windows.resolution; value_axes = axes, labels = labels,
     )
 
+# The outputs keep `Deterministic` input rows also for windows from static data, so the
+# readers of the outputs see no change.
+_input_row_type(::IOM.ModelTimeSeries{<:Any, IS.ForecastParameters}, ::Type) =
+    IS.Deterministic
+_input_row_type(::IOM.ModelTimeSeries, ::Type{T}) where {T} = T
+
 """
 Recast every time-series parameter of a standalone model as component-owned input series, one
 window at the model's initial time. Skips a horizon under two steps: InfraStore needs at least two
@@ -1015,7 +1100,9 @@ function write_model_inputs!(
     for (key, pc) in IOM.get_parameters(container)
         is_input_parameter(key, pc) || continue
         d = input_series_descriptor(sys, container, key, pc)
-        _write_input!(store, d.time_series_type, d, IOM.get_parameter_values(pc), windows)
+        row_type =
+            _input_row_type(IOM.get_model_time_series(container), d.time_series_type)
+        _write_input!(store, row_type, d, IOM.get_parameter_values(pc), windows)
     end
     return nothing
 end

@@ -88,7 +88,7 @@ function _add_outage_load_floor!(
     devices_with_attributes::Vector{U},
     device_model::DeviceModel{U, PowerLoadDispatch},
 ) where {U <: PSY.ControllableLoad}
-    priced, _ = _partition_by_dispatch_basis(devices_with_attributes)
+    priced, _ = _partition_by_dispatch_basis(container, devices_with_attributes)
     floored = [d for d in priced if !iszero(_static_min_active_power(d))]
     isempty(floored) && return
     time_steps = get_time_steps(container)

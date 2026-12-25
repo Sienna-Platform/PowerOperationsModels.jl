@@ -52,12 +52,8 @@ function replace_with_renewable!(
             (magnitude .* ones(total_steps) .+ random_variation .* rand(total_steps)) .*
             get_max_active_power(rg1, u"MW")
     end
-    # Build a native `Deterministic` directly (windows keyed exactly like `load_ts`'s own,
-    # each holding `num_forecast_steps` values sliced from `rg_data`) instead of adding a
-    # `SingleTimeSeries` and calling `transform_single_time_series!`: that call produces a
-    # `DeterministicSingleTimeSeries`, a distinct forecast type from the rest of this
-    # system's (MarketBidCost-derived) native `Deterministic` time series, and
-    # `IOM.get_deterministic_time_series_type` refuses a System mixing the two.
+    # A native `Deterministic`, as the other forecasts of this system: windows keyed as
+    # those of `load_ts`, each with `num_forecast_steps` values of `rg_data`.
     rg_ts_data = OrderedDict{DateTime, Vector{Float64}}(
         dates[w] => rg_data[w:(w + num_forecast_steps - 1)] for w in 1:num_windows
     )

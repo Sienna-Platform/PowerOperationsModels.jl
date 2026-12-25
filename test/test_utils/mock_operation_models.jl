@@ -182,7 +182,6 @@ function _mock_prepare!(
     end
     template = IOM.get_template(problem)
     IOM.finalize_template!(template, IOM.get_system(problem))
-    IOM.validate_time_series!(problem)
     IOM.init_optimization_container!(
         IOM.get_optimization_container(problem),
         IOM.get_network_model(template),
