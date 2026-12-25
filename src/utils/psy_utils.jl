@@ -122,12 +122,11 @@ function _check_readable_resolutions(
     name,
     resolution,
 )
-    rows = IS.list_time_series_metadata(owner; name = name)
+    readable = filter(_is_readable, IS.list_time_series_metadata(owner; name = name))
     is_resolution = IOM._to_is_resolution(resolution)
-    any(md -> IS.get_resolution(md) == is_resolution, rows) && return
-    others = filter(_is_readable, rows)
-    isempty(others) && return
-    available = unique(Dates.canonicalize.(IS.get_resolution.(others)))
+    resolutions = IS.get_resolution.(readable)
+    (isempty(resolutions) || is_resolution in resolutions) && return
+    available = unique(Dates.canonicalize.(resolutions))
     throw(
         IS.ConflictingInputsError(
             "$(summary(owner)): series $name has no data at resolution " *

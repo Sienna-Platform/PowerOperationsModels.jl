@@ -456,31 +456,33 @@ function _reader_interval(md::IS.TimeSeriesMetadata{<:IS.Forecast})
     return interval
 end
 
-# The values of the cost `md` of `c` for the window at `t`.
-function _cost_window(reader_of, c, md::IS.TimeSeriesMetadata, t, steps)
-    reader = reader_of(md)
-    IS.read_forecast_window!(reader, t)
-    window = IS.get_forecast_window(reader, IS.get_forecast_entry_index(reader, c))
-    return window[steps]
+# Where the windows of the cost `md` of `c` come from. A reader selects by the association
+# id: an owner can have forecasts that differ only in features.
+function _cost_source(reader_of, c, md::IS.TimeSeriesMetadata)
+    reader, index_by_id = reader_of(md)
+    return (reader, index_by_id[IS.get_association_id(md)])
 end
 
 # The model reads the static series under this row. The model horizon can be longer than
 # the stored horizon.
-_cost_window(
-    _,
-    c,
-    md::IS.TimeSeriesMetadata{<:IS.DeterministicSingleTimeSeries},
-    t,
-    steps,
-) = IS.get_time_series_values(
-    IS.SingleTimeSeries,
-    c,
-    IS.get_name(md);
-    start_time = t,
-    len = length(steps),
-    resolution = IS.get_resolution(md),
-    features = IS.get_features(md),
-)
+_cost_source(_, c, md::IS.TimeSeriesMetadata{<:IS.DeterministicSingleTimeSeries}) = (c, md)
+
+# The values of a cost for the window at `t`.
+function _cost_window((reader, index)::Tuple{IS.ForecastReader, Int}, t, steps)
+    IS.read_forecast_window!(reader, t)
+    return IS.get_forecast_window(reader, index)[steps]
+end
+
+_cost_window((c, md)::Tuple{PSY.Component, IS.TimeSeriesMetadata}, t, steps) =
+    IS.get_time_series_values(
+        IS.SingleTimeSeries,
+        c,
+        IS.get_name(md);
+        start_time = t,
+        len = length(steps),
+        resolution = IS.get_resolution(md),
+        features = IS.get_features(md),
+    )
 
 """
 Re-window the forecast costs `forecasts`, `(component, metadata)` pairs, onto `windows`: one
@@ -494,27 +496,36 @@ function _copy_forecast_costs!(
     forecasts::Vector{<:Tuple{PSY.Component, IS.TimeSeriesMetadata}},
     windows::RunWindows,
 )
-    readers = Dict{Tuple{Type, String, Dates.Period, Any}, IS.ForecastReader}()
+    readers = Dict{
+        Tuple{Type, String, Dates.Period, Any},
+        Tuple{IS.ForecastReader, Dict{Int64, Int}},
+    }()
     function reader_of(md)
         T = IS.get_time_series_type(md)
         name = IS.get_name(md)
         resolution = IS.get_resolution(md)
         interval = _reader_interval(md)
         return get!(readers, (T, name, resolution, interval)) do
-            IS.build_forecast_reader(
+            reader = IS.build_forecast_reader(
                 sys,
                 T;
                 resolution = resolution,
                 name = name,
                 interval = interval,
             )
+            index_by_id = Dict{Int64, Int}(
+                IS.get_association_id(entry.key) => i for
+                (i, entry) in enumerate(IS.get_forecast_reader_entries(reader))
+            )
+            return (reader, index_by_id)
         end
     end
     steps = 1:(windows.horizon_count)
+    sources = [_cost_source(reader_of, c, md) for (c, md) in forecasts]
     data = [Pair{Dates.DateTime, Any}[] for _ in forecasts]
     for t in windows.initial_times
-        for (i, (c, md)) in enumerate(forecasts)
-            push!(data[i], t => _cost_window(reader_of, c, md, t, steps))
+        for (i, source) in enumerate(sources)
+            push!(data[i], t => _cost_window(source, t, steps))
         end
     end
     copies = Vector{IS.TimeSeriesKey}(undef, length(forecasts))

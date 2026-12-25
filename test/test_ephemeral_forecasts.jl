@@ -352,6 +352,30 @@ end
     )
 end
 
+@testset "A forecast type the model cannot read does not hide the resolution" begin
+    sys, bus = _one_bus_system()
+    load = _add_load!(sys, bus, "load")
+    PSY.add_time_series!(sys, load,
+        PSY.SingleTimeSeries(
+            "max_active_power",
+            TimeSeries.TimeArray(
+                collect(range(_MIX_T0; step = Hour(1), length = 24)), ones(24));
+            PSB.component_base("active_power")...,
+        ))
+    PSY.add_time_series!(sys, load,
+        PSY.Probabilistic(
+            "max_active_power",
+            Dict(_MIX_T0 + Hour(k) => ones(24, 2) for k in 0:1),
+            [0.1, 0.9],
+            Minute(5);
+            PSB.component_base("active_power")...,
+        ))
+    @test_throws ["load", "max_active_power", "Available resolutions"] (
+        POM._check_readable_resolutions(
+        IOM.DecisionSeriesType, load, "max_active_power", Dates.Millisecond(Minute(5)))
+    )
+end
+
 # ---- A forecast and a static series under one name is ambiguous -------------------------
 
 function _both_types_system(; static_resolution = Hour(1), interval = 24)
