@@ -313,11 +313,11 @@ function add_constraints!(
                 )
             end
         else
-            ts_vector = IOM.get_time_series(
+            ts_vector = IOM.get_time_series_initial_values!(
                 container,
+                get_default_time_series_type(container),
                 service,
-                get_time_series_names(model)[RequirementTimeSeriesParameter];
-                interval = get_interval(get_settings(container)),
+                get_time_series_names(model)[RequirementTimeSeriesParameter],
             )
             factor = _requirement_series_factor(container, service, model)
             for t in time_steps
@@ -384,11 +384,11 @@ function add_constraints!(
                 end
             end
         else
-            ts_vector = IOM.get_time_series(
+            ts_vector = IOM.get_time_series_initial_values!(
                 container,
+                get_default_time_series_type(container),
                 service,
-                get_time_series_names(model)[RequirementTimeSeriesParameter];
-                interval = get_interval(get_settings(container)),
+                get_time_series_names(model)[RequirementTimeSeriesParameter],
             )
             scale =
                 max_participation_factor *

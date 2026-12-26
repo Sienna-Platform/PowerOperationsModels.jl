@@ -53,39 +53,26 @@ function _add_net_interchange_series_parameter!(
 ) where {V <: Union{PSY.AbstractDeterministic, PSY.StaticTimeSeries}}
     time_steps = get_time_steps(container)
     ts_name = SCHEDULED_NET_INTERCHANGE_TS_NAME
-    model_interval = get_interval(get_settings(container))
-    model_resolution = get_resolution(get_settings(container))
-    ts_hashes_by_id = IOM.model_series_hashes(
-        container,
-        areas,
-        V,
-        ts_name;
-        resolution = model_resolution,
-        interval = model_interval,
-    )
+    metadata = get_model_series_metadata(container, areas, V, ts_name)
     area_names = String[]
-    area_ts_hashes = Dict{String, String}()
+    area_ts_hashes = String[]
     initial_values = Dict{String, AbstractArray}()
     for area in areas
         name = PSY.get_name(area)
-        if !haskey(ts_hashes_by_id, IS.get_id(area))
+        if !haskey(metadata, IS.get_id(area))
+            settings = get_settings(container)
             error(
                 "Time series $(V):$(ts_name) for Area $name does not " *
-                "match resolution=$model_resolution interval=$model_interval.",
+                "match resolution=$(get_resolution(settings)) " *
+                "interval=$(get_interval(settings)).",
             )
         end
-        ts_hash = ts_hashes_by_id[IS.get_id(area)]
+        ts_hash = get_model_series_key(container, metadata[IS.get_id(area)])
         push!(area_names, name)
-        area_ts_hashes[name] = ts_hash
+        push!(area_ts_hashes, ts_hash)
         if !haskey(initial_values, ts_hash)
-            initial_values[ts_hash] = IOM.get_time_series_initial_values!(
-                container,
-                V,
-                area,
-                ts_name;
-                interval = model_interval,
-                resolution = model_resolution,
-            )
+            initial_values[ts_hash] =
+                IOM.get_time_series_initial_values!(container, V, area, ts_name)
         end
     end
 
@@ -110,7 +97,7 @@ function _add_net_interchange_series_parameter!(
     parent_mult = IOM.get_multiplier_array_data(param_container)
     for (i, area) in enumerate(areas)
         name = PSY.get_name(area)
-        md = get_model_series_metadata(container, area, V, ts_name)
+        md = metadata[IS.get_id(area)]
         # An area has no formulation.
         factor =
             time_series_unit_factor(ScheduledNetInterchangeParameter, area, Nothing, md)
@@ -118,7 +105,7 @@ function _add_net_interchange_series_parameter!(
         IOM.add_component_name!(
             IOM.get_attributes(param_container),
             name,
-            area_ts_hashes[name],
+            area_ts_hashes[i],
         )
     end
     return

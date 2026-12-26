@@ -160,14 +160,12 @@ function get_branch_argument_parameter_axes(
     branch_catalog::PNM.BranchCatalog,
     ::Vector{T},
     ::Type{V},
-    ts_name::String;
-    interval::Dates.Millisecond = IOM.UNSET_INTERVAL,
-    resolution::Dates.Millisecond = IOM.UNSET_RESOLUTION,
+    ts_name::String,
 ) where {T <: IS.InfrastructureSystemsComponent, V <: IS.TimeSeriesData}
     name_axis = Vector{String}()
     ts_hash_axis = Vector{String}()
     arc_map = get(PNM.get_name_to_arc_maps(branch_catalog), T, nothing)
-    isnothing(arc_map) && return name_axis, ts_hash_axis
+    isnothing(arc_map) && return name_axis, ts_hash_axis, Dict{Int, IS.TimeSeriesMetadata}()
     devices_with_time_series = IS.InfrastructureSystemsComponent[]
     for (name, arc) in arc_map
         reduction_entry = PNM.get_reduction_entry(branch_catalog, arc)
@@ -178,21 +176,21 @@ function get_branch_argument_parameter_axes(
             push!(devices_with_time_series, device_with_time_series)
         end
     end
-    # One catalog query resolves the content hash of every branch's stored array;
-    # branches sharing an array share a hash, which is what keys the parameter rows.
-    hashes = IOM.model_series_hashes(container, devices_with_time_series, V, ts_name;
-        interval = interval, resolution = resolution)
+    # One catalog query gives the row of every branch. Branches that share a stored array
+    # share a key, which is what keys the parameter rows.
+    metadata = get_model_series_metadata(container, devices_with_time_series, V, ts_name)
     for (name, device) in zip(name_axis, devices_with_time_series)
-        ts_hash = get(hashes, IS.get_id(device), nothing)
-        if ts_hash === nothing
+        if !haskey(metadata, IS.get_id(device))
+            settings = get_settings(container)
             error(
                 "Time series $V:$ts_name for branch $name does not match " *
-                "interval=$interval, resolution=$resolution.",
+                "interval=$(get_interval(settings)), " *
+                "resolution=$(get_resolution(settings)).",
             )
         end
-        push!(ts_hash_axis, ts_hash)
+        push!(ts_hash_axis, get_model_series_key(container, metadata[IS.get_id(device)]))
     end
-    return name_axis, ts_hash_axis
+    return name_axis, ts_hash_axis, metadata
 end
 
 function get_branch_argument_variable_axis(

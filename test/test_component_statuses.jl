@@ -26,16 +26,39 @@ function _attach!(sys, component, name, values; start = _T0)
     return
 end
 
-_window(n) =
-    POM.StatusWindow(PSY.SingleTimeSeries, _T0, n, Dates.Hour(1), IOM.UNSET_INTERVAL)
+# The container and initial time of a model that reads `len` steps of `ts_type` series.
+function _window(
+    sys,
+    initial_time,
+    len;
+    ts_type = PSY.SingleTimeSeries,
+    resolution = Dates.Hour(1),
+    interval = IOM.UNSET_INTERVAL,
+)
+    settings = IOM.Settings(
+        sys;
+        horizon = Dates.Hour(len),
+        resolution = resolution,
+        interval = interval,
+    )
+    container = IOM.OptimizationContainer(
+        settings, JuMP.Model(), ts_type; POM._system_kwargs(sys)...)
+    IOM.set_time_steps!(container, 1:len)
+    IOM.set_system!(IOM.get_time_series_reader_cache(container), sys)
+    return container, initial_time
+end
+
+function _statuses(sys, (container, initial_time))
+    return POM.compute_component_statuses(
+        container,
+        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
+        initial_time,
+    )
+end
 
 function _status_error(sys, window)
     try
-        POM.compute_component_statuses(
-            build_test_container(sys, 1:24),
-            POM.get_scheduled_components(POM.topology_schedule_components(sys)),
-            window,
-        )
+        _statuses(sys, window)
         return nothing
     catch e
         return e
@@ -46,11 +69,7 @@ end
     sys, line, _, gen = _status_test_system()
     _attach!(sys, line, _AVAILABLE, [1.0, 0.0, 0.0, 1.0])
     _attach!(sys, gen, _AVAILABLE, [1.0, 1.0, 0.0, 1.0])
-    branches, injectors = POM.compute_component_statuses(
-        build_test_container(sys, 1:24),
-        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
-        _window(4),
-    )
+    branches, injectors = _statuses(sys, _window(sys, _T0, 4))
     @test branches[line] == [1.0, 0.0, 0.0, 1.0]
     @test injectors[gen] == [1.0, 1.0, 0.0, 1.0]
 end
@@ -59,53 +78,40 @@ end
     sys, _, switch, _ = _status_test_system()
     _attach!(sys, switch, _BRANCH_STATUS, [1.0, 0.0, 1.0, 1.0])
     _attach!(sys, switch, _AVAILABLE, [1.0, 1.0, 0.0, 1.0])
-    branches, _ = POM.compute_component_statuses(
-        build_test_container(sys, 1:24),
-        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
-        _window(4),
-    )
+    branches, _ = _statuses(sys, _window(sys, _T0, 4))
     @test branches[switch] == [1.0, 0.0, 0.0, 1.0]
 end
 
 @testset "A branch_status series on a line is rejected" begin
     sys, line, _, _ = _status_test_system()
     _attach!(sys, line, _BRANCH_STATUS, [0.0, 0.0])
-    @test_throws IS.ConflictingInputsError POM.compute_component_statuses(
-        build_test_container(sys, 1:24),
-        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
-        _window(2),
-    )
+    @test_throws IS.ConflictingInputsError _statuses(sys, _window(sys, _T0, 2))
 end
 
 @testset "Unavailable components and unscheduled systems produce nothing" begin
     sys, line, _, _ = _status_test_system()
     _attach!(sys, line, _AVAILABLE, [1.0, 1.0])
     PSY.set_available!(line, false)
-    branches, injectors = POM.compute_component_statuses(
-        build_test_container(sys, 1:24),
-        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
-        _window(2),
-    )
+    branches, injectors = _statuses(sys, _window(sys, _T0, 2))
     @test isempty(branches) && isempty(injectors)
     sys2, _, _, _ = _status_test_system()
-    branches2, injectors2 = POM.compute_component_statuses(
-        build_test_container(sys2, 1:24),
-        POM.get_scheduled_components(POM.topology_schedule_components(sys2)),
-        _window(2),
-    )
+    branches2, injectors2 = _statuses(sys2, _window(sys2, _T0, 2))
     @test isempty(branches2) && isempty(injectors2)
 end
 
 @testset "Invalid schedule values and a schedule of another series type error" begin
     sys, line, _, _ = _status_test_system()
     _attach!(sys, line, _AVAILABLE, [1.0, 0.5])
-    err = _status_error(sys, _window(2))
+    err = _status_error(sys, _window(sys, _T0, 2))
     @test err isa IS.ConflictingInputsError
-    @test occursin("has value 0.5; schedules must be 0 or 1", err.msg)
+    @test occursin(
+        "has value 0.5 at $(_T0 + Dates.Hour(1)); schedules must be 0 or 1",
+        err.msg,
+    )
     sys2, line2, _, _ = _status_test_system()
     _attach!(sys2, line2, _AVAILABLE, [1.0, 1.0])
     forecast_window =
-        POM.StatusWindow(PSY.Deterministic, _T0, 2, Dates.Hour(1), Dates.Hour(1))
+        _window(sys2, _T0, 2; ts_type = PSY.Deterministic, interval = Dates.Hour(1))
     err2 = _status_error(sys2, forecast_window)
     @test err2 isa IS.ConflictingInputsError
     @test occursin("has no Deterministic time series named \"$(_AVAILABLE)\"", err2.msg)
@@ -114,13 +120,7 @@ end
 @testset "A schedule shorter than the window names the series and both ranges" begin
     sys, line, _, _ = _status_test_system()
     _attach!(sys, line, _AVAILABLE, ones(3))
-    window = POM.StatusWindow(
-        PSY.SingleTimeSeries,
-        _T0 + Dates.Hour(1),
-        4,
-        Dates.Hour(1),
-        IOM.UNSET_INTERVAL,
-    )
+    window = _window(sys, _T0 + Dates.Hour(1), 4)
     err = _status_error(sys, window)
     @test err isa IS.ConflictingInputsError
     message = err.msg
@@ -135,7 +135,7 @@ end
 @testset "A schedule starting after the window is reported the same way" begin
     sys, line, _, _ = _status_test_system()
     _attach!(sys, line, _AVAILABLE, ones(4); start = _T0 + Dates.Hour(2))
-    err = _status_error(sys, _window(2))
+    err = _status_error(sys, _window(sys, _T0, 2))
     @test err isa IS.ConflictingInputsError
     @test occursin(
         "covers 2024-01-01T02:00:00 to 2024-01-01T05:00:00, but the model reads " *
@@ -156,22 +156,18 @@ function _status_test_system_with_forecast()
     return sys, line
 end
 
-_forecast_window(initial_time, len) =
-    POM.StatusWindow(PSY.Deterministic, initial_time, len, Dates.Hour(1), Dates.Hour(1))
+_forecast_window(sys, initial_time, len) = _window(
+    sys, initial_time, len; ts_type = PSY.Deterministic, interval = Dates.Hour(1))
 
 @testset "A forecast schedule shorter than the window names the series and both ranges" begin
     sys, line = _status_test_system_with_forecast()
-    branches, _ = POM.compute_component_statuses(
-        build_test_container(sys, 1:24),
-        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
-        _forecast_window(_T0, 3),
-    )
+    branches, _ = _statuses(sys, _forecast_window(sys, _T0, 3))
     @test branches[line] == ones(3)
     for (initial_time, covered) in (
         (_T0, "2024-01-01T00:00:00 to 2024-01-01T02:00:00"),
         (_T0 + Dates.Hour(1), "2024-01-01T01:00:00 to 2024-01-01T03:00:00"),
     )
-        err = _status_error(sys, _forecast_window(initial_time, 4))
+        err = _status_error(sys, _forecast_window(sys, initial_time, 4))
         @test err isa IS.ConflictingInputsError
         @test occursin("Time series \"$(_AVAILABLE)\" of Line", err.msg)
         @test occursin(
@@ -183,7 +179,7 @@ end
 @testset "A forecast schedule with no window at the model's initial time is reported" begin
     sys, _ = _status_test_system_with_forecast()
     for initial_time in (_T0 - Dates.Hour(1), _T0 + Dates.Hour(2))
-        err = _status_error(sys, _forecast_window(initial_time, 1))
+        err = _status_error(sys, _forecast_window(sys, initial_time, 1))
         @test err isa IS.ConflictingInputsError
         @test occursin(
             "has windows starting every 1 hour from 2024-01-01T00:00:00 to " *
@@ -204,13 +200,9 @@ end
             resolution = Dates.Hour(1),
         ),
     )
-    window(initial_time) = POM.StatusWindow(
-        PSY.Deterministic, initial_time, 3, Dates.Hour(1), Dates.Hour(0))
-    branches, _ = POM.compute_component_statuses(
-        build_test_container(sys, 1:24),
-        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
-        window(_T0),
-    )
+    window(initial_time) = _window(
+        sys, initial_time, 3; ts_type = PSY.Deterministic, interval = Dates.Hour(0))
+    branches, _ = _statuses(sys, window(_T0))
     @test branches[line] == [1.0, 0.0, 1.0]
     err = _status_error(sys, window(_T0 + Dates.Hour(1)))
     @test err isa IS.ConflictingInputsError
@@ -219,6 +211,25 @@ end
         "2024-01-01T01:00:00",
         err.msg,
     )
+end
+
+@testset "The step before a window is read from a single-window forecast schedule" begin
+    sys, _, _, gen = _status_test_system()
+    PSY.add_time_series!(
+        sys,
+        gen,
+        PSY.Deterministic(;
+            name = _AVAILABLE,
+            data = SortedDict(_T0 => [0.0, 1.0, 1.0]),
+            resolution = Dates.Hour(1),
+        ),
+    )
+    # A model on a single window has no interval.
+    container, _ =
+        _window(sys, _T0 + Dates.Hour(1), 2; ts_type = PSY.Deterministic)
+    IOM.set_initial_time!(IOM.get_settings(container), _T0 + Dates.Hour(1))
+    scheduled = Set([PSY.get_name(gen)])
+    @test POM._status_before_horizon(container, gen, scheduled) == 0.0
 end
 
 # c_sys5_uc with every forecast rebuilt as three windows starting every 90 minutes at an hourly
@@ -287,21 +298,13 @@ end
     sys, _, switch, _ = _status_test_system()
     PSY.set_branch_status!(switch, PSY.DiscreteControlledBranchStatus.OPEN)
     _attach!(sys, switch, _AVAILABLE, [1.0, 0.0, 1.0])
-    branches, _ = POM.compute_component_statuses(
-        build_test_container(sys, 1:24),
-        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
-        _window(3),
-    )
+    branches, _ = _statuses(sys, _window(sys, _T0, 3))
     @test branches[switch] == [0.0, 0.0, 0.0]
 
     sys2, _, switch2, _ = _status_test_system()
     PSY.set_branch_status!(switch2, PSY.DiscreteControlledBranchStatus.CLOSED)
     _attach!(sys2, switch2, _AVAILABLE, [1.0, 0.0, 1.0])
-    branches2, _ = POM.compute_component_statuses(
-        build_test_container(sys2, 1:24),
-        POM.get_scheduled_components(POM.topology_schedule_components(sys2)),
-        _window(3),
-    )
+    branches2, _ = _statuses(sys2, _window(sys2, _T0, 3))
     @test branches2[switch2] == [1.0, 0.0, 1.0]
 end
 
@@ -309,30 +312,8 @@ end
     sys, _, switch, _ = _status_test_system()
     PSY.set_branch_status!(switch, PSY.DiscreteControlledBranchStatus.OPEN)
     _attach!(sys, switch, _BRANCH_STATUS, [0.0, 1.0, 0.0])
-    branches, _ = POM.compute_component_statuses(
-        build_test_container(sys, 1:24),
-        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
-        _window(3),
-    )
+    branches, _ = _statuses(sys, _window(sys, _T0, 3))
     @test branches[switch] == [0.0, 1.0, 0.0]
-end
-
-@testset "A window without a resolution reads the series' only resolution" begin
-    sys, line, _, _ = _status_test_system()
-    _attach!(sys, line, _AVAILABLE, [1.0, 0.0])
-    window = POM.StatusWindow(
-        PSY.SingleTimeSeries,
-        _T0,
-        2,
-        IOM.UNSET_RESOLUTION,
-        IOM.UNSET_INTERVAL,
-    )
-    branches, _ = POM.compute_component_statuses(
-        build_test_container(sys, 1:24),
-        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
-        window,
-    )
-    @test branches[line] == [1.0, 0.0]
 end
 
 function _scheduled_dispatch_model(;
@@ -772,18 +753,15 @@ end
         line,
         PSY.Deterministic(; name = _AVAILABLE, data = data, resolution = resolution),
     )
-    window = POM.StatusWindow(
-        PSY.Deterministic,
+    window = _window(
+        sys,
         initial_times[2],
-        steps,
-        resolution,
-        initial_times[2] - initial_times[1],
+        steps;
+        ts_type = PSY.Deterministic,
+        resolution = resolution,
+        interval = initial_times[2] - initial_times[1],
     )
-    branches, _ = POM.compute_component_statuses(
-        build_test_container(sys, 1:24),
-        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
-        window,
-    )
+    branches, _ = _statuses(sys, window)
     expected = ones(steps)
     expected[2] = 0.0
     @test branches[line] == expected

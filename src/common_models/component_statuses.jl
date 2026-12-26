@@ -129,51 +129,12 @@ function _has_branch_status_schedule(device::PSY.Device)
 end
 
 """
-    StatusWindow(T, initial_time, len, resolution, interval)
+    compute_component_statuses(container, components, initial_time)
 
-The time steps a status computation covers: `len` steps of `resolution` starting at
-`initial_time` of a model reading series of type `T` (forecasts for decision models,
-`SingleTimeSeries` for emulation models). `resolution` and `interval` pick the container's
-time series reader: `IOM.UNSET_RESOLUTION` and `IOM.UNSET_INTERVAL` take the container's
-settings. Only forecast reads use the interval.
-"""
-struct StatusWindow{T <: IS.TimeSeriesData}
-    initial_time::Dates.DateTime
-    len::Int
-    resolution::Dates.Millisecond
-    interval::Dates.Millisecond
-end
-
-StatusWindow(
-    ::Type{T},
-    initial_time::Dates.DateTime,
-    len::Int,
-    resolution::Dates.Period,
-    interval::Dates.Period,
-) where {T <: IS.TimeSeriesData} = StatusWindow{T}(
-    initial_time,
-    len,
-    Dates.Millisecond(resolution),
-    Dates.Millisecond(interval),
-)
-
-_series_type(::StatusWindow{T}) where {T} = T
-_schedule_resolution(window::StatusWindow) = IOM._to_is_resolution(window.resolution)
-# The stored type that the model reads for the schedule `name` of `component`.
-_schedule_type(window::StatusWindow, component, name::String) =
-    IOM.model_series_type(
-        _series_type(window),
-        component,
-        name,
-        _schedule_resolution(window),
-    )
-
-"""
-    compute_component_statuses(container, components, window)
-
-Status of each of `components` at each step of `window`: 1.0 in service, 0.0 out. Schedules
-are read through the time series readers of `container`, so components whose schedules share
-stored data read it once per window.
+Status of each of `components` at each time step of `container`, from `initial_time`: 1.0 in
+service, 0.0 out. Schedules are read through the time series readers of `container`, at its
+resolution and interval, so components whose schedules share stored data read it once per
+window.
 Only available devices carrying a [`AVAILABLE_SCHEDULE`](@ref) or, for a switch, a
 [`BRANCH_STATUS_SCHEDULE`](@ref) time series are included.
 A device is out where its availability series is 0; a switch is also out where its branch
@@ -185,12 +146,12 @@ dictionaries.
 function compute_component_statuses(
     container::OptimizationContainer,
     components::AbstractVector{<:PSY.Component},
-    window::StatusWindow,
+    initial_time::Dates.DateTime,
 )
     branches = Dict{PSY.Component, Vector{Float64}}()
     injectors = Dict{PSY.Component, Vector{Float64}}()
     for component in components
-        _add_component_status!(branches, injectors, container, component, window)
+        _add_component_status!(branches, injectors, container, component, initial_time)
     end
     return branches, injectors
 end
@@ -200,9 +161,9 @@ function _add_component_status!(
     _,
     container::OptimizationContainer,
     branch::PSY.Branch,
-    window::StatusWindow,
+    initial_time::Dates.DateTime,
 )
-    branches[branch] = _component_status(container, branch, window)
+    branches[branch] = _component_status(container, branch, initial_time)
     return
 end
 
@@ -211,9 +172,9 @@ function _add_component_status!(
     injectors,
     container::OptimizationContainer,
     injector::PSY.StaticInjection,
-    window::StatusWindow,
+    initial_time::Dates.DateTime,
 )
-    injectors[injector] = _component_status(container, injector, window)
+    injectors[injector] = _component_status(container, injector, initial_time)
     return
 end
 
@@ -222,7 +183,7 @@ function _add_component_status!(
     _,
     ::OptimizationContainer,
     component::PSY.Component,
-    ::StatusWindow,
+    ::Dates.DateTime,
 )
     message =
         "$(typeof(component)) $(PSY.get_name(component)) carries an availability " *
@@ -235,11 +196,11 @@ end
 function _component_status(
     container::OptimizationContainer,
     component::PSY.Component,
-    window::StatusWindow,
+    initial_time::Dates.DateTime,
 )
-    status = ones(window.len)
-    _apply_schedule!(status, container, component, AVAILABLE_SCHEDULE, window)
-    _apply_branch_status_schedule!(status, container, component, window)
+    status = ones(length(get_time_steps(container)))
+    _apply_schedule!(status, container, component, AVAILABLE_SCHEDULE, initial_time)
+    _apply_branch_status_schedule!(status, container, component, initial_time)
     _apply_unscheduled_open_switch!(status, component)
     return status
 end
@@ -260,10 +221,10 @@ function _apply_schedule!(
     container::OptimizationContainer,
     component,
     name::String,
-    window::StatusWindow,
+    initial_time::Dates.DateTime,
 )
     PSY.has_time_series(component, name) || return
-    values = _schedule_values(container, component, name, window)
+    values = _schedule_values(container, component, name, initial_time)
     for t in eachindex(status)
         if iszero(values[t])
             status[t] = 0.0
@@ -276,23 +237,22 @@ _apply_branch_status_schedule!(
     _,
     ::OptimizationContainer,
     ::PSY.Component,
-    ::StatusWindow,
-) =
-    nothing
+    ::Dates.DateTime,
+) = nothing
 _apply_branch_status_schedule!(
     status,
     container::OptimizationContainer,
     switch::PSY.DiscreteControlledACBranch,
-    window::StatusWindow,
-) = _apply_schedule!(status, container, switch, BRANCH_STATUS_SCHEDULE, window)
+    initial_time::Dates.DateTime,
+) = _apply_schedule!(status, container, switch, BRANCH_STATUS_SCHEDULE, initial_time)
 
 function _schedule_values(
     container::OptimizationContainer,
     component,
     name::String,
-    window::StatusWindow,
+    initial_time::Dates.DateTime,
 )
-    ts_type = _series_type(window)
+    ts_type = get_default_time_series_type(container)
     owner = "$(nameof(typeof(component))) \"$(PSY.get_name(component))\""
     if !PSY.has_time_series(component, ts_type, name)
         throw(
@@ -301,23 +261,17 @@ function _schedule_values(
             ),
         )
     end
-    reader = IOM.get_time_series_reader!(
-        container,
-        ts_type,
-        name;
-        resolution = window.resolution,
-        interval = window.interval,
+    values = _read_schedule(
+        IOM.get_time_series_reader!(container, ts_type, name),
+        component,
+        initial_time,
+        length(get_time_steps(container)),
+        "Time series \"$name\" of $owner",
     )
-    values = _read_schedule(reader, component, window, "Time series \"$name\" of $owner")
-    for v in values
-        if !_is_binary(v)
-            throw(
-                IS.ConflictingInputsError(
-                    "Time series \"$name\" of $owner has value $v; schedules must be " *
-                    "0 or 1.",
-                ),
-            )
-        end
+    bad = findfirst(!_is_binary, values)
+    if !isnothing(bad)
+        time = initial_time + (bad - 1) * get_resolution(container)
+        _throw_not_binary(values[bad], component, name, time)
     end
     return values
 end
@@ -325,17 +279,19 @@ end
 function _read_schedule(
     reader::IS.StaticTimeSeriesReader,
     component,
-    window::StatusWindow,
+    initial_time::Dates.DateTime,
+    len::Int,
     series::String,
 )
     grid = IS.get_static_time_series_reader_grid(reader)
     available_last =
         grid.initial_timestamp + (grid.length - 1) * grid.resolution
     _check_schedule_coverage(
-        series, window, grid.initial_timestamp, available_last, grid.resolution)
+        series, initial_time, len, grid.initial_timestamp, available_last,
+        grid.resolution)
     return convert(
         Vector{Float64},
-        IOM._initial_values(reader, component, window.initial_time, window.len),
+        IOM.read_time_series_values!(reader, component, initial_time, len),
     )::Vector{Float64}
 end
 
@@ -344,32 +300,34 @@ end
 function _read_schedule(
     reader::IS.AbstractForecastReader,
     component,
-    window::StatusWindow,
+    initial_time::Dates.DateTime,
+    len::Int,
     series::String,
 )
     timeline = IS.get_forecast_reader_timeline(reader)
-    _check_forecast_schedule_start(timeline, window.initial_time, series)
-    IS.read_forecast_window!(reader, window.initial_time)
+    _check_forecast_schedule_start(timeline, initial_time, series)
+    IS.read_forecast_window!(reader, initial_time)
     values = IS.get_forecast_window(reader, IS.get_forecast_entry_index(reader, component))
-    available_last = window.initial_time + (length(values) - 1) * timeline.resolution
+    available_last = initial_time + (length(values) - 1) * timeline.resolution
     _check_schedule_coverage(
-        series, window, window.initial_time, available_last, timeline.resolution)
-    return convert(Vector{Float64}, values[1:(window.len)])::Vector{Float64}
+        series, initial_time, len, initial_time, available_last, timeline.resolution)
+    return convert(Vector{Float64}, values[1:len])::Vector{Float64}
 end
 
 function _check_schedule_coverage(
     series::String,
-    window::StatusWindow,
+    initial_time::Dates.DateTime,
+    len::Int,
     available_first::Dates.DateTime,
     available_last::Dates.DateTime,
     resolution::Dates.Period,
 )
-    required_last = window.initial_time + (window.len - 1) * resolution
-    if window.initial_time < available_first || required_last > available_last
+    required_last = initial_time + (len - 1) * resolution
+    if initial_time < available_first || required_last > available_last
         throw(
             IS.ConflictingInputsError(
                 "$series covers $available_first to $available_last, but the model " *
-                "reads $(window.initial_time) to $required_last.",
+                "reads $initial_time to $required_last.",
             ),
         )
     end
@@ -419,87 +377,6 @@ function _check_forecast_schedule_start(timeline, initial_time::Dates.DateTime, 
     return
 end
 
-# The step before a window, as the availability schedule of a component sees it: a component
-# without the schedule, one whose schedule has no series of the window's type, or a schedule
-# with its metadata and the timestamp of that step. Built with one metadata read, so a caller
-# that checks `_has_status` before `_status` reads the store once.
-struct _UnscheduledStep end
-struct _UnreadableStep end
-struct _ScheduledStep{M <: IS.TimeSeriesMetadata}
-    metadata::M
-    time::Dates.DateTime
-end
-
-function _step_before_window(component::PSY.StaticInjection, window::StatusWindow)
-    PSY.has_time_series(component, AVAILABLE_SCHEDULE) || return _UnscheduledStep()
-    PSY.has_time_series(component, _series_type(window), AVAILABLE_SCHEDULE) ||
-        return _UnreadableStep()
-    metadata = _schedule_metadata(component, AVAILABLE_SCHEDULE, window)
-    return _ScheduledStep(metadata, _step_before(metadata, window))
-end
-
-_has_status(::_UnscheduledStep) = true
-_has_status(::_UnreadableStep) = false
-_has_status(step::_ScheduledStep) = _has_value_at(step.metadata, step.time)
-
-_status(::_UnscheduledStep, _, ::StatusWindow) = 1.0
-
-function _status(::_UnreadableStep, component, window::StatusWindow)
-    throw(
-        ArgumentError(
-            "$(nameof(typeof(component))) \"$(PSY.get_name(component))\" has no \
-             $(_type_label(_series_type(window))) series named \"$(AVAILABLE_SCHEDULE)\", so \
-             its status before $(window.initial_time) is not known.",
-        ),
-    )
-end
-
-function _status(step::_ScheduledStep, component, window::StatusWindow)
-    if !_has_status(step)
-        throw(
-            ArgumentError(
-                "Time series \"$(AVAILABLE_SCHEDULE)\" of $(nameof(typeof(component))) \
-                 \"$(PSY.get_name(component))\" has no value at $(step.time), the step \
-                 before $(window.initial_time).",
-            ),
-        )
-    end
-    value = _schedule_value_at(
-        step.metadata, component, AVAILABLE_SCHEDULE, step.time, window)
-    _check_binary_schedule_value(value, component, AVAILABLE_SCHEDULE, step.time)
-    return value
-end
-
-function _schedule_metadata(component, name::String, window::StatusWindow)
-    series_type = _schedule_type(window, component, name)
-    return IS.get_time_series_metadata(
-        series_type,
-        component,
-        name;
-        resolution = _schedule_resolution(window),
-        interval = IOM._to_is_interval(series_type, window.interval),
-    )
-end
-
-_step_before(metadata::IS.TimeSeriesMetadata, window::StatusWindow) =
-    (window.initial_time - IS.get_resolution(metadata))::Dates.DateTime
-
-function _check_binary_schedule_value(
-    value::Float64,
-    component,
-    name::String,
-    time::Dates.DateTime,
-)
-    _is_binary(value) && return
-    owner = "$(nameof(typeof(component))) \"$(PSY.get_name(component))\""
-    throw(
-        IS.ConflictingInputsError(
-            "Time series \"$name\" of $owner has value $value at $time; schedules must " *
-            "be 0 or 1.",
-        ),
-    )
-end
-
 # The last timestamp of a single time series.
 _last_timestamp(metadata::IS.TimeSeriesMetadata{<:IS.SingleTimeSeries}) =
     IS.get_initial_timestamp(metadata) +
@@ -516,7 +393,6 @@ function _schedule_value_at(
     component,
     name::String,
     time::Dates.DateTime,
-    window::StatusWindow,
 )
     values = IS.get_time_series_values(
         IS.SingleTimeSeries,
@@ -524,7 +400,7 @@ function _schedule_value_at(
         name;
         start_time = time,
         len = 1,
-        resolution = _schedule_resolution(window),
+        resolution = IS.get_resolution(metadata),
     )
     return Float64(only(values))
 end
@@ -565,7 +441,6 @@ function _schedule_value_at(
     component,
     name::String,
     time::Dates.DateTime,
-    window::StatusWindow,
 )
     start, offset = _forecast_window_position(metadata, time)
     series_type = IS.get_time_series_type(metadata)
@@ -575,21 +450,10 @@ function _schedule_value_at(
         name;
         start_time = start,
         len = offset + 1,
-        resolution = _schedule_resolution(window),
-        interval = IOM._to_is_interval(series_type, window.interval),
+        resolution = IS.get_resolution(metadata),
+        interval = IS.get_interval(metadata),
     )
     return Float64(last(values))
-end
-
-function status_window(container::OptimizationContainer, initial_time::Dates.DateTime)
-    settings = get_settings(container)
-    return StatusWindow(
-        get_default_time_series_type(container),
-        initial_time,
-        length(get_time_steps(container)),
-        get_resolution(settings),
-        get_interval(settings),
-    )
 end
 
 function fill_component_status_parameters!(
@@ -597,11 +461,8 @@ function fill_component_status_parameters!(
     components::Vector{PSY.Component},
     initial_time::Dates.DateTime,
 )
-    branches, injectors = compute_component_statuses(
-        container,
-        components,
-        status_window(container, initial_time),
-    )
+    branches, injectors =
+        compute_component_statuses(container, components, initial_time)
     _write_status_parameters!(container, BranchStatusParameter, branches)
     _write_status_parameters!(container, InjectorStatusParameter, injectors)
     return
@@ -710,3 +571,13 @@ _is_status_component(::PSY.StaticInjection) = true
 _is_status_component(::PSY.Component) = false
 
 _is_binary(value::Float64) = iszero(value) || isone(value)
+
+function _throw_not_binary(value, component, name::String, time::Dates.DateTime)
+    throw(
+        IS.ConflictingInputsError(
+            "Time series \"$name\" of $(nameof(typeof(component))) \
+             \"$(PSY.get_name(component))\" has value $value at $time; \
+             schedules must be 0 or 1.",
+        ),
+    )
+end

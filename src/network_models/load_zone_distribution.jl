@@ -366,26 +366,19 @@ function _loaded_zones(
             PSY.LoadZone, sys; subsystem_name = get_subsystem(network_model),
         ),
     )
-    settings = get_settings(container)
-    resolution = get_resolution(settings)
-    interval = get_interval(settings)
-    hashes = IOM.model_series_hashes(
-        container,
-        zones,
-        ts_type,
-        LOAD_ZONE_LOAD_TS_NAME;
-        resolution = resolution,
-        interval = interval,
-    )
+    metadata =
+        get_model_series_metadata(container, zones, ts_type, LOAD_ZONE_LOAD_TS_NAME)
     loaded = PSY.LoadZone[]
     for zone in zones
-        if haskey(hashes, IS.get_id(zone))
+        if haskey(metadata, IS.get_id(zone))
             push!(loaded, zone)
         elseif PSY.has_time_series(zone, ts_type, LOAD_ZONE_LOAD_TS_NAME)
+            settings = get_settings(container)
             throw(
                 IS.ConflictingInputsError(
                     "$(summary(zone)): the $(LOAD_ZONE_LOAD_TS_NAME) series does not " *
-                    "match resolution=$(resolution) interval=$(interval).",
+                    "match resolution=$(get_resolution(settings)) " *
+                    "interval=$(get_interval(settings)).",
                 ),
             )
         end

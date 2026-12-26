@@ -1390,6 +1390,14 @@ end
     )
     cost = PSY.get_operation_cost(il)
     @test !POM._is_costless_offer(il, cost, first_step - Hour(1))
+    # A series with no step at or after the first model time is an error.
+    @test POM._is_costless_offer(il, cost, last(stamps))
+    err = @test_throws IS.ConflictingInputsError POM._is_costless_offer(
+        il,
+        cost,
+        last(stamps) + Hour(1),
+    )
+    @test occursin("\"decremental_offer_curves\" of InterruptiblePowerLoad", err.value.msg)
     _assert_unoffered_load_pinned(sys)
 end
 

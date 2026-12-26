@@ -61,7 +61,7 @@ function _semicontinuous_lower_bound(
     d::PSY.ControllableLoad,
     ::Type{PowerLoadDispatch},
 )
-    if _is_costless_offer(d, PSY.get_operation_cost(d), IOM._grid_start(container))
+    if _is_costless_offer(d, PSY.get_operation_cost(d), IOM.get_time_series_start(container))
         return 0.0
     end
     return _static_min_active_power(d)
@@ -483,7 +483,7 @@ function IOM.get_min_max_bound_values(
 ) where {V <: PSY.ControllableLoad}
     limits = get_min_max_bounds(d, ActivePowerVariableLimitsConstraint, PowerLoadDispatch)
     cost = PSY.get_operation_cost(d)
-    start = IOM._grid_start(container)
+    start = IOM.get_time_series_start(container)
     if _is_costless_offer(d, cost, start) || _is_event_covered(model, d)
         limits = (min = 0.0, max = limits.max)
     end
@@ -855,6 +855,15 @@ function _offer_windows(d, series::IS.StaticTimeSeries, start::Dates.DateTime)
         step = IS.get_resolution(series),
         length = length(series),
     )
+    if last(times) < start
+        throw(
+            IS.ConflictingInputsError(
+                "Time series \"$(IS.get_name(series))\" of $(nameof(typeof(d))) \
+                 \"$(PSY.get_name(d))\" covers $(first(times)) to $(last(times)), but \
+                 the model reads from $start.",
+            ),
+        )
+    end
     return (IS.get_time_series_values(d, series)[times .>= start],)
 end
 
@@ -865,7 +874,7 @@ function _partition_by_dispatch_basis(
     container::OptimizationContainer,
     devices::Vector{L},
 ) where {L}
-    start = IOM._grid_start(container)
+    start = IOM.get_time_series_start(container)
     priced = L[]
     unoffered = L[]
     for d in devices

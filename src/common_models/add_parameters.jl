@@ -215,39 +215,34 @@ function _add_time_series_parameters!(
     device_names = String[]
     devices_with_time_series = D[]
     initial_values = Dict{String, AbstractArray}()
-    # device name -> data hash cache so the second loop below doesn't re-query IS.
-    device_ts_hashes = Dict{String, String}()
-    model_interval = get_interval(get_settings(container))
-    model_resolution = get_resolution(get_settings(container))
+    device_metadata = IS.TimeSeriesMetadata[]
+    device_ts_hashes = String[]
 
     @debug "adding" T D ts_name ts_type _group = IOM.LOG_GROUP_OPTIMIZATION_CONTAINER
     has_static_devices = false
 
-    # One catalog query resolves the content hash of every device's stored array.
-    # Devices whose time series share an array share a hash, so the parameter rows
-    # dedupe on it (the role the per-array time series UUID used to play).
-    ts_hashes_by_id = IOM.model_series_hashes(
-        container,
-        devices,
-        ts_type,
-        ts_name;
-        resolution = model_resolution,
-        interval = model_interval,
-    )
+    # One catalog query gives the row of every device. Devices that share a stored array
+    # share a key, so the parameter rows dedupe on it.
+    metadata = get_model_series_metadata(container, devices, ts_type, ts_name)
     for device::D in devices
-        if !PSY.has_time_series(device, ts_type, ts_name)
-            @debug "Time series $(ts_type):$(ts_name) for $D, $(PSY.get_name(device)) not found. Skipping parameter addition for this device."
-            continue
-        end
+        id = IS.get_id(device)
         device_name = PSY.get_name(device)
-        ts_hash = get(ts_hashes_by_id, IS.get_id(device), nothing)
-        if ts_hash === nothing
+        # Only a device without a row needs a second query of the store.
+        if !haskey(metadata, id)
+            if !PSY.has_time_series(device, ts_type, ts_name)
+                @debug "Time series $(ts_type):$(ts_name) for $D, $device_name not found. Skipping parameter addition for this device."
+                continue
+            end
+            settings = get_settings(container)
             error(
                 "Time series $(ts_type):$(ts_name) for $D, $device_name does not " *
-                "match resolution=$model_resolution interval=$model_interval.",
+                "match resolution=$(get_resolution(settings)) " *
+                "interval=$(get_interval(settings)).",
             )
         end
-        if _uses_static_value(container, T, device, W, ts_type, ts_name)
+        md = metadata[id]
+        ts_hash = get_model_series_key(container, md)
+        if _uses_static_value(T, device, W, md)
             @warn "$(nameof(D)) $device_name has max_active_power = 0, so $(nameof(T)) \
                    does not read its $ts_name series and uses the static value instead."
             has_static_devices = true
@@ -255,17 +250,11 @@ function _add_time_series_parameters!(
         end
         push!(device_names, device_name)
         push!(devices_with_time_series, device)
-        device_ts_hashes[device_name] = ts_hash
+        push!(device_metadata, md)
+        push!(device_ts_hashes, ts_hash)
         if !(ts_hash in keys(initial_values))
             initial_values[ts_hash] =
-                IOM.get_time_series_initial_values!(
-                    container,
-                    ts_type,
-                    device,
-                    ts_name;
-                    interval = model_interval,
-                    resolution = model_resolution,
-                )
+                IOM.get_time_series_initial_values!(container, ts_type, device, ts_name)
         end
     end
 
@@ -304,14 +293,13 @@ function _add_time_series_parameters!(
 
     parent_mult = IOM.get_multiplier_array_data(param_container)
     for (i, device) in enumerate(devices_with_time_series)
-        md = get_model_series_metadata(container, device, ts_type, ts_name)
-        multiplier = time_series_multiplier(T, device, W, md)
+        multiplier = time_series_multiplier(T, device, W, device_metadata[i])
         device_name = PSY.get_name(device)
         IOM._set_multiplier_at!(parent_mult, multiplier, i)
         IOM.add_component_name!(
             IOM.get_attributes(param_container),
             device_name,
-            device_ts_hashes[device_name],
+            device_ts_hashes[i],
         )
     end
     return
@@ -344,19 +332,8 @@ function _add_time_series_parameters!(
 
     # TODO: Temporary workaround to get the name where we assume all the names are the same across devices.
     ts_name = _get_time_series_name(T, first(devices), model)
-    model_interval = get_interval(get_settings(container))
-    ts_interval = model_interval
-    model_resolution = get_resolution(get_settings(container))
-    device_name_axis, ts_hash_axis =
-        get_branch_argument_parameter_axes(
-            container,
-            catalog,
-            devices,
-            ts_type,
-            ts_name;
-            interval = ts_interval,
-            resolution = model_resolution,
-        )
+    device_name_axis, ts_hash_axis, metadata =
+        get_branch_argument_parameter_axes(container, catalog, devices, ts_type, ts_name)
     if isempty(device_name_axis)
         @info "No devices with time series $ts_name found for $D devices. Skipping parameter addition."
         return
@@ -410,13 +387,7 @@ function _add_time_series_parameters!(
             @assert !isempty(tracker_container) name arc reduction
         else
             raw_ts_vals = IOM.get_time_series_initial_values!(
-                container,
-                ts_type,
-                device_with_time_series,
-                ts_name;
-                interval = ts_interval,
-                resolution = model_resolution,
-            )
+                container, ts_type, device_with_time_series, ts_name)
             ts_vals =
                 IOM.unwrap_for_param.((param_instance,), raw_ts_vals, (additional_axes,))
             @assert all(_size_wrapper.(ts_vals) .== (length.(additional_axes),))
@@ -434,7 +405,7 @@ function _add_time_series_parameters!(
                 "supports the series of one member.",
             )
         end
-        md = get_model_series_metadata(container, device_with_time_series, ts_type, ts_name)
+        md = metadata[IS.get_id(device_with_time_series)]
         multiplier = _resolve_branch_multiplier(
             T,
             reduction_entry,
@@ -792,14 +763,12 @@ function _add_objective_function_parameters!(
     )
 
     param_instance = T()
-    model_interval = get_interval(get_settings(container))
-    ts_interval = model_interval
     parent_param = IOM.get_parameter_array_data(param_container)
     parent_mult = IOM.get_multiplier_array_data(param_container)
     for (i, (ts_name, device_name, device)) in
         enumerate(zip(ts_names, device_names, active_devices))
-        raw_ts_vals = _initial_cost_parameter_values(
-            T, container, ts_type, device, ts_name, ts_interval)
+        raw_ts_vals =
+            _initial_cost_parameter_values(T, container, ts_type, device, ts_name)
         ts_vals = IOM.unwrap_for_param.((param_instance,), raw_ts_vals, (additional_axes,))
         @assert all(_size_wrapper.(ts_vals) .== (length.(additional_axes),))
         # PWL/cost-function path: parameter values from `unwrap_for_param` are
@@ -820,9 +789,7 @@ _initial_cost_parameter_values(
     ts_type::Type{<:PSY.TimeSeriesData},
     device::PSY.Component,
     ts_name::String,
-    interval::Dates.Period,
-) = IOM.get_time_series_initial_values!(
-    container, ts_type, device, ts_name; interval = interval)
+) = IOM.get_time_series_initial_values!(container, ts_type, device, ts_name)
 
 # Slopes and breakpoints share one series. Check it once, on the breakpoint parameter.
 function _initial_cost_parameter_values(
@@ -831,10 +798,8 @@ function _initial_cost_parameter_values(
     ts_type::Type{<:PSY.TimeSeriesData},
     device::PSY.Component,
     ts_name::String,
-    interval::Dates.Period,
 ) where {T <: AbstractPiecewiseLinearBreakpointParameter}
-    values = IOM.get_time_series_initial_values!(
-        container, ts_type, device, ts_name; interval = interval)
+    values = IOM.get_time_series_initial_values!(container, ts_type, device, ts_name)
     _validate_pwl_cost_series(get_pwl_cost_sense(T), device, values)
     return values
 end
@@ -903,41 +868,27 @@ function _add_parameters!(
     end
     ts_name = get_time_series_names(model)[T]
     time_steps = get_time_steps(container)
-    model_interval = get_interval(get_settings(container))
-    model_resolution = get_resolution(get_settings(container))
     names = [PSY.get_name(s) for s in services]
 
     # Services can share one stored array, so the hash parameter axis is deduplicated while
-    # the multiplier axis stays one row per service, joined by the name -> hash map.
-    # `resolution` accompanies `interval` so an off-resolution series is rejected, not read.
-    ts_hashes = IOM.model_series_hashes(
-        container,
-        services,
-        ts_type,
-        ts_name;
-        resolution = model_resolution,
-        interval = model_interval,
-    )
-    service_ts_hashes = Dict{String, String}()
+    # the multiplier axis stays one row per service, joined by the hash of each service.
+    metadata = get_model_series_metadata(container, services, ts_type, ts_name)
+    service_ts_hashes = String[]
     initial_values = Dict{String, AbstractArray}()
     for (name, service) in zip(names, services)
-        ts_hash = get(ts_hashes, IS.get_id(service), nothing)
-        if ts_hash === nothing
+        if !haskey(metadata, IS.get_id(service))
+            settings = get_settings(container)
             error(
                 "Time series $(ts_type):$(ts_name) for $U, $name does not match " *
-                "interval=$model_interval, resolution=$model_resolution.",
+                "interval=$(get_interval(settings)), " *
+                "resolution=$(get_resolution(settings)).",
             )
         end
-        service_ts_hashes[name] = ts_hash
+        ts_hash = get_model_series_key(container, metadata[IS.get_id(service)])
+        push!(service_ts_hashes, ts_hash)
         if !haskey(initial_values, ts_hash)
-            initial_values[ts_hash] = IOM.get_time_series_initial_values!(
-                container,
-                ts_type,
-                service,
-                ts_name;
-                interval = model_interval,
-                resolution = model_resolution,
-            )
+            initial_values[ts_hash] =
+                IOM.get_time_series_initial_values!(container, ts_type, service, ts_name)
         end
     end
 
@@ -976,9 +927,9 @@ function _add_parameters!(
     end
     for (i, service) in enumerate(services)
         name = names[i]
-        md = get_model_series_metadata(container, service, ts_type, ts_name)
+        md = metadata[IS.get_id(service)]
         IOM._set_multiplier_at!(parent_mult, time_series_multiplier(T, service, W, md), i)
-        IOM.add_component_name!(attributes, name, service_ts_hashes[name])
+        IOM.add_component_name!(attributes, name, service_ts_hashes[i])
     end
     return
 end
@@ -1369,7 +1320,16 @@ function _uses_static_value(
 ) where {T <: TimeSeriesParameter, W}
     _has_zero_power_reactive_profile(T, device, W) || return false
     md = get_model_series_metadata(container, device, ts_type, ts_name)
-    return !_is_reactive_power_series(md)
+    return _uses_static_value(T, device, W, md)
+end
+
+function _uses_static_value(
+    ::Type{T},
+    device::PSY.Component,
+    ::Type{W},
+    md::IS.TimeSeriesMetadata,
+) where {T <: TimeSeriesParameter, W}
+    return _has_zero_power_reactive_profile(T, device, W) && !_is_reactive_power_series(md)
 end
 
 # The constant a device contributes in place of a series it does not read.

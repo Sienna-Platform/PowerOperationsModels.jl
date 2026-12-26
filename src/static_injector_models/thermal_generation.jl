@@ -983,67 +983,41 @@ const _StatusWindowValues = Tuple{
     SubArray{Float64, 1, Vector{Float64}, Tuple{UnitRange{Int}}, true},
 }
 
-# Every stored window of a series as (window start, values). A device can carry more than
-# one series of that name; the resolution and the interval select the series of the model.
-function _status_series_windows(
-    ts_type::Type{<:PSY.AbstractDeterministic},
+# The windows of the series that the model reads, so that two series of different storage
+# compare step by step. An emulation model has no windows and keeps the stored values.
+function _model_status_windows(
+    ::IS.StaticTimeSeriesParameters,
+    ts::PSY.StaticTimeSeries,
     d::PSY.Component,
-    ts_name::String,
-    resolution::Union{Nothing, Dates.Period},
-    interval::Union{Nothing, Dates.Period},
 )
-    forecast = PSY.get_time_series(
-        ts_type, d, ts_name;
-        resolution = resolution, interval = interval,
-    )
-    return [
-        (
-            it,
-            convert(
-                Vector{Float64},
-                IS.get_time_series_values(d, forecast; start_time = it),
-            ),
-        ) for it in IS.get_initial_times(forecast)
-    ]
-end
-
-function _status_series_windows(
-    ts_type::Type{<:PSY.StaticTimeSeries},
-    d::PSY.Component,
-    ts_name::String,
-    resolution::Union{Nothing, Dates.Period},
-    interval::Union{Nothing, Dates.Period},
-)
-    ts = PSY.get_time_series(
-        ts_type, d, ts_name;
-        resolution = resolution, interval = interval,
-    )
     values = convert(Vector{Float64}, IS.get_time_series_values(d, ts))
-    return [(IS.get_initial_timestamp(ts), values)]
-end
-
-# The windows that the model reads, so that two series of different storage compare step by
-# step. An emulation model has no windows and keeps the stored values.
-_model_status_windows(::IS.StaticTimeSeriesParameters, ::Type, windows) =
-    [(start, view(values, 1:length(values))) for (start, values) in windows]
-
-function _model_status_windows(
-    parameters::IS.ForecastParameters,
-    ::Type{<:PSY.AbstractDeterministic},
-    windows,
-)
-    steps = div(parameters.horizon, parameters.resolution)
-    return [(start, view(values, 1:steps)) for (start, values) in windows]
+    return [(IS.get_initial_timestamp(ts), view(values, 1:length(values)))]
 end
 
 function _model_status_windows(
     parameters::IS.ForecastParameters,
-    ::Type{<:PSY.StaticTimeSeries},
-    windows,
+    forecast::PSY.AbstractDeterministic,
+    d::PSY.Component,
 )
-    (first_time, values) = only(windows)
     steps = div(parameters.horizon, parameters.resolution)
-    offset = IS.get_window_row_offset(parameters, first_time, length(values))
+    return map(IS.get_initial_times(forecast)) do start
+        values = convert(
+            Vector{Float64},
+            IS.get_time_series_values(d, forecast; start_time = start),
+        )
+        return (start, view(values, 1:steps))
+    end
+end
+
+function _model_status_windows(
+    parameters::IS.ForecastParameters,
+    ts::PSY.StaticTimeSeries,
+    d::PSY.Component,
+)
+    values = convert(Vector{Float64}, IS.get_time_series_values(d, ts))
+    steps = div(parameters.horizon, parameters.resolution)
+    offset =
+        IS.get_window_row_offset(parameters, IS.get_initial_timestamp(ts), length(values))
     starts = IS.get_initial_times(
         parameters.initial_timestamp,
         parameters.count,
@@ -1079,8 +1053,6 @@ function _read_status_series(
     haskey(ts_names, T) || return windows
     ts_name = ts_names[T]
     ts_type = get_default_time_series_type(container)
-    settings = get_settings(container)
-    resolution = IOM._to_is_resolution(get_resolution(settings))
     parameters = IOM.get_time_series_parameters(IOM.get_model_time_series(container))
     for d in devices
         PSY.has_time_series(d, ts_name) || continue
@@ -1100,15 +1072,8 @@ function _read_status_series(
                 commitment_mode to COMMITTED to apply it."
             continue
         end
-        series_type = IOM.model_series_type(ts_type, d, ts_name, resolution)
-        stored_windows = _status_series_windows(
-            series_type,
-            d,
-            ts_name,
-            resolution,
-            IOM._to_is_interval(series_type, get_interval(settings)),
-        )
-        device_windows = _model_status_windows(parameters, series_type, stored_windows)
+        series = IOM.get_model_series(container, d, ts_type, ts_name)
+        device_windows = _model_status_windows(parameters, series, d)
         for (start, values) in device_windows, (t, v) in enumerate(values)
             _is_status_value(T, v) ||
                 throw(_status_value_error(T, v, " for $name, window $start, step $t"))

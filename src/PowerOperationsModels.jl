@@ -205,6 +205,12 @@ import InfrastructureOptimizationModels:
 
 using InfrastructureOptimizationModels # TODO: use explicit imports.
 
+# IOM functions that POM calls but does not export.
+import InfrastructureOptimizationModels:
+    list_model_series_metadata,
+    get_model_series_metadata,
+    get_model_series_key
+
 # Cost expression and parameter types are imported explicitly so re-exports below are detected as
 # defined bindings in POM (Aqua.test_undefined_exports requirement).
 import InfrastructureOptimizationModels:

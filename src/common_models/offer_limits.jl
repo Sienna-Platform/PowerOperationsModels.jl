@@ -186,16 +186,8 @@ _links_message(d) =
 
 function _links_metadata(container::OptimizationContainer, d::PSY.Component)
     ts_type = get_default_time_series_type(container)
-    rows = list_model_series_metadata(container, d, ts_type, RESERVE_OFFER_LINKS_TS_NAME)
-    if isempty(rows) && IS.has_time_series(d, RESERVE_OFFER_LINKS_TS_NAME)
-        throw(
-            IS.ConflictingInputsError(
-                "$(PSY.get_name(d)) carries a $(RESERVE_OFFER_LINKS_TS_NAME) series, but " *
-                "not as $(_type_label(ts_type)), which is what this model reads.",
-            ),
-        )
-    end
-    return rows
+    return list_model_series_metadata(
+        container, d, ts_type, RESERVE_OFFER_LINKS_TS_NAME)
 end
 
 _has_offer_links(container::OptimizationContainer, d::PSY.Component) =

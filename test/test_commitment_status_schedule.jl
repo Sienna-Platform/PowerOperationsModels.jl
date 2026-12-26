@@ -383,8 +383,8 @@ end
             count = count,
             resolution = Hour(1),
         ),
-        SingleTimeSeries,
-        [(t0 - Hour(2), series)],
+        SingleTimeSeries("status", t0 - Hour(2), Hour(1), series),
+        ThermalStandard(nothing),
     )
     few, many = windows(10, Hour(1)), windows(100, Hour(1))
     @test Base.summarysize(many) - Base.summarysize(few) == 90 * sizeof(eltype(few))

@@ -70,25 +70,14 @@ end
 
 # The value at `time` of the `SingleTimeSeries` named `name` of `event`, read through the
 # container's reader at the container's resolution.
-_event_value_at(
+function _event_value_at(
     container::OptimizationContainer,
     event::PSY.Contingency,
     name::String,
     time::Dates.DateTime,
-) = _event_value_at(
-    IOM.get_time_series_reader!(container, IS.SingleTimeSeries, name),
-    event,
-    time,
 )
-
-function _event_value_at(
-    reader::IS.StaticTimeSeriesReader,
-    event::PSY.Contingency,
-    time::Dates.DateTime,
-)
-    IS.read_static_time_series_values!(reader, time)
-    index = IS.get_static_time_series_entry_index(reader, event)
-    return Float64(IS.get_static_time_series_value(reader, index))
+    reader = IOM.get_time_series_reader!(container, IS.SingleTimeSeries, name)
+    return Float64(only(IOM.read_time_series_values!(reader, event, time, 1)))
 end
 
 """
@@ -120,16 +109,13 @@ function outage_occurred(
     _has_timeseries_name(event_model, :outage_status) || error(
         "The event model for $(typeof(event)) has no :outage_status time series mapping",
     )
-    reader = IOM.get_time_series_reader!(
-        container,
-        IS.SingleTimeSeries,
-        _timeseries_name(event_model, :outage_status),
-    )
+    name = _timeseries_name(event_model, :outage_status)
+    reader = IOM.get_time_series_reader!(container, IS.SingleTimeSeries, name)
     grid = IS.get_static_time_series_reader_grid(reader)
     next_time = current_time + grid.resolution
     next_time > grid.initial_timestamp + (grid.length - 1) * grid.resolution &&
         return false
-    return !iszero(_event_value_at(reader, event, next_time))
+    return !iszero(_event_value_at(container, event, name, next_time))
 end
 
 function outage_occurred(

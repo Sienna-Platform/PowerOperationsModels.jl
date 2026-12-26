@@ -103,17 +103,7 @@ function _reserve_offer_max_tranches(
     service::PSY.Service,
 )
     name = PSY.get_name(service)
-    settings = get_settings(container)
-    resolution = get_resolution(settings)
-    series_type = IOM.model_series_type(
-        get_default_time_series_type(container), d, name, resolution)
-    ts = PSY.get_time_series(
-        series_type,
-        d,
-        name;
-        resolution = resolution,
-        interval = IOM._to_is_interval(series_type, get_interval(settings)),
-    )
+    ts = IOM.get_model_series(container, d, get_default_time_series_type(container), name)
     return IOM.get_max_tranches(_ordc_ts_data(ts))
 end
 
