@@ -366,63 +366,9 @@ end
 # The relaxation slack of a rating row built without slacks.
 struct NoRatingRowSlack end
 
-# The row's function is the flow expression without its constant, which moves into the set.
-# Without a slack the row shares the expression's terms; with one it gets its own copy.
-function _add_rating_row!(
-    model::JuMP.Model,
-    expression::JuMP.AffExpr,
-    ::NoRatingRowSlack,
-    ::Float64,
-    ::Type{S},
-    bound::Real,
-) where {S <: Union{JuMP.MOI.LessThan{Float64}, JuMP.MOI.GreaterThan{Float64}}}
-    row = JuMP.AffExpr(0.0, expression.terms)
-    return JuMP.add_constraint(
-        model,
-        JuMP.ScalarConstraint(row, S(Float64(bound) - JuMP.constant(expression))),
-    )
-end
-
-function _add_rating_row!(
-    model::JuMP.Model,
-    expression::JuMP.AffExpr,
-    slack::JuMP.VariableRef,
-    coefficient::Float64,
-    ::Type{S},
-    bound::Real,
-) where {S <: Union{JuMP.MOI.LessThan{Float64}, JuMP.MOI.GreaterThan{Float64}}}
-    row = JuMP.AffExpr(0.0, copy(expression.terms))
-    JuMP.add_to_expression!(row, coefficient, slack)
-    return JuMP.add_constraint(
-        model,
-        JuMP.ScalarConstraint(row, S(Float64(bound) - JuMP.constant(expression))),
-    )
-end
-
-# A bound held as JuMP parameters (recurrent solves without rebuilds) moves its terms into
-# the row, so parameter updates keep changing the limit.
-function _add_rating_row!(
-    model::JuMP.Model,
-    expression::JuMP.AffExpr,
-    slack::Union{NoRatingRowSlack, JuMP.VariableRef},
-    coefficient::Float64,
-    ::Type{S},
-    bound::JuMP.AffExpr,
-) where {S <: Union{JuMP.MOI.LessThan{Float64}, JuMP.MOI.GreaterThan{Float64}}}
-    row = JuMP.AffExpr(0.0, copy(expression.terms))
-    _add_slack_term!(row, slack, coefficient)
-    for (variable, value) in bound.terms
-        JuMP.add_to_expression!(row, -value, variable)
-    end
-    return JuMP.add_constraint(
-        model,
-        JuMP.ScalarConstraint(row, S(JuMP.constant(bound) - JuMP.constant(expression))),
-    )
-end
-
-_add_slack_term!(row::JuMP.AffExpr, ::NoRatingRowSlack, ::Float64) = row
-_add_slack_term!(row::JuMP.AffExpr, slack::JuMP.VariableRef, coefficient::Float64) =
-    JuMP.add_to_expression!(row, coefficient, slack)
+# The relaxation slack of a row as a term of `add_bound_constraint!`.
+_slack_terms(::NoRatingRowSlack, ::Float64) = ()
+_slack_terms(slack::JuMP.VariableRef, coefficient::Float64) = (slack => coefficient,)
 
 # Upper bound of the rating rows at every step in `applies`: the post-contingency rating of
 # the entry in service, read from the rating parameter, times the entry's share `shares` of
@@ -557,12 +503,13 @@ function _add_rating_rows!(
         upper_slack, lower_slack =
             _rating_row_slacks(slacks, container, V, outage_id, name, t)
         upper, lower = _row_bounds(bounds, t)
-        con_ub[outage_id, name, t] = _add_rating_row!(
-            jump_model, expression, upper_slack, -1.0, JuMP.MOI.LessThan{Float64}, upper,
+        con_ub[outage_id, name, t] = add_bound_constraint!(
+            jump_model, expression, JuMP.MOI.LessThan{Float64}, upper,
+            _slack_terms(upper_slack, -1.0)...,
         )
-        con_lb[outage_id, name, t] = _add_rating_row!(
-            jump_model, expression, lower_slack, 1.0, JuMP.MOI.GreaterThan{Float64},
-            lower,
+        con_lb[outage_id, name, t] = add_bound_constraint!(
+            jump_model, expression, JuMP.MOI.GreaterThan{Float64}, lower,
+            _slack_terms(lower_slack, 1.0)...,
         )
     end
     return

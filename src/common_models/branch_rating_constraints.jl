@@ -39,8 +39,8 @@ function add_parameterized_rating_constraints!(
 )
     jump_model = get_jump_model(container)
     for t in get_time_steps(container)
-        con_ub[name, t] = JuMP.@constraint(jump_model, flow[name, t] <= ratings[t])
-        con_lb[name, t] = JuMP.@constraint(jump_model, flow[name, t] >= -ratings[t])
+        con_ub[name, t] = _add_upper_rating_row!(jump_model, flow[name, t], ratings[t])
+        con_lb[name, t] = _add_lower_rating_row!(jump_model, flow[name, t], ratings[t])
     end
     return
 end
@@ -64,3 +64,15 @@ function add_parameterized_rating_constraints!(
     end
     return
 end
+
+# A number rating can share the terms of the flow. A parameter rating adds a term to each
+# row: there, a copy of the terms needs more memory than `@constraint`.
+_add_upper_rating_row!(model::JuMP.Model, flow, rating::Float64) =
+    add_bound_constraint!(model, flow, JuMP.MOI.LessThan{Float64}, rating)
+_add_upper_rating_row!(model::JuMP.Model, flow, rating::JuMP.AffExpr) =
+    JuMP.@constraint(model, flow <= rating)
+
+_add_lower_rating_row!(model::JuMP.Model, flow, rating::Float64) =
+    add_bound_constraint!(model, flow, JuMP.MOI.GreaterThan{Float64}, -rating)
+_add_lower_rating_row!(model::JuMP.Model, flow, rating::JuMP.AffExpr) =
+    JuMP.@constraint(model, flow >= -rating)

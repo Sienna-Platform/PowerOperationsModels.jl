@@ -671,19 +671,27 @@ function _add_flow_rate_constraint!(
         slack_lb = get_variable(container, FlowActivePowerSlackLowerBound, T)[name, :]
     end
     step_limits = _step_flow_limits(rep, ts, time_steps, device_model)
+    jump_model = get_jump_model(container)
     for t in time_steps
         limits = _at(step_limits, t)
+        flow = var[name, t]
         if use_slacks
-            ub_lhs = var[name, t] - slack_ub[t]
-            lb_lhs = var[name, t] + slack_lb[t]
+            con_ub[name, t] = add_bound_constraint!(
+                jump_model, flow, JuMP.MOI.LessThan{Float64}, limits.max,
+                slack_ub[t] => -1.0,
+            )
+            con_lb[name, t] = add_bound_constraint!(
+                jump_model, flow, JuMP.MOI.GreaterThan{Float64}, limits.min,
+                slack_lb[t] => 1.0,
+            )
         else
-            ub_lhs = var[name, t]
-            lb_lhs = var[name, t]
+            con_ub[name, t] = add_bound_constraint!(
+                jump_model, flow, JuMP.MOI.LessThan{Float64}, limits.max,
+            )
+            con_lb[name, t] = add_bound_constraint!(
+                jump_model, flow, JuMP.MOI.GreaterThan{Float64}, limits.min,
+            )
         end
-        con_ub[name, t] =
-            JuMP.@constraint(get_jump_model(container), ub_lhs <= limits.max)
-        con_lb[name, t] =
-            JuMP.@constraint(get_jump_model(container), lb_lhs >= limits.min)
     end
     return
 end

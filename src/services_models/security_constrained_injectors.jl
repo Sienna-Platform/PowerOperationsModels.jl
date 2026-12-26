@@ -1283,10 +1283,12 @@ function _add_post_contingency_flow_constraints!(
                             f + slack_lb[entry_name, outage_id, t] >= lims.min
                         )
                     else
-                        cons_ub[entry_name, outage_id, t] =
-                            JuMP.@constraint(jump_model, f <= lims.max)
-                        cons_lb[entry_name, outage_id, t] =
-                            JuMP.@constraint(jump_model, f >= lims.min)
+                        cons_ub[entry_name, outage_id, t] = add_bound_constraint!(
+                            jump_model, f, JuMP.MOI.LessThan{Float64}, lims.max,
+                        )
+                        cons_lb[entry_name, outage_id, t] = add_bound_constraint!(
+                            jump_model, f, JuMP.MOI.GreaterThan{Float64}, lims.min,
+                        )
                     end
                 end
             end
