@@ -15,74 +15,33 @@ function _add_net_interchange_parameters!(
     sys::PSY.System,
     network_model::NetworkModel{<:Union{AreaBalanceNetwork, AreaPTDFNetwork}},
 )
-    ts_type = get_default_time_series_type(container)
     areas = filter(
         a -> has_model_series(container, a, SCHEDULED_NET_INTERCHANGE_TS_NAME),
         collect(get_available_components(network_model, PSY.Area, sys)),
     )
     isempty(areas) && return
-    _add_net_interchange_series_parameter!(container, areas, ts_type)
+    # An area has no formulation.
+    factors = [
+        time_series_unit_factor(
+            ScheduledNetInterchangeParameter,
+            area,
+            Nothing,
+            get_model_series_metadata(container, area, SCHEDULED_NET_INTERCHANGE_TS_NAME),
+        ) for area in areas
+    ]
+    add_time_series_parameters!(
+        container,
+        ScheduledNetInterchangeParameter,
+        PSY.Area,
+        SCHEDULED_NET_INTERCHANGE_TS_NAME,
+        areas,
+        factors,
+    )
     return
 end
 
 time_series_quantity(::Type{ScheduledNetInterchangeParameter}, ::PSY.Area, ::Type) =
     :ActivePower
-
-function _add_net_interchange_series_parameter!(
-    container::OptimizationContainer,
-    areas::Vector{PSY.Area},
-    ::Type{V},
-) where {V <: Union{PSY.AbstractDeterministic, PSY.StaticTimeSeries}}
-    time_steps = get_time_steps(container)
-    ts_name = SCHEDULED_NET_INTERCHANGE_TS_NAME
-    area_names = String[]
-    area_ts_hashes = String[]
-    initial_values = Dict{String, AbstractArray}()
-    for area in areas
-        md = get_model_series_metadata(container, area, ts_name)
-        ts_hash = get_model_series_key(container, md)
-        push!(area_names, PSY.get_name(area))
-        push!(area_ts_hashes, ts_hash)
-        if !haskey(initial_values, ts_hash)
-            initial_values[ts_hash] =
-                IOM.get_time_series_initial_values!(container, V, area, ts_name)
-        end
-    end
-
-    param_container = add_time_series_parameter_container!(
-        container,
-        ScheduledNetInterchangeParameter,
-        PSY.Area,
-        V,
-        ts_name,
-        collect(keys(initial_values)),
-        area_names,
-        (),
-        time_steps,
-    )
-    jump_model = get_jump_model(container)
-    parent_param = IOM.get_parameter_array_data(param_container)
-    param_instance = ScheduledNetInterchangeParameter()
-    for (i, (_, raw_ts_vals)) in enumerate(initial_values)
-        ts_vals = IOM.unwrap_for_param.((param_instance,), raw_ts_vals, ((),))
-        _set_parameter_series!(parent_param, jump_model, ts_vals, i, time_steps)
-    end
-    parent_mult = IOM.get_multiplier_array_data(param_container)
-    for (i, area) in enumerate(areas)
-        name = PSY.get_name(area)
-        md = get_model_series_metadata(container, area, ts_name)
-        # An area has no formulation.
-        factor =
-            time_series_unit_factor(ScheduledNetInterchangeParameter, area, Nothing, md)
-        IOM._set_multiplier_at!(parent_mult, factor, i)
-        IOM.add_component_name!(
-            IOM.get_attributes(param_container),
-            name,
-            area_ts_hashes[i],
-        )
-    end
-    return
-end
 
 # ---- Model stage: constraint ----
 

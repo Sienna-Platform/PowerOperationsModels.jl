@@ -43,19 +43,15 @@ function _add_parameters!(
         PSY.get_name.(devices),
         time_steps,
     )
-    jump_model = get_jump_model(container)
-    parent_mult = IOM.get_multiplier_array_data(parameter_container)
-    parent_param = IOM.get_parameter_array_data(parameter_container)
     for (i, d) in enumerate(devices)
-        ini_val = get_initial_parameter_value(T, d, event_model)
-        IOM._set_multiplier_at!(
-            parent_mult,
-            get_parameter_multiplier(T, d, event_model),
+        set_parameter_row!(
+            container,
+            T,
+            parameter_container,
             i,
+            get_initial_parameter_value(T, d, event_model),
+            get_parameter_multiplier(T, d, event_model),
         )
-        for t in time_steps
-            IOM._set_parameter_at!(parent_param, jump_model, ini_val, i, t)
-        end
     end
     return
 end

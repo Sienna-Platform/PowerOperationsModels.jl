@@ -740,6 +740,7 @@ function _check_lhs_time_series_types(
     for (P, ts_name) in get_time_series_names(component_model)
         P <: LeftHandSideTimeSeriesParameter || continue
         for component in get_available_components(component_model, system)
+            # Called for the error: it throws if the model cannot read the stored series.
             has_model_series(container, component, ts_name)
         end
     end

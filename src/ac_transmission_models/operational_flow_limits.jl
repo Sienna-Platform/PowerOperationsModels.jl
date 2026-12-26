@@ -549,15 +549,30 @@ _operational_parameter(::IOM.ToFrom) = ToFromFlowLimitParameter
 _operational_direction(::Type{FromToFlowLimitParameter}) = IOM.FromTo()
 _operational_direction(::Type{ToFromFlowLimitParameter}) = IOM.ToFrom()
 
-_validate_branch_parameter_values(::Type{<:TimeSeriesParameter}, ::Type, ::String, _) =
-    nothing
+_validate_branch_series(
+    ::OptimizationContainer,
+    ::Type{<:TimeSeriesParameter},
+    ::Type,
+    ::String,
+    member,
+    ::String,
+) = nothing
 
-function _validate_branch_parameter_values(
+# Only the limit parameters read the window for a check.
+function _validate_branch_series(
+    container::OptimizationContainer,
     ::Type{P},
     ::Type{D},
     name::String,
-    values::AbstractVector{Float64},
+    member,
+    ts_name::String,
 ) where {P <: Union{FromToFlowLimitParameter, ToFromFlowLimitParameter}, D}
+    values = IOM.get_time_series_initial_values!(
+        container,
+        get_default_time_series_type(container),
+        member,
+        ts_name,
+    )
     IOM.validate_directional_limit_values(D, name, _operational_direction(P), values)
     return
 end

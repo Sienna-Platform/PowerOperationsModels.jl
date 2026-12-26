@@ -120,13 +120,8 @@ function _add_reserve_offer_parameter!(
     param_container = add_cost_function_parameter_container!(
         container, P, U, (PiecewiseLinearBlockReserveOffer,), names, tranche_axis,
         time_steps; meta = service_name)
-    jump_model = get_jump_model(container)
-    parent_param = IOM.get_parameter_array_data(param_container)
-    parent_mult = IOM.get_multiplier_array_data(param_container)
     for (i, s) in enumerate(series)
-        values = IOM.unwrap_for_param.((P(),), s, ((tranche_axis,),))
-        _set_parameter_series!(parent_param, jump_model, values, i, time_steps)
-        IOM._set_multiplier_at!(parent_mult, 1.0, i)
+        set_parameter_row!(container, P, param_container, i, s, 1.0)
     end
     return
 end

@@ -173,23 +173,6 @@ function _add_parameters!(
 end
 
 #################################################################################
-# Helpers for _add_time_series_parameters!
-#################################################################################
-
-# Extends `size` to tuples, treating them like scalars
-_size_wrapper(elem) = size(elem)
-_size_wrapper(::Tuple) = ()
-
-# Function barrier. Julia specializes this method on the runtime type of `series`, so each
-# `_set_parameter_at!` call dispatches statically.
-function _set_parameter_series!(parent_param, jump_model, series, i, time_steps)
-    for t in time_steps
-        IOM._set_parameter_at!(parent_param, jump_model, series[t], i, t)
-    end
-    return
-end
-
-#################################################################################
 # _add_time_series_parameters! — main workhorse
 #################################################################################
 
@@ -204,49 +187,34 @@ function _add_time_series_parameters!(
     U <: Vector{D},
     W <: AbstractDeviceFormulation,
 }
-    ts_type = get_default_time_series_type(container)
-    if !(ts_type <: Union{PSY.AbstractDeterministic, PSY.StaticTimeSeries})
-        error("add_parameters! for TimeSeriesParameter is not compatible with $ts_type")
-    end
-
-    time_steps = get_time_steps(container)
     ts_name = _get_time_series_name(T, first(devices), model)
 
-    device_names = String[]
     devices_with_time_series = D[]
-    initial_values = Dict{String, AbstractArray}()
-    device_metadata = IS.TimeSeriesMetadata[]
-    device_ts_hashes = String[]
+    multipliers = Float64[]
 
-    @debug "adding" T D ts_name ts_type _group = IOM.LOG_GROUP_OPTIMIZATION_CONTAINER
+    @debug "adding" T D ts_name _group = IOM.LOG_GROUP_OPTIMIZATION_CONTAINER
     has_static_devices = false
 
-    # Devices that share a stored array share a key, so the parameter rows dedupe on it.
     for device::D in devices
         device_name = PSY.get_name(device)
-        if !has_model_series(container, device, ts_name)
+        rows = list_model_series_metadata(container, device, ts_name)
+        if isempty(rows)
             @debug "Time series $(ts_name) for $D, $device_name not found. Skipping parameter addition for this device."
             continue
         end
-        md = get_model_series_metadata(container, device, ts_name)
-        ts_hash = get_model_series_key(container, md)
+        # `add_time_series_parameters!` rejects rows that give different values.
+        md = first(rows)
         if _uses_static_value(T, device, W, md)
             @warn "$(nameof(D)) $device_name has max_active_power = 0, so $(nameof(T)) \
                    does not read its $ts_name series and uses the static value instead."
             has_static_devices = true
             continue
         end
-        push!(device_names, device_name)
         push!(devices_with_time_series, device)
-        push!(device_metadata, md)
-        push!(device_ts_hashes, ts_hash)
-        if !(ts_hash in keys(initial_values))
-            initial_values[ts_hash] =
-                IOM.get_time_series_initial_values!(container, ts_type, device, ts_name)
-        end
+        push!(multipliers, time_series_multiplier(T, device, W, md))
     end
 
-    if isempty(device_names)
+    if isempty(devices_with_time_series)
         # Every device with the series uses its static value, so there is no parameter.
         has_static_devices && return
         error(
@@ -254,42 +222,21 @@ function _add_time_series_parameters!(
         )
     end
 
-    additional_axes =
-        calc_additional_axes(container, param, devices_with_time_series, model)
-    param_container = add_time_series_parameter_container!(
+    add_time_series_parameters!(
         container,
         T,
         D,
-        ts_type,
         ts_name,
-        collect(keys(initial_values)),
-        device_names,
-        additional_axes,
-        time_steps,
+        devices_with_time_series,
+        multipliers;
+        additional_axes = calc_additional_axes(
+            container,
+            param,
+            devices_with_time_series,
+            model,
+        ),
+        subsystem = IOM.get_subsystem(model),
     )
-    IOM.set_subsystem!(IOM.get_attributes(param_container), IOM.get_subsystem(model))
-
-    jump_model = get_jump_model(container)
-    param_instance = T()
-    parent_param = IOM.get_parameter_array_data(param_container)
-    for (i, (ts_hash, raw_ts_vals)) in enumerate(initial_values)
-        ts_vals = IOM.unwrap_for_param.((param_instance,), raw_ts_vals, (additional_axes,))
-        @assert all(_size_wrapper.(ts_vals) .== (length.(additional_axes),))
-
-        _set_parameter_series!(parent_param, jump_model, ts_vals, i, time_steps)
-    end
-
-    parent_mult = IOM.get_multiplier_array_data(param_container)
-    for (i, device) in enumerate(devices_with_time_series)
-        multiplier = time_series_multiplier(T, device, W, device_metadata[i])
-        device_name = PSY.get_name(device)
-        IOM._set_multiplier_at!(parent_mult, multiplier, i)
-        IOM.add_component_name!(
-            IOM.get_attributes(param_container),
-            device_name,
-            device_ts_hashes[i],
-        )
-    end
     return
 end
 
@@ -310,128 +257,58 @@ function _add_time_series_parameters!(
     W <: AbstractDeviceFormulation,
 }
     ts_type = get_default_time_series_type(container)
-    if !(ts_type <: Union{PSY.AbstractDeterministic, PSY.StaticTimeSeries})
-        error("add_parameters! for TimeSeriesParameter is not compatible with $ts_type")
-    end
-    time_steps = get_time_steps(container)
-
     catalog = get_branch_catalog(network_model)
-    reduced_branch_tracker = get_reduced_branch_tracker(network_model)
-
     # TODO: Temporary workaround to get the name where we assume all the names are the same across devices.
     ts_name = _get_time_series_name(T, first(devices), model)
-    device_name_axis, ts_hash_axis =
-        get_branch_argument_parameter_axes(container, catalog, devices, ts_type, ts_name)
-    if isempty(device_name_axis)
+
+    # One row per arc name, read from the arc member that has the series.
+    names = String[]
+    members = IS.InfrastructureSystemsComponent[]
+    multipliers = Float64[]
+    arc_maps = PNM.get_name_to_arc_maps(catalog)
+    if haskey(arc_maps, D)
+        for (name, arc) in arc_maps[D]
+            reduction_entry = PNM.get_reduction_entry(catalog, arc)
+            member = get_branch_with_time_series(reduction_entry, ts_type, ts_name)
+            if member === nothing
+                continue
+            end
+            _validate_branch_series(container, T, D, name, member, ts_name)
+            # `_resolve_branch_multiplier` converts the member's series to system base and,
+            # on a reduced arc, scales it by the ratio of the arc's static rating to the
+            # member's (see `AC_branches.jl`). A reduced arc can take the series of one
+            # member only, because the arc rating has no rule yet for combining several.
+            series_members = _series_member_names(reduction_entry, ts_type, ts_name)
+            if length(series_members) > 1
+                error(
+                    "Branch $name ($(nameof(typeof(reduction_entry)))) has the $ts_name " *
+                    "series on members $(join(series_members, ", ")) for $T. A reduced " *
+                    "arc supports the series of one member.",
+                )
+            end
+            md = get_model_series_metadata(container, member, ts_name)
+            push!(names, name)
+            push!(members, member)
+            push!(
+                multipliers,
+                _resolve_branch_multiplier(T, reduction_entry, W, model, member, md),
+            )
+        end
+    end
+    if isempty(names)
         @info "No devices with time series $ts_name found for $D devices. Skipping parameter addition."
         return
     end
-    # name -> data hash cache built from the axis pair so the per-branch loop below
-    # doesn't re-query the store catalog for each branch.
-    branch_ts_hashes = Dict{String, String}(zip(device_name_axis, ts_hash_axis))
-    additional_axes = ()
-    param_container = add_time_series_parameter_container!(
+    add_time_series_parameters!(
         container,
         T,
         D,
-        ts_type,
         ts_name,
-        # Branches can share one stored array, so the hash axis is deduplicated; the
-        # per-branch row lookups below already key by hash and name separately.
-        unique(ts_hash_axis),
-        device_name_axis,
-        additional_axes,
-        time_steps,
+        members,
+        multipliers;
+        names = names,
+        subsystem = IOM.get_subsystem(model),
     )
-    IOM.set_subsystem!(IOM.get_attributes(param_container), IOM.get_subsystem(model))
-    param_instance = T()
-    jump_model = get_jump_model(container)
-    parent_param = IOM.get_parameter_array_data(param_container)
-    parent_mult = IOM.get_multiplier_array_data(param_container)
-    # The param array's first axis is `ts_hash_axis` (content-hash-keyed) while the
-    # multiplier array's first axis is `device_name_axis` (name-keyed); we need two
-    # separate row lookups so parallel branches sharing an array still write their
-    # multiplier to the correct (per-branch-name) row.
-    param_lookup = get_parameter_array(param_container).lookup[1]
-    mult_lookup = get_multiplier_array(param_container).lookup[1]
-    for (name, arc) in PNM.get_name_to_arc_map(catalog, D)
-        reduction_entry = PNM.get_reduction_entry(catalog, arc)
-        device_with_time_series =
-            get_branch_with_time_series(reduction_entry, ts_type, ts_name)
-        if device_with_time_series === nothing
-            continue
-        end
-        ts_hash = branch_ts_hashes[name]
-        i_param = param_lookup[ts_hash]
-        i_mult = mult_lookup[name]
-
-        has_entry, tracker_container = search_for_reduced_branch_parameter!(
-            reduced_branch_tracker,
-            arc,
-            T,
-        )
-
-        if has_entry
-            @assert !isempty(tracker_container) name arc reduction
-        else
-            raw_ts_vals = IOM.get_time_series_initial_values!(
-                container, ts_type, device_with_time_series, ts_name)
-            ts_vals =
-                IOM.unwrap_for_param.((param_instance,), raw_ts_vals, (additional_axes,))
-            @assert all(_size_wrapper.(ts_vals) .== (length.(additional_axes),))
-            _validate_branch_parameter_values(T, D, name, ts_vals)
-        end
-        # `_resolve_branch_multiplier` converts the member's series to system base and,
-        # on a reduced arc, scales it by the ratio of the arc's static rating to the
-        # member's (see `AC_branches.jl`). A reduced arc can take the series of one
-        # member only, because the arc rating has no rule yet for combining several.
-        series_members = _series_member_names(reduction_entry, ts_type, ts_name)
-        if length(series_members) > 1
-            error(
-                "Branch $name ($(nameof(typeof(reduction_entry)))) has the $ts_name " *
-                "series on members $(join(series_members, ", ")) for $T. A reduced arc " *
-                "supports the series of one member.",
-            )
-        end
-        md = get_model_series_metadata(container, device_with_time_series, ts_name)
-        multiplier = _resolve_branch_multiplier(
-            T,
-            reduction_entry,
-            W,
-            model,
-            device_with_time_series,
-            md,
-        )
-        IOM._set_multiplier_at!(parent_mult, multiplier, i_mult)
-        if has_entry
-            # Reuse the value (Float64) or VariableRef stored by the first branch
-            # type that processed this arc.
-            _set_parameter_series!(
-                parent_param,
-                jump_model,
-                tracker_container,
-                i_param,
-                time_steps,
-            )
-        else
-            _set_parameter_series!(parent_param, jump_model, ts_vals, i_param, time_steps)
-            # For non-recurrent builds, store the raw float in the tracker; for
-            # recurrent builds (JuMP parameters), read back the VariableRef the
-            # fast-path setter just created so parallel branch types share it.
-            for t in time_steps
-                if built_for_recurrent_solves(container)
-                    tracker_container[t] = parent_param[i_param, t]
-                else
-                    tracker_container[t] = ts_vals[t]
-                end
-            end
-        end
-        IOM.add_component_name!(
-            IOM.get_attributes(param_container),
-            name,
-            ts_hash,
-        )
-    end
     return
 end
 
@@ -710,11 +587,6 @@ function _add_objective_function_parameters!(
 ) where {T <: ObjectiveFunctionParameter, V, W}
     D = eltype(devices)
     ts_type = get_default_time_series_type(container)
-    if !(ts_type <: Union{PSY.AbstractDeterministic, PSY.StaticTimeSeries})
-        error(
-            "add_parameters! for ObjectiveFunctionParameter is not compatible with $ts_type",
-        )
-    end
     time_steps = get_time_steps(container)
 
     ts_names = String[]
@@ -733,7 +605,6 @@ function _add_objective_function_parameters!(
     if isempty(active_devices)
         return
     end
-    jump_model = get_jump_model(container)
 
     additional_axes = _calc_additional_axes(container, T, active_devices, model)
     param_container = add_cost_function_parameter_container!(
@@ -750,23 +621,15 @@ function _add_objective_function_parameters!(
         meta = meta,
     )
 
-    param_instance = T()
-    parent_param = IOM.get_parameter_array_data(param_container)
-    parent_mult = IOM.get_multiplier_array_data(param_container)
-    for (i, (ts_name, device_name, device)) in
-        enumerate(zip(ts_names, device_names, active_devices))
-        raw_ts_vals =
-            _initial_cost_parameter_values(T, container, ts_type, device, ts_name)
-        ts_vals = IOM.unwrap_for_param.((param_instance,), raw_ts_vals, (additional_axes,))
-        @assert all(_size_wrapper.(ts_vals) .== (length.(additional_axes),))
-        # PWL/cost-function path: parameter values from `unwrap_for_param` are
-        # tuples-of-floats, while the multiplier itself is a scalar Float64.
-        IOM._set_multiplier_at!(
-            parent_mult,
-            get_multiplier_value(T, device, W),
+    for (i, (ts_name, device)) in enumerate(zip(ts_names, active_devices))
+        set_parameter_row!(
+            container,
+            T,
+            param_container,
             i,
+            _initial_cost_parameter_values(T, container, ts_type, device, ts_name),
+            get_multiplier_value(T, device, W),
         )
-        _set_parameter_series!(parent_param, jump_model, ts_vals, i, time_steps)
     end
     return
 end
@@ -850,162 +713,80 @@ function _add_parameters!(
     V <: PSY.Service,
     W <: AbstractServiceFormulation,
 }
-    ts_type = get_default_time_series_type(container)
-    if !(ts_type <: Union{PSY.AbstractDeterministic, PSY.StaticTimeSeries})
-        error("add_parameters! for TimeSeriesParameter is not compatible with $ts_type")
-    end
     ts_name = get_time_series_names(model)[T]
-    time_steps = get_time_steps(container)
-    names = [PSY.get_name(s) for s in services]
-
-    # Services can share one stored array, so the hash parameter axis is deduplicated while
-    # the multiplier axis stays one row per service, joined by the hash of each service.
-    service_ts_hashes = String[]
-    initial_values = Dict{String, AbstractArray}()
-    for service in services
-        md = get_model_series_metadata(container, service, ts_name)
-        ts_hash = get_model_series_key(container, md)
-        push!(service_ts_hashes, ts_hash)
-        if !haskey(initial_values, ts_hash)
-            initial_values[ts_hash] =
-                IOM.get_time_series_initial_values!(container, ts_type, service, ts_name)
-        end
-    end
-
-    hash_axis = collect(keys(initial_values))
-    additional_axes = calc_additional_axes(container, T, services, model)
+    multipliers = [
+        time_series_multiplier(
+            T,
+            service,
+            W,
+            get_model_series_metadata(container, service, ts_name),
+        ) for service in services
+    ]
     # Key the container by the MODEL's component type `V`, not the element type `U`: readers
     # fetch with `SR` from the `ServiceModel`, and the two diverge when the model is declared
     # with a broader type (e.g. `ServiceModel{OnlineReserve, ...}` covering both directions).
-    parameter_container = IOM.add_time_series_parameter_container!(
+    add_time_series_parameters!(
         container,
         T,
         V,
-        ts_type,
         ts_name,
-        hash_axis,
-        names,
-        additional_axes,
-        time_steps,
+        services,
+        multipliers;
+        additional_axes = calc_additional_axes(container, T, services, model),
+        subsystem = IOM.get_subsystem(model),
     )
-    IOM.set_subsystem!(IOM.get_attributes(parameter_container), IOM.get_subsystem(model))
-    jump_model = get_jump_model(container)
-    attributes = IOM.get_attributes(parameter_container)
-    parent_param = IOM.get_parameter_array_data(parameter_container)
-    parent_mult = IOM.get_multiplier_array_data(parameter_container)
-
-    # Parameter rows follow `hash_axis`, multiplier rows follow `names`; the two differ in
-    # length when services share a series.
-    for (i, ts_hash) in enumerate(hash_axis)
-        _set_parameter_series!(
-            parent_param,
-            jump_model,
-            initial_values[ts_hash],
-            i,
-            time_steps,
-        )
-    end
-    for (i, service) in enumerate(services)
-        name = names[i]
-        md = get_model_series_metadata(container, service, ts_name)
-        IOM._set_multiplier_at!(parent_mult, time_series_multiplier(T, service, W, md), i)
-        IOM.add_component_name!(attributes, name, service_ts_hashes[i])
-    end
     return
 end
 
 #################################################################################
-# _add_parameters! for VariableValueParameter
+# _add_parameters! for scalar parameters
 #################################################################################
 
-function _add_parameters!(
+# One row for each device: the value from `initial_value` at every time step.
+function _add_scalar_parameters!(
+    initial_value::F,
     container::OptimizationContainer,
     ::Type{T},
-    key::VariableKey{U, D},
-    model::DeviceModel{D, W},
-    devices::V,
-) where {
-    T <: VariableValueParameter,
-    U <: VariableType,
-    V <: Vector{D},
-    W <: AbstractDeviceFormulation,
-} where {D <: PSY.Component}
-    @debug "adding" T D U _group = IOM.LOG_GROUP_OPTIMIZATION_CONTAINER
-    names = [PSY.get_name(device) for device in devices]
-    time_steps = get_time_steps(container)
-    parameter_container =
-        add_variable_value_parameter_container!(container, T, D, key, names, time_steps)
-    jump_model = get_jump_model(container)
-    parent_mult = IOM.get_multiplier_array_data(parameter_container)
-    parent_param = IOM.get_parameter_array_data(parameter_container)
+    source_key::OptimizationContainerKey,
+    devices::Vector{D},
+    ::Type{W};
+    meta = IOM.CONTAINER_KEY_EMPTY_META,
+) where {F, T <: VariableValueParameter, D <: PSY.Component, W}
+    parameter_container = add_variable_value_parameter_container!(
+        container,
+        T,
+        D,
+        source_key,
+        PSY.get_name.(devices),
+        get_time_steps(container);
+        meta = meta,
+    )
     for (i, d) in enumerate(devices)
-        IOM._set_multiplier_at!(
-            parent_mult,
-            get_parameter_multiplier(T, d, W),
+        set_parameter_row!(
+            container,
+            T,
+            parameter_container,
             i,
+            initial_value(d),
+            get_parameter_multiplier(T, d, W),
         )
-        if get_variable_warm_start_value(U, d, W) === nothing
-            inital_parameter_value = 0.0
-        else
-            inital_parameter_value = get_variable_warm_start_value(U, d, W)
-        end
-        for t in time_steps
-            IOM._set_parameter_at!(parent_param, jump_model, inital_parameter_value, i, t)
-        end
     end
     return
 end
 
-#################################################################################
-# _add_parameters! for OnStatusParameter (ThermalGen-specific)
-#################################################################################
-
-function _add_parameters!(
-    container::OptimizationContainer,
+# The value of a parameter before a simulation writes it.
+_initial_source_value(
+    ::Type{<:VariableValueParameter},
+    ::VariableKey{U},
+    d::PSY.Component,
+    ::Type{W},
+) where {U, W} = something(get_variable_warm_start_value(U, d, W), 0.0)
+_initial_source_value(
     ::Type{T},
-    key::VariableKey{U, D},
-    model::DeviceModel{D, W},
-    devices::V,
-) where {
-    T <: OnStatusParameter,
-    U <: OnVariable,
-    V <: Vector{D},
-    W <: AbstractThermalFormulation,
-} where {D <: PSY.ThermalGen}
-    @debug "adding" T D U _group = IOM.LOG_GROUP_OPTIMIZATION_CONTAINER
-    names = [PSY.get_name(d) for d in devices if !is_must_run(d)]
-    time_steps = get_time_steps(container)
-    parameter_container =
-        add_variable_value_parameter_container!(container, T, D, key, names, time_steps)
-    jump_model = get_jump_model(container)
-    parent_mult = IOM.get_multiplier_array_data(parameter_container)
-    parent_param = IOM.get_parameter_array_data(parameter_container)
-    i = 0
-    for d in devices
-        if is_must_run(d)
-            continue
-        end
-        i += 1
-        IOM._set_multiplier_at!(
-            parent_mult,
-            get_parameter_multiplier(T, d, W),
-            i,
-        )
-        if get_variable_warm_start_value(U, d, W) === nothing
-            inital_parameter_value = 0.0
-        else
-            inital_parameter_value = get_variable_warm_start_value(U, d, W)
-        end
-        for t in time_steps
-            IOM._set_parameter_at!(parent_param, jump_model, inital_parameter_value, i, t)
-        end
-    end
-    return
-end
-
-#################################################################################
-# _add_parameters! for FixValueParameter
-#################################################################################
+    ::AuxVarKey,
+    d::PSY.Component,
+    ::Type{W},
+) where {T <: VariableValueParameter, W} = get_initial_parameter_value(T, d, W)
 
 # Meta for the containers a `FixValueFeedforward` builds: its `FixValueParameter` (from the
 # source key) and each `FeedforwardFixValueConstraint` (from an affected key). It carries the
@@ -1019,136 +800,42 @@ function _fix_value_container_meta(key::OptimizationContainerKey)
     return "$(type_name)_$(key.meta)"
 end
 
-function _add_parameters!(
-    container::OptimizationContainer,
-    ::Type{T},
-    key::VariableKey{U, D},
-    model::DeviceModel{D, W},
-    devices::V,
-) where {
-    T <: FixValueParameter,
-    U <: VariableType,
-    V <: Vector{D},
-    W <: AbstractDeviceFormulation,
-} where {D <: PSY.Component}
-    @debug "adding" T D U _group = IOM.LOG_GROUP_OPTIMIZATION_CONTAINER
-    names = [PSY.get_name(device) for device in devices]
-    time_steps = get_time_steps(container)
-    parameter_container =
-        add_variable_value_parameter_container!(
-            container,
-            T,
-            D,
-            key,
-            names,
-            time_steps;
-            meta = _fix_value_container_meta(key),
-        )
-    jump_model = get_jump_model(container)
-    parent_mult = IOM.get_multiplier_array_data(parameter_container)
-    parent_param = IOM.get_parameter_array_data(parameter_container)
-    for (i, d) in enumerate(devices)
-        IOM._set_multiplier_at!(
-            parent_mult,
-            get_parameter_multiplier(T, d, W),
-            i,
-        )
-        if get_variable_warm_start_value(U, d, W) === nothing
-            inital_parameter_value = 0.0
-        else
-            inital_parameter_value = get_variable_warm_start_value(U, d, W)
-        end
-        for t in time_steps
-            IOM._set_parameter_at!(parent_param, jump_model, inital_parameter_value, i, t)
-        end
-    end
-    return
-end
+_source_parameter_meta(::Type{<:VariableValueParameter}, ::OptimizationContainerKey) =
+    IOM.CONTAINER_KEY_EMPTY_META
+_source_parameter_meta(::Type{<:FixValueParameter}, key::OptimizationContainerKey) =
+    _fix_value_container_meta(key)
 
-# Shared by the `FixValueParameter` and generic `VariableValueParameter` `AuxVarKey`
-# methods below: builds the parameter container and populates its multiplier/initial-value
-# arrays. `meta` differs only for `FixValueParameter` (see that method for why).
-function _add_auxvar_parameter!(
-    container::OptimizationContainer,
-    ::Type{T},
-    key::AuxVarKey{U, D},
-    devices::V,
-    ::Type{W},
-    meta,
-) where {
-    T <: VariableValueParameter,
-    U <: AuxVariableType,
-    V <: Vector{D},
-    W <: AbstractDeviceFormulation,
-} where {D <: PSY.Component}
-    names = [PSY.get_name(device) for device in devices]
-    time_steps = get_time_steps(container)
-    parameter_container =
-        add_variable_value_parameter_container!(
-            container,
-            T,
-            D,
-            key,
-            names,
-            time_steps;
-            meta = meta,
-        )
-    jump_model = get_jump_model(container)
-    parent_mult = IOM.get_multiplier_array_data(parameter_container)
-    parent_param = IOM.get_parameter_array_data(parameter_container)
-    for (i, d) in enumerate(devices)
-        IOM._set_multiplier_at!(
-            parent_mult,
-            get_parameter_multiplier(T, d, W),
-            i,
-        )
-        ini_val = get_initial_parameter_value(T, d, W)
-        for t in time_steps
-            IOM._set_parameter_at!(parent_param, jump_model, ini_val, i, t)
-        end
-    end
-    return
-end
-
-# An `AuxVariableType` source (e.g. a `FixValueFeedforward` pinned to another model's
-# aux variable) stores under the same `_fix_value_container_meta` as the `VariableKey` method
-# above: `add_feedforward_constraints!` reads the parameter back under that meta, whether the
-# source was a variable or an aux variable.
-function _add_parameters!(
-    container::OptimizationContainer,
-    ::Type{T},
-    key::AuxVarKey{U, D},
-    model::DeviceModel{D, W},
-    devices::V,
-) where {
-    T <: FixValueParameter,
-    U <: AuxVariableType,
-    V <: Vector{D},
-    W <: AbstractDeviceFormulation,
-} where {D <: PSY.Component}
-    @debug "adding" T D U _group = IOM.LOG_GROUP_OPTIMIZATION_CONTAINER
-    _add_auxvar_parameter!(container, T, key, devices, W, _fix_value_container_meta(key))
-    return
-end
-
-#################################################################################
-# _add_parameters! for AuxVarKey VariableValueParameter
-#################################################################################
+# A must-run thermal unit has no commitment status from its source.
+_source_parameter_devices(::Type, ::OptimizationContainerKey, ::Type, devices) = devices
+_source_parameter_devices(
+    ::Type{<:OnStatusParameter},
+    ::VariableKey{<:OnVariable},
+    ::Type{<:AbstractThermalFormulation},
+    devices::Vector{<:PSY.ThermalGen},
+) = filter(!is_must_run, devices)
 
 function _add_parameters!(
     container::OptimizationContainer,
     ::Type{T},
-    key::AuxVarKey{U, D},
+    key::OptimizationContainerKey,
     model::DeviceModel{D, W},
     devices::V,
 ) where {
     T <: VariableValueParameter,
-    U <: AuxVariableType,
     V <: Vector{D},
     W <: AbstractDeviceFormulation,
 } where {D <: PSY.Component}
-    @debug "adding" T D U _group = IOM.LOG_GROUP_OPTIMIZATION_CONTAINER
-    _add_auxvar_parameter!(container, T, key, devices, W, IOM.CONTAINER_KEY_EMPTY_META)
+    @debug "adding" T D key _group = IOM.LOG_GROUP_OPTIMIZATION_CONTAINER
+    _add_scalar_parameters!(
+        container,
+        T,
+        key,
+        _source_parameter_devices(T, key, W, devices),
+        W;
+        meta = _source_parameter_meta(T, key),
+    ) do d
+        return _initial_source_value(T, key, d, W)
+    end
     return
 end
 
@@ -1174,28 +861,14 @@ function _add_parameters!(
     # feedforward leaves it to this method, so gating on `!isempty(feedforwards)` would
     # drop the container and break the balance expression that reads it.
     has_semicontinuous_feedforward(model) && return
-    names = [PSY.get_name(device) for device in devices]
-    time_steps = get_time_steps(container)
-    parameter_container = add_variable_value_parameter_container!(container, T,
-        D,
+    _add_scalar_parameters!(
+        container,
+        T,
         VariableKey(OnVariable, D),
-        names,
-        time_steps,
-    )
-    jump_model = get_jump_model(container)
-    parent_mult = IOM.get_multiplier_array_data(parameter_container)
-    parent_param = IOM.get_parameter_array_data(parameter_container)
-
-    for (i, d) in enumerate(devices)
-        IOM._set_multiplier_at!(
-            parent_mult,
-            get_parameter_multiplier(T, d, W),
-            i,
-        )
-        ini_val = get_initial_parameter_value(T, d, W)
-        for t in time_steps
-            IOM._set_parameter_at!(parent_param, jump_model, ini_val, i, t)
-        end
+        devices,
+        W,
+    ) do d
+        return get_initial_parameter_value(T, d, W)
     end
     return
 end
@@ -1233,16 +906,10 @@ function _add_parameters!(
         names,
         time_steps,
     )
-    jump_model = get_jump_model(container)
-    parent_mult = IOM.get_multiplier_array_data(parameter_container)
-    parent_param = IOM.get_parameter_array_data(parameter_container)
     multiplier = get_parameter_multiplier(T, S, W)
     ini_val = get_initial_parameter_value(T, S, W)
-    for (i, d) in enumerate(contributing_devices)
-        IOM._set_multiplier_at!(parent_mult, multiplier, i)
-        for t in time_steps
-            IOM._set_parameter_at!(parent_param, jump_model, ini_val, i, t)
-        end
+    for i in eachindex(names)
+        set_parameter_row!(container, T, parameter_container, i, ini_val, multiplier)
     end
     return
 end

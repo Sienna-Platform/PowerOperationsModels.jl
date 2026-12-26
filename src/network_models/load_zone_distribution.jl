@@ -582,6 +582,7 @@ function _check_load_zone_time_series_types(
     for zone in PSY.get_components(
         PSY.LoadZone, sys; subsystem_name = get_subsystem(network_model),
     )
+        # Called for the error: they throw if the model cannot read a stored series.
         has_model_series(container, zone, LOAD_ZONE_LOAD_TS_NAME)
         has_model_series(container, zone, DISTRIBUTION_FACTOR_TS_NAME)
     end

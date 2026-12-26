@@ -7,10 +7,6 @@ mutable struct BranchReductionOptimizationTracker
         Type{<:VariableType},
         Dict{Tuple{Int, Int}, Vector{JuMP.VariableRef}},
     }
-    parameter_dict::Dict{
-        Type{<:ParameterType},
-        Dict{Tuple{Int, Int}, Vector{Union{Float64, JuMP.VariableRef}}},
-    }
     constraint_dict::Dict{Type{<:ConstraintType}, Set{Tuple{Int, Int}}}
     # Arcs already wired into a balance expression, keyed by (expression type, variable
     # type): reduced-arc variables are shared across every member entry (and across
@@ -34,7 +30,7 @@ end
 
 function BranchReductionOptimizationTracker()
     return BranchReductionOptimizationTracker(
-        Dict(), Dict(), Dict(), Dict(), Dict(), 0, Tuple{String, Int}[],
+        Dict(), Dict(), Dict(), Dict(), 0, Tuple{String, Int}[],
     )
 end
 
