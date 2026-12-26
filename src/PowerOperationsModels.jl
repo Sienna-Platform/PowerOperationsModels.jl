@@ -209,6 +209,8 @@ using InfrastructureOptimizationModels # TODO: use explicit imports.
 import InfrastructureOptimizationModels:
     list_model_series_metadata,
     get_model_series_metadata,
+    has_model_series,
+    get_series_owner_ids,
     get_model_series_key
 
 # Cost expression and parameter types are imported explicitly so re-exports below are detected as

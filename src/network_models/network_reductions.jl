@@ -165,32 +165,19 @@ function get_branch_argument_parameter_axes(
     name_axis = Vector{String}()
     ts_hash_axis = Vector{String}()
     arc_map = get(PNM.get_name_to_arc_maps(branch_catalog), T, nothing)
-    isnothing(arc_map) && return name_axis, ts_hash_axis, Dict{Int, IS.TimeSeriesMetadata}()
-    devices_with_time_series = IS.InfrastructureSystemsComponent[]
+    isnothing(arc_map) && return name_axis, ts_hash_axis
     for (name, arc) in arc_map
         reduction_entry = PNM.get_reduction_entry(branch_catalog, arc)
         device_with_time_series =
             get_branch_with_time_series(reduction_entry, V, ts_name)
         if !isnothing(device_with_time_series)
+            # Branches that share a stored array share a key, which keys the parameter rows.
+            md = get_model_series_metadata(container, device_with_time_series, ts_name)
             push!(name_axis, name)
-            push!(devices_with_time_series, device_with_time_series)
+            push!(ts_hash_axis, get_model_series_key(container, md))
         end
     end
-    # One catalog query gives the row of every branch. Branches that share a stored array
-    # share a key, which is what keys the parameter rows.
-    metadata = get_model_series_metadata(container, devices_with_time_series, V, ts_name)
-    for (name, device) in zip(name_axis, devices_with_time_series)
-        if !haskey(metadata, IS.get_id(device))
-            settings = get_settings(container)
-            error(
-                "Time series $V:$ts_name for branch $name does not match " *
-                "interval=$(get_interval(settings)), " *
-                "resolution=$(get_resolution(settings)).",
-            )
-        end
-        push!(ts_hash_axis, get_model_series_key(container, metadata[IS.get_id(device)]))
-    end
-    return name_axis, ts_hash_axis, metadata
+    return name_axis, ts_hash_axis
 end
 
 function get_branch_argument_variable_axis(

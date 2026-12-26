@@ -1188,7 +1188,7 @@ end
     model = DecisionModel(template, sys)
     @test build!(model; output_dir = output_dir) == ModelBuildStatus.FAILED
     log = read(joinpath(output_dir, "operation_problem.log"), String)
-    @test occursin("Bat2 carries a storage_target time series", log)
+    @test occursin("Bat2: series storage_target. The model reads", log)
 end
 
 @testset "Test Storage Cycling Limits without Reserves" begin

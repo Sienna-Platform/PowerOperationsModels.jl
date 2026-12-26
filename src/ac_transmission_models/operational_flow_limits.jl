@@ -272,12 +272,11 @@ function add_operational_flow_limit_arguments!(
 ) where {T <: PSY.ACTransmission}
     _operational_flow_limits_enabled(device_model) || return
     ts_names = get_time_series_names(device_model)
-    ts_type = get_default_time_series_type(container)
     for dir in (IOM.FromTo(), IOM.ToFrom())
         P = _operational_parameter(dir)
         haskey(ts_names, P) || continue
         ts_name = ts_names[P]
-        carriers = [d for d in devices if PSY.has_time_series(d, ts_type, ts_name)]
+        carriers = [d for d in devices if has_model_series(container, d, ts_name)]
         isempty(carriers) && continue
         _check_series_has_static_limit(T, carriers, ts_name)
         add_branch_parameters!(container, P, devices, device_model, network_model)

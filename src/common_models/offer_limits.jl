@@ -169,8 +169,9 @@ function _warn_ignored_offer_links(
     model::DeviceModel{D},
 ) where {D <: PSY.Component}
     has_container_key(container, PiecewiseLinearBlockReserveOffer, D) || return
+    linked = get_series_owner_ids(sys, RESERVE_OFFER_LINKS_TS_NAME)
     for d in get_available_components(model, sys)
-        IS.has_time_series(d, RESERVE_OFFER_LINKS_TS_NAME) || continue
+        IS.get_id(d) in linked || continue
         @warn "$(D) devices carry $(RESERVE_OFFER_LINKS_TS_NAME) series (first: " *
               "$(PSY.get_name(d))), ignored without the \"$(LINKED_RESERVE_OFFERS_KEY)\" " *
               "device model attribute."
@@ -184,22 +185,13 @@ _links_message(d) =
     "[time step, block, product] values with value_axes = [IS.TimeSeriesAxis(\"block\", " *
     "1:n), IS.TimeSeriesAxis(\"product\", service names)]."
 
-function _links_metadata(container::OptimizationContainer, d::PSY.Component)
-    ts_type = get_default_time_series_type(container)
-    return list_model_series_metadata(
-        container, d, ts_type, RESERVE_OFFER_LINKS_TS_NAME)
-end
-
-_has_offer_links(container::OptimizationContainer, d::PSY.Component) =
-    !isempty(_links_metadata(container, d))
-
 """
 Value axes of the `reserve_offer_links` series `d` owns, read from its metadata without
 loading data. Errors for a second series, axes other than `"block"` and `"product"` (service
 names), values other than Int64, or another resolution.
 """
 function _links_value_axes(container::OptimizationContainer, d::PSY.Component)
-    rows = _links_metadata(container, d)
+    rows = list_model_series_metadata(container, d, RESERVE_OFFER_LINKS_TS_NAME)
     if length(rows) > 1
         throw(
             ArgumentError(
@@ -237,7 +229,8 @@ function _add_offer_link_parameters!(
     model::DeviceModel{D},
 ) where {D <: PSY.Component}
     owners = D[
-        d for d in get_available_components(model, sys) if _has_offer_links(container, d)
+        d for d in get_available_components(model, sys) if
+        has_model_series(container, d, RESERVE_OFFER_LINKS_TS_NAME)
     ]
     isempty(owners) && return
     add_parameters!(container, ReserveOfferLinkParameter, owners, model)

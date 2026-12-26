@@ -666,7 +666,7 @@ end
     template = _plant_template(POM.CopperPlateNetwork, sys; reserves = false)
     status, log = _build_failure_log(template, sys)
     @test status == IOM.ModelBuildStatus.FAILED
-    @test occursin("Clark of a HybridPowerPlant has no column", log)
+    @test occursin("Clark: series max_active_power. The model reads", log)
 end
 
 @testset "An outage event on a load member is refused at build" begin

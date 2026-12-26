@@ -3626,9 +3626,22 @@ end
     @test !IOM.has_container_key(container, HydroEnergySpillageVariable, HydroReservoir)
 end
 
+# The model reads a series at its resolution only, so the rebuild needs inflow rows there.
+function _add_inflow_at!(sys, resolution)
+    steps = Int(Millisecond(Hour(1)) / Millisecond(resolution))
+    initial_times = PSY.get_forecast_initial_times(sys)
+    data = SortedDict(it => ones(steps) for it in initial_times)
+    for reservoir in get_components(HydroReservoir, sys)
+        PSY.add_time_series!(
+            sys, reservoir, Deterministic("inflow", data, resolution))
+    end
+    return
+end
+
 # Builds the energy reservoir model on the hourly data, then rebuilds its rows at another
 # resolution. The rebuild keeps the parameter containers, so it reads no time series.
-function _energy_reservoir_container_at(sys, resolution)
+function _energy_reservoir_container_at(data_sys, resolution)
+    sys = deepcopy(data_sys)
     models = (
         DeviceModel(HydroTurbine, HydroTurbineEnergyDispatch),
         DeviceModel(HydroReservoir, HydroReservoirEnergy),
@@ -3637,6 +3650,8 @@ function _energy_reservoir_container_at(sys, resolution)
     mock_construct_devices!(model, models)
     container = IOM.get_optimization_container(model)
     IOM.set_resolution!(IOM.get_settings(container), resolution)
+    _add_inflow_at!(sys, resolution)
+    IOM.empty_time_series_cache!(model)
     mock_rebuild_devices!(model, models)
     return container
 end

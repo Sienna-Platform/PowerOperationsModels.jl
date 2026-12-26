@@ -221,26 +221,14 @@ function _add_time_series_parameters!(
     @debug "adding" T D ts_name ts_type _group = IOM.LOG_GROUP_OPTIMIZATION_CONTAINER
     has_static_devices = false
 
-    # One catalog query gives the row of every device. Devices that share a stored array
-    # share a key, so the parameter rows dedupe on it.
-    metadata = get_model_series_metadata(container, devices, ts_type, ts_name)
+    # Devices that share a stored array share a key, so the parameter rows dedupe on it.
     for device::D in devices
-        id = IS.get_id(device)
         device_name = PSY.get_name(device)
-        # Only a device without a row needs a second query of the store.
-        if !haskey(metadata, id)
-            if !PSY.has_time_series(device, ts_type, ts_name)
-                @debug "Time series $(ts_type):$(ts_name) for $D, $device_name not found. Skipping parameter addition for this device."
-                continue
-            end
-            settings = get_settings(container)
-            error(
-                "Time series $(ts_type):$(ts_name) for $D, $device_name does not " *
-                "match resolution=$(get_resolution(settings)) " *
-                "interval=$(get_interval(settings)).",
-            )
+        if !has_model_series(container, device, ts_name)
+            @debug "Time series $(ts_name) for $D, $device_name not found. Skipping parameter addition for this device."
+            continue
         end
-        md = metadata[id]
+        md = get_model_series_metadata(container, device, ts_name)
         ts_hash = get_model_series_key(container, md)
         if _uses_static_value(T, device, W, md)
             @warn "$(nameof(D)) $device_name has max_active_power = 0, so $(nameof(T)) \
@@ -332,7 +320,7 @@ function _add_time_series_parameters!(
 
     # TODO: Temporary workaround to get the name where we assume all the names are the same across devices.
     ts_name = _get_time_series_name(T, first(devices), model)
-    device_name_axis, ts_hash_axis, metadata =
+    device_name_axis, ts_hash_axis =
         get_branch_argument_parameter_axes(container, catalog, devices, ts_type, ts_name)
     if isempty(device_name_axis)
         @info "No devices with time series $ts_name found for $D devices. Skipping parameter addition."
@@ -405,7 +393,7 @@ function _add_time_series_parameters!(
                 "supports the series of one member.",
             )
         end
-        md = metadata[IS.get_id(device_with_time_series)]
+        md = get_model_series_metadata(container, device_with_time_series, ts_name)
         multiplier = _resolve_branch_multiplier(
             T,
             reduction_entry,
@@ -734,7 +722,7 @@ function _add_objective_function_parameters!(
     active_devices = D[]
     for device in devices
         ts_name = _get_time_series_name(T, device, model)
-        if PSY.has_time_series(device, ts_type, ts_name)
+        if has_model_series(container, device, ts_name)
             push!(ts_names, ts_name)
             push!(device_names, PSY.get_name(device))
             push!(active_devices, device)
@@ -872,19 +860,11 @@ function _add_parameters!(
 
     # Services can share one stored array, so the hash parameter axis is deduplicated while
     # the multiplier axis stays one row per service, joined by the hash of each service.
-    metadata = get_model_series_metadata(container, services, ts_type, ts_name)
     service_ts_hashes = String[]
     initial_values = Dict{String, AbstractArray}()
-    for (name, service) in zip(names, services)
-        if !haskey(metadata, IS.get_id(service))
-            settings = get_settings(container)
-            error(
-                "Time series $(ts_type):$(ts_name) for $U, $name does not match " *
-                "interval=$(get_interval(settings)), " *
-                "resolution=$(get_resolution(settings)).",
-            )
-        end
-        ts_hash = get_model_series_key(container, metadata[IS.get_id(service)])
+    for service in services
+        md = get_model_series_metadata(container, service, ts_name)
+        ts_hash = get_model_series_key(container, md)
         push!(service_ts_hashes, ts_hash)
         if !haskey(initial_values, ts_hash)
             initial_values[ts_hash] =
@@ -927,7 +907,7 @@ function _add_parameters!(
     end
     for (i, service) in enumerate(services)
         name = names[i]
-        md = metadata[IS.get_id(service)]
+        md = get_model_series_metadata(container, service, ts_name)
         IOM._set_multiplier_at!(parent_mult, time_series_multiplier(T, service, W, md), i)
         IOM.add_component_name!(attributes, name, service_ts_hashes[i])
     end
@@ -1315,11 +1295,10 @@ function _uses_static_value(
     ::Type{T},
     device::PSY.Component,
     ::Type{W},
-    ts_type::Type{<:IS.TimeSeriesData},
     ts_name::String,
 ) where {T <: TimeSeriesParameter, W}
     _has_zero_power_reactive_profile(T, device, W) || return false
-    md = get_model_series_metadata(container, device, ts_type, ts_name)
+    md = get_model_series_metadata(container, device, ts_name)
     return _uses_static_value(T, device, W, md)
 end
 

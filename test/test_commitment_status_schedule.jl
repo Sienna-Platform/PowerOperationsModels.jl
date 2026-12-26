@@ -347,7 +347,7 @@ end
         sys, alta, PSY.NonSequentialTimeSeries("status", TimeArray(stamps, values)))
     status, log = _build_log(_status_uc_model(sys))
     @test status == ModelBuildStatus.FAILED
-    @test occursin("Alta carries a status time series, but not as", log)
+    @test occursin("Alta: series status. The model reads", log)
 end
 
 @testset "Series of the same names at another resolution are not the model's series" begin

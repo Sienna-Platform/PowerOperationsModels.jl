@@ -571,8 +571,7 @@ function _status_before_horizon(
     PSY.get_name(d) in scheduled || return 1.0
     settings = get_settings(container)
     time = get_initial_time(settings) - get_resolution(settings)
-    md = get_model_series_metadata(
-        container, d, get_default_time_series_type(container), AVAILABLE_SCHEDULE)
+    md = get_model_series_metadata(container, d, AVAILABLE_SCHEDULE)
     _has_value_at(md, time) || return _status_from_initial_power(d)
     value = _schedule_value_at(md, d, AVAILABLE_SCHEDULE, time)
     _is_binary(value) || _throw_not_binary(value, d, AVAILABLE_SCHEDULE, time)

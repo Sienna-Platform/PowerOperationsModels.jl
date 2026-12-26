@@ -482,9 +482,9 @@ function _any_component_has_branch_rating_ts(
     sys::PSY.System,
 ) where {P <: TimeSeriesParameter}
     haskey(get_time_series_names(device_model), P) || return false
-    ts_name = get_time_series_names(device_model)[P]
+    rated = get_series_owner_ids(sys, get_time_series_names(device_model)[P])
     return any(
-        c -> _has_rating_time_series(c, ts_name),
+        c -> IS.get_id(c) in rated,
         get_device_cache(device_model),
     )
 end
@@ -542,8 +542,9 @@ end
 function _first_lhs_parameter_component(model, system::PSY.System)
     for (P, ts_name) in get_time_series_names(model)
         P <: LeftHandSideTimeSeriesParameter || continue
+        owners = get_series_owner_ids(system, ts_name)
         for component in get_available_components(model, system)
-            PSY.has_time_series(component, ts_name) && return (component, P)
+            IS.get_id(component) in owners && return (component, P)
         end
     end
     return nothing
@@ -713,40 +714,37 @@ function _rebuild_message(found::Tuple)
             left-hand-side parameter"
 end
 
-# A left-hand-side parameter series stored under a time series type other than the one the
-# model reads would be skipped, silently replacing the profile with the scalar.
+# A left-hand-side parameter series that the model cannot read would be skipped, silently
+# replacing the profile with the scalar.
 function _check_lhs_time_series_types(model::IOM.AbstractOptimizationModel)
-    ts_type = get_default_time_series_type(get_optimization_container(model))
+    container = get_optimization_container(model)
     system = get_system(model)
+    # The check runs before the container is initialized, which binds the system.
+    IOM.set_system!(IOM.get_time_series_reader_cache(container), system)
     template = get_template(model)
     for component_model in Iterators.flatten((
         values(get_service_models(template)),
         values(get_device_models(template)),
     ))
-        _check_lhs_time_series_types(component_model, system, ts_type)
+        _check_lhs_time_series_types(container, component_model, system)
     end
-    _check_load_zone_time_series_types(get_network_model(template), system, ts_type)
+    _check_load_zone_time_series_types(container, get_network_model(template), system)
     return
 end
 
-function _check_lhs_time_series_types(component_model, system::PSY.System, ts_type)
+function _check_lhs_time_series_types(
+    container::OptimizationContainer,
+    component_model,
+    system::PSY.System,
+)
     for (P, ts_name) in get_time_series_names(component_model)
         P <: LeftHandSideTimeSeriesParameter || continue
         for component in get_available_components(component_model, system)
-            PSY.has_time_series(component, ts_name) || continue
-            PSY.has_time_series(component, ts_type, ts_name) && continue
-            throw(_time_series_type_mismatch(component, ts_name, ts_type))
+            has_model_series(container, component, ts_name)
         end
     end
     return
 end
-
-# A component carries `ts_name` only under a time series type the model does not read.
-_time_series_type_mismatch(component, ts_name, ts_type) = IS.ConflictingInputsError(
-    "$(PSY.get_name(component)) carries a $(ts_name) time series, but not as \
-    $(_type_label(ts_type)), which is what this model reads. Add the series as \
-    $(_type_label(ts_type)).",
-)
 
 # Whether an `AbstractSecurityConstrainedStaticBranch` has a `construct_device!`
 # path for this network model. The MODF post-contingency flow is a lossless

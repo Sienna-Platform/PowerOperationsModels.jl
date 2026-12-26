@@ -262,10 +262,7 @@ function _requirement_series_factor(
     model::ServiceModel{<:PSY.AbstractReserve, F},
 ) where {F}
     md = get_model_series_metadata(
-        container,
-        service,
-        get_default_time_series_type(container),
-        get_time_series_names(model)[RequirementTimeSeriesParameter],
+        container, service, get_time_series_names(model)[RequirementTimeSeriesParameter],
     )
     return time_series_multiplier(RequirementTimeSeriesParameter, service, F, md)
 end

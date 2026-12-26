@@ -290,12 +290,11 @@ function _add_ts_parameter_to_balance!(
     model::DeviceModel{V, W},
 ) where {T <: ExpressionType, U <: TimeSeriesParameter, V <: PSY.Device, W}
     ts_name = get_time_series_names(model)[U]
-    ts_type = get_default_time_series_type(container)
     names_with_series = _series_device_names(container, U, V)
     static_devices = [
         d for d in devices if PSY.get_name(d) ∉ names_with_series &&
-        PSY.has_time_series(d, ts_type, ts_name) &&
-        _uses_static_value(container, U, d, W, ts_type, ts_name)
+        has_model_series(container, d, ts_name) &&
+        _uses_static_value(container, U, d, W, ts_name)
     ]
     static_names = Set(PSY.get_name.(static_devices))
     _check_series_on_devices(U, devices, W, ts_name, union(names_with_series, static_names))
@@ -370,7 +369,7 @@ function _add_load_ts_parameter_to_balance!(
                 ],
             )
         else
-            if !PSY.has_time_series(d, ts_type, ts_name)
+            if !has_model_series(container, d, ts_name)
                 @warn "Device $(name) does not have time series of type $(ts_type) with name $(ts_name). Using default value of 1.0 for all time steps."
             end
             fallback_multiplier = _unscheduled_load_multiplier(U, d, W)

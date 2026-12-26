@@ -235,10 +235,13 @@ end
     model = _ol_model(sys)  # no links yet: a container for the validator
     c = get_optimization_container(model)
     _ol_add_links!(sys, g, ["UP_A", "UP_B"], [[1, 1]]; axis_names = ("blocks", "product"))
+    empty!(IOM.get_time_series_reader_cache(c))
     @test_throws ArgumentError POM._links_value_axes(c, g)
     sys2, g2 = _ol_system(; up = _OL_TWO_SERVICES)
+    c2 = get_optimization_container(_ol_model(sys2))
     _ol_add_links!(sys2, g2, ["UP_A", "UP_B"], [[1, 1]]; resolution = Minute(30))
-    @test_throws IS.ConflictingInputsError POM._links_value_axes(c, g2)
+    empty!(IOM.get_time_series_reader_cache(c2))
+    @test_throws IS.ConflictingInputsError POM._links_value_axes(c2, g2)
 
     # Product not offered and a step past the curve fail the build with the message logged.
     for (products, rows, message) in (

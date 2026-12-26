@@ -88,29 +88,9 @@ _factor_axes_message(component) =
     "The $(DISTRIBUTION_FACTOR_TS_NAME) series of $(summary(component)) must be one " *
     "[time step, bus] matrix with value_axes = [IS.TimeSeriesAxis(\"bus\", bus numbers)]."
 
-function _factor_series_rows(
-    container::OptimizationContainer,
-    component::PSY.Component,
-    ts_type::Type{<:IS.TimeSeriesData},
-)
-    return list_model_series_metadata(
-        container, component, ts_type, DISTRIBUTION_FACTOR_TS_NAME,
-    )
-end
-
-"""
-Whether `component` owns a `distribution_factor` series of type `ts_type`.
-"""
-has_distribution_factors(
-    container::OptimizationContainer,
-    component::PSY.Component,
-    ts_type::Type{<:IS.TimeSeriesData},
-) = !isempty(_factor_series_rows(container, component, ts_type))
-
 """
 Bus-number labels of the `distribution_factor` series that `component` owns, read from its
-metadata without loading data. Call it only when [`has_distribution_factors`](@ref) is
-`true`. Errors for a second series, a layout other than one `"bus"` axis of bus numbers, or
+metadata without loading data. Call it only when `component` has that series. Errors for a second series, a layout other than one `"bus"` axis of bus numbers, or
 another resolution.
 """
 function _factor_series_labels(
@@ -136,7 +116,7 @@ _factor_series_labels(container::OptimizationContainer, component::PSY.Component
     _factor_series_labels(
         container,
         component,
-        _factor_series_rows(container, component, get_default_time_series_type(container)),
+        list_model_series_metadata(container, component, DISTRIBUTION_FACTOR_TS_NAME),
     )
 
 # Bus by number, built once per argument-stage call: factor labels resolve through it, so
@@ -211,7 +191,7 @@ _factor_bus_labels(
     container,
     zone,
     buses,
-    _factor_series_rows(container, zone, get_default_time_series_type(container)),
+    list_model_series_metadata(container, zone, DISTRIBUTION_FACTOR_TS_NAME),
 )
 
 # The extra parameter axis between zone and time: positions 1:n, n the most buses any
@@ -240,7 +220,7 @@ function get_distribution_factors(
     sys::PSY.System,
     zone::PSY.LoadZone,
 )
-    if !has_distribution_factors(container, zone, get_default_time_series_type(container))
+    if !has_model_series(container, zone, DISTRIBUTION_FACTOR_TS_NAME)
         return _error_no_factors(zone)
     end
     buses = _buses_by_number(sys)
@@ -351,39 +331,17 @@ function _add_load_zone_load!(
     )
 end
 
-# Zones that carry the zonal load series as `ts_type`, from one catalog query with the
-# model's resolution and interval, as `add_parameters!` reads them. The template checks
-# reject a series of another type. A series at another resolution or interval is an error,
-# so this filter skips only zones with no load.
+# The zones with a load series. A series that the model cannot read is an error.
 function _loaded_zones(
     container::OptimizationContainer,
     sys::PSY.System,
     network_model::NetworkModel,
-    ts_type::Type{<:IS.TimeSeriesData},
 )
-    zones = collect(
-        PSY.get_components(
+    return PSY.LoadZone[
+        zone for zone in PSY.get_components(
             PSY.LoadZone, sys; subsystem_name = get_subsystem(network_model),
-        ),
-    )
-    metadata =
-        get_model_series_metadata(container, zones, ts_type, LOAD_ZONE_LOAD_TS_NAME)
-    loaded = PSY.LoadZone[]
-    for zone in zones
-        if haskey(metadata, IS.get_id(zone))
-            push!(loaded, zone)
-        elseif PSY.has_time_series(zone, ts_type, LOAD_ZONE_LOAD_TS_NAME)
-            settings = get_settings(container)
-            throw(
-                IS.ConflictingInputsError(
-                    "$(summary(zone)): the $(LOAD_ZONE_LOAD_TS_NAME) series does not " *
-                    "match resolution=$(get_resolution(settings)) " *
-                    "interval=$(get_interval(settings)).",
-                ),
-            )
-        end
-    end
-    return loaded
+        ) if has_model_series(container, zone, LOAD_ZONE_LOAD_TS_NAME)
+    ]
 end
 
 # A zone whose available members share one balance row takes its total there, with no
@@ -401,7 +359,7 @@ function _add_load_zone_load!(
     ::NoReactivePower,
 )
     ts_type = get_default_time_series_type(container)
-    zones = _loaded_zones(container, sys, network_model, ts_type)
+    zones = _loaded_zones(container, sys, network_model)
     if isempty(zones)
         return
     end
@@ -410,7 +368,7 @@ function _add_load_zone_load!(
     labels = Dict{String, Vector{Int}}()
     for zone in zones
         if _needs_factors(network_model, _zone_members(members, zone))
-            rows = _factor_series_rows(container, zone, ts_type)
+            rows = list_model_series_metadata(container, zone, DISTRIBUTION_FACTOR_TS_NAME)
             if !isempty(rows)
                 labels[PSY.get_name(zone)] =
                     _factor_bus_labels(container, zone, buses, rows)
@@ -611,12 +569,12 @@ end
 #################################################################################
 
 # The zone parameters come from the network model, not from a template model, so the
-# template checks visit them here. A zone series stored only as another time series type
-# would drop the zone from the model with no message.
+# template checks visit them here. A zone series that the model cannot read would drop the
+# zone from the model with no message.
 function _check_load_zone_time_series_types(
+    container::OptimizationContainer,
     network_model::NetworkModel,
     sys::PSY.System,
-    ts_type::Type{<:IS.TimeSeriesData},
 )
     if !has_load_zone_distribution(network_model)
         return
@@ -624,18 +582,8 @@ function _check_load_zone_time_series_types(
     for zone in PSY.get_components(
         PSY.LoadZone, sys; subsystem_name = get_subsystem(network_model),
     )
-        for ts_name in (LOAD_ZONE_LOAD_TS_NAME, DISTRIBUTION_FACTOR_TS_NAME)
-            PSY.has_time_series(zone, ts_type, ts_name) && continue
-            if PSY.has_time_series(zone, ts_name)
-                throw(
-                    IS.ConflictingInputsError(
-                        "$(summary(zone)) carries a $(ts_name) time series, but not as " *
-                        "$(_type_label(ts_type)), which is what this model reads. Add " *
-                        "the series as $(_type_label(ts_type)).",
-                    ),
-                )
-            end
-        end
+        has_model_series(container, zone, LOAD_ZONE_LOAD_TS_NAME)
+        has_model_series(container, zone, DISTRIBUTION_FACTOR_TS_NAME)
     end
     return
 end
@@ -652,9 +600,9 @@ function _first_load_zone_lhs_component(
     end
     ts_type = get_default_time_series_type(container)
     members = _members_by_zone(_buses_by_number(sys))
-    for zone in _loaded_zones(container, sys, network_model, ts_type)
+    for zone in _loaded_zones(container, sys, network_model)
         if _needs_factors(network_model, _zone_members(members, zone)) &&
-           has_distribution_factors(container, zone, ts_type)
+           has_model_series(container, zone, DISTRIBUTION_FACTOR_TS_NAME)
             return (zone, DistributionFactorParameter)
         end
     end

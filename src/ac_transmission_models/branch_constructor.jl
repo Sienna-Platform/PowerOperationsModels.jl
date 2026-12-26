@@ -2590,7 +2590,9 @@ function construct_device!(
     U <: AbstractNetworkFormulation,
 }
     devices = get_device_cache(device_model)
-    has_ts = PSY.has_time_series.(devices)
+    ts_names = get_time_series_names(device_model)
+    limit_names = (ts_names[FromToFlowLimitParameter], ts_names[ToFromFlowLimitParameter])
+    has_ts = [any(n -> has_model_series(container, d, n), limit_names) for d in devices]
     if get_use_slacks(device_model)
         _add_flow_slacks!(container, devices, device_model, network_model)
     end
@@ -2616,9 +2618,8 @@ function construct_device!(
     )
     if all(has_ts)
         for device in devices
-            name = PSY.get_name(device)
-            num_ts = length(unique(IS.get_name.(IS.list_time_series_metadata(device))))
-            if num_ts < 2
+            if !all(n -> has_model_series(container, device, n), limit_names)
+                name = PSY.get_name(device)
                 error(
                     "AreaInterchange $name has less than two time series. It is required to add both from_to and to_from time series.",
                 )

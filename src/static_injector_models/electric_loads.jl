@@ -1017,8 +1017,7 @@ function add_unoffered_up_reserve_constraints!(
     haskey(get_time_series_names(model), ActivePowerTimeSeriesParameter) || return
     _, unoffered = _partition_by_dispatch_basis(container, devices)
     ts_name = get_time_series_names(model)[ActivePowerTimeSeriesParameter]
-    ts_type = get_default_time_series_type(container)
-    forecasted = [d for d in unoffered if IS.has_time_series(d, ts_type, ts_name)]
+    forecasted = [d for d in unoffered if has_model_series(container, d, ts_name)]
     param_container = get_parameter(container, ActivePowerTimeSeriesParameter, L)
     mult = get_multiplier_array(param_container)
     columns = Dict(

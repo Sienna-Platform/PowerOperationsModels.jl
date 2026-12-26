@@ -44,8 +44,7 @@ function _add_profiled_parameters!(
     model,
     ts_name::String,
 ) where {P <: ParameterType}
-    ts_type = get_default_time_series_type(container)
-    profiled = [c for c in components if PSY.has_time_series(c, ts_type, ts_name)]
+    profiled = [c for c in components if has_model_series(container, c, ts_name)]
     isempty(profiled) || add_parameters!(container, P, profiled, model)
     return profiled
 end

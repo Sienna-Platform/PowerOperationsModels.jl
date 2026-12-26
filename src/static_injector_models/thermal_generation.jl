@@ -581,8 +581,7 @@ function add_constraints!(
     X <: AbstractNetworkFormulation,
 }
     ts_name = get_time_series_names(model)[ActivePowerTimeSeriesParameter]
-    ts_type = get_default_time_series_type(container)
-    profiled = [d for d in devices if PSY.has_time_series(d, ts_type, ts_name)]
+    profiled = [d for d in devices if has_model_series(container, d, ts_name)]
     isempty(profiled) && return
     _add_total_power_upper_bound!(
         container,
@@ -1055,24 +1054,15 @@ function _read_status_series(
     ts_type = get_default_time_series_type(container)
     parameters = IOM.get_time_series_parameters(IOM.get_model_time_series(container))
     for d in devices
-        PSY.has_time_series(d, ts_name) || continue
+        has_model_series(container, d, ts_name) || continue
         name = PSY.get_name(d)
-        if !PSY.has_time_series(d, ts_type, ts_name)
-            throw(
-                IS.ConflictingInputsError(
-                    "$name carries a $(ts_name) time series, but not as \
-                    $(_type_label(ts_type)), which is what this model reads. Add the \
-                    series as $(_type_label(ts_type)).",
-                ),
-            )
-        end
         if is_must_run(d)
             @warn "$name carries a $(ts_name) time series, but its commitment_mode is \
                 MUST_RUN, so it has no OnVariable to schedule; the series is ignored. Set \
                 commitment_mode to COMMITTED to apply it."
             continue
         end
-        series = IOM.get_model_series(container, d, ts_type, ts_name)
+        series = IOM.get_model_series(container, d, ts_name)
         device_windows = _model_status_windows(parameters, series, d)
         for (start, values) in device_windows, (t, v) in enumerate(values)
             _is_status_value(T, v) ||

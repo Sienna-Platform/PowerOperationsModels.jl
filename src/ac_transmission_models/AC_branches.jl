@@ -632,7 +632,7 @@ function _in_service_rating(
     ts_type = IOM.get_time_series_type(attributes)
     ts_name = IOM.get_time_series_name(attributes)
     carrier = get_branch_with_time_series(rep.branch, ts_type, ts_name)
-    md = get_model_series_metadata(container, carrier, ts_type, ts_name)
+    md = get_model_series_metadata(container, carrier, ts_name)
     _check_rating_series_member(carrier, md)
     # The ratio is zero exactly when the static rating of `entry` is.
     ratio = _substitute_rating(rep, entry, _carrier_ratio(P, entry, carrier))

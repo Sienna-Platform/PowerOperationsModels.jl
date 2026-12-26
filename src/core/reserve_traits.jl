@@ -240,8 +240,7 @@ function _offline_hourly_limit(
     fallback = fill(q_limit, length(time_steps))
     ts_names = get_time_series_names(model)
     haskey(ts_names, ActivePowerTimeSeriesParameter) || return fallback
-    ts_type = get_default_time_series_type(container)
-    IS.has_time_series(d, ts_type, ts_names[ActivePowerTimeSeriesParameter]) ||
+    has_model_series(container, d, ts_names[ActivePowerTimeSeriesParameter]) ||
         return fallback
     param_container = get_parameter(container, ActivePowerTimeSeriesParameter, V)
     mult = get_multiplier_array(param_container)

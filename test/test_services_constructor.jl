@@ -1330,9 +1330,8 @@ end
     # The build wraps its logging, so assert on the log rather than at the call site.
     log_contents = read(joinpath(output_dir, "operation_problem.log"), String)
     @test occursin(
-        "TransmissionInterface west_east carries a max_active_power_flow_limit time " *
-        "series as NonSequentialTimeSeries, but this model reads Deterministic or " *
-        "SingleTimeSeries.",
+        "TransmissionInterface: west_east: series max_active_power_flow_limit. The " *
+        "model reads Deterministic or SingleTimeSeries",
         log_contents,
     )
 end

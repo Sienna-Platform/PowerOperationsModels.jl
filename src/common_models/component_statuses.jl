@@ -27,9 +27,14 @@ for it.
 """
 function IOM.schedule_candidates(sys::PSY.System)
     candidates = IS.InfrastructureSystemsComponent[]
+    available = get_series_owner_ids(sys, AVAILABLE_SCHEDULE)
+    switched = get_series_owner_ids(sys, BRANCH_STATUS_SCHEDULE)
     for device in PSY.get_components(PSY.Device, sys)
-        if _has_branch_status_schedule(device) ||
-           PSY.has_time_series(device, AVAILABLE_SCHEDULE)
+        id = IS.get_id(device)
+        if id in switched
+            _check_branch_status_owner(device)
+        end
+        if id in available || id in switched
             push!(candidates, device)
         end
     end
@@ -119,8 +124,8 @@ end
 _has_branch_status_schedule(switch::PSY.DiscreteControlledACBranch) =
     PSY.has_time_series(switch, BRANCH_STATUS_SCHEDULE)
 
-function _has_branch_status_schedule(device::PSY.Device)
-    PSY.has_time_series(device, BRANCH_STATUS_SCHEDULE) || return false
+_check_branch_status_owner(::PSY.DiscreteControlledACBranch) = nothing
+function _check_branch_status_owner(device::PSY.Device)
     throw(
         IS.ConflictingInputsError(
             "$(nameof(typeof(device))) $(PSY.get_name(device)) carries a \"$(BRANCH_STATUS_SCHEDULE)\" time series, but only a DiscreteControlledACBranch has a branch status; schedule its outages with an \"$(AVAILABLE_SCHEDULE)\" time series.",
@@ -201,15 +206,19 @@ function _component_status(
     status = ones(length(get_time_steps(container)))
     _apply_schedule!(status, container, component, AVAILABLE_SCHEDULE, initial_time)
     _apply_branch_status_schedule!(status, container, component, initial_time)
-    _apply_unscheduled_open_switch!(status, component)
+    _apply_unscheduled_open_switch!(status, container, component)
     return status
 end
 
-_apply_unscheduled_open_switch!(_, ::PSY.Component) = nothing
+_apply_unscheduled_open_switch!(_, ::OptimizationContainer, ::PSY.Component) = nothing
 
-function _apply_unscheduled_open_switch!(status, switch::PSY.DiscreteControlledACBranch)
+function _apply_unscheduled_open_switch!(
+    status,
+    container::OptimizationContainer,
+    switch::PSY.DiscreteControlledACBranch,
+)
     PSY.get_branch_status(switch) == PSY.DiscreteControlledBranchStatus.OPEN || return
-    PSY.has_time_series(switch, BRANCH_STATUS_SCHEDULE) && return
+    has_model_series(container, switch, BRANCH_STATUS_SCHEDULE) && return
     fill!(status, 0.0)
     return
 end
@@ -223,7 +232,7 @@ function _apply_schedule!(
     name::String,
     initial_time::Dates.DateTime,
 )
-    PSY.has_time_series(component, name) || return
+    has_model_series(container, component, name) || return
     values = _schedule_values(container, component, name, initial_time)
     for t in eachindex(status)
         if iszero(values[t])
@@ -254,13 +263,6 @@ function _schedule_values(
 )
     ts_type = get_default_time_series_type(container)
     owner = "$(nameof(typeof(component))) \"$(PSY.get_name(component))\""
-    if !PSY.has_time_series(component, ts_type, name)
-        throw(
-            IS.ConflictingInputsError(
-                "$owner has no $(_type_label(ts_type)) time series named \"$name\".",
-            ),
-        )
-    end
     values = _read_schedule(
         IOM.get_time_series_reader!(container, ts_type, name),
         component,

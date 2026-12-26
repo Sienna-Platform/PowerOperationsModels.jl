@@ -754,11 +754,7 @@ function _add_value_layout!(
     container::OptimizationContainer, raw, value_axes, value_types, name, owner, attributes,
 )
     rows = list_model_series_metadata(
-        container,
-        owner,
-        IOM.get_time_series_type(attributes),
-        IOM.get_time_series_name(attributes),
-    )
+        container, owner, IOM.get_time_series_name(attributes))
     # Several transforms of one series (other intervals or horizons) are legal and carry no
     # value axes. Only series with value axes define a layout, and two of them are ambiguous.
     layered = [md for md in rows if IS.get_value_axes(md) !== nothing]
@@ -783,11 +779,7 @@ function _series_labels(
     attributes::IOM.TimeSeriesAttributes,
 )::SeriesLabels
     rows = list_model_series_metadata(
-        container,
-        owner,
-        IOM.get_time_series_type(attributes),
-        IOM.get_time_series_name(attributes),
-    )
+        container, owner, IOM.get_time_series_name(attributes))
     if isempty(rows)
         error(
             "$(summary(owner)) has no $(IOM.get_time_series_type(attributes)) series " *

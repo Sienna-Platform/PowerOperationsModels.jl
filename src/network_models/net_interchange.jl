@@ -17,30 +17,12 @@ function _add_net_interchange_parameters!(
 )
     ts_type = get_default_time_series_type(container)
     areas = filter(
-        a -> _has_net_interchange_series(a, ts_type),
+        a -> has_model_series(container, a, SCHEDULED_NET_INTERCHANGE_TS_NAME),
         collect(get_available_components(network_model, PSY.Area, sys)),
     )
     isempty(areas) && return
     _add_net_interchange_series_parameter!(container, areas, ts_type)
     return
-end
-
-# A schedule series of another type would otherwise fall back to the fixed field silently.
-function _has_net_interchange_series(
-    area::PSY.Area,
-    ts_type::Type{<:IS.TimeSeriesData},
-)
-    ts_name = SCHEDULED_NET_INTERCHANGE_TS_NAME
-    PSY.has_time_series(area, ts_type, ts_name) && return true
-    metadata = IS.list_time_series_metadata(area; name = ts_name)
-    isempty(metadata) && return false
-    found = join(unique(nameof.(IS.get_time_series_type.(metadata))), ", ")
-    throw(
-        IS.ConflictingInputsError(
-            "Area $(PSY.get_name(area)) carries a $(ts_name) time series as $(found), \
-            but this model reads $(_type_label(ts_type)).",
-        ),
-    )
 end
 
 time_series_quantity(::Type{ScheduledNetInterchangeParameter}, ::PSY.Area, ::Type) =
@@ -53,22 +35,13 @@ function _add_net_interchange_series_parameter!(
 ) where {V <: Union{PSY.AbstractDeterministic, PSY.StaticTimeSeries}}
     time_steps = get_time_steps(container)
     ts_name = SCHEDULED_NET_INTERCHANGE_TS_NAME
-    metadata = get_model_series_metadata(container, areas, V, ts_name)
     area_names = String[]
     area_ts_hashes = String[]
     initial_values = Dict{String, AbstractArray}()
     for area in areas
-        name = PSY.get_name(area)
-        if !haskey(metadata, IS.get_id(area))
-            settings = get_settings(container)
-            error(
-                "Time series $(V):$(ts_name) for Area $name does not " *
-                "match resolution=$(get_resolution(settings)) " *
-                "interval=$(get_interval(settings)).",
-            )
-        end
-        ts_hash = get_model_series_key(container, metadata[IS.get_id(area)])
-        push!(area_names, name)
+        md = get_model_series_metadata(container, area, ts_name)
+        ts_hash = get_model_series_key(container, md)
+        push!(area_names, PSY.get_name(area))
         push!(area_ts_hashes, ts_hash)
         if !haskey(initial_values, ts_hash)
             initial_values[ts_hash] =
@@ -97,7 +70,7 @@ function _add_net_interchange_series_parameter!(
     parent_mult = IOM.get_multiplier_array_data(param_container)
     for (i, area) in enumerate(areas)
         name = PSY.get_name(area)
-        md = metadata[IS.get_id(area)]
+        md = get_model_series_metadata(container, area, ts_name)
         # An area has no formulation.
         factor =
             time_series_unit_factor(ScheduledNetInterchangeParameter, area, Nothing, md)

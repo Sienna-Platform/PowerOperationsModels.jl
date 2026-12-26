@@ -123,15 +123,7 @@ function _storage_target_series_devices(
     ts_names = get_time_series_names(model)
     haskey(ts_names, EnergyTargetTimeSeriesParameter) || return V[]
     ts_name = ts_names[EnergyTargetTimeSeriesParameter]
-    ts_type = get_default_time_series_type(container)
-    series_devices = V[]
-    for d in devices
-        PSY.has_time_series(d, ts_name) || continue
-        PSY.has_time_series(d, ts_type, ts_name) ||
-            throw(_time_series_type_mismatch(d, ts_name, ts_type))
-        push!(series_devices, d)
-    end
-    return series_devices
+    return V[d for d in devices if has_model_series(container, d, ts_name)]
 end
 
 function get_default_attributes(

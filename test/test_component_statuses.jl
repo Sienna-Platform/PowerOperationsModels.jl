@@ -114,7 +114,7 @@ end
         _window(sys2, _T0, 2; ts_type = PSY.Deterministic, interval = Dates.Hour(1))
     err2 = _status_error(sys2, forecast_window)
     @test err2 isa IS.ConflictingInputsError
-    @test occursin("has no Deterministic time series named \"$(_AVAILABLE)\"", err2.msg)
+    @test occursin("series $(_AVAILABLE). The model reads Deterministic", err2.msg)
 end
 
 @testset "A schedule shorter than the window names the series and both ranges" begin

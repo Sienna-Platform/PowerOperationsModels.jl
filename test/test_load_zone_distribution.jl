@@ -241,6 +241,7 @@ end
     )
     PSY.add_component!(sys, zone3)
     _add_factor_matrix!(sys, zone3, [n1, n2], [0.5, 0.5]; axis = "node")
+    empty!(IOM.get_time_series_reader_cache(container))
     @test_throws ArgumentError POM._factor_bus_labels(
         container,
         zone3,
@@ -251,6 +252,7 @@ end
         sys, zone, _factor_matrix(sys, [n1, n2], [0.1, 0.9]);
         features = Dict("year" => 2030),
     )
+    empty!(IOM.get_time_series_reader_cache(container))
     @test_throws ArgumentError POM._factor_bus_labels(
         container,
         zone,
@@ -271,6 +273,7 @@ end
     _add_factor_matrix!(
         sys, zone2, PSY.get_number.(zone_buses), [0.5, 0.5]; resolution = Minute(30),
     )
+    empty!(IOM.get_time_series_reader_cache(container))
     @test_throws IS.ConflictingInputsError POM._factor_bus_labels(
         container,
         zone2,
@@ -286,8 +289,8 @@ end
         sys, zone, _factor_matrix(sys, numbers, [0.1, 0.9]; resolution = Minute(30));
         features = Dict("year" => 2030),
     )
-    ts_type = POM.get_default_time_series_type(container)
-    @test POM.has_distribution_factors(container, zone, ts_type)
+    empty!(IOM.get_time_series_reader_cache(container))
+    @test IOM.has_model_series(container, zone, POM.DISTRIBUTION_FACTOR_TS_NAME)
     @test POM._factor_bus_labels(container, zone, POM._buses_by_number(sys)) ==
           sort(numbers)
 end

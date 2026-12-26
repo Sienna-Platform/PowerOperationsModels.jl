@@ -40,28 +40,9 @@ function _add_interface_limit_parameters!(
 ) where {P <: TimeSeriesParameter, T <: PSY.TransmissionInterface}
     ts_names = get_time_series_names(model)
     haskey(ts_names, P) || return
-    ts_type = get_default_time_series_type(container)
-    with_ts = filter(d -> _has_interface_limit_series(d, ts_type, ts_names[P]), interfaces)
+    with_ts = filter(d -> has_model_series(container, d, ts_names[P]), interfaces)
     isempty(with_ts) || add_parameters!(container, P, with_ts, model)
     return
-end
-
-# A limit series of another type would otherwise fall back to the static limit silently.
-function _has_interface_limit_series(
-    interface::PSY.TransmissionInterface,
-    ts_type::Type{<:IS.TimeSeriesData},
-    ts_name::String,
-)
-    PSY.has_time_series(interface, ts_type, ts_name) && return true
-    metadata = IS.list_time_series_metadata(interface; name = ts_name)
-    isempty(metadata) && return false
-    found = join(unique(nameof.(IS.get_time_series_type.(metadata))), ", ")
-    throw(
-        IS.ConflictingInputsError(
-            "TransmissionInterface $(PSY.get_name(interface)) carries a $(ts_name) time \
-            series as $(found), but this model reads $(_type_label(ts_type)).",
-        ),
-    )
 end
 
 function _has_interface_limit_parameter(
