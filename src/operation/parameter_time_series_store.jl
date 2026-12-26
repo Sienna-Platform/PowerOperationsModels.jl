@@ -423,18 +423,6 @@ function run_windows(model)
     )
 end
 
-"""
-Copy a series verbatim into `store`, under `c`'s own document id and type: a static series,
-or a forecast on a horizon too short to re-window. No `make_time_array` round trip: the
-original series object goes in as-is.
-"""
-_copy_cost_time_series!(
-    store::ParameterTimeSeriesStore,
-    c::PSY.Component,
-    ::IS.TimeSeriesKey,
-    ts::IS.TimeSeriesData,
-)::IS.TimeSeriesKey = _add_row!(store, c, ts)
-
 # A forecast is re-windowed only on a horizon of at least two steps (InfraStore's own floor;
 # see `parameter_store_from_model` for the identical constraint on parameter rows). A shorter
 # run writes no parameter rows either, so nothing downstream depends on this cost sharing
@@ -446,15 +434,6 @@ _copy_cost_time_series!(
 _rewindows(::IS.TimeSeriesMetadata, ::RunWindows) = false
 _rewindows(::IS.TimeSeriesMetadata{<:IS.Forecast}, windows::RunWindows) =
     windows.horizon_count >= 2
-
-# A single-window forecast has a zero interval, which a reader does not filter on.
-function _reader_interval(md::IS.TimeSeriesMetadata{<:IS.Forecast})
-    interval = IS.get_interval(md)
-    if iszero(interval)
-        return nothing
-    end
-    return interval
-end
 
 # Where the windows of the cost `md` of `c` come from. A reader selects by the association
 # id: an owner can have forecasts that differ only in features.
@@ -504,7 +483,8 @@ function _copy_forecast_costs!(
         T = IS.get_time_series_type(md)
         name = IS.get_name(md)
         resolution = IS.get_resolution(md)
-        interval = _reader_interval(md)
+        # Also zero for a single window: without it, the reader takes all grids.
+        interval = IS.get_interval(md)
         return get!(readers, (T, name, resolution, interval)) do
             reader = IS.build_forecast_reader(
                 sys,
@@ -560,24 +540,22 @@ function copy_cost_time_series!(
     windows::RunWindows,
 )::Dict{Int64, Int64}
     key_map = Dict{Int64, Int64}()
-    forecasts = Tuple{PSY.Component, IS.TimeSeriesMetadata}[]
-    forecast_ids = Int64[]
+    forecasts = OrderedDict{Int64, Tuple{PSY.Component, IS.TimeSeriesMetadata}}()
     for c in PSY.get_components(PSY.Component, sys)
         for key in _cost_time_series_keys(c)
             original_id = IS.get_association_id(key)
-            (haskey(key_map, original_id) || original_id in forecast_ids) && continue
+            (haskey(key_map, original_id) || haskey(forecasts, original_id)) && continue
             md = IS.get_time_series_metadata(c, key)
             if _rewindows(md, windows)
-                push!(forecasts, (c, md))
-                push!(forecast_ids, original_id)
+                forecasts[original_id] = (c, md)
             else
-                new_key = _copy_cost_time_series!(store, c, key, IS.get_time_series(c, key))
+                new_key = _add_row!(store, c, IS.get_time_series(c, key))
                 key_map[original_id] = IS.get_association_id(new_key)
             end
         end
     end
-    copies = _copy_forecast_costs!(store, sys, forecasts, windows)
-    for (original_id, new_key) in zip(forecast_ids, copies)
+    copies = _copy_forecast_costs!(store, sys, collect(values(forecasts)), windows)
+    for (original_id, new_key) in zip(keys(forecasts), copies)
         key_map[original_id] = IS.get_association_id(new_key)
     end
     return key_map

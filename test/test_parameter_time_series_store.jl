@@ -609,6 +609,52 @@ end
         template, sys; optimizer = HiGHS_optimizer)
 end
 
+# The single-window cost has a zero interval, so its grid differs from the other cost.
+@testset "Fuel cost forecasts with one and with two windows copy to the outputs" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
+    units = collect(get_components(PSY.ThermalStandard, sys))
+    t0 = Dates.DateTime(2024, 1, 1)
+    for (gen, windows) in zip(units, (1, 2))
+        PSY.add_time_series!(
+            sys,
+            gen,
+            PSY.Deterministic(;
+                name = "fuel_cost",
+                data = Dict(
+                    t0 + Dates.Day(k) => fill(3.0 + k, 24) for k in 0:(windows - 1)
+                ),
+                resolution = Dates.Hour(1),
+            ),
+        )
+        key = IS.get_time_series_key(
+            only(IS.list_time_series_metadata(gen; name = "fuel_cost")))
+        PSY.set_operation_cost!(
+            gen,
+            PSY.ThermalGenerationCost(
+                PSY.EnergyInputCurve(
+                    PSY.LinearCurve(1.0),
+                    PSY.MMBtu,
+                    key,
+                    u"USD" / PSY.MMBtu,
+                    PSY.EnergyInputType.FUEL,
+                ),
+                0.0, 0.0, 0.0,
+            ),
+        )
+    end
+    # The model reads the two-window grid, so it must not read the single-window cost.
+    PSY.set_available!(units[1], false)
+    model = DecisionModel(
+        get_thermal_dispatch_template_network(CopperPlateNetwork),
+        sys;
+        optimizer = HiGHS_optimizer,
+        interval = Dates.Day(1),
+    )
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+end
+
 @testset "copy_cost_time_series! copies a static cost verbatim" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     gen = first(get_components(PSY.ThermalStandard, sys))
