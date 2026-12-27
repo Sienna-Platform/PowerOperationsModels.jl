@@ -567,12 +567,7 @@ function _validate_branch_series(
     member,
     ts_name::String,
 ) where {P <: Union{FromToFlowLimitParameter, ToFromFlowLimitParameter}, D}
-    values = IOM.get_time_series_initial_values!(
-        container,
-        get_default_time_series_type(container),
-        member,
-        ts_name,
-    )
+    values = read_model_window!(container, member, ts_name)
     IOM.validate_directional_limit_values(D, name, _operational_direction(P), values)
     return
 end

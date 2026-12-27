@@ -35,6 +35,7 @@ function build_pre_step!(model::EmulationModel)
             @info "AbstractPowerEmulationProblem status not ModelBuildStatus.EMPTY. Resetting"
             reset!(model)
         end
+        IOM.refresh_time_series!(model)
         # `reset!` installs a fresh container, so the flag is set after it and before
         # `validate_template`: the template checks read `built_for_recurrent_solves`.
         container = get_optimization_container(model)

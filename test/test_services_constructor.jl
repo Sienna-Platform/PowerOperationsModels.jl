@@ -2103,8 +2103,7 @@ end
 # thermal contributors, so neither path below is otherwise covered):
 #   (a) `StorageDispatchWithReserves` reserve bounds must accept a time-series ORDC and give it
 #       the full-range bound.
-#   (b) `get_max_tranches` must read the transform product (the store materializes it as a
-#       full `Deterministic` on read; the `get_data`-less wrapper no longer surfaces).
+#   (b) `get_max_tranches` must size the tranche axis of a transformed series.
 
 @testset "StorageDispatchWithReserves reserve bound accepts a time-series ORDC" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_bat")
@@ -2164,15 +2163,12 @@ end
     PSY.set_variable!(ordc_ts,
         PSY.make_market_bid_ts_curve(key, nothing, IS.NaturalUnit()))
 
-    resolved =
-        PSY.get_time_series(ordc_ts, IS.get_time_series_key(PSY.get_variable(ordc_ts)))
-    # The store MATERIALIZES the transform product on read: a full Deterministic comes
-    # back, never the get_data-less DeterministicSingleTimeSeries wrapper.
-    @test resolved isa IS.Deterministic
-    @test POM.get_max_tranches(
-        ordc_ts,
-        IS.get_time_series_key(PSY.get_variable(ordc_ts)),
-    ) == 3
+    # A decision model reads the `SingleTimeSeries`, not the transform product.
+    container = IOM.OptimizationContainer(
+        IOM.Settings(sys; horizon = Hour(24), resolution = Hour(1)),
+        JuMP.Model(), IOM.DecisionSeriesType; POM._system_kwargs(sys)...)
+    IOM.set_system!(IOM.get_time_series_reader_cache(container), sys)
+    @test IOM.get_max_tranches(container, ordc_ts, "variable_cost") == 3
 end
 
 @testset "GroupReserve guards: formulation pairing and offer costs" begin

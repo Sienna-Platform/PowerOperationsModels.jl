@@ -211,7 +211,7 @@ import InfrastructureOptimizationModels:
     get_model_series_metadata,
     has_model_series,
     get_series_owner_ids,
-    get_model_series_key
+    get_max_tranches
 
 # Cost expression and parameter types are imported explicitly so re-exports below are detected as
 # defined bindings in POM (Aqua.test_undefined_exports requirement).
@@ -1088,6 +1088,7 @@ export PostContingencyTotalDeployment
 #################################################################################
 export ActivePowerTimeSeriesParameter
 export ReserveOfferLinkParameter
+export get_cost_series_key
 export ActivePowerOutTimeSeriesParameter
 export ActivePowerInTimeSeriesParameter
 export ReactivePowerTimeSeriesParameter

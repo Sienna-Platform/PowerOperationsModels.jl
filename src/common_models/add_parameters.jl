@@ -319,91 +319,76 @@ _get_time_series_name(
 ) where {T <: ParameterType} =
     get_time_series_names(model)[T]
 
-# A key carries only its store-minted association id; the name lives in the catalog.
-# Needed because the downstream read machinery (`has_time_series`,
-# `get_time_series_initial_values!`) is still name-addressed.
-_ts_name_from_key(owner::PSY.Component, key::IS.TimeSeriesKey) =
-    IS.get_name(IS.get_time_series_metadata(owner, key))
+"""
+    get_cost_series_key(::Type{P}, component)
 
-# Time-varying ORDC: the slope/breakpoint parameters read from the curve time
-# series referenced by the service's `variable` field.
-_get_time_series_name(
-    ::Type{
-        <:Union{
-            DecrementalPiecewiseLinearSlopeParameter,
-            DecrementalPiecewiseLinearBreakpointParameter,
-        },
-    },
-    service::PSY.AbstractReserve,
-    ::ServiceModel,
-) = _ts_name_from_key(service, IS.get_time_series_key(PSY.get_variable(service)))
-
-# The fact that we're seeing these parameters means that we should
-# have a time-varying MBC/IEC, so the `get_time_series_key` call should be valid.
-
-function _get_time_series_name(
-    ::Type{StartupCostParameter},
-    device::PSY.Component,
-    ::DeviceModel,
-)
+The key of the time series that the cost of `component` holds for the parameter `P`.
+"""
+function get_cost_series_key(::Type{StartupCostParameter}, device::PSY.Component)
     op_cost = PSY.get_operation_cost(device)
     IS.@assert_op op_cost isa TS_OFFER_CURVE_COST_TYPES
     # The TS-backed startup field is the time-series key itself.
-    return _ts_name_from_key(device, PSY.get_start_up(op_cost))
+    return PSY.get_start_up(op_cost)
 end
 
-function _get_time_series_name(
-    ::Type{ShutdownCostParameter},
-    device::PSY.Component,
-    ::DeviceModel,
-)
+function get_cost_series_key(::Type{ShutdownCostParameter}, device::PSY.Component)
     op_cost = PSY.get_operation_cost(device)
     IS.@assert_op op_cost isa TS_OFFER_CURVE_COST_TYPES
-    return _ts_name_from_key(device, IS.get_time_series_key(PSY.get_shut_down(op_cost)))
+    return IS.get_time_series_key(PSY.get_shut_down(op_cost))
 end
 
-function _get_time_series_name(
-    ::Type{IncrementalCostAtMinParameter},
-    device::PSY.Device,
-    ::DeviceModel,
-)
+function get_cost_series_key(::Type{IncrementalCostAtMinParameter}, device::PSY.Device)
     op_cost = PSY.get_operation_cost(device)
     IS.@assert_op op_cost isa TS_OFFER_CURVE_COST_TYPES
-    return _ts_name_from_key(
-        device,
-        IS.get_initial_input(
-            PSY.get_value_curve(get_output_offer_curves(op_cost)),
-        ),
-    )
+    return IS.get_initial_input(PSY.get_value_curve(get_output_offer_curves(op_cost)))
 end
 
-function _get_time_series_name(
-    ::Type{DecrementalCostAtMinParameter},
-    device::PSY.Device,
-    ::DeviceModel,
-)
+function get_cost_series_key(::Type{DecrementalCostAtMinParameter}, device::PSY.Device)
     op_cost = PSY.get_operation_cost(device)
     IS.@assert_op op_cost isa TS_OFFER_CURVE_COST_TYPES
-    return _ts_name_from_key(
-        device,
-        IS.get_initial_input(
-            PSY.get_value_curve(get_input_offer_curves(op_cost)),
-        ),
-    )
+    return IS.get_initial_input(PSY.get_value_curve(get_input_offer_curves(op_cost)))
 end
 
-function _get_time_series_name(
+function get_cost_series_key(
     ::Type{T},
     device::PSY.Component,
-    ::DeviceModel,
 ) where {
     T <: Union{
         AbstractPiecewiseLinearSlopeParameter,
         AbstractPiecewiseLinearBreakpointParameter,
     },
 }
-    return _ts_name_from_key(device, _device_offer_curve_ts_key(T, device))
+    curve = get_parameter_field(T, PSY.get_operation_cost(device))
+    return IS.get_time_series_key(PSY.get_value_curve(curve))
 end
+
+# Time-varying ORDC: the curve series is in the `variable` field of the service.
+get_cost_series_key(
+    ::Type{
+        <:Union{
+            AbstractPiecewiseLinearSlopeParameter,
+            AbstractPiecewiseLinearBreakpointParameter,
+        },
+    },
+    service::PSY.AbstractReserve,
+) = IS.get_time_series_key(PSY.get_variable(service))
+
+# The name of the series of the parameter `T` of `device`. The fuel cost series is named by
+# the model, the other cost series by a key that the cost holds.
+_cost_series_name(
+    container::OptimizationContainer,
+    ::Type{T},
+    device::PSY.Component,
+    ::Union{DeviceModel, ServiceModel},
+) where {T <: ObjectiveFunctionParameter} =
+    get_series_name(container, device, get_cost_series_key(T, device))
+
+_cost_series_name(
+    ::OptimizationContainer,
+    ::Type{FuelCostParameter},
+    device::PSY.Component,
+    model::DeviceModel,
+) = _get_time_series_name(FuelCostParameter, device, model)
 
 #################################################################################
 # _get_expected_time_series_eltype — for ObjectiveFunctionParameter
@@ -466,28 +451,24 @@ calc_additional_axes(
 # Piecewise linear parameter helpers (time-varying ORDC)
 #################################################################################
 
-function get_max_tranches(component::PSY.Component, piecewise_ts::IS.TimeSeriesKey)
-    return IOM.get_max_tranches(_ordc_ts_data(PSY.get_time_series(component, piecewise_ts)))
-end
-
-# A real `Deterministic` exposes its windows via `get_data`. The `transform_single_time_series!`
-# product (`DeterministicSingleTimeSeries`) has no `get_data`, but its wrapped `SingleTimeSeries`
-# holds the same per-hour curves as a `TimeArray`, which `IOM.get_max_tranches` also accepts.
-_ordc_ts_data(ts) = PSY.get_data(ts)
-# FIXME: dead for now - the key-addressed store materializes the transform product as a full
-# `Deterministic` on read, so the `get_data`-less wrapper never reaches here and nothing covers
-# this method. Kept until that read path is settled; it might get removed.
-_ordc_ts_data(ts::IS.DeterministicSingleTimeSeries) =
-    PSY.get_data(IS.get_single_time_series(ts))
+# The most segments of one step of the cost series of `component` for the parameter `P`.
+_max_cost_tranches(
+    container::OptimizationContainer,
+    ::Type{P},
+    component::PSY.Component,
+) where {P <: ParameterType} = get_max_tranches(
+    container,
+    component,
+    get_series_name(container, component, get_cost_series_key(P, component)),
+)
 
 # Batch form (mirrors the device methods below): size the tranche axis to the largest tranche
 # count across the type's services; shorter per-hour curves are padded in `unwrap_for_param`.
 #
 # Element type decoupled from the `ServiceModel`'s component type; see `add_parameters!` above.
-# Only time-series-backed ORDCs reach here (the caller filters on `_ordc_is_ts`), so the
-# `get_time_series_key`/`get_max_tranches` reads are valid.
+# Only time-series-backed ORDCs reach here (the caller filters on `_ordc_is_ts`).
 function calc_additional_axes(
-    ::OptimizationContainer,
+    container::OptimizationContainer,
     ::Type{P},
     services::Vector{<:PSY.AbstractReserve},
     ::ServiceModel{<:PSY.AbstractReserve, W},
@@ -495,14 +476,12 @@ function calc_additional_axes(
     P <: AbstractPiecewiseLinearSlopeParameter,
     W <: AbstractServiceFormulation,
 }
-    max_tranches = maximum(services) do service
-        get_max_tranches(service, IS.get_time_series_key(PSY.get_variable(service)))
-    end
+    max_tranches = maximum(s -> _max_cost_tranches(container, P, s), services)
     return (IOM.make_tranche_axis(max_tranches),)
 end
 
 function calc_additional_axes(
-    ::OptimizationContainer,
+    container::OptimizationContainer,
     ::Type{P},
     services::Vector{<:PSY.AbstractReserve},
     ::ServiceModel{<:PSY.AbstractReserve, W},
@@ -510,29 +489,14 @@ function calc_additional_axes(
     P <: AbstractPiecewiseLinearBreakpointParameter,
     W <: AbstractServiceFormulation,
 }
-    max_tranches = maximum(services) do service
-        get_max_tranches(service, IS.get_time_series_key(PSY.get_variable(service)))
-    end
+    max_tranches = maximum(s -> _max_cost_tranches(container, P, s), services)
     return (IOM.make_tranche_axis(max_tranches + 1),)  # one more breakpoint than tranches
-end
-
-function _device_offer_curve_ts_key(
-    ::Type{T},
-    device::PSY.Component,
-) where {
-    T <: Union{
-        AbstractPiecewiseLinearSlopeParameter,
-        AbstractPiecewiseLinearBreakpointParameter,
-    },
-}
-    curve = get_parameter_field(T, PSY.get_operation_cost(device))
-    return IS.get_time_series_key(PSY.get_value_curve(curve))
 end
 
 # Axes are sized to the batch-wide maximum tranche count; shorter per-hour curves
 # are padded in `unwrap_for_param`.
 function calc_additional_axes(
-    ::OptimizationContainer,
+    container::OptimizationContainer,
     ::Type{T},
     devices::U,
     ::DeviceModel{D, W},
@@ -541,13 +505,12 @@ function calc_additional_axes(
     U <: Vector{D},
     W <: AbstractDeviceFormulation,
 } where {D <: PSY.Component}
-    max_tranches =
-        maximum(d -> get_max_tranches(d, _device_offer_curve_ts_key(T, d)), devices)
+    max_tranches = maximum(d -> _max_cost_tranches(container, T, d), devices)
     return (IOM.make_tranche_axis(max_tranches),)
 end
 
 function calc_additional_axes(
-    ::OptimizationContainer,
+    container::OptimizationContainer,
     ::Type{T},
     devices::U,
     ::DeviceModel{D, W},
@@ -556,8 +519,7 @@ function calc_additional_axes(
     U <: Vector{D},
     W <: AbstractDeviceFormulation,
 } where {D <: PSY.Component}
-    max_tranches =
-        maximum(d -> get_max_tranches(d, _device_offer_curve_ts_key(T, d)), devices)
+    max_tranches = maximum(d -> _max_cost_tranches(container, T, d), devices)
     return (IOM.make_tranche_axis(max_tranches + 1),)  # one more breakpoint than tranches
 end
 
@@ -586,14 +548,13 @@ function _add_objective_function_parameters!(
     meta = IOM.CONTAINER_KEY_EMPTY_META,
 ) where {T <: ObjectiveFunctionParameter, V, W}
     D = eltype(devices)
-    ts_type = get_default_time_series_type(container)
     time_steps = get_time_steps(container)
 
     ts_names = String[]
     device_names = String[]
     active_devices = D[]
     for device in devices
-        ts_name = _get_time_series_name(T, device, model)
+        ts_name = _cost_series_name(container, T, device, model)
         if has_model_series(container, device, ts_name)
             push!(ts_names, ts_name)
             push!(device_names, PSY.get_name(device))
@@ -627,7 +588,7 @@ function _add_objective_function_parameters!(
             T,
             param_container,
             i,
-            _initial_cost_parameter_values(T, container, ts_type, device, ts_name),
+            _initial_cost_parameter_values(T, container, device, ts_name),
             get_multiplier_value(T, device, W),
         )
     end
@@ -637,20 +598,18 @@ end
 _initial_cost_parameter_values(
     ::Type{<:ObjectiveFunctionParameter},
     container::OptimizationContainer,
-    ts_type::Type{<:PSY.TimeSeriesData},
     device::PSY.Component,
     ts_name::String,
-) = IOM.get_time_series_initial_values!(container, ts_type, device, ts_name)
+) = read_model_window!(container, device, ts_name)
 
 # Slopes and breakpoints share one series. Check it once, on the breakpoint parameter.
 function _initial_cost_parameter_values(
     ::Type{T},
     container::OptimizationContainer,
-    ts_type::Type{<:PSY.TimeSeriesData},
     device::PSY.Component,
     ts_name::String,
 ) where {T <: AbstractPiecewiseLinearBreakpointParameter}
-    values = IOM.get_time_series_initial_values!(container, ts_type, device, ts_name)
+    values = read_model_window!(container, device, ts_name)
     _validate_pwl_cost_series(get_pwl_cost_sense(T), device, values)
     return values
 end

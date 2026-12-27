@@ -569,12 +569,13 @@ function _status_before_horizon(
     scheduled::Set{String},
 )
     PSY.get_name(d) in scheduled || return 1.0
-    settings = get_settings(container)
-    time = get_initial_time(settings) - get_resolution(settings)
-    md = get_model_series_metadata(container, d, AVAILABLE_SCHEDULE)
-    _has_value_at(md, time) || return _status_from_initial_power(d)
-    value = _schedule_value_at(md, d, AVAILABLE_SCHEDULE, time)
-    _is_binary(value) || _throw_not_binary(value, d, AVAILABLE_SCHEDULE, time)
+    value = get_value_before_window(
+        container, d, AVAILABLE_SCHEDULE, _status_from_initial_power(d))
+    if !_is_binary(value)
+        settings = get_settings(container)
+        time = get_initial_time(settings) - get_resolution(settings)
+        _throw_not_binary(value, d, AVAILABLE_SCHEDULE, time)
+    end
     return value
 end
 

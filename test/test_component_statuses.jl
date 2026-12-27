@@ -117,6 +117,16 @@ end
     @test occursin("series $(_AVAILABLE). The model reads Deterministic", err2.msg)
 end
 
+@testset "A schedule stored as $(eltype(values))" for values in (
+    [1, 0, 1],
+    [true, false, true],
+)
+    sys, line, _, _ = _status_test_system()
+    _attach!(sys, line, _AVAILABLE, values)
+    branches, _ = _statuses(sys, _window(sys, _T0, 3))
+    @test branches[line] == [1.0, 0.0, 1.0]
+end
+
 @testset "A schedule shorter than the window names the series and both ranges" begin
     sys, line, _, _ = _status_test_system()
     _attach!(sys, line, _AVAILABLE, ones(3))
@@ -159,21 +169,27 @@ end
 _forecast_window(sys, initial_time, len) = _window(
     sys, initial_time, len; ts_type = PSY.Deterministic, interval = Dates.Hour(1))
 
-@testset "A forecast schedule shorter than the window names the series and both ranges" begin
+@testset "A forecast schedule shorter than the window names the series" begin
     sys, line = _status_test_system_with_forecast()
     branches, _ = _statuses(sys, _forecast_window(sys, _T0, 3))
     @test branches[line] == ones(3)
-    for (initial_time, covered) in (
-        (_T0, "2024-01-01T00:00:00 to 2024-01-01T02:00:00"),
-        (_T0 + Dates.Hour(1), "2024-01-01T01:00:00 to 2024-01-01T03:00:00"),
+    # The reader of a decision model rejects the short horizon when it is built.
+    time_series = IOM.ModelTimeSeries{IOM.DecisionSeriesType}(
+        IS.ForecastParameters(;
+            horizon = Dates.Hour(4),
+            initial_timestamp = _T0,
+            interval = Dates.Hour(1),
+            count = 2,
+            resolution = Dates.Hour(1),
+        ),
     )
-        err = _status_error(sys, _forecast_window(sys, initial_time, 4))
-        @test err isa IS.ConflictingInputsError
-        @test occursin("Time series \"$(_AVAILABLE)\" of Line", err.msg)
-        @test occursin(
-            "covers $covered, but the model reads $initial_time to " *
-            "$(initial_time + Dates.Hour(3))", err.msg)
-    end
+    err = _status_error(
+        sys,
+        _window(sys, _T0, 4; ts_type = time_series, interval = Dates.Hour(1)),
+    )
+    @test err isa IS.ConflictingInputsError
+    @test occursin("$(PSY.get_name(line))", err.msg)
+    @test occursin("Deterministic forecast $(_AVAILABLE) has the grid", err.msg)
 end
 
 @testset "A forecast schedule with no window at the model's initial time is reported" begin
@@ -277,15 +293,21 @@ function _off_grid_forecast_system()
 end
 
 @testset "A forecast schedule whose interval is not a multiple of its resolution is rejected" begin
-    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
-    set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
-    set_device_model!(template, PowerLoad, StaticPowerLoad)
-    model = DecisionModel(
-        template,
-        _off_grid_forecast_system();
-        optimizer = HiGHS_optimizer,
-        initial_time = _T0 + Dates.Minute(90),
-    )
+    function off_grid_model(formulation)
+        template = PowerOperationsProblemTemplate(CopperPlateNetwork)
+        set_device_model!(template, ThermalStandard, formulation)
+        set_device_model!(template, PowerLoad, StaticPowerLoad)
+        return DecisionModel(
+            template,
+            _off_grid_forecast_system();
+            optimizer = HiGHS_optimizer,
+            initial_time = _T0 + Dates.Minute(90),
+        )
+    end
+    # No row reads the step before the horizon.
+    @test _build_for_log(off_grid_model(ThermalBasicDispatch)) ==
+          IOM.ModelBuildStatus.BUILT
+    model = off_grid_model(ThermalStandardDispatch)
     @test _build_for_log(model) == IOM.ModelBuildStatus.FAILED
     # The log prints the error message with its quotes escaped.
     @test occursin(

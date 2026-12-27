@@ -294,6 +294,17 @@ end
     )
 end
 
+@testset "A commitment_status stored as $(eltype(value))" for value in
+                                                              (Int(CM.COMMITTED), true)
+    sys = _c_sys5_uc()
+    d = PSY.get_component(PSY.ThermalStandard, sys, "Brighton")
+    data = SortedDict(
+        it => fill(value, 24) for it in PSY.get_forecast_initial_times(sys)
+    )
+    PSY.add_time_series!(sys, d, Deterministic("commitment_status", data, Hour(1)))
+    @test first(_build_status_model(_status_uc_model(sys))) == IOM.ModelBuildStatus.BUILT
+end
+
 @testset "A value outside the enum fails the build ($ts_name)" for (ts_name, P) in (
     ("commitment_status", CommitmentStatusTimeSeriesParameter),
     ("status", OperationalStatusTimeSeriesParameter),
@@ -370,27 +381,6 @@ end
         @test (JuMP.normalized_rhs(ub["Alta", t]) == 0.0) == (t in outage)
         @test JuMP.normalized_rhs(lb["Alta", t]) == 0.0
     end
-end
-
-@testset "The status windows of a static series are views of one array" begin
-    t0 = DateTime("2024-01-01T00:00:00")
-    series = collect(1.0:200.0)
-    windows(count, interval) = POM._model_status_windows(
-        IS.ForecastParameters(;
-            horizon = Hour(24),
-            initial_timestamp = t0,
-            interval = interval,
-            count = count,
-            resolution = Hour(1),
-        ),
-        SingleTimeSeries("status", t0 - Hour(2), Hour(1), series),
-        ThermalStandard(nothing),
-    )
-    few, many = windows(10, Hour(1)), windows(100, Hour(1))
-    @test Base.summarysize(many) - Base.summarysize(few) == 90 * sizeof(eltype(few))
-    @test few[2] == (t0 + Hour(1), series[4:27])
-    # A single window can have a zero interval.
-    @test windows(1, Hour(0)) == [(t0, series[3:26])]
 end
 
 @testset "An EmulationModel rejects static series with different $label" for (

@@ -1310,3 +1310,87 @@ end
     container = IOM.get_optimization_container(emulation_model)
     @test IOM.get_initial_time(container) == IS.get_initial_timestamp(sts)
 end
+
+# A load of c_sys5_uc with a constant profile of 0.25.
+function _add_quarter_load!(sys, name)
+    bus = PSY.get_bus(first(PSY.get_components(PSY.PowerLoad, sys)))
+    load = PSY.PowerLoad(;
+        name = name,
+        available = true,
+        bus = bus,
+        active_power = 1.0,
+        reactive_power = 0.0,
+        base_power = 100.0,
+        max_active_power = 1.0,
+        max_reactive_power = 0.0,
+        input_basis = u"CU",
+    )
+    PSY.add_component!(sys, load)
+    start = first(PSY.get_forecast_initial_times(sys))
+    data = Dict(start + Hour(24k) => fill(0.25, 24) for k in 0:1)
+    PSY.add_time_series!(
+        sys,
+        load,
+        PSY.Deterministic(
+            "max_active_power",
+            data,
+            Hour(1),
+            Hour(24);
+            units = nothing,
+            quantity_kind = "active_power",
+            per_unit_of = "base_power",
+        ),
+    )
+    return load
+end
+
+@testset "A series that changes between the constructor and build! is read" begin
+    template = get_thermal_dispatch_template_network(
+        NetworkModel(CopperPlateNetwork; use_slacks = true),
+    )
+    function objective(sys, change!)
+        model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+        change!()
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+        @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+        return IOM.get_objective_value(OptimizationProblemOutputs(model))
+    end
+    base = PSB.build_system(PSITestSystems, "c_sys5_uc")
+    before = deepcopy(base)
+    _add_quarter_load!(before, "new")
+    expected = objective(before, () -> nothing)
+
+    added = deepcopy(base)
+    @test objective(added, () -> _add_quarter_load!(added, "new")) ≈ expected
+
+    replaced = deepcopy(before)
+    load = PSY.get_component(PSY.PowerLoad, replaced, "new")
+    function replace!()
+        PSY.remove_time_series!(replaced, PSY.Deterministic, load, "max_active_power")
+        start = first(PSY.get_forecast_initial_times(replaced))
+        PSY.add_time_series!(
+            replaced,
+            load,
+            PSY.Deterministic(
+                "max_active_power",
+                Dict(start + Hour(24k) => fill(0.5, 24) for k in 0:1),
+                Hour(1),
+                Hour(24);
+                units = nothing,
+                quantity_kind = "active_power",
+                per_unit_of = "base_power",
+            ),
+        )
+        return
+    end
+    @test objective(replaced, replace!) > expected
+
+    renumbered = deepcopy(before)
+    function renumber!()
+        load = PSY.get_component(PSY.PowerLoad, renumbered, "new")
+        IS.assign_new_id!(renumbered, load)
+        return
+    end
+    @test objective(renumbered, renumber!) ≈ expected
+end

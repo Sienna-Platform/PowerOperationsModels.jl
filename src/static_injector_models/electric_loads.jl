@@ -61,7 +61,7 @@ function _semicontinuous_lower_bound(
     d::PSY.ControllableLoad,
     ::Type{PowerLoadDispatch},
 )
-    if _is_costless_offer(d, PSY.get_operation_cost(d), IOM.get_time_series_start(container))
+    if _is_costless_offer(container, d, PSY.get_operation_cost(d))
         return 0.0
     end
     return _static_min_active_power(d)
@@ -483,8 +483,7 @@ function IOM.get_min_max_bound_values(
 ) where {V <: PSY.ControllableLoad}
     limits = get_min_max_bounds(d, ActivePowerVariableLimitsConstraint, PowerLoadDispatch)
     cost = PSY.get_operation_cost(d)
-    start = IOM.get_time_series_start(container)
-    if _is_costless_offer(d, cost, start) || _is_event_covered(model, d)
+    if _is_costless_offer(container, d, cost) || _is_event_covered(model, d)
         limits = (min = 0.0, max = limits.max)
     end
     return _static_limit_values(container, limits)
@@ -815,57 +814,19 @@ end
 # curves are trivial. A time-series curve is trivial if its series is inert in all windows. A
 # `fixed` cost is not an offer: it prices `OnVariable`.
 const _ZERO_COST_CURVE = zero(PSY.CostCurve)
-_is_costless_offer(::PSY.Component, cost::PSY.LoadCost, _) =
+_is_costless_offer(::OptimizationContainer, ::PSY.Component, cost::PSY.LoadCost) =
     PSY.get_variable_operation_cost(cost) == _ZERO_COST_CURVE
-function _is_costless_offer(d::PSY.Component, cost::MBC_TYPES, start::Dates.DateTime)
-    return !_has_offer_in_any_window(d, get_input_offer_curves(cost), start) &&
-           !_has_offer_in_any_window(d, get_output_offer_curves(cost), start)
-end
-_is_costless_offer(::PSY.Component, ::PSY.OperationalCost, _) = false
-
-_has_offer_in_any_window(::PSY.Component, curve, _) = IOM.is_nontrivial_curve(curve)
-
-# The pin holds for the full simulation, so a real bid in any later window makes the side an
-# offer. `!iszero` keeps a NaN-first curve as an offer, so the IOM build check rejects it.
-function _has_offer_in_any_window(
+function _is_costless_offer(
+    container::OptimizationContainer,
     d::PSY.Component,
-    curve::PSY.CostCurve{<:IS.TimeSeriesPiecewiseIncrementalCurve},
-    start::Dates.DateTime,
+    cost::MBC_TYPES,
 )
-    IOM.is_nontrivial_curve(curve) || return false
-    forecast = IS.get_time_series(d, IS.get_time_series_key(curve))
-    for values in _offer_windows(d, forecast, start), fd in values
-        x = IS.get_x_coords(fd)
-        if !iszero(last(x) - first(x))
-            return true
-        end
-    end
-    return false
+    # The pin holds for the full simulation, so a real bid in any later window makes the
+    # side an offer.
+    return !has_nontrivial_window(container, d, get_input_offer_curves(cost)) &&
+           !has_nontrivial_window(container, d, get_output_offer_curves(cost))
 end
-
-_offer_windows(d, forecast::IS.Forecast, _) = (
-    IS.get_time_series_values(d, forecast; start_time = it) for
-    it in IS.get_initial_times(forecast)
-)
-# One read gives all the values of a static series. The model does not read the steps
-# before `start`.
-function _offer_windows(d, series::IS.StaticTimeSeries, start::Dates.DateTime)
-    times = range(
-        IS.get_initial_timestamp(series);
-        step = IS.get_resolution(series),
-        length = length(series),
-    )
-    if last(times) < start
-        throw(
-            IS.ConflictingInputsError(
-                "Time series \"$(IS.get_name(series))\" of $(nameof(typeof(d))) \
-                 \"$(PSY.get_name(d))\" covers $(first(times)) to $(last(times)), but \
-                 the model reads from $start.",
-            ),
-        )
-    end
-    return (IS.get_time_series_values(d, series)[times .>= start],)
-end
+_is_costless_offer(::OptimizationContainer, ::PSY.Component, ::PSY.OperationalCost) = false
 
 """
 Split controllable loads into priced and unoffered loads.
@@ -874,11 +835,10 @@ function _partition_by_dispatch_basis(
     container::OptimizationContainer,
     devices::Vector{L},
 ) where {L}
-    start = IOM.get_time_series_start(container)
     priced = L[]
     unoffered = L[]
     for d in devices
-        if _is_costless_offer(d, PSY.get_operation_cost(d), start)
+        if _is_costless_offer(container, d, PSY.get_operation_cost(d))
             push!(unoffered, d)
         else
             push!(priced, d)

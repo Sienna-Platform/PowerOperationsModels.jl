@@ -233,9 +233,27 @@ function _apply_schedule!(
     initial_time::Dates.DateTime,
 )
     has_model_series(container, component, name) || return
-    values = _schedule_values(container, component, name, initial_time)
+    values = read_model_window!(container, component, name, initial_time)
+    _apply_status_values!(
+        status, values, component, name, initial_time, get_resolution(container))
+    return
+end
+
+# Function barrier: the reader gives the values without a concrete type.
+function _apply_status_values!(
+    status,
+    values,
+    component,
+    name::String,
+    initial_time::Dates.DateTime,
+    resolution,
+)
     for t in eachindex(status)
-        if iszero(values[t])
+        value = values[t]
+        if !_is_binary(value)
+            _throw_not_binary(value, component, name, initial_time + (t - 1) * resolution)
+        end
+        if iszero(value)
             status[t] = 0.0
         end
     end
@@ -254,209 +272,6 @@ _apply_branch_status_schedule!(
     switch::PSY.DiscreteControlledACBranch,
     initial_time::Dates.DateTime,
 ) = _apply_schedule!(status, container, switch, BRANCH_STATUS_SCHEDULE, initial_time)
-
-function _schedule_values(
-    container::OptimizationContainer,
-    component,
-    name::String,
-    initial_time::Dates.DateTime,
-)
-    ts_type = get_default_time_series_type(container)
-    owner = "$(nameof(typeof(component))) \"$(PSY.get_name(component))\""
-    values = _read_schedule(
-        IOM.get_time_series_reader!(container, ts_type, name),
-        component,
-        initial_time,
-        length(get_time_steps(container)),
-        "Time series \"$name\" of $owner",
-    )
-    bad = findfirst(!_is_binary, values)
-    if !isnothing(bad)
-        time = initial_time + (bad - 1) * get_resolution(container)
-        _throw_not_binary(values[bad], component, name, time)
-    end
-    return values
-end
-
-function _read_schedule(
-    reader::IS.StaticTimeSeriesReader,
-    component,
-    initial_time::Dates.DateTime,
-    len::Int,
-    series::String,
-)
-    grid = IS.get_static_time_series_reader_grid(reader)
-    available_last =
-        grid.initial_timestamp + (grid.length - 1) * grid.resolution
-    _check_schedule_coverage(
-        series, initial_time, len, grid.initial_timestamp, available_last,
-        grid.resolution)
-    return convert(
-        Vector{Float64},
-        IOM.read_time_series_values!(reader, component, initial_time, len),
-    )::Vector{Float64}
-end
-
-# A forecast is read from the one window that starts at the read's initial time, so the read
-# is covered from that time to the end of the window's horizon.
-function _read_schedule(
-    reader::IS.AbstractForecastReader,
-    component,
-    initial_time::Dates.DateTime,
-    len::Int,
-    series::String,
-)
-    timeline = IS.get_forecast_reader_timeline(reader)
-    _check_forecast_schedule_start(timeline, initial_time, series)
-    IS.read_forecast_window!(reader, initial_time)
-    values = IS.get_forecast_window(reader, IS.get_forecast_entry_index(reader, component))
-    available_last = initial_time + (length(values) - 1) * timeline.resolution
-    _check_schedule_coverage(
-        series, initial_time, len, initial_time, available_last, timeline.resolution)
-    return convert(Vector{Float64}, values[1:len])::Vector{Float64}
-end
-
-function _check_schedule_coverage(
-    series::String,
-    initial_time::Dates.DateTime,
-    len::Int,
-    available_first::Dates.DateTime,
-    available_last::Dates.DateTime,
-    resolution::Dates.Period,
-)
-    required_last = initial_time + (len - 1) * resolution
-    if initial_time < available_first || required_last > available_last
-        throw(
-            IS.ConflictingInputsError(
-                "$series covers $available_first to $available_last, but the model " *
-                "reads $initial_time to $required_last.",
-            ),
-        )
-    end
-    return
-end
-
-# The status before a window is a sample of the previous window, so the windows must start a
-# whole number of steps apart, and a read must start at a window.
-function _check_forecast_schedule_start(timeline, initial_time::Dates.DateTime, series)
-    first_time = timeline.initial_timestamp
-    interval = timeline.interval
-    resolution = timeline.resolution
-    if timeline.count > 1 &&
-       !iszero(Dates.Millisecond(interval) % Dates.Millisecond(resolution))
-        throw(
-            IS.ConflictingInputsError(
-                "$series has windows starting every $(Dates.canonicalize(interval)) at a \
-                 resolution of $(Dates.canonicalize(resolution)). Schedule forecasts need \
-                 an interval that is a whole number of resolution steps, so that the step \
-                 before each window is a sample of the previous one.",
-            ),
-        )
-    end
-    last_window = first_time + (timeline.count - 1) * interval
-    # A single-window forecast has a zero interval, so the grid test needs the first window
-    # handled on its own.
-    starts_window =
-        initial_time == first_time || (
-            first_time < initial_time <= last_window && iszero(
-                Dates.Millisecond(initial_time - first_time) %
-                Dates.Millisecond(interval),
-            )
-        )
-    if !starts_window
-        windows = if timeline.count == 1
-            "has one window, at $first_time"
-        else
-            "has windows starting every $(Dates.canonicalize(interval)) from " *
-            "$first_time to $last_window"
-        end
-        throw(
-            IS.ConflictingInputsError(
-                "$series $windows, but the model reads from $initial_time.",
-            ),
-        )
-    end
-    return
-end
-
-# The last timestamp of a single time series.
-_last_timestamp(metadata::IS.TimeSeriesMetadata{<:IS.SingleTimeSeries}) =
-    IS.get_initial_timestamp(metadata) +
-    (IS.get_length(metadata) - 1) * IS.get_resolution(metadata)
-
-_has_value_at(
-    metadata::IS.TimeSeriesMetadata{<:IS.SingleTimeSeries},
-    time::Dates.DateTime,
-) =
-    IS.get_initial_timestamp(metadata) <= time <= _last_timestamp(metadata)
-
-function _schedule_value_at(
-    metadata::IS.TimeSeriesMetadata{<:IS.SingleTimeSeries},
-    component,
-    name::String,
-    time::Dates.DateTime,
-)
-    values = IS.get_time_series_values(
-        IS.SingleTimeSeries,
-        component,
-        name;
-        start_time = time,
-        len = 1,
-        resolution = IS.get_resolution(metadata),
-    )
-    return Float64(only(values))
-end
-
-# A forecast is read from the latest window that starts at or before `time`, which is the
-# window of the previous step of a rolling simulation. Returns that window's start and the
-# position of `time` in it, counted from 0.
-function _forecast_window_position(
-    metadata::IS.TimeSeriesMetadata{<:IS.Forecast},
-    time::Dates.DateTime,
-)
-    first_time = IS.get_initial_timestamp(metadata)
-    resolution = Dates.Millisecond(IS.get_resolution(metadata))
-    interval = Dates.Millisecond(IS.get_interval(metadata))
-    count = IS.get_count(metadata)
-    elapsed = Dates.Millisecond(time - first_time)
-    # A single-window forecast has a zero interval, so its only window is the first.
-    k = 0
-    if count > 1
-        k = min(count - 1, fld(Dates.value(elapsed), Dates.value(interval)))
-    end
-    start = first_time + k * interval
-    offset = Dates.value(Dates.Millisecond(time - start)) ÷ Dates.value(resolution)
-    return start, offset
-end
-
-function _has_value_at(metadata::IS.TimeSeriesMetadata{<:IS.Forecast}, time::Dates.DateTime)
-    time < IS.get_initial_timestamp(metadata) && return false
-    _, offset = _forecast_window_position(metadata, time)
-    resolution = Dates.Millisecond(IS.get_resolution(metadata))
-    steps =
-        Dates.value(Dates.Millisecond(IS.get_horizon(metadata))) ÷ Dates.value(resolution)
-    return offset < steps
-end
-
-function _schedule_value_at(
-    metadata::IS.TimeSeriesMetadata{<:IS.Forecast},
-    component,
-    name::String,
-    time::Dates.DateTime,
-)
-    start, offset = _forecast_window_position(metadata, time)
-    series_type = IS.get_time_series_type(metadata)
-    values = IS.get_time_series_values(
-        series_type,
-        component,
-        name;
-        start_time = start,
-        len = offset + 1,
-        resolution = IS.get_resolution(metadata),
-        interval = IS.get_interval(metadata),
-    )
-    return Float64(last(values))
-end
 
 function fill_component_status_parameters!(
     container::OptimizationContainer,
@@ -572,7 +387,7 @@ _is_status_component(::PSY.Branch) = true
 _is_status_component(::PSY.StaticInjection) = true
 _is_status_component(::PSY.Component) = false
 
-_is_binary(value::Float64) = iszero(value) || isone(value)
+_is_binary(value::Real) = iszero(value) || isone(value)
 
 function _throw_not_binary(value, component, name::String, time::Dates.DateTime)
     throw(

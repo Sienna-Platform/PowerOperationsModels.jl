@@ -69,7 +69,9 @@ function _reserve_offer_series(
     service::PSY.Service,
 )
     service_name = PSY.get_name(service)
-    offers = _reserve_offer_data(container, d, service)
+    # Read through the container's reader. `get_services_bid` reads only forecast rows, and
+    # it also matches the DeterministicSingleTimeSeries rows that a model ignores.
+    offers = read_model_window!(container, d, service_name)
     series = IS.PiecewiseStepData[]
     for (t, data) in enumerate(offers)
         if !IOM.validate_pwl_cost_data(ReserveOffer(service_name), data)
@@ -83,28 +85,6 @@ function _reserve_offer_series(
         push!(series, data)
     end
     return series
-end
-
-# Read through the container's reader. `get_services_bid` reads only forecast rows, and it
-# also matches the DeterministicSingleTimeSeries rows that a model ignores.
-function _reserve_offer_data(container, d, service)
-    return IOM.get_time_series_initial_values!(
-        container,
-        get_default_time_series_type(container),
-        d,
-        PSY.get_name(service),
-    )
-end
-
-# The most blocks `d` offers into `service` in any window, so later windows fit the build.
-function _reserve_offer_max_tranches(
-    container::OptimizationContainer,
-    d::PSY.Component,
-    service::PSY.Service,
-)
-    name = PSY.get_name(service)
-    ts = IOM.get_model_series(container, d, name)
-    return IOM.get_max_tranches(_ordc_ts_data(ts))
 end
 
 function _add_reserve_offer_parameter!(
@@ -139,7 +119,8 @@ function _reserve_offer_parameters!(
     slope_key = ParameterKey(IncrementalPiecewiseLinearSlopeParameter, pair, service_name)
     bp_key = ParameterKey(IncrementalPiecewiseLinearBreakpointParameter, pair, service_name)
     if should_add_parameter(container, slope_key)
-        n = maximum(d -> _reserve_offer_max_tranches(container, d, service), offering)
+        # The most blocks in any window, so later windows fit the build.
+        n = maximum(d -> get_max_tranches(container, d, service_name), offering)
         names = [PSY.get_name(d) for d in offering]
         series = [_reserve_offer_series(container, d, service) for d in offering]
         _add_reserve_offer_parameter!(container, IncrementalPiecewiseLinearSlopeParameter,

@@ -61,6 +61,7 @@ function build_pre_step!(model::DecisionModel{<:AbstractPowerDecisionProblem})
             @info "OptimizationProblem status not ModelBuildStatus.EMPTY. Resetting"
             reset!(model)
         end
+        IOM.refresh_time_series!(model)
         @info "Initializing Optimization Container For a DecisionModel"
         init_optimization_container!(
             get_optimization_container(model),

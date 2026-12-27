@@ -975,59 +975,6 @@ function IOM.unwrap_for_param(
     return _status_value_map(T)[_status_key(v)]
 end
 
-# One window as (window start, values). The values are a view: the windows of a static
-# series share one array.
-const _StatusWindowValues = Tuple{
-    Dates.DateTime,
-    SubArray{Float64, 1, Vector{Float64}, Tuple{UnitRange{Int}}, true},
-}
-
-# The windows of the series that the model reads, so that two series of different storage
-# compare step by step. An emulation model has no windows and keeps the stored values.
-function _model_status_windows(
-    ::IS.StaticTimeSeriesParameters,
-    ts::PSY.StaticTimeSeries,
-    d::PSY.Component,
-)
-    values = convert(Vector{Float64}, IS.get_time_series_values(d, ts))
-    return [(IS.get_initial_timestamp(ts), view(values, 1:length(values)))]
-end
-
-function _model_status_windows(
-    parameters::IS.ForecastParameters,
-    forecast::PSY.AbstractDeterministic,
-    d::PSY.Component,
-)
-    steps = div(parameters.horizon, parameters.resolution)
-    return map(IS.get_initial_times(forecast)) do start
-        values = convert(
-            Vector{Float64},
-            IS.get_time_series_values(d, forecast; start_time = start),
-        )
-        return (start, view(values, 1:steps))
-    end
-end
-
-function _model_status_windows(
-    parameters::IS.ForecastParameters,
-    ts::PSY.StaticTimeSeries,
-    d::PSY.Component,
-)
-    values = convert(Vector{Float64}, IS.get_time_series_values(d, ts))
-    steps = div(parameters.horizon, parameters.resolution)
-    offset =
-        IS.get_window_row_offset(parameters, IS.get_initial_timestamp(ts), length(values))
-    starts = IS.get_initial_times(
-        parameters.initial_timestamp,
-        parameters.count,
-        parameters.interval,
-    )
-    return map(starts) do start
-        row = offset + IS.get_window_start_row(parameters, start)
-        return (start, view(values, row:(row + steps - 1)))
-    end
-end
-
 """
 Read every window of the `T` series of each device that carries it, checking that each value
 belongs to its enum. A decision model reads its own windows. An emulation model reads the
@@ -1047,12 +994,10 @@ function _read_status_series(
     T <: StatusScheduleTimeSeriesParameter,
     V <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
 }
-    windows = Dict{String, Vector{_StatusWindowValues}}()
+    windows = Dict{String, Vector{<:Tuple{Dates.DateTime, AbstractVector{<:Real}}}}()
     ts_names = get_time_series_names(model)
     haskey(ts_names, T) || return windows
     ts_name = ts_names[T]
-    ts_type = get_default_time_series_type(container)
-    parameters = IOM.get_time_series_parameters(IOM.get_model_time_series(container))
     for d in devices
         has_model_series(container, d, ts_name) || continue
         name = PSY.get_name(d)
@@ -1062,8 +1007,7 @@ function _read_status_series(
                 commitment_mode to COMMITTED to apply it."
             continue
         end
-        series = IOM.get_model_series(container, d, ts_name)
-        device_windows = _model_status_windows(parameters, series, d)
+        device_windows = get_model_windows(container, d, ts_name)
         for (start, values) in device_windows, (t, v) in enumerate(values)
             _is_status_value(T, v) ||
                 throw(_status_value_error(T, v, " for $name, window $start, step $t"))

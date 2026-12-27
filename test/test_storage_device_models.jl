@@ -1674,3 +1674,40 @@ end
               0.025 / efficiency.out
     end
 end
+
+@testset "A series of a switched-off energy target is not checked" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_bat_ems")
+    battery = only(PSY.get_components(PSY.EnergyReservoirStorage, sys))
+    # The case has a forecast of "storage_target". A static series of the same name makes
+    # the series ambiguous for a model that reads it.
+    stamps = collect(
+        range(first(PSY.get_forecast_initial_times(sys)); step = Hour(1), length = 48),
+    )
+    PSY.add_time_series!(
+        sys,
+        battery,
+        PSY.SingleTimeSeries(
+            "storage_target",
+            TimeArray(stamps, fill(0.5, 48));
+            units = nothing,
+            quantity_kind = "energy",
+            per_unit_of = "storage_capacity",
+        ),
+    )
+    function model(energy_target)
+        template = get_thermal_dispatch_template_network(CopperPlateNetwork)
+        set_device_model!(
+            template,
+            DeviceModel(
+                EnergyReservoirStorage,
+                StorageDispatchWithReserves;
+                attributes = Dict{String, Any}("energy_target" => energy_target),
+            ),
+        )
+        set_device_model!(template, RenewableDispatch, FixedOutput)
+        return DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    end
+    @test build!(model(false); output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    @test_throws IS.ConflictingInputsError model(true)
+end

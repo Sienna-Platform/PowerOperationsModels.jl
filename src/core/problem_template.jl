@@ -501,5 +501,32 @@ function finalize_template!(template::PowerOperationsProblemTemplate, sys::PSY.S
     _populate_contributing_devices!(template, sys)
     _validate_reserve_provision!(template)
     _add_services_to_device_model!(template)
+    _drop_unread_series_names!(template)
     return
 end
+
+# An attribute can switch a parameter off. Then the model does not read its series, so the
+# series must not stop the model.
+function _drop_unread_series_names!(template::PowerOperationsProblemTemplate)
+    for device_model in values(get_device_models(template))
+        filter!(
+            name -> _reads_series(first(name), device_model),
+            get_time_series_names(device_model),
+        )
+    end
+    return
+end
+
+_reads_series(::Type{<:ParameterType}, ::DeviceModel) = true
+_reads_series(::Type{EnergyTargetTimeSeriesParameter}, model::DeviceModel) =
+    get_attribute(model, "energy_target") === true
+_reads_series(
+    ::Type{<:Union{EnergyBudgetTimeSeriesParameter, WaterBudgetTimeSeriesParameter}},
+    model::DeviceModel,
+) = get_attribute(model, "hydro_budget") === true
+_reads_series(
+    ::Type{
+        <:Union{WaterTargetTimeSeriesParameter, WaterVolumeTargetTimeSeriesParameter},
+    },
+    model::DeviceModel,
+) = get_attribute(model, "hydro_target") === true

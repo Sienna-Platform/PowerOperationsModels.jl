@@ -1346,6 +1346,25 @@ end
     _assert_unoffered_load_pinned(sys)
 end
 
+# A container of a decision model with one window at `start`.
+function _offer_container(sys, start)
+    settings = IOM.Settings(sys; horizon = Hour(1), resolution = Hour(1))
+    time_series = IOM.ModelTimeSeries{IOM.DecisionSeriesType}(
+        IS.ForecastParameters(;
+            horizon = Hour(1),
+            initial_timestamp = start,
+            interval = Hour(1),
+            count = 1,
+            resolution = Hour(1),
+        ),
+    )
+    container = IOM.OptimizationContainer(
+        settings, JuMP.Model(), time_series; POM._system_kwargs(sys)...)
+    IOM.set_initial_time!(IOM.get_settings(container), start)
+    IOM.set_system!(IOM.get_time_series_reader_cache(container), sys)
+    return container
+end
+
 @testset "Time-series market-bid load inert only in the first window stays priced" begin
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_il"; add_reserves = true))
     il = get_component(PSY.InterruptiblePowerLoad, sys, _IL_NAME)
@@ -1366,11 +1385,8 @@ end
         il,
         to_market_bid_ts_cost(sys, il, mbc; new_decremental_offer_curves = curve),
     )
-    @test !POM._is_costless_offer(
-        il,
-        PSY.get_operation_cost(il),
-        DateTime("2024-01-01T00:00:00"),
-    )
+    container = _offer_container(sys, DateTime("2024-01-01T00:00:00"))
+    @test !POM._is_costless_offer(container, il, PSY.get_operation_cost(il))
 end
 
 @testset "Static market bid that is nonzero only before the model grid is pinned" begin
@@ -1389,14 +1405,11 @@ end
         to_market_bid_ts_cost(sys, il, mbc; new_decremental_offer_curves = curve),
     )
     cost = PSY.get_operation_cost(il)
-    @test !POM._is_costless_offer(il, cost, first_step - Hour(1))
+    costless(start) = POM._is_costless_offer(_offer_container(sys, start), il, cost)
+    @test !costless(first_step - Hour(1))
     # A series with no step at or after the first model time is an error.
-    @test POM._is_costless_offer(il, cost, last(stamps))
-    err = @test_throws IS.ConflictingInputsError POM._is_costless_offer(
-        il,
-        cost,
-        last(stamps) + Hour(1),
-    )
+    @test costless(last(stamps))
+    err = @test_throws IS.ConflictingInputsError costless(last(stamps) + Hour(1))
     @test occursin("\"decremental_offer_curves\" of InterruptiblePowerLoad", err.value.msg)
     _assert_unoffered_load_pinned(sys)
 end
