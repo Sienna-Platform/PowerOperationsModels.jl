@@ -105,6 +105,31 @@ end
 
 _sorted(T, sys) = sort!(collect(PSY.get_components(T, sys)); by = PSY.get_name)
 
+# Attaches the hourly series `name` with `values` from `start` to `component`.
+function _attach!(
+    sys,
+    component,
+    name,
+    values;
+    start = Dates.DateTime("2024-01-01T00:00:00"),
+)
+    stamps = collect(start:Dates.Hour(1):(start + Dates.Hour(length(values) - 1)))
+    PSY.add_time_series!(
+        sys,
+        component,
+        PSY.SingleTimeSeries(; name = name, data = TimeSeries.TimeArray(stamps, values)),
+    )
+    return
+end
+
+# A series type that no model reads.
+function _add_unreadable!(sys, component, name)
+    stamps = [Dates.DateTime("2024-01-01"), Dates.DateTime("2024-01-01T05:00:00")]
+    series = PSY.NonSequentialTimeSeries(name, TimeSeries.TimeArray(stamps, [1.0, 0.5]))
+    PSY.add_time_series!(sys, component, series)
+    return
+end
+
 # A copy of `sys` with `names` of type `T` unavailable: the reference for one step.
 function _system_without(builder, T, names)
     sys = builder()

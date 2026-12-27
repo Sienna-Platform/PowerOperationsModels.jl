@@ -551,7 +551,7 @@ _series_members(
 
 # The device model of type `D` reads the series of each member of its arc. A member of type
 # `D` with a series that the model cannot read is an error. A member of another type with
-# such a series is not selected here: `_unread_members` finds it.
+# such a series is not selected here: `_unreadable_members` finds it.
 _has_member_series(
     container::OptimizationContainer,
     member::PSY.ACTransmission,
@@ -567,7 +567,7 @@ _has_member_series(
 
 # The members of `entry` that have a series, by the ids of its `owners`, and are not in
 # `readable`.
-_unread_members(entry, owners::Set{Int}, readable) = _select_members!(
+_unreadable_members(entry, owners::Set{Int}, readable) = _select_members!(
     PSY.ACTransmission[],
     member -> IS.get_id(member) in owners && !any(m -> m === member, readable),
     entry,
@@ -589,40 +589,6 @@ function _select_members!(members, select, entry::PNM.AbstractReductionAggregate
     end
     return members
 end
-
-# No rating is dropped without a message: an arc whose only series are series that the model
-# cannot read is an error.
-function _throw_unread_arc_series(
-    container::OptimizationContainer,
-    arc_name::String,
-    unread::Vector{PSY.ACTransmission},
-    ts_name::String,
-)
-    reasons = [_series_problem(container, member, ts_name) for member in unread]
-    throw(
-        IS.ConflictingInputsError(
-            "Arc $arc_name has no member with a $ts_name series that the model can \
-             read. $(join(reasons, " "))",
-        ),
-    )
-end
-
-# The text of the error that `check_model_series` gives for `member`.
-function _series_problem(
-    container::OptimizationContainer,
-    member::PSY.ACTransmission,
-    ts_name::String,
-)
-    try
-        check_model_series(container, member, ts_name)
-    catch e
-        return _error_text(e)
-    end
-    error("$(summary(member)): the model can read the series $ts_name.")
-end
-
-_error_text(e::Exception) = sprint(showerror, e)
-_error_text(e::IS.ConflictingInputsError) = e.msg
 
 # An operational-limit time series is the limit itself, converted to system base by its units
 # labels.

@@ -55,13 +55,13 @@ end
 
 function build_pre_step!(model::DecisionModel{<:AbstractPowerDecisionProblem})
     TimerOutputs.@timeit BUILD_PROBLEMS_TIMER "Build pre-step" begin
-        # `validate_template` reads the series, so the refresh comes first.
-        IOM.refresh_time_series!(model)
-        validate_template(model)
         if !isempty(model)
             @info "OptimizationProblem status not ModelBuildStatus.EMPTY. Resetting"
             reset!(model)
         end
+        # `validate_template` reads the series, so the refresh comes first.
+        IOM.refresh_time_series!(model)
+        validate_template(model)
         @info "Initializing Optimization Container For a DecisionModel"
         init_optimization_container!(
             get_optimization_container(model),

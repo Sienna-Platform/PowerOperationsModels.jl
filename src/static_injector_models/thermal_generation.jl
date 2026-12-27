@@ -998,7 +998,7 @@ function _read_status_series(
     ts_names = get_time_series_names(model)
     haskey(ts_names, T) || return windows
     ts_name = ts_names[T]
-    owner_ids = Set(IS.get_id(c) for c in get_series_owners(container, ts_name))
+    owner_ids = get_series_owner_ids(container, ts_name)
     for d in devices
         IS.get_id(d) in owner_ids || continue
         name = PSY.get_name(d)

@@ -35,14 +35,13 @@ topology_schedule_components(sys::PSY.System) = topology_schedule_components(
 function topology_schedule_components(
     sys::PSY.System,
     available_owners::AbstractVector{<:IS.InfrastructureSystemsComponent},
-    switched_owners::AbstractVector{<:IS.InfrastructureSystemsComponent};
-    branch_status_name::String = BRANCH_STATUS_SCHEDULE,
+    switched_owners::AbstractVector{<:IS.InfrastructureSystemsComponent},
 )
     components = PSY.Component[]
     scheduled_switches = PSY.DiscreteControlledACBranch[]
     scheduled_branches = PSY.ACTransmission[]
     foreach(
-        owner -> _check_branch_status_owner(sys, owner, branch_status_name),
+        owner -> _check_branch_status_owner(sys, owner, BRANCH_STATUS_SCHEDULE),
         switched_owners,
     )
     for device in unique(IS.get_id, Iterators.flatten((available_owners, switched_owners)))
@@ -86,12 +85,7 @@ _container_schedules(sys::PSY.System, container::OptimizationContainer) =
     topology_schedule_components(
         sys,
         get_series_owners(container, AVAILABLE_SCHEDULE),
-        get_series_owners(container, BRANCH_STATUS_SCHEDULE);
-        branch_status_name = get(
-            get_time_series_names(get_settings(container)),
-            BRANCH_STATUS_SCHEDULE,
-            BRANCH_STATUS_SCHEDULE,
-        ),
+        get_series_owners(container, BRANCH_STATUS_SCHEDULE),
     )
 
 # The members of `available`, a `topology_schedule_components` result, whose schedules
@@ -156,10 +150,14 @@ end
 function IOM.fixed_series(template::PowerOperationsProblemTemplate, sys::PSY.System)
     network_model = get_network_model(template)
     return (
-        AVAILABLE_SCHEDULE => component -> _reads_status(template, sys, component),
-        BRANCH_STATUS_SCHEDULE => CheckedSeries(
-            component -> _reads_branch_status(template, sys, component),
-            (owner, name) -> _check_branch_status_owner(sys, owner, name),
+        FixedSeries(
+            AVAILABLE_SCHEDULE,
+            component -> _reads_status(template, sys, component),
+        ),
+        FixedSeries(
+            BRANCH_STATUS_SCHEDULE,
+            component -> _reads_branch_status(template, sys, component);
+            check = (owner, name) -> _check_branch_status_owner(sys, owner, name),
         ),
         _net_interchange_series(network_model, sys)...,
         _load_zone_series(network_model, sys)...,
@@ -191,17 +189,21 @@ _net_interchange_series(
     network_model::NetworkModel{<:Union{AreaBalanceNetwork, AreaPTDFNetwork}},
     sys::PSY.System,
 ) = (
-    SCHEDULED_NET_INTERCHANGE_TS_NAME =>
+    FixedSeries(
+        SCHEDULED_NET_INTERCHANGE_TS_NAME,
         component -> _is_network_area(network_model, sys, component),
+    ),
 )
 
 # The reduction reads the zone series before the model has a container, so these names are
 # fixed.
 function _load_zone_series(network_model::NetworkModel, sys::PSY.System)
     has_load_zone_distribution(network_model) || return ()
-    reads = UnmappableSeries(
-        component -> _is_network_zone(network_model, sys, component))
-    return (LOAD_ZONE_LOAD_TS_NAME => reads, DISTRIBUTION_FACTOR_TS_NAME => reads)
+    reads = component -> _is_network_zone(network_model, sys, component)
+    return (
+        FixedSeries(LOAD_ZONE_LOAD_TS_NAME, reads; mappable = false),
+        FixedSeries(DISTRIBUTION_FACTOR_TS_NAME, reads; mappable = false),
+    )
 end
 
 _is_network_area(::NetworkModel, ::PSY.System, ::IS.InfrastructureSystemsComponent) = false

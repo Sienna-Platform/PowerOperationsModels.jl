@@ -166,15 +166,11 @@ end
 _static_of(component, name; resolution = Hour(1)) = PSY.get_time_series(
     PSY.SingleTimeSeries, component, name; resolution = resolution)
 
-function _named(sys, ::Type{T}) where {T}
-    return sort!(collect(PSY.get_components(T, sys)); by = PSY.get_name)
-end
-
 # Loads: two with a forecast only (the second with scaled values), one static. Hydro is static, the reserve requirement is a forecast. With
 # `reference`, every series is also a native forecast with the values the mixed model reads.
 function _mixed_system(; reference = false)
     sys = _sts_only_system()
-    first_load, second_load, static_load = _named(sys, PowerLoad)
+    first_load, second_load, static_load = _sorted(PowerLoad, sys)
     reserve = only(PSY.get_components(OnlineReserve{ReserveUp}, sys))
     forecasts = [
         (first_load, "max_active_power", 1.0),
@@ -225,7 +221,7 @@ end
 
 @testset "A series that does not fit the forecast windows errors in the constructor" begin
     sys = _mixed_system()
-    static_load = last(_named(sys, PowerLoad))
+    static_load = last(_sorted(PowerLoad, sys))
     series = _static_of(static_load, "max_active_power")
     PSY.remove_time_series!(
         sys, PSY.SingleTimeSeries, static_load, "max_active_power")
@@ -242,7 +238,7 @@ end
 
 @testset "A series the model does not read does not block it" begin
     sys = _mixed_system()
-    thermal = first(_named(sys, ThermalStandard))
+    thermal = first(_sorted(ThermalStandard, sys))
     stamps = collect(range(_MIX_T0 + Hour(7); step = Hour(1), length = 10))
     PSY.add_time_series!(sys, thermal,
         IS.SingleTimeSeries("max_active_power", TimeSeries.TimeArray(stamps, ones(10))))
@@ -356,7 +352,7 @@ end
 
 function _both_types_system(; static_resolution = Hour(1), interval = 24)
     sys = _sts_only_system()
-    load = first(_named(sys, PowerLoad))
+    load = first(_sorted(PowerLoad, sys))
     series = _static_of(load, "max_active_power")
     PSY.add_time_series!(sys, load, _forecast_from(series, 24, interval))
     if static_resolution != Hour(1)
@@ -395,7 +391,7 @@ end
 
 @testset "An ambiguous component outside the model does not block it" begin
     sys = _both_types_system()
-    load = first(_named(sys, PowerLoad))
+    load = first(_sorted(PowerLoad, sys))
     PSY.set_available!(load, false)
     model = DecisionModel(_ephemeral_template(), sys; optimizer = HiGHS_optimizer)
     _build_and_solve!(model)
@@ -410,7 +406,7 @@ end
 
 @testset "A name that the template does not read is not ambiguous" begin
     sys = _sts_only_system()
-    thermal = first(_named(sys, ThermalStandard))
+    thermal = first(_sorted(ThermalStandard, sys))
     stamps = collect(range(_MIX_T0; step = Hour(1), length = 168))
     series = IS.SingleTimeSeries(
         "unread", TimeSeries.TimeArray(stamps, ones(168)))
@@ -510,7 +506,7 @@ end
             PSB.component_base("active_power")...,
         ))
     # A forecast of another name gives the model interval of 24 h.
-    PSY.add_time_series!(sys, first(_named(sys, ThermalStandard)),
+    PSY.add_time_series!(sys, first(_sorted(ThermalStandard, sys)),
         PSY.Deterministic(
             "other",
             Dict(_MIX_T0 + Hour(24k) => ones(24) for k in 0:1),
@@ -554,7 +550,7 @@ end
 
 @testset "A fuel cost keyed to a 24 h transform solves a 48 h model" begin
     sys = _sts_only_system()
-    unit = first(_named(sys, ThermalStandard))
+    unit = first(_sorted(ThermalStandard, sys))
     prices = [1.0 + 0.01 * t for t in 1:168]
     PSY.add_time_series!(sys, unit,
         PSY.SingleTimeSeries(
@@ -601,19 +597,10 @@ end
 
 # ---- A series with a problem stops only a model that reads it ----------------------------
 
-# A series type that no model reads.
-function _add_unreadable!(sys, component, name)
-    stamps = [_MIX_T0, _MIX_T0 + Hour(5)]
-    series = PSY.NonSequentialTimeSeries(name, TimeSeries.TimeArray(stamps, [1.0, 0.0]))
-    PSY.add_time_series!(sys, component, series)
-    return
-end
-
 _c_sys5_uc_system() =
     deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"; add_forecasts = true))
-_first_of(sys, T) = first(sort!(collect(get_components(T, sys)); by = get_name))
-_is_built(model) =
-    build!(model; output_dir = mktempdir(; cleanup = true)) == IOM.ModelBuildStatus.BUILT
+_first_of(sys, T) = first(_sorted(T, sys))
+_is_built(model) = _build_for_log(model) == IOM.ModelBuildStatus.BUILT
 
 function _network_template(network, formulation = ThermalBasicUnitCommitment)
     template = PowerOperationsProblemTemplate(network)
@@ -690,8 +677,7 @@ end
     PSY.set_commitment_mode!(unit, PSY.CommitmentModes.MUST_RUN)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test _is_built(model)
-    log = read(joinpath(IOM.get_output_dir(model), IOM.PROBLEM_LOG_FILENAME), String)
-    @test occursin("is MUST_RUN", log)
+    @test occursin("is MUST_RUN", _read_build_log(model))
 end
 
 @testset "A budget series of a model without a hydro budget" begin
@@ -700,17 +686,6 @@ end
     template = _network_template(CopperPlateNetwork)
     set_device_model!(template, HydroDispatch, HydroDispatchRunOfRiver)
     @test _is_built(DecisionModel(template, sys; optimizer = HiGHS_optimizer))
-end
-
-function _attach_static_schedule!(sys, component, name, out)
-    stamps = collect(range(_MIX_T0; step = Hour(1), length = 168))
-    values = [Float64(!(t in out)) for t in 1:168]
-    PSY.add_time_series!(
-        sys,
-        component,
-        PSY.SingleTimeSeries(name, TimeSeries.TimeArray(stamps, values)),
-    )
-    return
 end
 
 @testset "A reactive power series that the network does not read" begin
@@ -783,11 +758,14 @@ end
         template(PTDFNetwork), sys; optimizer = HiGHS_optimizer)
 end
 
+# A week of an hourly schedule that is 0 at the steps `out`.
+_on_except(out) = [Float64(!(t in out)) for t in 1:168]
+
 # A line schedule under a mapped name, so that another line has only the default name.
 function _mapped_line_system()
     sys = _sts_only_system()
-    lines = sort!(collect(get_components(Line, sys)); by = get_name)
-    _attach_static_schedule!(sys, lines[1], "available_actual", 3:5)
+    lines = _sorted(Line, sys)
+    _attach!(sys, lines[1], "available_actual", _on_except(3:5); start = _MIX_T0)
     return sys, lines[2]
 end
 
@@ -803,13 +781,12 @@ end
 
 @testset "A line schedule on a network without branches" begin
     sys, line = _mapped_line_system()
-    _attach_static_schedule!(sys, line, "available", 10:12)
+    _attach!(sys, line, "available", _on_except(10:12); start = _MIX_T0)
     model = _line_model(sys, CopperPlateNetwork)
     @test _is_built(model)
     @test !IOM.has_container_key(
         IOM.get_optimization_container(model), POM.BranchStatusParameter, Line)
-    log = read(joinpath(IOM.get_output_dir(model), IOM.PROBLEM_LOG_FILENAME), String)
-    @test occursin("Branch schedules are ignored", log)
+    @test occursin("Branch schedules are ignored", _read_build_log(model))
     @test_throws [get_name(line), "available_actual"] _line_model(sys, PTDFNetwork)
 
     sys, line = _mapped_line_system()
@@ -863,8 +840,8 @@ end
     sys = _sts_only_system()
     line = _first_of(sys, Line)
     # The default name holds other values, which the models must not read.
-    _attach_static_schedule!(sys, line, "available", 10:12)
-    _attach_static_schedule!(sys, line, "available_actual", 3:5)
+    _attach!(sys, line, "available", _on_except(10:12); start = _MIX_T0)
+    _attach!(sys, line, "available_actual", _on_except(3:5); start = _MIX_T0)
     names = Dict("available" => "available_actual")
     expected = [Float64(!(t in 3:5)) for t in 1:24]
     template = _ephemeral_template()

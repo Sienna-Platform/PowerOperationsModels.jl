@@ -74,15 +74,9 @@ function _status_uc_model(
     return model
 end
 
-function _build_status_model(model)
-    output_dir = mktempdir(; cleanup = true)
-    status = build!(model; console_level = Logging.AboveMaxLevel, output_dir = output_dir)
-    return status, output_dir
-end
-
 function _build_log(model)
-    status, output_dir = _build_status_model(model)
-    return status, read(joinpath(output_dir, "operation_problem.log"), String)
+    status = _build_for_log(model)
+    return status, _read_build_log(model)
 end
 
 _on_values(model, T, name) =
@@ -124,7 +118,7 @@ end
 @testset "No schedule: no parameter, no constraint, same model" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
     model = _status_uc_model(sys)
-    @test first(_build_status_model(model)) == ModelBuildStatus.BUILT
+    @test _build_for_log(model) == ModelBuildStatus.BUILT
     container = IOM.get_optimization_container(model)
     for (P, C) in (
         (CommitmentStatusTimeSeriesParameter, CommitmentStatusConstraint),
@@ -143,7 +137,7 @@ end
             FuelCostParameter => "fuel_cost",
         ),
     )
-    @test first(_build_status_model(ref)) == ModelBuildStatus.BUILT
+    @test _build_for_log(ref) == ModelBuildStatus.BUILT
     @test solve!(ref) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     jm = IOM.get_jump_model(container)
     jm_ref = IOM.get_jump_model(IOM.get_optimization_container(ref))
@@ -163,7 +157,7 @@ end
     outage = 7:12
     _add_outage!(sys, brighton, outage)
     model = _status_uc_model(sys; formulation = formulation)
-    @test first(_build_status_model(model)) == ModelBuildStatus.BUILT
+    @test _build_for_log(model) == ModelBuildStatus.BUILT
     container = IOM.get_optimization_container(model)
 
     # Mixed system: only the scheduled unit gets the parameters and the rows.
@@ -210,7 +204,7 @@ end
     # The initialization solve would see the outage and start Alta off; read its PSY
     # status instead.
     model = _status_uc_model(sys; initialize_model = false)
-    @test first(_build_status_model(model)) == ModelBuildStatus.BUILT
+    @test _build_for_log(model) == ModelBuildStatus.BUILT
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     @test all(_on_values(model, ThermalStandard, "Alta")[1:3] .== 0)
     stop = IOM.get_variable(
@@ -229,7 +223,7 @@ end
     PSY.set_time_at_status!(alta, 1.0)
     _add_outage!(sys, alta, 1:3)
     model = _status_uc_model(sys; initialize_model = false)
-    @test first(_build_status_model(model)) == ModelBuildStatus.BUILT
+    @test _build_for_log(model) == ModelBuildStatus.BUILT
     jm = IOM.get_jump_model(IOM.get_optimization_container(model))
     JuMP.optimize!(jm)
     @test JuMP.termination_status(jm) in (MOI.INFEASIBLE, MOI.INFEASIBLE_OR_UNBOUNDED)
@@ -246,7 +240,7 @@ end
     _add_commitment_status!(sys, sundance, fill(modes, 2))
     _add_status!(sys, sundance, fill(fill(OS.ONLINE, 24), 2))
     model = _status_uc_model(sys)
-    @test first(_build_status_model(model)) == ModelBuildStatus.BUILT
+    @test _build_for_log(model) == ModelBuildStatus.BUILT
     lb = _status_constraint(model, CommitmentStatusConstraint)
     forced = vcat(10:12, 14:15, 17:18)
     for t in 1:24
@@ -266,7 +260,7 @@ end
     _add_commitment_status!(sys, sundance, fill(modes, 2))
     _add_status!(sys, sundance, fill(states, 2))
     model = _status_uc_model(sys)
-    @test first(_build_status_model(model)) == ModelBuildStatus.BUILT
+    @test _build_for_log(model) == ModelBuildStatus.BUILT
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     # Sundance is not economic, so a free schedule keeps it off.
     @test all(_on_values(model, ThermalStandard, "Sundance") .== 0)
@@ -302,7 +296,7 @@ end
         it => fill(value, 24) for it in PSY.get_forecast_initial_times(sys)
     )
     PSY.add_time_series!(sys, d, Deterministic("commitment_status", data, Hour(1)))
-    @test first(_build_status_model(_status_uc_model(sys))) == IOM.ModelBuildStatus.BUILT
+    @test _build_for_log(_status_uc_model(sys)) == IOM.ModelBuildStatus.BUILT
 end
 
 @testset "A value outside the enum fails the build ($ts_name)" for (ts_name, P) in (
@@ -341,7 +335,7 @@ end
         PSY.add_time_series!(sys, alta, Deterministic(ts_name, data, Hour(1)))
     end
     model = _status_uc_model(sys)
-    @test first(_build_status_model(model)) == ModelBuildStatus.BUILT
+    @test _build_for_log(model) == ModelBuildStatus.BUILT
     ub = _status_constraint(model, OperationalStatusConstraint)
     @test [JuMP.normalized_rhs(ub["Alta", t]) == 0.0 for t in 1:24] ==
           [t in 7:12 for t in 1:24]
@@ -372,7 +366,7 @@ end
         PSY.add_time_series!(sys, alta, Deterministic(ts_name, data, Minute(30)))
     end
     model = _status_uc_model(sys; resolution = Hour(1))
-    @test first(_build_status_model(model)) == ModelBuildStatus.BUILT
+    @test _build_for_log(model) == ModelBuildStatus.BUILT
     ub = _status_constraint(model, OperationalStatusConstraint)
     lb = _status_constraint(model, CommitmentStatusConstraint)
     for t in 1:24
@@ -463,7 +457,7 @@ end
     alta = get_component(ThermalStandard, sys, "Alta")
     _add_outage!(sys, alta, 7:18)
     model = _status_uc_model(sys; horizon = Hour(12))
-    @test first(_build_status_model(model)) == ModelBuildStatus.BUILT
+    @test _build_for_log(model) == ModelBuildStatus.BUILT
     ub = _status_constraint(model, OperationalStatusConstraint)
     @test [JuMP.normalized_rhs(ub["Alta", t]) == 0.0 for t in axes(ub, 2)] ==
           [t in 7:12 for t in 1:12]
@@ -480,7 +474,7 @@ end
     _add_static_status!(sys, alta, "status", values; lead = 6)
     _add_static_status!(sys, alta, "commitment_status", _uncommitted(48))
     model = _status_uc_model(sys; initial_time = DateTime("2024-01-02T00:00:00"))
-    @test first(_build_status_model(model)) == ModelBuildStatus.BUILT
+    @test _build_for_log(model) == ModelBuildStatus.BUILT
     ub = _status_constraint(model, OperationalStatusConstraint)
     @test [JuMP.normalized_rhs(ub["Alta", t]) == 0.0 for t in 1:24] ==
           [t == 6 for t in 1:24]
@@ -513,7 +507,7 @@ end
         device_type = ThermalMultiStart,
         other_models = (DeviceModel(ThermalStandard, ThermalBasicUnitCommitment),),
     )
-    @test first(_build_status_model(model)) == ModelBuildStatus.BUILT
+    @test _build_for_log(model) == ModelBuildStatus.BUILT
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     @test all(_on_values(model, ThermalMultiStart, name) .== 0)
 end
@@ -533,7 +527,7 @@ end
         device_type = ThermalMultiStart,
         other_models = (DeviceModel(ThermalStandard, ThermalBasicUnitCommitment),),
     )
-    @test first(_build_status_model(model)) == ModelBuildStatus.BUILT
+    @test _build_for_log(model) == ModelBuildStatus.BUILT
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     on = _on_values(model, ThermalMultiStart, name)
     @test all(on[outage] .== 0)
@@ -572,7 +566,7 @@ end
     for (it, window_states, window_modes) in
         zip(PSY.get_forecast_initial_times(sys), states, modes)
         model = _status_uc_model(sys; initial_time = it)
-        @test first(_build_status_model(model)) == ModelBuildStatus.BUILT
+        @test _build_for_log(model) == ModelBuildStatus.BUILT
         ub = _status_constraint(model, OperationalStatusConstraint)
         lb = _status_constraint(model, CommitmentStatusConstraint)
         for t in 1:24
@@ -594,7 +588,7 @@ end
         sys, alta,
         [fill(CM.UNCOMMITTED, 24), _schedule(CM.UNCOMMITTED, CM.RELIABILITY, 3:5)])
     model = _status_uc_model(sys; recurrent = true)
-    @test first(_build_status_model(model)) == ModelBuildStatus.BUILT
+    @test _build_for_log(model) == ModelBuildStatus.BUILT
     container = IOM.get_optimization_container(model)
     jm = IOM.get_jump_model(container)
 
@@ -709,7 +703,7 @@ end
         ),
         service_models = (ServiceModel(OfflineReserve, StepwiseCostReserve),),
     )
-    @test first(_build_status_model(model)) == ModelBuildStatus.BUILT
+    @test _build_for_log(model) == ModelBuildStatus.BUILT
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 
     res = IOM.OptimizationProblemOutputs(model)

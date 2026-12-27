@@ -15,17 +15,6 @@ function _status_test_system()
     return sys, line, switch, gen
 end
 
-# Attaches the hourly series `name` with `values` from `start` to `component`.
-function _attach!(sys, component, name, values; start = _T0)
-    stamps = collect(start:Dates.Hour(1):(start + Dates.Hour(length(values) - 1)))
-    PSY.add_time_series!(
-        sys,
-        component,
-        PSY.SingleTimeSeries(; name = name, data = TimeSeries.TimeArray(stamps, values)),
-    )
-    return
-end
-
 # The container and initial time of a model that reads `len` steps of `ts_type` series.
 function _window(
     sys,

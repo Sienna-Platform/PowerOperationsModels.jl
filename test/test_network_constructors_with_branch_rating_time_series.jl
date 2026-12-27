@@ -1070,19 +1070,8 @@ end
 
 function _build_arc(sys, template, ::Type{M}) where {M}
     model = M(template, sys; optimizer = HiGHS_optimizer)
-    output_dir = mktempdir(; cleanup = true)
-    status = build!(model; output_dir = output_dir)
-    return status, read(joinpath(output_dir, "operation_problem.log"), String)
-end
-
-function _add_unreadable_rating!(sys, type, name)
-    stamps = [DateTime("2024-01-01"), DateTime("2024-01-01T05:00:00")]
-    PSY.add_time_series!(
-        sys,
-        get_component(type, sys, name),
-        PSY.NonSequentialTimeSeries("branch_rating", TimeArray(stamps, [1.0, 0.5])),
-    )
-    return
+    status = _build_for_log(model)
+    return status, _read_build_log(model)
 end
 
 @testset "A rating series of an arc member that the $M cannot read" for M in (
@@ -1090,7 +1079,11 @@ end
 )
     # No member of the arc has a series that the model can read.
     sys, template = _parallel_arc()
-    _add_unreadable_rating!(sys, TwoWindingTransformer, "1_copy")
+    _add_unreadable!(
+        sys,
+        get_component(TwoWindingTransformer, sys, "1_copy"),
+        "branch_rating",
+    )
     status, log = _build_arc(sys, template, M)
     @test status == IOM.ModelBuildStatus.FAILED
     @test occursin("1_copy", log)
@@ -1100,7 +1093,11 @@ end
     # One member has a readable series, so the arc uses it.
     sys, template = _parallel_arc()
     _add_readable_rating!(sys)
-    _add_unreadable_rating!(sys, TwoWindingTransformer, "1_copy")
+    _add_unreadable!(
+        sys,
+        get_component(TwoWindingTransformer, sys, "1_copy"),
+        "branch_rating",
+    )
     status, log = _build_arc(sys, template, M)
     @test status == IOM.ModelBuildStatus.BUILT
     @test occursin("Arc", log) && occursin("uses the branch_rating series of 1", log)
@@ -1114,12 +1111,8 @@ end
         sys, line, PSY.Line, PSY.TwoWindingTransformer)
     add_branch_rating_time_series_to_system!(
         sys, ["1"], 2, fill(0.9, 24); initial_date = "2024-01-01")
-    stamps = [DateTime("2024-01-01"), DateTime("2024-01-01T05:00:00")]
-    PSY.add_time_series!(
-        sys,
-        get_component(TwoWindingTransformer, sys, "1_copy"),
-        PSY.NonSequentialTimeSeries("branch_rating", TimeArray(stamps, [1.0, 0.5])),
-    )
+    _add_unreadable!(
+        sys, get_component(TwoWindingTransformer, sys, "1_copy"), "branch_rating")
     function arc_template(transformer_names)
         template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
         for (D, names) in (
