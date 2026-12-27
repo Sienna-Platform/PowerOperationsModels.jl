@@ -2555,6 +2555,10 @@ function construct_device!(
 end
 
 ################################# AreaInterchange Models ################################
+# True if the AreaInterchange constructor for the network reads the flow limits.
+_reads_interchange_limits(::Type{<:AbstractNetworkFormulation}) = true
+_reads_interchange_limits(::Type{CopperPlateNetwork}) = false
+
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,

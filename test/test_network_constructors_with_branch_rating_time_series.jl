@@ -1031,6 +1031,82 @@ end
     end
 end
 
+# Line "1" and transformer "1_copy" are parallel. Only the Line model is certain to name
+# the rating series.
+function _parallel_arc()
+    sys = deepcopy(
+        PSB.build_system(PSITestSystems, "c_sys5_uc"; add_single_time_series = true))
+    PSY.transform_single_time_series!(sys, Hour(24), Hour(24))
+    add_equivalent_ac_transmission_with_parallel_circuits!(
+        sys, get_component(Line, sys, "1"), PSY.Line, PSY.TwoWindingTransformer)
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
+    set_device_model!(
+        template,
+        DeviceModel(Line, StaticBranch;
+            time_series_names = Dict(BranchRatingTimeSeriesParameter => "branch_rating")),
+    )
+    set_device_model!(
+        template,
+        DeviceModel(TwoWindingTransformer, StaticBranch;
+            time_series_names = Dict{Type{<:IOM.ParameterType}, String}()),
+    )
+    return sys, template
+end
+
+# A rating series of line "1" that a decision model and an emulator read.
+function _add_readable_rating!(sys)
+    load = first(PSY.get_components(PSY.PowerLoad, sys))
+    stamps = TimeSeries.timestamp(
+        PSY.get_time_series_array(PSY.SingleTimeSeries, load, "max_active_power"))
+    PSY.add_time_series!(
+        sys,
+        get_component(Line, sys, "1"),
+        PSY.SingleTimeSeries("branch_rating", TimeArray(stamps, fill(0.9, length(stamps)));
+            PSB.component_base("apparent_power")...),
+    )
+    PSY.transform_single_time_series!(sys, Hour(24), Hour(24))
+    return
+end
+
+function _build_arc(sys, template, ::Type{M}) where {M}
+    model = M(template, sys; optimizer = HiGHS_optimizer)
+    output_dir = mktempdir(; cleanup = true)
+    status = build!(model; output_dir = output_dir)
+    return status, read(joinpath(output_dir, "operation_problem.log"), String)
+end
+
+function _add_unreadable_rating!(sys, type, name)
+    stamps = [DateTime("2024-01-01"), DateTime("2024-01-01T05:00:00")]
+    PSY.add_time_series!(
+        sys,
+        get_component(type, sys, name),
+        PSY.NonSequentialTimeSeries("branch_rating", TimeArray(stamps, [1.0, 0.5])),
+    )
+    return
+end
+
+@testset "A rating series of an arc member that the $M cannot read" for M in (
+    DecisionModel, EmulationModel,
+)
+    # No member of the arc has a series that the model can read.
+    sys, template = _parallel_arc()
+    _add_unreadable_rating!(sys, TwoWindingTransformer, "1_copy")
+    status, log = _build_arc(sys, template, M)
+    @test status == IOM.ModelBuildStatus.FAILED
+    @test occursin("1_copy", log)
+    @test occursin("branch_rating", log)
+    @test occursin("The model reads", log)
+
+    # One member has a readable series, so the arc uses it.
+    sys, template = _parallel_arc()
+    _add_readable_rating!(sys)
+    _add_unreadable_rating!(sys, TwoWindingTransformer, "1_copy")
+    status, log = _build_arc(sys, template, M)
+    @test status == IOM.ModelBuildStatus.BUILT
+    @test occursin("Arc", log) && occursin("uses the branch_rating series of 1", log)
+    @test occursin("not of 1_copy", log)
+end
+
 @testset "A series on an arc member of a type that does not name it" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     line = get_component(Line, sys, "1")

@@ -546,6 +546,11 @@ end
     scheduled = _scheduled(model)
     # The model keeps the catalog rows, so a step decodes none.
     @test iszero(_decoded_catalog_rows(() -> _two_simulation_steps!(model, sys)))
+    # The counter counts a read.
+    @test _decoded_catalog_rows(
+        () -> IS.list_time_series_metadata(
+            first(_sorted(PSY.Line, sys))),
+    ) > 0
     @test _scheduled(model) == scheduled
 end
 
@@ -659,7 +664,7 @@ end
     line = first(_sorted(PSY.Line, sys))
     initial_times = _schedule_outage_in_window!(sys, line, 2, 3:5)
     PSY.set_available!(line, false)
-    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetwork))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     IOM.set_rebuild_model!(IOM.get_settings(model), true)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -681,7 +686,7 @@ end
     line2 = last(_sorted(PSY.Line, sys2))
     initial_times = _schedule_outage_in_window!(sys1, line1, 2, 3:5)
     _schedule_outage_in_window!(sys2, line2, 2, 6:8)
-    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetwork))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     model1 = DecisionModel(template, sys1; optimizer = HiGHS_optimizer)
     model2 = DecisionModel(deepcopy(template), sys2; optimizer = HiGHS_optimizer)
     model3 = DecisionModel(template, sys2; optimizer = HiGHS_optimizer)
@@ -930,6 +935,7 @@ end
 
 @testset "The series of a masked area is not read" begin
     sys = deepcopy(PSB.build_system(PSISystems, "two_area_pjm_DA"))
+    PSY.transform_single_time_series!(sys, Dates.Hour(24), Dates.Hour(24))
     area = first(_sorted(PSY.Area, sys))
     stamps = [_T0, _T0 + Dates.Hour(5)]
     PSY.add_time_series!(
@@ -938,9 +944,12 @@ end
         PSY.NonSequentialTimeSeries(
             "scheduled_net_interchange", TimeSeries.TimeArray(stamps, [1.0, 0.0])),
     )
-    template = get_thermal_dispatch_template_network(NetworkModel(AreaBalanceNetwork))
-    reads = Dict(IOM.fixed_series(template, sys))["scheduled_net_interchange"]
-    @test reads(area)
+    model() = DecisionModel(
+        get_thermal_dispatch_template_network(NetworkModel(AreaBalanceNetwork)),
+        sys;
+        optimizer = HiGHS_optimizer,
+    )
+    @test_throws ["scheduled_net_interchange", "NonSequentialTimeSeries"] model()
     IS.mask_component!(sys.data, area)
-    @test !reads(area)
+    @test model() isa DecisionModel
 end

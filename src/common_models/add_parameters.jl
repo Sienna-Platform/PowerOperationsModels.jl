@@ -265,12 +265,15 @@ function _add_time_series_parameters!(
     members = IS.InfrastructureSystemsComponent[]
     multipliers = Float64[]
     arc_maps = PNM.get_name_to_arc_maps(catalog)
+    owners = Set{Int}(IS.get_id(c) for c in get_series_owners(container, ts_name))
     if haskey(arc_maps, D)
         for (name, arc) in arc_maps[D]
             reduction_entry = PNM.get_reduction_entry(catalog, arc)
             series_members = _series_members(container, reduction_entry, ts_name, D)
+            unread = _unread_members(reduction_entry, owners, series_members)
             if isempty(series_members)
-                continue
+                isempty(unread) && continue
+                _throw_unread_arc_series(container, name, unread, ts_name)
             end
             member = first(series_members)
             _validate_branch_series(container, T, D, name, member, ts_name)
@@ -285,6 +288,11 @@ function _add_time_series_parameters!(
                     "for $T. A reduced " *
                     "arc supports the series of one member.",
                 )
+            end
+            if !isempty(unread)
+                @warn "Arc $name uses the $ts_name series of $(PSY.get_name(member)), \
+                       not of $(join(PSY.get_name.(unread), ", ")), which the model cannot \
+                       read."
             end
             md = get_model_series_metadata(container, member, ts_name)
             push!(names, name)

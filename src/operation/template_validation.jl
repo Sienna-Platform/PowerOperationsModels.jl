@@ -595,13 +595,12 @@ function _check_topology_schedules(model::IOM.AbstractOptimizationModel)
     available =
         _container_schedules(get_system(model), get_optimization_container(model))
     _warn_unmodeled_scheduled_injectors(template, available)
-    scheduled = scheduled_components(template, available)
     _check_topology_schedule_formulation(
         template,
         get_network_model(template),
-        get_scheduled_components(scheduled),
+        filter(c -> _reads_schedule(template, c), get_scheduled_components(available)),
     )
-    return scheduled
+    return scheduled_components(template, available)
 end
 
 function _check_topology_schedule_formulation(
@@ -613,7 +612,11 @@ function _check_topology_schedule_formulation(
     branches = [c for c in components if _is_scheduled_branch(c)]
     isempty(branches) && return
     _check_power_flow_evaluations(template, branches)
-    _check_topology_schedule_formulation(get_network_formulation(network_model), branches)
+    _warn_unread_branch_schedules(filter(c -> !_reads_status_values(template, c), branches))
+    _check_topology_schedule_formulation(
+        get_network_formulation(network_model),
+        filter(c -> _reads_status_values(template, c), branches),
+    )
     return
 end
 
@@ -670,10 +673,8 @@ _check_topology_schedule_formulation(
     ::Vector,
 ) = nothing
 
-function _check_topology_schedule_formulation(
-    ::Type{<:Union{CopperPlateNetwork, AreaBalanceNetwork}},
-    branches::Vector,
-)
+function _warn_unread_branch_schedules(branches::Vector)
+    isempty(branches) && return
     @warn "Branch schedules are ignored by this network formulation, which models no \
            branches; its subnetworks follow each branch's data, with open switches open: \
            $(join(PSY.get_name.(branches), ", "))" _group =

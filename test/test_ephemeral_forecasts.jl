@@ -666,17 +666,17 @@ end
     @test _is_built(EmulationModel(template, sys; optimizer = HiGHS_optimizer))
 end
 
-@testset "A branch series that the $name does not read" for (name, template) in (
-    ("unbounded formulation", _line_template(PTDFNetwork, StaticBranchUnbounded)),
-    ("copper plate network", _line_template(CopperPlateNetwork, StaticBranch)),
-)
+@testset "A $series series that the $name does not read" for (name, template) in (
+        ("unbounded formulation", _line_template(PTDFNetwork, StaticBranchUnbounded)),
+        ("copper plate network", _line_template(CopperPlateNetwork, StaticBranch)),
+    ),
+    series in ("branch_rating", "operational_flow_limit_from_to")
+
     sys = _c_sys5_uc_system()
-    line = _first_of(sys, Line)
-    _add_unreadable!(sys, line, "branch_rating")
-    _add_unreadable!(sys, line, "operational_flow_limit_from_to")
+    _add_unreadable!(sys, _first_of(sys, Line), series)
     @test _is_built(DecisionModel(template, sys; optimizer = HiGHS_optimizer))
     # The same series stops a model that reads it.
-    @test_throws ["branch_rating", "NonSequentialTimeSeries"] DecisionModel(
+    @test_throws [series, "NonSequentialTimeSeries"] DecisionModel(
         _line_template(PTDFNetwork, StaticBranch), sys; optimizer = HiGHS_optimizer)
 end
 
@@ -702,8 +702,6 @@ end
     @test _is_built(DecisionModel(template, sys; optimizer = HiGHS_optimizer))
 end
 
-# ---- The fixed names of a model -----------------------------------------------------------
-
 function _attach_static_schedule!(sys, component, name, out)
     stamps = collect(range(_MIX_T0; step = Hour(1), length = 168))
     values = [Float64(!(t in out)) for t in 1:168]
@@ -714,6 +712,152 @@ function _attach_static_schedule!(sys, component, name, out)
     )
     return
 end
+
+@testset "A reactive power series that the network does not read" begin
+    sys = _c_sys5_uc_system()
+    _add_unreadable!(sys, _first_of(sys, PowerLoad), "reactive_profile")
+    function template(network)
+        t = _network_template(network)
+        set_device_model!(
+            t,
+            DeviceModel(
+                PowerLoad,
+                StaticPowerLoad;
+                time_series_names = Dict(
+                    ActivePowerTimeSeriesParameter => "max_active_power",
+                    ReactivePowerTimeSeriesParameter => "reactive_profile",
+                ),
+            ),
+        )
+        return t
+    end
+    @test _is_built(
+        DecisionModel(template(CopperPlateNetwork), sys; optimizer = HiGHS_optimizer))
+    @test_throws ["reactive_profile", "NonSequentialTimeSeries"] DecisionModel(
+        template(ACPNetwork), sys; optimizer = HiGHS_optimizer)
+end
+
+@testset "The flow limits of an AreaInterchange" begin
+    sys = deepcopy(PSB.build_system(PSISystems, "two_area_pjm_DA"))
+    PSY.transform_single_time_series!(sys, Hour(24), Hour(24))
+    interchange = _first_of(sys, AreaInterchange)
+    stamps = [DateTime("2024-01-01"), DateTime("2024-01-01T05:00:00")]
+    PSY.add_time_series!(
+        sys,
+        interchange,
+        PSY.NonSequentialTimeSeries(
+            "from_to_flow_limit", TimeSeries.TimeArray(stamps, [1.0, 0.0])),
+    )
+    function template(network)
+        t = _network_template(network, ThermalBasicDispatch)
+        set_device_model!(t, AreaInterchange, StaticBranchUnbounded)
+        return t
+    end
+    # The copper plate constructor of an AreaInterchange does not read the limits.
+    @test DecisionModel(
+        template(CopperPlateNetwork), sys; optimizer = HiGHS_optimizer) isa DecisionModel
+    @test_throws ["from_to_flow_limit", "NonSequentialTimeSeries"] DecisionModel(
+        template(AreaBalanceNetwork), sys; optimizer = HiGHS_optimizer)
+end
+
+@testset "A post-contingency rating series" begin
+    sys = _c_sys5_uc_system()
+    _add_unreadable!(sys, _first_of(sys, Line), "post_rating")
+    function template(network)
+        t = _network_template(network)
+        set_device_model!(
+            t,
+            DeviceModel(
+                Line,
+                StaticBranch;
+                time_series_names = Dict(
+                    PostContingencyBranchRatingTimeSeriesParameter => "post_rating"),
+            ),
+        )
+        return t
+    end
+    # StaticBranch on DCPNetwork builds no post-contingency rating.
+    @test _is_built(
+        DecisionModel(template(DCPNetwork), sys; optimizer = HiGHS_optimizer))
+    @test_throws ["post_rating", "NonSequentialTimeSeries"] DecisionModel(
+        template(PTDFNetwork), sys; optimizer = HiGHS_optimizer)
+end
+
+# A line schedule under a mapped name, so that another line has only the default name.
+function _mapped_line_system()
+    sys = _sts_only_system()
+    lines = sort!(collect(get_components(Line, sys)); by = get_name)
+    _attach_static_schedule!(sys, lines[1], "available_actual", 3:5)
+    return sys, lines[2]
+end
+
+function _line_model(sys, network; kwargs...)
+    template = _ephemeral_template()
+    set_network_model!(template, NetworkModel(network; use_slacks = true))
+    set_device_model!(template, Line, StaticBranch)
+    return DecisionModel(
+        template, sys; optimizer = HiGHS_optimizer, horizon = Hour(24),
+        interval = Hour(24),
+        time_series_names = Dict("available" => "available_actual"), kwargs...)
+end
+
+@testset "A line schedule on a network without branches" begin
+    sys, line = _mapped_line_system()
+    _attach_static_schedule!(sys, line, "available", 10:12)
+    model = _line_model(sys, CopperPlateNetwork)
+    @test _is_built(model)
+    @test !IOM.has_container_key(
+        IOM.get_optimization_container(model), POM.BranchStatusParameter, Line)
+    log = read(joinpath(IOM.get_output_dir(model), IOM.PROBLEM_LOG_FILENAME), String)
+    @test occursin("Branch schedules are ignored", log)
+    @test_throws [get_name(line), "available_actual"] _line_model(sys, PTDFNetwork)
+
+    sys, line = _mapped_line_system()
+    _add_unreadable!(sys, line, "available_actual")
+    @test _is_built(_line_model(sys, CopperPlateNetwork))
+    @test_throws ["available_actual", "NonSequentialTimeSeries"] _line_model(
+        sys, PTDFNetwork)
+end
+
+function _switch_model(sys, names)
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
+    set_device_model!(template, PSY.DiscreteControlledACBranch, StaticBranch)
+    return DecisionModel(
+        template, sys; optimizer = HiGHS_optimizer, time_series_names = names)
+end
+
+@testset "The branch status type check uses the name that the model reads" begin
+    base() = deepcopy(
+        PSB.build_system(PSITestSystems, "c_sys5_uc_switch"; add_forecasts = true))
+    function schedule!(sys, component, name, pattern)
+        return _attach_forecast_schedule!(sys, component, name, pattern)
+    end
+    sys = base()
+    tie = get_component(PSY.DiscreteControlledACBranch, sys, "tie")
+    line = _first_of(sys, Line)
+    schedule!(sys, tie, "bb", h -> 1.0)
+    # The model does not read this name.
+    schedule!(sys, line, "branch_status", h -> 1.0)
+    @test _is_built(_switch_model(sys, Dict("branch_status" => "bb")))
+    schedule!(sys, line, "bb", h -> 1.0)
+    @test_throws ["Line", "bb", "only a DiscreteControlledACBranch"] _switch_model(
+        sys, Dict("branch_status" => "bb"))
+
+    # A swap of the two names.
+    sys = base()
+    tie = get_component(PSY.DiscreteControlledACBranch, sys, "tie")
+    line = _first_of(sys, Line)
+    schedule!(sys, line, "branch_status", h -> !(h in 5:8))
+    schedule!(sys, tie, "branch_status", h -> h != 6)
+    schedule!(sys, tie, "available", h -> h in 3:12)
+    swap = Dict("available" => "branch_status", "branch_status" => "available")
+    @test _is_built(_switch_model(sys, swap))
+    schedule!(sys, line, "available", h -> 1.0)
+    @test_throws ["available", "only a DiscreteControlledACBranch"] _switch_model(
+        sys, swap)
+end
+
+# ---- The fixed names of a model -----------------------------------------------------------
 
 @testset "A decision model and an emulator read the mapped schedules of one System" begin
     sys = _sts_only_system()

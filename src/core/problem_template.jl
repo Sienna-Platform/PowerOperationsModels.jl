@@ -507,12 +507,13 @@ end
 # An attribute, the network, the formulation or the component can switch a parameter off.
 # Then the model does not read the series of that component.
 function IOM.reads_series(
-    ::PowerOperationsProblemTemplate,
+    template::PowerOperationsProblemTemplate,
     ::Type{P},
     component::PSY.Component,
     device_model::DeviceModel,
 ) where {P <: ParameterType}
-    return _attribute_enables(P, device_model) && _component_reads(P, component)
+    return _attribute_enables(P, device_model) && _component_reads(P, component) &&
+           _network_reads(P, template, device_model)
 end
 
 # A branch series needs a network with branches. A limit series also needs its attribute.
@@ -523,7 +524,8 @@ function IOM.reads_series(
     device_model::DeviceModel{<:PSY.ACTransmission},
 ) where {P <: ParameterType}
     N = get_network_formulation(get_network_model(template))
-    return branches_modeled(N) && _time_series_enforced(P, device_model)
+    return branches_modeled(N) && _time_series_enforced(P, device_model) &&
+           _network_reads(P, template, device_model)
 end
 
 # This formulation has no flow limits.
@@ -533,6 +535,39 @@ IOM.reads_series(
     ::PSY.ACTransmission,
     ::DeviceModel{<:PSY.ACTransmission, StaticBranchUnbounded},
 ) = false
+
+# The copper plate constructor of an AreaInterchange reads no flow limit.
+IOM.reads_series(
+    template::PowerOperationsProblemTemplate,
+    ::Type{<:ParameterType},
+    ::PSY.AreaInterchange,
+    ::DeviceModel{PSY.AreaInterchange},
+) = _reads_interchange_limits(get_network_formulation(template))
+
+# True if the constructors for the network of `template` use the series of `P`.
+_network_reads(
+    ::Type{<:ParameterType},
+    ::PowerOperationsProblemTemplate,
+    ::DeviceModel,
+) = true
+# A reactive series goes to a reactive balance, or to an AC power flow that needs it.
+function _network_reads(
+    ::Type{ReactivePowerTimeSeriesParameter},
+    template::PowerOperationsProblemTemplate,
+    model::DeviceModel,
+)
+    network_has_reactive_power(get_network_formulation(template)) && return true
+    evaluators = values(IOM.get_evaluators(IOM.get_evaluations(template)))
+    return any(_needs_load_reactive_power, evaluators) && _maps_reactive_series(model)
+end
+_network_reads(
+    ::Type{PostContingencyBranchRatingTimeSeriesParameter},
+    template::PowerOperationsProblemTemplate,
+    model::DeviceModel,
+) = _builds_post_contingency_rating(
+    get_formulation(model),
+    get_network_formulation(template),
+)
 
 _attribute_enables(::Type{<:ParameterType}, ::DeviceModel) = true
 _attribute_enables(::Type{EnergyTargetTimeSeriesParameter}, model::DeviceModel) =

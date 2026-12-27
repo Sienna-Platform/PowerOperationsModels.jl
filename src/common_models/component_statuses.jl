@@ -35,12 +35,16 @@ topology_schedule_components(sys::PSY.System) = topology_schedule_components(
 function topology_schedule_components(
     sys::PSY.System,
     available_owners::AbstractVector{<:IS.InfrastructureSystemsComponent},
-    switched_owners::AbstractVector{<:IS.InfrastructureSystemsComponent},
+    switched_owners::AbstractVector{<:IS.InfrastructureSystemsComponent};
+    branch_status_name::String = BRANCH_STATUS_SCHEDULE,
 )
     components = PSY.Component[]
     scheduled_switches = PSY.DiscreteControlledACBranch[]
     scheduled_branches = PSY.ACTransmission[]
-    foreach(owner -> _check_branch_status_owner(sys, owner), switched_owners)
+    foreach(
+        owner -> _check_branch_status_owner(sys, owner, branch_status_name),
+        switched_owners,
+    )
     for device in unique(IS.get_id, Iterators.flatten((available_owners, switched_owners)))
         _is_scheduled(sys, device) || continue
         push!(components, device)
@@ -82,7 +86,12 @@ _container_schedules(sys::PSY.System, container::OptimizationContainer) =
     topology_schedule_components(
         sys,
         get_series_owners(container, AVAILABLE_SCHEDULE),
-        get_series_owners(container, BRANCH_STATUS_SCHEDULE),
+        get_series_owners(container, BRANCH_STATUS_SCHEDULE);
+        branch_status_name = get(
+            get_time_series_names(get_settings(container)),
+            BRANCH_STATUS_SCHEDULE,
+            BRANCH_STATUS_SCHEDULE,
+        ),
     )
 
 # The members of `available`, a `topology_schedule_components` result, whose schedules
@@ -92,11 +101,24 @@ function scheduled_components(
     available::ScheduledComponents,
 )
     return ScheduledComponents(
-        filter(c -> _reads_schedule(template, c), get_scheduled_components(available)),
+        filter(
+            c -> _reads_status_values(template, c),
+            get_scheduled_components(available),
+        ),
         get_scheduled_switches(available),
         get_scheduled_branches(available),
     )
 end
+
+# A network without branches does not read the schedule of an AC branch.
+_reads_status_values(
+    template::PowerOperationsProblemTemplate,
+    component::IS.InfrastructureSystemsComponent,
+) = _reads_schedule(template, component)
+_reads_status_values(
+    template::PowerOperationsProblemTemplate,
+    ::PSY.ACTransmission,
+) = branches_modeled(get_network_formulation(template))
 
 _push_scheduled_branch!(_, ::IS.InfrastructureSystemsComponent) = nothing
 _push_scheduled_branch!(branches, branch::PSY.ACTransmission) = push!(branches, branch)
@@ -105,14 +127,22 @@ _push_scheduled_switch!(_, ::IS.InfrastructureSystemsComponent) = nothing
 _push_scheduled_switch!(switches, switch::PSY.DiscreteControlledACBranch) =
     push!(switches, switch)
 
-_check_branch_status_owner(::PSY.System, ::IS.InfrastructureSystemsComponent) = nothing
-_check_branch_status_owner(::PSY.System, ::PSY.DiscreteControlledACBranch) = nothing
+_check_branch_status_owner(
+    ::PSY.System,
+    ::IS.InfrastructureSystemsComponent,
+    ::String,
+) = nothing
+_check_branch_status_owner(
+    ::PSY.System,
+    ::PSY.DiscreteControlledACBranch,
+    ::String,
+) = nothing
 # A masked device is not in the network.
-function _check_branch_status_owner(sys::PSY.System, device::PSY.Device)
+function _check_branch_status_owner(sys::PSY.System, device::PSY.Device, name::String)
     PSY.is_attached(device, sys) || return
     throw(
         IS.ConflictingInputsError(
-            "$(nameof(typeof(device))) $(PSY.get_name(device)) carries a \"$(BRANCH_STATUS_SCHEDULE)\" time series, but only a DiscreteControlledACBranch has a branch status; schedule its outages with an \"$(AVAILABLE_SCHEDULE)\" time series.",
+            "$(nameof(typeof(device))) $(PSY.get_name(device)) carries a \"$(name)\" time series, but only a DiscreteControlledACBranch has a branch status; schedule its outages with an availability schedule.",
         ),
     )
 end
@@ -127,8 +157,10 @@ function IOM.fixed_series(template::PowerOperationsProblemTemplate, sys::PSY.Sys
     network_model = get_network_model(template)
     return (
         AVAILABLE_SCHEDULE => component -> _reads_status(template, sys, component),
-        BRANCH_STATUS_SCHEDULE =>
+        BRANCH_STATUS_SCHEDULE => CheckedSeries(
             component -> _reads_branch_status(template, sys, component),
+            (owner, name) -> _check_branch_status_owner(sys, owner, name),
+        ),
         _net_interchange_series(network_model, sys)...,
         _load_zone_series(network_model, sys)...,
     )
@@ -140,16 +172,19 @@ _reads_status(
     component::IS.InfrastructureSystemsComponent,
 ) =
     _is_scheduled(sys, component) && _is_status_component(component) &&
-    _reads_schedule(template, component)
+    _reads_status_values(template, component)
 
-function _reads_branch_status(
+# Only a switch has a branch status.
+_reads_branch_status(
+    ::PowerOperationsProblemTemplate,
+    ::PSY.System,
+    ::IS.InfrastructureSystemsComponent,
+) = false
+_reads_branch_status(
     template::PowerOperationsProblemTemplate,
     sys::PSY.System,
-    component::IS.InfrastructureSystemsComponent,
-)
-    _check_branch_status_owner(sys, component)
-    return _reads_status(template, sys, component)
-end
+    switch::PSY.DiscreteControlledACBranch,
+) = _reads_status(template, sys, switch)
 
 _net_interchange_series(::NetworkModel, ::PSY.System) = ()
 _net_interchange_series(

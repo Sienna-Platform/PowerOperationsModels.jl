@@ -543,12 +543,15 @@ _series_members(
     entry,
     ts_name::String,
     ::Type{D},
-) where {D <: PSY.ACTransmission} =
-    _push_series_members!(PSY.ACTransmission[], container, entry, ts_name, D)
+) where {D <: PSY.ACTransmission} = _select_members!(
+    PSY.ACTransmission[],
+    member -> _has_member_series(container, member, ts_name, D),
+    entry,
+)
 
-# A series that the model cannot read is an error on a member of type `D`. The device model
-# of another member type checks its own series in the model constructor, so here such a series
-# is not there.
+# The device model of type `D` reads the series of each member of its arc. A member of type
+# `D` with a series that the model cannot read is an error. A member of another type with
+# such a series is not selected here: `_unread_members` finds it.
 _has_member_series(
     container::OptimizationContainer,
     member::PSY.ACTransmission,
@@ -562,40 +565,64 @@ _has_member_series(
     ::Type{D},
 ) where {D <: PSY.ACTransmission} = has_model_series(container, member, ts_name)
 
-function _push_series_members!(
-    members::Vector{PSY.ACTransmission},
-    container::OptimizationContainer,
-    branch::PSY.ACTransmission,
-    ts_name::String,
-    ::Type{D},
-) where {D <: PSY.ACTransmission}
-    if _has_member_series(container, branch, ts_name, D)
+# The members of `entry` that have a series, by the ids of its `owners`, and are not in
+# `readable`.
+_unread_members(entry, owners::Set{Int}, readable) = _select_members!(
+    PSY.ACTransmission[],
+    member -> IS.get_id(member) in owners && !any(m -> m === member, readable),
+    entry,
+)
+
+function _select_members!(members, select, branch::PSY.ACTransmission)
+    if select(branch)
         push!(members, branch)
     end
     return members
 end
 
-_push_series_members!(
-    members::Vector{PSY.ACTransmission},
-    container::OptimizationContainer,
-    circuit::PNM.ThreeWindingTransformerCircuit,
-    ts_name::String,
-    ::Type{D},
-) where {D <: PSY.ACTransmission} =
-    _push_series_members!(members, container, PNM.get_transformer(circuit), ts_name, D)
+_select_members!(members, select, circuit::PNM.ThreeWindingTransformerCircuit) =
+    _select_members!(members, select, PNM.get_transformer(circuit))
 
-function _push_series_members!(
-    members::Vector{PSY.ACTransmission},
-    container::OptimizationContainer,
-    entry::PNM.AbstractReductionAggregate,
-    ts_name::String,
-    ::Type{D},
-) where {D <: PSY.ACTransmission}
+function _select_members!(members, select, entry::PNM.AbstractReductionAggregate)
     for branch in entry
-        _push_series_members!(members, container, branch, ts_name, D)
+        _select_members!(members, select, branch)
     end
     return members
 end
+
+# No rating is dropped without a message: an arc whose only series are series that the model
+# cannot read is an error.
+function _throw_unread_arc_series(
+    container::OptimizationContainer,
+    arc_name::String,
+    unread::Vector{PSY.ACTransmission},
+    ts_name::String,
+)
+    reasons = [_series_problem(container, member, ts_name) for member in unread]
+    throw(
+        IS.ConflictingInputsError(
+            "Arc $arc_name has no member with a $ts_name series that the model can \
+             read. $(join(reasons, " "))",
+        ),
+    )
+end
+
+# The text of the error that `check_model_series` gives for `member`.
+function _series_problem(
+    container::OptimizationContainer,
+    member::PSY.ACTransmission,
+    ts_name::String,
+)
+    try
+        check_model_series(container, member, ts_name)
+    catch e
+        return _error_text(e)
+    end
+    error("$(summary(member)): the model can read the series $ts_name.")
+end
+
+_error_text(e::Exception) = sprint(showerror, e)
+_error_text(e::IS.ConflictingInputsError) = e.msg
 
 # An operational-limit time series is the limit itself, converted to system base by its units
 # labels.
