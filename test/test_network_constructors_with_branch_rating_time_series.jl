@@ -998,3 +998,78 @@ end
     )
     @test unbounded_buses == buses
 end
+
+@testset "Two branch types on one arc read their own rating series" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5")
+    line = get_component(Line, sys, "1")
+    add_equivalent_ac_transmission_with_parallel_circuits!(
+        sys, line, PSY.Line, PSY.TwoWindingTransformer)
+    cases = (
+        (Line, "1", "line_rating", 0.9),
+        (TwoWindingTransformer, "1_copy", "transformer_rating", 0.7),
+    )
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
+    for (D, name, ts_name, factor) in cases
+        add_branch_rating_time_series_to_system!(
+            sys, [name], 2, fill(factor, 24);
+            initial_date = "2024-01-01", ts_name = ts_name)
+        set_device_model!(
+            template,
+            DeviceModel(D, StaticBranch;
+                time_series_names = Dict(BranchRatingTimeSeriesParameter => ts_name)),
+        )
+    end
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    for (D, name, _, factor) in cases
+        parameter = IOM.get_parameter(container, BranchRatingTimeSeriesParameter, D)
+        values = IOM.jump_value.(IOM.get_parameter_array(parameter).data)
+        rating = branch_rating_su(get_component(D, sys, name)) * get_base_power(sys, u"NU")
+        @test all(values .≈ factor * rating)
+    end
+end
+
+# Counts the store probes of one line for a series name.
+const _LINE_SERIES_PROBES = Ref(0)
+
+@testset "The store queries do not grow with the number of rated branches" begin
+    function probes(rated)
+        sys = PSB.build_system(PSITestSystems, "c_sys5")
+        add_branch_rating_time_series_to_system!(
+            sys, rated, 2, ones(24); initial_date = "2024-01-01")
+        template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
+        set_device_model!(
+            template,
+            DeviceModel(Line, StaticBranch;
+                time_series_names = Dict(
+                    BranchRatingTimeSeriesParameter => "branch_rating",
+                )),
+        )
+        model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+        _LINE_SERIES_PROBES[] = 0
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+        return _LINE_SERIES_PROBES[]
+    end
+    counting = @eval function PSY.has_time_series(
+        line::PSY.Line,
+        ::Type{T},
+        name::String,
+    ) where {T <: IS.TimeSeriesData}
+        _LINE_SERIES_PROBES[] += 1
+        return invoke(
+            PSY.has_time_series,
+            Tuple{IS.TimeSeriesOwners, Type{T}, String},
+            line,
+            T,
+            name,
+        )
+    end
+    try
+        @test probes(["1"]) == probes(["1", "2", "3"]) == 0
+    finally
+        Base.delete_method(only(methods(PSY.has_time_series, (PSY.Line, Type, String))))
+    end
+end

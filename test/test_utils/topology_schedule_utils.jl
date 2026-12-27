@@ -325,7 +325,6 @@ function _rebuild!(model, sys)
         container,
         IOM.get_template(model),
         sys,
-        IOM.get_schedule_catalog!(model),
     )
     return container
 end

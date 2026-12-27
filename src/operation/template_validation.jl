@@ -104,7 +104,6 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
     _check_security_constrained_phase_control(template.branches, network_model)
     _check_voltage_regulation_conflicts!(template, system, network_model)
     _check_branch_rating_time_series_formulation!(template.branches, system)
-    _check_lhs_time_series_types(model)
     scheduled = _check_topology_schedules(model)
     _resolve_lhs_rebuild!(model, scheduled)
     _warn_one_step_hydro_rows(template, settings)
@@ -593,10 +592,8 @@ end
 # `scheduled_components`, computed once for the validation.
 function _check_topology_schedules(model::IOM.AbstractOptimizationModel)
     template = get_template(model)
-    available = topology_schedule_components(
-        get_system(model),
-        IOM.get_candidates(IOM.get_schedule_catalog!(model)),
-    )
+    available =
+        _container_schedules(get_system(model), get_optimization_container(model))
     _warn_unmodeled_scheduled_injectors(template, available)
     scheduled = scheduled_components(template, available)
     _check_topology_schedule_formulation(
@@ -712,39 +709,6 @@ function _rebuild_message(found::Tuple)
     component, P = found
     return "$(PSY.get_name(component)) carries a $(nameof(P)) time series, a \
             left-hand-side parameter"
-end
-
-# A left-hand-side parameter series that the model cannot read would be skipped, silently
-# replacing the profile with the scalar.
-function _check_lhs_time_series_types(model::IOM.AbstractOptimizationModel)
-    container = get_optimization_container(model)
-    system = get_system(model)
-    # The check runs before the container is initialized, which binds the system.
-    IOM.set_system!(IOM.get_time_series_reader_cache(container), system)
-    template = get_template(model)
-    for component_model in Iterators.flatten((
-        values(get_service_models(template)),
-        values(get_device_models(template)),
-    ))
-        _check_lhs_time_series_types(container, component_model, system)
-    end
-    _check_load_zone_time_series_types(container, get_network_model(template), system)
-    return
-end
-
-function _check_lhs_time_series_types(
-    container::OptimizationContainer,
-    component_model,
-    system::PSY.System,
-)
-    for (P, ts_name) in get_time_series_names(component_model)
-        P <: LeftHandSideTimeSeriesParameter || continue
-        for component in get_available_components(component_model, system)
-            # Called for the error: it throws if the model cannot read the stored series.
-            has_model_series(container, component, ts_name)
-        end
-    end
-    return
 end
 
 # Whether an `AbstractSecurityConstrainedStaticBranch` has a `construct_device!`

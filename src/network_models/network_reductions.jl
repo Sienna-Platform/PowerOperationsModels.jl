@@ -95,19 +95,6 @@ function search_for_reduced_branch_argument!(
     return search_for_reduced_branch_variable!(tracker, arc_tuple, T)
 end
 
-"""
-Find the first device within a reduction entry that has the given time series.
-Delegates to PNM, which handles BranchesParallel, BranchesSeries,
-ThreeWindingTransformerCircuit, and plain ACTransmission entries.
-"""
-function get_branch_with_time_series(
-    branch::IS.InfrastructureSystemsComponent,
-    ::Type{V},
-    ts_name::String,
-) where {V <: IS.TimeSeriesData}
-    return PNM.get_device_with_time_series(branch, V, ts_name)
-end
-
 function get_branch_argument_variable_axis(
     branch_catalog::PNM.BranchCatalog,
     ::Vector{T},

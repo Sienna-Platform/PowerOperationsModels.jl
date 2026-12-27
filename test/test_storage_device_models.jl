@@ -1163,7 +1163,7 @@ end
           0.5 * _storage_capacity_energy(static_bat)
 end
 
-@testset "Storage energy target: a series of the wrong type fails the build" begin
+@testset "Storage energy target: a series of the wrong type is refused" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_bat_ems")
     d = only(get_components(EnergyReservoirStorage, sys))
     # No decision model reads a NonSequentialTimeSeries.
@@ -1174,7 +1174,6 @@ end
         d,
         PSY.NonSequentialTimeSeries("storage_target", TimeArray(stamps, [0.1, 0.2, 0.3])),
     )
-    output_dir = mktempdir(; cleanup = true)
     template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_device_model!(
         template,
@@ -1185,10 +1184,8 @@ end
         ),
     )
     set_device_model!(template, RenewableDispatch, FixedOutput)
-    model = DecisionModel(template, sys)
-    @test build!(model; output_dir = output_dir) == ModelBuildStatus.FAILED
-    log = read(joinpath(output_dir, "operation_problem.log"), String)
-    @test occursin("Bat2: series storage_target. The model reads", log)
+    @test_throws ["Bat2: series storage_target. The model reads"] DecisionModel(
+        template, sys)
 end
 
 @testset "Test Storage Cycling Limits without Reserves" begin

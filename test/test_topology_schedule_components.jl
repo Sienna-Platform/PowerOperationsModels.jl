@@ -82,7 +82,6 @@ end
 
 @testset "No schedules means nothing is scheduled" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
-    @test isempty(IOM.schedule_candidates(sys))
     r = POM.topology_schedule_components(sys)
     @test isempty(POM.get_scheduled_components(r))
     @test isempty(POM.get_scheduled_switches(r))
@@ -139,27 +138,21 @@ function _test_same_schedule(a, b)
     return
 end
 
-@testset "Schedule candidates give the same components as a full scan" begin
+_owners(sys) = (
+    IOM.get_series_owners(sys, POM.AVAILABLE_SCHEDULE),
+    IOM.get_series_owners(sys, POM.BRANCH_STATUS_SCHEDULE),
+)
+
+@testset "Given owners give the same components as a full scan" begin
     sys, switch, lines = _sys_with_schedules()
-    candidates = IOM.schedule_candidates(sys)
-    @test candidates isa Vector{IS.InfrastructureSystemsComponent}
+    available, switched = _owners(sys)
     _test_same_schedule(
-        POM.topology_schedule_components(sys, candidates),
+        POM.topology_schedule_components(sys, available, switched),
         POM.topology_schedule_components(sys),
     )
     PSY.set_available!(lines[1], false)
-    @test any(c -> c === lines[1], IOM.schedule_candidates(sys))
-    r = POM.topology_schedule_components(sys, candidates)
+    r = POM.topology_schedule_components(sys, available, switched)
     @test !any(c -> c === lines[1], POM.get_scheduled_components(r))
     @test !any(c -> c === lines[1], POM.get_scheduled_branches(r))
     _test_same_schedule(r, POM.topology_schedule_components(sys))
-end
-
-@testset "Schedule candidates reject a branch_status series on a device other than a switch" begin
-    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"))
-    line = first(PSY.get_components(PSY.Line, sys))
-    _add_schedule!(sys, line, POM.BRANCH_STATUS_SCHEDULE)
-    @test_throws r"Line .* carries a .*branch_status.* time series" IOM.schedule_candidates(
-        sys,
-    )
 end

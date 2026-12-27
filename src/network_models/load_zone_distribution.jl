@@ -568,27 +568,6 @@ end
 # Template checks
 #################################################################################
 
-# The zone parameters come from the network model, not from a template model, so the
-# template checks visit them here. A zone series that the model cannot read would drop the
-# zone from the model with no message.
-function _check_load_zone_time_series_types(
-    container::OptimizationContainer,
-    network_model::NetworkModel,
-    sys::PSY.System,
-)
-    if !has_load_zone_distribution(network_model)
-        return
-    end
-    for zone in PSY.get_components(
-        PSY.LoadZone, sys; subsystem_name = get_subsystem(network_model),
-    )
-        # Called for the error: they throw if the model cannot read a stored series.
-        has_model_series(container, zone, LOAD_ZONE_LOAD_TS_NAME)
-        has_model_series(container, zone, DISTRIBUTION_FACTOR_TS_NAME)
-    end
-    return
-end
-
 # The first zone that gets a `DistributionFactorParameter` row, a left-hand-side parameter,
 # paired with that type; `nothing` when no zone gets one.
 function _first_load_zone_lhs_component(

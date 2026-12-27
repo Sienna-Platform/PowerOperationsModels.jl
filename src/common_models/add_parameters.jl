@@ -256,7 +256,6 @@ function _add_time_series_parameters!(
     U <: Vector{D},
     W <: AbstractDeviceFormulation,
 }
-    ts_type = get_default_time_series_type(container)
     catalog = get_branch_catalog(network_model)
     # TODO: Temporary workaround to get the name where we assume all the names are the same across devices.
     ts_name = _get_time_series_name(T, first(devices), model)
@@ -269,20 +268,21 @@ function _add_time_series_parameters!(
     if haskey(arc_maps, D)
         for (name, arc) in arc_maps[D]
             reduction_entry = PNM.get_reduction_entry(catalog, arc)
-            member = get_branch_with_time_series(reduction_entry, ts_type, ts_name)
-            if member === nothing
+            series_members = _series_members(container, reduction_entry, ts_name)
+            if isempty(series_members)
                 continue
             end
+            member = first(series_members)
             _validate_branch_series(container, T, D, name, member, ts_name)
             # `_resolve_branch_multiplier` converts the member's series to system base and,
             # on a reduced arc, scales it by the ratio of the arc's static rating to the
             # member's (see `AC_branches.jl`). A reduced arc can take the series of one
             # member only, because the arc rating has no rule yet for combining several.
-            series_members = _series_member_names(reduction_entry, ts_type, ts_name)
             if length(series_members) > 1
                 error(
                     "Branch $name ($(nameof(typeof(reduction_entry)))) has the $ts_name " *
-                    "series on members $(join(series_members, ", ")) for $T. A reduced " *
+                    "series on members $(join(PSY.get_name.(series_members), ", ")) " *
+                    "for $T. A reduced " *
                     "arc supports the series of one member.",
                 )
             end

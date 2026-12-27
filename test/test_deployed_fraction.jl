@@ -193,8 +193,8 @@ end
     PSY.add_time_series!(sys, reserve,
         PSY.NonSequentialTimeSeries(
             "deployed_fraction", TimeArray(stamps, [0.1, 0.2, 0.3])))
-    model = DecisionModel(_deployed_fraction_template(), sys; optimizer = HiGHS_optimizer)
-    @test_throws IS.ConflictingInputsError POM.validate_template(model)
+    @test_throws IS.ConflictingInputsError DecisionModel(
+        _deployed_fraction_template(), sys; optimizer = HiGHS_optimizer)
 end
 
 @testset "The deployed_fraction series name is overridable per ServiceModel" begin

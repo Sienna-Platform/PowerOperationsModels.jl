@@ -535,19 +535,40 @@ _static_arc_rating(
     branch::PSY.ACTransmission,
 ) = _emergency_rating(branch)
 
-function _series_member_names(entry::PSY.ACTransmission, ts_type, ts_name)
-    member = get_branch_with_time_series(entry, ts_type, ts_name)
-    if isnothing(member)
-        return String[]
+# The members of a reduction entry with a series `ts_name` that the model reads. It uses the
+# series rows that the model keeps, so it does not query the store for each branch.
+_series_members(container::OptimizationContainer, entry, ts_name::String) =
+    _push_series_members!(PSY.ACTransmission[], container, entry, ts_name)
+
+function _push_series_members!(
+    members::Vector{PSY.ACTransmission},
+    container::OptimizationContainer,
+    branch::PSY.ACTransmission,
+    ts_name::String,
+)
+    if has_model_series(container, branch, ts_name)
+        push!(members, branch)
     end
-    return [PSY.get_name(member)]
+    return members
 end
-function _series_member_names(entry::PNM.AbstractReductionAggregate, ts_type, ts_name)
-    return reduce(
-        vcat,
-        (_series_member_names(b, ts_type, ts_name) for b in entry);
-        init = String[],
-    )
+
+_push_series_members!(
+    members::Vector{PSY.ACTransmission},
+    container::OptimizationContainer,
+    circuit::PNM.ThreeWindingTransformerCircuit,
+    ts_name::String,
+) = _push_series_members!(members, container, PNM.get_transformer(circuit), ts_name)
+
+function _push_series_members!(
+    members::Vector{PSY.ACTransmission},
+    container::OptimizationContainer,
+    entry::PNM.AbstractReductionAggregate,
+    ts_name::String,
+)
+    for branch in entry
+        _push_series_members!(members, container, branch, ts_name)
+    end
+    return members
 end
 
 # An operational-limit time series is the limit itself, converted to system base by its units
@@ -629,9 +650,8 @@ function _in_service_rating(
     ::DeviceModel{T, F},
 ) where {P <: BranchRatingSeriesParameter, T, F}
     attributes = IOM.get_attributes(param_container)
-    ts_type = IOM.get_time_series_type(attributes)
     ts_name = IOM.get_time_series_name(attributes)
-    carrier = get_branch_with_time_series(rep.branch, ts_type, ts_name)
+    carrier = first(_series_members(container, rep.branch, ts_name))
     md = get_model_series_metadata(container, carrier, ts_name)
     _check_rating_series_member(carrier, md)
     # The ratio is zero exactly when the static rating of `entry` is.

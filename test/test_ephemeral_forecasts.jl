@@ -347,7 +347,7 @@ end
     # a load with data at 1 h only, in a 5 minute model
     sys = _two_resolution_system(_RESOLUTIONS)
     @test_throws IS.ConflictingInputsError _two_resolution_parameters(sys, fine_grid)
-    @test_throws ["hourly", "max_active_power", "Available resolutions"] (
+    @test_throws ["hourly", "max_active_power", "Stored (type, resolution, interval)"] (
         _two_resolution_parameters(sys, fine_grid)
     )
 end
@@ -523,9 +523,9 @@ end
     @test_throws IS.ConflictingInputsError model()
     @test_throws [
         "other",
-        "no Deterministic forecast with interval 1 day",
-        "Stored intervals",
-        "1 hour",
+        "max_active_power",
+        "interval=86400000 milliseconds",
+        "Stored (type, resolution, interval)",
     ] model()
 
     PSY.set_available!(other, false)

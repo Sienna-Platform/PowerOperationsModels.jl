@@ -665,14 +665,14 @@ end
 
 @testset "A non-Bool attribute value is an error" begin
     sys, _, _ = _build_zone_system()
-    log = _build_failure_log(
-        sys,
+    template = get_thermal_dispatch_template_network(
         NetworkModel(
             PTDFNetwork;
             attributes = Dict{String, Any}("load_zone_distribution" => "true"),
         ),
     )
-    @test occursin("must be a Bool", log)
+    @test_throws "must be a Bool" DecisionModel(
+        template, sys; optimizer = HiGHS_optimizer)
 end
 
 @testset "CopperPlate: a zone that spans subnetworks is an error" begin
@@ -796,8 +796,8 @@ end
     template = get_thermal_dispatch_template_network(
         NetworkModel(PTDFNetwork; attributes = LZ_ATTRIBUTES),
     )
-    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
-    @test_throws IS.ConflictingInputsError POM.validate_template(model)
+    @test_throws IS.ConflictingInputsError DecisionModel(
+        template, sys; optimizer = HiGHS_optimizer)
 end
 
 @testset "A zonal load of another time series type is rejected" begin
@@ -816,8 +816,8 @@ end
     template = get_thermal_dispatch_template_network(
         NetworkModel(PTDFNetwork; attributes = LZ_ATTRIBUTES),
     )
-    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
-    @test_throws IS.ConflictingInputsError POM.validate_template(model)
+    @test_throws IS.ConflictingInputsError DecisionModel(
+        template, sys; optimizer = HiGHS_optimizer)
 end
 
 # c_sys5_uc with static series only, and the zone "LZ1" with a static load and 0.6/0.4

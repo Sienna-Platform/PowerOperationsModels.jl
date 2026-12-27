@@ -651,12 +651,10 @@ function _build_failure_log(template, sys)
     return status, read(joinpath(output_dir, "operation_problem.log"), String)
 end
 
-@testset "A load member that the load parameter skips is refused at build" begin
+@testset "A load member with a series that no decision model reads is refused" begin
     sys, _ = _plant_system(; thermal = false, reserves = false, load = true,
         out_max = 1000.0, in_max = 1000.0)
     load = PSY.get_component(PSY.PowerLoad, sys, _PLANT_MEMBER_NAMES.load)
-    # The name check passes on a series of a type no decision model reads, so the parameter
-    # skips this load.
     static = PSY.get_time_series(PSY.SingleTimeSeries, load, "max_active_power")
     PSY.remove_time_series!(
         sys, PSY.DeterministicSingleTimeSeries, load, "max_active_power")
@@ -664,9 +662,8 @@ end
     PSY.add_time_series!(sys, load,
         PSY.NonSequentialTimeSeries("max_active_power", IS.get_data(static)))
     template = _plant_template(POM.CopperPlateNetwork, sys; reserves = false)
-    status, log = _build_failure_log(template, sys)
-    @test status == IOM.ModelBuildStatus.FAILED
-    @test occursin("Clark: series max_active_power. The model reads", log)
+    @test_throws ["Clark: series max_active_power. The model reads"] POM.DecisionModel(
+        template, sys; optimizer = _PLANT_EXACT, horizon = _PLANT_HORIZON)
 end
 
 @testset "An outage event on a load member is refused at build" begin

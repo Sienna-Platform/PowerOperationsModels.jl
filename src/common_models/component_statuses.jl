@@ -1,102 +1,89 @@
 """
 Name of the time series that schedules a device's `available` field: 1.0 when available,
-0.0 when not.
+0.0 when not. The model keyword `time_series_names` can give another name.
 """
 const AVAILABLE_SCHEDULE = "available"
 
 """
 Name of the time series that schedules a switch's `branch_status` field: 1.0 when `CLOSED`,
-0.0 when `OPEN`. Only a `PSY.DiscreteControlledACBranch` carries it.
+0.0 when `OPEN`. Only a `PSY.DiscreteControlledACBranch` carries it. The model keyword
+`time_series_names` can give another name.
 """
 const BRANCH_STATUS_SCHEDULE = "branch_status"
 
 IOM.get_system_uuid(sys::PSY.System) = PSY.get_system_uuid(sys)
 
 """
-    IOM.schedule_candidates(sys::PSY.System) -> Vector{IS.InfrastructureSystemsComponent}
-
-Every device of `sys`, available or not, that carries an [`AVAILABLE_SCHEDULE`](@ref) time
-series or, for switches, a [`BRANCH_STATUS_SCHEDULE`](@ref) time series; the series' values
-are never read. A model keeps the result in its `IOM.ScheduleCatalog`; pass it to
-[`topology_schedule_components`](@ref) to derive the scheduled components without probing
-the time series store again, for instance after availabilities change.
-
-A `BRANCH_STATUS_SCHEDULE` series on a device that is not a switch is an error raised by
-this scan; the `candidates` form of [`topology_schedule_components`](@ref) does not check
-for it.
-"""
-function IOM.schedule_candidates(sys::PSY.System)
-    candidates = IS.InfrastructureSystemsComponent[]
-    available = get_series_owner_ids(sys, AVAILABLE_SCHEDULE)
-    switched = get_series_owner_ids(sys, BRANCH_STATUS_SCHEDULE)
-    for device in PSY.get_components(PSY.Device, sys)
-        id = IS.get_id(device)
-        if id in switched
-            _check_branch_status_owner(device)
-        end
-        if id in available || id in switched
-            push!(candidates, device)
-        end
-    end
-    return candidates
-end
-
-"""
     topology_schedule_components(sys::PSY.System)
-    topology_schedule_components(sys::PSY.System, candidates)
+    topology_schedule_components(sys::PSY.System, available_owners, switched_owners)
 
-Collect the scheduled components of `sys`: the available members of `candidates`, which
-default to `IOM.schedule_candidates(sys)`. With `candidates` given, the time series
-store is probed only to tell which candidate switches carry a branch status series;
-availabilities are read at the time of the call.
-
-Returns a [`ScheduledComponents`](@ref) holding every available candidate.
+Collect the scheduled components of `sys`: the available devices that have an
+[`AVAILABLE_SCHEDULE`](@ref) series (`available_owners`) or, for switches, a
+[`BRANCH_STATUS_SCHEDULE`](@ref) series (`switched_owners`). The series' values are never
+read. The owners default to `IOM.get_series_owners` of the system; a model gives the owners
+of the series that its `time_series_names` setting selects. Availabilities are read at the
+time of the call.
 
 A `BRANCH_STATUS_SCHEDULE` series on a device that is not a switch is an error.
 """
-topology_schedule_components(sys::PSY.System) =
-    topology_schedule_components(sys, IOM.schedule_candidates(sys))
+topology_schedule_components(sys::PSY.System) = topology_schedule_components(
+    sys,
+    get_series_owners(sys, AVAILABLE_SCHEDULE),
+    get_series_owners(sys, BRANCH_STATUS_SCHEDULE),
+)
 
 function topology_schedule_components(
-    ::PSY.System,
-    candidates::AbstractVector{<:IS.InfrastructureSystemsComponent},
+    sys::PSY.System,
+    available_owners::AbstractVector{<:IS.InfrastructureSystemsComponent},
+    switched_owners::AbstractVector{<:IS.InfrastructureSystemsComponent},
 )
     components = PSY.Component[]
     scheduled_switches = PSY.DiscreteControlledACBranch[]
     scheduled_branches = PSY.ACTransmission[]
-    for device in candidates
-        PSY.get_available(device) || continue
+    foreach(_check_branch_status_owner, switched_owners)
+    for device in unique(IS.get_id, Iterators.flatten((available_owners, switched_owners)))
+        _is_scheduled(sys, device) || continue
         push!(components, device)
         _push_scheduled_branch!(scheduled_branches, device)
+    end
+    for device in switched_owners
+        _is_scheduled(sys, device) || continue
         _push_scheduled_switch!(scheduled_switches, device)
     end
     return ScheduledComponents(components, scheduled_switches, scheduled_branches)
 end
 
+# True for a device that can have a schedule now: a masked device is not in the network.
+_is_scheduled(::PSY.System, ::IS.InfrastructureSystemsComponent) = false
+_is_scheduled(sys::PSY.System, device::PSY.Device) =
+    PSY.get_available(device) && PSY.is_attached(device, sys)
+
 """
     scheduled_components(model)
 
-[`topology_schedule_components`](@ref) of the model's system from the model's
-`IOM.ScheduleCatalog`: the scheduled components available now, the scheduled switches and
-the scheduled branches. `components` leaves out the static injectors whose type has no
-device model in the model's template, so their schedules are never read.
+[`topology_schedule_components`](@ref) of the series that `model` reads: the scheduled
+components available now, the scheduled switches and the scheduled branches. `components`
+leaves out the static injectors whose type has no device model in the model's template, so
+their schedules are never read.
 """
 scheduled_components(model::IOM.AbstractOptimizationModel) = scheduled_components(
     get_template(model),
     get_system(model),
-    IOM.get_schedule_catalog!(model),
+    get_optimization_container(model),
 )
 
-# The scheduled components of `sys` from the candidates of `catalog`, available now and read
-# by `template`.
 scheduled_components(
     template::PowerOperationsProblemTemplate,
     sys::PSY.System,
-    catalog::IOM.ScheduleCatalog,
-) = scheduled_components(
-    template,
-    topology_schedule_components(sys, IOM.get_candidates(catalog)),
-)
+    container::OptimizationContainer,
+) = scheduled_components(template, _container_schedules(sys, container))
+
+_container_schedules(sys::PSY.System, container::OptimizationContainer) =
+    topology_schedule_components(
+        sys,
+        get_series_owners(container, AVAILABLE_SCHEDULE),
+        get_series_owners(container, BRANCH_STATUS_SCHEDULE),
+    )
 
 # The members of `available`, a `topology_schedule_components` result, whose schedules
 # `template` reads.
@@ -115,15 +102,10 @@ _push_scheduled_branch!(_, ::IS.InfrastructureSystemsComponent) = nothing
 _push_scheduled_branch!(branches, branch::PSY.ACTransmission) = push!(branches, branch)
 
 _push_scheduled_switch!(_, ::IS.InfrastructureSystemsComponent) = nothing
+_push_scheduled_switch!(switches, switch::PSY.DiscreteControlledACBranch) =
+    push!(switches, switch)
 
-function _push_scheduled_switch!(switches, switch::PSY.DiscreteControlledACBranch)
-    _has_branch_status_schedule(switch) && push!(switches, switch)
-    return
-end
-
-_has_branch_status_schedule(switch::PSY.DiscreteControlledACBranch) =
-    PSY.has_time_series(switch, BRANCH_STATUS_SCHEDULE)
-
+_check_branch_status_owner(::IS.InfrastructureSystemsComponent) = nothing
 _check_branch_status_owner(::PSY.DiscreteControlledACBranch) = nothing
 function _check_branch_status_owner(device::PSY.Device)
     throw(
@@ -132,6 +114,70 @@ function _check_branch_status_owner(device::PSY.Device)
         ),
     )
 end
+
+#################################################################################
+# Series that the model reads by a fixed name
+#################################################################################
+
+# The network names are not in a device model, so the template gives them to the model
+# constructor, which checks them.
+function IOM.fixed_series(template::PowerOperationsProblemTemplate, sys::PSY.System)
+    network_model = get_network_model(template)
+    return (
+        AVAILABLE_SCHEDULE => component -> _reads_status(template, sys, component),
+        BRANCH_STATUS_SCHEDULE =>
+            component -> _reads_branch_status(template, sys, component),
+        _net_interchange_series(network_model, sys)...,
+        _load_zone_series(network_model, sys)...,
+    )
+end
+
+_reads_status(
+    template::PowerOperationsProblemTemplate,
+    sys::PSY.System,
+    component::IS.InfrastructureSystemsComponent,
+) =
+    _is_scheduled(sys, component) && _is_status_component(component) &&
+    _reads_schedule(template, component)
+
+function _reads_branch_status(
+    template::PowerOperationsProblemTemplate,
+    sys::PSY.System,
+    component::IS.InfrastructureSystemsComponent,
+)
+    _check_branch_status_owner(component)
+    return _reads_status(template, sys, component)
+end
+
+_net_interchange_series(::NetworkModel, ::PSY.System) = ()
+_net_interchange_series(
+    network_model::NetworkModel{<:Union{AreaBalanceNetwork, AreaPTDFNetwork}},
+    sys::PSY.System,
+) = (
+    SCHEDULED_NET_INTERCHANGE_TS_NAME =>
+        component -> _is_network_area(network_model, sys, component),
+)
+
+# The reduction reads the zone series before the model has a container, so these names are
+# fixed.
+function _load_zone_series(network_model::NetworkModel, sys::PSY.System)
+    has_load_zone_distribution(network_model) || return ()
+    reads = UnmappableSeries(
+        component -> _is_network_zone(network_model, sys, component))
+    return (LOAD_ZONE_LOAD_TS_NAME => reads, DISTRIBUTION_FACTOR_TS_NAME => reads)
+end
+
+_is_network_area(::NetworkModel, ::PSY.System, ::IS.InfrastructureSystemsComponent) = false
+_is_network_area(network_model::NetworkModel, sys::PSY.System, area::PSY.Area) =
+    _in_subsystem(sys, get_subsystem(network_model), area)
+
+_is_network_zone(::NetworkModel, ::PSY.System, ::IS.InfrastructureSystemsComponent) = false
+_is_network_zone(network_model::NetworkModel, sys::PSY.System, zone::PSY.LoadZone) =
+    _in_subsystem(sys, get_subsystem(network_model), zone)
+
+_in_subsystem(::PSY.System, ::Nothing, ::PSY.Component) = true
+_in_subsystem(sys::PSY.System, subsystem::String, component::PSY.Component) =
+    PSY.is_assigned_to_subsystem(sys, component, subsystem)
 
 """
     compute_component_statuses(container, components, initial_time)

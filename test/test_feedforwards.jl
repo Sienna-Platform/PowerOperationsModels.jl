@@ -2274,7 +2274,6 @@ end
         container,
         IOM.get_template(model),
         IOM.get_system(model),
-        IOM.get_schedule_catalog!(model),
     )
     @test IOM.get_parameters(container)[key] === param
     @test IOM.get_parameter_attributes(container, key).affected_keys ==
@@ -2355,7 +2354,6 @@ end
         container,
         IOM.get_template(model),
         IOM.get_system(model),
-        IOM.get_schedule_catalog!(model),
     )
     check_separate(container)
 end

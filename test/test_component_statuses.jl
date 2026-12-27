@@ -460,7 +460,6 @@ end
         container,
         IOM.get_template(model),
         IOM.get_system(model),
-        IOM.get_schedule_catalog!(model),
     )
     IOM.set_rebuild_model!(IOM.get_settings(container), false)
     kept = IOM.get_parameter_array(
@@ -512,58 +511,48 @@ function _two_simulation_steps!(model, sys)
     return
 end
 
-_catalog(model) = IOM.get_schedule_catalog(IOM.get_internal(model))
 _holds(components, component) = any(c -> c === component, components)
+_scheduled(model) = POM.get_scheduled_components(POM.scheduled_components(model))
 
-@testset "A build stores the schedule catalog of its system on the model" begin
+@testset "A build reads the schedules of its system" begin
     model, sys = _scheduled_dispatch_model()
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
-    catalog = _catalog(model)
-    @test IOM.get_catalog_system_uuid(catalog) == PSY.get_system_uuid(sys)
-    line = first(_sorted(PSY.Line, sys))
-    @test _holds(IOM.get_candidates(catalog), line)
-    @test !hasfield(POM.PowerOperationsProblemTemplate, :schedule_catalog)
+    @test _holds(_scheduled(model), first(_sorted(PSY.Line, sys)))
 end
 
-@testset "Simulation steps reuse the schedule catalog of the build" begin
+@testset "Simulation steps of a model with schedules" begin
     model, sys = _scheduled_dispatch_model()
     IOM.get_optimization_container(model).built_for_recurrent_solves = true
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     @test IOM.get_rebuild_model(IOM.get_settings(model))
-    catalog = _catalog(model)
-    @test IOM.get_catalog_system_uuid(catalog) == PSY.get_system_uuid(sys)
+    scheduled = _scheduled(model)
     _two_simulation_steps!(model, sys)
-    @test _catalog(model) === catalog
+    @test _scheduled(model) == scheduled
 end
 
-@testset "A model without schedules keeps one empty catalog across rebuilds" begin
+@testset "A model without schedules has none across rebuilds" begin
     model, sys = _scheduled_dispatch_model(; schedules = false)
     IOM.set_rebuild_model!(IOM.get_settings(model), true)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
-    catalog = _catalog(model)
-    @test IOM.get_catalog_system_uuid(catalog) == PSY.get_system_uuid(sys)
-    @test isempty(IOM.get_candidates(catalog))
+    @test isempty(_scheduled(model))
     _two_simulation_steps!(model, sys)
-    @test _catalog(model) === catalog
+    @test isempty(_scheduled(model))
 end
 
-@testset "Every build scans the system for schedules again" begin
+@testset "Every build reads the schedules of the system again" begin
     model, sys = _scheduled_dispatch_model()
     output_dir = mktempdir(; cleanup = true)
     @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.BUILT
-    first_catalog = _catalog(model)
     lines = _sorted(PSY.Line, sys)
-    @test _holds(POM.get_scheduled_components(POM.scheduled_components(model)), lines[1])
+    @test _holds(_scheduled(model), lines[1])
     _attach_forecast_schedule!(sys, lines[2], _AVAILABLE, h -> 1.0)
     PSY.set_available!(lines[1], false)
     @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.BUILT
-    @test _catalog(model) !== first_catalog
-    components = POM.get_scheduled_components(POM.scheduled_components(model))
-    @test !_holds(components, lines[1])
-    @test _holds(components, lines[2])
+    @test !_holds(_scheduled(model), lines[1])
+    @test _holds(_scheduled(model), lines[2])
 end
 
 # An availability schedule on `component` that is out at `out_steps` of the window starting
@@ -608,7 +597,7 @@ _status_names(model) = collect(
     IOM.get_optimization_container(model).built_for_recurrent_solves = true
     output_dir = mktempdir(; cleanup = true)
     @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.BUILT
-    @test isempty(IOM.get_candidates(_catalog(model)))
+    @test isempty(_scheduled(model))
 
     line = first(_sorted(PSY.Line, sys))
     initial_times = _schedule_outage_in_window!(sys, line, 2, 3:5)
@@ -684,19 +673,15 @@ end
         @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
               IOM.ModelBuildStatus.BUILT
     end
-    catalogs = map(_catalog, (model1, model2, model3))
-    @test IOM.get_catalog_system_uuid(catalogs[1]) == PSY.get_system_uuid(sys1)
-    @test IOM.get_catalog_system_uuid(catalogs[2]) == PSY.get_system_uuid(sys2)
-    @test IOM.get_catalog_system_uuid(catalogs[3]) == PSY.get_system_uuid(sys2)
-    @test _holds(IOM.get_candidates(catalogs[1]), line1)
-    @test length(IOM.get_candidates(catalogs[1])) == 1
-    @test length(IOM.get_candidates(catalogs[3])) == 1
-    @test _holds(IOM.get_candidates(catalogs[3]), line2)
+    schedules = map(_scheduled, (model1, model2, model3))
+    @test only(schedules[1]) === line1
+    @test only(schedules[2]) === line2
+    @test only(schedules[3]) === line2
 
     for model in (model1, model2, model3)
         _step_to_window!(model, initial_times, 2)
     end
-    @test map(_catalog, (model1, model2, model3)) == catalogs
+    @test map(_scheduled, (model1, model2, model3)) == schedules
     row1 = _status_row(model1, POM.BranchStatusParameter, line1)
     @test all(iszero, row1[3:5])
     @test all(isone, row1[[1:2; 6:end]])

@@ -329,7 +329,7 @@ end
     set_service_model!(template, ServiceModel(OnlineReserve{ReserveUp}, RangeReserve))
     @test_throws IS.ConflictingInputsError DecisionModel(
         template, sys; optimizer = HiGHS_optimizer, resolution = Hour(1))
-    @test_throws ["ReserveFast", "requirement", "Available resolutions"] DecisionModel(
+    @test_throws ["ReserveFast", "requirement", "Stored (type, resolution, interval)"] DecisionModel(
         template, sys; optimizer = HiGHS_optimizer, resolution = Hour(1))
 end
 
@@ -1323,17 +1323,10 @@ end
     )
     template = get_thermal_dispatch_template_network(DCPNetwork)
     set_service_model!(template, ServiceModel(TransmissionInterface, MaxInterfaceFlow))
-    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
-    output_dir = mktempdir(; cleanup = true)
-    @test build!(model; console_level = Logging.AboveMaxLevel, output_dir = output_dir) ==
-          IOM.ModelBuildStatus.FAILED
-    # The build wraps its logging, so assert on the log rather than at the call site.
-    log_contents = read(joinpath(output_dir, "operation_problem.log"), String)
-    @test occursin(
+    @test_throws [
         "TransmissionInterface: west_east: series max_active_power_flow_limit. The " *
         "model reads Deterministic or SingleTimeSeries",
-        log_contents,
-    )
+    ] DecisionModel(template, sys; optimizer = HiGHS_optimizer)
 end
 
 @testset "MaxInterfaceFlow builds with an initialized unit commitment device" begin

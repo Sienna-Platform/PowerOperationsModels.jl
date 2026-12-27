@@ -347,7 +347,7 @@ end
           [t in 7:12 for t in 1:24]
 end
 
-@testset "A series stored under a type the model does not read fails the build" begin
+@testset "A series stored under a type the model does not read is refused" begin
     # No decision model reads a NonSequentialTimeSeries.
     sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
     alta = get_component(ThermalStandard, sys, "Alta")
@@ -356,9 +356,7 @@ end
     stamps = collect(range(t0; step = Hour(1), length = 48))
     PSY.add_time_series!(
         sys, alta, PSY.NonSequentialTimeSeries("status", TimeArray(stamps, values)))
-    status, log = _build_log(_status_uc_model(sys))
-    @test status == ModelBuildStatus.FAILED
-    @test occursin("Alta: series status. The model reads", log)
+    @test_throws ["Alta: series status. The model reads"] _status_uc_model(sys)
 end
 
 @testset "Series of the same names at another resolution are not the model's series" begin

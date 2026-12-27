@@ -2,7 +2,7 @@
 Concrete implementations of `instantiate_network_model!` for specific network formulations.
 
 A POM model instantiates its network through `_instantiate_network_model!`, passing the
-[`scheduled_components`](@ref) derived from the model's `IOM.ScheduleCatalog`. IOM's
+[`scheduled_components`](@ref) of the model. IOM's
 `instantiate_network_model!(network_model, branch_models, service_models, number_of_steps, sys)`
 remains available and scans the system itself. Each `_instantiate_network_model!` method
 handles the formulation-specific setup: computing PTDF/MODF matrices,

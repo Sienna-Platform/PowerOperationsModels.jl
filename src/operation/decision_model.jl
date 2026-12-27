@@ -55,7 +55,6 @@ end
 
 function build_pre_step!(model::DecisionModel{<:AbstractPowerDecisionProblem})
     TimerOutputs.@timeit BUILD_PROBLEMS_TIMER "Build pre-step" begin
-        IOM.reset_schedule_catalog!(model)
         # `validate_template` reads the series, so the refresh comes first.
         IOM.refresh_time_series!(model)
         validate_template(model)
@@ -168,7 +167,8 @@ function reset!(model::DecisionModel{<:GenericPowerDecisionProblem})
         OptimizationContainer(
             get_settings(model),
             nothing,
-            time_series;
+            time_series,
+            sys;
             _system_kwargs(sys)...,
         ),
     )
