@@ -649,7 +649,9 @@ end
     @test solve!(model) == IOM.RunStatus.FAILED
     log = read(joinpath(output_dir, IOM.PROBLEM_LOG_FILENAME), String)
     @test occursin("Decision Problem solve failed", log)
-    @test occursin(joinpath(output_dir, "outputs.h5"), log)
+    # The log escapes the separators of a Windows path.
+    @test occursin(basename(output_dir), log)
+    @test occursin("outputs.h5", log)
 end
 
 @testset "Failed bundle build keeps the previous bundle" begin
