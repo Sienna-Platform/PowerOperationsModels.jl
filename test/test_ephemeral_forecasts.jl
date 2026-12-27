@@ -598,3 +598,155 @@ end
     @test IS.get_data(copied)[_MIX_T0] == prices[1:48]
     POM.close_parameter_store!(store)
 end
+
+# ---- A series with a problem stops only a model that reads it ----------------------------
+
+# A series type that no model reads.
+function _add_unreadable!(sys, component, name)
+    stamps = [_MIX_T0, _MIX_T0 + Hour(5)]
+    series = PSY.NonSequentialTimeSeries(name, TimeSeries.TimeArray(stamps, [1.0, 0.0]))
+    PSY.add_time_series!(sys, component, series)
+    return
+end
+
+_c_sys5_uc_system() =
+    deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"; add_forecasts = true))
+_first_of(sys, T) = first(sort!(collect(get_components(T, sys)); by = get_name))
+_is_built(model) =
+    build!(model; output_dir = mktempdir(; cleanup = true)) == IOM.ModelBuildStatus.BUILT
+
+function _network_template(network, formulation = ThermalBasicUnitCommitment)
+    template = PowerOperationsProblemTemplate(network)
+    set_device_model!(template, ThermalStandard, formulation)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    return template
+end
+
+function _line_template(network, formulation; rated = true)
+    template = _network_template(network)
+    names = Dict{Type{<:IOM.ParameterType}, String}(
+        FromToFlowLimitParameter => "operational_flow_limit_from_to",
+        ToFromFlowLimitParameter => "operational_flow_limit_to_from",
+    )
+    if rated
+        names[BranchRatingTimeSeriesParameter] = "branch_rating"
+    end
+    set_device_model!(
+        template, DeviceModel(Line, formulation; time_series_names = names))
+    return template
+end
+
+@testset "A fuel cost series of a unit with a static cost" begin
+    sys = _c_sys5_uc_system()
+    _add_unreadable!(sys, _first_of(sys, ThermalStandard), "fuel_cost")
+    @test _is_built(
+        DecisionModel(
+            _network_template(CopperPlateNetwork), sys; optimizer = HiGHS_optimizer))
+
+    sys, bus = _one_bus_system()
+    load = _add_load!(sys, bus, "load")
+    PSY.add_time_series!(
+        sys,
+        load,
+        PSY.SingleTimeSeries(
+            "max_active_power",
+            TimeSeries.TimeArray(
+                collect(range(_MIX_T0; step = Hour(1), length = 48)), ones(48));
+            PSB.component_base("active_power")...,
+        ),
+    )
+    # A forecast of another model on the same System.
+    data = Dict(_MIX_T0 => ones(24), _MIX_T0 + Day(1) => ones(24))
+    PSY.add_time_series!(
+        sys,
+        _first_of(sys, ThermalStandard),
+        PSY.Deterministic("fuel_cost", data, Hour(1)),
+    )
+    template = _network_template(CopperPlateNetwork, ThermalBasicDispatch)
+    @test _is_built(EmulationModel(template, sys; optimizer = HiGHS_optimizer))
+end
+
+@testset "A branch series that the $name does not read" for (name, template) in (
+    ("unbounded formulation", _line_template(PTDFNetwork, StaticBranchUnbounded)),
+    ("copper plate network", _line_template(CopperPlateNetwork, StaticBranch)),
+)
+    sys = _c_sys5_uc_system()
+    line = _first_of(sys, Line)
+    _add_unreadable!(sys, line, "branch_rating")
+    _add_unreadable!(sys, line, "operational_flow_limit_from_to")
+    @test _is_built(DecisionModel(template, sys; optimizer = HiGHS_optimizer))
+    # The same series stops a model that reads it.
+    @test_throws ["branch_rating", "NonSequentialTimeSeries"] DecisionModel(
+        _line_template(PTDFNetwork, StaticBranch), sys; optimizer = HiGHS_optimizer)
+end
+
+@testset "A $name series of a MUST_RUN unit" for name in ("commitment_status", "status")
+    sys = _c_sys5_uc_system()
+    unit = _first_of(sys, ThermalStandard)
+    _add_unreadable!(sys, unit, name)
+    template = _network_template(CopperPlateNetwork)
+    @test_throws [name, "NonSequentialTimeSeries"] DecisionModel(
+        template, sys; optimizer = HiGHS_optimizer)
+    PSY.set_commitment_mode!(unit, PSY.CommitmentModes.MUST_RUN)
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test _is_built(model)
+    log = read(joinpath(IOM.get_output_dir(model), IOM.PROBLEM_LOG_FILENAME), String)
+    @test occursin("is MUST_RUN", log)
+end
+
+@testset "A budget series of a model without a hydro budget" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hy"))
+    _add_unreadable!(sys, _first_of(sys, HydroDispatch), "hydro_budget")
+    template = _network_template(CopperPlateNetwork)
+    set_device_model!(template, HydroDispatch, HydroDispatchRunOfRiver)
+    @test _is_built(DecisionModel(template, sys; optimizer = HiGHS_optimizer))
+end
+
+# ---- The fixed names of a model -----------------------------------------------------------
+
+function _attach_static_schedule!(sys, component, name, out)
+    stamps = collect(range(_MIX_T0; step = Hour(1), length = 168))
+    values = [Float64(!(t in out)) for t in 1:168]
+    PSY.add_time_series!(
+        sys,
+        component,
+        PSY.SingleTimeSeries(name, TimeSeries.TimeArray(stamps, values)),
+    )
+    return
+end
+
+@testset "A decision model and an emulator read the mapped schedules of one System" begin
+    sys = _sts_only_system()
+    line = _first_of(sys, Line)
+    # The default name holds other values, which the models must not read.
+    _attach_static_schedule!(sys, line, "available", 10:12)
+    _attach_static_schedule!(sys, line, "available_actual", 3:5)
+    names = Dict("available" => "available_actual")
+    expected = [Float64(!(t in 3:5)) for t in 1:24]
+    template = _ephemeral_template()
+    set_network_model!(template, NetworkModel(PTDFNetwork; use_slacks = true))
+    set_device_model!(template, Line, StaticBranch)
+
+    decision = DecisionModel(
+        deepcopy(template), sys; optimizer = HiGHS_optimizer, horizon = Hour(24),
+        interval = Hour(24), time_series_names = names)
+    @test _build_and_solve!(decision) > 0.0
+    values = read_parameter(
+        OptimizationProblemOutputs(decision), "BranchStatusParameter__Line";
+        table_format = TableFormat.WIDE)
+    @test values[!, get_name(line)] == expected
+
+    # Step 3 is out in the mapped name only, step 10 in the default name only.
+    for step in (3, 10)
+        emulator = EmulationModel(
+            deepcopy(template), sys; optimizer = HiGHS_optimizer,
+            time_series_names = names, initial_time = _MIX_T0 + Hour(step - 1))
+        @test build!(emulator; executions = 1, output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+        @test run!(emulator) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+        values = read_parameter(
+            OptimizationProblemOutputs(emulator), "BranchStatusParameter__Line";
+            table_format = TableFormat.WIDE)
+        @test values[!, get_name(line)] == expected[[step]]
+    end
+end

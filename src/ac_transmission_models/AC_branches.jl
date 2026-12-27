@@ -535,18 +535,41 @@ _static_arc_rating(
     branch::PSY.ACTransmission,
 ) = _emergency_rating(branch)
 
-# The members of a reduction entry with a series `ts_name` that the model reads. It uses the
-# series rows that the model keeps, so it does not query the store for each branch.
-_series_members(container::OptimizationContainer, entry, ts_name::String) =
-    _push_series_members!(PSY.ACTransmission[], container, entry, ts_name)
+# The members of a reduction entry with a series `ts_name` that the model reads, for the
+# device model of type `D`. It uses the series rows that the model keeps, so it does not
+# query the store for each branch.
+_series_members(
+    container::OptimizationContainer,
+    entry,
+    ts_name::String,
+    ::Type{D},
+) where {D <: PSY.ACTransmission} =
+    _push_series_members!(PSY.ACTransmission[], container, entry, ts_name, D)
+
+# A series that the model cannot read is an error on a member of type `D`. The device model
+# of another member type checks its own series in the model constructor, so here such a series
+# is not there.
+_has_member_series(
+    container::OptimizationContainer,
+    member::PSY.ACTransmission,
+    ts_name::String,
+    ::Type,
+) = can_read_series(container, member, ts_name)
+_has_member_series(
+    container::OptimizationContainer,
+    member::D,
+    ts_name::String,
+    ::Type{D},
+) where {D <: PSY.ACTransmission} = has_model_series(container, member, ts_name)
 
 function _push_series_members!(
     members::Vector{PSY.ACTransmission},
     container::OptimizationContainer,
     branch::PSY.ACTransmission,
     ts_name::String,
-)
-    if has_model_series(container, branch, ts_name)
+    ::Type{D},
+) where {D <: PSY.ACTransmission}
+    if _has_member_series(container, branch, ts_name, D)
         push!(members, branch)
     end
     return members
@@ -557,16 +580,19 @@ _push_series_members!(
     container::OptimizationContainer,
     circuit::PNM.ThreeWindingTransformerCircuit,
     ts_name::String,
-) = _push_series_members!(members, container, PNM.get_transformer(circuit), ts_name)
+    ::Type{D},
+) where {D <: PSY.ACTransmission} =
+    _push_series_members!(members, container, PNM.get_transformer(circuit), ts_name, D)
 
 function _push_series_members!(
     members::Vector{PSY.ACTransmission},
     container::OptimizationContainer,
     entry::PNM.AbstractReductionAggregate,
     ts_name::String,
-)
+    ::Type{D},
+) where {D <: PSY.ACTransmission}
     for branch in entry
-        _push_series_members!(members, container, branch, ts_name)
+        _push_series_members!(members, container, branch, ts_name, D)
     end
     return members
 end
@@ -651,7 +677,7 @@ function _in_service_rating(
 ) where {P <: BranchRatingSeriesParameter, T, F}
     attributes = IOM.get_attributes(param_container)
     ts_name = IOM.get_time_series_name(attributes)
-    carrier = first(_series_members(container, rep.branch, ts_name))
+    carrier = first(_series_members(container, rep.branch, ts_name, T))
     md = get_model_series_metadata(container, carrier, ts_name)
     _check_rating_series_member(carrier, md)
     # The ratio is zero exactly when the static rating of `entry` is.

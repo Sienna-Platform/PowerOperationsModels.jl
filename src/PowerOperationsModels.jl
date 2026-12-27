@@ -210,6 +210,7 @@ import InfrastructureOptimizationModels:
     list_model_series_metadata,
     get_model_series_metadata,
     has_model_series,
+    can_read_series,
     get_series_owner_ids,
     get_series_owners,
     UnmappableSeries,

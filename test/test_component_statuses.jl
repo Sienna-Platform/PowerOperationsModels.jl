@@ -511,6 +511,22 @@ function _two_simulation_steps!(model, sys)
     return
 end
 
+# The catalog rows that `f` decodes.
+function _decoded_catalog_rows(f)
+    row_type = typeof(IS.InfraStore.JSON.parse("{}"))
+    count = Ref(0)
+    @eval IS.InfraStore function _decode_metadata(r::$row_type)
+        $count[] += 1
+        return invoke(_decode_metadata, Tuple{AbstractDict}, r)
+    end
+    try
+        Base.invokelatest(f)
+    finally
+        Base.delete_method(which(IS.InfraStore._decode_metadata, (row_type,)))
+    end
+    return count[]
+end
+
 _holds(components, component) = any(c -> c === component, components)
 _scheduled(model) = POM.get_scheduled_components(POM.scheduled_components(model))
 
@@ -528,7 +544,8 @@ end
           IOM.ModelBuildStatus.BUILT
     @test IOM.get_rebuild_model(IOM.get_settings(model))
     scheduled = _scheduled(model)
-    _two_simulation_steps!(model, sys)
+    # The model keeps the catalog rows, so a step decodes none.
+    @test iszero(_decoded_catalog_rows(() -> _two_simulation_steps!(model, sys)))
     @test _scheduled(model) == scheduled
 end
 
@@ -896,4 +913,34 @@ end
         r"Time series \\?\"available\\?\" of RenewableDispatch",
         _read_build_log(modeled),
     )
+end
+
+@testset "A masked component stops no model" begin
+    sys = _c_sys5_uc()
+    line = first(_sorted(PSY.Line, sys))
+    _attach_forecast_schedule!(sys, line, _BRANCH_STATUS, _ -> 1.0)
+    IS.mask_component!(sys.data, line)
+    @test isempty(
+        POM.get_scheduled_components(POM.topology_schedule_components(sys)))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+end
+
+@testset "The series of a masked area is not read" begin
+    sys = deepcopy(PSB.build_system(PSISystems, "two_area_pjm_DA"))
+    area = first(_sorted(PSY.Area, sys))
+    stamps = [_T0, _T0 + Dates.Hour(5)]
+    PSY.add_time_series!(
+        sys,
+        area,
+        PSY.NonSequentialTimeSeries(
+            "scheduled_net_interchange", TimeSeries.TimeArray(stamps, [1.0, 0.0])),
+    )
+    template = get_thermal_dispatch_template_network(NetworkModel(AreaBalanceNetwork))
+    reads = Dict(IOM.fixed_series(template, sys))["scheduled_net_interchange"]
+    @test reads(area)
+    IS.mask_component!(sys.data, area)
+    @test !reads(area)
 end

@@ -998,8 +998,9 @@ function _read_status_series(
     ts_names = get_time_series_names(model)
     haskey(ts_names, T) || return windows
     ts_name = ts_names[T]
+    owner_ids = Set(IS.get_id(c) for c in get_series_owners(container, ts_name))
     for d in devices
-        has_model_series(container, d, ts_name) || continue
+        IS.get_id(d) in owner_ids || continue
         name = PSY.get_name(d)
         if is_must_run(d)
             @warn "$name carries a $(ts_name) time series, but its commitment_mode is \
@@ -1007,6 +1008,7 @@ function _read_status_series(
                 commitment_mode to COMMITTED to apply it."
             continue
         end
+        has_model_series(container, d, ts_name) || continue
         device_windows = get_model_windows(container, d, ts_name)
         for (start, values) in device_windows, (t, v) in enumerate(values)
             _is_status_value(T, v) ||

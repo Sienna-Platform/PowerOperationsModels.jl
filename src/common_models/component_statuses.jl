@@ -40,7 +40,7 @@ function topology_schedule_components(
     components = PSY.Component[]
     scheduled_switches = PSY.DiscreteControlledACBranch[]
     scheduled_branches = PSY.ACTransmission[]
-    foreach(_check_branch_status_owner, switched_owners)
+    foreach(owner -> _check_branch_status_owner(sys, owner), switched_owners)
     for device in unique(IS.get_id, Iterators.flatten((available_owners, switched_owners)))
         _is_scheduled(sys, device) || continue
         push!(components, device)
@@ -105,9 +105,11 @@ _push_scheduled_switch!(_, ::IS.InfrastructureSystemsComponent) = nothing
 _push_scheduled_switch!(switches, switch::PSY.DiscreteControlledACBranch) =
     push!(switches, switch)
 
-_check_branch_status_owner(::IS.InfrastructureSystemsComponent) = nothing
-_check_branch_status_owner(::PSY.DiscreteControlledACBranch) = nothing
-function _check_branch_status_owner(device::PSY.Device)
+_check_branch_status_owner(::PSY.System, ::IS.InfrastructureSystemsComponent) = nothing
+_check_branch_status_owner(::PSY.System, ::PSY.DiscreteControlledACBranch) = nothing
+# A masked device is not in the network.
+function _check_branch_status_owner(sys::PSY.System, device::PSY.Device)
+    PSY.is_attached(device, sys) || return
     throw(
         IS.ConflictingInputsError(
             "$(nameof(typeof(device))) $(PSY.get_name(device)) carries a \"$(BRANCH_STATUS_SCHEDULE)\" time series, but only a DiscreteControlledACBranch has a branch status; schedule its outages with an \"$(AVAILABLE_SCHEDULE)\" time series.",
@@ -145,7 +147,7 @@ function _reads_branch_status(
     sys::PSY.System,
     component::IS.InfrastructureSystemsComponent,
 )
-    _check_branch_status_owner(component)
+    _check_branch_status_owner(sys, component)
     return _reads_status(template, sys, component)
 end
 
@@ -169,10 +171,12 @@ end
 
 _is_network_area(::NetworkModel, ::PSY.System, ::IS.InfrastructureSystemsComponent) = false
 _is_network_area(network_model::NetworkModel, sys::PSY.System, area::PSY.Area) =
+    PSY.is_attached(area, sys) &&
     _in_subsystem(sys, get_subsystem(network_model), area)
 
 _is_network_zone(::NetworkModel, ::PSY.System, ::IS.InfrastructureSystemsComponent) = false
 _is_network_zone(network_model::NetworkModel, sys::PSY.System, zone::PSY.LoadZone) =
+    PSY.is_attached(zone, sys) &&
     _in_subsystem(sys, get_subsystem(network_model), zone)
 
 _in_subsystem(::PSY.System, ::Nothing, ::PSY.Component) = true

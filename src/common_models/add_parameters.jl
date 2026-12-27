@@ -268,7 +268,7 @@ function _add_time_series_parameters!(
     if haskey(arc_maps, D)
         for (name, arc) in arc_maps[D]
             reduction_entry = PNM.get_reduction_entry(catalog, arc)
-            series_members = _series_members(container, reduction_entry, ts_name)
+            series_members = _series_members(container, reduction_entry, ts_name, D)
             if isempty(series_members)
                 continue
             end

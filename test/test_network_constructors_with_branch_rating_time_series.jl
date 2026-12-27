@@ -1031,6 +1031,42 @@ end
     end
 end
 
+@testset "A series on an arc member of a type that does not name it" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5")
+    line = get_component(Line, sys, "1")
+    add_equivalent_ac_transmission_with_parallel_circuits!(
+        sys, line, PSY.Line, PSY.TwoWindingTransformer)
+    add_branch_rating_time_series_to_system!(
+        sys, ["1"], 2, fill(0.9, 24); initial_date = "2024-01-01")
+    stamps = [DateTime("2024-01-01"), DateTime("2024-01-01T05:00:00")]
+    PSY.add_time_series!(
+        sys,
+        get_component(TwoWindingTransformer, sys, "1_copy"),
+        PSY.NonSequentialTimeSeries("branch_rating", TimeArray(stamps, [1.0, 0.5])),
+    )
+    function arc_template(transformer_names)
+        template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
+        for (D, names) in (
+            (Line, Dict(BranchRatingTimeSeriesParameter => "branch_rating")),
+            (TwoWindingTransformer, transformer_names),
+        )
+            set_device_model!(
+                template, DeviceModel(D, StaticBranch; time_series_names = names))
+        end
+        return template
+    end
+    model = DecisionModel(
+        arc_template(Dict{Type{<:IOM.ParameterType}, String}()), sys;
+        optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    @test IOM.has_container_key(
+        IOM.get_optimization_container(model), BranchRatingTimeSeriesParameter, Line)
+    @test_throws ["1_copy", "branch_rating"] DecisionModel(
+        arc_template(Dict(BranchRatingTimeSeriesParameter => "branch_rating")), sys;
+        optimizer = HiGHS_optimizer)
+end
+
 # Counts the store probes of one line for a series name.
 const _LINE_SERIES_PROBES = Ref(0)
 

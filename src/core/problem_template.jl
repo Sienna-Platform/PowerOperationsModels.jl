@@ -501,46 +501,60 @@ function finalize_template!(template::PowerOperationsProblemTemplate, sys::PSY.S
     _populate_contributing_devices!(template, sys)
     _validate_reserve_provision!(template)
     _add_services_to_device_model!(template)
-    _drop_unread_series_names!(template)
     return
 end
 
-# An attribute or the network can switch a parameter off. Then the model does not read its
-# series, so the series must not stop the model.
-function _drop_unread_series_names!(template::PowerOperationsProblemTemplate)
-    N = get_network_formulation(get_network_model(template))
-    for device_model in Iterators.flatten((
-        values(get_device_models(template)),
-        values(get_branch_models(template)),
-    ))
-        filter!(
-            name -> _reads_series(first(name), device_model, N),
-            get_time_series_names(device_model),
-        )
-    end
-    return
+# An attribute, the network, the formulation or the component can switch a parameter off.
+# Then the model does not read the series of that component.
+function IOM.reads_series(
+    ::PowerOperationsProblemTemplate,
+    ::Type{P},
+    component::PSY.Component,
+    device_model::DeviceModel,
+) where {P <: ParameterType}
+    return _attribute_enables(P, device_model) && _component_reads(P, component)
 end
 
-# The attributes of a device model decide.
-_reads_series(P::Type{<:ParameterType}, model::DeviceModel, ::Type) =
-    _reads_series(P, model)
 # A branch series needs a network with branches. A limit series also needs its attribute.
-_reads_series(
-    P::Type{<:ParameterType},
-    model::DeviceModel{<:PSY.ACTransmission},
-    N::Type{<:AbstractNetworkFormulation},
-) = branches_modeled(N) && _time_series_enforced(P, model)
+function IOM.reads_series(
+    template::PowerOperationsProblemTemplate,
+    ::Type{P},
+    ::PSY.ACTransmission,
+    device_model::DeviceModel{<:PSY.ACTransmission},
+) where {P <: ParameterType}
+    N = get_network_formulation(get_network_model(template))
+    return branches_modeled(N) && _time_series_enforced(P, device_model)
+end
 
-_reads_series(::Type{<:ParameterType}, ::DeviceModel) = true
-_reads_series(::Type{EnergyTargetTimeSeriesParameter}, model::DeviceModel) =
+# This formulation has no flow limits.
+IOM.reads_series(
+    ::PowerOperationsProblemTemplate,
+    ::Type{<:ParameterType},
+    ::PSY.ACTransmission,
+    ::DeviceModel{<:PSY.ACTransmission, StaticBranchUnbounded},
+) = false
+
+_attribute_enables(::Type{<:ParameterType}, ::DeviceModel) = true
+_attribute_enables(::Type{EnergyTargetTimeSeriesParameter}, model::DeviceModel) =
     get_attribute(model, "energy_target") === true
-_reads_series(
+_attribute_enables(
     ::Type{<:Union{EnergyBudgetTimeSeriesParameter, WaterBudgetTimeSeriesParameter}},
     model::DeviceModel,
 ) = get_attribute(model, "hydro_budget") === true
-_reads_series(
+_attribute_enables(
     ::Type{
         <:Union{WaterTargetTimeSeriesParameter, WaterVolumeTargetTimeSeriesParameter},
     },
     model::DeviceModel,
 ) = get_attribute(model, "hydro_target") === true
+
+_component_reads(::Type{<:ParameterType}, ::PSY.Component) = true
+_component_reads(
+    ::Type{FuelCostParameter},
+    unit::Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
+) = _reads_fuel_cost_parameter(unit)
+# A MUST_RUN unit has no commitment variable to schedule.
+_component_reads(
+    ::Type{<:StatusScheduleTimeSeriesParameter},
+    unit::Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
+) = !is_must_run(unit)

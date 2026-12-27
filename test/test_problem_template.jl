@@ -134,27 +134,27 @@ end
     @test IOM.quantity_kind(DCCurrentBalance) == "CurrentFlow"
 end
 
-# The parameters that keep a series name after the finalize step.
-function _kept_series(sys, network, device_model; branch = false)
+# The parameters whose series the model reads for `component`.
+function _read_series(network, device_model, component)
     template = PowerOperationsProblemTemplate(network)
-    set_device_model!(template, device_model)
-    POM.finalize_template!(template, sys)
-    models = IOM.get_device_models(template)
-    if branch
-        models = IOM.get_branch_models(template)
-    end
-    return Set{Type}(keys(IOM.get_time_series_names(only(values(models)))))
+    return Set{Type}(
+        P for P in keys(IOM.get_time_series_names(device_model)) if
+        IOM.reads_series(template, P, component, device_model)
+    )
 end
 
-@testset "A series name stays only if the model reads the series" begin
+@testset "An attribute, the network or the formulation switches a series off" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
+    # A device that is not a branch.
+    load = first(PSY.get_components(PSY.PowerLoad, sys))
+    line = first(PSY.get_components(PSY.Line, sys))
     function device_series(D, F; attributes...)
         model = DeviceModel(
             D,
             F;
             attributes = Dict{String, Any}(String(k) => v for (k, v) in attributes),
         )
-        return _kept_series(sys, CopperPlateNetwork, model)
+        return _read_series(CopperPlateNetwork, model, load)
     end
 
     storage = (PSY.EnergyReservoirStorage, StorageDispatchWithReserves)
@@ -198,12 +198,12 @@ end
     )
     function line_series(F, network; attributes = Dict{String, Any}())
         model = DeviceModel(PSY.Line, F; time_series_names = names, attributes)
-        return _kept_series(sys, network, model; branch = true)
+        return _read_series(network, model, line)
     end
     off = Dict{String, Any}(POM.APPLY_OPERATIONAL_FLOW_LIMITS_KEY => false)
     @test line_series(StaticBranch, DCPNetwork) == Set([rating; limits])
     @test line_series(StaticBranch, DCPNetwork; attributes = off) == Set([rating])
-    @test line_series(StaticBranchUnbounded, DCPNetwork) == Set([rating; limits])
+    @test line_series(StaticBranchUnbounded, DCPNetwork) == Set()
     @test line_series(StaticBranch, CopperPlateNetwork) == Set()
 end
 
@@ -230,18 +230,28 @@ end
         return DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     end
 
-    for (network, device_model) in (
-        (DCPNetwork, DeviceModel(PSY.Line, StaticBranch; attributes = off)),
-        (CopperPlateNetwork, DeviceModel(PSY.Line, StaticBranch)),
+    for (name, network, device_model) in (
+        (limit, DCPNetwork, DeviceModel(PSY.Line, StaticBranch; attributes = off)),
+        (limit, CopperPlateNetwork, DeviceModel(PSY.Line, StaticBranch)),
+        (limit, DCPNetwork, DeviceModel(PSY.Line, StaticBranchUnbounded)),
+        ("branch_rating", DCPNetwork, rated),
     )
-        model = ambiguous_model(limit, network, device_model)
+        model = ambiguous_model(name, network, device_model)
         @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
               IOM.ModelBuildStatus.BUILT
     end
 
     for (name, device_model) in (
-        (limit, DeviceModel(PSY.Line, StaticBranchUnbounded)),
-        ("branch_rating", rated),
+        (limit, DeviceModel(PSY.Line, StaticBranch)),
+        (
+            "branch_rating",
+            DeviceModel(
+                PSY.Line,
+                StaticBranch;
+                time_series_names = Dict(
+                    BranchRatingTimeSeriesParameter => "branch_rating"),
+            ),
+        ),
     )
         @test_throws IS.ConflictingInputsError ambiguous_model(
             name, DCPNetwork, device_model)
