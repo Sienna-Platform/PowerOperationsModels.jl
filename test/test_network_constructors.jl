@@ -517,3 +517,55 @@ end
         end
     end
 end
+
+# A generic arc impedance without an operational flow limit has an infinite rating.
+@testset "A generic arc without a flow limit does not limit the flow" begin
+    function solve_arc(network, use_slacks, limit)
+        sys = PSB.build_system(PSITestSystems, "c_sys5")
+        line = PSY.get_component(PSY.Line, sys, "1")
+        arc_impedance = PSY.GenericArcImpedance(;
+            name = "arc",
+            available = true,
+            arc = PSY.get_arc(line),
+            r = PSY.get_r(line, u"SU"),
+            x = PSY.get_x(line, u"SU"),
+            operational_flow_limit = limit,
+            input_basis = u"CU",
+        )
+        PSY.remove_component!(sys, line)
+        PSY.add_component!(sys, arc_impedance)
+        template = get_thermal_dispatch_template_network(NetworkModel(network))
+        set_device_model!(
+            template,
+            DeviceModel(PSY.GenericArcImpedance, StaticBranch; use_slacks),
+        )
+        model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+        @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+        return model
+    end
+
+    large_limit = (from_to = (min = -1e4, max = 1e4), to_from = (min = -1e4, max = 1e4))
+    for network in (PTDFNetwork, DCPNetwork), use_slacks in (false, true)
+        @testset "$network, use_slacks = $use_slacks" begin
+            infinite = solve_arc(network, use_slacks, nothing)
+            container = get_optimization_container(infinite)
+            for (meta, set) in
+                (("ub", JuMP.MOI.LessThan(Inf)), ("lb", JuMP.MOI.GreaterThan(-Inf)))
+                rows = IOM.get_constraint(
+                    container,
+                    FlowRateConstraint,
+                    PSY.GenericArcImpedance,
+                    meta,
+                )
+                for t in IOM.get_time_steps(container)
+                    @test JuMP.constraint_object(rows["arc", t]).set == set
+                end
+            end
+            large = solve_arc(network, use_slacks, large_limit)
+            @test JuMP.objective_value(IOM.get_jump_model(infinite)) ≈
+                  JuMP.objective_value(IOM.get_jump_model(large))
+        end
+    end
+end
