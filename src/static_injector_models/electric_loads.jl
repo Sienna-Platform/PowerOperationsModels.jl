@@ -453,6 +453,10 @@ end
 
 # `ActivePowerRangeExpressionLB` (= P - Σ r_up) >= min: an up award cannot take the load
 # below its minimum. Reached only when the load carries a reserve service.
+#
+# An unoffered load ignores `min` everywhere. Its power variable is fixed at 0 and its
+# up-reserve sheds from the full `max_active_power`. An event-covered load has a
+# status-gated floor instead (see `_add_outage_load_floor!`).
 function add_constraints!(
     container::OptimizationContainer,
     T::Type{ActivePowerVariableLimitsConstraint},
@@ -461,7 +465,16 @@ function add_constraints!(
     model::DeviceModel{V, W},
     ::NetworkModel{X},
 ) where {V <: PSY.ControllableLoad, W <: PowerLoadDispatch, X <: AbstractNetworkFormulation}
-    add_range_constraints!(container, T, U, devices, model, X)
+    _, unoffered = _partition_by_dispatch_basis(container, devices)
+    unoffered_names = Set(PSY.get_name.(unoffered))
+    function get_limits(d)
+        limits = get_min_max_bounds(d, T, W)
+        if PSY.get_name(d) in unoffered_names || _is_event_covered(model, d)
+            limits = (min = 0.0, max = limits.max)
+        end
+        return _static_limit_values(container, limits)
+    end
+    add_range_constraints!(container, T, U, devices, model, X; get_limits = get_limits)
     return
 end
 
@@ -471,23 +484,6 @@ get_min_max_bounds(
     ::Type{ActivePowerVariableLimitsConstraint},
     ::Type{PowerLoadDispatch},
 ) = (min = _static_min_active_power(d), max = PSY.get_max_active_power(d, u"SU"))
-
-# An unoffered load ignores `min` everywhere. Its power variable is fixed at 0 and its
-# up-reserve sheds from the full `max_active_power`. An event-covered load has a
-# status-gated floor instead (see `_add_outage_load_floor!`).
-function IOM.get_min_max_bound_values(
-    container::OptimizationContainer,
-    ::Type{ActivePowerVariableLimitsConstraint},
-    d::V,
-    model::DeviceModel{V, PowerLoadDispatch},
-) where {V <: PSY.ControllableLoad}
-    limits = get_min_max_bounds(d, ActivePowerVariableLimitsConstraint, PowerLoadDispatch)
-    cost = PSY.get_operation_cost(d)
-    if _is_costless_offer(container, d, cost) || _is_event_covered(model, d)
-        limits = (min = 0.0, max = limits.max)
-    end
-    return _static_limit_values(container, limits)
-end
 
 # `P + Σ r_down <= forecast`: down awards consume forecast headroom.
 function add_constraints!(

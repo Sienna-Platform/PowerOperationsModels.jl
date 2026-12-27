@@ -82,7 +82,7 @@ function _load_floor_array(
 end
 
 # The minimum of a priced load follows the status: P >= min * status. The static
-# floor is 0 for these loads (see `get_min_max_bound_values`).
+# floor is 0 for these loads (see `ActivePowerVariableLimitsConstraint` in `electric_loads.jl`).
 function _add_outage_load_floor!(
     container::OptimizationContainer,
     devices_with_attributes::Vector{U},
