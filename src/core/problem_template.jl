@@ -505,17 +505,31 @@ function finalize_template!(template::PowerOperationsProblemTemplate, sys::PSY.S
     return
 end
 
-# An attribute can switch a parameter off. Then the model does not read its series, so the
-# series must not stop the model.
+# An attribute or the network can switch a parameter off. Then the model does not read its
+# series, so the series must not stop the model.
 function _drop_unread_series_names!(template::PowerOperationsProblemTemplate)
-    for device_model in values(get_device_models(template))
+    N = get_network_formulation(get_network_model(template))
+    for device_model in Iterators.flatten((
+        values(get_device_models(template)),
+        values(get_branch_models(template)),
+    ))
         filter!(
-            name -> _reads_series(first(name), device_model),
+            name -> _reads_series(first(name), device_model, N),
             get_time_series_names(device_model),
         )
     end
     return
 end
+
+# The attributes of a device model decide.
+_reads_series(P::Type{<:ParameterType}, model::DeviceModel, ::Type) =
+    _reads_series(P, model)
+# A branch series needs a network with branches. A limit series also needs its attribute.
+_reads_series(
+    P::Type{<:ParameterType},
+    model::DeviceModel{<:PSY.ACTransmission},
+    N::Type{<:AbstractNetworkFormulation},
+) = branches_modeled(N) && _time_series_enforced(P, model)
 
 _reads_series(::Type{<:ParameterType}, ::DeviceModel) = true
 _reads_series(::Type{EnergyTargetTimeSeriesParameter}, model::DeviceModel) =

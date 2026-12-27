@@ -888,3 +888,32 @@ end
               JuMP.constant(nodal[Dict{String, Any}()][n, 1]) ≈ -factor * peak * 0.5
     end
 end
+
+@testset "A zone load conflict after the constructor fails the build until removed" begin
+    sys, zone, _ = _build_zone_system()
+    template = get_thermal_dispatch_template_network(
+        NetworkModel(PTDFNetwork; attributes = LZ_ATTRIBUTES),
+    )
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    status() = build!(
+        model;
+        output_dir = mktempdir(; cleanup = true),
+        console_level = Logging.AboveMaxLevel,
+    )
+    start = first(PSY.get_forecast_initial_times(sys))
+    stamps = collect(range(start; step = Hour(1), length = 48))
+    PSY.add_time_series!(
+        sys,
+        zone,
+        PSY.SingleTimeSeries(;
+            name = POM.LOAD_ZONE_LOAD_TS_NAME,
+            data = TimeArray(stamps, ones(48)),
+            PSB.natural_units("active_power", "MW")...,
+        ),
+    )
+    @test status() == IOM.ModelBuildStatus.FAILED
+    PSY.remove_time_series!(
+        sys, PSY.SingleTimeSeries, zone, POM.LOAD_ZONE_LOAD_TS_NAME)
+    @test status() == IOM.ModelBuildStatus.BUILT
+    @test status() == IOM.ModelBuildStatus.BUILT
+end

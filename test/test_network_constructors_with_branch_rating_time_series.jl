@@ -975,4 +975,26 @@ end
     absent_buses = Set{Int}()
     POM._pin_time_series_branch_buses!(absent_buses, absent_model, sys)
     @test isempty(absent_buses)
+
+    # No flow limit, but a radial or degree-two reduction must still keep the buses.
+    template = get_thermal_dispatch_template_network(NetworkModel(DCPNetwork))
+    set_device_model!(
+        template,
+        DeviceModel(
+            Line,
+            StaticBranchUnbounded;
+            time_series_names = Dict(BranchRatingTimeSeriesParameter => "branch_rating"),
+        ),
+    )
+    POM.finalize_template!(template, sys)
+    unbounded_buses = Set{Int}()
+    POM._pin_time_series_branch_buses!(
+        unbounded_buses,
+        only(
+            m for m in values(IOM.get_branch_models(template)) if
+            IOM.get_component_type(m) == Line
+        ),
+        sys,
+    )
+    @test unbounded_buses == buses
 end

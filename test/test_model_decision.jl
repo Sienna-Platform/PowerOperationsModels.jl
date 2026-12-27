@@ -1394,3 +1394,122 @@ end
     end
     @test objective(renumbered, renumber!) ≈ expected
 end
+
+# Gives each load of `sys` the only forecast, with a constant `value` in each window.
+function _set_load_forecasts!(sys, value; windows = 2, horizon = 24, shift = Day(0))
+    loads = collect(PSY.get_components(PSY.PowerLoad, sys))
+    for load in loads
+        PSY.has_time_series(load) &&
+            PSY.remove_time_series!(sys, PSY.Deterministic, load, "max_active_power")
+    end
+    for load in loads
+        data = SortedDict(
+            DateTime(2024, 1, 1) + shift + Day(k) => fill(value, horizon) for
+            k in 0:(windows - 1)
+        )
+        PSY.add_time_series!(
+            sys,
+            load,
+            PSY.Deterministic(
+                "max_active_power",
+                data,
+                Hour(1),
+                Day(1);
+                units = nothing,
+                quantity_kind = "active_power",
+                per_unit_of = "base_power",
+            ),
+        )
+    end
+    return sys
+end
+
+function _thermal_load_system()
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"))
+    PSY.clear_time_series!(sys)
+    return sys
+end
+
+_copper_plate_model(sys; kwargs...) = DecisionModel(
+    get_thermal_dispatch_template_network(
+        NetworkModel(CopperPlateNetwork; use_slacks = true),
+    ),
+    sys;
+    optimizer = HiGHS_optimizer,
+    kwargs...,
+)
+
+function _build_with_log(model)
+    output_dir = mktempdir(; cleanup = true)
+    status = build!(model; output_dir = output_dir, console_level = Logging.AboveMaxLevel)
+    return status, read(joinpath(output_dir, "operation_problem.log"), String)
+end
+
+function _solved_objective(model)
+    @test first(_build_with_log(model)) == IOM.ModelBuildStatus.BUILT
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    return IOM.get_objective_value(OptimizationProblemOutputs(model))
+end
+
+@testset "An unread static series of another length does not stop a build" begin
+    sys = _thermal_load_system()
+    stamps(n) = collect(range(DateTime(2024, 1, 1); step = Hour(1), length = n))
+    for load in PSY.get_components(PSY.PowerLoad, sys)
+        series = PSY.SingleTimeSeries(
+            "max_active_power",
+            TimeArray(stamps(48), fill(0.5, 48));
+            units = nothing,
+            quantity_kind = "active_power",
+            per_unit_of = "base_power",
+        )
+        PSY.add_time_series!(sys, load, series)
+    end
+    generator = first(PSY.get_components(PSY.ThermalStandard, sys))
+    unread = PSY.SingleTimeSeries("unread", TimeArray(stamps(36), ones(36)))
+    for built_before in (false, true)
+        model = _copper_plate_model(sys; horizon = Hour(24), interval = Hour(24))
+        if built_before
+            @test first(_build_with_log(model)) == IOM.ModelBuildStatus.BUILT
+        end
+        PSY.add_time_series!(sys, generator, unread)
+        @test first(_build_with_log(model)) == IOM.ModelBuildStatus.BUILT
+        PSY.remove_time_series!(sys, PSY.SingleTimeSeries, generator, "unread")
+    end
+end
+
+@testset "A forecast with more windows is read with its new values" begin
+    expected = _solved_objective(
+        _copper_plate_model(_set_load_forecasts!(_thermal_load_system(), 0.25)),
+    )
+    for built_before in (false, true)
+        sys = _set_load_forecasts!(_thermal_load_system(), 0.5)
+        model = _copper_plate_model(sys)
+        if built_before
+            @test _solved_objective(model) > expected
+        end
+        _set_load_forecasts!(sys, 0.25; windows = 3)
+        @test _solved_objective(model) ≈ expected
+    end
+end
+
+@testset "A forecast that does not fit the windows of the model is an error ($label)" for (
+    label,
+    change,
+) in (
+    "other start" => (; shift = Day(1)),
+    "short horizon" => (; horizon = 12),
+)
+    for built_before in (false, true)
+        sys = _set_load_forecasts!(_thermal_load_system(), 0.5)
+        model = _copper_plate_model(sys)
+        if built_before
+            @test first(_build_with_log(model)) == IOM.ModelBuildStatus.BUILT
+        end
+        _set_load_forecasts!(sys, 0.5; change...)
+        for _ in 1:2
+            status, log = _build_with_log(model)
+            @test status == IOM.ModelBuildStatus.FAILED
+            @test occursin("max_active_power has the grid", log)
+        end
+    end
+end

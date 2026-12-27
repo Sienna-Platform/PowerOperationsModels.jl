@@ -188,8 +188,10 @@ _forecast_window(sys, initial_time, len) = _window(
         _window(sys, _T0, 4; ts_type = time_series, interval = Dates.Hour(1)),
     )
     @test err isa IS.ConflictingInputsError
-    @test occursin("$(PSY.get_name(line))", err.msg)
-    @test occursin("Deterministic forecast $(_AVAILABLE) has the grid", err.msg)
+    @test occursin(
+        "$(summary(line)): the Deterministic forecast $(_AVAILABLE) has the grid", err.msg)
+    @test occursin("horizon 3 hours", err.msg)
+    @test occursin("The reader needs the grid", err.msg)
 end
 
 @testset "A forecast schedule with no window at the model's initial time is reported" begin
