@@ -301,7 +301,7 @@ function _add_balance_contribution_expressions!(
     )
     # Shunts are not `StaticLoad`: the power flow takes their admittance from the System.
     if network_has_reactive_power(N) ||
-       (reactive_needed && (V <: PSY.StaticLoad || _injects_system_reactive(V)))
+       (reactive_needed && _has_reactive_contribution(V))
         add_expression_container!(
             container, ReactivePowerBalanceContribution, V, names, time_steps,
         )
@@ -326,6 +326,12 @@ _injects_system_reactive(::Type{<:PSY.LogicalGenerationUnit}) = true
 _injects_system_reactive(::Type{<:PSY.Storage}) = true
 _injects_system_reactive(::Type{<:PSY.Source}) = true
 
+# The devices whose reactive power an AC power flow reads when the network model has no reactive
+# balance: the loads, and the devices that inject their System setpoint.
+_has_reactive_contribution(::Type{V}) where {V <: PSY.StaticInjection} =
+    _injects_system_reactive(V)
+_has_reactive_contribution(::Type{<:PSY.StaticLoad}) = true
+
 # The on status of `d` at each step: the status schedule for a must-run unit or a unit without
 # commitment, otherwise its `OnVariable`, or its `OnStatusParameter` scaled by the schedule.
 function _on_status_row(
@@ -334,30 +340,26 @@ function _on_status_row(
     time_steps,
 ) where {V <: PSY.StaticInjection}
     name = PSY.get_name(d)
-    status_row = _status_row(get_component_statuses(container, V), name, time_steps)
-    if is_must_run(d)
-        return status_row
-    elseif has_container_key(container, OnVariable, V)
+    if !is_must_run(d) && has_container_key(container, OnVariable, V)
         return _status_column(get_variable(container, OnVariable, V), name, time_steps)
-    elseif has_container_key(container, OnStatusParameter, V)
-        return _scaled_status_column(
-            get_parameter_array(container, OnStatusParameter, V),
-            status_row,
-            name,
-            time_steps,
-        )
     end
-    return status_row
+    status_row = _status_row(get_component_statuses(container, V), name, time_steps)
+    if is_must_run(d) || !has_container_key(container, OnStatusParameter, V)
+        return status_row
+    end
+    return _scaled_status_column(
+        get_parameter_array(container, OnStatusParameter, V),
+        status_row,
+        name,
+        time_steps,
+    )
 end
 
 """
 Add the System reactive power setpoint of generators to their `ReactivePowerBalanceContribution`
 on a network model without a reactive balance, for the AC power flow evaluators that read it.
-The term is the setpoint times the on status: the commitment and the status schedule. A unit
-without a commitment, or a must-run unit, is committed. The availability of an outage event
-multiplies the value in the power flow update. The power flow update also sets the value of a
-generator to zero at each step where its active power is zero, also when it is on. Storage and
-`PSY.Source` keep the setpoint at zero power.
+The term is the setpoint times the on status. The power flow update applies the outage
+availability and the zero active power rule.
 Call it after every device `ArgumentConstructStage`.
 """
 function add_generator_reactive_contributions!(
@@ -389,12 +391,25 @@ function _add_generator_reactive_contribution!(
     reactive = get_expression(container, ReactivePowerBalanceContribution, V)
     time_steps = get_time_steps(container)
     for d in get_device_cache(model)
-        name = PSY.get_name(d)
         on = _on_status_row(container, d, time_steps)
+        # Zero is only a start value here. PowerFlows solves the reactive power at a PV or REF
+        # bus. At a PQ bus, its data build throws an error that names a device with no setpoint.
         setpoint = _value_or(PSY.get_reactive_power_setpoint(d, u"SU"), 0.0)
-        for t in time_steps
-            add_proportional_to_jump_expression!(reactive[name, t], on[t], setpoint)
-        end
+        _add_reactive_setpoint!(reactive, PSY.get_name(d), on, setpoint, time_steps)
+    end
+    return
+end
+
+# Function barrier: the element type of `on` depends on the formulation.
+function _add_reactive_setpoint!(
+    reactive,
+    name::String,
+    on::Vector,
+    setpoint::Float64,
+    time_steps,
+)
+    for t in time_steps
+        add_proportional_to_jump_expression!(reactive[name, t], on[t], setpoint)
     end
     return
 end

@@ -284,10 +284,10 @@ _contribution_result(
     key::OptimizationContainerKey{T, U},
 ) where {T, U} = lookup_value(container, key)
 
-# A generator injects its System reactive power setpoint times its commitment. An outage event
-# multiplies it by the availability. A generator injects the setpoint only at the steps where its
-# active power is not zero, also when it is on. Storage and a source keep the setpoint at zero
-# power. The product of two values is no model expression, so it is formed from their values here.
+# The expression is the System reactive power setpoint times the on status. An outage event
+# multiplies it by the availability. A generator has no reactive power at zero active power, also
+# when it is on. Storage and a source keep the setpoint. These products are no model expressions,
+# so they are formed from the values here. The copy keeps the cached values unchanged.
 function _contribution_result(
     container::OptimizationContainer,
     key::OptimizationContainerKey{POM.ReactivePowerBalanceContribution, U},

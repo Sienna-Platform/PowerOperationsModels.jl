@@ -737,7 +737,7 @@ end
 end
 
 @testset "An outaged device without reactive_power_limits fails the AC build" begin
-    sys = PSB.build_system(PSB.PSITestSystems, "c_sys5_uc")
+    sys = deepcopy(PSB.build_system(PSB.PSITestSystems, "c_sys5_uc"))
     thermal = first(PSY.get_components(PSY.ThermalStandard, sys))
     PSY.set_reactive_power_limits!(thermal, nothing)
     model, status, _ = build_outage_model(sys, thermal; network = ACPNetwork)

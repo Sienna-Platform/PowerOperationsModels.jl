@@ -2470,6 +2470,37 @@ end
     @test PFS.get_bus_angles(data_a) ≈ PFS.get_bus_angles(data_b) atol = 1e-7
 end
 
+@testset "A generator without a reactive setpoint builds at a PV bus and fails at a PQ bus" begin
+    for (bustype, expected) in (
+        (PSY.ACBusTypes.PV, ModelBuildStatus.BUILT),
+        (PSY.ACBusTypes.PQ, ModelBuildStatus.FAILED),
+    )
+        sys = deepcopy(build_system(PSITestSystems, "c_sys5_uc"))
+        solitude = get_component(ThermalStandard, sys, "Solitude")
+        PSY.set_reactive_power_setpoint!(solitude, nothing)
+        PSY.set_bustype!(get_bus(solitude), bustype)
+        template = get_template_dispatch_with_network(
+            NetworkModel(PTDFNetwork);
+            evaluations = power_flow_evaluations(ACPowerFlow()),
+        )
+        model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+        output_dir = mktempdir(; cleanup = true)
+        @test build!(model; output_dir = output_dir) == expected
+        if expected == ModelBuildStatus.BUILT
+            reactive = IOM.get_expression(
+                get_optimization_container(model),
+                POM.ReactivePowerBalanceContribution,
+                ThermalStandard,
+            )
+            @test all(iszero, reactive["Solitude", :])
+        else
+            log = read(joinpath(output_dir, "operation_problem.log"), String)
+            @test occursin("Solitude", log)
+            @test occursin("has no `reactive_power_setpoint`", log)
+        end
+    end
+end
+
 @testset "The PSS/E export keeps the reactive setpoint of a unit that is on" begin
     system = deepcopy(build_system(PSITestSystems, "c_sys5_uc"))
     for d in get_components(ThermalStandard, system)
