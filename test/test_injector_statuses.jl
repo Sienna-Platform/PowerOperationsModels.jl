@@ -1590,9 +1590,8 @@ const _APPROVED_FREE_WHILE_OUT = Dict{DataType, Set{DataType}}(
     @test !IOM.fixed_when_inactive(POM.HydroEnergySpillageVariable)
 end
 
-# "available" at 0 takes a unit out of service, reserves included; "status" OFFLINE only keeps
-# it from being committed. With both series on one unit, it is off wherever either says so,
-# and only the "available" outage removes its reserves.
+# With both series on one unit, it is off wherever either says so. Only the "available" outage
+# fixes its variables; "status" OUT bounds the commitment.
 @testset "Availability and operational status schedules on one unit combine" begin
     sys = deepcopy(
         PSB.build_system(
@@ -1604,15 +1603,15 @@ end
     )
     _allow_outage_transitions!(sys)
     unit = PSY.get_component(PSY.ThermalStandard, sys, _UC_UNIT)
-    offline = 4:6
+    status_out = 4:6
     out = 10:12
     online = Float64(Int(PSY.OperationalStates.ONLINE))
-    forced_off = Float64(Int(PSY.OperationalStates.OFFLINE))
+    forced_off = Float64(Int(PSY.OperationalStates.OUT))
     _attach_forecast_schedule!(
         sys,
         unit,
         "status",
-        h -> ifelse(h in offline, forced_off, online),
+        h -> ifelse(h in status_out, forced_off, online),
     )
     _schedule_outage!(sys, unit, _out_at(out))
     template = _basic_uc_template()
@@ -1621,7 +1620,7 @@ end
     container = _container(model)
     on = _var(model, OnVariable, PSY.ThermalStandard)
     time_steps = IOM.get_time_steps(container)
-    # The "status" series bounds the commitment by zero at its OFFLINE steps and leaves it free
+    # The "status" series bounds the commitment by zero at its OUT steps and leaves it free
     # elsewhere; the "available" outage fixes the commitment at its out steps only.
     ub = IOM.get_constraint(
         container,
@@ -1630,18 +1629,18 @@ end
         "ub",
     )
     for t in setdiff(time_steps, out)
-        @test iszero(JuMP.normalized_rhs(ub[_UC_UNIT, t])) == (t in offline)
+        @test iszero(JuMP.normalized_rhs(ub[_UC_UNIT, t])) == (t in status_out)
     end
     for t in time_steps
         @test JuMP.is_fixed(on[_UC_UNIT, t]) == (t in out)
     end
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     for t in time_steps
-        if t in offline || t in out
+        if t in status_out || t in out
             @test JuMP.value(on[_UC_UNIT, t]) ≈ 0.0 atol = 1e-6
         end
     end
-    @test any(t -> JuMP.value(on[_UC_UNIT, t]) > 0.5, setdiff(time_steps, offline, out))
+    @test any(t -> JuMP.value(on[_UC_UNIT, t]) > 0.5, setdiff(time_steps, status_out, out))
     key = IOM.ComponentPairKey{PSY.ThermalStandard, OnlineReserve{ReserveUp}}
     reserve = IOM.get_variable(_container(model), ActivePowerReserveVariable, key)
     entries = [(index, v) for (index, v) in reserve.data if index[2] == _UC_UNIT]

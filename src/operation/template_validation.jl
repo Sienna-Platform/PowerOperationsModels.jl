@@ -73,6 +73,7 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
     for k in device_keys_to_delete
         delete!(template.devices, k)
     end
+    foreach(m -> _check_status_schedules(m, model), values(template.devices))
     foreach(_check_converter_ac_control, values(template.devices))
     foreach(m -> _check_reservoir_level_data_types(m, system), values(template.devices))
     foreach(m -> _check_hydro_subsystem_links(m, system), values(template.devices))
@@ -142,6 +143,177 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
     # monitored-name maps this check reads.
     _check_monitored_components(template.branches, system)
     _build_device_model_events!(template)
+    return
+end
+
+#################################################################################
+# Commitment and operational status schedules
+#################################################################################
+
+# The model reads its first window when no initial time is set.
+function _model_window(model::IOM.AbstractOptimizationModel)
+    settings = get_settings(model)
+    return StatusWindow(
+        get_default_time_series_type(get_optimization_container(model)),
+        get_initial_time(settings),
+        get_horizon(settings) ÷ get_resolution(settings),
+        get_resolution(settings),
+        get_interval(settings),
+    )
+end
+
+_check_status_schedules(::DeviceModel, ::IOM.AbstractOptimizationModel) = nothing
+
+function _check_status_schedules(
+    device_model::DeviceModel{
+        <:Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
+        <:Union{AbstractThermalUnitCommitment, AbstractLogicalUnitCommitment},
+    },
+    model::IOM.AbstractOptimizationModel,
+)
+    window = _model_window(model)
+    _warn_ignored_commitment_modes(device_model, window)
+    _warn_ignored_out_steps(device_model, window, built_for_recurrent_solves(model))
+    return
+end
+
+# A formulation without a commitment decision does not read the operational status series, so
+# an OUT step would have no effect. A SemiContinuousFeedforward brings it from upstream.
+function _check_status_schedules(
+    device_model::DeviceModel{<:Union{PSY.ThermalGen, PSY.LogicalGenerationUnit}},
+    model::IOM.AbstractOptimizationModel,
+)
+    has_semicontinuous_feedforward(device_model) && return
+    _check_unread_out_steps(
+        device_model, _model_window(model), built_for_recurrent_solves(model))
+    return
+end
+
+_has_schedule(d::PSY.Component, name::String, window::StatusWindow) = PSY.has_time_series(
+    d, _series_type(window), name;
+    resolution = _schedule_resolution(window), interval = _schedule_interval(window),
+)
+
+# These modes act only through the series: a unit without one that the model reads is free.
+function _warn_ignored_commitment_modes(
+    device_model::DeviceModel{D},
+    window::StatusWindow,
+) where {D}
+    ts_names = get_time_series_names(device_model)
+    is_mapped = haskey(ts_names, CommitmentStatusTimeSeriesParameter)
+    ts_name = get(ts_names, CommitmentStatusTimeSeriesParameter, "commitment_status")
+    for mode in (PSY.CommitmentModes.SELF_SCHEDULED, PSY.CommitmentModes.NOT_COMMITTABLE)
+        names = [
+            PSY.get_name(d) for d in get_device_cache(device_model) if
+            PSY.get_commitment_mode(d) == mode &&
+            !(is_mapped && _has_schedule(d, ts_name, window))
+        ]
+        isempty(names) && continue
+        @warn "The static commitment_mode $mode is ignored for the $(nameof(D)) units \
+               $(join(sort!(names), ", ")): the model reads no \"$ts_name\" time series for \
+               them, so it is free to commit them. To apply the mode, add the series and \
+               keep CommitmentStatusTimeSeriesParameter in time_series_names." _group =
+            IOM.LOG_GROUP_MODELS_VALIDATION
+    end
+    return
+end
+
+# The windows of a status series that the model reads, as (window start, values). A
+# simulation reads every stored window from the initial time on.
+function _read_status_windows(
+    d::PSY.Component,
+    ts_name::String,
+    window::StatusWindow{<:IS.Forecast},
+    is_recurrent::Bool,
+)
+    windows = _status_series_windows(
+        _series_type(window), d, ts_name,
+        _schedule_resolution(window), _schedule_interval(window),
+    )
+    windows_read = [
+        (start, first(values, window.len)) for
+        (start, values) in windows if start >= window.initial_time
+    ]
+    return is_recurrent ? windows_read : first(windows_read, 1)
+end
+
+function _read_status_windows(
+    d::PSY.Component,
+    ts_name::String,
+    window::StatusWindow,
+    is_recurrent::Bool,
+)
+    start, values = only(
+        _status_series_windows(
+            _series_type(window), d, ts_name,
+            _schedule_resolution(window), _schedule_interval(window),
+        ),
+    )
+    skipped = max(0, (window.initial_time - start) ÷ window.resolution)
+    values_read = values[(skipped + 1):end]
+    return [(
+        start + skipped * window.resolution,
+        is_recurrent ? values_read : first(values_read, window.len),
+    )]
+end
+
+# The first OUT step that the model would read as (window start, step), or nothing.
+function _first_out_step(
+    d::PSY.Component,
+    ts_name::String,
+    window::StatusWindow,
+    is_recurrent::Bool,
+)
+    _has_schedule(d, ts_name, window) || return nothing
+    for (start, values) in _read_status_windows(d, ts_name, window, is_recurrent)
+        t = findfirst(==(Int(PSY.OperationalStates.OUT)), values)
+        isnothing(t) || return (start, t)
+    end
+    return nothing
+end
+
+# A time_series_names dict replaces the defaults, so it can leave out the status series.
+function _warn_ignored_out_steps(
+    device_model::DeviceModel{D},
+    window::StatusWindow,
+    is_recurrent::Bool,
+) where {D}
+    haskey(get_time_series_names(device_model), OperationalStatusTimeSeriesParameter) &&
+        return
+    names = [
+        PSY.get_name(d) for d in get_device_cache(device_model) if
+        !isnothing(_first_out_step(d, "status", window, is_recurrent))
+    ]
+    isempty(names) && return
+    @warn "The OUT steps in the \"status\" time series of the $(nameof(D)) units \
+           $(join(sort!(names), ", ")) are ignored: the time_series_names of the device \
+           model leave out OperationalStatusTimeSeriesParameter. Add it to take the units \
+           out of service." _group = IOM.LOG_GROUP_MODELS_VALIDATION
+    return
+end
+
+function _check_unread_out_steps(
+    device_model::DeviceModel{D, F},
+    window::StatusWindow,
+    is_recurrent::Bool,
+) where {D, F}
+    ts_name = get(
+        get_time_series_names(device_model),
+        OperationalStatusTimeSeriesParameter,
+        "status",
+    )
+    for d in get_device_cache(device_model)
+        out_step = _first_out_step(d, ts_name, window, is_recurrent)
+        isnothing(out_step) && continue
+        start, t = out_step
+        throw(
+            IS.ConflictingInputsError(
+                "$(PSY.get_name(d)) is OUT in window $start, step $t, but $(nameof(F)) does \
+                not read the \"$ts_name\" time series. Replace the OUT steps with an \
+                \"$(AVAILABLE_SCHEDULE)\" time series, or add a SemiContinuousFeedforward.",
+            ),
+        )
+    end
     return
 end
 

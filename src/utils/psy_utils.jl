@@ -51,8 +51,8 @@ _negated_rating(rating::Float64) = -rating
 _negated_rating(::Nothing) = nothing
 
 # PowerSystems #1783 replaced `must_run::Bool` with `commitment_mode` and the Bool `status`
-# with `OperationalStates`. Only MUST_RUN forces a unit on; SELF_SCHEDULED and RELIABILITY
-# stay committable. `HydroTurbine` carries the field too but had no `must_run` before.
+# with `OperationalStates`. Only MUST_RUN is read from the field; a unit with any other mode is
+# free to commit. `HydroTurbine` carries the field too but had no `must_run` before.
 """
     is_must_run(d) -> Bool
 
