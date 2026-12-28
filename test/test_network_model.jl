@@ -65,6 +65,24 @@ end
     end
 end
 
+@testset "HVDCNetworkModel construction" begin
+    hvdc_model = HVDCNetworkModel(TransportHVDCNetwork)
+    @test !POM.get_use_slacks(hvdc_model)
+    @test POM.get_slack_penalty(hvdc_model) == POM.BALANCE_SLACK_COST
+    @test isempty(POM.get_duals(hvdc_model))
+    @test POM.get_slack_penalty(
+        HVDCNetworkModel(TransportHVDCNetwork; slack_penalty = 5000),
+    ) ===
+          5000.0
+    for bad in (-1.0, Inf, NaN)
+        @test_throws ArgumentError HVDCNetworkModel(
+            TransportHVDCNetwork;
+            slack_penalty = bad,
+        )
+    end
+    @test_throws ArgumentError HVDCNetworkModel(AbstractHVDCNetworkFormulation)
+end
+
 @testset "NetworkModel attributes" begin
     @test isempty(POM.get_attributes(NetworkModel(PTDFNetwork)))
     network_model =
