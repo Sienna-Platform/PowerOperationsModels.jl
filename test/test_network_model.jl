@@ -34,7 +34,7 @@ end
     @test IOM.get_network_formulation(network_model) === PTDFNetwork
     @test IOM.get_duals(network_model) == [CopperPlateBalanceConstraint]
     @test isnothing(IOM.get_subsystem(network_model))
-    @test IOM.get_use_slacks(network_model)
+    @test POM.get_use_slacks(network_model)
 end
 
 @testset "NetworkModel construction" begin

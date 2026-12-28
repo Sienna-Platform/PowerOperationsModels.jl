@@ -62,6 +62,36 @@ end
 #################################################################################
 
 _consider_parameter(
+    ::Type{<:StartupCostParameter},
+    container::OptimizationContainer,
+    ::DeviceModel{T, D},
+) where {T, D} = has_container_key(container, StartVariable, T)
+
+_consider_parameter(
+    ::Type{<:ShutdownCostParameter},
+    container::OptimizationContainer,
+    ::DeviceModel{T, D},
+) where {T, D} = has_container_key(container, StopVariable, T)
+
+_consider_parameter(
+    ::Type{<:AbstractCostAtMinParameter},
+    container::OptimizationContainer,
+    ::DeviceModel{T, D},
+) where {T, D} = has_container_key(container, OnVariable, T)
+
+_consider_parameter(
+    ::Type{<:AbstractPiecewiseLinearSlopeParameter},
+    ::OptimizationContainer,
+    ::DeviceModel{T, D},
+) where {T, D} = true
+
+_consider_parameter(
+    ::Type{<:AbstractPiecewiseLinearBreakpointParameter},
+    ::OptimizationContainer,
+    ::DeviceModel{T, D},
+) where {T, D} = true
+
+_consider_parameter(
     ::Type{StartupCostParameter},
     container::OptimizationContainer,
     ::DeviceModel{T, D},

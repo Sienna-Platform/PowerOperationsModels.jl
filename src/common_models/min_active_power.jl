@@ -250,13 +250,13 @@ function _limit_values_or_static(
     )
 end
 
-IOM.has_ramp_limits(
+has_ramp_limits(
     d::Union{PSY.ThermalGen, PSY.HydroGen},
     ::Type{RampConstraint},
     ::Type{<:Union{AbstractThermalFormulation, AbstractHydroFormulation}},
 ) = !isnothing(PSY.get_ramp_limits(d, u"SU/minute"))
 
-IOM.get_ramp_limits(
+get_ramp_limits(
     d::Union{PSY.ThermalGen, PSY.HydroGen},
     ::Type{RampConstraint},
     ::Type{<:Union{AbstractThermalFormulation, AbstractHydroFormulation}},
@@ -278,7 +278,7 @@ get_min_max_bounds(
     ::Type{<:Union{AbstractThermalFormulation, AbstractHydroFormulation}},
 ) = PSY.get_active_power_limits(d, u"SU")
 
-function IOM.get_min_max_bound_values(
+function get_min_max_bound_values(
     container::OptimizationContainer,
     ::Type{RampConstraint},
     d::V,

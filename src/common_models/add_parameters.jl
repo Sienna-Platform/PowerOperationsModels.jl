@@ -1294,7 +1294,7 @@ function _add_parameters!(
     # service axis, inconsistent with the `(service, device, time)` reserve variables it must
     # feed forward against. Re-key by `(service, device)` reading
     # `get_contributing_devices(model, service_name)` before wiring service feedforwards.
-    contributing_devices = IOM.get_contributing_devices(model)
+    contributing_devices = get_contributing_devices(model)
     names = [PSY.get_name(device) for device in contributing_devices]
     time_steps = get_time_steps(container)
     parameter_container = add_variable_value_parameter_container!(container, T,

@@ -275,13 +275,13 @@ end
     branch_models = IOM.get_branch_models(get_template(model))
     n_checked = 0
     for m in values(branch_models)
-        IOM.supports_outages(IOM.get_formulation(m)) || continue
+        POM.supports_outages(POM.get_formulation(m)) || continue
         # Falsifiable: if template-scoped registration were dropped (e.g. back to
         # unconditional `automatically_register_outages = true`, or to no
         # registration at all), this would only hold by accident on a system where
         # every outage happens to already be registered — here it is a genuine
         # subset check against the template's own outage keys.
-        @test issubset(keys(IOM.get_outages(m)), keys(registered))
+        @test issubset(keys(POM.get_outages(m)), keys(registered))
         n_checked += 1
     end
     # At least one outage-aware branch model must actually exist, or the loop

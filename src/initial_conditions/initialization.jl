@@ -19,7 +19,7 @@ function _initialization_device_model(
         D,
         initialization_formulation(D, F, model);
         use_slacks = get_use_slacks(device_model),
-        slack_penalty = IOM.get_slack_penalty(device_model),
+        slack_penalty = get_slack_penalty(device_model),
         time_series_names = copy(get_time_series_names(device_model)),
         attributes = attributes,
     )
@@ -38,7 +38,7 @@ function _initialization_service_model(
         D,
         initialization_formulation(D, F, model);
         use_slacks = get_use_slacks(service_model),
-        slack_penalty = IOM.get_slack_penalty(service_model),
+        slack_penalty = get_slack_penalty(service_model),
         time_series_names = copy(get_time_series_names(service_model)),
         attributes = copy(get_attributes(service_model)),
         contributing_devices_map = get_contributing_devices_map(service_model),

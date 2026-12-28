@@ -68,7 +68,7 @@ function solved_model(
     initialize_model = true,
 ) where {T, F}
     template = get_thermal_dispatch_template_network(network)
-    delete!(IOM.get_device_models(template), :ThermalStandard)
+    delete!(POM.get_device_models(template), :ThermalStandard)
     set_device_model!(template, DeviceModel(T, F; time_series_names))
     foreach(s -> set_service_model!(template, s), services)
     model = DecisionModel(template, sys; optimizer = TWIN_OPTIMIZER, initialize_model)

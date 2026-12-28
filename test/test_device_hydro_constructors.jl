@@ -1595,7 +1595,7 @@ end
         ),
     )
         sys = PSB.build_system(PSITestSystems, sys_name)
-        ts_names = copy(IOM.get_default_time_series_names(HydroReservoir, F))
+        ts_names = copy(POM.get_default_time_series_names(HydroReservoir, F))
         ts_names[U] = "no_such_budget"
         reservoir_model = DeviceModel(HydroReservoir, F;
             time_series_names = ts_names,
@@ -2107,7 +2107,7 @@ end
     )
     transform_single_time_series!(sys, Hour(24), Hour(24))
     ts_names = copy(
-        IOM.get_default_time_series_names(HydroReservoir, HydroReservoirWater),
+        POM.get_default_time_series_names(HydroReservoir, HydroReservoirWater),
     )
     ts_names[OutflowTimeSeriesParameter] = "outflow_half"
     model = DecisionModel(MockOperationProblem, CopperPlateNetwork, sys)
@@ -2175,7 +2175,7 @@ function _construct_reservoir_with_series_name(
     attributes = Dict{String, Any}(),
 )
     sys = PSB.build_system(PSITestSystems, sys_name)
-    ts_names = copy(IOM.get_default_time_series_names(HydroReservoir, F))
+    ts_names = copy(POM.get_default_time_series_names(HydroReservoir, F))
     ts_names[U] = ts_name
     reservoir_model =
         DeviceModel(HydroReservoir, F; time_series_names = ts_names, attributes)
@@ -2225,7 +2225,7 @@ end
 # Builds the reservoir model `F` of `sys_name` with a `time_series_names` dict that lacks `U`.
 function _construct_reservoir_without_series_key(sys_name, turbine_formulation, F, U)
     sys = PSB.build_system(PSITestSystems, sys_name)
-    ts_names = copy(IOM.get_default_time_series_names(HydroReservoir, F))
+    ts_names = copy(POM.get_default_time_series_names(HydroReservoir, F))
     delete!(ts_names, U)
     reservoir_model = DeviceModel(HydroReservoir, F; time_series_names = ts_names)
     model = DecisionModel(MockOperationProblem, CopperPlateNetwork, sys)

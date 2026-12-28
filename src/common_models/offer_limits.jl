@@ -73,7 +73,7 @@ function _check_series_layout(
 end
 
 """
-Register the empty containers of the opt-in rows before the device model stage: IOM's device
+Register the empty containers of the opt-in rows before the device model stage: the device
 dual hook throws for a listed constraint type that has no container yet.
 """
 function add_offer_limit_containers!(

@@ -90,7 +90,7 @@ end
         PSB.build_system(PSITestSystems, "c_sys5_uc"),
     )
     template = get_thermal_dispatch_template_network(CopperPlateNetwork)
-    delete!(IOM.get_device_models(template), :ThermalStandard)
+    delete!(POM.get_device_models(template), :ThermalStandard)
     set_device_model!(template, PSY.LogicalGenerationUnit, ThermalStandardUnitCommitment)
     model = DecisionModel(
         template,
@@ -567,7 +567,7 @@ function built_model(
     kw...,
 ) where {T, F}
     template = get_thermal_dispatch_template_network(network)
-    delete!(IOM.get_device_models(template), :ThermalStandard)
+    delete!(POM.get_device_models(template), :ThermalStandard)
     set_device_model!(template, DeviceModel(T, F; kw...))
     model = DecisionModel(template, sys; optimizer = TWIN_OPTIMIZER, initialize_model)
     @test build!(model; output_dir = mktempdir()) == IOM.ModelBuildStatus.BUILT
@@ -647,7 +647,7 @@ end
         energy_input_type = PSY.EnergyInputType.HEAT,
     )
     template = get_thermal_dispatch_template_network(CopperPlateNetwork)
-    delete!(IOM.get_device_models(template), :ThermalStandard)
+    delete!(POM.get_device_models(template), :ThermalStandard)
     set_device_model!(
         template, DeviceModel(PSY.LogicalGenerationUnit, LogicalUnitStandardCommitment),
     )
@@ -667,7 +667,7 @@ end
         energy_input_cost_units = u"USD/GJ",
     )
     template = get_thermal_dispatch_template_network(CopperPlateNetwork)
-    delete!(IOM.get_device_models(template), :ThermalStandard)
+    delete!(POM.get_device_models(template), :ThermalStandard)
     set_device_model!(
         template, DeviceModel(PSY.LogicalGenerationUnit, LogicalUnitStandardCommitment),
     )
@@ -740,7 +740,7 @@ end
             ),
         )
         template = get_thermal_dispatch_template_network(CopperPlateNetwork)
-        delete!(IOM.get_device_models(template), :ThermalStandard)
+        delete!(POM.get_device_models(template), :ThermalStandard)
         set_device_model!(template, device_model)
         model = DecisionModel(template, sys; optimizer = TWIN_OPTIMIZER)
         @test build!(model; output_dir = mktempdir()) == IOM.ModelBuildStatus.BUILT

@@ -391,7 +391,7 @@ function _derive_contingency_matrix(
     )
     registered = PNM.get_registered_contingencies(modf)
     for m in values(branch_models)
-        IOM.supports_outages(get_formulation(m)) || continue
+        supports_outages(get_formulation(m)) || continue
         for outage_id in keys(get_outages(m))
             # The same outage can be attached to several branch DeviceModels.
             haskey(registered, outage_id) && continue

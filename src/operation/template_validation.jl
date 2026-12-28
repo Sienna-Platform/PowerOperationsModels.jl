@@ -527,7 +527,7 @@ end
 # reject it up front instead. `StaticBranchUnbounded` enforces no flow limits
 # at all, so the series is simply unused there: warn rather than error.
 function _check_branch_rating_time_series_formulation!(
-    branch_models::IOM.BranchModelContainer,
+    branch_models::BranchModelContainer,
     sys::PSY.System,
 )
     for (_, device_model) in branch_models
@@ -873,7 +873,7 @@ _supports_network(
 # erroring to keep templates reusable on aggregated networks.
 function _validate_branch_slack_request(
     key::Symbol,
-    device_model::IOM.DeviceModel,
+    device_model::DeviceModel,
     ::Type{N},
 ) where {N <: AbstractNetworkFormulation}
     get_use_slacks(device_model) || return
@@ -898,7 +898,7 @@ end
 # Construct-time backstop (NFA StaticBranchBounds ArgumentConstructStage), so mock/direct
 # construct paths that bypass template validation stay protected.
 function _check_flow_slack_support(
-    device_model::IOM.DeviceModel,
+    device_model::DeviceModel,
     network_model::NetworkModel,
 )
     get_use_slacks(device_model) || return
@@ -930,7 +930,7 @@ _has_unsupported_phase(::DeviceModel) = false
 # This sweep catches an outaged transformer because DCP requires a `DeviceModel` for every
 # branch type (`requires_all_branch_models`), so every transformer is in some model's cache.
 function _check_security_constrained_phase_control(
-    branch_models::IOM.BranchModelContainer,
+    branch_models::BranchModelContainer,
     network_model::NetworkModel{<:AbstractDCPLLNetwork},
 )
     any(_is_security_constrained(m) for m in values(branch_models)) || return
@@ -943,7 +943,7 @@ function _check_security_constrained_phase_control(
     return
 end
 
-_check_security_constrained_phase_control(::IOM.BranchModelContainer, ::NetworkModel) =
+_check_security_constrained_phase_control(::BranchModelContainer, ::NetworkModel) =
     nothing
 
 function _check_security_constrained_network(
@@ -968,7 +968,7 @@ end
 _check_security_constrained_network(::DeviceModel, ::NetworkModel) = nothing
 
 function _check_security_constrained_network(
-    branch_models::IOM.BranchModelContainer,
+    branch_models::BranchModelContainer,
     network_model::NetworkModel,
 )
     for device_model in values(branch_models)
@@ -1072,11 +1072,11 @@ end
 
 # Every monitored component of every registered outage exists in the system
 function _check_monitored_components(
-    branch_models::IOM.BranchModelContainer,
+    branch_models::BranchModelContainer,
     sys::PSY.System,
 )
     for branch_model in values(branch_models)
-        IOM.supports_outages(IOM.get_formulation(branch_model)) || continue
+        supports_outages(get_formulation(branch_model)) || continue
         for outage_id in keys(get_outages(branch_model))
             _check_outage_monitored_components(
                 PSY.get_supplemental_attribute(sys, outage_id),
@@ -1118,7 +1118,7 @@ _voltage_regulation_can_collide(::NetworkModel{LPACCNetwork}) = true
 # DeviceModel alias, so this one default covers both device and branch models). One
 # specialization per regulating formulation, reusing each family's regulated-bus
 # resolver.
-_voltage_regulated_buses(::IOM.DeviceModel, ::PSY.System, ::NetworkModel) =
+_voltage_regulated_buses(::DeviceModel, ::PSY.System, ::NetworkModel) =
     Tuple{String, PSY.ACBus}[]
 
 # Regulated buses from VOLTAGE-controlled transformers on AC networks
@@ -1140,7 +1140,7 @@ function _voltage_regulated_buses(
 end
 
 function _voltage_regulated_buses(
-    device_model::IOM.DeviceModel{T, ShuntSusceptanceDispatch},
+    device_model::DeviceModel{T, ShuntSusceptanceDispatch},
     sys::PSY.System,
     ::NetworkModel,
 ) where {T <: PSY.FACTSControlDevice}
@@ -1154,7 +1154,7 @@ function _voltage_regulated_buses(
 end
 
 function _voltage_regulated_buses(
-    device_model::IOM.DeviceModel{T, VoltageControlConverter},
+    device_model::DeviceModel{T, VoltageControlConverter},
     sys::PSY.System,
     ::NetworkModel,
 ) where {T <: PSY.InterconnectingConverter}
@@ -1168,7 +1168,7 @@ function _voltage_regulated_buses(
 end
 
 function _voltage_regulated_buses(
-    device_model::IOM.DeviceModelForBranches{T, VoltageControlVSC},
+    device_model::DeviceModelForBranches{T, VoltageControlVSC},
     sys::PSY.System,
     ::NetworkModel,
 ) where {T <: PSY.TwoTerminalVSCLine}
@@ -1218,7 +1218,7 @@ the types of the outaged (attached) components. The inner dict carries the
 per-modeled-type breakdown of monitored component names.
 
 Only `PSY.UnplannedOutage`s are contingencies; `PSY.PlannedOutage`s are never
-claimed. Selection semantics, per `IOM.get_selected_outage_ids(m)`:
+claimed. Selection semantics, per `get_selected_outage_ids(m)`:
 - A set of ids restricts `m` to exactly those outages; warn for any selected id
   that produced no `D`-type entry, including a selected `PlannedOutage`. Every
   selected id must name a `PSY.Outage` in the system.
@@ -1298,18 +1298,18 @@ end
 
 # SC branch device models in the template.
 function _sc_branch_models(template::IOM.AbstractProblemTemplate)
-    return IOM.DeviceModelForBranches[
+    return DeviceModelForBranches[
         m for m in values(get_branch_models(template)) if
         get_formulation(m) <: AbstractSecurityConstrainedStaticBranch
     ]
 end
 
 function _check_outage_selections(
-    sc_models::Vector{<:IOM.DeviceModelForBranches},
+    sc_models::Vector{<:DeviceModelForBranches},
     sys::PSY.System,
 )
     for m in sc_models
-        selection = IOM.get_selected_outage_ids(m)
+        selection = get_selected_outage_ids(m)
         isnothing(selection) && continue
         for outage_id in selection
             attribute = PSY.get_supplemental_attribute(sys, outage_id)
@@ -1328,10 +1328,10 @@ end
 
 # Union of the explicit outage selections, or `nothing` when any SC model
 # auto-discovers and so may claim every outage.
-function _selected_outage_ids(sc_models::Vector{<:IOM.DeviceModelForBranches})
+function _selected_outage_ids(sc_models::Vector{<:DeviceModelForBranches})
     selected_ids = Set{Int}()
     for m in sc_models
-        selection = IOM.get_selected_outage_ids(m)
+        selection = get_selected_outage_ids(m)
         isnothing(selection) && return nothing
         union!(selected_ids, selection)
     end
@@ -1404,11 +1404,11 @@ end
 # Whether SC model `m` claims `outage`. A selection on `m` restricts it to those
 # ids; without one, `m` auto-discovers (claim all).
 function _sc_model_claims_outage(
-    m::IOM.DeviceModelForBranches,
+    m::DeviceModelForBranches,
     ::PSY.UnplannedOutage,
     outage_id::Int,
 )
-    selection = IOM.get_selected_outage_ids(m)
+    selection = get_selected_outage_ids(m)
     return isnothing(selection) || outage_id in selection
 end
 
@@ -1416,7 +1416,7 @@ end
 # attached types and that claims the outage. Returns whether any SC model
 # covered an attached type.
 function _assign_outage_to_sc_models!(
-    sc_models::Vector{<:IOM.DeviceModelForBranches},
+    sc_models::Vector{<:DeviceModelForBranches},
     outage::PSY.UnplannedOutage,
     outage_id::Int,
     per_type::Dict{DataType, Set{String}},
@@ -1460,11 +1460,11 @@ function _warn_unavailable_monitored_components(unavailable_counts::Dict{Int, In
 end
 
 function _warn_unmatched_user_outages(
-    sc_models::Vector{<:IOM.DeviceModelForBranches},
+    sc_models::Vector{<:DeviceModelForBranches},
     sys::PSY.System,
 )
     for m in sc_models
-        selection = IOM.get_selected_outage_ids(m)
+        selection = get_selected_outage_ids(m)
         isnothing(selection) && continue
         D = get_component_type(m)
         for uuid in selection
@@ -1581,7 +1581,7 @@ function _build_device_model_events!(template::PowerOperationsProblemTemplate)
                 continue
             end
             key = EventKey(event_type, device_type)
-            existing_events = IOM.get_events(device_model)
+            existing_events = get_events(device_model)
             if haskey(existing_events, key)
                 # Re-registering the same event model is a no-op. A *different* event
                 # model targeting the same (contingency type, device type) pair can't
@@ -1614,7 +1614,7 @@ function _build_device_model_events!(template::PowerOperationsProblemTemplate)
                      Attach at most one event model per device type.",
                 )
             end
-            IOM.set_event_model!(device_model, key, event_model)
+            set_event_model!(device_model, key, event_model)
         end
     end
     return

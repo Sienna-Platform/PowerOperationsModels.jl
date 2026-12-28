@@ -83,7 +83,7 @@ end
         source = ActivePowerVariable,
         affected_values = [ActivePowerVariable],
     )
-    # `ServiceModel`'s `feedforwards` kwarg is still accepted by IOM's constructor; POM must
+    # `ServiceModel`'s `feedforwards` kwarg is still accepted by the constructor; POM must
     # reject it here, at template definition, rather than let it reach `build!` and fail
     # deep inside `add_feedforward_arguments!`.
     service_model =
@@ -99,7 +99,7 @@ end
         template,
         DeviceModel(ThermalStandard, ThermalBasicUnitCommitment),
     )
-    @test IOM.get_formulation(template.devices[:ThermalStandard]) ==
+    @test POM.get_formulation(template.devices[:ThermalStandard]) ==
           ThermalBasicUnitCommitment
 end
 

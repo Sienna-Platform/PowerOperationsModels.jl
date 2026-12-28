@@ -293,26 +293,26 @@ end
         @test haskey(IOM.get_constraints(container), IOM.ConstraintKey(C, HydroReservoir))
     end
     main_reservoir = POM.get_model(IOM.get_template(model), HydroReservoir)
-    @test IOM.get_attribute(main_reservoir, "energy_target") === true
-    @test IOM.get_attribute(main_reservoir, "hydro_budget") === true
+    @test POM.get_attribute(main_reservoir, "energy_target") === true
+    @test POM.get_attribute(main_reservoir, "hydro_budget") === true
 
     # The initialization template holds its own copies of the device models.
     ic_template = POM.get_initial_conditions_template(model)
     ic_reservoir = POM.get_model(ic_template, HydroReservoir)
     @test ic_reservoir !== main_reservoir
-    @test isempty(IOM.get_feedforwards(ic_reservoir))
+    @test isempty(POM.get_feedforwards(ic_reservoir))
     @test isempty(IOM.get_duals(ic_reservoir))
-    @test IOM.get_attribute(ic_reservoir, "energy_target") === false
-    @test IOM.get_attribute(ic_reservoir, "hydro_budget") === false
-    @test IOM.get_use_slacks(ic_reservoir)
-    @test IOM.get_slack_penalty(ic_reservoir) == 123.0
-    @test IOM.get_device_cache(ic_reservoir) == IOM.get_device_cache(main_reservoir)
+    @test POM.get_attribute(ic_reservoir, "energy_target") === false
+    @test POM.get_attribute(ic_reservoir, "hydro_budget") === false
+    @test POM.get_use_slacks(ic_reservoir)
+    @test POM.get_slack_penalty(ic_reservoir) == 123.0
+    @test POM.get_device_cache(ic_reservoir) == POM.get_device_cache(main_reservoir)
     thermal_model = POM.get_model(IOM.get_template(model), ThermalStandard)
     ic_thermal = POM.get_model(ic_template, ThermalStandard)
     @test ic_thermal !== thermal_model
     @test get_formulation(ic_thermal) == ThermalBasicUnitCommitment
     @test IOM.get_attributes(ic_thermal) == IOM.get_attributes(thermal_model)
-    @test IOM.get_device_cache(ic_thermal) == IOM.get_device_cache(thermal_model)
+    @test POM.get_device_cache(ic_thermal) == POM.get_device_cache(thermal_model)
 end
 
 @testset "Initialization model: no run-of-river budget" begin
@@ -461,11 +461,11 @@ end
     @test ic_reserve !== main_reserve
     @test IOM.get_attributes(ic_reserve) !== IOM.get_attributes(main_reserve)
     @test IOM.get_attributes(ic_reserve) == IOM.get_attributes(main_reserve)
-    @test IOM.get_time_series_names(ic_reserve) !==
-          IOM.get_time_series_names(main_reserve)
-    @test IOM.get_time_series_names(ic_reserve) ==
-          IOM.get_time_series_names(main_reserve)
-    @test IOM.get_use_slacks(ic_reserve)
-    @test IOM.get_slack_penalty(ic_reserve) == 321.0
-    @test !isempty(IOM.get_contributing_devices_map(ic_reserve))
+    @test POM.get_time_series_names(ic_reserve) !==
+          POM.get_time_series_names(main_reserve)
+    @test POM.get_time_series_names(ic_reserve) ==
+          POM.get_time_series_names(main_reserve)
+    @test POM.get_use_slacks(ic_reserve)
+    @test POM.get_slack_penalty(ic_reserve) == 321.0
+    @test !isempty(POM.get_contributing_devices_map(ic_reserve))
 end

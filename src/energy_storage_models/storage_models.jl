@@ -260,7 +260,7 @@ function _add_deployment_upper_bound!(
     constraint = add_constraints_container!(container, T, V, names, time_steps)
     for d in devices
         ci_name = PSY.get_name(d)
-        bound = IOM.get_bound(IOM.UpperBound(), IOM.get_min_max_bounds(d, T, W))
+        bound = IOM.get_bound(IOM.UpperBound(), get_min_max_bounds(d, T, W))
         for t in time_steps
             effective_power =
                 power_var[ci_name, t] + r_inc[ci_name, t] - r_dec[ci_name, t]
@@ -320,7 +320,7 @@ function add_reservation_exclusivity_constraints!(
         add_constraints_container!(container, T, V, names, time_steps; meta = "exclusivity")
     for d in devices
         name = PSY.get_name(d)
-        bound = IOM.get_bound(IOM.UpperBound(), IOM.get_min_max_bounds(d, T, W))
+        bound = IOM.get_bound(IOM.UpperBound(), get_min_max_bounds(d, T, W))
         for t in time_steps
             IOM.add_range_bound_constraint!(
                 IOM.UpperBound(), jump_model, constraint, name, t,

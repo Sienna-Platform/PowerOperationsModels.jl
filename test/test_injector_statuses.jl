@@ -1016,7 +1016,7 @@ end
 end
 
 struct _StatusProbeConstraint <: POM.PowerVariableLimitsConstraint end
-IOM.get_min_max_bounds(
+POM.get_min_max_bounds(
     d::PSY.ThermalStandard,
     ::Type{_StatusProbeConstraint},
     ::Type{ThermalBasicDispatch},
@@ -1040,7 +1040,7 @@ IOM.get_min_max_bounds(
     ))
         # The constraints built for the collection carry the status: an out step bounds the
         # variable at zero, and an in-service step keeps the plain limits.
-        IOM.add_range_constraints!(
+        POM.add_range_constraints!(
             container,
             _StatusProbeConstraint,
             POM.ActivePowerVariable,

@@ -85,7 +85,7 @@ end
 
     # The caller's template DeviceModels were not mutated (build-copy isolation)
     caller_dm = get_model(template, PSY.ThermalStandard)
-    @test isempty(IOM.get_events(caller_dm))
+    @test isempty(POM.get_events(caller_dm))
 end
 
 # A c_sys5_uc system with the thermal units in `removed` taken out.
