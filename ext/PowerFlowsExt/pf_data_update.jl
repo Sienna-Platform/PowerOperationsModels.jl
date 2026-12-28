@@ -120,7 +120,8 @@ _pf_array(
     ::PFLCCVSCRole,
 ) = PFS.get_bus_lcc_vsc_power(pfd)
 _pf_bus_state_array(pfd::PFS.PowerFlowData, ::PFAngleQuantity) = pfd.bus_angles
-_pf_bus_state_array(pfd::PFS.PowerFlowData, ::PFMagnitudeQuantity) = pfd.bus_magnitude
+_pf_bus_state_array(pfd::PFS.PowerFlowData, ::PFMagnitudeQuantity) =
+    PFS.get_bus_magnitude(pfd)
 
 # Function barrier: `category`, `T` (entry type) and `U` (component type) are compile-time
 # constants here, so `pf_contribution` resolves statically and the resulting singleton
@@ -140,9 +141,37 @@ function _write_value_to_pf_data!(
     if _pf_writes_voltage(c.quantity)
         _write_pf_array!(_pf_bus_state_array(pf_data, c.quantity), true, c.sign,
             component_map, container, result)
+        _write_voltage_targets!(pf_data, c.quantity, values(component_map))
     else
         _write_pf_array!(_pf_array(pf_data, c.quantity, c.role), false, c.sign,
             component_map, container, result)
+    end
+    return
+end
+
+_write_voltage_targets!(::PFS.PowerFlowData, ::PFQuantity, _) = nothing
+
+# The magnitude of a PV or REF bus is a target, and an AC solve reads the target from the voltage
+# setpoint. At a PQ bus the magnitude is only a start value.
+function _write_voltage_targets!(
+    pf_data::PFS.ACPowerFlowData,
+    ::PFMagnitudeQuantity,
+    bus_rows,
+)
+    magnitude = PFS.get_bus_magnitude(pf_data)
+    setpoint = PFS.get_bus_voltage_setpoint(pf_data)
+    bus_type = PFS.get_bus_type(pf_data)
+    for row in bus_rows, t in axes(magnitude, 2)
+        if bus_type[row, t] in (PSY.ACBusTypes.PV, PSY.ACBusTypes.REF)
+            setpoint[row, t] = magnitude[row, t]
+        end
+    end
+    # A bus without a voltage setpoint in the System has its target now.
+    bus_lookup = PFS.get_bus_lookup(pf_data)
+    for bus_number in PFS.get_unscheduled_buses(pf_data)
+        if bus_lookup[bus_number] in bus_rows
+            PFS.mark_scheduled!(pf_data, bus_number)
+        end
     end
     return
 end

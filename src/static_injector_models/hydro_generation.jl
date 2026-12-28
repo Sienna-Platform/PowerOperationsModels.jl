@@ -1305,8 +1305,7 @@ function add_constraints!(
     X <: AbstractNetworkFormulation,
 }
     time_steps = get_time_steps(container)
-    resolution = get_resolution(container)
-    fraction_of_hour = Dates.value(Dates.Minute(resolution)) / MINUTES_IN_HOUR
+    fraction_of_hour = IOM.get_resolution_in_hours(container)
     cascades = _energy_cascades(devices)
     cascade_names = Set{String}()
     for members in cascades, d in members
@@ -1409,8 +1408,7 @@ function _add_cascade_energy_balance!(
 ) where {V <: PSY.HydroReservoir, W <: HydroReservoirEnergy}
     isempty(cascades) && return
     time_steps = get_time_steps(container)
-    resolution = get_resolution(container)
-    fraction_of_hour = Dates.value(Dates.Minute(resolution)) / MINUTES_IN_HOUR
+    fraction_of_hour = IOM.get_resolution_in_hours(container)
     initial_levels = Dict(
         PSY.get_name(IOM.get_component(ic)) => get_value(ic) for ic in initial_conditions
     )
@@ -1939,8 +1937,7 @@ function add_constraints!(
     W <: AbstractHydroFormulation,
     X <: AbstractNetworkFormulation,
 }
-    resolution = get_resolution(container)
-    fraction_of_hour = Dates.value(Dates.Minute(resolution)) / MINUTES_IN_HOUR
+    fraction_of_hour = IOM.get_resolution_in_hours(container)
     time_steps = get_time_steps(container)
     names = [PSY.get_name(d) for d in devices]
     constraint =
@@ -2843,8 +2840,7 @@ function calculate_aux_variable_value!(
     ::PowerSolveContext,
 ) where {T <: PSY.HydroGen}
     time_steps = get_time_steps(container)
-    resolution = get_resolution(container)
-    fraction_of_hour = Dates.value(Dates.Minute(resolution)) / MINUTES_IN_HOUR
+    fraction_of_hour = IOM.get_resolution_in_hours(container)
     p_variable_output = lookup_value(container, ActivePowerVariable, T)
     served_up = if has_container_key(container, HydroServedReserveUpExpression, T)
         lookup_value(container, HydroServedReserveUpExpression, T)
@@ -3503,8 +3499,7 @@ function _add_parameters!(
     #@debug "adding" T D U _group = LOG_GROUP_OPTIMIZATION_CONTAINER
     names = [PSY.get_name(device) for device in devices]
     time_steps = get_time_steps(container)
-    resolution = get_resolution(container)
-    fraction_of_hour = Dates.value(Dates.Minute(resolution)) / MINUTES_IN_HOUR
+    fraction_of_hour = IOM.get_resolution_in_hours(container)
     HOURS_IN_DAY = 24
     mult = fraction_of_hour * length(time_steps) / HOURS_IN_DAY
     key = AuxVarKey{HydroEnergyOutput, D}("")
@@ -3549,8 +3544,7 @@ function _add_parameters!(
     #@debug "adding" T D U _group = LOG_GROUP_OPTIMIZATION_CONTAINER
     names = [PSY.get_name(device) for device in devices]
     time_steps = get_time_steps(container)
-    resolution = get_resolution(container)
-    fraction_of_hour = Dates.value(Dates.Minute(resolution)) / MINUTES_IN_HOUR
+    fraction_of_hour = IOM.get_resolution_in_hours(container)
     HOURS_IN_DAY = 24
     mult = fraction_of_hour * length(time_steps) / HOURS_IN_DAY
     key = ExpressionKey{TotalHydroFlowRateReservoirOutgoing, D}("")
