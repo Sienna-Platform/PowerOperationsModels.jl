@@ -116,15 +116,27 @@ end
     @test occursin("NetInterchangeConstraint", text)
 end
 
-@testset "HVDC network formulation lives on the template" begin
+@testset "HVDC network model lives on the template" begin
     template = PowerOperationsProblemTemplate(NetworkModel(PTDFNetwork))
-    set_hvdc_network_formulation!(template, TransportHVDCNetwork)
+    set_hvdc_network_model!(template, TransportHVDCNetwork)
     set_network_model!(template, NetworkModel(CopperPlateNetwork))
-    @test get_hvdc_network_formulation(template) === TransportHVDCNetwork
+    @test typeof(get_hvdc_network_model(template)) == HVDCNetworkModel{TransportHVDCNetwork}
     @test occursin(
         "TransportHVDCNetwork",
         sprint(show, MIME"text/plain"(), template),
     )
+    hvdc_model = HVDCNetworkModel(
+        TransportHVDCNetwork;
+        use_slacks = true,
+        duals = [NodalBalanceActiveConstraint],
+    )
+    set_hvdc_network_model!(template, hvdc_model)
+    @test get_hvdc_network_model(template) === hvdc_model
+    text = sprint(show, MIME"text/plain"(), template; context = :displaysize => (100, 300))
+    @test occursin("HVDC Slacks", text)
+    @test occursin("NodalBalanceActiveConstraint", text)
+    set_hvdc_network_model!(template, nothing)
+    @test isnothing(get_hvdc_network_model(template))
 end
 
 @testset "DC key types declare their output units" begin
@@ -132,4 +144,9 @@ end
     @test IOM.quantity_kind(DCVoltage) == "Voltage"
     @test IOM.output_unit_system(DCCurrentBalance) == IS.SU
     @test IOM.quantity_kind(DCCurrentBalance) == "CurrentFlow"
+    for S in (DCCurrentBalanceSlackUp, DCCurrentBalanceSlackDown)
+        @test IOM.quantity_kind(S) == "CurrentFlow"
+        @test IOM.output_unit_system(S) == IS.SU
+        @test !IOM.convert_output_to_natural_units(S)
+    end
 end
