@@ -2598,6 +2598,32 @@ function _check_interchange_limit_series(devices, from_to, to_from)
     return
 end
 
+# A parameter that is not in `ts_names` has no series.
+function _find_interchange_limit_series(container, devices, ts_names, parameter)
+    if !haskey(ts_names, parameter)
+        return IOM.ModelSeries{eltype(devices)}[]
+    end
+    return find_series(container, devices, ts_names[parameter])
+end
+
+# The static limits must not silently replace limit series that have other names.
+function _check_no_unread_limit_series(devices, ts_names)
+    names = [
+        ts_names[P] for
+        P in (FromToFlowLimitParameter, ToFromFlowLimitParameter) if haskey(ts_names, P)
+    ]
+    owners = filter(PSY.has_time_series, devices)
+    if isempty(names) || isempty(owners)
+        return
+    end
+    error(
+        "$(join(summary.(owners), ", ")): these components have time series, but no \
+        flow limit series $(join(names, " or ")). Correct the names in the \
+        `time_series_names` of the DeviceModel. To use the static limits, remove \
+        FromToFlowLimitParameter and ToFromFlowLimitParameter from `time_series_names`.",
+    )
+end
+
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -2628,11 +2654,13 @@ function construct_device!(
         device_model,
         network_model,
     )
-    from_to =
-        find_series(container, devices, ts_names[FromToFlowLimitParameter])
-    to_from =
-        find_series(container, devices, ts_names[ToFromFlowLimitParameter])
-    if !isempty(from_to) || !isempty(to_from)
+    from_to = _find_interchange_limit_series(
+        container, devices, ts_names, FromToFlowLimitParameter)
+    to_from = _find_interchange_limit_series(
+        container, devices, ts_names, ToFromFlowLimitParameter)
+    if isempty(from_to) && isempty(to_from)
+        _check_no_unread_limit_series(devices, ts_names)
+    else
         _check_interchange_limit_series(devices, from_to, to_from)
         _add_series_parameters!(container, FromToFlowLimitParameter, from_to, device_model)
         _add_series_parameters!(container, ToFromFlowLimitParameter, to_from, device_model)
