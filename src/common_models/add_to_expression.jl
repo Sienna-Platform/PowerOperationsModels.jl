@@ -899,7 +899,7 @@ function add_to_expression!(
     U <: ReactivePowerTimeSeriesParameter,
     V <: PSY.MotorLoad,
     W <: StaticPowerLoad,
-    X <: ACPNetwork,
+    X <: AbstractReactivePowerNetwork,
 }
     _add_constant_power_to_balance!(
         container,

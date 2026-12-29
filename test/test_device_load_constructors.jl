@@ -1479,3 +1479,35 @@ end
         @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     end
 end
+
+@testset "MotorLoad enters the reactive balance of every AC network" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"))
+    bus = PSY.get_bus(get_component(PowerLoad, sys, "Bus2"))
+    add_component!(
+        sys,
+        MotorLoad(;
+            name = "motor",
+            available = true,
+            bus = bus,
+            active_power = 0.3,
+            reactive_power = 0.1,
+            base_power = 100.0,
+            rating = 0.4,
+            max_active_power = 0.3,
+            reactive_power_limits = nothing,
+            input_basis = u"CU",
+        ),
+    )
+    for network in (ACPNetwork, ACRNetwork, IVRNetwork, LPACCNetwork)
+        model = DecisionModel(MockOperationProblem, network, sys)
+        mock_construct_device!(model, DeviceModel(MotorLoad, StaticPowerLoad))
+        container = IOM.get_optimization_container(model)
+        active = IOM.get_expression(container, POM.ActivePowerBalance, ACBus)
+        reactive = IOM.get_expression(container, POM.ReactivePowerBalance, ACBus)
+        for t in 1:24
+            # The component base equals the system base (100 MVA).
+            @test JuMP.constant(active[PSY.get_number(bus), t]) ≈ -0.3
+            @test JuMP.constant(reactive[PSY.get_number(bus), t]) ≈ -0.1
+        end
+    end
+end
