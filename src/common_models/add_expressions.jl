@@ -319,7 +319,9 @@ function _add_balance_contribution_expressions!(
 end
 
 # A generator injects its System reactive power setpoint into the power flow when its network
-# model has no reactive balance.
+# model has no reactive balance. The trait selects the rows of a POM expression at build time,
+# when PowerFlows can be absent. Such a network model drops the synchronous condenser models, so
+# the power flow update adds the condenser setpoints.
 _injects_system_reactive(::Type{<:PSY.Device}) = false
 _injects_system_reactive(::Type{<:PSY.Generator}) = true
 _injects_system_reactive(::Type{<:PSY.LogicalGenerationUnit}) = true

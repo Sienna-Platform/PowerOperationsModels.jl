@@ -317,6 +317,8 @@ _zero_reactive_without_active(::Type{<:PSY.Device}) = false
 _zero_reactive_without_active(::Type{<:PSY.Generator}) = true
 _zero_reactive_without_active(::Type{<:PSY.LogicalGenerationUnit}) = true
 
+# The loop matches by name: `available` holds only the devices with an outage event, so its rows
+# are not the rows of `scaled`.
 function _scale_by_availability!(scaled, available)
     for name in axes(available, 1), t in axes(available, 2)
         scaled[name, t] *= available[name, t]
@@ -493,6 +495,31 @@ function _add_switched_admittance!(pf_data, sa, modeled::Dict{String, Vector{Flo
     return
 end
 
+# A network model without a reactive balance drops the condenser device models, so no
+# contribution holds the condenser setpoints. At a PQ bus the power flow reads them.
+_add_condenser_reactive_setpoints!(
+    ::PFS.PowerFlowData,
+    ::OptimizationContainer,
+    ::PSY.System,
+) = nothing
+
+function _add_condenser_reactive_setpoints!(
+    pf_data::PFS.ACPowerFlowData,
+    container::OptimizationContainer,
+    sys::PSY.System,
+)
+    if has_container_key(container, POM.ReactivePowerBalance, PSY.ACBus)
+        return
+    end
+    steps = length(get_time_steps(container))
+    for sc in PSY.get_available_components(PSY.SynchronousCondenser, sys)
+        # The data build of PowerFlows rejects a missing setpoint at a PQ bus.
+        setpoint = POM._value_or(PSY.get_reactive_power_setpoint(sc, u"SU"), 0.0)
+        PFS.add_reactive_power!(pf_data, sc, fill(setpoint, steps))
+    end
+    return
+end
+
 function update_pf_data!(
     pf_e_data::PowerFlowEvaluationData{<:PFS.PowerFlowData},
     container::OptimizationContainer,
@@ -504,6 +531,7 @@ function update_pf_data!(
     for sc in PSY.get_available_components(PSY.SynchronousCondenser, sys)
         PFS.add_active_power_losses!(pf_data, sc)
     end
+    _add_condenser_reactive_setpoints!(pf_data, container, sys)
     input_map = get_input_key_map(pf_e_data)
     # `clear_injection_data!` does not reset the HVDC arrays. Zero the ones that the optimized
     # HVDC flows below write, so that the System power is not counted a second time.

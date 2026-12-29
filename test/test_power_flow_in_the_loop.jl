@@ -2616,6 +2616,30 @@ end
     @test all(injections[bus, t] ≈ 0.1 for t in get_time_steps(container))
 end
 
+@testset "AC PF in the loop gets the reactive setpoint of a condenser at a PQ bus" begin
+    sys = deepcopy(build_system(PSITestSystems, "c_sys5_uc"))
+    bus = get_component(ACBus, sys, "nodeB")
+    @test PSY.get_bustype(bus) == PSY.ACBusTypes.PQ
+    condenser = SynchronousCondenser(;
+        name = "condenser_1",
+        available = true,
+        bus = bus,
+        reactive_power_setpoint = 0.1,
+        rating = 0.5,
+        reactive_power_limits = (min = -0.5, max = 0.5),
+        base_power = 100.0,
+        input_basis = u"CU",
+    )
+    add_component!(sys, condenser)
+    container = _pq_setpoint_container(
+        sys, ThermalStandard, 0.0, [(ThermalStandard, ThermalBasicDispatch)],
+    )
+    data = get_inner_data(only(values(get_evaluation_data(container))))
+    bus_ix = PFS.get_bus_lookup(data)[get_number(bus)]
+    injections = PFS.get_bus_reactive_power_injections(data)
+    @test all(injections[bus_ix, t] ≈ 0.1 for t in get_time_steps(container))
+end
+
 @testset "A generator keeps its reactive setpoint only at nonzero power" begin
     ext = Base.get_extension(PowerOperationsModels, :PowerFlowsExt)
     for T in (ThermalStandard, RenewableDispatch, HydroDispatch, HydroPumpTurbine)

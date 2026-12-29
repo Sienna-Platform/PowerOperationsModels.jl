@@ -4833,19 +4833,66 @@ end
     t1 = first(IOM.get_time_steps(container))
     @test !JuMP.has_lower_bound(q[get_name(pump), t1])
     @test !JuMP.has_upper_bound(q[get_name(pump), t1])
-    @test !IOM.has_container_key(
+    row = IOM.get_constraint(
         container,
         POM.ReactivePowerVariableLimitsConstraint,
         HydroPumpTurbine,
         "lb",
     )
+    @test isempty(axes(row, 1))
+end
+
+@testset "Pump commitment sets the reactive power of an off unit to zero" begin
+    for reservation in (true, false), has_limits in (true, false)
+        sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_hydro_pump_energy"))
+        pump = first(get_components(HydroPumpTurbine, sys))
+        rating = get_rating(pump, u"SU")
+        @test rating > 0.0
+        if has_limits
+            set_reactive_power_limits!(pump, (min = -0.2 * u"SU", max = 0.3 * u"SU"))
+            limits = (min = -0.2, max = 0.3)
+        else
+            set_reactive_power_limits!(pump, nothing)
+            limits = (min = -rating, max = rating)
+        end
+        model = DecisionModel(MockOperationProblem, ACPNetwork, sys)
+        mock_construct_device!(
+            model,
+            DeviceModel(
+                HydroPumpTurbine,
+                HydroPumpEnergyCommitment;
+                attributes = Dict{String, Any}("reservation" => reservation),
+            ),
+        )
+        container = IOM.get_optimization_container(model)
+        name = get_name(pump)
+        q = IOM.get_variable(container, ReactivePowerVariable, HydroPumpTurbine)
+        on = IOM.get_variable(container, OnVariable, HydroPumpTurbine)
+        for (meta, bound) in (("lb", limits.min), ("ub", limits.max))
+            row = IOM.get_constraint(
+                container,
+                POM.ReactivePowerVariableLimitsConstraint,
+                HydroPumpTurbine,
+                meta,
+            )
+            for t in IOM.get_time_steps(container)
+                @test JuMP.normalized_coefficient(row[name, t], q[name, t]) == 1.0
+                @test JuMP.normalized_coefficient(row[name, t], on[name, t]) ≈ -bound
+                @test iszero(JuMP.normalized_rhs(row[name, t]))
+            end
+        end
+    end
 end
 
 @testset "Run-of-river units without reactive power limits on AC networks" begin
-    for formulation in (HydroDispatchRunOfRiver, HydroCommitmentRunOfRiver)
+    # The commitment row sets the reactive power of an off unit to zero, so it keeps every unit.
+    for (formulation, unlimited_has_row) in
+        ((HydroDispatchRunOfRiver, false), (HydroCommitmentRunOfRiver, true))
         sys = PSB.build_system(PSITestSystems, "c_sys5_hy")
         hydro = only(get_components(HydroDispatch, sys))
         set_reactive_power_limits!(hydro, nothing)
+        rating = get_rating(hydro, u"SU")
+        unlimited_names = filter(_ -> unlimited_has_row, [get_name(hydro)])
         model = DecisionModel(MockOperationProblem, ACPNetwork, sys)
         mock_construct_device!(model, DeviceModel(HydroDispatch, formulation))
         container = IOM.get_optimization_container(model)
@@ -4853,16 +4900,22 @@ end
         t1 = first(IOM.get_time_steps(container))
         @test !JuMP.has_lower_bound(q[get_name(hydro), t1])
         @test !JuMP.has_upper_bound(q[get_name(hydro), t1])
-        for meta in ("lb", "ub")
-            @test !IOM.has_container_key(
+        for (meta, sign) in (("lb", -1.0), ("ub", 1.0))
+            row = IOM.get_constraint(
                 container,
                 POM.ReactivePowerVariableLimitsConstraint,
                 HydroDispatch,
                 meta,
             )
+            @test axes(row, 1) == unlimited_names
+            for name in unlimited_names
+                on = IOM.get_variable(container, OnVariable, HydroDispatch)
+                @test JuMP.normalized_coefficient(row[name, t1], on[name, t1]) ≈
+                      -sign * rating
+            end
         end
 
-        # Mixed: only the unit with limits is on the row.
+        # Mixed: a dispatch row has only the unit with limits.
         limited = HydroDispatch(;
             name = "HydroLimited",
             available = true,
@@ -4890,7 +4943,7 @@ end
                 HydroDispatch,
                 meta,
             )
-            @test axes(row, 1) == [get_name(limited)]
+            @test sort(axes(row, 1)) == sort(vcat(unlimited_names, get_name(limited)))
         end
     end
 end

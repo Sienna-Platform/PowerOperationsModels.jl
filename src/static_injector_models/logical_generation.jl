@@ -264,7 +264,7 @@ function get_min_max_bounds(
     ::Type{ReactivePowerVariableLimitsConstraint},
     ::Type{<:AbstractLogicalUnitCommitment},
 )
-    return PSY.get_reactive_power_limits(device, u"SU")
+    return _commitment_reactive_limits(device)
 end
 
 # From static_injector_models/thermal_generation.jl

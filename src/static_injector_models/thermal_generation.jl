@@ -835,7 +835,7 @@ function get_min_max_bounds(
     ::Type{ReactivePowerVariableLimitsConstraint},
     ::Type{<:AbstractThermalUnitCommitment},
 )
-    return PSY.get_reactive_power_limits(device, u"SU")
+    return _commitment_reactive_limits(device)
 end
 
 # commitment formulations: commitment constraints (on/off logic)
