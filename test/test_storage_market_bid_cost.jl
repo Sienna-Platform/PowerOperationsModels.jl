@@ -337,3 +337,53 @@ end
         IOM.ActivePowerVariable, POM.ThermalBasicDispatch)
     @test priced.vom_rate ≈ 700.0
 end
+
+@testset "EnergyReservoirStorage: no cost data prices the regularization variables" begin
+    side(slope, vom) = PSY.CostCurve(
+        PSY.PiecewiseIncrementalCurve(0.0, [0.0, 100.0], [slope]),
+        PSY.NU,
+        PSY.LinearCurve(vom),
+    )
+    costs = (
+        PSY.StorageCost(),
+        PSY.MarketBidCost(; incremental_offer_curves = side(40.0, 7.0)),
+        PSY.MarketBidCost(;
+            incremental_offer_curves = side(40.0, 7.0),
+            decremental_offer_curves = side(25.0, 5.0),
+        ),
+    )
+    # 0.001 $/p.u.h times the step length.
+    for cost in costs, (minutes, expected) in ((60, 0.001), (15, 0.00025))
+        sys = one_bus_one_storage(cost; name = "storage1")
+        storage = PSY.get_component(PSY.EnergyReservoirStorage, sys, "storage1")
+        container = build_test_container(sys, 1:1; resolution = Dates.Minute(minutes))
+        for V in
+            (StorageRegularizationVariableCharge, StorageRegularizationVariableDischarge)
+            variable =
+                add_jump_var!(container, V, PSY.EnergyReservoirStorage, "storage1", 1)
+            POM.add_variable_cost!(
+                container, V, [storage], POM.StorageDispatchWithReserves)
+            invariant = IOM.get_invariant_terms(IOM.get_objective_expression(container))
+            @test JuMP.coefficient(invariant, variable) ≈ expected
+        end
+        @test isempty(IOM.get_constraints(container))
+    end
+
+    sys = PSB.build_system(PSITestSystems, "c_sys5_bat")
+    for d in PSY.get_components(PSY.EnergyReservoirStorage, sys)
+        PSY.set_operation_cost!(d, last(costs))
+    end
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
+    set_device_model!(
+        template,
+        DeviceModel(
+            EnergyReservoirStorage,
+            StorageDispatchWithReserves;
+            attributes = Dict{String, Any}("regularization" => true),
+        ),
+    )
+    set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) == ModelBuildStatus.BUILT
+    @test solve!(model) == RunStatus.SUCCESSFULLY_FINALIZED
+end

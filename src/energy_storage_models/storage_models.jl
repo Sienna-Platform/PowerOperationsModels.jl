@@ -85,15 +85,6 @@ get_variable_lower_bound(::Type{<:StorageRegularizationVariable}, d::PSY.Storage
 
 #! format: on
 
-function variable_cost(
-    ::PSY.StorageCost,
-    ::Type{<:StorageRegularizationVariable},
-    ::Type{<:PSY.Storage},
-    ::Type{<:AbstractStorageFormulation},
-)
-    return PSY.CostCurve(PSY.LinearCurve(STORAGE_REG_COST), PSY.SU)
-end
-
 function get_default_time_series_names(
     ::Type{D},
     ::Type{<:Union{FixedOutput, AbstractStorageFormulation}},
@@ -1966,6 +1957,22 @@ function add_constraints!(
 end
 
 ########################### Objective Function and Costs ######################
+# The price is a constant of the formulation: the cost data of the device has no effect.
+function add_variable_cost!(
+    container::OptimizationContainer,
+    ::Type{U},
+    devices::Vector{D},
+    ::Type{F},
+) where {
+    U <: StorageRegularizationVariable,
+    D <: PSY.Storage,
+    F <: AbstractStorageFormulation,
+}
+    rate = STORAGE_REG_COST * IOM.get_resolution_in_hours(container)
+    IOM.add_linear_cost!(_ -> rate, container, U, devices, F, ProductionCostExpression)
+    return
+end
+
 # no test coverage
 function add_to_objective_function!(
     container::OptimizationContainer,
