@@ -1567,3 +1567,35 @@ end
         end
     end
 end
+
+@testset "A static load under a controllable formulation stays a withdrawal" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5")
+    for (network, balances) in (
+        (ACPNetwork, (POM.ActivePowerBalance, POM.ReactivePowerBalance)),
+        (DCPNetwork, (POM.ActivePowerBalance,)),
+    )
+        constants = map((StaticPowerLoad, PowerLoadDispatch, PowerLoadInterruption)) do F
+            model = DecisionModel(MockOperationProblem, network, sys)
+            mock_construct_device!(
+                model, DeviceModel(PowerLoad, F); add_event_model = true)
+            container = IOM.get_optimization_container(model)
+            @test IOM.has_container_key(container, AvailableStatusParameter, PowerLoad)
+            return map(balances) do E
+                JuMP.constant.(IOM.get_expression(container, E, ACBus).data)
+            end
+        end
+        @test any(<(0.0), constants[1][1])
+        @test constants[2] == constants[1]
+        @test constants[3] == constants[1]
+    end
+end
+
+@testset "A static load under a controllable formulation warns one time" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5")
+    model = DecisionModel(MockOperationProblem, ACPNetwork, sys)
+    logs, _ = Test.collect_test_logs(; min_level = Logging.Warn) do
+        mock_construct_device!(model, DeviceModel(PowerLoad, PowerLoadDispatch))
+    end
+    # Both stages change the model; only one warns.
+    @test count(l -> occursin("only applies to", string(l.message)), logs) == 1
+end

@@ -556,90 +556,31 @@ function construct_device!(
     return
 end
 
-# AbstractNetworkFormulation + StaticLoad, but with non-StaticPowerLoad device models
-function construct_device!(
-    container::OptimizationContainer,
-    sys::PSY.System,
+# Both stages change the model. The warning is for the argument stage only.
+function _warn_controllable_formulation(
     ::ArgumentConstructStage,
-    model::DeviceModel{L, <:AbstractControllablePowerLoadFormulation},
-    network_model::NetworkModel{<:AbstractNetworkFormulation},
-) where {L <: PSY.StaticLoad}
-    devices =
-        get_device_cache(model)
-    record_unmodeled_zip_loads!(network_model, devices)
-
-    if haskey(get_time_series_names(model), ActivePowerTimeSeriesParameter)
-        add_parameters!(container, ActivePowerTimeSeriesParameter, devices, model)
-    end
-    if haskey(get_time_series_names(model), ReactivePowerTimeSeriesParameter)
-        add_parameters!(container, ReactivePowerTimeSeriesParameter, devices, model)
-    end
-
-    process_cost_parameters!(container, devices, model, false, true)
-    add_to_expression!(
-        container,
-        ActivePowerBalance,
-        ActivePowerTimeSeriesParameter,
-        devices,
-        model,
-        network_model,
+    ::Type{D},
+) where {D <: AbstractControllablePowerLoadFormulation}
+    @warn(
+        "The Formulation $(D) only applies to FormulationControllable Loads, \n Consider Changing the Device Formulation to StaticPowerLoad"
     )
-    add_to_expression!(
-        container,
-        ReactivePowerBalance,
-        ReactivePowerTimeSeriesParameter,
-        devices,
-        model,
-        network_model,
-    )
-    add_event_arguments!(container, devices, model, network_model)
     return
 end
 
-# AbstractActivePowerNetwork + StaticLoad, but with non-StaticPowerLoad device models
+_warn_controllable_formulation(::ModelConstructStage, ::Type) = nothing
+
+# A StaticLoad that is not controllable uses StaticPowerLoad, whatever its formulation.
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
-    ::ArgumentConstructStage,
-    model::DeviceModel{L, <:AbstractControllablePowerLoadFormulation},
-    network_model::NetworkModel{<:AbstractActivePowerNetwork},
-) where {L <: PSY.StaticLoad}
-    devices =
-        get_device_cache(model)
-
-    if haskey(get_time_series_names(model), ActivePowerTimeSeriesParameter)
-        add_parameters!(container, ActivePowerTimeSeriesParameter, devices, model)
-    end
-    add_to_expression!(
-        container,
-        ActivePowerBalance,
-        ActivePowerTimeSeriesParameter,
-        devices,
-        model,
-        network_model,
-    )
-
-    process_cost_parameters!(container, devices, model, false, true)
-    add_event_arguments!(container, devices, model, network_model)
-    add_load_reactive_contribution!(container, devices, model, network_model)
-    return
-end
-
-function construct_device!(
-    container::OptimizationContainer,
-    sys::PSY.System,
-    ccs::ModelConstructStage,
+    stage::Union{ArgumentConstructStage, ModelConstructStage},
     model::DeviceModel{L, D},
     network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {
     L <: PSY.StaticLoad,
     D <: AbstractControllablePowerLoadFormulation,
 }
-    if D != StaticPowerLoad
-        @warn(
-            "The Formulation $(D) only applies to FormulationControllable Loads, \n Consider Changing the Device Formulation to StaticPowerLoad"
-        )
-    end
+    _warn_controllable_formulation(stage, D)
 
     # Makes a new model with the correct formulation of the type. Needs to recover all the other fields
     # slacks, services and duals are not applicable to StaticPowerLoad so those are ignored
@@ -650,9 +591,13 @@ function construct_device!(
         time_series_names = model.time_series_names,
         attributes = model.attributes,
     )
+    new_model.subsystem = get_subsystem(model)
     # The template validation never saw new_model, so its device cache is empty.
     new_model.device_cache = get_device_cache(model)
-    construct_device!(container, sys, ccs, new_model, network_model)
+    for (key, event_model) in get_events(model)
+        IOM.set_event_model!(new_model, key, event_model)
+    end
+    construct_device!(container, sys, stage, new_model, network_model)
     return
 end
 
@@ -666,7 +611,6 @@ function construct_device!(
     devices = get_device_cache(model)
 
     add_variables!(
-    add_feedforward_arguments!(container, sys, model, devices)
         container,
         ShiftUpActivePowerVariable,
         devices,
@@ -722,6 +666,7 @@ function construct_device!(
     )
 
     add_cost_expressions!(container, devices, model)
+    add_feedforward_arguments!(container, sys, model, devices)
     add_event_arguments!(container, devices, model, network_model)
     return
 end
@@ -787,7 +732,6 @@ function construct_device!(
 
     objective_function!(container, devices, model, get_network_formulation(network_model))
     add_event_constraints!(container, devices, model, network_model)
-    add_feedforward_arguments!(container, sys, model, devices)
     add_constraint_dual!(container, sys, model)
     return
 end
@@ -843,6 +787,7 @@ function construct_device!(
     )
 
     add_cost_expressions!(container, devices, model)
+    add_feedforward_arguments!(container, sys, model, devices)
     add_event_arguments!(container, devices, model, network_model)
     add_load_reactive_contribution!(container, devices, model, network_model)
     return
