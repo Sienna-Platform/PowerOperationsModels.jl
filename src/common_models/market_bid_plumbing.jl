@@ -2,8 +2,8 @@
 # Market Bid / Import-Export Cost Plumbing
 #
 # This file holds the PSY-specific code for market bid (MBC) and import-export (IEC) costs:
-# offer curve accessors, cost detection predicates, parameter field tables, validation,
-# parameter processing, and the VOM cost objective entry points.
+# offer curve accessors, cost detection predicates, parameter field tables, validation
+# and parameter processing.
 #################################################################################
 
 #################################################################################
@@ -162,12 +162,17 @@ IOM.is_time_variant(::PSY.StartUpStages) = false
 # Section 6: Validation
 #################################################################################
 
-function _validate_import_export_curve(curve::IS.CostCurve{IS.PiecewiseIncrementalCurve})
+# The VOM cost is a constant of the curve, so a time series curve needs the check too.
+function _validate_import_export_vom(curve::IS.CostCurve)
     !iszero(IS.get_vom_cost(curve)) && throw(
         ArgumentError(
             "For ImportExportCost, VOM cost must be zero.",
         ),
     )
+    return
+end
+
+function _validate_import_export_curve(curve::IS.CostCurve{IS.PiecewiseIncrementalCurve})
     !iszero(IS.get_initial_input(curve)) && throw(
         ArgumentError(
             "For ImportExportCost, initial input must be zero.",
@@ -384,9 +389,9 @@ function process_import_export_parameters!(
     model::DeviceModel{D},
 ) where {D <: PSY.StaticInjection}
     devices = [d for d in devices_in if _has_import_export_cost(d)]
-    for device in devices
-        _validate_offer_breakpoints(IncrementalOffer(), device)
-        _validate_offer_breakpoints(DecrementalOffer(), device)
+    for device in devices, dir in (IncrementalOffer(), DecrementalOffer())
+        _validate_offer_breakpoints(dir, device)
+        _validate_import_export_vom(get_pwl_cost_curve(dir, device))
     end
 
     for param in (
@@ -542,7 +547,7 @@ function process_cost_parameters!(
 end
 
 #################################################################################
-# Section 11: The side and the VOM cost of an offer
+# Section 11: The side of an offer
 #################################################################################
 
 # The offer sense that prices `U`. Most formulations only offer supply.
@@ -563,22 +568,4 @@ function offer_sense(
         )
     end
     return IncrementalOffer()
-end
-
-# Default: most formulations use incremental offers
-_vom_offer_direction(::Type{<:AbstractDeviceFormulation}) = IncrementalOffer()
-
-function _offer_vom_rate(
-    container::OptimizationContainer,
-    d::PSY.Component,
-    cost::PSY.OfferCurveCost,
-    ::Type{F},
-) where {F <: AbstractDeviceFormulation}
-    direction = _vom_offer_direction(F)
-    curve = get_offer_curves(direction, cost)
-    if IOM.is_time_variant(curve)
-        @warn "$(typeof(direction)) curves are time variant, there is no VOM cost source. Skipping VOM cost."
-        return 0.0
-    end
-    return _vom_rate(curve, units_scaling_multiplier(container, d, curve))
 end

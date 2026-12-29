@@ -455,6 +455,3 @@ function offer_sense(
     end
     return DecrementalOffer()
 end
-
-_vom_offer_direction(::Type{<:AbstractControllablePowerLoadFormulation}) =
-    DecrementalOffer()

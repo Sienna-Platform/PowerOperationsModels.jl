@@ -279,9 +279,8 @@ function curve_cost(
 ) where {U <: VariableType, F <: AbstractDeviceFormulation}
     sense = offer_sense(container, d, cost, U, F)
     curve = get_offer_curves(sense, cost)
-    return IOM.CurveCost(
-        sense, curve, units_scaling_multiplier(container, d, curve),
-        _offer_vom_rate(container, d, cost, F))
+    scale = units_scaling_multiplier(container, d, curve)
+    return IOM.CurveCost(sense, curve, scale, _vom_rate(curve, scale))
 end
 
 # A plain time series PWL CostCurve is a curve of blocks. The parameter step rejects the
