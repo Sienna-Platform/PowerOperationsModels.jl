@@ -638,7 +638,10 @@ function _add_reserves_variable_cost_to_objective!(
     if !_ordc_is_ts(component)
         _validate_pwl_cost_curve(dir, component, PSY.get_variable(component))
     end
-    add_pwl_cost_term!(dir, container, component, T, U)
+    curve = get_pwl_cost_curve(dir, component)
+    add_pwl_cost_term!(
+        dir, container, component, T, U, curve,
+        units_scaling_multiplier(container, component, curve))
     return
 end
 

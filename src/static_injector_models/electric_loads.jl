@@ -1070,9 +1070,11 @@ function add_variable_cost!(
     devices::Vector{T},
     ::Type{V},
 ) where {T <: PSY.ShiftablePowerLoad, U <: ShiftUpActivePowerVariable, V <: PowerLoadShift}
-    for d in devices
-        op_cost_data = PSY.get_operation_cost(d)
-        add_variable_cost_to_objective!(container, U, d, op_cost_data, V)
+    IOM.add_curve_cost!(
+        container, U, devices, V; multiplier = objective_function_multiplier(U, V),
+    ) do d
+        cost = curve_cost(container, d, PSY.get_operation_cost(d), U, V)
+        return IOM.CurveCost(cost.sense, cost.curve, cost.scale, 0.0)
     end
     return
 end

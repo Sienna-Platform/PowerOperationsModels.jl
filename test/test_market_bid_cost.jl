@@ -44,8 +44,8 @@ _decr_mbc(initial_input::Float64, xs::Vector{Float64}, slopes::Vector{Float64}) 
     add_jump_var!(
         container, IOM.ActivePowerVariable, PSY.InterruptiblePowerLoad, _LOAD_NAME, 1)
 
-    POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerVariable, load, cost, POM.PowerLoadDispatch)
+    POM.add_variable_cost!(
+        container, IOM.ActivePowerVariable, [load], POM.PowerLoadDispatch)
 
     # Decremental sign = -1, dt = 1 hr, SYSTEM_BASE ⇒ coefficient == -slope.
     @test pwl_delta_coefs(
@@ -70,8 +70,8 @@ end
     add_jump_var!(
         container, IOM.ActivePowerVariable, PSY.InterruptiblePowerLoad, _LOAD_NAME, 1)
 
-    POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerVariable, load, cost, POM.PowerLoadDispatch)
+    POM.add_variable_cost!(
+        container, IOM.ActivePowerVariable, [load], POM.PowerLoadDispatch)
 
     @test pwl_delta_coefs(
         container, POM.DecrementalOffer(), PSY.InterruptiblePowerLoad, _LOAD_NAME, 1,
@@ -104,8 +104,8 @@ end
         slopes_mat, breakpoints_mat, 1:2;
         dir = POM.DecrementalOffer())
 
-    POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerVariable, load, cost, POM.PowerLoadDispatch)
+    POM.add_variable_cost!(
+        container, IOM.ActivePowerVariable, [load], POM.PowerLoadDispatch)
 
     variant = IOM.get_variant_terms(IOM.get_objective_expression(container))
     pwl = IOM.get_variable(
@@ -134,7 +134,7 @@ end
     add_jump_var!(
         container, IOM.OnVariable, PSY.InterruptiblePowerLoad, _LOAD_NAME, 1)
 
-    IOM.add_variable_cost!(
+    POM.add_variable_cost!(
         container, IOM.ActivePowerVariable, devs, POM.PowerLoadInterruption)
     POM.add_proportional_cost!(
         container, IOM.OnVariable, devs, POM.PowerLoadInterruption)
@@ -175,7 +175,7 @@ end
         container, POM.DecrementalCostAtMinParameter, PSY.InterruptiblePowerLoad,
         [_LOAD_NAME], 1:2, reshape([2.5, 4.5], 1, 2))
 
-    IOM.add_variable_cost!(
+    POM.add_variable_cost!(
         container, IOM.ActivePowerVariable, devs, POM.PowerLoadInterruption)
     POM.add_proportional_cost!(
         container, IOM.OnVariable, devs, POM.PowerLoadInterruption)
@@ -211,8 +211,8 @@ end
     add_jump_var!(
         container, IOM.ActivePowerVariable, PSY.InterruptiblePowerLoad, _LOAD_NAME, 1)
 
-    @test_throws ArgumentError POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerVariable, load, cost, POM.PowerLoadDispatch)
+    @test_throws ArgumentError POM.add_variable_cost!(
+        container, IOM.ActivePowerVariable, [load], POM.PowerLoadDispatch)
 end
 
 @testset "ThermalStandard + ThermalBasicUnitCommitment + static MBC" begin
@@ -236,7 +236,7 @@ end
         add_jump_var!(container, V, PSY.ThermalStandard, _THERMAL_NAME, 1)
     end
 
-    IOM.add_variable_cost!(
+    POM.add_variable_cost!(
         container, IOM.ActivePowerVariable, devs, POM.ThermalBasicUnitCommitment)
     POM.add_start_up_cost!(
         container, IOM.StartVariable, devs, POM.ThermalBasicUnitCommitment)
@@ -295,7 +295,7 @@ end
         container, IOM.ShutdownCostParameter, PSY.ThermalStandard,
         [_THERMAL_NAME], 1:2, reshape([30.0, 45.0], 1, 2))
 
-    IOM.add_variable_cost!(
+    POM.add_variable_cost!(
         container, IOM.ActivePowerVariable, devs, POM.ThermalBasicUnitCommitment)
     POM.add_start_up_cost!(
         container, IOM.StartVariable, devs, POM.ThermalBasicUnitCommitment)
@@ -385,7 +385,7 @@ end
         (POM.ThermalDispatchNoMin, 0.0),
     )
         container, devs = _dispatch_container(_thermal_offer(x1), F)
-        IOM.add_variable_cost!(container, IOM.ActivePowerVariable, devs, F)
+        POM.add_variable_cost!(container, IOM.ActivePowerVariable, devs, F)
         @test pwl_delta_coefs(
             container, POM.IncrementalOffer(), PSY.ThermalStandard, _THERMAL_NAME, 1,
         ) ≈ [3.0, 7.0]
@@ -405,7 +405,7 @@ end
 
 @testset "ThermalDispatchNoMin rejects offers starting above zero" begin
     container, devs = _dispatch_container(_thermal_offer(0.1), POM.ThermalDispatchNoMin)
-    @test_throws "It must start at 0.0" IOM.add_variable_cost!(
+    @test_throws "It must start at 0.0" POM.add_variable_cost!(
         container, IOM.ActivePowerVariable, devs, POM.ThermalDispatchNoMin)
 
     # Time-series offers are checked per step: only t = 2 starts above zero.
@@ -417,7 +417,7 @@ end
         reshape([[0.0, 0.5, 1.0], [0.2, 0.5, 1.0]], 1, 2),
         1:2;
         dir = POM.IncrementalOffer())
-    @test_throws "It must start at 0.0" IOM.add_variable_cost!(
+    @test_throws "It must start at 0.0" POM.add_variable_cost!(
         container, IOM.ActivePowerVariable, devs, POM.ThermalDispatchNoMin)
 end
 
@@ -760,7 +760,8 @@ end
     container = build_test_container(sys, 1:1)
     for V in (IOM.ActivePowerOutVariable, IOM.ActivePowerInVariable)
         add_jump_var!(container, V, PSY.EnergyReservoirStorage, "storage1", 1)
-        POM.add_variable_cost_to_objective!(container, V, storage, cost, F)
+        POM.add_variable_cost!(
+            container, V, [storage], F)
     end
     for sense in (inc, dec)
         _check_priced_variable(container, sense, PSY.EnergyReservoirStorage, F, "storage1")
@@ -778,7 +779,8 @@ end
     container = build_test_container(sys, 1:1)
     for V in (IOM.ActivePowerOutVariable, IOM.ActivePowerInVariable)
         add_jump_var!(container, V, PSY.Source, "source1", 1)
-        POM.add_variable_cost_to_objective!(container, V, source, cost, F)
+        POM.add_variable_cost!(
+            container, V, [source], F)
     end
     for sense in (inc, dec)
         _check_priced_variable(container, sense, PSY.Source, F, "source1")

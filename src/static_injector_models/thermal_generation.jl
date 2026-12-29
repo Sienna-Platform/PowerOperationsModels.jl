@@ -485,7 +485,7 @@ function _min_power_series(
     d::PSY.ThermalGen,
 ) where {F <: Union{AbstractCompactUnitCommitment, ThermalCompactDispatch}}
     pmin = min_active_power_values(container, d)
-    status = _compact_on_status(container, d, F)
+    status = IOM.get_on_status_row(container, F, d; commitment_first = true)
     terms = Vector{JuMP.AffExpr}(undef, length(pmin))
     for t in eachindex(pmin)
         terms[t] = JuMP.AffExpr(0.0)
@@ -2218,83 +2218,57 @@ function zero_output_value(data::PSY.PiecewiseLinearData)
     return first(PSY.get_y_coords(data)) - first(PSY.get_slopes(data)) * x_first
 end
 
-"""
-Add PWL cost terms for ThermalDispatchNoMin formulation.
-Rejects non-convex or negative-slope PWL data since ThermalDispatchNoMin
-cannot use SOS-2 formulations.
-"""
-function IOM.add_pwl_term_lambda!(
-    container::IOM.OptimizationContainer,
-    component::T,
-    cost_function::Union{
+# `ThermalDispatchNoMin` lets the power reach zero, so its point curve starts at zero output.
+# It cannot use SOS2: the curve must be convex and must not decrease.
+function _priced_curve(
+    ::Type{ThermalDispatchNoMin},
+    d::PSY.ThermalGen,
+    curve::Union{
         PSY.CostCurve{PSY.PiecewisePointCurve},
         PSY.EnergyInputCurve{PSY.PiecewisePointCurve},
     },
-    ::Type{U},
-    ::Type{V},
-    units_scaling_multiplier::Float64,
-) where {T <: PSY.ThermalGen, U <: IOM.VariableType, V <: ThermalDispatchNoMin}
-    name = PSY.get_name(component)
-    value_curve = PSY.get_value_curve(cost_function)
-    cost_component = PSY.get_function_data(value_curve)
+    scale::Float64,
+)
     data = IOM.get_piecewise_pointcurve_per_system_unit(
-        cost_component,
-        units_scaling_multiplier,
-    )
-    @debug "PWL cost function detected for device $(name) using $V"
+        PSY.get_function_data(PSY.get_value_curve(curve)), scale)
+    # A curve with only zero costs adds nothing to the model.
+    iszero(PSY.get_y_coords(data)) && return (curve, scale)
+    name = PSY.get_name(d)
     slopes = PSY.get_slopes(data)
     if any(slopes .< 0) || !PSY.is_convex(data)
         throw(
             IS.InvalidValue(
-                "The PWL cost data provided for generator $(name) is not compatible with $U.",
+                "The PWL cost data provided for generator $(name) is not compatible with $ThermalDispatchNoMin.",
             ),
         )
     end
-
-    # Compact PWL data does not exist anymore
-    x_coords = PSY.get_x_coords(data)
-    if x_coords[1] != 0.0
-        y_coords = PSY.get_y_coords(data)
-        x_first = round(x_coords[1]; digits = 3)
-        y_first = round(y_coords[1]; digits = 3)
-        slope_first = round(slopes[1]; digits = 3)
+    if !iszero(first(PSY.get_x_coords(data)))
+        x_first = round(first(PSY.get_x_coords(data)); digits = 3)
+        y_first = round(first(PSY.get_y_coords(data)); digits = 3)
+        slope_first = round(first(slopes); digits = 3)
         y_zero = round(zero_output_value(data); digits = 3)
         @warn(
             "PWL has no 0.0 intercept for generator $(name). First point is given at (x = $(x_first), y = $(y_first)). Adding a first intercept at (x = 0.0, y = $(y_zero)) to have equal initial slope $(slope_first)"
         )
     end
-    data = pwl_breakpoints(data, name, V)
+    breakpoints = pwl_breakpoints(data, name, ThermalDispatchNoMin)
+    return (create_temporary_cost_function_in_system_per_unit(curve, breakpoints), 1.0)
+end
 
-    time_steps = IOM.get_time_steps(container)
-    pwl_cost_expressions = Vector{JuMP.AffExpr}(undef, time_steps[end])
-    break_points = PSY.get_x_coords(data)
-    sos_val = IOM._get_sos_value(container, V, component)
-    temp_cost_function =
-        create_temporary_cost_function_in_system_per_unit(cost_function, data)
-    for t in time_steps
-        IOM.add_pwl_variables_lambda!(container, T, name, t, data)
-        power_var = IOM.get_variable(container, U, T)[name, t]
-        IOM._add_pwl_constraint_standard!(
-            container,
-            component,
-            break_points,
-            sos_val,
-            t,
-            power_var,
-        )
-        pwl_cost =
-            IOM.get_pwl_cost_expression_lambda(
-                container,
-                component,
-                t,
-                temp_cost_function,
-                U,
-                V,
-                1.0, # `temp_cost_function` is on the system base
-            )
-        pwl_cost_expressions[t] = pwl_cost
-    end
-    return pwl_cost_expressions
+# An incremental or average rate curve of the cost is priced as its points.
+function _priced_curve(
+    F::Type{ThermalDispatchNoMin},
+    d::PSY.ThermalGen,
+    curve::Union{
+        PSY.CostCurve{PSY.PiecewiseIncrementalCurve},
+        PSY.CostCurve{PSY.PiecewiseAverageCurve},
+        PSY.EnergyInputCurve{PSY.PiecewiseIncrementalCurve},
+        PSY.EnergyInputCurve{PSY.PiecewiseAverageCurve},
+    },
+    scale::Float64,
+)
+    points = IS.InputOutputCurve(IS.get_value_curve(curve))
+    return _priced_curve(F, d, IOM._rebuild_with_value_curve(curve, points), scale)
 end
 
 """

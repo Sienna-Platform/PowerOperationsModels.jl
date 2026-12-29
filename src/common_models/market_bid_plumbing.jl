@@ -60,38 +60,7 @@ function _get_pwl_data(
     )
 end
 
-"""
-    add_pwl_cost_term!(dir, container, component, ::Type{V}, ::Type{F})
-
-Add the piecewise linear offer cost of `component` for each time step. `V` is the type of
-the priced variable and `F` is the formulation type. The function reads the curve that
-`get_pwl_cost_curve` returns for `dir`, computes the units scaling multiplier of the curve,
-and calls the IOM driver.
-"""
-function add_pwl_cost_term!(
-    dir::OfferDirection,
-    container::OptimizationContainer,
-    component::PSY.Component,
-    ::Type{V},
-    ::Type{F},
-) where {
-    V <: VariableType,
-    F <: Union{AbstractDeviceFormulation, AbstractServiceFormulation},
-}
-    curve = get_pwl_cost_curve(dir, component)
-    add_pwl_cost_term!(
-        dir,
-        container,
-        component,
-        V,
-        F,
-        curve,
-        units_scaling_multiplier(container, component, curve),
-    )
-    return
-end
-
-# direction and cost curve (needed for VOM code path):
+# The offer curve of one side of a cost.
 get_offer_curves(::DecrementalOffer, op_cost::PSY.OfferCurveCost) =
     get_input_offer_curves(op_cost)
 get_offer_curves(::IncrementalOffer, op_cost::PSY.OfferCurveCost) =
@@ -573,51 +542,43 @@ function process_cost_parameters!(
 end
 
 #################################################################################
-# Section 11: Static PSY.OfferCurveCost objective entry points
+# Section 11: The side and the VOM cost of an offer
 #################################################################################
 
-function IOM.add_variable_cost_to_objective!(
+# The offer sense that prices `U`. Most formulations only offer supply.
+function offer_sense(
     container::OptimizationContainer,
-    ::Type{T},
-    component::PSY.Component,
-    cost_function::PSY.OfferCurveCost,
-    ::Type{U},
-) where {T <: VariableType, U <: AbstractDeviceFormulation}
-    component_name = IS.get_name(component)
-    @debug "Market Bid" _group = LOG_GROUP_COST_FUNCTIONS component_name
-    # Build-context form, as above: presence-only would reject the inert series a one-sided
-    # bid stores on its unoffered side.
-    if IOM.is_nontrivial_curve(
-        container,
-        component,
-        get_input_offer_curves(cost_function),
-    )
+    d::PSY.Component,
+    cost::PSY.OfferCurveCost,
+    ::Type{<:VariableType},
+    ::Type{<:AbstractDeviceFormulation},
+)
+    # The build-context predicate reads a time series curve: a one-sided bid can store an
+    # inert series on its other side.
+    if IOM.is_nontrivial_curve(container, d, get_input_offer_curves(cost))
         throw(
             ArgumentError(
-                "Component $(component_name) is not allowed to participate as a demand.",
+                "Component $(PSY.get_name(d)) is not allowed to participate as a demand.",
             ),
         )
     end
-    add_pwl_cost_term!(IncrementalOffer(), container, component, T, U)
-    return
+    return IncrementalOffer()
 end
 
 # Default: most formulations use incremental offers
 _vom_offer_direction(::Type{<:AbstractDeviceFormulation}) = IncrementalOffer()
 
-function add_vom_cost_to_objective!(
+function _offer_vom_rate(
     container::OptimizationContainer,
-    ::Type{T},
-    component::PSY.Component,
-    op_cost::PSY.OfferCurveCost,
-    ::Type{U},
-) where {T <: VariableType, U <: AbstractDeviceFormulation}
-    dir = _vom_offer_direction(U)
-    cost_curves = get_offer_curves(dir, op_cost)
-    if IOM.is_time_variant(cost_curves)
-        @warn "$(typeof(dir)) curves are time variant, there is no VOM cost source. Skipping VOM cost."
-        return
+    d::PSY.Component,
+    cost::PSY.OfferCurveCost,
+    ::Type{F},
+) where {F <: AbstractDeviceFormulation}
+    direction = _vom_offer_direction(F)
+    curve = get_offer_curves(direction, cost)
+    if IOM.is_time_variant(curve)
+        @warn "$(typeof(direction)) curves are time variant, there is no VOM cost source. Skipping VOM cost."
+        return 0.0
     end
-    _add_vom_cost!(container, T, component, cost_curves)
-    return
+    return _vom_rate(curve, units_scaling_multiplier(container, d, curve))
 end

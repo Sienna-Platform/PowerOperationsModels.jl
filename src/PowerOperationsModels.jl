@@ -117,14 +117,10 @@ import InfrastructureOptimizationModels:
     get_default_time_series_names,
     # Which proportional costs are fixed
     skip_proportional_cost,
-    # variable cost
-    add_variable_cost!,
     # Network model instantiation (POM extends for concrete network formulations)
     instantiate_network_model!,
     # Parameter addition (POM provides concrete implementations)
     add_parameters!,
-    # Per-device cost hooks (IOM has error defaults, POM reads the PSY operation cost)
-    add_variable_cost_per_device!,
     # Build-pipeline extension points (IOM declares stubs, POM extends)
     calculate_aux_variable_value!,
     is_from_evaluator,
@@ -144,7 +140,6 @@ import InfrastructureOptimizationModels:
     add_cost_to_expression!,
     add_linear_ramp_constraints!,
     add_service_variables!,
-    add_proportional_cost_invariant!,
     requires_initialization,
     get_min_max_bounds,
     get_variable_cost_bounds,
@@ -160,7 +155,6 @@ import InfrastructureOptimizationModels:
 # Market bid cost: import IOM functions that POM extends with device-specific methods
 import InfrastructureOptimizationModels:
     _consider_parameter,
-    add_variable_cost_to_objective!,
     # Internal utilities used by market bid overrides and proportional_cost
     is_time_variant,
     apply_maybe_across_time_series,

@@ -43,12 +43,10 @@ _storage_mbc(inc_xs, inc_ys, dec_xs, dec_ys) = PSY.MarketBidCost(;
     add_jump_var!(
         container, IOM.ActivePowerInVariable, PSY.EnergyReservoirStorage, "storage1", 1)
 
-    POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerOutVariable, storage, cost,
-        POM.StorageDispatchWithReserves)
-    POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerInVariable, storage, cost,
-        POM.StorageDispatchWithReserves)
+    POM.add_variable_cost!(
+        container, IOM.ActivePowerOutVariable, [storage], POM.StorageDispatchWithReserves)
+    POM.add_variable_cost!(
+        container, IOM.ActivePowerInVariable, [storage], POM.StorageDispatchWithReserves)
 
     # Discharge side: IncrementalOffer sign = +1, dt = 1 hr, SYSTEM_BASE => coefficient == slope.
     @test pwl_delta_coefs(
@@ -90,12 +88,10 @@ end
     add_jump_var!(
         container, IOM.ActivePowerInVariable, PSY.EnergyReservoirStorage, "storage1", 1)
 
-    POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerOutVariable, storage, cost,
-        POM.StorageDispatchWithReserves)
-    POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerInVariable, storage, cost,
-        POM.StorageDispatchWithReserves)
+    POM.add_variable_cost!(
+        container, IOM.ActivePowerOutVariable, [storage], POM.StorageDispatchWithReserves)
+    POM.add_variable_cost!(
+        container, IOM.ActivePowerInVariable, [storage], POM.StorageDispatchWithReserves)
 
     # Discharge slope coefficient = +(40 × 100) × 0.25 = +1000.
     @test pwl_delta_coefs(
@@ -148,12 +144,10 @@ end
         1:2;
         dir = POM.DecrementalOffer())
 
-    POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerOutVariable, storage, cost,
-        POM.StorageDispatchWithReserves)
-    POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerInVariable, storage, cost,
-        POM.StorageDispatchWithReserves)
+    POM.add_variable_cost!(
+        container, IOM.ActivePowerOutVariable, [storage], POM.StorageDispatchWithReserves)
+    POM.add_variable_cost!(
+        container, IOM.ActivePowerInVariable, [storage], POM.StorageDispatchWithReserves)
 
     variant = IOM.get_variant_terms(IOM.get_objective_expression(container))
     incr_pwl = IOM.get_variable(
@@ -212,12 +206,10 @@ end
     add_jump_var!(
         container, IOM.ActivePowerInVariable, PSY.EnergyReservoirStorage, "storage1", 1)
 
-    POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerOutVariable, storage, cost,
-        POM.StorageDispatchWithReserves)
-    POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerInVariable, storage, cost,
-        POM.StorageDispatchWithReserves)
+    POM.add_variable_cost!(
+        container, IOM.ActivePowerOutVariable, [storage], POM.StorageDispatchWithReserves)
+    POM.add_variable_cost!(
+        container, IOM.ActivePowerInVariable, [storage], POM.StorageDispatchWithReserves)
 
     # Discharge side present.
     @test pwl_delta_coefs(
@@ -241,8 +233,8 @@ end
         storage = PSY.get_component(PSY.EnergyReservoirStorage, sys, "storage1")
         container = build_test_container(sys, 1:1)
         add_jump_var!(container, V, PSY.EnergyReservoirStorage, "storage1", 1)
-        @test_throws "It must start at 0.0" POM.add_variable_cost_to_objective!(
-            container, V, storage, cost, POM.StorageDispatchWithReserves)
+        @test_throws "It must start at 0.0" POM.add_variable_cost!(
+            container, V, [storage], POM.StorageDispatchWithReserves)
     end
 
     # Time-series offers are checked per step: only t = 2 starts above zero.
@@ -261,7 +253,6 @@ end
         reshape([[0.0, 0.25, 1.0], [0.1, 0.35, 0.8]], 1, 2),
         1:2;
         dir = POM.IncrementalOffer())
-    @test_throws "It must start at 0.0" POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerOutVariable, storage, cost,
-        POM.StorageDispatchWithReserves)
+    @test_throws "It must start at 0.0" POM.add_variable_cost!(
+        container, IOM.ActivePowerOutVariable, [storage], POM.StorageDispatchWithReserves)
 end

@@ -1033,14 +1033,8 @@ end
         _set_variable_cost!(unit, curve)
         model = _min_power_uc_model(sys; formulation = ThermalCompactUnitCommitment)
         container = IOM.get_optimization_container(model)
-        @test_throws IS.ConflictingInputsError POM.add_variable_cost_to_objective!(
-            container,
-            PowerAboveMinimumVariable,
-            unit,
-            curve,
-            ThermalCompactUnitCommitment,
-            POM.units_scaling_multiplier(container, unit, PSY.get_power_units(curve)),
-        )
+        @test_throws IS.ConflictingInputsError POM.add_variable_cost!(
+            container, PowerAboveMinimumVariable, [unit], ThermalCompactUnitCommitment)
     end
 end
 

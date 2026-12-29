@@ -405,119 +405,55 @@ function _pwl_offset_multipliers(
 end
 
 #################################################################################
-# Section 6: Source ImportExport — both incremental and decremental offers
+# Section 6: The offer sides of source, storage and load. A source and a storage offer
+# supply on their output and demand on their input. A load only offers demand.
 #################################################################################
 
-function add_variable_cost_to_objective!(
-    container::OptimizationContainer,
+offer_sense(
+    ::OptimizationContainer,
+    ::PSY.Source,
+    ::IEC_TYPES,
     ::Type{ActivePowerOutVariable},
-    component::PSY.Source,
-    cost_function::IEC_TYPES,
     ::Type{ImportExportSourceDispatch},
-)
-    IOM.is_nontrivial_curve(get_output_offer_curves(cost_function)) || return
-    add_pwl_cost_term!(
-        IncrementalOffer(),
-        container,
-        component,
-        ActivePowerOutVariable,
-        ImportExportSourceDispatch,
-    )
-    return
-end
-
-function add_variable_cost_to_objective!(
-    container::OptimizationContainer,
+) = IncrementalOffer()
+offer_sense(
+    ::OptimizationContainer,
+    ::PSY.Source,
+    ::IEC_TYPES,
     ::Type{ActivePowerInVariable},
-    component::PSY.Source,
-    cost_function::IEC_TYPES,
     ::Type{ImportExportSourceDispatch},
-)
-    IOM.is_nontrivial_curve(get_input_offer_curves(cost_function)) || return
-    add_pwl_cost_term!(
-        DecrementalOffer(),
-        container,
-        component,
-        ActivePowerInVariable,
-        ImportExportSourceDispatch,
-    )
-    return
-end
-
-#################################################################################
-# Section 6b: Storage — discharge is an incremental (supply) offer, charge is a
-# decremental (demand) offer. Certain market resources bid both sides, so the storage
-# objective (storage_models.jl `add_to_objective_function!`) calls
-# `add_variable_cost!` for ActivePowerOutVariable AND ActivePowerInVariable.
-# Mirrors the Source ImportExport pair above.
-#################################################################################
-function add_variable_cost_to_objective!(
-    container::OptimizationContainer,
+) = DecrementalOffer()
+offer_sense(
+    ::OptimizationContainer,
+    ::PSY.Storage,
+    ::PSY.OfferCurveCost,
     ::Type{ActivePowerOutVariable},
-    component::PSY.Storage,
-    cost_function::PSY.OfferCurveCost,
-    ::Type{U},
-) where {U <: AbstractStorageFormulation}
-    IOM.is_nontrivial_curve(get_output_offer_curves(cost_function)) || return
-    add_pwl_cost_term!(
-        IncrementalOffer(),
-        container,
-        component,
-        ActivePowerOutVariable,
-        U,
-    )
-    return
-end
-
-function add_variable_cost_to_objective!(
-    container::OptimizationContainer,
+    ::Type{<:AbstractStorageFormulation},
+) = IncrementalOffer()
+offer_sense(
+    ::OptimizationContainer,
+    ::PSY.Storage,
+    ::PSY.OfferCurveCost,
     ::Type{ActivePowerInVariable},
-    component::PSY.Storage,
-    cost_function::PSY.OfferCurveCost,
-    ::Type{U},
-) where {U <: AbstractStorageFormulation}
-    IOM.is_nontrivial_curve(get_input_offer_curves(cost_function)) || return
-    add_pwl_cost_term!(
-        DecrementalOffer(),
-        container,
-        component,
-        ActivePowerInVariable,
-        U,
-    )
-    return
-end
+    ::Type{<:AbstractStorageFormulation},
+) = DecrementalOffer()
 
-#################################################################################
-# Section 7: Load formulation — decremental offers only
-#################################################################################
-
-function add_variable_cost_to_objective!(
+function offer_sense(
     container::OptimizationContainer,
-    ::Type{T},
-    component::PSY.Component,
-    cost_function::PSY.OfferCurveCost,
-    ::Type{U},
-) where {T <: VariableType, U <: AbstractControllablePowerLoadFormulation}
-    component_name = PSY.get_name(component)
-    @debug "Market Bid" _group = LOG_GROUP_COST_FUNCTIONS component_name
-    # Build-context form: the 1-argument predicate is presence-only and reports every
-    # time-series-backed side as nontrivial, so it rejects the inert all-zero-span series a
-    # one-sided bid stores on its unoffered side.
-    if IOM.is_nontrivial_curve(container, component, get_output_offer_curves(cost_function))
+    d::PSY.Component,
+    cost::PSY.OfferCurveCost,
+    ::Type{<:VariableType},
+    ::Type{<:AbstractControllablePowerLoadFormulation},
+)
+    # See the generic method for why this predicate reads the series.
+    if IOM.is_nontrivial_curve(container, d, get_output_offer_curves(cost))
         throw(
             ArgumentError(
-                "Component $(component_name) is not allowed to participate as a supply.",
+                "Component $(PSY.get_name(d)) is not allowed to participate as a supply.",
             ),
         )
     end
-    add_pwl_cost_term!(
-        DecrementalOffer(),
-        container,
-        component,
-        T,
-        U,
-    )
-    return
+    return DecrementalOffer()
 end
 
 _vom_offer_direction(::Type{<:AbstractControllablePowerLoadFormulation}) =

@@ -17,6 +17,13 @@ struct DecrementalOffer <: OfferDirection end
 "Cost sense of a plain time series `CostCurve` that is not an offer. The cost enters the objective with a positive sign."
 struct CostCurveSense <: IOM.AbstractPiecewiseLinearCostSense end
 
+"The sense of a hydro cost curve: it does not price the input at zero output."
+struct HydroCostSense <: IOM.AbstractDirectCostSense end
+IOM.prices_input_at_zero(::HydroCostSense) = false
+
+# The VOM cost of an offer prices only the variable.
+IOM.prices_vom_below_minimum(::OfferDirection) = false
+
 Base.string(::IncrementalOffer) = "incremental"
 Base.string(::DecrementalOffer) = "decremental"
 Base.string(::CostCurveSense) = "plain"

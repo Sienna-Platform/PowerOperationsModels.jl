@@ -368,6 +368,39 @@ end
     end
 end
 
+@testset "ThermalDispatchNoMin: a point curve with only zero costs adds only the VOM cost" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
+    curve = PSY.CostCurve(
+        PSY.PiecewisePointCurve([(10.0, 0.0), (50.0, 0.0), (100.0, 0.0)]),
+        PSY.NU,
+        PSY.LinearCurve(2.0),
+    )
+    for unit in get_components(PSY.ThermalStandard, sys)
+        PSY.set_operation_cost!(unit, _static_cost(curve))
+    end
+    template = get_thermal_dispatch_template_network()
+    set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
+    model = DecisionModel(
+        template, sys; optimizer = HiGHS_optimizer, initialize_model = false)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    @test !IOM.has_container_key(
+        container, IOM.PiecewiseLinearCostVariable, ThermalStandard)
+    @test !IOM.has_container_key(
+        container, IOM.PiecewiseLinearCostConstraint, ThermalStandard)
+    @test !IOM.has_container_key(
+        container, IOM.PiecewiseLinearCostNormalizationConstraint, ThermalStandard)
+    power = IOM.get_variable(container, ActivePowerVariable, ThermalStandard)
+    vom = IOM.get_expression(container, VOMCostExpression, ThermalStandard)
+    objective = JuMP.objective_function(IOM.get_jump_model(container))
+    # 2 USD/MWh on a system base of 100 MW for 1 h.
+    for name in axes(power, 1), t in IOM.get_time_steps(container)
+        @test JuMP.coefficient(vom[name, t], power[name, t]) ≈ 200.0
+        @test JuMP.coefficient(objective, power[name, t]) ≈ 200.0
+    end
+end
+
 @testset "No-load fuel of a quadratic curve is booked and paid under dispatch" begin
     with, without = (
         _no_load_container(ThermalStandardDispatch, PSY.QuadraticCurve(0.05, 1.0, c);
