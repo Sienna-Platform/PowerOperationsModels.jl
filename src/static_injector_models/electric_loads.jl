@@ -11,11 +11,13 @@ get_variable_upper_bound(::Type{ActivePowerVariable}, d::PSY.ElectricLoad, ::Typ
 
 ########################### ReactivePowerVariable, ElectricLoad ####################################
 
+_max_reactive_power(d::PSY.ElectricLoad) = PSY.get_max_reactive_power(d, u"SU")
+
 get_variable_binary(::Type{ReactivePowerVariable}, ::Type{<:PSY.ElectricLoad}, ::Type{<:AbstractLoadFormulation}) = false
 
 # A capacitive load has a negative max_reactive_power: the range is [q_max, 0].
-get_variable_lower_bound(::Type{ReactivePowerVariable}, d::PSY.ElectricLoad, ::Type{<:AbstractLoadFormulation}) = min(0.0, PSY.get_max_reactive_power(d, u"SU"))
-get_variable_upper_bound(::Type{ReactivePowerVariable}, d::PSY.ElectricLoad, ::Type{<:AbstractLoadFormulation}) = max(0.0, PSY.get_max_reactive_power(d, u"SU"))
+get_variable_lower_bound(::Type{ReactivePowerVariable}, d::PSY.ElectricLoad, ::Type{<:AbstractLoadFormulation}) = min(0.0, _max_reactive_power(d))
+get_variable_upper_bound(::Type{ReactivePowerVariable}, d::PSY.ElectricLoad, ::Type{<:AbstractLoadFormulation}) = max(0.0, _max_reactive_power(d))
 
 ########################### ReactivePowerVariable, ElectricLoad ####################################
 
@@ -32,7 +34,7 @@ get_multiplier_value(::Type{<:TimeSeriesParameter}, ::PSY.ElectricLoad, ::Type{S
 
 # The value a load without a series takes at a fraction of 1.0 (see `_add_load_ts_parameter_to_balance!`).
 _unscheduled_load_multiplier(::Type{<:TimeSeriesParameter}, d::PSY.ElectricLoad, ::Type{StaticPowerLoad}) = -1*PSY.get_max_active_power(d, u"SU")
-_unscheduled_load_multiplier(::Type{ReactivePowerTimeSeriesParameter}, d::PSY.ElectricLoad, ::Type{StaticPowerLoad}) = -1*PSY.get_max_reactive_power(d, u"SU")
+_unscheduled_load_multiplier(::Type{ReactivePowerTimeSeriesParameter}, d::PSY.ElectricLoad, ::Type{StaticPowerLoad}) = -1*_max_reactive_power(d)
 _unscheduled_load_multiplier(::Type{<:TimeSeriesParameter}, d::PSY.ElectricLoad, ::Type{<:AbstractControllablePowerLoadFormulation}) = PSY.get_max_active_power(d, u"SU")
 
 function _load_reactive_to_active_ratio(d::PSY.ElectricLoad)
@@ -43,7 +45,7 @@ function _load_reactive_to_active_ratio(d::PSY.ElectricLoad)
             "reactive-to-active power ratio is undefined.",
         )
     end
-    return PSY.get_max_reactive_power(d, u"SU") / max_active
+    return _max_reactive_power(d) / max_active
 end
 
 ########################### ActivePowerVariable lower bound, PowerLoadDispatch ####################################
@@ -256,7 +258,7 @@ end
 function _controllable_load_q_to_p(d::PSY.ElectricLoad)
     p_max = PSY.get_max_active_power(d, u"SU")
     iszero(p_max) && return 0.0
-    return PSY.get_max_reactive_power(d, u"SU") / p_max
+    return _max_reactive_power(d) / p_max
 end
 
 # True when a static load maps a series of its own for reactive power.

@@ -1511,3 +1511,59 @@ end
         end
     end
 end
+
+function _interruptible_standard_load_system()
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"))
+    load = get_component(PowerLoad, sys, "Bus2")
+    zip_load = InterruptibleStandardLoad(;
+        name = "zip_bus2",
+        available = true,
+        bus = PSY.get_bus(load),
+        base_power = 200.0,
+        operation_cost = LoadCost(;
+            variable_operation_cost = CostCurve(LinearCurve(30.0)), fixed = 0.0),
+        max_constant_active_power = 0.5,
+        max_impedance_active_power = 0.3,
+        max_current_active_power = 0.2,
+        max_constant_reactive_power = 0.1,
+        max_impedance_reactive_power = 0.06,
+        max_current_reactive_power = 0.04,
+        input_basis = u"CU",
+    )
+    add_component!(sys, zip_load)
+    copy_time_series!(zip_load, load)
+    return sys
+end
+
+@testset "A controllable InterruptibleStandardLoad builds on AC networks" begin
+    sys = _interruptible_standard_load_system()
+    for F in (PowerLoadDispatch, PowerLoadInterruption), network in (ACPNetwork, ACRNetwork)
+        model = DecisionModel(MockOperationProblem, network, sys)
+        mock_construct_device!(
+            model, DeviceModel(InterruptibleStandardLoad, F); add_event_model = true,
+            built_for_recurrent_solves = true)
+        container = IOM.get_optimization_container(model)
+        p = IOM.get_variable(container, ActivePowerVariable, InterruptibleStandardLoad)
+        q = IOM.get_variable(container, ReactivePowerVariable, InterruptibleStandardLoad)
+        row = IOM.get_constraint(
+            container, ReactivePowerVariableLimitsConstraint, InterruptibleStandardLoad,
+        )
+        outage = IOM.get_constraint(
+            container, ReactivePowerOutageConstraint, InterruptibleStandardLoad, "ub")
+        for t in 1:24
+            # Component base 200 MVA, system base 100 MVA: q_max = 2 * (0.1 + 0.06 + 0.04) = 0.4,
+            # p_max = 2 * (0.5 + 0.3 + 0.2) = 2.0, q / p = 0.2.
+            @test JuMP.lower_bound(q["zip_bus2", t]) == 0.0
+            @test JuMP.upper_bound(q["zip_bus2", t]) ≈ 0.4
+            @test JuMP.normalized_coefficient(row["zip_bus2", t], p["zip_bus2", t]) ≈ -0.2
+        end
+        status = IOM.get_parameter_array(
+            container, AvailableStatusParameter, InterruptibleStandardLoad)
+        @test length(outage) == 24
+        for t in 1:24
+            # q^2 <= 0.4^2 * status
+            row_func = JuMP.constraint_object(outage["zip_bus2", t]).func
+            @test JuMP.coefficient(row_func, status["zip_bus2", t]) ≈ -0.16
+        end
+    end
+end

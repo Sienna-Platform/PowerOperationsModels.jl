@@ -66,13 +66,7 @@ function split_zip_value(
 end
 
 # PSY has no `get_max_reactive_power` for these loads.
-function _unscheduled_load_multiplier(
-    ::Type{ReactivePowerTimeSeriesParameter},
-    d::ZipLoad,
-    ::Type{StaticPowerLoad},
-)
-    return -sum(zip_load_parts(ReactivePowerTimeSeriesParameter, d))
-end
+_max_reactive_power(d::ZipLoad) = sum(zip_load_parts(ReactivePowerTimeSeriesParameter, d))
 
 _static_active_power(d::ZipLoad) = sum(zip_load_parts(ActivePowerTimeSeriesParameter, d))
 
