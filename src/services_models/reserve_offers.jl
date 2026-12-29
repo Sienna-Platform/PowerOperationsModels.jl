@@ -24,6 +24,21 @@ IOM.get_block_constraint(::ReserveOffer) = ReserveOfferLinkingConstraint
 IOM.get_block_width_constraint(::Type{ReserveOfferLinkingConstraint}) =
     ReserveOfferBlockWidthConstraint
 IOM.get_objective_sign(::ReserveOffer) = IOM.OBJECTIVE_FUNCTION_POSITIVE
+expected_curvature(::ReserveOffer) = "convex"
+
+function throw_pwl_curvature_error(
+    sense::ReserveOffer,
+    component::PSY.Component,
+    suffix::String,
+)
+    throw(
+        ArgumentError(
+            "Reserve offer curve of $(nameof(typeof(component))) " *
+            "$(PSY.get_name(component)) for $(sense.service_name) " *
+            "is non-$(expected_curvature(sense))$suffix",
+        ),
+    )
+end
 
 IOM.get_pwl_block_key(sense::ReserveOffer, name::String, k::Int, t::Int) =
     (sense.service_name, name, k, t)
@@ -72,19 +87,9 @@ function _reserve_offer_series(
     service_name = IS.get_name(get_metadata(series))
     # Read through the container's reader. `get_services_bid` reads only forecast rows, and
     # it also matches the DeterministicSingleTimeSeries rows that a model ignores.
-    offers = read_model_window!(container, series)
-    curves = IS.PiecewiseStepData[]
-    for (t, data) in enumerate(offers)
-        if !IOM.validate_pwl_cost_data(ReserveOffer(service_name), data)
-            throw(
-                ArgumentError(
-                    "Reserve offer curve of $(nameof(typeof(d))) $(PSY.get_name(d)) for " *
-                    "$(service_name) is non-convex at time step $t",
-                ),
-            )
-        end
-        push!(curves, data)
-    end
+    curves =
+        collect(IS.PiecewiseStepData, read_model_window!(container, series))
+    validate_pwl_cost_series(ReserveOffer(service_name), d, curves)
     return curves
 end
 

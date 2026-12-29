@@ -499,7 +499,7 @@ function _initial_cost_parameter_values(
     series::ModelSeries,
 ) where {T <: AbstractPiecewiseLinearBreakpointParameter}
     values = read_model_window!(container, series)
-    _validate_pwl_cost_series(get_pwl_cost_sense(T), get_owner(series), values)
+    validate_pwl_cost_series(get_pwl_cost_sense(T), get_owner(series), values)
     return values
 end
 

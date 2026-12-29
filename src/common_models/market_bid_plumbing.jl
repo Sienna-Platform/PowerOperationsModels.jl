@@ -266,8 +266,14 @@ function _validate_pwl_cost_curve(
     return
 end
 
-# One curve for each time step. The error names the first step with a wrong curvature.
-function _validate_pwl_cost_series(
+"""
+    validate_pwl_cost_series(dir, component, series)
+
+Check that each curve in `series` has the curvature that the objective needs for `dir`.
+`series` has one curve for each time step. Throw `ArgumentError` for the first time step
+with a wrong curvature.
+"""
+function validate_pwl_cost_series(
     dir::IOM.AbstractPiecewiseLinearCostSense,
     component::PSY.Component,
     series::AbstractVector{IS.PiecewiseStepData},

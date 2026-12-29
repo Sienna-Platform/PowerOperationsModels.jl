@@ -949,6 +949,8 @@ export IncrementalOffer
 export DecrementalOffer
 export CostCurveSense
 export get_pwl_cost_sense
+export ReserveOffer
+export validate_pwl_cost_series
 export IncrementalCostAtMinParameter
 export DecrementalCostAtMinParameter
 export IncrementalPiecewiseLinearSlopeParameter

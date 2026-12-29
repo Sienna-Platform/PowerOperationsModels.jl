@@ -891,11 +891,11 @@ end
     # A time series curve has one curve for each time step. The error names the step.
     convex = PSY.PiecewiseStepData([0.0, 0.5, 1.0], rising)
     concave = PSY.PiecewiseStepData([0.0, 0.5, 1.0], falling)
-    @test_throws "is non-convex at time step 2" POM._validate_pwl_cost_series(
+    @test_throws "is non-convex at time step 2" POM.validate_pwl_cost_series(
         POM.IncrementalOffer(), thermal, [convex, concave])
-    @test_throws "is non-concave at time step 1" POM._validate_pwl_cost_series(
+    @test_throws "is non-concave at time step 1" POM.validate_pwl_cost_series(
         POM.DecrementalOffer(), load, [convex, concave])
     @test isnothing(
-        POM._validate_pwl_cost_series(POM.IncrementalOffer(), thermal, [convex, convex]),
+        POM.validate_pwl_cost_series(POM.IncrementalOffer(), thermal, [convex, convex]),
     )
 end
