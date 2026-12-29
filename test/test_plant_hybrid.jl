@@ -662,8 +662,9 @@ end
     PSY.add_time_series!(sys, load,
         PSY.NonSequentialTimeSeries("max_active_power", IS.get_data(static)))
     template = _plant_template(POM.CopperPlateNetwork, sys; reserves = false)
-    @test_throws ["Clark: series max_active_power. The model reads"] POM.DecisionModel(
-        template, sys; optimizer = _PLANT_EXACT, horizon = _PLANT_HORIZON)
+    @test_throws ["Clark: series max_active_power. The model reads"] _build_model!(
+        POM.DecisionModel(
+            template, sys; optimizer = _PLANT_EXACT, horizon = _PLANT_HORIZON))
 end
 
 @testset "An outage event on a load member is refused at build" begin

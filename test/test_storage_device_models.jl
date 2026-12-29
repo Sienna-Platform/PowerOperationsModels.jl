@@ -1184,8 +1184,19 @@ end
         ),
     )
     set_device_model!(template, RenewableDispatch, FixedOutput)
-    @test_throws ["Bat2: series storage_target. The model reads"] DecisionModel(
-        template, sys)
+    @test_throws ["Bat2: series storage_target. The model reads"] _build_model!(
+        DecisionModel(template, sys))
+    # Without an energy target, the model does not read the series.
+    set_device_model!(
+        template,
+        DeviceModel(
+            EnergyReservoirStorage,
+            StorageDispatchWithReserves;
+            attributes = Dict{String, Any}("energy_target" => false),
+        ),
+    )
+    @test _build_for_log(DecisionModel(template, sys; optimizer = HiGHS_optimizer)) ==
+          IOM.ModelBuildStatus.BUILT
 end
 
 @testset "Test Storage Cycling Limits without Reserves" begin
@@ -1706,5 +1717,5 @@ end
     end
     @test build!(model(false); output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
-    @test_throws IS.ConflictingInputsError model(true)
+    @test_throws IS.ConflictingInputsError _build_model!(model(true))
 end

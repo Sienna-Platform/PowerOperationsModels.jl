@@ -97,6 +97,10 @@ function _ol_solve!(model)
     return solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 end
 
+_ol_links_axes(c, d) = POM._links_value_axes(
+    only(IOM.find_series(c, [d], POM.RESERVE_OFFER_LINKS_TS_NAME)),
+)
+
 # A `reserve_offer_links` series for `g`, the same in every step: `rows[b]` holds block b's
 # step in each service of `products` (0: not in it).
 function _ol_add_links!(
@@ -236,12 +240,12 @@ end
     c = get_optimization_container(model)
     _ol_add_links!(sys, g, ["UP_A", "UP_B"], [[1, 1]]; axis_names = ("blocks", "product"))
     empty!(IOM.get_time_series_reader_cache(c))
-    @test_throws ArgumentError POM._links_value_axes(c, g)
+    @test_throws ArgumentError _ol_links_axes(c, g)
     sys2, g2 = _ol_system(; up = _OL_TWO_SERVICES)
     c2 = get_optimization_container(_ol_model(sys2))
     _ol_add_links!(sys2, g2, ["UP_A", "UP_B"], [[1, 1]]; resolution = Minute(30))
     empty!(IOM.get_time_series_reader_cache(c2))
-    @test_throws IS.ConflictingInputsError POM._links_value_axes(c2, g2)
+    @test_throws IS.ConflictingInputsError _ol_links_axes(c2, g2)
 
     # Product not offered and a step past the curve fail the build with the message logged.
     for (products, rows, message) in (
@@ -499,7 +503,7 @@ end
     model = _ol_model(sys; attributes = _OL_LINKED)
     c = get_optimization_container(model)
     key = IOM.ParameterKey(POM.ReserveOfferLinkParameter, ThermalStandard)
-    links = IOM.get_lhs_parameter_values(c, key, _OL_UNIT, POM._links_value_axes(c, g))
+    links = IOM.get_lhs_parameter_values(c, key, _OL_UNIT, _ol_links_axes(c, g))
     @test size(links) == (2, 2, 24)
     @test links[:, :, 1] == [1.0 1.0; 2.0 0.0]
     @test _ol_rows(c, POM.LinkedReserveOfferConstraint) == [(_OL_UNIT, 1, t) for t in 1:24]
@@ -514,7 +518,7 @@ end
     )
     c = get_optimization_container(model)
     key = IOM.ParameterKey(POM.ReserveOfferLinkParameter, ThermalStandard)
-    links = IOM.get_lhs_parameter_values(c, key, _OL_UNIT, POM._links_value_axes(c, g))
+    links = IOM.get_lhs_parameter_values(c, key, _OL_UNIT, _ol_links_axes(c, g))
     @test links[:, :, 1] == [1.0 1.0; 2.0 0.0]
     pc = IOM.get_parameters(c)[key]
     d = POM.input_series_descriptor(sys, c, key, pc)
@@ -535,7 +539,7 @@ end
     )
     c = get_optimization_container(model)
     key = IOM.ParameterKey(POM.ReserveOfferLinkParameter, ThermalStandard)
-    links = IOM.get_lhs_parameter_values(c, key, _OL_UNIT, POM._links_value_axes(c, g))
+    links = IOM.get_lhs_parameter_values(c, key, _OL_UNIT, _ol_links_axes(c, g))
     @test links[:, :, 1] == [1.0 1.0; 2.0 0.0]
     @test _ol_solve!(model)
 end
@@ -598,7 +602,7 @@ end
     c = get_optimization_container(model)
     key = IOM.ParameterKey(POM.ReserveOfferLinkParameter, PSY.InterruptiblePowerLoad)
     links = IOM.get_lhs_parameter_values(
-        c, key, PSY.get_name(il), POM._links_value_axes(c, il),
+        c, key, PSY.get_name(il), _ol_links_axes(c, il),
     )
     @test links[:, :, 1] == [1.0 1.0; 2.0 0.0]
 end

@@ -20,10 +20,6 @@ labels for active power.
 """
 const LOAD_ZONE_LOAD_TS_NAME = "max_active_power"
 
-# `DeviceModel` attribute that carries the factor bus labels of each zone, read once per
-# build and shared by the parameter axes and the factor reader.
-const FACTOR_LABELS_ATTRIBUTE = "factor_labels"
-
 # Internal formulation. It keys the multipliers and the series names of the parameters that
 # the network constructor creates for a `LoadZone`. No template uses it.
 struct LoadZoneDistribution <: AbstractDeviceFormulation end
@@ -89,35 +85,15 @@ _factor_axes_message(component) =
     "[time step, bus] matrix with value_axes = [IS.TimeSeriesAxis(\"bus\", bus numbers)]."
 
 """
-Bus-number labels of the `distribution_factor` series that `component` owns, read from its
-metadata without loading data. Call it only when `component` has that series. Errors for a second series, a layout other than one `"bus"` axis of bus numbers, or
-another resolution.
+Bus-number labels of a `distribution_factor` series, read from its metadata without loading
+data. Errors for a layout other than one `"bus"` axis of bus numbers.
 """
-function _factor_series_labels(
-    container::OptimizationContainer,
-    component::PSY.Component,
-    rows,
+_factor_series_labels(series::ModelSeries) = _check_series_layout(
+    IS.get_value_axes(get_metadata(series)),
+    ["bus"],
+    Int64,
+    _factor_axes_message(get_owner(series)),
 )
-    if length(rows) != 1
-        throw(
-            ArgumentError(
-                "$(summary(component)) carries $(length(rows)) " *
-                "$(DISTRIBUTION_FACTOR_TS_NAME) series; keep one [time step, bus] matrix.",
-            ),
-        )
-    end
-    md = only(rows)
-    return _check_series_layout(
-        IS.get_value_axes(md), ["bus"], Int64, _factor_axes_message(component),
-    )
-end
-
-_factor_series_labels(container::OptimizationContainer, component::PSY.Component) =
-    _factor_series_labels(
-        container,
-        component,
-        list_model_series_metadata(container, component, DISTRIBUTION_FACTOR_TS_NAME),
-    )
 
 # Bus by number, built once per argument-stage call: factor labels resolve through it, so
 # membership and availability never scan the system per zone.
@@ -159,16 +135,12 @@ _zone_members(members::Dict{Int, Vector{PSY.ACBus}}, zone::PSY.LoadZone) =
     get(members, IS.get_id(zone), PSY.ACBus[])
 
 """
-`_factor_series_labels`, also checking that every label is a member bus of `zone`;
-`buses` maps bus numbers to buses (`_buses_by_number`).
+`_factor_series_labels`, also checking that every label is a member bus of the zone that owns
+`series`; `buses` maps bus numbers to buses (`_buses_by_number`).
 """
-function _factor_bus_labels(
-    container::OptimizationContainer,
-    zone::PSY.LoadZone,
-    buses::Dict{Int, PSY.ACBus},
-    rows,
-)
-    labels = _factor_series_labels(container, zone, rows)
+function _factor_bus_labels(series::ModelSeries, buses::Dict{Int, PSY.ACBus})
+    zone = get_owner(series)
+    labels = _factor_series_labels(series)
     is_member = _member_test(zone)
     for bus_no in labels
         if !(haskey(buses, bus_no) && is_member(buses[bus_no]))
@@ -183,28 +155,15 @@ function _factor_bus_labels(
     return Vector{Int}(labels)
 end
 
-_factor_bus_labels(
-    container::OptimizationContainer,
-    zone::PSY.LoadZone,
-    buses::Dict{Int, PSY.ACBus},
-) = _factor_bus_labels(
-    container,
-    zone,
-    buses,
-    list_model_series_metadata(container, zone, DISTRIBUTION_FACTOR_TS_NAME),
-)
-
 # The extra parameter axis between zone and time: positions 1:n, n the most buses any
 # zone's series labels. Shorter zones are padded with zeros; position j is the j-th label of
 # that zone's own series.
 function calc_additional_axes(
-    ::OptimizationContainer,
     ::Type{DistributionFactorParameter},
-    zones::Vector{PSY.LoadZone},
-    model::DeviceModel{PSY.LoadZone, LoadZoneDistribution},
+    series::Vector{<:ModelSeries},
+    ::DeviceModel{PSY.LoadZone, LoadZoneDistribution},
 )
-    labels = get_attribute(model, FACTOR_LABELS_ATTRIBUTE)::Dict{String, Vector{Int}}
-    return (1:maximum(z -> length(labels[PSY.get_name(z)]), zones),)
+    return (1:maximum(s -> length(_factor_series_labels(s)), series),)
 end
 
 """
@@ -220,12 +179,13 @@ function get_distribution_factors(
     sys::PSY.System,
     zone::PSY.LoadZone,
 )
-    if !has_model_series(container, zone, DISTRIBUTION_FACTOR_TS_NAME)
+    series = find_series(container, [zone], DISTRIBUTION_FACTOR_TS_NAME)
+    if isempty(series)
         return _error_no_factors(zone)
     end
     buses = _buses_by_number(sys)
     return _distribution_factors(
-        container, zone, buses, _factor_bus_labels(container, zone, buses),
+        container, zone, buses, _factor_bus_labels(only(series), buses),
     )
 end
 
@@ -331,17 +291,18 @@ function _add_load_zone_load!(
     )
 end
 
-# The zones with a load series. A series that the model cannot read is an error.
-function _loaded_zones(
+# The load series of the zones that have one. A series that the model cannot read is an error.
+function _find_zone_load_series(
     container::OptimizationContainer,
     sys::PSY.System,
     network_model::NetworkModel,
 )
-    return PSY.LoadZone[
-        zone for zone in PSY.get_components(
+    zones = collect(
+        PSY.get_components(
             PSY.LoadZone, sys; subsystem_name = get_subsystem(network_model),
-        ) if has_model_series(container, zone, LOAD_ZONE_LOAD_TS_NAME)
-    ]
+        ),
+    )
+    return find_series(container, zones, LOAD_ZONE_LOAD_TS_NAME)
 end
 
 # A zone whose available members share one balance row takes its total there, with no
@@ -358,34 +319,32 @@ function _add_load_zone_load!(
     network_model::NetworkModel,
     ::NoReactivePower,
 )
-    ts_type = get_default_time_series_type(container)
-    zones = _loaded_zones(container, sys, network_model)
-    if isempty(zones)
+    load_series = _find_zone_load_series(container, sys, network_model)
+    if isempty(load_series)
         return
     end
+    zones = get_owner.(load_series)
     buses = _buses_by_number(sys)
     members = _members_by_zone(buses)
-    labels = Dict{String, Vector{Int}}()
-    for zone in zones
-        if _needs_factors(network_model, _zone_members(members, zone))
-            rows = list_model_series_metadata(container, zone, DISTRIBUTION_FACTOR_TS_NAME)
-            if !isempty(rows)
-                labels[PSY.get_name(zone)] =
-                    _factor_bus_labels(container, zone, buses, rows)
-            end
-        end
-    end
-    owners = [z for z in zones if haskey(labels, PSY.get_name(z))]
-    model = DeviceModel(
-        PSY.LoadZone,
-        LoadZoneDistribution;
-        attributes = Dict{String, Any}(FACTOR_LABELS_ATTRIBUTE => labels),
+    factor_series = find_series(
+        container,
+        filter(z -> _needs_factors(network_model, _zone_members(members, z)), zones),
+        DISTRIBUTION_FACTOR_TS_NAME,
     )
-    if !isempty(owners)
+    labels = Dict{String, Vector{Int}}(
+        PSY.get_name(get_owner(s)) => _factor_bus_labels(s, buses) for s in factor_series
+    )
+    model = DeviceModel(PSY.LoadZone, LoadZoneDistribution)
+    if !isempty(factor_series)
         assert_numeric_distribution_factors(container)
-        add_parameters!(container, DistributionFactorParameter, owners, model)
+        _add_series_parameters!(
+            container,
+            DistributionFactorParameter,
+            factor_series,
+            model,
+        )
     end
-    add_parameters!(container, ActivePowerTimeSeriesParameter, zones, model)
+    _add_series_parameters!(container, ActivePowerTimeSeriesParameter, load_series, model)
     load = get_parameter(container, ActivePowerTimeSeriesParameter, PSY.LoadZone)
     multiplier = get_multiplier_array(load)
     for zone in zones
@@ -578,13 +537,12 @@ function _first_load_zone_lhs_component(
     if !has_load_zone_distribution(network_model)
         return nothing
     end
-    ts_type = get_default_time_series_type(container)
     members = _members_by_zone(_buses_by_number(sys))
-    for zone in _loaded_zones(container, sys, network_model)
-        if _needs_factors(network_model, _zone_members(members, zone)) &&
-           has_model_series(container, zone, DISTRIBUTION_FACTOR_TS_NAME)
-            return (zone, DistributionFactorParameter)
-        end
+    zones = get_owner.(_find_zone_load_series(container, sys, network_model))
+    filter!(z -> _needs_factors(network_model, _zone_members(members, z)), zones)
+    factor_series = find_series(container, zones, DISTRIBUTION_FACTOR_TS_NAME)
+    if !isempty(factor_series)
+        return (get_owner(first(factor_series)), DistributionFactorParameter)
     end
     return nothing
 end

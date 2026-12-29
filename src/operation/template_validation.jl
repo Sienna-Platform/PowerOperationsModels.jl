@@ -592,15 +592,16 @@ end
 # `scheduled_components`, computed once for the validation.
 function _check_topology_schedules(model::IOM.AbstractOptimizationModel)
     template = get_template(model)
-    available =
-        _container_schedules(get_system(model), get_optimization_container(model))
+    sys = get_system(model)
+    container = get_optimization_container(model)
+    available = _container_schedules(sys, container)
     _warn_unmodeled_scheduled_injectors(template, available)
     _check_topology_schedule_formulation(
         template,
         get_network_model(template),
         filter(c -> _reads_schedule(template, c), get_scheduled_components(available)),
     )
-    return scheduled_components(template, available)
+    return _schedules_for_template(template, available)
 end
 
 function _check_topology_schedule_formulation(

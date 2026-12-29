@@ -327,10 +327,11 @@ end
 
     template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_service_model!(template, ServiceModel(OnlineReserve{ReserveUp}, RangeReserve))
-    @test_throws IS.ConflictingInputsError DecisionModel(
+    model() = DecisionModel(
         template, sys; optimizer = HiGHS_optimizer, resolution = Hour(1))
-    @test_throws ["ReserveFast", "requirement", "Stored (type, resolution, interval)"] DecisionModel(
-        template, sys; optimizer = HiGHS_optimizer, resolution = Hour(1))
+    @test_throws IS.ConflictingInputsError _build_model!(model())
+    @test_throws ["ReserveFast", "requirement", "Stored (type, resolution, interval)"] _build_model!(
+        model())
 end
 
 @testset "Per-type populate errors when one service of the type has no contributing devices" begin
@@ -1326,7 +1327,7 @@ end
     @test_throws [
         "TransmissionInterface: west_east: series max_active_power_flow_limit. The " *
         "model reads Deterministic or SingleTimeSeries",
-    ] DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    ] _build_model!(DecisionModel(template, sys; optimizer = HiGHS_optimizer))
 end
 
 @testset "MaxInterfaceFlow builds with an initialized unit commitment device" begin
@@ -2161,7 +2162,8 @@ end
         IOM.Settings(sys; horizon = Hour(24), resolution = Hour(1)),
         JuMP.Model(), IOM.DecisionSeriesType; POM._system_kwargs(sys)...)
     IOM.set_system!(IOM.get_time_series_reader_cache(container), sys)
-    @test IOM.get_max_tranches(container, ordc_ts, "variable_cost") == 3
+    @test IOM.get_max_tranches(
+        only(IOM.require_series(container, [ordc_ts], "variable_cost"))) == 3
 end
 
 @testset "GroupReserve guards: formulation pairing and offer costs" begin

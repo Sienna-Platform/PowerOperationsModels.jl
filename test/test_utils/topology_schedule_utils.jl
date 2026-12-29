@@ -276,6 +276,12 @@ function _unescape_exception_line(line)
     return replace(line, _STRING_LITERAL => literal -> Meta.parse(literal)::String)
 end
 
+# `build_model!` has no `catch`, so a test sees the error of the build.
+function _build_model!(model)
+    IOM.set_output_dir!(model, mktempdir(; cleanup = true))
+    return POM.build_model!(model)
+end
+
 function _build_for_log(model)
     return build!(
         model;

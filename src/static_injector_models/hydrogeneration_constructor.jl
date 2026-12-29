@@ -139,11 +139,8 @@ function _add_required_time_series_parameter!(
         )
     end
     ts_name = ts_names[U]
-    with_series = Set{String}(
-        PSY.get_name(d) for d in devices if has_model_series(container, d, ts_name)
-    )
-    _check_series_on_devices(U, devices, W, ts_name, with_series)
-    add_parameters!(container, U, devices, model)
+    with_series = _add_profiled_parameters!(container, U, devices, model)
+    _check_series_on_devices(U, devices, W, ts_name, Set(PSY.get_name.(with_series)))
     return
 end
 

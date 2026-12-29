@@ -802,13 +802,13 @@ function construct_service!(
     if get_use_slacks(model)
         transmission_interface_slacks!(container, interfaces)
     end
-    _add_interface_limit_parameters!(
+    _add_profiled_parameters!(
         container,
         MinInterfaceFlowLimitParameter,
         interfaces,
         model,
     )
-    _add_interface_limit_parameters!(
+    _add_profiled_parameters!(
         container,
         MaxInterfaceFlowLimitParameter,
         interfaces,
@@ -840,13 +840,13 @@ function construct_service!(
     if get_use_slacks(model)
         transmission_interface_slacks!(container, interfaces)
     end
-    _add_interface_limit_parameters!(
+    _add_profiled_parameters!(
         container,
         MinInterfaceFlowLimitParameter,
         interfaces,
         model,
     )
-    _add_interface_limit_parameters!(
+    _add_profiled_parameters!(
         container,
         MaxInterfaceFlowLimitParameter,
         interfaces,

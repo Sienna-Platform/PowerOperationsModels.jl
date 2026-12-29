@@ -219,7 +219,7 @@ end
     end
 end
 
-@testset "A series that does not fit the forecast windows errors in the constructor" begin
+@testset "A series that does not fit the forecast windows errors in the build" begin
     sys = _mixed_system()
     static_load = last(_sorted(PowerLoad, sys))
     series = _static_of(static_load, "max_active_power")
@@ -231,7 +231,8 @@ end
             IS.get_data(series)[1:100];
             PSB.component_base("active_power")...,
         ))
-    @test_throws IS.ConflictingInputsError DecisionModel(_ephemeral_template(), sys)
+    @test_throws IS.ConflictingInputsError _build_model!(
+        DecisionModel(_ephemeral_template(), sys))
     @test_throws IS.ConflictingInputsError DecisionModel(
         _ephemeral_template(), _mixed_system(); horizon = Hour(48))
 end
@@ -315,12 +316,17 @@ function _two_resolution_system(grids; reference = false, hourly = true)
     return sys
 end
 
-function _two_resolution_parameters(sys, grid)
+function _load_template()
     template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
+    return template
+end
+
+function _two_resolution_parameters(sys, grid)
     model = DecisionModel(
-        template, sys; optimizer = HiGHS_optimizer, resolution = grid.resolution,
+        _load_template(), sys; optimizer = HiGHS_optimizer,
+        resolution = grid.resolution,
         interval = grid.interval * grid.resolution)
     objective = _build_and_solve!(model)
     parameters = IOM.read_parameters(IOM.get_optimization_container(model))
@@ -342,9 +348,13 @@ end
     end
     # a load with data at 1 h only, in a 5 minute model
     sys = _two_resolution_system(_RESOLUTIONS)
-    @test_throws IS.ConflictingInputsError _two_resolution_parameters(sys, fine_grid)
+    model() = DecisionModel(
+        _load_template(), sys; optimizer = HiGHS_optimizer,
+        resolution = fine_grid.resolution,
+        interval = fine_grid.interval * fine_grid.resolution)
+    @test_throws IS.ConflictingInputsError _build_model!(model())
     @test_throws ["hourly", "max_active_power", "Stored (type, resolution, interval)"] (
-        _two_resolution_parameters(sys, fine_grid)
+        _build_model!(model())
     )
 end
 
@@ -368,7 +378,7 @@ function _both_types_system(; static_resolution = Hour(1), interval = 24)
     return sys
 end
 
-@testset "A forecast and a static series under one name fail the constructor" begin
+@testset "A forecast and a static series under one name fail the build" begin
     # (forecast interval in hours, model settings): no interval, and the forecast's own one
     cases = (
         (24, (;)),
@@ -378,10 +388,10 @@ end
     )
     for (forecast_interval, kwargs) in cases
         sys = _both_types_system(; interval = forecast_interval)
-        @test_throws IS.ConflictingInputsError DecisionModel(
-            _ephemeral_template(), sys; kwargs...)
-        @test_throws ["mutually exclusive", "max_active_power", "1 hour"] DecisionModel(
-            _ephemeral_template(), sys; kwargs...)
+        model() = DecisionModel(_ephemeral_template(), sys; kwargs...)
+        @test_throws IS.ConflictingInputsError _build_model!(model())
+        @test_throws ["mutually exclusive", "max_active_power", "1 hour"] _build_model!(
+            model())
     end
     # an interval that no forecast has fails on the interval first
     @test_throws IS.ConflictingInputsError DecisionModel(
@@ -465,13 +475,6 @@ function _load_parameters(model)
     return template_parameters[key]
 end
 
-function _load_template()
-    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
-    set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
-    set_device_model!(template, PowerLoad, StaticPowerLoad)
-    return template
-end
-
 @testset "A decision model reads one static array at two starts" begin
     sys = _shared_array_system()
     model = DecisionModel(_load_template(), sys; optimizer = HiGHS_optimizer)
@@ -516,13 +519,13 @@ end
     model() = DecisionModel(
         _load_template(), sys; optimizer = HiGHS_optimizer, interval = Hour(24))
 
-    @test_throws IS.ConflictingInputsError model()
+    @test_throws IS.ConflictingInputsError _build_model!(model())
     @test_throws [
         "other",
         "max_active_power",
         "interval=86400000 milliseconds",
         "Stored (type, resolution, interval)",
-    ] model()
+    ] _build_model!(model())
 
     PSY.set_available!(other, false)
     built = model()
@@ -663,8 +666,9 @@ end
     _add_unreadable!(sys, _first_of(sys, Line), series)
     @test _is_built(DecisionModel(template, sys; optimizer = HiGHS_optimizer))
     # The same series stops a model that reads it.
-    @test_throws [series, "NonSequentialTimeSeries"] DecisionModel(
-        _line_template(PTDFNetwork, StaticBranch), sys; optimizer = HiGHS_optimizer)
+    @test_throws [series, "NonSequentialTimeSeries"] _build_model!(
+        DecisionModel(
+            _line_template(PTDFNetwork, StaticBranch), sys; optimizer = HiGHS_optimizer))
 end
 
 @testset "A $name series of a MUST_RUN unit" for name in ("commitment_status", "status")
@@ -672,8 +676,8 @@ end
     unit = _first_of(sys, ThermalStandard)
     _add_unreadable!(sys, unit, name)
     template = _network_template(CopperPlateNetwork)
-    @test_throws [name, "NonSequentialTimeSeries"] DecisionModel(
-        template, sys; optimizer = HiGHS_optimizer)
+    @test_throws [name, "NonSequentialTimeSeries"] _build_model!(
+        DecisionModel(template, sys; optimizer = HiGHS_optimizer))
     PSY.set_commitment_mode!(unit, PSY.CommitmentModes.MUST_RUN)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test _is_built(model)
@@ -693,6 +697,7 @@ end
     _add_unreadable!(sys, _first_of(sys, PowerLoad), "reactive_profile")
     function template(network)
         t = _network_template(network)
+        set_device_model!(t, Line, StaticBranch)
         set_device_model!(
             t,
             DeviceModel(
@@ -708,8 +713,8 @@ end
     end
     @test _is_built(
         DecisionModel(template(CopperPlateNetwork), sys; optimizer = HiGHS_optimizer))
-    @test_throws ["reactive_profile", "NonSequentialTimeSeries"] DecisionModel(
-        template(ACPNetwork), sys; optimizer = HiGHS_optimizer)
+    @test_throws ["reactive_profile", "NonSequentialTimeSeries"] _build_model!(
+        DecisionModel(template(ACPNetwork), sys; optimizer = HiGHS_optimizer))
 end
 
 @testset "The flow limits of an AreaInterchange" begin
@@ -729,10 +734,10 @@ end
         return t
     end
     # The copper plate constructor of an AreaInterchange does not read the limits.
-    @test DecisionModel(
-        template(CopperPlateNetwork), sys; optimizer = HiGHS_optimizer) isa DecisionModel
-    @test_throws ["from_to_flow_limit", "NonSequentialTimeSeries"] DecisionModel(
-        template(AreaBalanceNetwork), sys; optimizer = HiGHS_optimizer)
+    @test _is_built(
+        DecisionModel(template(CopperPlateNetwork), sys; optimizer = HiGHS_optimizer))
+    @test_throws ["from_to_flow_limit", "NonSequentialTimeSeries"] _build_model!(
+        DecisionModel(template(AreaBalanceNetwork), sys; optimizer = HiGHS_optimizer))
 end
 
 @testset "A post-contingency rating series" begin
@@ -754,8 +759,8 @@ end
     # StaticBranch on DCPNetwork builds no post-contingency rating.
     @test _is_built(
         DecisionModel(template(DCPNetwork), sys; optimizer = HiGHS_optimizer))
-    @test_throws ["post_rating", "NonSequentialTimeSeries"] DecisionModel(
-        template(PTDFNetwork), sys; optimizer = HiGHS_optimizer)
+    @test_throws ["post_rating", "NonSequentialTimeSeries"] _build_model!(
+        DecisionModel(template(PTDFNetwork), sys; optimizer = HiGHS_optimizer))
 end
 
 # A week of an hourly schedule that is 0 at the steps `out`.
@@ -787,13 +792,14 @@ end
     @test !IOM.has_container_key(
         IOM.get_optimization_container(model), POM.BranchStatusParameter, Line)
     @test occursin("Branch schedules are ignored", _read_build_log(model))
-    @test_throws [get_name(line), "available_actual"] _line_model(sys, PTDFNetwork)
+    @test_throws [get_name(line), "available_actual"] _build_model!(
+        _line_model(sys, PTDFNetwork))
 
     sys, line = _mapped_line_system()
     _add_unreadable!(sys, line, "available_actual")
     @test _is_built(_line_model(sys, CopperPlateNetwork))
-    @test_throws ["available_actual", "NonSequentialTimeSeries"] _line_model(
-        sys, PTDFNetwork)
+    @test_throws ["available_actual", "NonSequentialTimeSeries"] _build_model!(
+        _line_model(sys, PTDFNetwork))
 end
 
 function _switch_model(sys, names)
@@ -817,8 +823,15 @@ end
     schedule!(sys, line, "branch_status", h -> 1.0)
     @test _is_built(_switch_model(sys, Dict("branch_status" => "bb")))
     schedule!(sys, line, "bb", h -> 1.0)
-    @test_throws ["Line", "bb", "only a DiscreteControlledACBranch"] _switch_model(
-        sys, Dict("branch_status" => "bb"))
+    @test_throws ["Line", "bb", "only a DiscreteControlledACBranch"] _build_model!(
+        _switch_model(sys, Dict("branch_status" => "bb")))
+
+    # The switch has the default name only, so the map would lose its schedule.
+    sys = base()
+    schedule!(sys, get_component(PSY.DiscreteControlledACBranch, sys, "tie"),
+        "branch_status", h -> 1.0)
+    @test_throws ["branch_status", "bb", "no component has a series"] _build_model!(
+        _switch_model(sys, Dict("branch_status" => "bb")))
 
     # A swap of the two names.
     sys = base()
@@ -830,11 +843,11 @@ end
     swap = Dict("available" => "branch_status", "branch_status" => "available")
     @test _is_built(_switch_model(sys, swap))
     schedule!(sys, line, "available", h -> 1.0)
-    @test_throws ["available", "only a DiscreteControlledACBranch"] _switch_model(
-        sys, swap)
+    @test_throws ["available", "only a DiscreteControlledACBranch"] _build_model!(
+        _switch_model(sys, swap))
 end
 
-# ---- The fixed names of a model -----------------------------------------------------------
+# ---- The mapped names of a model ----------------------------------------------------------
 
 @testset "A decision model and an emulator read the mapped schedules of one System" begin
     sys = _sts_only_system()
@@ -870,4 +883,84 @@ end
             table_format = TableFormat.WIDE)
         @test values[!, get_name(line)] == expected[[step]]
     end
+end
+
+# ---- The build reads the series, not the constructor --------------------------------------
+
+@testset "An unreadable series that the model reads fails the build with a log entry" begin
+    sys = _c_sys5_uc_system()
+    _add_unreadable!(sys, _first_of(sys, ThermalStandard), "status")
+    model = DecisionModel(
+        _network_template(CopperPlateNetwork), sys; optimizer = HiGHS_optimizer)
+    @test _build_for_log(model) == IOM.ModelBuildStatus.FAILED
+    @test occursin("NonSequentialTimeSeries", _read_build_log(model))
+end
+
+@testset "Each build reads the series that the System has then" begin
+    sys = _sts_only_system()
+    line = _first_of(sys, Line)
+    template = _ephemeral_template()
+    set_network_model!(template, NetworkModel(PTDFNetwork; use_slacks = true))
+    set_device_model!(template, Line, StaticBranch)
+    new_model() = DecisionModel(
+        template, sys; optimizer = HiGHS_optimizer, horizon = Hour(24),
+        interval = Hour(24))
+    model = new_model()
+    function statuses(built)
+        @test _build_and_solve!(built) > 0.0
+        values = read_parameter(
+            OptimizationProblemOutputs(built), "BranchStatusParameter__Line";
+            table_format = TableFormat.WIDE)
+        return values[!, get_name(line)]
+    end
+    # Added after the constructor.
+    _attach!(sys, line, "available", _on_except(3:5); start = _MIX_T0)
+    @test statuses(model) == [Float64(!(t in 3:5)) for t in 1:24]
+    # Changed between two builds.
+    PSY.remove_time_series!(sys, PSY.SingleTimeSeries, line, "available")
+    _attach!(sys, line, "available", _on_except(10:12); start = _MIX_T0)
+    expected = [Float64(!(t in 10:12)) for t in 1:24]
+    @test statuses(model) == expected
+    # A copy of a built model with a PTDF network is not possible: it holds factor handles.
+    @test statuses(deepcopy(new_model())) == expected
+end
+
+# A problem type with its own template checks.
+struct UncheckedProblem <: POM.AbstractPowerDecisionProblem end
+POM.validate_template(::DecisionModel{UncheckedProblem}) = nothing
+
+@testset "A lost mapped schedule stops a problem type with its own checks" begin
+    sys, line = _mapped_line_system()
+    _attach!(sys, line, "available", _on_except(10:12); start = _MIX_T0)
+    template = _ephemeral_template()
+    set_network_model!(template, NetworkModel(PTDFNetwork; use_slacks = true))
+    set_device_model!(template, Line, StaticBranch)
+    model = DecisionModel(
+        UncheckedProblem, template, sys; optimizer = HiGHS_optimizer,
+        horizon = Hour(24), interval = Hour(24),
+        time_series_names = Dict("available" => "available_actual"))
+    @test_throws [get_name(line), "would not read their data"] _build_model!(model)
+end
+
+@testset "A schedule value that is not 0 or 1 names the mapped series" begin
+    sys = _sts_only_system()
+    _attach!(sys, _first_of(sys, Line), "available_actual", fill(0.5, 168);
+        start = _MIX_T0)
+    @test_throws ["available_actual", "must be 0 or 1"] _build_model!(
+        _line_model(sys, PTDFNetwork))
+end
+
+@testset "A rating series that no constraint reads does not stop the build" begin
+    sys = _c_sys5_uc_system()
+    _add_unreadable!(sys, _first_of(sys, Line), "branch_rating")
+    template = _network_template(NFANetwork)
+    set_device_model!(
+        template,
+        DeviceModel(
+            Line,
+            SecurityConstrainedStaticBranch;
+            time_series_names = Dict(BranchRatingTimeSeriesParameter => "branch_rating"),
+        ),
+    )
+    @test _is_built(DecisionModel(template, sys; optimizer = HiGHS_optimizer))
 end

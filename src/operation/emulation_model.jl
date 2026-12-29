@@ -35,6 +35,8 @@ function build_pre_step!(model::EmulationModel)
             reset!(model)
         end
         IOM.refresh_time_series!(model)
+        _check_mapped_schedules(
+            get_optimization_container(model), get_template(model), get_system(model))
         # `reset!` installs a fresh container, so the flag is set after it and before
         # `validate_template`: the template checks read `built_for_recurrent_solves`.
         container = get_optimization_container(model)

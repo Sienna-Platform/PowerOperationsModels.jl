@@ -117,7 +117,8 @@ function build_problem!(
     sys::PSY.System,
 )
     build_problem!(
-        container, template, sys, scheduled_components(template, sys, container))
+        container, template, sys,
+        _schedules_for_template(template, _container_schedules(sys, container)))
     _log_post_contingency_islands(container, template, sys)
     return
 end

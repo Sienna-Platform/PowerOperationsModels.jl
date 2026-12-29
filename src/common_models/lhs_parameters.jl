@@ -23,28 +23,14 @@ function _add_lhs_parameters!(
     model::ServiceModel,
     sys::PSY.System,
 )
-    for (P, ts_name) in get_time_series_names(model)
+    for P in keys(get_time_series_names(model))
         P <: LeftHandSideTimeSeriesParameter || continue
         _add_profiled_parameters!(
             container,
             P,
             get_available_components(model, sys),
             model,
-            ts_name,
         )
     end
     return
-end
-
-# Add the parameter `P` for the components that own the series `ts_name`. Returns them.
-function _add_profiled_parameters!(
-    container::OptimizationContainer,
-    ::Type{P},
-    components,
-    model,
-    ts_name::String,
-) where {P <: ParameterType}
-    profiled = [c for c in components if has_model_series(container, c, ts_name)]
-    isempty(profiled) || add_parameters!(container, P, profiled, model)
-    return profiled
 end

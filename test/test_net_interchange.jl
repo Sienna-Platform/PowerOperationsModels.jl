@@ -145,3 +145,67 @@ end
     expected = repeat([10.0, 20.0]; outer = 12)
     @test all(isapprox.(_area1_net_export_mw(model), expected; atol = 1e-6))
 end
+
+function _add_flow_limit!(sys, stamps, interchange, name)
+    add_time_series!(
+        sys,
+        interchange,
+        SingleTimeSeries(
+            name,
+            TimeArray(stamps, fill(100.0, length(stamps)));
+            PSB.natural_units("active_power", "MW")...,
+        ),
+    )
+    return
+end
+
+function _add_second_interchange!(sys)
+    interchange = AreaInterchange(;
+        name = "2_1",
+        available = true,
+        scheduled_transfer = 0.0,
+        flow_limits = (from_to = 1.0, to_from = 1.0),
+        from_area = get_component(Area, sys, "Area2"),
+        to_area = get_component(Area, sys, "Area1"),
+        input_basis = u"CU",
+    )
+    add_component!(sys, interchange)
+    return interchange
+end
+
+# `limits` gives the flow limit series of the two interchanges. Returns the build log and
+# the interchange names in device order.
+function _failed_interchange_build_log(limits)
+    names = String[]
+    setup! = function (sys, stamps)
+        _add_second_interchange!(sys)
+        for (name, series_names) in limits, series_name in series_names
+            interchange = get_component(AreaInterchange, sys, name)
+            _add_flow_limit!(sys, stamps, interchange, series_name)
+        end
+        append!(names, get_name.(PSY.get_available_components(AreaInterchange, sys)))
+        return
+    end
+    model = _net_interchange_container(
+        AreaBalanceNetwork;
+        schedules = Dict{String, Any}(),
+        setup! = setup!,
+    )
+    output_dir = mktempdir(; cleanup = true)
+    @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.FAILED
+    return read(joinpath(output_dir, "operation_problem.log"), String), names
+end
+
+@testset "An AreaInterchange without flow limit series fails the build" begin
+    log, _ = _failed_interchange_build_log(
+        ["1_2" => ["from_to_flow_limit", "to_from_flow_limit"]],
+    )
+    @test occursin("Not all AreaInterchange devices have time series", log)
+end
+
+@testset "The first AreaInterchange with one flow limit series is named" begin
+    log, names = _failed_interchange_build_log(
+        ["1_2" => ["from_to_flow_limit"], "2_1" => ["to_from_flow_limit"]],
+    )
+    @test occursin("AreaInterchange $(first(names)) has less than two time series", log)
+end

@@ -31,30 +31,6 @@ initialization_formulation(
     ::IOM.AbstractOptimizationModel,
 ) = MaxInterfaceFlow
 
-# `add_parameters!` errors on a service without the time series, so filter first.
-function _add_interface_limit_parameters!(
-    container::OptimizationContainer,
-    ::Type{P},
-    interfaces::Vector{T},
-    model::ServiceModel{T, MaxInterfaceFlow},
-) where {P <: TimeSeriesParameter, T <: PSY.TransmissionInterface}
-    ts_names = get_time_series_names(model)
-    haskey(ts_names, P) || return
-    with_ts = filter(d -> has_model_series(container, d, ts_names[P]), interfaces)
-    isempty(with_ts) || add_parameters!(container, P, with_ts, model)
-    return
-end
-
-function _has_interface_limit_parameter(
-    container::OptimizationContainer,
-    ::Type{P},
-    ::Type{T},
-    name::String,
-) where {P <: TimeSeriesParameter, T <: PSY.TransmissionInterface}
-    has_container_key(container, P, T) || return false
-    return name in axes(get_multiplier_array(get_parameter(container, P, T)), 1)
-end
-
 function add_constraints!(
     container::OptimizationContainer,
     ::Type{InterfaceFlowLimit},
@@ -78,7 +54,7 @@ function add_constraints!(
     int_name = PSY.get_name(interface)
     min_flow, max_flow = PSY.get_active_power_flow_limits(interface, u"SU")
     jump_model = get_jump_model(container)
-    if _has_interface_limit_parameter(container, MaxInterfaceFlowLimitParameter, T, int_name)
+    if int_name in get_parameter_component_names(container, MaxInterfaceFlowLimitParameter, T)
         param_container = get_parameter(container, MaxInterfaceFlowLimitParameter, T)
         param = get_parameter_column_refs(param_container, int_name)
         mult = get_multiplier_array(param_container)
@@ -94,7 +70,7 @@ function add_constraints!(
                 JuMP.@constraint(jump_model, expr[int_name, t] <= max_flow)
         end
     end
-    if _has_interface_limit_parameter(container, MinInterfaceFlowLimitParameter, T, int_name)
+    if int_name in get_parameter_component_names(container, MinInterfaceFlowLimitParameter, T)
         param_container = get_parameter(container, MinInterfaceFlowLimitParameter, T)
         param = get_parameter_column_refs(param_container, int_name)
         mult = get_multiplier_array(param_container)

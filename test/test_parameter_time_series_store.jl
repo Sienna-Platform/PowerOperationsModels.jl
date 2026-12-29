@@ -602,11 +602,11 @@ end
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
 end
 
-@testset "Two fuel cost forecasts of one name fail the constructor" begin
+@testset "Two fuel cost forecasts of one name fail the build" begin
     sys, gen = _two_fuel_costs_system()
     template = get_thermal_dispatch_template_network(CopperPlateNetwork)
-    @test_throws [get_name(gen), "fuel_cost", "differ only in features"] DecisionModel(
-        template, sys; optimizer = HiGHS_optimizer)
+    @test_throws [get_name(gen), "fuel_cost", "differ only in features"] _build_model!(
+        DecisionModel(template, sys; optimizer = HiGHS_optimizer))
 end
 
 # The single-window cost has a zero interval, so its grid differs from the other cost.

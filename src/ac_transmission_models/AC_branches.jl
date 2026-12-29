@@ -451,20 +451,20 @@ time_series_quantity(
     ::Type{<:Union{StaticBranch, AbstractSecurityConstrainedStaticBranch}},
 ) = :ApparentPower
 
-_resolve_branch_multiplier(p, d, f, ::DeviceModel, member, md) =
+_resolve_branch_multiplier(p, d, f, series) =
     get_multiplier_value(p, d, f)
 
 function _resolve_branch_multiplier(
     ::Type{P},
     entry::PSY.ACTransmission,
     ::Type{F},
-    ::DeviceModel,
-    member::PSY.ACTransmission,
-    md::IS.TimeSeriesMetadata,
+    series::ModelSeries,
 ) where {
     P <: BranchRatingSeriesParameter,
     F <: Union{StaticBranch, AbstractSecurityConstrainedStaticBranch},
 }
+    member = get_owner(series)
+    md = get_metadata(series)
     _check_rating_series_member(member, md)
     factor = time_series_unit_factor(P, member, F, md)
     return factor * _rating_series_scale(P, entry, member)
@@ -535,60 +535,9 @@ _static_arc_rating(
     branch::PSY.ACTransmission,
 ) = _emergency_rating(branch)
 
-# The members of a reduction entry with a series `ts_name` that the model reads, for the
-# device model of type `D`. It uses the series rows that the model keeps, so it does not
-# query the store for each branch.
-_series_members(
-    container::OptimizationContainer,
-    entry,
-    ts_name::String,
-    ::Type{D},
-) where {D <: PSY.ACTransmission} = _select_members!(
-    PSY.ACTransmission[],
-    member -> _has_member_series(container, member, ts_name, D),
-    entry,
-)
-
-# The device model of type `D` reads the series of each member of its arc. A member of type
-# `D` with a series that the model cannot read is an error. A member of another type with
-# such a series is not selected here: `_unreadable_members` finds it.
-_has_member_series(
-    container::OptimizationContainer,
-    member::PSY.ACTransmission,
-    ts_name::String,
-    ::Type,
-) = can_read_series(container, member, ts_name)
-_has_member_series(
-    container::OptimizationContainer,
-    member::D,
-    ts_name::String,
-    ::Type{D},
-) where {D <: PSY.ACTransmission} = has_model_series(container, member, ts_name)
-
-# The members of `entry` that have a series, by the ids of its `owners`, and are not in
-# `readable`.
-_unreadable_members(entry, owners::Set{Int}, readable) = _select_members!(
-    PSY.ACTransmission[],
-    member -> IS.get_id(member) in owners && !any(m -> m === member, readable),
-    entry,
-)
-
-function _select_members!(members, select, branch::PSY.ACTransmission)
-    if select(branch)
-        push!(members, branch)
-    end
-    return members
-end
-
-_select_members!(members, select, circuit::PNM.ThreeWindingTransformerCircuit) =
-    _select_members!(members, select, PNM.get_transformer(circuit))
-
-function _select_members!(members, select, entry::PNM.AbstractReductionAggregate)
-    for branch in entry
-        _select_members!(members, select, branch)
-    end
-    return members
-end
+# The branches of a reduction entry. A three-winding circuit gives its transformer.
+_entry_members(entry) =
+    PSY.ACTransmission[_member_component(b) for b in PNM.leaf_components(entry)]
 
 # An operational-limit time series is the limit itself, converted to system base by its units
 # labels.
@@ -605,11 +554,9 @@ _resolve_branch_multiplier(
     ::Type{P},
     ::PSY.ACTransmission,
     ::Type{F},
-    ::DeviceModel,
-    member::PSY.ACTransmission,
-    md::IS.TimeSeriesMetadata,
+    series::ModelSeries,
 ) where {P <: OperationalLimitSeriesParameter, F <: AbstractBranchFormulation} =
-    time_series_unit_factor(P, member, F, md)
+    time_series_unit_factor(P, get_owner(series), F, get_metadata(series))
 
 # Which rating applies to the arc at a step. The arc's own entry, which also stands while
 # the arc is out and its rating row is inert, takes `param_t * stored`. Another entry in
@@ -668,10 +615,11 @@ function _in_service_rating(
     entry,
     ::DeviceModel{T, F},
 ) where {P <: BranchRatingSeriesParameter, T, F}
-    attributes = IOM.get_attributes(param_container)
-    ts_name = IOM.get_time_series_name(attributes)
-    carrier = first(_series_members(container, rep.branch, ts_name, T))
-    md = get_model_series_metadata(container, carrier, ts_name)
+    ts_name = IOM.get_time_series_name(IOM.get_attributes(param_container))
+    # The parameter holds the stored name, which `time_series_names` must not map again.
+    series = first(find_stored_series(container, _entry_members(rep.branch), ts_name))
+    carrier = get_owner(series)
+    md = get_metadata(series)
     _check_rating_series_member(carrier, md)
     # The ratio is zero exactly when the static rating of `entry` is.
     ratio = _substitute_rating(rep, entry, _carrier_ratio(P, entry, carrier))

@@ -341,7 +341,7 @@ function _validate_prebuilt_topology(
              `topology_schedule_components(sys)`: close its scheduled switches, select its \
              scheduled branches as irreducible buses, and close no other switch. A model \
              with `time_series_names` needs `topology_schedule_components(sys, \
-             get_series_owners(sys, available_name), get_series_owners(sys, \
+             get_schedule_owners(sys, available_name), get_schedule_owners(sys, \
              status_name))`, with the names that it maps \"$(AVAILABLE_SCHEDULE)\" and \
              \"$(BRANCH_STATUS_SCHEDULE)\" to.",
         ),

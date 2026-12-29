@@ -350,7 +350,8 @@ end
     stamps = collect(range(t0; step = Hour(1), length = 48))
     PSY.add_time_series!(
         sys, alta, PSY.NonSequentialTimeSeries("status", TimeArray(stamps, values)))
-    @test_throws ["Alta: series status. The model reads"] _status_uc_model(sys)
+    @test_throws ["Alta: series status. The model reads"] _build_model!(
+        _status_uc_model(sys))
 end
 
 @testset "Series of the same names at another resolution are not the model's series" begin

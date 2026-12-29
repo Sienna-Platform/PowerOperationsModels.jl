@@ -2555,10 +2555,6 @@ function construct_device!(
 end
 
 ################################# AreaInterchange Models ################################
-# True if the AreaInterchange constructor for the network reads the flow limits.
-_reads_interchange_limits(::Type{<:AbstractNetworkFormulation}) = true
-_reads_interchange_limits(::Type{CopperPlateNetwork}) = false
-
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -2583,6 +2579,25 @@ function construct_device!(
     return
 end
 
+function _check_interchange_limit_series(devices, from_to, to_from)
+    from_to_names = Set(PSY.get_name(get_owner(s)) for s in from_to)
+    to_from_names = Set(PSY.get_name(get_owner(s)) for s in to_from)
+    if length(union(from_to_names, to_from_names)) < length(devices)
+        error(
+            "Not all AreaInterchange devices have time series. Check data to complete (or remove) time series.",
+        )
+    end
+    complete = intersect(from_to_names, to_from_names)
+    incomplete = findfirst(d -> !(PSY.get_name(d) in complete), devices)
+    if !isnothing(incomplete)
+        name = PSY.get_name(devices[incomplete])
+        error(
+            "AreaInterchange $name has less than two time series. It is required to add both from_to and to_from time series.",
+        )
+    end
+    return
+end
+
 function construct_device!(
     container::OptimizationContainer,
     sys::PSY.System,
@@ -2595,15 +2610,8 @@ function construct_device!(
 }
     devices = get_device_cache(device_model)
     ts_names = get_time_series_names(device_model)
-    limit_names = (ts_names[FromToFlowLimitParameter], ts_names[ToFromFlowLimitParameter])
-    has_ts = [any(n -> has_model_series(container, d, n), limit_names) for d in devices]
     if get_use_slacks(device_model)
         _add_flow_slacks!(container, devices, device_model, network_model)
-    end
-    if any(has_ts) && !all(has_ts)
-        error(
-            "Not all AreaInterchange devices have time series. Check data to complete (or remove) time series.",
-        )
     end
     add_variables!(
         container,
@@ -2620,17 +2628,14 @@ function construct_device!(
         device_model,
         network_model,
     )
-    if all(has_ts)
-        for device in devices
-            if !all(n -> has_model_series(container, device, n), limit_names)
-                name = PSY.get_name(device)
-                error(
-                    "AreaInterchange $name has less than two time series. It is required to add both from_to and to_from time series.",
-                )
-            end
-        end
-        add_parameters!(container, FromToFlowLimitParameter, devices, device_model)
-        add_parameters!(container, ToFromFlowLimitParameter, devices, device_model)
+    from_to =
+        find_series(container, devices, ts_names[FromToFlowLimitParameter])
+    to_from =
+        find_series(container, devices, ts_names[ToFromFlowLimitParameter])
+    if !isempty(from_to) || !isempty(to_from)
+        _check_interchange_limit_series(devices, from_to, to_from)
+        _add_series_parameters!(container, FromToFlowLimitParameter, from_to, device_model)
+        _add_series_parameters!(container, ToFromFlowLimitParameter, to_from, device_model)
     end
     add_feedforward_arguments!(container, sys, device_model, devices)
     return

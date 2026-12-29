@@ -134,80 +134,7 @@ end
     @test IOM.quantity_kind(DCCurrentBalance) == "CurrentFlow"
 end
 
-# The parameters whose series the model reads for `component`.
-function _read_series(network, device_model, component)
-    template = PowerOperationsProblemTemplate(network)
-    return Set{Type}(
-        P for P in keys(IOM.get_time_series_names(device_model)) if
-        IOM.reads_series(template, P, component, device_model)
-    )
-end
-
-@testset "An attribute, the network or the formulation switches a series off" begin
-    sys = PSB.build_system(PSITestSystems, "c_sys5")
-    # A device that is not a branch.
-    load = first(PSY.get_components(PSY.PowerLoad, sys))
-    line = first(PSY.get_components(PSY.Line, sys))
-    function device_series(D, F; attributes...)
-        model = DeviceModel(
-            D,
-            F;
-            attributes = Dict{String, Any}(String(k) => v for (k, v) in attributes),
-        )
-        return _read_series(CopperPlateNetwork, model, load)
-    end
-
-    storage = (PSY.EnergyReservoirStorage, StorageDispatchWithReserves)
-    @test device_series(storage...; energy_target = false) == Set()
-    @test device_series(storage...; energy_target = true) ==
-          Set([EnergyTargetTimeSeriesParameter])
-
-    energy = (PSY.HydroReservoir, HydroReservoirEnergy)
-    @test device_series(energy...) == Set([HydroEnergyInflowTimeSeriesParameter])
-    @test device_series(energy...; energy_target = true, hydro_budget = true) == Set([
-        HydroEnergyInflowTimeSeriesParameter,
-        EnergyTargetTimeSeriesParameter,
-        EnergyBudgetTimeSeriesParameter,
-    ])
-
-    water = (PSY.HydroReservoir, HydroReservoirWater)
-    flows = Set([InflowTimeSeriesParameter, OutflowTimeSeriesParameter])
-    @test device_series(water...) == flows
-    @test device_series(water...; hydro_target = true, hydro_budget = true) == union(
-        flows,
-        [
-            WaterTargetTimeSeriesParameter,
-            WaterVolumeTargetTimeSeriesParameter,
-            WaterBudgetTimeSeriesParameter,
-        ],
-    )
-
-    for formulation in (HydroDispatchRunOfRiver, HydroCommitmentRunOfRiver)
-        run_of_river = (PSY.HydroDispatch, formulation)
-        @test device_series(run_of_river...) == Set([ActivePowerTimeSeriesParameter])
-        @test device_series(run_of_river...; hydro_budget = true) ==
-              Set([ActivePowerTimeSeriesParameter, EnergyBudgetTimeSeriesParameter])
-    end
-
-    limits = [FromToFlowLimitParameter, ToFromFlowLimitParameter]
-    rating = BranchRatingTimeSeriesParameter
-    names = Dict(
-        rating => "branch_rating",
-        FromToFlowLimitParameter => "operational_flow_limit_from_to",
-        ToFromFlowLimitParameter => "operational_flow_limit_to_from",
-    )
-    function line_series(F, network; attributes = Dict{String, Any}())
-        model = DeviceModel(PSY.Line, F; time_series_names = names, attributes)
-        return _read_series(network, model, line)
-    end
-    off = Dict{String, Any}(POM.APPLY_OPERATIONAL_FLOW_LIMITS_KEY => false)
-    @test line_series(StaticBranch, DCPNetwork) == Set([rating; limits])
-    @test line_series(StaticBranch, DCPNetwork; attributes = off) == Set([rating])
-    @test line_series(StaticBranchUnbounded, DCPNetwork) == Set()
-    @test line_series(StaticBranch, CopperPlateNetwork) == Set()
-end
-
-@testset "A branch series that the model does not read does not stop the constructor" begin
+@testset "A branch series that the model does not read does not stop the build" begin
     off = Dict{String, Any}(POM.APPLY_OPERATIONAL_FLOW_LIMITS_KEY => false)
     limit = "operational_flow_limit_from_to"
     rated = DeviceModel(
@@ -253,7 +180,7 @@ end
             ),
         ),
     )
-        @test_throws IS.ConflictingInputsError ambiguous_model(
-            name, DCPNetwork, device_model)
+        @test_throws IS.ConflictingInputsError _build_model!(
+            ambiguous_model(name, DCPNetwork, device_model))
     end
 end

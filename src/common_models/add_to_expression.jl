@@ -242,17 +242,6 @@ function _add_compact_on_to_balance!(
     return
 end
 
-# Names of the devices whose series `add_parameters!` read into the `U` parameter. A device
-# missing from it lacks the series or uses its static value instead.
-function _series_device_names(
-    container::OptimizationContainer,
-    ::Type{U},
-    ::Type{V},
-) where {U <: TimeSeriesParameter, V <: PSY.Component}
-    has_container_key(container, U, V) || return Set{String}()
-    return Set{String}(axes(get_multiplier_array(get_parameter(container, U, V)))[1])
-end
-
 # Throws when a device lacks the series `U` reads and has no static value to use instead.
 function _check_series_on_devices(
     ::Type{U},
@@ -290,11 +279,12 @@ function _add_ts_parameter_to_balance!(
     model::DeviceModel{V, W},
 ) where {T <: ExpressionType, U <: TimeSeriesParameter, V <: PSY.Device, W}
     ts_name = get_time_series_names(model)[U]
-    names_with_series = _series_device_names(container, U, V)
-    static_devices = [
-        d for d in devices if PSY.get_name(d) ∉ names_with_series &&
-        has_model_series(container, d, ts_name) &&
-        _uses_static_value(container, U, d, W, ts_name)
+    names_with_series = get_parameter_component_names(container, U, V)
+    devices_without_row = filter(d -> PSY.get_name(d) ∉ names_with_series, devices)
+    static_devices = V[
+        get_owner(s) for
+        s in find_series(container, devices_without_row, ts_name) if
+        _uses_static_value(U, s, W)
     ]
     static_names = Set(PSY.get_name.(static_devices))
     _check_series_on_devices(U, devices, W, ts_name, union(names_with_series, static_names))
@@ -338,7 +328,7 @@ function _add_load_ts_parameter_to_balance!(
     network_model::NetworkModel,
     model::DeviceModel{V, W},
 ) where {T <: ExpressionType, U <: TimeSeriesParameter, V <: PSY.ElectricLoad, W}
-    names_with_series = _series_device_names(container, U, V)
+    names_with_series = get_parameter_component_names(container, U, V)
     ts_name = get_time_series_names(model)[U]
     ts_type = get_default_time_series_type(container)
     time_steps = get_time_steps(container)
@@ -369,7 +359,7 @@ function _add_load_ts_parameter_to_balance!(
                 ],
             )
         else
-            if !has_model_series(container, d, ts_name)
+            if isempty(find_series(container, [d], ts_name))
                 @warn "Device $(name) does not have time series of type $(ts_type) with name $(ts_name). Using default value of 1.0 for all time steps."
             end
             fallback_multiplier = _unscheduled_load_multiplier(U, d, W)

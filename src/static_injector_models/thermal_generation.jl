@@ -580,8 +580,9 @@ function add_constraints!(
     W <: AbstractCompactUnitCommitment,
     X <: AbstractNetworkFormulation,
 }
-    ts_name = get_time_series_names(model)[ActivePowerTimeSeriesParameter]
-    profiled = [d for d in devices if has_model_series(container, d, ts_name)]
+    names_with_row = IOM.get_component_names(
+        get_attributes(get_parameter(container, ActivePowerTimeSeriesParameter, V)))
+    profiled = [d for d in devices if PSY.get_name(d) in names_with_row]
     isempty(profiled) && return
     _add_total_power_upper_bound!(
         container,
@@ -998,18 +999,16 @@ function _read_status_series(
     ts_names = get_time_series_names(model)
     haskey(ts_names, T) || return windows
     ts_name = ts_names[T]
-    owner_ids = get_series_owner_ids(container, ts_name)
-    for d in devices
-        IS.get_id(d) in owner_ids || continue
-        name = PSY.get_name(d)
-        if is_must_run(d)
-            @warn "$name carries a $(ts_name) time series, but its commitment_mode is \
-                MUST_RUN, so it has no OnVariable to schedule; the series is ignored. Set \
-                commitment_mode to COMMITTED to apply it."
-            continue
-        end
-        has_model_series(container, d, ts_name) || continue
-        device_windows = get_model_windows(container, d, ts_name)
+    # `get_series_owners` does not check the series, so a bad series of a must-run unit
+    # gives only this warning.
+    for d in intersect(filter(is_must_run, devices), get_series_owners(container, ts_name))
+        @warn "$(PSY.get_name(d)) carries a $(ts_name) time series, but its \
+            commitment_mode is MUST_RUN, so it has no OnVariable to schedule; the series \
+            is ignored. Set commitment_mode to COMMITTED to apply it."
+    end
+    for series in find_series(container, filter(!is_must_run, devices), ts_name)
+        name = PSY.get_name(get_owner(series))
+        device_windows = get_model_windows(container, series)
         for (start, values) in device_windows, (t, v) in enumerate(values)
             _is_status_value(T, v) ||
                 throw(_status_value_error(T, v, " for $name, window $start, step $t"))

@@ -77,6 +77,39 @@ end
     @test_throws IS.ConflictingInputsError _statuses(sys, _window(sys, _T0, 2))
 end
 
+function _check_mapped(sys, names, network)
+    settings = IOM.Settings(
+        sys;
+        horizon = Dates.Hour(2),
+        resolution = Dates.Hour(1),
+        time_series_names = names,
+    )
+    container = IOM.OptimizationContainer(
+        settings, JuMP.Model(), PSY.SingleTimeSeries; POM._system_kwargs(sys)...)
+    IOM.set_system!(IOM.get_time_series_reader_cache(container), sys)
+    template = get_thermal_dispatch_template_network(NetworkModel(network))
+    set_device_model!(template, PSY.Line, StaticBranch)
+    return POM._check_mapped_schedules(container, template, sys)
+end
+
+@testset "A scheduled component without the mapped schedule name is an error" begin
+    sys, line, _, _ = _status_test_system()
+    _attach!(sys, line, _AVAILABLE, [1.0, 0.0])
+    names = Dict(_AVAILABLE => "available_actual")
+    @test_throws [PSY.get_name(line), "available_actual"] _check_mapped(
+        sys, names, PTDFNetwork)
+    # The network reads no branch schedule.
+    @test isnothing(_check_mapped(sys, names, CopperPlateNetwork))
+
+    sys, line, switch, _ = _status_test_system()
+    _attach!(sys, switch, _BRANCH_STATUS, [1.0, 0.0])
+    names = Dict(_BRANCH_STATUS => "bb")
+    @test_throws [PSY.get_name(switch), "bb"] _check_mapped(sys, names, PTDFNetwork)
+    _attach!(sys, line, "bb", [1.0, 0.0])
+    @test_throws ["Line", "bb", "only a DiscreteControlledACBranch"] _check_mapped(
+        sys, names, PTDFNetwork)
+end
+
 @testset "Unavailable components and unscheduled systems produce nothing" begin
     sys, line, _, _ = _status_test_system()
     _attach!(sys, line, _AVAILABLE, [1.0, 1.0])
@@ -925,7 +958,9 @@ end
 @testset "The series of a masked area is not read" begin
     sys = deepcopy(PSB.build_system(PSISystems, "two_area_pjm_DA"))
     PSY.transform_single_time_series!(sys, Dates.Hour(24), Dates.Hour(24))
-    area = first(_sorted(PSY.Area, sys))
+    # An area without buses: a masked area with buses has no balance for their devices.
+    area = PSY.Area(; name = "empty", input_basis = u"CU")
+    PSY.add_component!(sys, area)
     stamps = [_T0, _T0 + Dates.Hour(5)]
     PSY.add_time_series!(
         sys,
@@ -938,7 +973,8 @@ end
         sys;
         optimizer = HiGHS_optimizer,
     )
-    @test_throws ["scheduled_net_interchange", "NonSequentialTimeSeries"] model()
+    @test_throws ["scheduled_net_interchange", "NonSequentialTimeSeries"] _build_model!(
+        model())
     IS.mask_component!(sys.data, area)
-    @test model() isa DecisionModel
+    @test _build_for_log(model()) == IOM.ModelBuildStatus.BUILT
 end

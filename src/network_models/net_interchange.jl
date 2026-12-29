@@ -19,26 +19,25 @@ function _add_net_interchange_parameters!(
         container,
         ParameterKey(ScheduledNetInterchangeParameter, PSY.Area),
     ) || return
-    areas = filter(
-        a -> has_model_series(container, a, SCHEDULED_NET_INTERCHANGE_TS_NAME),
+    series = find_series(
+        container,
         collect(get_available_components(network_model, PSY.Area, sys)),
+        SCHEDULED_NET_INTERCHANGE_TS_NAME,
     )
-    isempty(areas) && return
     # An area has no formulation.
-    factors = [
+    factors = Float64[
         time_series_unit_factor(
             ScheduledNetInterchangeParameter,
-            area,
+            get_owner(s),
             Nothing,
-            get_model_series_metadata(container, area, SCHEDULED_NET_INTERCHANGE_TS_NAME),
-        ) for area in areas
+            get_metadata(s),
+        ) for s in series
     ]
     add_time_series_parameters!(
         container,
         ScheduledNetInterchangeParameter,
         PSY.Area,
-        SCHEDULED_NET_INTERCHANGE_TS_NAME,
-        areas,
+        series,
         factors,
     )
     return
@@ -102,7 +101,8 @@ function _net_interchange_constraint(
     t::Int,
 )
     name = PSY.get_name(area)
-    if _has_net_interchange_series_parameter(container, name)
+    if name in
+       get_parameter_component_names(container, ScheduledNetInterchangeParameter, PSY.Area)
         param_container =
             get_parameter(container, ScheduledNetInterchangeParameter, PSY.Area)
         param = get_parameter_column_refs(param_container, name)
@@ -115,22 +115,16 @@ function _net_interchange_constraint(
     )
 end
 
-function _has_net_interchange_series_parameter(
-    container::OptimizationContainer,
-    name::String,
-)
-    has_container_key(container, ScheduledNetInterchangeParameter, PSY.Area) ||
-        return false
-    param_container = get_parameter(container, ScheduledNetInterchangeParameter, PSY.Area)
-    return name in axes(get_multiplier_array(param_container), 1)
-end
-
 _has_fixed_net_interchange(area::PSY.Area) =
     !isnothing(PSY.get_scheduled_net_interchange(area, u"SU"))
 
 function _has_net_interchange_schedule(container::OptimizationContainer, area::PSY.Area)
-    return _has_net_interchange_series_parameter(container, PSY.get_name(area)) ||
-           _has_fixed_net_interchange(area)
+    return PSY.get_name(area) in
+           get_parameter_component_names(
+        container,
+        ScheduledNetInterchangeParameter,
+        PSY.Area,
+    ) || _has_fixed_net_interchange(area)
 end
 
 # Area name => [(AreaInterchange name, sign)]. The sign is +1 where the area is the

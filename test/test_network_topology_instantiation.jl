@@ -373,12 +373,15 @@ end
     end
     status, log = build(POM.topology_schedule_components(sys))
     @test status == IOM.ModelBuildStatus.FAILED
-    @test occursin("get_series_owners(sys, status_name)", log)
+    @test occursin(
+        "get_schedule_owners(sys, status_name)",
+        log,
+    )
     status, _ = build(
         POM.topology_schedule_components(
             sys,
-            IOM.get_series_owners(sys, "available"),
-            IOM.get_series_owners(sys, "tie_status"),
+            get_schedule_owners(sys, "available"),
+            get_schedule_owners(sys, "tie_status"),
         ),
     )
     @test status == IOM.ModelBuildStatus.BUILT

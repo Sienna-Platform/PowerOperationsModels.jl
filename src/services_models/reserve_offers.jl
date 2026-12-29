@@ -62,17 +62,18 @@ _cost_offers_reserve(::PSY.OperationalCost, ::PSY.Service) = false
 # `set_service_bid!` stores every reserve offer in natural units.
 const _RESERVE_OFFER_UNITS = IS.NaturalUnit()
 
-# `d`'s raw offer curve for `service` at every time step of the model window.
+# The raw offer curve of `series` at every time step of the model window. An offer series
+# has the name of its service.
 function _reserve_offer_series(
     container::OptimizationContainer,
-    d::PSY.Component,
-    service::PSY.Service,
+    series::ModelSeries,
 )
-    service_name = PSY.get_name(service)
+    d = get_owner(series)
+    service_name = IS.get_name(get_metadata(series))
     # Read through the container's reader. `get_services_bid` reads only forecast rows, and
     # it also matches the DeterministicSingleTimeSeries rows that a model ignores.
-    offers = read_model_window!(container, d, service_name)
-    series = IS.PiecewiseStepData[]
+    offers = read_model_window!(container, series)
+    curves = IS.PiecewiseStepData[]
     for (t, data) in enumerate(offers)
         if !IOM.validate_pwl_cost_data(ReserveOffer(service_name), data)
             throw(
@@ -82,9 +83,9 @@ function _reserve_offer_series(
                 ),
             )
         end
-        push!(series, data)
+        push!(curves, data)
     end
-    return series
+    return curves
 end
 
 function _add_reserve_offer_parameter!(
@@ -94,14 +95,14 @@ function _add_reserve_offer_parameter!(
     service_name::String,
     names::Vector{String},
     tranche_axis::Vector{String},
-    series::Vector{Vector{IS.PiecewiseStepData}},
+    curves::Vector{Vector{IS.PiecewiseStepData}},
 ) where {P <: ObjectiveFunctionParameter, U <: IS.InfrastructureSystemsComponent}
     time_steps = get_time_steps(container)
     param_container = add_cost_function_parameter_container!(
         container, P, U, (PiecewiseLinearBlockReserveOffer,), names, tranche_axis,
         time_steps; meta = service_name)
-    for (i, s) in enumerate(series)
-        set_parameter_row!(container, P, param_container, i, s, 1.0)
+    for (i, device_curves) in enumerate(curves)
+        set_parameter_row!(container, P, param_container, i, device_curves, 1.0)
     end
     return
 end
@@ -120,14 +121,15 @@ function _reserve_offer_parameters!(
     bp_key = ParameterKey(IncrementalPiecewiseLinearBreakpointParameter, pair, service_name)
     if should_add_parameter(container, slope_key)
         # The most blocks in any window, so later windows fit the build.
-        n = maximum(d -> get_max_tranches(container, d, service_name), offering)
+        series = require_series(container, offering, service_name)
+        n = maximum(get_max_tranches, series)
         names = [PSY.get_name(d) for d in offering]
-        series = [_reserve_offer_series(container, d, service) for d in offering]
+        curves = [_reserve_offer_series(container, s) for s in series]
         _add_reserve_offer_parameter!(container, IncrementalPiecewiseLinearSlopeParameter,
-            pair, service_name, names, IOM.make_tranche_axis(n), series)
+            pair, service_name, names, IOM.make_tranche_axis(n), curves)
         _add_reserve_offer_parameter!(container,
             IncrementalPiecewiseLinearBreakpointParameter, pair, service_name, names,
-            IOM.make_tranche_axis(n + 1), series)
+            IOM.make_tranche_axis(n + 1), curves)
     end
     return get_parameter_array(container, slope_key), get_parameter_array(container, bp_key)
 end

@@ -48,8 +48,30 @@ function add_parameters!(
     V <: PSY.Service,
     W <: AbstractServiceFormulation,
 }
-    should_add_parameter(container, ParameterKey(T, V), services, model) || return
-    _add_parameters!(container, T, services, model)
+    series = require_series(container, services, get_time_series_names(model)[T])
+    _add_series_parameters!(container, T, series, model)
+    return
+end
+
+function add_parameters!(
+    container::OptimizationContainer,
+    ::Type{T},
+    devices::Vector{D},
+    model::DeviceModel{D, W},
+) where {
+    T <: TimeSeriesParameter,
+    D <: PSY.Component,
+    W <: AbstractDeviceFormulation,
+}
+    ts_name = get_time_series_names(model)[T]
+    # Unlike a service, a device can lack the series, so only an empty result is an error.
+    series = find_series(container, devices, ts_name)
+    if isempty(series)
+        error(
+            "No devices with time series $ts_name found for $D devices. Check DeviceModel time_series_names field.",
+        )
+    end
+    _add_series_parameters!(container, T, series, model)
     return
 end
 
@@ -71,7 +93,22 @@ function add_parameters!(
     W <: AbstractServiceFormulation,
 }
     should_add_parameter(container, ParameterKey(T, U), services, model) || return
-    _add_parameters!(container, T, services, model)
+    _add_objective_function_parameters!(container, T, services, model)
+    return
+end
+
+function add_parameters!(
+    container::OptimizationContainer,
+    ::Type{T},
+    devices::Vector{D},
+    model::DeviceModel{D, W},
+) where {
+    T <: ObjectiveFunctionParameter,
+    D <: PSY.Component,
+    W <: AbstractDeviceFormulation,
+}
+    should_add_parameter(container, ParameterKey(T, D), devices, model) || return
+    _add_objective_function_parameters!(container, T, devices, model)
     return
 end
 
@@ -138,6 +175,76 @@ function _set_affected_variables!(
     return
 end
 
+#################################################################################
+# Time series parameters from the series that a model reads
+#################################################################################
+
+# One container for the series of a device or service model. Its key has the component type
+# of the model, because readers use that type and an owner type can be narrower. An owner
+# that uses its static value has no row.
+function _add_series_parameters!(
+    container::OptimizationContainer,
+    ::Type{P},
+    series::Vector{<:ModelSeries},
+    model::Union{DeviceModel, ServiceModel},
+) where {P <: TimeSeriesParameter}
+    isempty(series) && return
+    D = get_component_type(model)
+    W = get_formulation(model)
+    owners = get_owner.(series)
+    should_add_parameter(container, ParameterKey(P, D), owners, model) || return
+    @debug "adding" P D _group = IOM.LOG_GROUP_OPTIMIZATION_CONTAINER
+
+    used = eltype(series)[]
+    multipliers = Float64[]
+    for s in series
+        owner = get_owner(s)
+        md = get_metadata(s)
+        if _uses_static_value(P, s, W)
+            @warn "$(nameof(D)) $(PSY.get_name(owner)) has max_active_power = 0, so \
+                   $(nameof(P)) does not read its $(IS.get_name(md)) series and uses the \
+                   static value instead."
+            continue
+        end
+        push!(used, s)
+        push!(multipliers, time_series_multiplier(P, owner, W, md))
+    end
+    # Every owner uses its static value, so there is no parameter.
+    isempty(used) && return
+
+    add_time_series_parameters!(
+        container,
+        P,
+        D,
+        used,
+        multipliers;
+        additional_axes = calc_additional_axes(P, used, model),
+        subsystem = IOM.get_subsystem(model),
+    )
+    return
+end
+
+# Add the parameter `P` for the components that have the series that `model` names for it.
+# Unlike `add_parameters!`, it accepts that no component has the series. Returns the
+# components with the series, also those that use their static value.
+function _add_profiled_parameters!(
+    container::OptimizationContainer,
+    ::Type{P},
+    components,
+    model::Union{DeviceModel, ServiceModel},
+) where {P <: TimeSeriesParameter}
+    owners = collect(components)
+    ts_names = get_time_series_names(model)
+    haskey(ts_names, P) || return empty(owners)
+    series = find_series(container, owners, ts_names[P])
+    _add_series_parameters!(container, P, series, model)
+    return get_owner.(series)
+end
+
+#################################################################################
+# Branch series: one row for each reduced arc
+#################################################################################
+
 function add_branch_parameters!(
     container::OptimizationContainer,
     ::Type{T},
@@ -145,167 +252,48 @@ function add_branch_parameters!(
     model::DeviceModel{D, W},
     network_model::NetworkModel{<:AbstractNetworkFormulation},
 ) where {
-    T <: ParameterType,
-    U <: Vector{D},
-    W <: AbstractDeviceFormulation,
-} where {D <: PSY.ACTransmission}
-    should_add_parameter(container, ParameterKey(T, D), devices, model) || return
-    _add_time_series_parameters!(container, T, network_model, devices, model)
-    return
-end
-
-#################################################################################
-# _add_parameters! for TimeSeriesParameter → delegates to _add_time_series_parameters!
-#################################################################################
-
-function _add_parameters!(
-    container::OptimizationContainer,
-    param::Type{T},
-    devices::U,
-    model::DeviceModel{D, W},
-) where {
-    T <: TimeSeriesParameter,
-    U <: Vector{D},
-    W <: AbstractDeviceFormulation,
-} where {D <: PSY.Component}
-    _add_time_series_parameters!(container, param, devices, model)
-    return
-end
-
-#################################################################################
-# _add_time_series_parameters! — main workhorse
-#################################################################################
-
-function _add_time_series_parameters!(
-    container::OptimizationContainer,
-    param::Type{T},
-    devices::U,
-    model::DeviceModel{D, W},
-) where {
-    D <: PSY.Component,
-    T <: TimeSeriesParameter,
-    U <: Vector{D},
-    W <: AbstractDeviceFormulation,
-}
-    ts_name = _get_time_series_name(T, first(devices), model)
-
-    devices_with_time_series = D[]
-    multipliers = Float64[]
-
-    @debug "adding" T D ts_name _group = IOM.LOG_GROUP_OPTIMIZATION_CONTAINER
-    has_static_devices = false
-
-    for device::D in devices
-        device_name = PSY.get_name(device)
-        rows = list_model_series_metadata(container, device, ts_name)
-        if isempty(rows)
-            @debug "Time series $(ts_name) for $D, $device_name not found. Skipping parameter addition for this device."
-            continue
-        end
-        # `add_time_series_parameters!` rejects rows that give different values.
-        md = first(rows)
-        if _uses_static_value(T, device, W, md)
-            @warn "$(nameof(D)) $device_name has max_active_power = 0, so $(nameof(T)) \
-                   does not read its $ts_name series and uses the static value instead."
-            has_static_devices = true
-            continue
-        end
-        push!(devices_with_time_series, device)
-        push!(multipliers, time_series_multiplier(T, device, W, md))
-    end
-
-    if isempty(devices_with_time_series)
-        # Every device with the series uses its static value, so there is no parameter.
-        has_static_devices && return
-        error(
-            "No devices with time series $ts_name found for $D devices. Check DeviceModel time_series_names field.",
-        )
-    end
-
-    add_time_series_parameters!(
-        container,
-        T,
-        D,
-        ts_name,
-        devices_with_time_series,
-        multipliers;
-        additional_axes = calc_additional_axes(
-            container,
-            param,
-            devices_with_time_series,
-            model,
-        ),
-        subsystem = IOM.get_subsystem(model),
-    )
-    return
-end
-
-#################################################################################
-# _add_time_series_parameters! — network-aware overload for ACTransmission + PTDF
-#################################################################################
-
-function _add_time_series_parameters!(
-    container::OptimizationContainer,
-    ::Type{T},
-    network_model::NetworkModel{<:AbstractNetworkFormulation},
-    devices::U,
-    model::DeviceModel{D, W},
-) where {
     D <: PSY.ACTransmission,
     T <: TimeSeriesParameter,
     U <: Vector{D},
     W <: AbstractDeviceFormulation,
 }
+    should_add_parameter(container, ParameterKey(T, D), devices, model) || return
     catalog = get_branch_catalog(network_model)
-    # TODO: Temporary workaround to get the name where we assume all the names are the same across devices.
-    ts_name = _get_time_series_name(T, first(devices), model)
+    ts_name = get_time_series_names(model)[T]
 
     # One row per arc name, read from the arc member that has the series.
     names = String[]
-    members = IS.InfrastructureSystemsComponent[]
+    series = ModelSeries{PSY.ACTransmission}[]
     multipliers = Float64[]
     arc_maps = PNM.get_name_to_arc_maps(catalog)
-    owners = get_series_owner_ids(container, ts_name)
     if haskey(arc_maps, D)
         for (name, arc) in arc_maps[D]
             reduction_entry = PNM.get_reduction_entry(catalog, arc)
-            series_members = _series_members(container, reduction_entry, ts_name, D)
-            unreadable = _unreadable_members(reduction_entry, owners, series_members)
-            if isempty(series_members)
-                isempty(unreadable) && continue
-                # No rating is dropped without a message: this throws for the first member.
-                foreach(
-                    member -> check_model_series(container, member, ts_name), unreadable)
-            end
-            member = first(series_members)
-            _validate_branch_series(container, T, D, name, member, ts_name)
+            arc_series = find_series(container, _entry_members(reduction_entry), ts_name)
+            isempty(arc_series) && continue
+            member_series = first(arc_series)
+            _validate_branch_series(container, T, D, name, member_series)
             # `_resolve_branch_multiplier` converts the member's series to system base and,
             # on a reduced arc, scales it by the ratio of the arc's static rating to the
             # member's (see `AC_branches.jl`). A reduced arc can take the series of one
             # member only, because the arc rating has no rule yet for combining several.
-            if length(series_members) > 1
+            if length(arc_series) > 1
                 error(
                     "Branch $name ($(nameof(typeof(reduction_entry)))) has the $ts_name " *
-                    "series on members $(join(PSY.get_name.(series_members), ", ")) " *
+                    "series on members $(join(PSY.get_name.(get_owner.(arc_series)), ", ")) " *
                     "for $T. A reduced " *
                     "arc supports the series of one member.",
                 )
             end
-            if !isempty(unreadable)
-                @warn "Arc $name uses the $ts_name series of $(PSY.get_name(member)), \
-                       not of $(join(PSY.get_name.(unreadable), ", ")), which the model cannot \
-                       read."
-            end
-            md = get_model_series_metadata(container, member, ts_name)
             push!(names, name)
-            push!(members, member)
+            push!(series, member_series)
             push!(
                 multipliers,
-                _resolve_branch_multiplier(T, reduction_entry, W, model, member, md),
+                _resolve_branch_multiplier(T, reduction_entry, W, member_series),
             )
         end
     end
-    if isempty(names)
+    if isempty(series)
         @info "No devices with time series $ts_name found for $D devices. Skipping parameter addition."
         return
     end
@@ -313,21 +301,13 @@ function _add_time_series_parameters!(
         container,
         T,
         D,
-        ts_name,
-        members,
+        series,
         multipliers;
         names = names,
         subsystem = IOM.get_subsystem(model),
     )
     return
 end
-
-_get_time_series_name(
-    ::Type{T},
-    ::PSY.Component,
-    model::DeviceModel,
-) where {T <: ParameterType} =
-    get_time_series_names(model)[T]
 
 """
     get_cost_series_key(::Type{P}, component)
@@ -383,22 +363,25 @@ get_cost_series_key(
     service::PSY.AbstractReserve,
 ) = IS.get_time_series_key(PSY.get_variable(service))
 
-# The name of the series of the parameter `T` of `device`. The fuel cost series is named by
-# the model, the other cost series by a key that the cost holds.
-_cost_series_name(
+# The series that the cost of each device reads for the parameter `P`. The fuel cost series
+# is named by the model, the other cost series by a key that the cost holds.
+_find_cost_series(
     container::OptimizationContainer,
-    ::Type{T},
-    device::PSY.Component,
+    ::Type{P},
+    devices,
     ::Union{DeviceModel, ServiceModel},
-) where {T <: ObjectiveFunctionParameter} =
-    get_series_name(container, device, get_cost_series_key(T, device))
+) where {P <: ObjectiveFunctionParameter} = find_series_by_key(
+    container,
+    devices,
+    IS.TimeSeriesKey[get_cost_series_key(P, d) for d in devices],
+)
 
-_cost_series_name(
-    ::OptimizationContainer,
+_find_cost_series(
+    container::OptimizationContainer,
     ::Type{FuelCostParameter},
-    device::PSY.Component,
+    devices,
     model::DeviceModel,
-) = _get_time_series_name(FuelCostParameter, device, model)
+) = find_series(container, devices, get_time_series_names(model)[FuelCostParameter])
 
 #################################################################################
 # _get_expected_time_series_eltype — for ObjectiveFunctionParameter
@@ -436,111 +419,29 @@ _param_to_vars(
 #################################################################################
 
 calc_additional_axes(
-    ::OptimizationContainer,
-    ::Type{T},
-    ::U,
-    ::DeviceModel{D, W},
-) where {
-    T <: ParameterType,
-    U <: Vector{D},
-    W <: AbstractDeviceFormulation,
-} where {D <: PSY.Component} = ()
+    ::Type{<:ParameterType},
+    ::Vector{<:ModelSeries},
+    ::Union{DeviceModel, ServiceModel},
+) = ()
 
-# Element type decoupled from the `ServiceModel`'s component type; see `add_parameters!` above.
+#################################################################################
+# Piecewise linear parameter axes
+#################################################################################
+
+# Sized to the most segments of all series; shorter per-hour curves are padded in
+# `unwrap_for_param`.
 calc_additional_axes(
-    ::OptimizationContainer,
-    ::Type{T},
-    ::Vector{<:PSY.Service},
-    ::ServiceModel{D, W},
-) where {
-    T <: ParameterType,
-    W <: AbstractServiceFormulation,
-} where {D <: PSY.Service} = ()
+    ::Type{<:AbstractPiecewiseLinearSlopeParameter},
+    series::Vector{<:ModelSeries},
+    ::Union{DeviceModel, ServiceModel},
+) = (IOM.make_tranche_axis(maximum(get_max_tranches, series)),)
 
-#################################################################################
-# Piecewise linear parameter helpers (time-varying ORDC)
-#################################################################################
-
-# The most segments of one step of the cost series of `component` for the parameter `P`.
-_max_cost_tranches(
-    container::OptimizationContainer,
-    ::Type{P},
-    component::PSY.Component,
-) where {P <: ParameterType} = get_max_tranches(
-    container,
-    component,
-    get_series_name(container, component, get_cost_series_key(P, component)),
-)
-
-# Batch form (mirrors the device methods below): size the tranche axis to the largest tranche
-# count across the type's services; shorter per-hour curves are padded in `unwrap_for_param`.
-#
-# Element type decoupled from the `ServiceModel`'s component type; see `add_parameters!` above.
-# Only time-series-backed ORDCs reach here (the caller filters on `_ordc_is_ts`).
-function calc_additional_axes(
-    container::OptimizationContainer,
-    ::Type{P},
-    services::Vector{<:PSY.AbstractReserve},
-    ::ServiceModel{<:PSY.AbstractReserve, W},
-) where {
-    P <: AbstractPiecewiseLinearSlopeParameter,
-    W <: AbstractServiceFormulation,
-}
-    max_tranches = maximum(s -> _max_cost_tranches(container, P, s), services)
-    return (IOM.make_tranche_axis(max_tranches),)
-end
-
-function calc_additional_axes(
-    container::OptimizationContainer,
-    ::Type{P},
-    services::Vector{<:PSY.AbstractReserve},
-    ::ServiceModel{<:PSY.AbstractReserve, W},
-) where {
-    P <: AbstractPiecewiseLinearBreakpointParameter,
-    W <: AbstractServiceFormulation,
-}
-    max_tranches = maximum(s -> _max_cost_tranches(container, P, s), services)
-    return (IOM.make_tranche_axis(max_tranches + 1),)  # one more breakpoint than tranches
-end
-
-# Axes are sized to the batch-wide maximum tranche count; shorter per-hour curves
-# are padded in `unwrap_for_param`.
-function calc_additional_axes(
-    container::OptimizationContainer,
-    ::Type{T},
-    devices::U,
-    ::DeviceModel{D, W},
-) where {
-    T <: AbstractPiecewiseLinearSlopeParameter,
-    U <: Vector{D},
-    W <: AbstractDeviceFormulation,
-} where {D <: PSY.Component}
-    max_tranches = maximum(d -> _max_cost_tranches(container, T, d), devices)
-    return (IOM.make_tranche_axis(max_tranches),)
-end
-
-function calc_additional_axes(
-    container::OptimizationContainer,
-    ::Type{T},
-    devices::U,
-    ::DeviceModel{D, W},
-) where {
-    T <: AbstractPiecewiseLinearBreakpointParameter,
-    U <: Vector{D},
-    W <: AbstractDeviceFormulation,
-} where {D <: PSY.Component}
-    max_tranches = maximum(d -> _max_cost_tranches(container, T, d), devices)
-    return (IOM.make_tranche_axis(max_tranches + 1),)  # one more breakpoint than tranches
-end
-
-# Both device and service `calc_additional_axes` take the whole batch, so forward the
-# collection `_add_objective_function_parameters!` already holds.
-_calc_additional_axes(
-    container::OptimizationContainer,
-    ::Type{P},
-    active,
-    model::Union{DeviceModel, ServiceModel},
-) where {P <: ParameterType} = calc_additional_axes(container, P, active, model)
+# One more breakpoint than tranches.
+calc_additional_axes(
+    ::Type{<:AbstractPiecewiseLinearBreakpointParameter},
+    series::Vector{<:ModelSeries},
+    ::Union{DeviceModel, ServiceModel},
+) = (IOM.make_tranche_axis(maximum(get_max_tranches, series) + 1),)
 
 #################################################################################
 # _add_parameters! for ObjectiveFunctionParameter
@@ -548,58 +449,38 @@ _calc_additional_axes(
 
 # Shared body for ObjectiveFunctionParameter cost params (slope/breakpoint, cost-at-min,
 # startup/shutdown). Devices and reserve-demand-curve services alike are batched into one
-# names-axis container with empty `meta`, filled per member. `W` is the formulation.
+# names-axis container, filled per member.
 function _add_objective_function_parameters!(
     container::OptimizationContainer,
     ::Type{T},
-    devices::V,
-    model,
-    ::Type{W};
-    meta = IOM.CONTAINER_KEY_EMPTY_META,
-) where {T <: ObjectiveFunctionParameter, V, W}
-    D = eltype(devices)
-    time_steps = get_time_steps(container)
+    devices,
+    model::Union{DeviceModel, ServiceModel},
+) where {T <: ObjectiveFunctionParameter}
+    W = get_formulation(model)
+    series = _find_cost_series(container, T, devices, model)
+    isempty(series) && return
 
-    ts_names = String[]
-    device_names = String[]
-    active_devices = D[]
-    for device in devices
-        ts_name = _cost_series_name(container, T, device, model)
-        if has_model_series(container, device, ts_name)
-            push!(ts_names, ts_name)
-            push!(device_names, PSY.get_name(device))
-            push!(active_devices, device)
-        else
-            @debug "Skipped time series for $D, $(PSY.get_name(device))"
-        end
-    end
-    if isempty(active_devices)
-        return
-    end
-
-    additional_axes = _calc_additional_axes(container, T, active_devices, model)
     param_container = add_cost_function_parameter_container!(
         container,
         T,
-        D,
+        eltype(devices),
         _param_to_vars(T, W),
-        device_names,
-        additional_axes...,
-        time_steps;
+        String[PSY.get_name(get_owner(s)) for s in series],
+        calc_additional_axes(T, series, model)...,
+        get_time_steps(container);
         sos_variable = SOSStatusVariable.NO_VARIABLE,
         uses_compact_power = false,
         data_type = _get_expected_time_series_eltype(T),
-        meta = meta,
     )
 
-    for (i, (ts_name, device)) in enumerate(zip(ts_names, active_devices))
+    for (i, s) in enumerate(series)
         set_parameter_row!(
             container,
             T,
             param_container,
             i,
-            _initial_cost_parameter_values(T, container, device, ts_name),
-            get_multiplier_value(T, device, W),
+            _initial_cost_parameter_values(T, container, s),
+            get_multiplier_value(T, get_owner(s), W),
         )
     end
     return
@@ -608,103 +489,18 @@ end
 _initial_cost_parameter_values(
     ::Type{<:ObjectiveFunctionParameter},
     container::OptimizationContainer,
-    device::PSY.Component,
-    ts_name::String,
-) = read_model_window!(container, device, ts_name)
+    series::ModelSeries,
+) = read_model_window!(container, series)
 
 # Slopes and breakpoints share one series. Check it once, on the breakpoint parameter.
 function _initial_cost_parameter_values(
     ::Type{T},
     container::OptimizationContainer,
-    device::PSY.Component,
-    ts_name::String,
+    series::ModelSeries,
 ) where {T <: AbstractPiecewiseLinearBreakpointParameter}
-    values = read_model_window!(container, device, ts_name)
-    _validate_pwl_cost_series(get_pwl_cost_sense(T), device, values)
+    values = read_model_window!(container, series)
+    _validate_pwl_cost_series(get_pwl_cost_sense(T), get_owner(series), values)
     return values
-end
-
-# Device entry: batch all components of a type into one names-axis container
-# (`meta` defaults to empty, reproducing the prior key exactly).
-function _add_parameters!(
-    container::OptimizationContainer,
-    ::Type{T},
-    devices::U,
-    model::DeviceModel{D, W},
-) where {
-    T <: ObjectiveFunctionParameter,
-    U <: Vector{D},
-    W <: AbstractDeviceFormulation,
-} where {D <: PSY.Component}
-    _add_objective_function_parameters!(container, T, devices, model, W)
-    return
-end
-
-#################################################################################
-# _add_parameters! for time-varying ORDC slope/breakpoint cost parameters
-#
-# Same cost-parameter machinery as the device path: batch all the type's services into one
-# container (names axis + tranche axis), the tranche axis sized to the batch-wide maximum via
-# `calc_additional_axes`. Read back name-keyed by the delta-PWL machinery.
-# Element type decoupled from the `ServiceModel`'s component type; see `add_parameters!` above.
-#################################################################################
-
-function _add_parameters!(
-    container::OptimizationContainer,
-    ::Type{T},
-    services::Vector{U},
-    model::ServiceModel{V, W},
-) where {
-    T <: Union{
-        AbstractPiecewiseLinearSlopeParameter,
-        AbstractPiecewiseLinearBreakpointParameter,
-    },
-    U <: PSY.AbstractReserve,
-    V <: PSY.AbstractReserve,
-    W <: AbstractServiceFormulation,
-}
-    _add_objective_function_parameters!(container, T, services, model, W)
-    return
-end
-
-#################################################################################
-# _add_parameters! for ServiceModel TimeSeriesParameter
-#################################################################################
-# Element type decoupled from the `ServiceModel`'s component type; see `add_parameters!` above.
-function _add_parameters!(
-    container::OptimizationContainer,
-    ::Type{T},
-    services::Vector{U},
-    model::ServiceModel{V, W},
-) where {
-    T <: TimeSeriesParameter,
-    U <: PSY.Service,
-    V <: PSY.Service,
-    W <: AbstractServiceFormulation,
-}
-    ts_name = get_time_series_names(model)[T]
-    multipliers = [
-        time_series_multiplier(
-            T,
-            service,
-            W,
-            get_model_series_metadata(container, service, ts_name),
-        ) for service in services
-    ]
-    # Key the container by the MODEL's component type `V`, not the element type `U`: readers
-    # fetch with `SR` from the `ServiceModel`, and the two diverge when the model is declared
-    # with a broader type (e.g. `ServiceModel{OnlineReserve, ...}` covering both directions).
-    add_time_series_parameters!(
-        container,
-        T,
-        V,
-        ts_name,
-        services,
-        multipliers;
-        additional_axes = calc_additional_axes(container, T, services, model),
-        subsystem = IOM.get_subsystem(model),
-    )
-    return
 end
 
 #################################################################################
@@ -927,24 +723,12 @@ _has_zero_power_reactive_profile(
 ) = iszero(_static_active_power(d))
 
 function _uses_static_value(
-    container::OptimizationContainer,
     ::Type{T},
-    device::PSY.Component,
+    series::ModelSeries,
     ::Type{W},
-    ts_name::String,
 ) where {T <: TimeSeriesParameter, W}
-    _has_zero_power_reactive_profile(T, device, W) || return false
-    md = get_model_series_metadata(container, device, ts_name)
-    return _uses_static_value(T, device, W, md)
-end
-
-function _uses_static_value(
-    ::Type{T},
-    device::PSY.Component,
-    ::Type{W},
-    md::IS.TimeSeriesMetadata,
-) where {T <: TimeSeriesParameter, W}
-    return _has_zero_power_reactive_profile(T, device, W) && !_is_reactive_power_series(md)
+    return _has_zero_power_reactive_profile(T, get_owner(series), W) &&
+           !_is_reactive_power_series(get_metadata(series))
 end
 
 # The constant a device contributes in place of a series it does not read.

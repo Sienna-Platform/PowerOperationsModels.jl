@@ -972,8 +972,8 @@ function add_unoffered_up_reserve_constraints!(
 ) where {L <: PSY.ControllableLoad}
     haskey(get_time_series_names(model), ActivePowerTimeSeriesParameter) || return
     _, unoffered = _partition_by_dispatch_basis(container, devices)
-    ts_name = get_time_series_names(model)[ActivePowerTimeSeriesParameter]
-    forecasted = [d for d in unoffered if has_model_series(container, d, ts_name)]
+    names = get_parameter_component_names(container, ActivePowerTimeSeriesParameter, L)
+    forecasted = filter(d -> PSY.get_name(d) in names, unoffered)
     param_container = get_parameter(container, ActivePowerTimeSeriesParameter, L)
     mult = get_multiplier_array(param_container)
     columns = Dict(

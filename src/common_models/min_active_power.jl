@@ -197,14 +197,7 @@ function add_min_active_power_parameters!(
     devices::Vector{V},
     model::DeviceModel,
 ) where {P <: AbstractMinActivePowerParameter, V <: PSY.Component}
-    haskey(get_time_series_names(model), P) || return
-    profiled = _add_profiled_parameters!(
-        container,
-        P,
-        devices,
-        model,
-        get_time_series_names(model)[P],
-    )
+    profiled = _add_profiled_parameters!(container, P, devices, model)
     for d in profiled
         _validate_min_active_power!(container, P, d, model)
     end
@@ -569,12 +562,12 @@ function _status_before_horizon(
     scheduled::Set{String},
 )
     PSY.get_name(d) in scheduled || return 1.0
-    value = get_value_before_window(
-        container, d, AVAILABLE_SCHEDULE, _status_from_initial_power(d))
+    series = only(require_series(container, [d], AVAILABLE_SCHEDULE))
+    value = get_value_before_window(container, series, _status_from_initial_power(d))
     if !_is_binary(value)
         settings = get_settings(container)
         time = get_initial_time(settings) - get_resolution(settings)
-        _throw_not_binary(value, d, AVAILABLE_SCHEDULE, time)
+        _throw_not_binary(value, d, IS.get_name(get_metadata(series)), time)
     end
     return value
 end

@@ -110,22 +110,6 @@ function get_default_time_series_names(
     )
 end
 
-"""
-Return the devices whose energy target comes from the `storage_target` time series. Devices
-without the series use the static `storage_target` field. A series stored only under a type
-the model does not read is an error, so it never falls back to the static field silently.
-"""
-function _storage_target_series_devices(
-    container::OptimizationContainer,
-    devices::Vector{V},
-    model::DeviceModel{V, <:AbstractStorageFormulation},
-) where {V <: PSY.Storage}
-    ts_names = get_time_series_names(model)
-    haskey(ts_names, EnergyTargetTimeSeriesParameter) || return V[]
-    ts_name = ts_names[EnergyTargetTimeSeriesParameter]
-    return V[d for d in devices if has_model_series(container, d, ts_name)]
-end
-
 function get_default_attributes(
     ::Type{PSY.EnergyReservoirStorage},
     ::Type{T},

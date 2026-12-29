@@ -207,15 +207,17 @@ using InfrastructureOptimizationModels # TODO: use explicit imports.
 
 # IOM functions that POM calls but does not export.
 import InfrastructureOptimizationModels:
-    list_model_series_metadata,
-    get_model_series_metadata,
-    has_model_series,
-    can_read_series,
-    check_model_series,
     get_series_owner_ids,
     get_series_owners,
-    FixedSeries,
-    get_max_tranches
+    get_max_tranches,
+    ModelSeries,
+    get_owner,
+    get_metadata,
+    find_series,
+    find_stored_series,
+    find_series_by_key,
+    require_series,
+    get_parameter_component_names
 
 # Cost expression and parameter types are imported explicitly so re-exports below are detected as
 # defined bindings in POM (Aqua.test_undefined_exports requirement).
@@ -449,6 +451,7 @@ export DecisionModel
 export EmulationModel
 export PowerOperationsProblemTemplate
 export get_distribution_factors
+export get_schedule_owners
 export InitialCondition
 export AbstractPowerOperationProblem
 export AbstractPowerDecisionProblem

@@ -28,20 +28,6 @@ function _is_shared_post_contingency_source(
            _post_contingency_match(c, outage_id, name, time_steps)
 end
 
-# The formulation and network pairs whose constructor adds the post-contingency rating.
-_builds_post_contingency_rating(
-    ::Type{<:AbstractDeviceFormulation},
-    ::Type{<:AbstractNetworkFormulation},
-) = false
-_builds_post_contingency_rating(
-    ::Type{StaticBranch},
-    ::Type{<:AbstractPTDFNetwork},
-) = true
-_builds_post_contingency_rating(
-    ::Type{<:AbstractSecurityConstrainedStaticBranch},
-    ::Type{<:Union{AbstractPTDFNetwork, DCPNetwork}},
-) = true
-
 # True when a `PostContingencyBranchRatingTimeSeriesParameter` column exists for
 # `name` under `entry_type`.
 function _has_post_contingency_rate(

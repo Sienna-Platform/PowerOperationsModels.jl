@@ -139,8 +139,8 @@ function _test_same_schedule(a, b)
 end
 
 _owners(sys) = (
-    IOM.get_series_owners(sys, POM.AVAILABLE_SCHEDULE),
-    IOM.get_series_owners(sys, POM.BRANCH_STATUS_SCHEDULE),
+    POM.get_schedule_owners(sys, POM.AVAILABLE_SCHEDULE),
+    POM.get_schedule_owners(sys, POM.BRANCH_STATUS_SCHEDULE),
 )
 
 @testset "Given owners give the same components as a full scan" begin

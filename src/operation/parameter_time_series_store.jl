@@ -737,62 +737,48 @@ decides it.
 is_input_parameter(::IOM.ParameterKey, pc::IOM.ParameterContainer)::Bool =
     _is_input_attributes(IOM.get_attributes(pc))
 
-# The value axes and element type of `owner`'s own series, read from its metadata, when that
-# series has value axes: the recast writes a parameter row back in this layout. Only the 3-D
-# recast reads the layout, so 2-D parameters skip the metadata query.
+# The value axes and element type of an owner's series, when it has value axes: the 3-D recast
+# writes a parameter row back in this layout.
 _add_value_layout!(
-    ::OptimizationContainer,
     ::JuMP.Containers.DenseAxisArray{<:Any, 2},
     value_axes,
     value_types,
     name,
-    owner,
-    attributes,
+    md,
 ) = nothing
 
-function _add_value_layout!(
-    container::OptimizationContainer, raw, value_axes, value_types, name, owner, attributes,
-)
-    rows = list_model_series_metadata(
-        container, owner, IOM.get_time_series_name(attributes))
-    # Several transforms of one series (other intervals or horizons) are legal and carry no
-    # value axes. Only series with value axes define a layout, and two of them are ambiguous.
-    layered = [md for md in rows if IS.get_value_axes(md) !== nothing]
-    if length(layered) > 1
-        error(
-            "$(summary(owner)) carries $(length(layered)) series named " *
-            "$(IOM.get_time_series_name(attributes)) with value axes; the bundle recast needs one.",
-        )
-    end
-    # No such series: the 3-D `_write_input!` warns for the missing label.
-    isempty(layered) && return
-    md = only(layered)
+function _add_value_layout!(raw, value_axes, value_types, name, md)
     owner_axes = IS.get_value_axes(md)
+    # No value axes: the 3-D `_write_input!` warns for the missing label.
+    isnothing(owner_axes) && return
     value_axes[name] = owner_axes
     value_types[name] = eltype(md)
     return
 end
 
-function _series_labels(
+# The metadata of the series that the parameter row of `owner` was read from.
+function _input_series_metadata(
     container::OptimizationContainer,
     owner::IS.InfrastructureSystemsComponent,
     attributes::IOM.TimeSeriesAttributes,
-)::SeriesLabels
-    rows = list_model_series_metadata(
-        container, owner, IOM.get_time_series_name(attributes))
-    if isempty(rows)
+)::IS.TimeSeriesMetadata
+    # The parameter holds the stored name, which `time_series_names` must not map again.
+    series = find_stored_series(
+        container, [owner], IOM.get_time_series_name(attributes))
+    if isempty(series)
         error(
             "$(summary(owner)) has no $(IOM.get_time_series_type(attributes)) series " *
             "\"$(IOM.get_time_series_name(attributes))\" to copy the units labels from.",
         )
     end
-    md = first(rows)
-    return (
-        units = IS.get_units(md),
-        quantity_kind = IS.get_quantity_kind(md),
-        per_unit_of = IS.get_per_unit_of(md),
-    )
+    return get_metadata(only(series))
 end
+
+_series_labels(md::IS.TimeSeriesMetadata)::SeriesLabels = (
+    units = IS.get_units(md),
+    quantity_kind = IS.get_quantity_kind(md),
+    per_unit_of = IS.get_per_unit_of(md),
+)
 
 function input_series_descriptor(
     sys::PSY.System,
@@ -813,8 +799,9 @@ function input_series_descriptor(
         if PSY.has_component(sys, D, name)
             c = PSY.get_component(D, sys, name)
             owners[name] = (IS.get_id(c), string(nameof(typeof(c))))
-            labels[name] = _series_labels(container, c, attributes)
-            _add_value_layout!(container, raw, value_axes, value_types, name, c, attributes)
+            md = _input_series_metadata(container, c, attributes)
+            labels[name] = _series_labels(md)
+            _add_value_layout!(raw, value_axes, value_types, name, md)
         else
             push!(unresolved, name)
         end

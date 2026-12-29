@@ -394,7 +394,8 @@ end
 # System base, positive for export.
 function _area_schedule_pu(container::OptimizationContainer, area::PSY.Area, t::Int)
     name = PSY.get_name(area)
-    if POM._has_net_interchange_series_parameter(container, name)
+    if name in IOM.get_parameter_component_names(
+        container, POM.ScheduledNetInterchangeParameter, PSY.Area)
         series = lookup_value(
             container, ParameterKey(POM.ScheduledNetInterchangeParameter, PSY.Area),
         )

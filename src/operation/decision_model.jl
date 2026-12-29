@@ -61,6 +61,8 @@ function build_pre_step!(model::DecisionModel{<:AbstractPowerDecisionProblem})
         end
         # `validate_template` reads the series, so the refresh comes first.
         IOM.refresh_time_series!(model)
+        _check_mapped_schedules(
+            get_optimization_container(model), get_template(model), get_system(model))
         validate_template(model)
         @info "Initializing Optimization Container For a DecisionModel"
         init_optimization_container!(
