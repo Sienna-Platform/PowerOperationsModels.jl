@@ -148,3 +148,47 @@ end
     bus = PSY.get_number(PSY.get_bus(hydro))
     @test _reactive_balance_constant(container, bus) ≈ 0.3
 end
+
+@testset "A controllable load rejects a reactive power series of its own" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_il"))
+    load = get_component(InterruptiblePowerLoad, sys, "IloadBus4")
+    data = SortedDict(it => fill(5.0, 24) for it in PSY.get_forecast_initial_times(sys))
+    PSY.add_time_series!(
+        sys,
+        load,
+        Deterministic(
+            "q_load", data, Hour(1); PSB.natural_units("reactive_power", "MVAr")...),
+    )
+    function build(F, names...; network = ACPNetwork, kwargs...)
+        template = PowerOperationsProblemTemplate(NetworkModel(network); kwargs...)
+        set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
+        set_device_model!(template, PowerLoad, StaticPowerLoad)
+        set_device_model!(template, Line, StaticBranch)
+        set_device_model!(template, DeviceModel(InterruptiblePowerLoad, F; names...))
+        model = DecisionModel(template, sys; optimizer = ipopt_optimizer)
+        return POM.validate_template(model)
+    end
+    mapped = Dict(
+        ActivePowerTimeSeriesParameter => "max_active_power",
+        ReactivePowerTimeSeriesParameter => "q_load",
+    )
+    for F in (PowerLoadDispatch, PowerLoadInterruption)
+        @test_logs min_level = Logging.Warn build(F)
+        message = [
+            "q_load",
+            "ReactivePowerTimeSeriesParameter",
+            string(nameof(F)),
+            "ACPNetwork",
+        ]
+        @test_throws message build(F, :time_series_names => mapped)
+        # A DC model has no reactive power, so it reads no load reactive power.
+        @test_logs min_level = Logging.Warn build(
+            F, :time_series_names => mapped; network = DCPNetwork)
+        # An AC power flow on a DC model reads it.
+        @test_throws ["q_load", "with DCPNetwork and an AC power flow"] build(
+            F, :time_series_names => mapped; network = DCPNetwork,
+            evaluations = power_flow_evaluations(ACPowerFlow()))
+    end
+    @test_logs min_level = Logging.Warn build(
+        StaticPowerLoad, :time_series_names => mapped)
+end

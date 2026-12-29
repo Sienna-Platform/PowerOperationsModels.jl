@@ -47,6 +47,17 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
     end
     foreach(_check_converter_ac_control, values(template.devices))
     foreach(m -> _check_reservoir_level_data_types(m, system), values(template.devices))
+    # A DC model without an AC power flow reads no load reactive power.
+    if network_has_reactive_power(network_formulation) ||
+       any(
+        _needs_load_reactive_power,
+        values(IOM.get_evaluators(IOM.get_evaluations(template))),
+    )
+        foreach(
+            m -> _check_load_reactive_series(m, system, network_formulation),
+            values(template.devices),
+        )
+    end
     foreach(m -> _check_hydro_subsystem_links(m, system), values(template.devices))
     check_combined_cycle_plant_model(
         system, get_plant_models(template), get_device_models(template))
@@ -121,6 +132,42 @@ end
 #################################################################################
 
 _check_converter_ac_control(::DeviceModel) = nothing
+
+#################################################################################
+# Reactive power series of controllable loads
+#################################################################################
+
+_check_load_reactive_series(::DeviceModel, ::PSY.System, ::Type) = nothing
+
+# The reactive power of a controllable load is its active power times a constant ratio.
+function _check_load_reactive_series(
+    model::DeviceModel{L, F},
+    sys::PSY.System,
+    ::Type{N},
+) where {
+    L <: PSY.ControllableLoad,
+    F <: AbstractControllablePowerLoadFormulation,
+    N <: AbstractNetworkFormulation,
+}
+    P = ReactivePowerTimeSeriesParameter
+    _names_reactive_series(model) || return
+    _any_component_has_series(P, model, sys) || return
+    throw(
+        IS.ConflictingInputsError(
+            "$(nameof(F)) keeps a constant power factor and cannot read the series \
+             \"$(get_time_series_names(model)[P])\" that the model of $(nameof(L)) maps to \
+             $(nameof(P)) $(_load_reactive_reader(N)). Remove $(nameof(P)) from \
+             time_series_names or use StaticPowerLoad.",
+        ),
+    )
+end
+
+_load_reactive_reader(::Type{N}) where {N <: AbstractNetworkFormulation} =
+    "in the $(nameof(N)) model"
+
+# An active-power network reads load reactive power only through an AC power flow.
+_load_reactive_reader(::Type{N}) where {N <: AbstractActivePowerNetwork} =
+    "with $(nameof(N)) and an AC power flow, which reads the reactive power of loads"
 
 #################################################################################
 # HydroReservoir level data type
@@ -475,7 +522,7 @@ end
 # Security-constrained branch validation and outage population
 #################################################################################
 
-function _any_component_has_branch_rating_ts(
+function _any_component_has_series(
     ::Type{P},
     device_model::DeviceModel,
     sys::PSY.System,
@@ -510,7 +557,7 @@ function _check_branch_rating_time_series_formulation!(
             FromToFlowLimitParameter,
             ToFromFlowLimitParameter,
         )
-            _any_component_has_branch_rating_ts(P, device_model, sys) || continue
+            _any_component_has_series(P, device_model, sys) || continue
             _time_series_enforced(P, device_model) || continue
             if B <: StaticBranch || B <: AbstractSecurityConstrainedStaticBranch
                 continue

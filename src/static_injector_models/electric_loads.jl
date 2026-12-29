@@ -263,7 +263,10 @@ end
 
 # True when a static load maps a series of its own for reactive power.
 _maps_reactive_series(::DeviceModel) = false
-function _maps_reactive_series(model::DeviceModel{<:PSY.ElectricLoad, StaticPowerLoad})
+_maps_reactive_series(model::DeviceModel{<:PSY.ElectricLoad, StaticPowerLoad}) =
+    _names_reactive_series(model)
+
+function _names_reactive_series(model::DeviceModel{<:PSY.ElectricLoad})
     names = get_time_series_names(model)
     haskey(names, ReactivePowerTimeSeriesParameter) || return false
     return names[ReactivePowerTimeSeriesParameter] !=
