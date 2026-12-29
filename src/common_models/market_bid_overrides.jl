@@ -26,34 +26,17 @@ _has_market_bid_cost(::PSY.PowerLoad) = false
 _onvar_offer_direction(::PSY.Generator) = IncrementalOffer()
 _onvar_offer_direction(::PSY.ControllableLoad) = DecrementalOffer()
 
-_cost_at_min_param(::IncrementalOffer) = IncrementalCostAtMinParameter()
-_cost_at_min_param(::DecrementalOffer) = DecrementalCostAtMinParameter()
+_cost_at_min_param(::IncrementalOffer) = IncrementalCostAtMinParameter
+_cost_at_min_param(::DecrementalOffer) = DecrementalCostAtMinParameter
 
-# Static MarketBidCost: read initial_input directly from the offer curve.
+# Static MarketBidCost: read initial_input directly from the offer curve. The time-series
+# cost reads it from the cost-at-min parameter (see `on_cost_rate`).
 proportional_cost(
-    ::OptimizationContainer,
     ::PSY.MarketBidCost,
     ::Type{OnVariable},
-    comp::Union{PSY.Generator, PSY.ControllableLoad},
+    comp::Union{PSY.Generator, PSY.ControllableLoad, PSY.LogicalGenerationUnit},
     ::Type{<:AbstractDeviceFormulation},
-    ::Int,
 ) = get_initial_input(_onvar_offer_direction(comp), comp)
-
-# Time-series MarketBidCost: read from parameter container populated by add_parameters!.
-function proportional_cost(
-    container::OptimizationContainer,
-    ::PSY.MarketBidTimeSeriesCost,
-    ::Type{OnVariable},
-    comp::T,
-    ::Type{<:AbstractDeviceFormulation},
-    t::Int,
-) where {T <: Union{PSY.Generator, PSY.ControllableLoad}}
-    param = _cost_at_min_param(_onvar_offer_direction(comp))
-    name = get_name(comp)
-    param_arr = get_parameter_array(container, param, T)
-    param_mult = get_parameter_multiplier_array(container, param, T)
-    return param_arr[name, t] * param_mult[name, t]
-end
 
 #################################################################################
 # Section 2: _consider_parameter — compact commitment startup

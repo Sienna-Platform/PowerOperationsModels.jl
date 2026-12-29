@@ -425,7 +425,6 @@ end
 
 ########################Objective Function##################################################
 proportional_cost(cost::Nothing, ::Type{ActivePowerVariable}, ::PSY.HydroGen, ::Type{<:AbstractHydroFormulation})=0.0
-proportional_cost(cost::PSY.OperationalCost, ::Type{OnVariable}, ::PSY.HydroGen, ::Type{<:AbstractHydroFormulation})=PSY.get_fixed(cost)
 proportional_cost(cost::PSY.OperationalCost, ::Type{HydroEnergySurplusVariable}, ::PSY.HydroGen, ::Type{<:AbstractHydroReservoirFormulation})=0.0
 proportional_cost(cost::PSY.OperationalCost, ::Type{HydroEnergyShortageVariable}, ::PSY.HydroGen, ::Type{<:AbstractHydroReservoirFormulation})=0.0
 proportional_cost(cost::PSY.HydroReservoirCost, ::Type{HydroEnergySurplusVariable}, ::PSY.HydroReservoir, ::Type{<:AbstractHydroReservoirFormulation})=PSY.get_level_surplus_cost(cost)
@@ -2882,29 +2881,17 @@ function add_to_objective_function!(
 end
 
 skip_proportional_cost(d::PSY.HydroPumpTurbine) = is_must_run(d)
+# A budget slack is a decision also for a must-run unit.
+skip_proportional_cost(::PSY.HydroPumpTurbine, ::Type{HydroBudgetSlackVariable}) = false
 
-# The OnVariable `add_proportional_cost!` forwarder (thermal + hydro) lives in
-# common_models/objective_function.jl: it routes through
-# `add_proportional_cost_maybe_time_variant!`, which dispatches MBC/
-# MarketBidTimeSeriesCost to the generic OnVariable methods in
-# common_models/market_bid_overrides.jl (Section 1b), and static HydroGenerationCost
-# to the 6-arg method just below.
-#
-# Non-MBC path: HydroGenerationCost's OnVariable rate is always static (no EnergyInputCurve-onvar
-# term is modeled for hydro, unlike thermal) - just the fixed cost, matching the static
-# 4-arg behavior but through the 6-arg signature `add_proportional_cost_maybe_time_variant!`
-# requires.
 function proportional_cost(
-    ::OptimizationContainer,
     cost::PSY.HydroGenerationCost,
     ::Type{OnVariable},
     ::PSY.HydroGen,
     ::Type{<:AbstractHydroFormulation},
-    ::Int,
 )
     return PSY.get_fixed(cost)
 end
-IOM.is_time_variant_proportional(::PSY.HydroGenerationCost) = false
 
 # Hydro dispatch has no OnVariable: the blocks start at the offer's first breakpoint.
 # Commitment gets the OnVariable offset from the Generator default.
@@ -3037,18 +3024,8 @@ function add_proportional_cost!(
 }
     scale = _hydro_cost_scale(container, U, V)
     multiplier = objective_function_multiplier(U, V)
-    for d in devices
-        op_cost_data = PSY.get_operation_cost(d)
-        cost_term = proportional_cost(op_cost_data, U, d, V)
-        iszero(cost_term) && continue
-        rate = cost_term * multiplier * scale
-        name = PSY.get_name(d)
-        variable = get_variable(container, U, T)
-        for t in axes(variable)[2]
-            IOM.add_cost_term_invariant!(
-                container, variable[name, t], rate, ProductionCostExpression, T, name, t,
-            )
-        end
+    IOM.add_linear_cost!(container, U, devices, V, ProductionCostExpression) do d
+        return proportional_cost(PSY.get_operation_cost(d), U, d, V) * multiplier * scale
     end
     return
 end
@@ -3059,21 +3036,15 @@ function add_proportional_cost!(
     container::OptimizationContainer,
     ::Type{U},
     devices::Vector{T},
-    model::DeviceModel{T, <:AbstractHydroFormulation},
+    model::DeviceModel{T, F},
 ) where {
     T <: PSY.Component,
     U <: Union{HydroBalanceShortageVariable, HydroBalanceSurplusVariable},
+    F <: AbstractHydroFormulation,
 }
     rate = get_slack_penalty(model) * get_global_normalization_constant(container)
-    variable = get_variable(container, U, T)
-    for d in devices
-        name = PSY.get_name(d)
-        for t in axes(variable)[2]
-            IOM.add_cost_term_invariant!(
-                container, variable[name, t], rate, ProductionCostExpression, T, name, t,
-            )
-        end
-    end
+    IOM.add_linear_cost!(
+        _ -> rate, container, U, devices, F, ProductionCostExpression)
     return
 end
 
@@ -3083,19 +3054,14 @@ function add_proportional_cost!(
     container::OptimizationContainer,
     ::Type{HydroBudgetSlackVariable},
     devices::Vector{T},
-    model::DeviceModel{T},
-) where {T <: PSY.Component}
+    model::DeviceModel{T, F},
+) where {T <: PSY.Component, F <: AbstractDeviceFormulation}
     rate = get_slack_penalty(model) * get_global_normalization_constant(container)
-    variable = get_variable(container, HydroBudgetSlackVariable, T)
-    window_ends = last.(_hydro_budget_windows(container, model))
-    for d in devices
-        name = PSY.get_name(d)
-        for t in window_ends
-            IOM.add_cost_term_invariant!(
-                container, variable[name, t], rate, ProductionCostExpression, T, name, t,
-            )
-        end
-    end
+    IOM.add_linear_cost!(
+        _ -> rate, container, HydroBudgetSlackVariable, devices, F,
+        ProductionCostExpression;
+        time_steps = last.(_hydro_budget_windows(container, model)),
+    )
     return
 end
 

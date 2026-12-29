@@ -39,15 +39,6 @@ end
 
 # Methods ported from the thermal models for the logical unit formulations.
 
-# From static_injector_models/thermal_generation.jl: a multi-stage offer collapses to its
-# costliest stage, as `start_up_cost(::PSY.StartUpStages, ::Type{StartVariable})` does.
-start_up_cost(
-    cost,
-    ::Type{<:PSY.LogicalGenerationUnit},
-    ::Type{T},
-    ::Type{<:Union{AbstractLogicalUnitFormulation, Nothing}} = Nothing,
-) where {T <: StartVariable} = start_up_cost(cost, T)
-
 # From common_models/add_to_expression.jl
 function _add_pmin_scaled_on_to_balance!(
     container::OptimizationContainer,
@@ -357,16 +348,6 @@ end
 
 # From common_models/objective_function.jl
 
-add_proportional_cost!(
-    container::OptimizationContainer,
-    ::Type{U},
-    devices::Vector{T},
-    ::Type{V},
-) where {
-    U <: OnVariable,
-    T <: PSY.LogicalGenerationUnit,
-    V <: AbstractLogicalUnitFormulation,
-} = add_proportional_cost_maybe_time_variant!(container, U, devices, V)
 _ramp_slack_cost_expression(::Type{<:PSY.LogicalGenerationUnit}) = FixedCostExpression
 
 # From common_models/offer_limits.jl
@@ -619,12 +600,10 @@ initial_condition_variable(
     ::AbstractLogicalUnitFormulation,
 ) = OnVariable()
 function proportional_cost(
-    ::OptimizationContainer,
     cost::PSY.ThermalGenerationCost,
     ::Type{OnVariable},
     ::PSY.LogicalGenerationUnit,
     ::Type{<:AbstractLogicalUnitFormulation},
-    ::Int,
 )
     return _onvar_cost(PSY.get_variable_operation_cost(cost)) +
            PSY.get_constant_term(PSY.get_vom_cost(PSY.get_variable_operation_cost(cost))) +
@@ -921,30 +900,6 @@ is_must_run(d::PSY.LogicalGenerationUnit) =
 
 # From common_models/market_bid_overrides.jl: logical units offer like generators.
 _onvar_offer_direction(::PSY.LogicalGenerationUnit) = IncrementalOffer()
-
-proportional_cost(
-    ::OptimizationContainer,
-    ::PSY.MarketBidCost,
-    ::Type{OnVariable},
-    comp::PSY.LogicalGenerationUnit,
-    ::Type{<:AbstractDeviceFormulation},
-    ::Int,
-) = get_initial_input(_onvar_offer_direction(comp), comp)
-
-function proportional_cost(
-    container::OptimizationContainer,
-    ::PSY.MarketBidTimeSeriesCost,
-    ::Type{OnVariable},
-    comp::T,
-    ::Type{<:AbstractDeviceFormulation},
-    t::Int,
-) where {T <: PSY.LogicalGenerationUnit}
-    param = _cost_at_min_param(_onvar_offer_direction(comp))
-    name = get_name(comp)
-    param_arr = get_parameter_array(container, param, T)
-    param_mult = get_parameter_multiplier_array(container, param, T)
-    return param_arr[name, t] * param_mult[name, t]
-end
 
 pwl_offset_kind(
     ::Type{<:PSY.LogicalGenerationUnit},

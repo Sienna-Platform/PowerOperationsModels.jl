@@ -115,11 +115,7 @@ import InfrastructureOptimizationModels:
     # Device/formulation attribute defaults (IOM has stubs, POM specializes)
     get_default_attributes,
     get_default_time_series_names,
-    # proportional cost
-    proportional_cost,
-    is_time_variant_proportional,
-    add_proportional_cost!,
-    add_proportional_cost_maybe_time_variant!,
+    # Which proportional costs are fixed
     skip_proportional_cost,
     # variable cost
     add_variable_cost!,
@@ -129,10 +125,6 @@ import InfrastructureOptimizationModels:
     add_parameters!,
     # Per-device cost hooks (IOM has error defaults, POM reads the PSY operation cost)
     add_variable_cost_per_device!,
-    add_start_up_cost_per_device!,
-    add_shut_down_cost_per_device!,
-    add_proportional_cost_per_device!,
-    add_proportional_cost_maybe_time_variant_per_device!,
     # Build-pipeline extension points (IOM declares stubs, POM extends)
     calculate_aux_variable_value!,
     is_from_evaluator,
@@ -149,7 +141,6 @@ import InfrastructureOptimizationModels:
     is_solved,
     reset_evaluations!,
     # Functions POM extends with new methods
-    _onvar_cost,
     add_cost_to_expression!,
     add_linear_ramp_constraints!,
     add_service_variables!,
@@ -157,7 +148,6 @@ import InfrastructureOptimizationModels:
     requires_initialization,
     get_min_max_bounds,
     get_variable_cost_bounds,
-    start_up_cost,
     _get_initial_condition_type,
     set_ic_quantity!,
     update_container_parameter_values!,
@@ -184,7 +174,6 @@ import InfrastructureOptimizationModels:
     add_constraint_dual!,
     _calculate_dual_variable_value!,
     add_dual_container!,
-    variable_cost,
     # Extend IOM interface functions so POM methods are added to the same functions
     get_device_models,
     get_branch_models,

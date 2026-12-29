@@ -135,29 +135,12 @@ get_multiplier_value(::Type{<:AbstractPiecewiseLinearBreakpointParameter}, ::PSY
 
 
 ########################Objective Function##################################################
-proportional_cost(cost::Nothing, ::Type{OnVariable}, ::PSY.ElectricLoad, ::Type{<:AbstractControllablePowerLoadFormulation})=1.0
-proportional_cost(cost::PSY.OperationalCost, ::Type{OnVariable}, ::PSY.ElectricLoad, ::Type{<:AbstractControllablePowerLoadFormulation})=PSY.get_fixed(cost)
 
 objective_function_multiplier(::Type{<:VariableType}, ::Type{<:AbstractControllablePowerLoadFormulation})=OBJECTIVE_FUNCTION_NEGATIVE
 objective_function_multiplier(::Type{ShiftUpActivePowerVariable}, ::Type{PowerLoadShift})=OBJECTIVE_FUNCTION_NEGATIVE
 objective_function_multiplier(::Type{ShiftDownActivePowerVariable}, ::Type{PowerLoadShift})=OBJECTIVE_FUNCTION_POSITIVE
 
 #! format: on
-
-# proportional cost: connects to common implementation in IOM
-# see also the thermal + hydro forwarder in common_models/objective_function.jl
-add_proportional_cost!(
-    container::OptimizationContainer,
-    ::Type{U},
-    devices::Vector{T},
-    ::Type{PowerLoadInterruption},
-) where {U <: OnVariable, T <: PSY.ControllableLoad} =
-    add_proportional_cost_maybe_time_variant!(
-        container,
-        U,
-        devices,
-        PowerLoadInterruption,
-    )
 
 function get_default_time_series_names(
     ::Type{<:PSY.ElectricLoad},
@@ -1056,27 +1039,16 @@ function add_to_objective_function!(
     return
 end
 
-# code repetition: basically copy-paste from thermal_generation.jl, just change types
-# and incremental to decremental.
 function proportional_cost(
-    ::OptimizationContainer,
     cost::PSY.LoadCost,
     ::Type{OnVariable},
     ::PSY.ControllableLoad,
     ::Type{PowerLoadInterruption},
-    ::Int,
 )
     return _onvar_cost(PSY.get_variable_operation_cost(cost)) +
            PSY.get_constant_term(PSY.get_vom_cost(PSY.get_variable_operation_cost(cost))) +
            PSY.get_fixed(cost)
 end
-
-# The OnVariable rate is the constant term of the `CostCurve`, the VOM constant and `fixed`;
-# none is a time series.
-IOM.is_time_variant_proportional(::PSY.LoadCost) = false
-
-# MarketBidCost (static + time-series) proportional_cost/is_time_variant_proportional are generic —
-# see common_models/market_bid_overrides.jl.
 
 ########## PowerLoadShift Formulation Costs ###############
 

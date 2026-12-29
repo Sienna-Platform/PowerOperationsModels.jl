@@ -128,7 +128,7 @@ end
     sys = one_bus_one_interruptible_load(cost)
     devs = collect(PSY.get_components(PSY.InterruptiblePowerLoad, sys))
 
-    container = build_test_container(sys, 1:1)
+    container = build_test_container(sys, 1:1; resolution = Dates.Minute(15))
     add_jump_var!(
         container, IOM.ActivePowerVariable, PSY.InterruptiblePowerLoad, _LOAD_NAME, 1)
     add_jump_var!(
@@ -139,15 +139,15 @@ end
     POM.add_proportional_cost!(
         container, IOM.OnVariable, devs, POM.PowerLoadInterruption)
 
-    # OnVariable: coefficient = initial_input × OBJECTIVE_FUNCTION_NEGATIVE = -2.0.
+    # OnVariable: initial_input ($/h) × OBJECTIVE_FUNCTION_NEGATIVE × 0.25 h = -0.5.
     @test obj_coef(
         container, IOM.OnVariable, PSY.InterruptiblePowerLoad, _LOAD_NAME, 1,
-    ) ≈ -2.0
+    ) ≈ -0.5
 
-    # PWL decremental: slope × sign × dt = -slope (dt=1, SYSTEM_BASE).
+    # PWL decremental: slope × sign × dt (dt=0.25, SYSTEM_BASE).
     @test pwl_delta_coefs(
         container, POM.DecrementalOffer(), PSY.InterruptiblePowerLoad, _LOAD_NAME, 1,
-    ) ≈ [-3.0, -7.0]
+    ) ≈ [-0.75, -1.75]
 end
 
 @testset "InterruptiblePowerLoad + PowerLoadInterruption + TS MBC" begin
@@ -238,9 +238,9 @@ end
 
     IOM.add_variable_cost!(
         container, IOM.ActivePowerVariable, devs, POM.ThermalBasicUnitCommitment)
-    IOM.add_start_up_cost!(
+    POM.add_start_up_cost!(
         container, IOM.StartVariable, devs, POM.ThermalBasicUnitCommitment)
-    IOM.add_shut_down_cost!(
+    POM.add_shut_down_cost!(
         container, IOM.StopVariable, devs, POM.ThermalBasicUnitCommitment)
     POM.add_proportional_cost!(
         container, IOM.OnVariable, devs, POM.ThermalBasicUnitCommitment)
@@ -297,9 +297,9 @@ end
 
     IOM.add_variable_cost!(
         container, IOM.ActivePowerVariable, devs, POM.ThermalBasicUnitCommitment)
-    IOM.add_start_up_cost!(
+    POM.add_start_up_cost!(
         container, IOM.StartVariable, devs, POM.ThermalBasicUnitCommitment)
-    IOM.add_shut_down_cost!(
+    POM.add_shut_down_cost!(
         container, IOM.StopVariable, devs, POM.ThermalBasicUnitCommitment)
     POM.add_proportional_cost!(
         container, IOM.OnVariable, devs, POM.ThermalBasicUnitCommitment)
@@ -341,7 +341,7 @@ end
         [ms_name], 1:1, reshape([(50.0, 100.0, 150.0)], 1, 1))
 
     for V in (POM.HotStartVariable, POM.WarmStartVariable, POM.ColdStartVariable)
-        IOM.add_start_up_cost!(
+        POM.add_start_up_cost!(
             container, V, devs, POM.ThermalMultiStartUnitCommitment)
     end
 
@@ -806,6 +806,43 @@ _named_thermal(name::String) = only(
     PSY.get_components(
         PSY.ThermalStandard, one_bus_one_thermal(_thermal_offer(0.1); name = name)),
 )
+
+@testset "A must-run unit books no start-up or shut-down cost" begin
+    cost = PSY.ThermalGenerationCost(;
+        variable_operation_cost = PSY.CostCurve(PSY.LinearCurve(10.0), PSY.NU),
+        fixed = 0.0,
+        start_up = 100.0,
+        shut_down = 30.0,
+    )
+    sys = one_bus_one_thermal(cost; name = _THERMAL_NAME)
+    unit = PSY.get_component(PSY.ThermalStandard, sys, _THERMAL_NAME)
+    PSY.set_commitment_mode!(unit, PSY.CommitmentModes.MUST_RUN)
+    T = PSY.ThermalStandard
+    expressions =
+        (
+            IOM.StartUpCostExpression,
+            IOM.ShutDownCostExpression,
+            IOM.ProductionCostExpression,
+        )
+
+    container = build_test_container(sys, 1:2)
+    # A must-run unit has no start or stop variable.
+    for V in (IOM.StartVariable, IOM.StopVariable)
+        IOM.add_variable_container!(container, V, T, String[], 1:2)
+    end
+    for E in expressions
+        IOM.add_expression_container!(container, E, T, [_THERMAL_NAME], 1:2)
+    end
+
+    POM.add_start_up_cost!(
+        container, IOM.StartVariable, [unit], POM.ThermalBasicUnitCommitment)
+    POM.add_shut_down_cost!(
+        container, IOM.StopVariable, [unit], POM.ThermalBasicUnitCommitment)
+
+    for E in expressions, t in 1:2
+        @test iszero(IOM.get_expression(container, E, T)[_THERMAL_NAME, t])
+    end
+end
 
 @testset "Offset multipliers of the link row" begin
     T = PSY.ThermalStandard

@@ -677,18 +677,10 @@ function add_reserves_proportional_cost!(
     V <: AbstractReservesFormulation,
     D <: PSY.Component,
 }
-    service_name = PSY.get_name(service)
-    reserve_variable = get_variable(container, U, IOM.ComponentPairKey{D, T})
     cost = DEFAULT_RESERVE_COST / get_global_normalization_constant(container)
-    for d in contributing_devices
-        name = PSY.get_name(d)
-        (D, name) in skip_devices && continue
-        for t in get_time_steps(container)
-            add_to_objective_invariant_expression!(
-                container,
-                cost * reserve_variable[(service_name, name, t)],
-            )
-        end
+    IOM.add_linear_cost!(container, U, contributing_devices, service) do d
+        (D, PSY.get_name(d)) in skip_devices && return 0.0
+        return cost
     end
     return
 end

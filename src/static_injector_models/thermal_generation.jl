@@ -133,12 +133,9 @@ initial_condition_variable(::InitialTimeDurationOff, d::PSY.ThermalGen, ::Abstra
 
 ########################Objective Function##################################################
 # TODO: Decide what is the cost for OnVariable, if fixed or constant term in variable
-function proportional_cost(::OptimizationContainer, cost::PSY.ThermalGenerationCost, ::Type{OnVariable}, ::PSY.ThermalGen, ::Type{<:AbstractThermalFormulation}, ::Int)
+function proportional_cost(cost::PSY.ThermalGenerationCost, ::Type{OnVariable}, ::PSY.ThermalGen, ::Type{<:AbstractThermalFormulation})
     return _onvar_cost(PSY.get_variable_operation_cost(cost)) + PSY.get_constant_term(PSY.get_vom_cost(PSY.get_variable_operation_cost(cost))) + PSY.get_fixed(cost)
 end
-# The OnVariable rate is the constant term of a `CostCurve`, the VOM constant and `fixed`; none is
-# a time series.
-IOM.is_time_variant_proportional(::PSY.ThermalGenerationCost) = false
 
 # Only a time-series-backed `EnergyInputCurve` reads `FuelCostParameter`, so only its unit gets a row.
 _reads_fuel_cost_parameter(d::PSY.ThermalGen) =
@@ -151,18 +148,12 @@ _reads_fuel_cost_parameter(::PSY.OperationalCost) = false
 
 IOM.uses_commitment_variables(::Type{<:PSY.ThermalGen}) = true
 
-# MarketBidCost (static + time-series) proportional_cost/is_time_variant_proportional are generic —
-# see common_models/market_bid_overrides.jl.
+# MarketBidCost (static + time-series) on/off costs are generic: see
+# common_models/market_bid_overrides.jl and `on_cost_rate`.
 
 objective_function_multiplier(::Type{<:VariableType}, ::Type{<:AbstractThermalFormulation})=OBJECTIVE_FUNCTION_POSITIVE
 
 # Startup cost interpretations!
-# Validators: check that the types match (formulation is optional) and redirect to the simpler methods
-start_up_cost(cost, ::Type{<:PSY.ThermalGen}, ::Type{T}, ::Type{<:Union{AbstractThermalFormulation, Nothing}} = Nothing) where {T <: StartVariable} =
-    start_up_cost(cost, T)
-start_up_cost(cost, ::Type{<:PSY.ThermalMultiStart}, ::Type{T}, ::Type{ThermalMultiStartUnitCommitment} = ThermalMultiStartUnitCommitment) where {T <: MultiStartVariable} =
-    start_up_cost(cost, T)
-
 # Implementations: given a single number, tuple, or PSY.StartUpStages and a variable, do the right thing
 # Single number to anything
 start_up_cost(cost::Float64, ::Type{StartVariable}) = cost
@@ -180,11 +171,6 @@ start_up_cost(cost::PSY.StartUpStages, ::Type{WarmStartVariable}) = cost.warm
 start_up_cost(cost::PSY.StartUpStages, ::Type{HotStartVariable}) = cost.hot
 # TODO in the opposite case, do we want to get the maximum or the hot?
 start_up_cost(cost::PSY.StartUpStages, ::Type{StartVariable}) = maximum(cost)
-
-# The no-load input of these curves is booked and priced as energy input.
-_onvar_cost(
-    ::PSY.EnergyInputCurve{<:Union{PSY.LinearCurve, PSY.QuadraticCurve, PSY.PiecewisePointCurve, PSY.PiecewiseIncrementalCurve}},
-) = 0.0
 
 #! format: on
 function initialization_formulation(
@@ -2031,9 +2017,6 @@ function add_constraints!(
     return
 end
 
-# proportional cost: connects to common implementation in IOM
-# The OnVariable `add_proportional_cost!` forwarder (thermal + hydro) lives in
-# common_models/objective_function.jl.
 skip_proportional_cost(d::PSY.ThermalGen) = is_must_run(d)
 
 ########################### Objective Function Calls#############################################

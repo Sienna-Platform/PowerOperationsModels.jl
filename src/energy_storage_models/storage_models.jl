@@ -66,8 +66,8 @@ proportional_cost(cost::PSY.StorageCost, ::Type{StorageEnergySurplusVariable}, :
 proportional_cost(cost::PSY.StorageCost, ::Type{StorageEnergyShortageVariable}, ::PSY.EnergyReservoirStorage, ::Type{<:AbstractStorageFormulation})=PSY.get_energy_shortage_cost(cost)
 
 
-IOM.variable_cost(cost::PSY.StorageCost, ::Type{ActivePowerOutVariable}, ::Type{<:PSY.Storage}, ::Type{<:AbstractStorageFormulation})=PSY.get_discharge_variable_cost(cost)
-IOM.variable_cost(cost::PSY.StorageCost, ::Type{ActivePowerInVariable}, ::Type{<:PSY.Storage}, ::Type{<:AbstractStorageFormulation})=PSY.get_charge_variable_cost(cost)
+variable_cost(cost::PSY.StorageCost, ::Type{ActivePowerOutVariable}, ::Type{<:PSY.Storage}, ::Type{<:AbstractStorageFormulation})=PSY.get_discharge_variable_cost(cost)
+variable_cost(cost::PSY.StorageCost, ::Type{ActivePowerInVariable}, ::Type{<:PSY.Storage}, ::Type{<:AbstractStorageFormulation})=PSY.get_charge_variable_cost(cost)
 
 ######################## Parameters ##################################################
 
@@ -85,7 +85,7 @@ get_variable_lower_bound(::Type{<:StorageRegularizationVariable}, d::PSY.Storage
 
 #! format: on
 
-function IOM.variable_cost(
+function variable_cost(
     ::PSY.StorageCost,
     ::Type{<:StorageRegularizationVariable},
     ::Type{<:PSY.Storage},
@@ -2037,8 +2037,7 @@ function add_to_objective_function!(
     return
 end
 
-# Final-step slack penalties apply at the last time step only, so the IOM default
-# `add_proportional_cost!`, which loops over all time steps, does not fit.
+# Final-step slack penalties apply at the last time step only.
 final_step_cost(
     model::DeviceModel,
     ::Any,
@@ -2080,14 +2079,10 @@ function add_proportional_cost!(
     F <: AbstractStorageFormulation,
 }
     t_end = last(get_time_steps(container))
-    variable = get_variable(container, T, U)
-    for d in devices
-        name = PSY.get_name(d)
-        cost_term = final_step_cost(model, PSY.get_operation_cost(d), T, d)
-        IOM.add_cost_term_invariant!(
-            container, variable[name, t_end], cost_term,
-            ProductionCostExpression, U, name, t_end,
-        )
+    IOM.add_linear_cost!(
+        container, T, devices, F, ProductionCostExpression; time_steps = t_end:t_end,
+    ) do d
+        return final_step_cost(model, PSY.get_operation_cost(d), T, d)
     end
     return
 end

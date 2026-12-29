@@ -104,7 +104,7 @@ end
 end
 
 @testset "Renewable curtailment cost with mixed time-series availability" begin
-    # Regression: `_renewable_offer_max` must not KeyError when the
+    # Regression: the curtailment cost must not KeyError when the
     # ActivePowerTimeSeriesParameter container exists for the renewable type but a
     # particular device has no time-series entry. That device should fall back to its
     # static max_active_power rather than indexing into a missing parameter row.
