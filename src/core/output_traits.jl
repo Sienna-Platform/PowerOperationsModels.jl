@@ -142,6 +142,8 @@ end
 @output_kind ConverterCurrent "CurrentFlow"
 @output_kind CosineApproximation "Dimensionless"
 @output_kind CurrentAbsoluteValueVariable "CurrentFlow"
+@output_kind DCCurrentBalanceSlackDown "CurrentFlow"
+@output_kind DCCurrentBalanceSlackUp "CurrentFlow"
 @output_kind DCLineCurrent "CurrentFlow"
 @output_kind DCLineCurrentFlowVariable "CurrentFlow"
 @output_kind DCVoltage "Voltage"

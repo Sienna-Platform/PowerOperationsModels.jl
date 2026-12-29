@@ -82,7 +82,7 @@ function _converter_template(
     set_device_model!(template, DeviceModel(Line, StaticBranch))
     set_device_model!(template, DeviceModel(TModelHVDCLine, line_formulation))
     set_device_model!(template, converter_model)
-    set_hvdc_network_formulation!(template, hvdc_model)
+    set_hvdc_network_model!(template, hvdc_model)
     return template
 end
 

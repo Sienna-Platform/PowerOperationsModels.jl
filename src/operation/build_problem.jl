@@ -21,8 +21,8 @@ function initialize_hvdc_system!(
 ) where {T <: AbstractNetworkFormulation}
     dc_buses = get_available_components(network_model, PSY.DCBus, system)
     if !isempty(dc_buses)
-        @warn "HVDC Network Formulation is set to 'Nothing' but DC Buses are present in the system. \
-               Consider adding an HVDC Network Formulation or removing DC Buses from the system."
+        @warn "HVDC network model is set to 'Nothing' but DC Buses are present in the system. \
+               Consider adding an HVDC network model or removing DC Buses from the system."
     end
     return
 end
@@ -137,7 +137,7 @@ function build_problem!(
 )
     transmission = get_network_formulation(template)
     transmission_model = get_network_model(template)
-    hvdc_model = get_hvdc_network_formulation(template)
+    hvdc_model = get_hvdc_network_model(template)
     # The tracker holds this build's reduced-arc variables and wiring, so every build starts
     # a fresh one: a rebuild's previous refs point into the emptied JuMP model.
     _reset_reduced_branch_tracker!(transmission_model, last(get_time_steps(container)))
@@ -273,9 +273,10 @@ function build_problem!(
             template,
             ModelConstructStage(),
         )
-        construct_hvdc_network!(container, sys, transmission_model, hvdc_model, template)
-        # After the HVDC network: a balance constraint can have both AC and DC bus rows.
+        # Before the HVDC network: the duals of the AC network model cover the AC rows only.
+        # The HVDC network model registers the duals of the DC bus rows.
         add_constraint_dual!(container, sys, transmission_model)
+        construct_hvdc_network!(container, sys, transmission_model, hvdc_model, template)
         @debug "Problem size:" get_problem_size(container) _group =
             LOG_GROUP_OPTIMIZATION_CONTAINER
     end

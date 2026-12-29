@@ -264,6 +264,7 @@ include("core/auxiliary_variables.jl")
 include("core/parameters.jl")
 include("core/formulations.jl")
 include("core/plant_model.jl")
+include("core/hvdc_network_model.jl")
 include("core/bilinear_configs.jl")
 include("core/network_formulations.jl")
 include("core/topology_schedule.jl")
@@ -461,6 +462,7 @@ export DefaultPowerEmulationProblem
 
 # Network
 export NetworkModel
+export HVDCNetworkModel
 export AbstractNetworkSource, AbstractNetworkData, DefaultNetworkSource
 export get_network_matrix, get_contingency_matrix, get_network_reduction
 export get_network_source, get_irreducible_components, get_network_data, set_network_data!
@@ -540,8 +542,8 @@ export set_device_model!
 export set_service_model!
 export set_network_model!
 export get_network_formulation
-export get_hvdc_network_formulation
-export set_hvdc_network_formulation!
+export get_hvdc_network_model
+export set_hvdc_network_model!
 export init_optimization_container!
 export get_network_model
 export get_value
@@ -727,6 +729,8 @@ export RateofChangeConstraintSlackDown
 
 # HVDC Variables
 export DCVoltage
+export DCCurrentBalanceSlackUp
+export DCCurrentBalanceSlackDown
 export DCLineCurrent
 export ConverterCurrent
 export CurrentAbsoluteValueVariable
