@@ -2357,3 +2357,77 @@ end
     )
     check_separate(container)
 end
+
+@testset "Feedforwards on controllable loads: constraint coefficients" begin
+    P = ActivePowerVariable
+    meta = "$(nameof(P))"
+    for F in (PowerLoadDispatch, PowerLoadInterruption),
+        network in (DCPNetwork, ACPNetwork),
+        (FF, C, param_type, param_meta, row_meta, row_set) in (
+            (UpperBoundFeedforward, FeedforwardUpperBoundConstraint,
+                UpperBoundValueParameter, "", "$(meta)ub", MOI.LessThan(0.0)),
+            (LowerBoundFeedforward, FeedforwardLowerBoundConstraint,
+                LowerBoundValueParameter, "", "$(meta)lb", MOI.GreaterThan(0.0)),
+            (FixValueFeedforward, FeedforwardFixValueConstraint,
+                FixValueParameter, meta, meta, MOI.EqualTo(0.0)),
+        )
+
+        device_model = DeviceModel(InterruptiblePowerLoad, F)
+        attach_feedforward!(
+            device_model,
+            FF(;
+                component_type = InterruptiblePowerLoad,
+                source = P,
+                affected_values = [P],
+            ),
+        )
+        sys = PSB.build_system(PSITestSystems, "c_sys5_il")
+        model = DecisionModel(MockOperationProblem, network, sys)
+        mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
+        container = IOM.get_optimization_container(model)
+        row = IOM.get_constraint(
+            container, IOM.ConstraintKey(C, InterruptiblePowerLoad, row_meta))
+        power = IOM.get_variable(container, P, InterruptiblePowerLoad)
+        param = IOM.get_parameter_array(
+            container, param_type, InterruptiblePowerLoad, param_meta)
+        for t in 1:24
+            # p - 1.0 * param  (<=, >=, ==)  0
+            con = row["IloadBus4", t]
+            @test JuMP.normalized_coefficient(con, power["IloadBus4", t]) == 1.0
+            @test JuMP.normalized_coefficient(con, param["IloadBus4", t]) == -1.0
+            @test JuMP.constraint_object(con).set == row_set
+        end
+    end
+end
+
+@testset "A feedforward builds rows on Source, Storage and two-terminal lines" begin
+    cases = (
+        (make_5_bus_with_import_export(; add_single_time_series = false),
+            Source, ImportExportSourceDispatch, ActivePowerOutVariable,
+            CopperPlateNetwork),
+        (PSB.build_system(PSITestSystems, "c_sys5_bat"),
+            EnergyReservoirStorage, StorageDispatchWithReserves, ActivePowerOutVariable,
+            CopperPlateNetwork),
+        (PSB.build_system(PSISystems, "2Area 5 Bus System"),
+            TwoTerminalGenericHVDCLine, HVDCTwoTerminalLossless,
+            FlowActivePowerVariable,
+            DCPNetwork),
+    )
+    for (sys, D, F, V, network) in cases,
+        (FF, C, suffix) in (
+            (UpperBoundFeedforward, FeedforwardUpperBoundConstraint, "ub"),
+            (LowerBoundFeedforward, FeedforwardLowerBoundConstraint, "lb"),
+            (FixValueFeedforward, FeedforwardFixValueConstraint, ""),
+        )
+
+        device_model = DeviceModel(D, F)
+        attach_feedforward!(
+            device_model, FF(; component_type = D, source = V, affected_values = [V]))
+        model = DecisionModel(MockOperationProblem, network, sys)
+        mock_construct_device!(model, device_model; built_for_recurrent_solves = true)
+        container = IOM.get_optimization_container(model)
+        rows = IOM.get_constraint(
+            container, IOM.ConstraintKey(C, D, "$(nameof(V))$(suffix)"))
+        @test length(rows) == 24 * length(get_components(D, sys))
+    end
+end

@@ -143,6 +143,13 @@ get_multiplier_value(
     ::Type{<:AbstractServiceFormulation},
 ) = 1.0
 
+# A feedforward parameter holds the source value in model units.
+get_parameter_multiplier(
+    ::Type{<:VariableValueParameter},
+    ::PSY.Component,
+    ::Type{<:AbstractDeviceFormulation},
+) = 1.0
+
 """
     time_series_quantity(::Type{P}, component, ::Type{F})
 

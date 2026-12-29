@@ -742,3 +742,32 @@ end
     @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     @test iszero(JuMP.value(current[name, 2]))
 end
+
+@testset "Feedforwards build rows on T-model DC lines" begin
+    for (F, Conv, H, V) in (
+        (LosslessLine, LosslessConverter, TransportHVDCNetwork, FlowActivePowerVariable),
+        (DCLossyLine, QuadraticLossConverter, VoltageDispatchHVDCNetwork, DCLineCurrent),
+    )
+        sys = PSB.build_system(PSISystems, "sys10_pjm_ac_dc")
+        template = PowerOperationsProblemTemplate(NetworkModel(PTDFNetwork))
+        set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
+        set_device_model!(template, PowerLoad, StaticPowerLoad)
+        set_device_model!(template, Line, StaticBranch)
+        set_device_model!(template, InterconnectingConverter, Conv)
+        set_device_model!(template, TModelHVDCLine, F)
+        set_hvdc_network_model!(template, H)
+        attach_feedforward!(
+            IOM.get_model(template, TModelHVDCLine),
+            UpperBoundFeedforward(;
+                component_type = TModelHVDCLine, source = V, affected_values = [V]))
+        model = DecisionModel(
+            template, sys; optimizer = ipopt_optimizer, horizon = Hour(2))
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+        rows = IOM.get_constraint(
+            IOM.get_optimization_container(model),
+            IOM.ConstraintKey(
+                FeedforwardUpperBoundConstraint, TModelHVDCLine, "$(nameof(V))ub"))
+        @test length(rows) == 2 * length(get_components(TModelHVDCLine, sys))
+    end
+end

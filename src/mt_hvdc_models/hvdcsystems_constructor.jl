@@ -501,12 +501,14 @@ function construct_device!(
 end
 
 function construct_device!(
-    ::OptimizationContainer,
+    container::OptimizationContainer,
     sys::PSY.System,
     ::ModelConstructStage,
     model::DeviceModel{PSY.TModelHVDCLine, LosslessLine},
     ::NetworkModel{<:AbstractNetworkFormulation},
 )
+    add_feedforward_constraints!(container, sys, model, get_device_cache(model))
+    return
 end
 
 function construct_device!(
@@ -552,4 +554,6 @@ function construct_device!(
         model,
         network_model,
     )
+    add_feedforward_constraints!(container, sys, model, devices)
+    return
 end

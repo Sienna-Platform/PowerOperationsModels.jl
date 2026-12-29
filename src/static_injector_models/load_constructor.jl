@@ -60,6 +60,7 @@ function construct_device!(
     end
 
     add_cost_expressions!(container, devices, model)
+    add_feedforward_arguments!(container, sys, model, devices)
     add_event_arguments!(container, devices, model, network_model)
     return
 end
@@ -168,6 +169,7 @@ function construct_device!(
     process_cost_parameters!(container, devices, model, false, true)
 
     add_cost_expressions!(container, devices, model)
+    add_feedforward_arguments!(container, sys, model, devices)
     add_event_arguments!(container, devices, model, network_model)
     add_load_reactive_contribution!(container, devices, model, network_model)
     return
@@ -289,6 +291,7 @@ function construct_device!(
     process_cost_parameters!(container, devices, model, false, true)
 
     add_cost_expressions!(container, devices, model)
+    add_feedforward_arguments!(container, sys, model, devices)
     add_event_arguments!(container, devices, model, network_model)
     return
 end
@@ -407,6 +410,7 @@ function construct_device!(
     end
 
     add_cost_expressions!(container, devices, model)
+    add_feedforward_arguments!(container, sys, model, devices)
     add_event_arguments!(container, devices, model, network_model)
     add_load_reactive_contribution!(container, devices, model, network_model)
     return
@@ -662,6 +666,7 @@ function construct_device!(
     devices = get_device_cache(model)
 
     add_variables!(
+    add_feedforward_arguments!(container, sys, model, devices)
         container,
         ShiftUpActivePowerVariable,
         devices,
@@ -782,6 +787,7 @@ function construct_device!(
 
     objective_function!(container, devices, model, get_network_formulation(network_model))
     add_event_constraints!(container, devices, model, network_model)
+    add_feedforward_arguments!(container, sys, model, devices)
     add_constraint_dual!(container, sys, model)
     return
 end
