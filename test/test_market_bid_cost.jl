@@ -938,3 +938,53 @@ end
         POM.validate_pwl_cost_series(POM.IncrementalOffer(), thermal, [convex, convex]),
     )
 end
+
+@testset "Compact formulations: the VOM cost of an offer prices the minimum output" begin
+    # Limits of 50 MW and 170 MW, a system base of 100 MVA and hourly steps.
+    # VOM of 2 $/MWh: 200 $/p.u.h on the variable, and 2 * 50 = 100 $/h on the status.
+    cost = MarketBidCost(;
+        start_up = (hot = 0.0, warm = 0.0, cold = 0.0),
+        shut_down = LinearCurve(0.0),
+        incremental_offer_curves = CostCurve(
+            PiecewiseIncrementalCurve(0.0, [50.0, 170.0], [10.0]),
+            PSY.NU,
+            LinearCurve(2.0),
+        ),
+    )
+    objective_values = Dict{DataType, Float64}()
+    for F in (
+        ThermalBasicUnitCommitment, ThermalBasicCompactUnitCommitment,
+        ThermalStandardDispatch, ThermalCompactDispatch,
+    )
+        sys = PSB.build_system(PSITestSystems, "c_linear_cost_test")
+        set_operation_cost!(get_component(ThermalStandard, sys, "Test Unit"), cost)
+        template = PowerOperationsProblemTemplate(CopperPlateNetwork)
+        set_device_model!(template, PowerLoad, StaticPowerLoad)
+        set_device_model!(template, ThermalStandard, F)
+        model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              ModelBuildStatus.BUILT
+        @test solve!(model) == RunStatus.SUCCESSFULLY_FINALIZED
+        container = IOM.get_optimization_container(model)
+        objective_values[F] = JuMP.objective_value(IOM.get_jump_model(container))
+        vom = IOM.get_expression(container, IOM.VOMCostExpression, ThermalStandard)
+        if F == ThermalBasicCompactUnitCommitment
+            power = IOM.get_variable(container, PowerAboveMinimumVariable, ThermalStandard)
+            on = IOM.get_variable(container, OnVariable, ThermalStandard)
+            for t in IOM.get_time_steps(container)
+                @test JuMP.coefficient(vom["Test Unit", t], power["Test Unit", t]) ≈ 200.0
+                @test JuMP.coefficient(vom["Test Unit", t], on["Test Unit", t]) ≈ 100.0
+            end
+        elseif F == ThermalCompactDispatch
+            @test all(
+                JuMP.constant(vom["Test Unit", t]) ≈ 100.0 for
+                t in IOM.get_time_steps(container)
+            )
+        end
+    end
+    # A compact formulation is the same problem with another variable.
+    @test objective_values[ThermalBasicUnitCommitment] ≈
+          objective_values[ThermalBasicCompactUnitCommitment]
+    @test objective_values[ThermalStandardDispatch] ≈
+          objective_values[ThermalCompactDispatch]
+end
