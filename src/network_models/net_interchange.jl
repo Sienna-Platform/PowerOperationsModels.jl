@@ -15,6 +15,10 @@ function _add_net_interchange_parameters!(
     sys::PSY.System,
     network_model::NetworkModel{<:Union{AreaBalanceNetwork, AreaPTDFNetwork}},
 )
+    should_add_parameter(
+        container,
+        ParameterKey(ScheduledNetInterchangeParameter, PSY.Area),
+    ) || return
     areas = filter(
         a -> has_model_series(container, a, SCHEDULED_NET_INTERCHANGE_TS_NAME),
         collect(get_available_components(network_model, PSY.Area, sys)),

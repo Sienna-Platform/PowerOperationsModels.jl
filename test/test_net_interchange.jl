@@ -6,6 +6,8 @@ function _net_interchange_container(
     network_type;
     schedules::Dict{String, Any},
     with_interchange = true,
+    setup! = Returns(nothing),
+    kwargs...,
 )
     sys = PSB.build_system(PSISystems, "two_area_pjm_DA"; force_build = true)
     load_ts = first(get_time_series_multiple(first(get_components(PowerLoad, sys))))
@@ -14,13 +16,15 @@ function _net_interchange_container(
         schedule = get(schedules, get_name(area), nothing)
         _set_net_interchange_schedule!(sys, area, schedule, stamps)
     end
+    setup!(sys, stamps)
     transform_single_time_series!(sys, Hour(24), Hour(1))
     template = get_thermal_dispatch_template_network(NetworkModel(network_type))
     set_device_model!(template, Line, StaticBranch)
     if with_interchange
         set_device_model!(template, AreaInterchange, StaticBranch)
     end
-    model = DecisionModel(template, sys; resolution = Hour(1), optimizer = HiGHS_optimizer)
+    model = DecisionModel(
+        template, sys; resolution = Hour(1), optimizer = HiGHS_optimizer, kwargs...)
     return model
 end
 
@@ -124,4 +128,20 @@ end
     )
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.FAILED
+end
+
+@testset "A rebuild keeps the schedule parameter: $network_type" for network_type in
+                                                                     NET_INTERCHANGE_MODELS
+    model = _net_interchange_container(
+        network_type;
+        schedules = Dict{String, Any}("Area1" => [10.0, 20.0]),
+        rebuild_model = true,
+    )
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    IOM.rebuild_model!(model; initial_time = IOM.get_initial_time(container))
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    expected = repeat([10.0, 20.0]; outer = 12)
+    @test all(isapprox.(_area1_net_export_mw(model), expected; atol = 1e-6))
 end
