@@ -2220,19 +2220,26 @@ function zero_output_value(data::PSY.PiecewiseLinearData)
     return first(PSY.get_y_coords(data)) - first(PSY.get_slopes(data)) * x_first
 end
 
+# An incremental or average rate curve is priced as its points.
+_point_data(curve::PSY.PiecewisePointCurve) = PSY.get_function_data(curve)
+_point_data(curve) = PSY.get_function_data(IS.InputOutputCurve(curve))
+
 # `ThermalDispatchNoMin` lets the power reach zero, so its point curve starts at zero output.
 # It cannot use SOS2: the curve must be convex and must not decrease.
 function _priced_curve(
     ::Type{ThermalDispatchNoMin},
     d::PSY.ThermalGen,
-    curve::Union{
-        PSY.CostCurve{PSY.PiecewisePointCurve},
-        PSY.EnergyInputCurve{PSY.PiecewisePointCurve},
-    },
+    curve::Union{PSY.CostCurve{C}, PSY.EnergyInputCurve{C}},
     scale::Float64,
-)
+) where {
+    C <: Union{
+        PSY.PiecewisePointCurve,
+        PSY.PiecewiseIncrementalCurve,
+        PSY.PiecewiseAverageCurve,
+    },
+}
     data = IOM.get_piecewise_pointcurve_per_system_unit(
-        PSY.get_function_data(PSY.get_value_curve(curve)), scale)
+        _point_data(PSY.get_value_curve(curve)), scale)
     # A curve with only zero costs adds nothing to the model.
     iszero(PSY.get_y_coords(data)) && return (curve, scale)
     name = PSY.get_name(d)
@@ -2255,22 +2262,6 @@ function _priced_curve(
     end
     breakpoints = pwl_breakpoints(data, name, ThermalDispatchNoMin)
     return (create_temporary_cost_function_in_system_per_unit(curve, breakpoints), 1.0)
-end
-
-# An incremental or average rate curve of the cost is priced as its points.
-function _priced_curve(
-    F::Type{ThermalDispatchNoMin},
-    d::PSY.ThermalGen,
-    curve::Union{
-        PSY.CostCurve{PSY.PiecewiseIncrementalCurve},
-        PSY.CostCurve{PSY.PiecewiseAverageCurve},
-        PSY.EnergyInputCurve{PSY.PiecewiseIncrementalCurve},
-        PSY.EnergyInputCurve{PSY.PiecewiseAverageCurve},
-    },
-    scale::Float64,
-)
-    points = IS.InputOutputCurve(IS.get_value_curve(curve))
-    return _priced_curve(F, d, IOM._rebuild_with_value_curve(curve, points), scale)
 end
 
 """
