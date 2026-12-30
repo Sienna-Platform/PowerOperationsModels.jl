@@ -91,9 +91,15 @@ function curtailment_rate(
     curve::PSY.CostCurve{PSY.LinearCurve},
 )
     term = PSY.get_proportional_term(PSY.get_function_data(PSY.get_value_curve(curve)))
-    return get_proportional_cost_per_system_unit(
-        term, units_scaling_multiplier(container, d, curve))
+    scale = units_scaling_multiplier(container, d, curve)
+    return get_proportional_cost_per_system_unit(term, scale) + _vom_rate(curve, scale)
 end
+curtailment_rate(::OptimizationContainer, d::PSY.RenewableGen, ::PSY.CostCurve) = throw(
+    ArgumentError(
+        "The curtailment_cost of $(PSY.get_name(d)) is not a LinearCurve. " *
+        "PowerOperationsModels supports only a LinearCurve.",
+    ),
+)
 
 function add_start_up_cost!(
     container::OptimizationContainer,

@@ -308,3 +308,29 @@ end
         )
     end
 end
+
+@testset "Renewable curtailment cost: VOM cost and curves that are not linear" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_re")
+    unit = get_component(RenewableDispatch, sys, "WindBusA")
+    container = build_test_container(sys, 1:1)
+    power = add_jump_var!(container, ActivePowerVariable, RenewableDispatch, "WindBusA", 1)
+    set_curtailment_cost!(curve) = set_operation_cost!(
+        unit,
+        RenewableGenerationCost(;
+            variable_operation_cost = zero(CostCurve), curtailment_cost = curve),
+    )
+    add_cost!() = POM.add_curtailment_cost!(
+        container, ActivePowerVariable, [unit], RenewableFullDispatch)
+
+    # (50 + 7) $/MWh * 100 MVA * 1 h = 5700 $/p.u.h of power that is not dispatched.
+    set_curtailment_cost!(CostCurve(LinearCurve(50.0), PSY.NU, LinearCurve(7.0)))
+    add_cost!()
+    invariant = IOM.get_invariant_terms(IOM.get_objective_expression(container))
+    @test JuMP.coefficient(invariant, power) ≈ -5700.0
+
+    for curve in
+        (QuadraticCurve(1.0, 50.0, 0.0), PiecewisePointCurve([(0.0, 0.0), (50.0, 100.0)]))
+        set_curtailment_cost!(CostCurve(curve))
+        @test_throws "The curtailment_cost of WindBusA" add_cost!()
+    end
+end
