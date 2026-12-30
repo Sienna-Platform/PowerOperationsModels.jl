@@ -82,7 +82,7 @@ end
     isempty(offenders) || @info "Instance-typed methods" offenders
 end
 
-@testset "Cost hooks take the component type where IOM passes a type" begin
+@testset "variable_cost takes the component type" begin
     for m in methods(POM.variable_cost)
         parentmodule(m) === POM || continue
         component_arg = _upper_bound(Base.unwrap_unionall(m.sig).parameters[4])
