@@ -131,10 +131,8 @@ end
 #################################################################################
 # Section 4: pwl_offset_kind
 # How the link row of the PWL block constraint holds the start of the curve.
+# A service formulation (for example StepwiseCostReserve) keeps the IOM default: no offset.
 #################################################################################
-
-# A service formulation (for example StepwiseCostReserve) has no offset.
-pwl_offset_kind(::Type, ::Type{<:VariableType}, ::Type) = NoPWLOffset()
 
 # On/off commitment: the offset is the first breakpoint times the OnVariable.
 pwl_offset_kind(
@@ -193,27 +191,6 @@ pwl_offset_kind(
     ::Type{ActivePowerVariable},
     ::Type{ThermalDispatchNoMin},
 ) = NoPWLOffset()
-
-"""
-    has_pwl_offset(::Type{T}, ::Type{U}, ::Type{D}) -> Bool
-
-Return true when the link row of the PWL cost curve has an offset. The offset holds the start
-of the curve. A row with no offset needs a curve that starts at the anchor point.
-"""
-function has_pwl_offset(
-    ::Type{T},
-    ::Type{U},
-    ::Type{D},
-)::Bool where {
-    T <: PSY.Component,
-    U <: VariableType,
-    D <: Union{AbstractDeviceFormulation, AbstractServiceFormulation},
-}
-    return _has_pwl_offset(pwl_offset_kind(T, U, D))
-end
-
-_has_pwl_offset(::PWLOffsetKind) = true
-_has_pwl_offset(::NoPWLOffset) = false
 
 """
     get_pwl_priced_variable(sense, ::Type{T}, ::Type{F}) -> Type{<:VariableType}
@@ -290,107 +267,6 @@ function get_pwl_anchor_points(
     ::Type{PowerAboveMinimumVariable},
 )::Vector{Float64}
     return min_active_power_values(container, component)
-end
-
-"""
-    get_pwl_offset_multipliers(container, component, ::Type{U}, ::Type{D})
-
-Multiplier of the offset of the link row, for each time step: the `OnVariable` of the
-unit, its `OnStatusParameter`, ones for a constant offset, or zeros for a row with no
-offset. The multiplier is zero at the steps where the component status is inactive. The
-build and the offset update read it, so they cannot disagree.
-"""
-function get_pwl_offset_multipliers(
-    container::OptimizationContainer,
-    component::T,
-    ::Type{U},
-    ::Type{D},
-) where {
-    T <: PSY.Component,
-    U <: VariableType,
-    D <: Union{AbstractDeviceFormulation, AbstractServiceFormulation},
-}
-    return _apply_component_statuses(
-        _kind_multipliers(pwl_offset_kind(T, U, D), container, component),
-        IOM.get_component_statuses(container, T),
-        PSY.get_name(component),
-        get_time_steps(container),
-    )
-end
-
-_apply_component_statuses(
-    multipliers::Vector,
-    ::IOM.AllComponentsActive,
-    ::String,
-    ::UnitRange{Int},
-) = multipliers
-
-function _apply_component_statuses(
-    multipliers::Vector,
-    statuses::IOM.ComponentStatusArray,
-    name::String,
-    time_steps::UnitRange{Int},
-)
-    return [
-        IOM.get_component_status(statuses, name, t) * multipliers[i] for
-        (i, t) in enumerate(time_steps)
-    ]
-end
-
-function _kind_multipliers(
-    ::NoPWLOffset,
-    container::OptimizationContainer,
-    ::PSY.Component,
-)
-    return zeros(length(get_time_steps(container)))
-end
-
-function _kind_multipliers(
-    ::ConstantPWLOffset,
-    container::OptimizationContainer,
-    component::T,
-) where {T <: PSY.Component}
-    time_steps = get_time_steps(container)
-    # An OnStatusParameter (for example from a SemiContinuousFeedforward) can switch
-    # the unit off. A unit that is not in its axis is always on.
-    if !has_container_key(container, OnStatusParameter, T)
-        return ones(length(time_steps))
-    end
-    return _pwl_offset_multipliers(
-        get_parameter_array(container, OnStatusParameter, T),
-        PSY.get_name(component),
-        time_steps,
-    )
-end
-
-function _kind_multipliers(
-    ::OnVariablePWLOffset,
-    container::OptimizationContainer,
-    component::T,
-) where {T <: PSY.Component}
-    # The OnVariable container holds only the units that are not must-run. A unit that
-    # is not in its axis is must-run and always on.
-    return _pwl_offset_multipliers(
-        get_variable(container, OnVariable, T),
-        PSY.get_name(component),
-        get_time_steps(container),
-    )
-end
-
-# Function barrier: the container gives `status` with an abstract type.
-function _pwl_offset_multipliers(
-    status::DenseAxisArray{M, 2},
-    name::String,
-    time_steps::UnitRange{Int},
-) where {M <: JuMPOrFloat}
-    if !(name in axes(status, 1))
-        return ones(length(time_steps))
-    end
-    multipliers = Vector{M}(undef, length(time_steps))
-    for (i, t) in enumerate(time_steps)
-        multipliers[i] = status[name, t]
-    end
-    return multipliers
 end
 
 #################################################################################
