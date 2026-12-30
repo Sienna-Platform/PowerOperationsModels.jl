@@ -313,13 +313,15 @@ function _add_ts_parameter_to_balance!(
     return
 end
 
+_quantity_name(::Type{ActivePowerTimeSeriesParameter}) = "active power"
+_quantity_name(::Type{ReactivePowerTimeSeriesParameter}) = "reactive power"
+
 """
-Add an electric-load time-series parameter to a balance expression. The parameter holds the
-demand of the load, so this function subtracts it. Mirrors
+Add an electric-load time-series parameter to a balance expression. Mirrors
 [`_add_ts_parameter_to_balance!`](@ref) but falls back to a unit value scaled by
-`_unscheduled_load_multiplier(U, d, W)` when a device's series is not in the parameter:
-with a warning when the device lacks the series, and silently when it uses its static value
-instead (`add_parameters!` already warned).
+`_static_demand(U, d, W)`, the power of the device, when its series is not in
+the parameter: with a warning when the device lacks the series, and silently when it uses
+its static value instead (`add_parameters!` already warned).
 """
 function _add_load_ts_parameter_to_balance!(
     container::OptimizationContainer,
@@ -331,7 +333,6 @@ function _add_load_ts_parameter_to_balance!(
 ) where {T <: ExpressionType, U <: TimeSeriesParameter, V <: PSY.ElectricLoad, W}
     names_with_series = get_parameter_component_names(container, U, V)
     ts_name = get_time_series_names(model)[U]
-    ts_type = get_default_time_series_type(container)
     time_steps = get_time_steps(container)
     status = get_component_statuses(container, V)
     withdrawal = get_variable_multiplier(ActivePowerVariable, V, W)
@@ -361,12 +362,13 @@ function _add_load_ts_parameter_to_balance!(
                     signed_status[t] * multiplier[name, t] * refs[t]
                     for t in time_steps
                 ],
+                zip_load_parts,
             )
         else
+            fallback_multiplier = _static_demand(U, d, W)
             if isempty(find_series(container, [d], ts_name))
-                @warn "Device $(name) does not have time series of type $(ts_type) with name $(ts_name). Using default value of 1.0 for all time steps."
+                @warn "Load $(name) has no time series $(ts_name). The model uses its $(_quantity_name(U)) of $(round(fallback_multiplier; sigdigits = 6)) per unit (system base) at each time step."
             end
-            fallback_multiplier = _unscheduled_load_multiplier(U, d, W)
             for t in time_steps
                 _apply_term_to_targets!(targets, signed_status[t], fallback_multiplier, t)
             end
@@ -378,6 +380,7 @@ function _add_load_ts_parameter_to_balance!(
                     signed_status[t] * fallback_multiplier
                     for t in time_steps
                 ],
+                zip_static_parts,
             )
         end
     end

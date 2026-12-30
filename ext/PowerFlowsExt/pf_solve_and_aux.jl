@@ -23,7 +23,7 @@ function IOM.evaluate!(
         )
     else
         for t in get_time_steps(container)
-            update_pf_data!(pf_e_data, container, t)
+            update_pf_data!(pf_e_data, container, sys, t)
             PFS.solve_power_flow!(pf_data)
         end
         # Single-period containers (PSSEExporter) only write data out: nothing to

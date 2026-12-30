@@ -180,37 +180,96 @@ function _add_event_offset_arguments!(
         device_model,
         event_model,
     )
-    add_parameters!(
-        container,
-        ActivePowerOffsetParameter,
-        devices_with_attributes,
-        device_model,
-        event_model,
-    )
-    add_to_expression!(
+    _add_outage_offset!(
         container,
         ActivePowerBalance,
         ActivePowerOffsetParameter,
+        ActivePowerTimeSeriesParameter,
         devices_with_attributes,
         device_model,
         network_model,
+        event_model,
     )
     if with_reactive
-        add_parameters!(
-            container,
-            ReactivePowerOffsetParameter,
-            devices_with_attributes,
-            device_model,
-            event_model,
-        )
-        add_to_expression!(
+        _add_outage_offset!(
             container,
             ReactivePowerBalance,
             ReactivePowerOffsetParameter,
+            ReactivePowerTimeSeriesParameter,
             devices_with_attributes,
             device_model,
             network_model,
+            event_model,
         )
+    end
+    return
+end
+
+function _add_offset_parameter!(
+    container::OptimizationContainer,
+    ::Type{B},
+    ::Type{O},
+    devices::Vector{U},
+    device_model::DeviceModel,
+    network_model::NetworkModel,
+    event_model::EventModel,
+) where {B <: SystemBalanceExpressions, O <: EventParameter, U <: PSY.StaticInjection}
+    add_parameters!(container, O, devices, device_model, event_model)
+    add_to_expression!(container, B, O, devices, device_model, network_model)
+    return
+end
+
+function _add_outage_offset!(
+    container::OptimizationContainer,
+    ::Type{B},
+    ::Type{O},
+    ::Type{<:TimeSeriesParameter},
+    devices::Vector{U},
+    device_model::DeviceModel,
+    network_model::NetworkModel,
+    event_model::EventModel,
+) where {B <: SystemBalanceExpressions, O <: EventParameter, U <: PSY.StaticInjection}
+    _add_offset_parameter!(
+        container, B, O, devices, device_model, network_model, event_model)
+    return
+end
+
+# A static load without a row in the series parameter has a constant demand. The balance adds
+# `demand * (1 - available)` for it, so a runtime has no offset to write.
+function _add_outage_offset!(
+    container::OptimizationContainer,
+    ::Type{B},
+    ::Type{O},
+    ::Type{P},
+    devices::Vector{U},
+    device_model::DeviceModel{U, StaticPowerLoad},
+    network_model::NetworkModel,
+    event_model::EventModel,
+) where {
+    B <: SystemBalanceExpressions,
+    O <: EventParameter,
+    P <: TimeSeriesParameter,
+    U <: PSY.PowerLoad,
+}
+    names_with_series = get_parameter_component_names(container, P, U)
+    with_series = filter(d -> PSY.get_name(d) in names_with_series, devices)
+    if !isempty(with_series)
+        _add_offset_parameter!(
+            container, B, O, with_series, device_model, network_model, event_model)
+    end
+    time_steps = get_time_steps(container)
+    available = get_parameter_array(container, AvailableStatusParameter(), U)
+    status = get_component_statuses(container, U)
+    for d in devices
+        name = PSY.get_name(d)
+        name in names_with_series && continue
+        targets = _balance_expression_targets(container, B, network_model, d)
+        demand = _status_row(status, name, time_steps)
+        demand .*= _static_demand(P, d, StaticPowerLoad)
+        for t in time_steps
+            _apply_term_to_targets!(targets, demand[t], 1.0, t)
+            _apply_term_to_targets!(targets, available[name, t], -demand[t], t)
+        end
     end
     return
 end

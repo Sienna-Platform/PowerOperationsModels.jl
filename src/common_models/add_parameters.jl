@@ -64,16 +64,27 @@ function add_parameters!(
     W <: AbstractDeviceFormulation,
 }
     ts_name = get_time_series_names(model)[T]
-    # Unlike a service, a device can lack the series, so only an empty result is an error.
+    # Unlike a service, a device can lack the series.
     series = find_series(container, devices, ts_name)
     if isempty(series)
-        error(
-            "No devices with time series $ts_name found for $D devices. Check DeviceModel time_series_names field.",
-        )
+        _check_no_series(D, W, ts_name)
     end
     _add_series_parameters!(container, T, series, model)
     return
 end
+
+function _check_no_series(
+    ::Type{D},
+    ::Type{<:AbstractDeviceFormulation},
+    ts_name::String,
+) where {D <: PSY.Component}
+    error(
+        "No devices with time series $ts_name found for $D devices. Check DeviceModel time_series_names field.",
+    )
+end
+
+# Each static load without a series takes its power value, and gets its own warning.
+_check_no_series(::Type{<:PSY.ElectricLoad}, ::Type{StaticPowerLoad}, ::String) = nothing
 
 # Per-type operating reserve demand curve (ORDC) PWL cost params: all the type's services
 # share one container (names axis + tranche axis).

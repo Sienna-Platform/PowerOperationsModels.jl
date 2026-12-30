@@ -40,7 +40,6 @@ time_series_quantity(
     ::PSY.LoadZone,
     ::Type{LoadZoneDistribution},
 ) = :ActivePower
-# The parameter holds the zonal demand. The balance subtracts it, as it does for a load.
 get_variable_multiplier(
     ::Type{<:VariableType},
     ::Type{PSY.LoadZone},

@@ -148,7 +148,7 @@ function check_no_event_offset(
     return
 end
 
-# A static load: its time series parameter holds the demand.
+# A static load.
 function add_member_power!(
     expr::JuMP.AffExpr,
     container::OptimizationContainer,

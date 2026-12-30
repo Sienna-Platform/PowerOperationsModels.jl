@@ -11,13 +11,17 @@
 #################################################################################
 
 """
-Parameter to define active power time series
+Parameter to define active power time series.
+
+For a load or a load zone, the value is the demand. The balance subtracts it.
 """
 struct ActivePowerTimeSeriesParameter <: TimeSeriesParameter end
 IOM.scaled_by_component_status(::Type{ActivePowerTimeSeriesParameter}) = true
 
 """
-Parameter to define reactive power time series
+Parameter to define reactive power time series.
+
+For a load or a load zone, the value is the demand. The balance subtracts it.
 """
 struct ReactivePowerTimeSeriesParameter <: TimeSeriesParameter end
 IOM.scaled_by_component_status(::Type{ReactivePowerTimeSeriesParameter}) = true

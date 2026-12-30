@@ -188,6 +188,24 @@ end
     end
 end
 
+# Without a series, the output uses the power fields and their shares.
+@testset "A ZIP load without a series consumes its power fields under ACP" begin
+    sys = _zip_load_system()
+    load = get_component(StandardLoad, sys, "Bus2")
+    remove_time_series!(sys, Deterministic, load, "max_active_power")
+    set_constant_active_power!(load, 0.1 * u"SU")
+    set_impedance_active_power!(load, 0.2 * u"SU")
+    set_current_active_power!(load, 0.3 * u"SU")
+    model = _solve_zip_model(sys, ACPNetwork)
+    res = IOM.OptimizationProblemOutputs(model)
+    magnitudes, _ = _bus_voltages(res, ACPNetwork)
+    consumption = read_aux_variable(
+        res, "ZipLoadActivePower__StandardLoad"; table_format = TableFormat.WIDE)
+    v = magnitudes[get_name(get_bus(load))]
+    # MW: 100 MVA system base.
+    @test consumption[1, "Bus2"] ≈ 100 * (0.1 + 0.2 * v^2 + 0.3 * v) atol = 1e-4
+end
+
 @testset "Constant-current ZIP loads solve under ACR and IVR without a warm start" begin
     # #468: Ipopt starts at vr = vi = 0 without a warm start, where sqrt(vr^2 + vi^2) has
     # no derivative. |V| is a variable at buses with a current share instead.

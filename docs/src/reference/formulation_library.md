@@ -837,7 +837,7 @@ consumption is *increased* by downward reserve.
 
 | Formulation                         | Device                                     | Variables                                                                              | Constraints                                                                                                                                                    |
 |:----------------------------------- |:------------------------------------------ |:-------------------------------------------------------------------------------------- |:-------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `StaticPowerLoad`                   | `PSY.ElectricLoad`                         | none                                                                                   | none — the balance subtracts the time-series parameter (the demand)                                                                                |
+| `StaticPowerLoad`                   | `PSY.ElectricLoad`                         | none                                                                                   | none — the balance subtracts the demand (see below)                                                                                                            |
 | `PowerLoadDispatch`                 | controllable load                          | `ActivePowerVariable`, `ReactivePowerVariable`                                         | `ActivePowerVariableTimeSeriesLimitsConstraint`; reactive limits are a constant-power-factor equality                                                          |
 | `PowerLoadInterruption`             | controllable load                          | as above **+ binary `OnVariable`**                                                     | as above **+ the binary linking constraint** (`meta = "binary"`)                                                                                               |
 | `PowerLoadShift`                    | `PSY.ShiftablePowerLoad`                   | `ShiftUp`/`ShiftDownActivePowerVariable`                                               | `ShiftedActivePowerBalanceConstraint` (optional `"additional"` meta), `RealizedShiftedLoadMinimumBoundConstraint`, shift limits, `NonAnticipativityConstraint` |
@@ -852,6 +852,10 @@ gate and rejected on `LPACCNetwork` by template validation. `FixedShuntAdmittanc
 non-dispatched ``q = b_\text{nominal} V^2`` (`SwitchedAdmittance`: ``\operatorname{imag}(Y)``;
 `FACTSControlDevice`: the reactive-power setpoint) and builds on all four reactive networks — it is
 the only shunt formulation available under `LPACCNetwork`.
+
+The demand of a `StaticPowerLoad` is its time-series parameter, which is positive for consumption. A load
+without a series uses its `active_power` and `reactive_power` (ZIP loads: their constant,
+impedance and current parts) at each time step, and the build gives a warning.
 
 The `ActivePowerBalance ← RealizedShiftedLoad` wiring for `PowerLoadShift` is implemented for any
 `<:AbstractNetworkFormulation`, via the same `_balance_expression_targets` dispatch every other

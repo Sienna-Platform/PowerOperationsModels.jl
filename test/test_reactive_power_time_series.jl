@@ -91,7 +91,8 @@ end
 @testset "A load with zero active power uses its static reactive power" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     load = get_component(PowerLoad, sys, "Bus3")
-    q_max = PSY.get_max_reactive_power(load, u"SU")
+    q = 0.5 * PSY.get_max_reactive_power(load, u"SU")
+    PSY.set_reactive_power!(load, q * u"SU")
     PSY.set_max_active_power!(load, 0.0 * u"SU")
     model = DecisionModel(MockOperationProblem, ACPNetwork, sys)
     @test_logs (:warn, r"Bus3.*max_active_power = 0") match_mode = :any mock_construct_device!(
@@ -102,7 +103,7 @@ end
     @test "Bus3" ∉ _reactive_parameter_names(container, PowerLoad)
     @test "Bus2" in _reactive_parameter_names(container, PowerLoad)
     bus = PSY.get_number(PSY.get_bus(load))
-    @test _reactive_balance_constant(container, bus) ≈ -q_max
+    @test _reactive_balance_constant(container, bus) ≈ -q
 end
 
 @testset "A ZIP load with zero active parts uses its static reactive power" begin
@@ -112,6 +113,7 @@ end
         active_parts = (0.0, 0.0, 0.0),
         reactive_parts = (0.1, 0.0, 0.0),
     )
+    PSY.set_constant_reactive_power!(zip_load, 0.07 * u"SU")
     model = DecisionModel(MockOperationProblem, ACPNetwork, sys)
     @test_logs (:warn, r"zip_bus2.*max_active_power = 0") match_mode = :any mock_construct_device!(
         model,
@@ -120,8 +122,7 @@ end
     container = IOM.get_optimization_container(model)
     @test "zip_bus2" ∉ _reactive_parameter_names(container, StandardLoad)
     bus = PSY.get_number(PSY.get_bus(zip_load))
-    @test _reactive_balance_constant(container, bus) ≈
-          -PSY.get_max_constant_reactive_power(zip_load, u"SU")
+    @test _reactive_balance_constant(container, bus) ≈ -0.07
 end
 
 @testset "A FixedOutput generator with zero active power uses its static reactive power" begin

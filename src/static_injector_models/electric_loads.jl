@@ -29,10 +29,9 @@ time_series_quantity(::Type{<:TimeSeriesParameter}, ::PSY.ElectricLoad, ::Type{S
 time_series_quantity(::Type{ReactivePowerTimeSeriesParameter}, ::PSY.ElectricLoad, ::Type{StaticPowerLoad}) = :ReactivePower
 reactive_to_active_ratio(d::PSY.ElectricLoad, ::Type{StaticPowerLoad}) = _load_reactive_to_active_ratio(d)
 time_series_quantity(::Type{<:TimeSeriesParameter}, ::PSY.ElectricLoad, ::Type{<:AbstractControllablePowerLoadFormulation}) = :ActivePower
-# The demand of a load without a series (see `_add_load_ts_parameter_to_balance!`).
-_unscheduled_load_multiplier(::Type{<:TimeSeriesParameter}, d::PSY.ElectricLoad, ::Type{StaticPowerLoad}) = PSY.get_max_active_power(d, u"SU")
-_unscheduled_load_multiplier(::Type{ReactivePowerTimeSeriesParameter}, d::PSY.ElectricLoad, ::Type{StaticPowerLoad}) = _max_reactive_power(d)
-_unscheduled_load_multiplier(::Type{<:TimeSeriesParameter}, d::PSY.ElectricLoad, ::Type{<:AbstractControllablePowerLoadFormulation}) = PSY.get_max_active_power(d, u"SU")
+# The demand of a load without a series.
+_static_demand(::Type{<:TimeSeriesParameter}, d::PSY.ElectricLoad, ::Type{StaticPowerLoad}) = PSY.get_active_power(d, u"SU")
+_static_demand(::Type{ReactivePowerTimeSeriesParameter}, d::PSY.ElectricLoad, ::Type{StaticPowerLoad}) = PSY.get_reactive_power(d, u"SU")
 
 function _load_reactive_to_active_ratio(d::PSY.ElectricLoad)
     max_active = PSY.get_max_active_power(d, u"SU")
@@ -270,11 +269,21 @@ function _names_reactive_series(model::DeviceModel{<:PSY.ElectricLoad})
            get(names, ActivePowerTimeSeriesParameter, nothing)
 end
 
-# A static load with no active power keeps its static reactive power.
-_reactive_power_at_zero_active(d::V, ::Type{StaticPowerLoad}) where {V <: PSY.ElectricLoad} =
+# A static load keeps its static reactive power if it has no active power profile to follow:
+# no series, or a `max_active_power` of zero.
+_has_constant_reactive_power(
+    d::PSY.ElectricLoad,
+    ::Type{StaticPowerLoad},
+    names_with_series,
+) =
+    !(PSY.get_name(d) in names_with_series) || iszero(_static_active_power(d))
+_has_constant_reactive_power(d::PSY.ElectricLoad, ::Type{<:AbstractLoadFormulation}, _) =
+    iszero(_static_active_power(d))
+
+_constant_reactive_power(d::V, ::Type{StaticPowerLoad}) where {V <: PSY.ElectricLoad} =
     get_variable_multiplier(ReactivePowerVariable, V, StaticPowerLoad) *
-    _unscheduled_load_multiplier(ReactivePowerTimeSeriesParameter, d, StaticPowerLoad)
-_reactive_power_at_zero_active(::PSY.ElectricLoad, ::Type{<:AbstractLoadFormulation}) = 0.0
+    _static_demand(ReactivePowerTimeSeriesParameter, d, StaticPowerLoad)
+_constant_reactive_power(::PSY.ElectricLoad, ::Type{<:AbstractLoadFormulation}) = 0.0
 
 """
 Add the reactive power of loads that an AC power flow reads on a network model without a
@@ -314,13 +323,17 @@ function _add_constant_power_factor_contribution!(
     reactive = get_expression(container, ReactivePowerBalanceContribution, V)
     status = get_component_statuses(container, V)
     time_steps = get_time_steps(container)
+    names_with_series =
+        get_parameter_component_names(container, ActivePowerTimeSeriesParameter, V)
     for d in devices
         name = PSY.get_name(d)
-        if iszero(_static_active_power(d))
-            q = _reactive_power_at_zero_active(d, W)
+        if _has_constant_reactive_power(d, W, names_with_series)
+            q = _constant_reactive_power(d, W)
             status_row = _status_row(status, name, time_steps)
+            available = _outage_availability(container, d, time_steps)
             for t in time_steps
-                add_proportional_to_jump_expression!(reactive[name, t], status_row[t], q)
+                add_proportional_to_jump_expression!(
+                    reactive[name, t], available[t], status_row[t] * q)
             end
             continue
         end
@@ -330,6 +343,26 @@ function _add_constant_power_factor_contribution!(
         end
     end
     return
+end
+
+# Only a `PowerLoad` has an outage offset, so only its constant reactive power follows the
+# availability.
+_outage_availability(::OptimizationContainer, ::PSY.ElectricLoad, time_steps) =
+    ones(length(time_steps))
+
+function _outage_availability(
+    container::OptimizationContainer,
+    d::PSY.PowerLoad,
+    time_steps,
+)
+    if has_container_key(container, AvailableStatusParameter, PSY.PowerLoad)
+        available =
+            get_parameter_array(container, AvailableStatusParameter(), PSY.PowerLoad)
+        if PSY.get_name(d) in axes(available, 1)
+            return available[PSY.get_name(d), :]
+        end
+    end
+    return ones(length(time_steps))
 end
 
 # A motor load has its own constant reactive power.
