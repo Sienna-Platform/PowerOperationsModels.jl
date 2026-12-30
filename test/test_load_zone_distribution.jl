@@ -684,6 +684,19 @@ end
     @test occursin("LZ1", err.msg) && occursin("[1, 2]", err.msg)
 end
 
+@testset "A zonal load parameter holds the demand" begin
+    sys, _, _ = _build_zone_system()
+    model = _build_lz_model(sys, NetworkModel(DCPNetwork; attributes = LZ_ATTRIBUTES))
+    demand = IOM.calculate_parameter_values(
+        IOM.get_parameter(
+            get_optimization_container(model),
+            ActivePowerTimeSeriesParameter,
+            PSY.LoadZone,
+        ),
+    )
+    @test all(>(0.0), demand.data)
+end
+
 @testset "DCP: the zonal load enters the nodal balance" begin
     sys, zone, zone_buses = _build_zone_system()
     peak = PSY.get_peak_active_power(zone, u"SU")

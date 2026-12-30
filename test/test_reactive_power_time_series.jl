@@ -43,35 +43,35 @@ _limits_ratio(d) =
     cases = Any[]
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     thermal = first(get_components(ThermalStandard, sys))
-    push!(cases, (sys, thermal, FixedOutput, 1.0, _limits_ratio(thermal)))
+    push!(cases, (sys, thermal, FixedOutput, _limits_ratio(thermal)))
     load = get_component(PowerLoad, sys, "Bus3")
     load_ratio =
         PSY.get_max_reactive_power(load, u"SU") / PSY.get_max_active_power(load, u"SU")
-    push!(cases, (sys, load, StaticPowerLoad, -1.0, load_ratio))
+    push!(cases, (sys, load, StaticPowerLoad, load_ratio))
 
     hy_sys = PSB.build_system(PSITestSystems, "c_sys5_hy")
     hydro = first(get_components(HydroDispatch, hy_sys))
     PSY.set_reactive_power_limits!(hydro, (min = -0.2 * u"SU", max = 0.3 * u"SU"))
-    push!(cases, (hy_sys, hydro, FixedOutput, 1.0, _limits_ratio(hydro)))
+    push!(cases, (hy_sys, hydro, FixedOutput, _limits_ratio(hydro)))
 
     re_sys = PSB.build_system(PSITestSystems, "c_sys5_re")
     renewable = first(get_components(RenewableDispatch, re_sys))
     pf_ratio = tan(acos(PSY.get_power_factor_setpoint(renewable)))
-    push!(cases, (re_sys, renewable, FixedOutput, 1.0, pf_ratio))
+    push!(cases, (re_sys, renewable, FixedOutput, pf_ratio))
 
     zip_sys = PSB.build_system(PSITestSystems, "c_sys5")
     zip_load =
         _zip_load_on_bus2(zip_sys; active_parts = (0.5, 0.3, 0.2),
             reactive_parts = (0.1, 0.05, 0.05))
-    push!(cases, (zip_sys, zip_load, StaticPowerLoad, -1.0, 0.2 / 1.0))
+    push!(cases, (zip_sys, zip_load, StaticPowerLoad, 0.2 / 1.0))
 
-    for (s, d, F, sign, ratio) in cases
+    for (s, d, F, ratio) in cases
         q_md = _add_cu_probe!(s, d, "q_probe", "reactive_power")
         p_md = _add_cu_probe!(s, d, "p_probe", "active_power")
         @test POM.time_series_multiplier(ReactivePowerTimeSeriesParameter, d, F, q_md) ≈
-              sign * _cu_to_su(s, d)
+              _cu_to_su(s, d)
         @test POM.time_series_multiplier(ReactivePowerTimeSeriesParameter, d, F, p_md) ≈
-              sign * _cu_to_su(s, d) * ratio
+              _cu_to_su(s, d) * ratio
     end
 end
 

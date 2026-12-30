@@ -97,7 +97,7 @@ _nodal_constant(model, bus, t) = JuMP.constant(
         demand = ref_mult[name, t] * refs[t]
         @test !iszero(demand)
         if t in 3:5
-            shift = -demand
+            shift = demand
         else
             shift = 0.0
         end

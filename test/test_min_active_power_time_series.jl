@@ -208,7 +208,7 @@ end
         load,
         StaticPowerLoad,
         md,
-    ) ≈ -4.0
+    ) ≈ 4.0
     @test POM.time_series_multiplier(
         ActivePowerTimeSeriesParameter,
         load,

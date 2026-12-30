@@ -429,13 +429,16 @@ end
 function _net_device_injection(container, t)
     thermal = IOM.get_variable(container, ActivePowerVariable, ThermalStandard)
     total = sum(JuMP.value(thermal[name, t]) for name in axes(thermal, 1))
-    for device_type in (PowerLoad, RenewableDispatch)
+    # A load parameter holds the demand.
+    for (device_type, injection_sign) in ((PowerLoad, -1.0), (RenewableDispatch, 1.0))
         param = IOM.get_parameter(container, ActivePowerTimeSeriesParameter, device_type)
         mult = IOM.get_multiplier_array(param)
-        total += sum(
-            IOM.jump_value(IOM.get_parameter_column_refs(param, name)[t]) * mult[name, t]
-            for name in axes(mult, 1)
-        )
+        total +=
+            injection_sign * sum(
+                IOM.jump_value(IOM.get_parameter_column_refs(param, name)[t]) *
+                mult[name, t]
+                for name in axes(mult, 1)
+            )
     end
     return total
 end

@@ -29,12 +29,9 @@ time_series_quantity(::Type{<:TimeSeriesParameter}, ::PSY.ElectricLoad, ::Type{S
 time_series_quantity(::Type{ReactivePowerTimeSeriesParameter}, ::PSY.ElectricLoad, ::Type{StaticPowerLoad}) = :ReactivePower
 reactive_to_active_ratio(d::PSY.ElectricLoad, ::Type{StaticPowerLoad}) = _load_reactive_to_active_ratio(d)
 time_series_quantity(::Type{<:TimeSeriesParameter}, ::PSY.ElectricLoad, ::Type{<:AbstractControllablePowerLoadFormulation}) = :ActivePower
-# A static load is a withdrawal.
-get_multiplier_value(::Type{<:TimeSeriesParameter}, ::PSY.ElectricLoad, ::Type{StaticPowerLoad}) = -1.0
-
-# The value a load without a series takes at a fraction of 1.0 (see `_add_load_ts_parameter_to_balance!`).
-_unscheduled_load_multiplier(::Type{<:TimeSeriesParameter}, d::PSY.ElectricLoad, ::Type{StaticPowerLoad}) = -1*PSY.get_max_active_power(d, u"SU")
-_unscheduled_load_multiplier(::Type{ReactivePowerTimeSeriesParameter}, d::PSY.ElectricLoad, ::Type{StaticPowerLoad}) = -1*_max_reactive_power(d)
+# The demand of a load without a series (see `_add_load_ts_parameter_to_balance!`).
+_unscheduled_load_multiplier(::Type{<:TimeSeriesParameter}, d::PSY.ElectricLoad, ::Type{StaticPowerLoad}) = PSY.get_max_active_power(d, u"SU")
+_unscheduled_load_multiplier(::Type{ReactivePowerTimeSeriesParameter}, d::PSY.ElectricLoad, ::Type{StaticPowerLoad}) = _max_reactive_power(d)
 _unscheduled_load_multiplier(::Type{<:TimeSeriesParameter}, d::PSY.ElectricLoad, ::Type{<:AbstractControllablePowerLoadFormulation}) = PSY.get_max_active_power(d, u"SU")
 
 function _load_reactive_to_active_ratio(d::PSY.ElectricLoad)
@@ -274,7 +271,8 @@ function _names_reactive_series(model::DeviceModel{<:PSY.ElectricLoad})
 end
 
 # A static load with no active power keeps its static reactive power.
-_reactive_power_at_zero_active(d::PSY.ElectricLoad, ::Type{StaticPowerLoad}) =
+_reactive_power_at_zero_active(d::V, ::Type{StaticPowerLoad}) where {V <: PSY.ElectricLoad} =
+    get_variable_multiplier(ReactivePowerVariable, V, StaticPowerLoad) *
     _unscheduled_load_multiplier(ReactivePowerTimeSeriesParameter, d, StaticPowerLoad)
 _reactive_power_at_zero_active(::PSY.ElectricLoad, ::Type{<:AbstractLoadFormulation}) = 0.0
 

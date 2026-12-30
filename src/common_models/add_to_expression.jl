@@ -314,7 +314,8 @@ function _add_ts_parameter_to_balance!(
 end
 
 """
-Add an electric-load time-series parameter to a balance expression. Mirrors
+Add an electric-load time-series parameter to a balance expression. The parameter holds the
+demand of the load, so this function subtracts it. Mirrors
 [`_add_ts_parameter_to_balance!`](@ref) but falls back to a unit value scaled by
 `_unscheduled_load_multiplier(U, d, W)` when a device's series is not in the parameter:
 with a warning when the device lacks the series, and silently when it uses its static value
@@ -333,10 +334,13 @@ function _add_load_ts_parameter_to_balance!(
     ts_type = get_default_time_series_type(container)
     time_steps = get_time_steps(container)
     status = get_component_statuses(container, V)
+    withdrawal = get_variable_multiplier(ActivePowerVariable, V, W)
     for d in devices
         targets = _balance_expression_targets(container, T, network_model, d)
         name = PSY.get_name(d)
-        status_row = _status_row(status, name, time_steps)
+        # Injector status with the sign of a withdrawal.
+        signed_status = _status_row(status, name, time_steps)
+        signed_status .*= withdrawal
         if name in names_with_series
             param_container = get_parameter(container, U, V)
             multiplier = get_multiplier_array(param_container)
@@ -345,7 +349,7 @@ function _add_load_ts_parameter_to_balance!(
                 targets,
                 refs,
                 multiplier,
-                status_row,
+                signed_status,
                 name,
                 time_steps,
             )
@@ -354,7 +358,7 @@ function _add_load_ts_parameter_to_balance!(
                 U,
                 d,
                 [
-                    status_row[t] * multiplier[name, t] * refs[t]
+                    signed_status[t] * multiplier[name, t] * refs[t]
                     for t in time_steps
                 ],
             )
@@ -364,14 +368,14 @@ function _add_load_ts_parameter_to_balance!(
             end
             fallback_multiplier = _unscheduled_load_multiplier(U, d, W)
             for t in time_steps
-                _apply_term_to_targets!(targets, status_row[t], fallback_multiplier, t)
+                _apply_term_to_targets!(targets, signed_status[t], fallback_multiplier, t)
             end
             record_zip_load_term!(
                 network_model,
                 U,
                 d,
                 [
-                    status_row[t] * fallback_multiplier
+                    signed_status[t] * fallback_multiplier
                     for t in time_steps
                 ],
             )

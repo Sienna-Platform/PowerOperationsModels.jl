@@ -1599,3 +1599,58 @@ end
     # Both stages change the model; only one warns.
     @test count(l -> occursin("only applies to", string(l.message)), logs) == 1
 end
+
+# Outputs store the parameter times its multiplier: it is the demand of the load.
+function _load_parameter_values(network, sys, formulation, parameter, ::Type{D}) where {D}
+    model = DecisionModel(MockOperationProblem, network, sys)
+    mock_construct_device!(model, DeviceModel(D, formulation))
+    container = IOM.get_optimization_container(model)
+    return IOM.calculate_parameter_values(IOM.get_parameter(container, parameter, D))
+end
+
+@testset "A load series parameter holds the demand for each formulation" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_il"; force_build = true)
+    il = first(get_components(InterruptiblePowerLoad, sys))
+    set_max_reactive_power!(il, 0.5 * get_max_active_power(il, u"SU") * u"SU")
+    static, dispatch, interruption =
+        map((StaticPowerLoad, PowerLoadDispatch, PowerLoadInterruption)) do F
+            _load_parameter_values(
+                DCPNetwork, sys, F, ActivePowerTimeSeriesParameter,
+                InterruptiblePowerLoad)
+        end
+    @test all(>(0.0), static.data)
+    @test static.data == dispatch.data
+    @test static.data == interruption.data
+    reactive = _load_parameter_values(
+        ACPNetwork, sys, StaticPowerLoad, ReactivePowerTimeSeriesParameter,
+        InterruptiblePowerLoad)
+    @test all(>(0.0), reactive.data)
+end
+
+@testset "A load that feeds power in keeps its negative demand" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5"; force_build = true)
+    load = get_component(PowerLoad, sys, "Bus3")
+    forecast = get_time_series(Deterministic, load, "max_active_power")
+    negated = SortedDict(t => -v for (t, v) in PSY.get_data(forecast))
+    remove_time_series!(sys, Deterministic, load, "max_active_power")
+    add_time_series!(
+        sys,
+        load,
+        Deterministic(;
+            name = "max_active_power",
+            data = negated,
+            resolution = PSY.get_resolution(forecast),
+            PSB.component_base("active_power")...,
+        ),
+    )
+    model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
+    mock_construct_device!(model, DeviceModel(PowerLoad, StaticPowerLoad))
+    container = IOM.get_optimization_container(model)
+    demand = IOM.calculate_parameter_values(
+        IOM.get_parameter(container, ActivePowerTimeSeriesParameter, PowerLoad))
+    @test all(<(0.0), demand["Bus3", :])
+    balance = IOM.get_expression(container, POM.ActivePowerBalance, ACBus)
+    for t in IOM.get_time_steps(container)
+        @test JuMP.constant(balance[get_number(get_bus(load)), t]) ≈ -demand["Bus3", t]
+    end
+end

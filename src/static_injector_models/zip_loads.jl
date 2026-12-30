@@ -321,7 +321,7 @@ function calculate_aux_variable_value!(
     pairs = _bus_name_number_pairs(system, network_model)
     bus_names = Dict{Int, String}(n => name for (name, n) in pairs)
     # No parameter exists when every load uses its static value instead of the series.
-    injection = if has_container_key(container, U, D)
+    demand = if has_container_key(container, U, D)
         IOM.calculate_parameter_values(get_parameter(container, U, D))
     else
         nothing
@@ -329,7 +329,7 @@ function calculate_aux_variable_value!(
     _calculate_zip_load_consumption!(
         get_aux_variable(container, T, D),
         U,
-        injection,
+        demand,
         _solved_voltage_magnitude(container, network_model),
         bus_names,
         get_network_reduction(network_model),
@@ -339,21 +339,21 @@ function calculate_aux_variable_value!(
     return
 end
 
-_injection_names(::Nothing) = Set{String}()
-_injection_names(injection::DenseAxisArray{Float64, 2}) = Set{String}(axes(injection, 1))
+_series_names(::Nothing) = Set{String}()
+_series_names(demand::DenseAxisArray{Float64, 2}) = Set{String}(axes(demand, 1))
 
 # Function barrier: the containers above are not inferable.
 function _calculate_zip_load_consumption!(
     consumption::DenseAxisArray{Float64, 2},
     ::Type{U},
-    injection::Union{Nothing, DenseAxisArray{Float64, 2}},
+    demand::Union{Nothing, DenseAxisArray{Float64, 2}},
     voltage::DenseAxisArray{Float64, 2},
     bus_names::Dict{Int, String},
     reduction::PNM.NetworkReductionData,
     system::PSY.System,
     ::Type{D},
 ) where {U <: TimeSeriesParameter, D <: ZipLoad}
-    has_series = _injection_names(injection)
+    has_series = _series_names(demand)
     for name in axes(consumption, 1)
         d = PSY.get_component(D, system, name)
         constant, impedance, current = zip_load_parts(U, d)
@@ -366,9 +366,9 @@ function _calculate_zip_load_consumption!(
             # Loads whose series is not in the parameter use their static value, as in
             # the balance.
             p0 = if name in has_series
-                -injection[name, t]
+                demand[name, t]
             else
-                -_unscheduled_load_multiplier(U, d, StaticPowerLoad)
+                _unscheduled_load_multiplier(U, d, StaticPowerLoad)
             end
             v = voltage[bus, t]
             factor = (constant + impedance * v^2 + current * v) / total
