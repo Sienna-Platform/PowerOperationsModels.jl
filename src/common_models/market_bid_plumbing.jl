@@ -26,6 +26,10 @@ get_output_offer_curves(cost::IEC_TYPES) = PSY.get_import_offer_curves(cost)
 get_output_offer_curves(cost::MBC_TYPES) = PSY.get_incremental_offer_curves(cost)
 get_input_offer_curves(cost::IEC_TYPES) = PSY.get_export_offer_curves(cost)
 get_input_offer_curves(cost::MBC_TYPES) = PSY.get_decremental_offer_curves(cost)
+# These costs have one curve. A plain time series curve uses it as an offer curve.
+get_output_offer_curves(cost::PSY.ThermalGenerationCost) =
+    PSY.get_variable_operation_cost(cost)
+get_input_offer_curves(cost::PSY.LoadCost) = PSY.get_variable_operation_cost(cost)
 
 ######################### get_pwl_cost_curve ##############################
 
@@ -95,7 +99,7 @@ get_parameter_field(
             DecrementalPiecewiseLinearBreakpointParameter,
         },
     },
-    op_cost::PSY.OfferCurveCost,
+    op_cost::PSY.OperationalCost,
 ) = get_input_offer_curves(op_cost)
 get_parameter_field(
     ::Type{
@@ -129,6 +133,8 @@ _has_ts_cost_curve(::PSY.RenewableNonDispatch) = false
 _has_ts_cost_curve(::PSY.PowerLoad) = false
 _has_ts_cost_curve(::PSY.StaticInjection, ::PSY.OfferCurveCost) = false
 _has_ts_cost_curve(::PSY.StaticInjection, ::PSY.HydroReservoirCost) = false
+# The curve of a load uses the parameters of a demand offer.
+_has_ts_cost_curve(::PSY.StaticInjection, ::PSY.LoadCost) = false
 _has_ts_cost_curve(::PSY.StaticInjection, cost::PSY.OperationalCost) =
     _is_ts_pwl_curve(PSY.get_variable_operation_cost(cost))
 
@@ -145,6 +151,8 @@ _has_parameter_time_series(device::PSY.StaticInjection) =
     _has_parameter_time_series(PSY.get_operation_cost(device))
 
 _has_parameter_time_series(::TS_OFFER_CURVE_COST_TYPES) = true
+_has_parameter_time_series(cost::PSY.LoadCost) =
+    _is_ts_pwl_curve(PSY.get_variable_operation_cost(cost))
 _has_parameter_time_series(::PSY.OperationalCost) = false
 
 # `PSY.StartUpStages` is a plain NamedTuple: the static, non-time-series `start_up` field
@@ -325,6 +333,12 @@ end
 # Section 7: Parameter Processing Orchestration
 #################################################################################
 
+_has_parameter_rows(::Type{<:ParameterType}, d::PSY.StaticInjection) =
+    _has_parameter_time_series(d)
+# A plain time series curve of a thermal unit also has a cost at its first breakpoint.
+_has_parameter_rows(::Type{IncrementalCostAtMinParameter}, d::PSY.ThermalGen) =
+    _has_parameter_time_series(d) || _has_ts_cost_curve(d)
+
 function _process_occ_parameters_helper(
     ::Type{P},
     container::OptimizationContainer,
@@ -332,7 +346,7 @@ function _process_occ_parameters_helper(
     devices::Vector{D},
 ) where {P <: ParameterType, D <: PSY.StaticInjection}
     if _consider_parameter(P, container, model)
-        ts_devices = [d for d in devices if _has_parameter_time_series(d)]
+        ts_devices = [d for d in devices if _has_parameter_rows(P, d)]
         (length(ts_devices) > 0) && add_parameters!(container, P, ts_devices, model)
     end
 end
@@ -368,50 +382,24 @@ function _throw_unsupported_ts_cost_curve(component::PSY.Component, detail::Stri
     )
 end
 
-# CostCurveSense enters the objective with a positive sign.
-function _check_cost_curve_sign(
-    multiplier::Float64,
-    device::PSY.Component,
-    ::Type{F},
-) where {F <: AbstractDeviceFormulation}
-    if multiplier != IOM.get_objective_sign(CostCurveSense())
-        _throw_unsupported_ts_cost_curve(
-            device,
-            "$(nameof(F)) has a negative objective sign.",
-        )
-    end
-    return
-end
-
 function _check_ts_cost_curve_support(
     device::D,
     ::Type{F},
 ) where {D <: PSY.Component, F <: AbstractDeviceFormulation}
     V = get_pwl_priced_variable(CostCurveSense(), D, F)
-    _check_ts_cost_curve_support(pwl_offset_kind(D, V, F), device, V, F)
+    _check_pwl_offset_support(pwl_offset_kind(D, V, F), device)
     return
 end
 
-# CostCurveSense has no parameter for the cost at minimum power.
-_check_ts_cost_curve_support(
-    ::OnVariablePWLOffset,
-    device::PSY.Component,
-    ::Type{<:VariableType},
-    ::Type{<:AbstractDeviceFormulation},
-) = _throw_unsupported_ts_cost_curve(
-    device,
-    "the formulation prices the curve at minimum power. Use a MarketBidTimeSeriesCost.",
-)
-
-function _check_ts_cost_curve_support(
-    ::PWLOffsetKind,
-    device::PSY.Component,
-    ::Type{V},
-    ::Type{F},
-) where {V <: VariableType, F <: AbstractDeviceFormulation}
-    _check_cost_curve_sign(objective_function_multiplier(V, F), device, F)
-    return
-end
+# Only a thermal unit has a parameter for the cost at the first breakpoint.
+_check_pwl_offset_support(::PWLOffsetKind, ::PSY.Component) = nothing
+_check_pwl_offset_support(::OnVariablePWLOffset, ::PSY.ThermalGen) = nothing
+_check_pwl_offset_support(::OnVariablePWLOffset, device::PSY.Component) =
+    _throw_unsupported_ts_cost_curve(
+        device,
+        "the formulation prices the curve at minimum power. Use a " *
+        "MarketBidTimeSeriesCost.",
+    )
 
 # The charge and the discharge curves would share one parameter container.
 _check_ts_cost_curve_support(
@@ -422,13 +410,6 @@ _check_ts_cost_curve_support(
     "the charge and discharge curves share one parameter container. " *
     "Use a MarketBidTimeSeriesCost.",
 )
-
-# The shift up and the shift down variables have no priced variable for a plain curve.
-_check_ts_cost_curve_support(device::PSY.ShiftablePowerLoad, ::Type{PowerLoadShift}) =
-    _throw_unsupported_ts_cost_curve(
-        device,
-        "the shift up and shift down variables have no single priced variable.",
-    )
 
 # The breakpoint parameter validates the curve data when it fills the parameter.
 function _process_cost_curve_parameters!(
@@ -460,13 +441,17 @@ function process_cost_parameters!(
     decremental::Bool = false,
 ) where {D <: PSY.StaticInjection}
     _process_cost_curve_parameters!(container, devices_in, model)
-    devices = [d for d in devices_in if _has_market_bid_cost(d)]
-    isempty(devices) && return
-    for device in devices
+    bids = [d for d in devices_in if _has_market_bid_cost(d)]
+    for device in bids
         validate_market_bid_cost(device, incremental, decremental)
         incremental || _check_empty_offer(container, device, IncrementalOffer(), "supply")
         decremental || _check_empty_offer(container, device, DecrementalOffer(), "demand")
     end
+    devices = [
+        d for d in devices_in if
+        _has_market_bid_cost(d) || _has_ts_cost_curve(d) || _has_parameter_time_series(d)
+    ]
+    isempty(devices) && return
 
     for param in (
         StartupCostParameter,
@@ -499,7 +484,7 @@ end
 #################################################################################
 
 # The offer sense that prices `U`. Most formulations only offer supply.
-offer_sense(::Type{<:VariableType}, ::Type{<:AbstractDeviceFormulation}) =
+offer_sense(::Type, ::Type{<:AbstractDeviceFormulation}) =
     IncrementalOffer()
 
 # A device that offers on one side holds no quantity on the other side. A one-sided bid can

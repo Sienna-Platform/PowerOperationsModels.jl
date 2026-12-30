@@ -192,6 +192,9 @@ end
 
     curtailed_mw = available[!, "WindBusC"] .- dispatch[!, "WindBusC"]
     @test any(curtailed_mw .> 0.1)
+    curtailed = read_expression(
+        results, "CurtailedPower__RenewableDispatch"; table_format = TableFormat.WIDE)
+    @test isapprox(curtailed[!, "WindBusC"], curtailed_mw; rtol = 1e-6)
     @test isapprox(curt_cost[!, "WindBusC"], 10.0 .* curtailed_mw; rtol = 1e-6)
 end
 
@@ -327,10 +330,116 @@ end
     add_cost!()
     invariant = IOM.get_invariant_terms(IOM.get_objective_expression(container))
     @test JuMP.coefficient(invariant, power) ≈ -5700.0
+end
 
-    for curve in
-        (QuadraticCurve(1.0, 50.0, 0.0), PiecewisePointCurve([(0.0, 0.0), (50.0, 100.0)]))
-        set_curtailment_cost!(CostCurve(curve))
-        @test_throws "The curtailment_cost of WindBusA" add_cost!()
+@testset "Renewable curtailment cost of a quadratic curve and of points" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_re")
+    unit = get_component(RenewableDispatch, sys, "WindBusA")
+    limit = PSY.get_max_active_power(unit, u"SU")
+    function curtailment_terms(curve)
+        set_operation_cost!(
+            unit,
+            RenewableGenerationCost(;
+                variable_operation_cost = zero(CostCurve),
+                curtailment_cost = CostCurve(curve, PSY.NU, LinearCurve(7.0))),
+        )
+        container = build_test_container(sys, 1:1)
+        power = add_jump_var!(
+            container, ActivePowerVariable, RenewableDispatch, "WindBusA", 1)
+        POM.add_curtailment_cost!(
+            container, ActivePowerVariable, [unit], RenewableFullDispatch)
+        cost = IOM.get_invariant_terms(IOM.get_objective_expression(container))
+        return container, power, cost
     end
+
+    # C(u) + 7 u = u^2 + 57 u with u = 100 (limit - p) MW.
+    _, power, cost = curtailment_terms(QuadraticCurve(1.0, 50.0, 0.0))
+    @test JuMP.coefficient(cost, power, power) ≈ 1.0e4
+    @test JuMP.coefficient(cost, power) ≈ -(2.0e4 * limit + 5700.0)
+    @test JuMP.constant(cost) ≈ 1.0e4 * limit^2 + 5700.0 * limit
+
+    # 30 MW of curtailment on a curve through (20, 100) and (120, 1100): 200 $, and 210 $
+    # of VOM.
+    container, power, cost =
+        curtailment_terms(PiecewisePointCurve([(0.0, 0.0), (20.0, 100.0), (120.0, 1100.0)]))
+    jump_model = IOM.get_jump_model(container)
+    JuMP.fix(power, limit - 0.3; force = true)
+    JuMP.@objective(jump_model, Min, cost)
+    JuMP.set_optimizer(jump_model, HiGHS_optimizer)
+    JuMP.optimize!(jump_model)
+    @test JuMP.objective_value(jump_model) ≈ 410.0
+end
+
+@testset "Renewable curtailment cost at a resolution of 15 minutes" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_re")
+    unit = get_component(RenewableDispatch, sys, "WindBusA")
+    set_operation_cost!(
+        unit,
+        RenewableGenerationCost(;
+            variable_operation_cost = zero(CostCurve),
+            curtailment_cost = CostCurve(LinearCurve(50.0), PSY.NU, LinearCurve(7.0))),
+    )
+    container = build_test_container(sys, 1:1; resolution = Dates.Minute(15))
+    power = add_jump_var!(container, ActivePowerVariable, RenewableDispatch, "WindBusA", 1)
+    POM.add_curtailment_cost!(
+        container, ActivePowerVariable, [unit], RenewableFullDispatch)
+    # (50 + 7) $/MWh * 100 MVA * 0.25 h = 1425 $/p.u. of power that is not dispatched.
+    invariant = IOM.get_invariant_terms(IOM.get_objective_expression(container))
+    @test JuMP.coefficient(invariant, power) ≈ -1425.0
+end
+
+@testset "Renewable curtailment cost of a time series curve is an error" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_re")
+    unit = get_component(RenewableDispatch, sys, "WindBusA")
+    series = make_deterministic_ts(
+        sys, "curtailment_curve", PSY.PiecewiseStepData([0.0, 100.0], [5.0]),
+        (0.0, 0.0, 0.0), (0.0, 0.0, 0.0); override_min_x = 0.0, override_max_x = 100.0)
+    key = PSY.add_time_series!(sys, unit, series)
+    set_operation_cost!(
+        unit,
+        RenewableGenerationCost(;
+            variable_operation_cost = zero(CostCurve),
+            curtailment_cost = PSY.make_market_bid_ts_curve(key, nothing, IS.NaturalUnit()),
+        ),
+    )
+    container = build_test_container(sys, 1:1)
+    add_jump_var!(container, ActivePowerVariable, RenewableDispatch, "WindBusA", 1)
+    @test_throws ArgumentError(
+        "The curtailment_cost of WindBusA is a time series curve. Use a static curve.",
+    ) POM.add_curtailment_cost!(
+        container, ActivePowerVariable, [unit], RenewableFullDispatch)
+end
+
+@testset "Renewable curtailment cost is zero in an outage step" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_re")
+    wind = get_component(RenewableDispatch, sys, "WindBusB")
+    set_operation_cost!(
+        wind,
+        RenewableGenerationCost(;
+            variable_operation_cost = zero(CostCurve),
+            curtailment_cost = CostCurve(LinearCurve(10.0))),
+    )
+    _attach_forecast_schedule!(sys, wind, POM.AVAILABLE_SCHEDULE, h -> Float64(h != 2))
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
+    set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
+    set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    power = IOM.get_variable(container, ActivePowerVariable, RenewableDispatch)
+    JuMP.fix(power["WindBusB", 1], 0.0; force = true)
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    cost = IOM.get_expression(container, POM.CurtailmentCostExpression, RenewableDispatch)
+    limit = IOM.get_parameter(
+        container, POM.ActivePowerTimeSeriesParameter, RenewableDispatch)
+    # 10 $/MWh * 100 MVA * the limit that step 1 does not use.
+    available =
+        IOM.get_parameter_column_values(limit, "WindBusB")[1] *
+        IOM.get_multiplier_array(limit)["WindBusB", 1]
+    @test available > 0.0
+    @test JuMP.value(cost["WindBusB", 1]) ≈ 1000.0 * available
+    @test JuMP.value(power["WindBusB", 2]) ≈ 0.0 atol = 1e-8
+    @test JuMP.value(cost["WindBusB", 2]) ≈ 0.0 atol = 1e-8
 end

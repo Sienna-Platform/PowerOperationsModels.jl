@@ -21,6 +21,10 @@ struct CostCurveSense <: IOM.AbstractPiecewiseLinearCostSense end
 struct HydroCostSense <: IOM.AbstractDirectCostSense end
 IOM.prices_input_at_zero(::HydroCostSense) = false
 
+"The sense of a `curtailment_cost`: its cost goes to `CurtailmentCostExpression`."
+struct CurtailmentCostSense <: IOM.AbstractDirectCostSense end
+IOM.get_curve_cost_expression(::CurtailmentCostSense) = CurtailmentCostExpression
+
 Base.string(::IncrementalOffer) = "incremental"
 Base.string(::DecrementalOffer) = "decremental"
 Base.string(::CostCurveSense) = "plain"

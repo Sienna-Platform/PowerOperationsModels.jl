@@ -135,8 +135,6 @@ get_multiplier_value(::Type{<:AbstractPiecewiseLinearBreakpointParameter}, ::PSY
 ########################Objective Function##################################################
 
 objective_function_multiplier(::Type{<:VariableType}, ::Type{<:AbstractControllablePowerLoadFormulation})=OBJECTIVE_FUNCTION_NEGATIVE
-objective_function_multiplier(::Type{ShiftUpActivePowerVariable}, ::Type{PowerLoadShift})=OBJECTIVE_FUNCTION_NEGATIVE
-objective_function_multiplier(::Type{ShiftDownActivePowerVariable}, ::Type{PowerLoadShift})=OBJECTIVE_FUNCTION_POSITIVE
 
 #! format: on
 
@@ -1083,57 +1081,45 @@ function add_to_objective_function!(
 end
 
 ########## PowerLoadShift Formulation Costs ###############
-
+# The curve prices the served load `load + up - down`. The VOM cost is a cost of each MWh
+# that moves: it is on the shift down only.
 function objective_function!(
     container::OptimizationContainer,
     devices::Vector{T},
     ::DeviceModel{T, U},
     ::Type{<:AbstractNetworkFormulation},
 ) where {T <: PSY.ShiftablePowerLoad, U <: PowerLoadShift}
-    add_variable_cost!(container, ShiftUpActivePowerVariable, devices, U)
-    add_variable_cost!(container, ShiftDownActivePowerVariable, devices, U)
+    IOM.add_curve_cost!(
+        container, RealizedShiftedLoad, devices, U; multiplier = OBJECTIVE_FUNCTION_NEGATIVE,
+    ) do d
+        cost = curve_cost(container, d, RealizedShiftedLoad, U)
+        return IOM.CurveCost(cost.sense, cost.curve, cost.scale, 0.0)
+    end
+    dt = IOM.get_resolution_in_hours(container)
+    IOM.add_linear_cost!(
+        container, ShiftDownActivePowerVariable, devices, U, VOMCostExpression,
+    ) do d
+        return curve_cost(container, d, RealizedShiftedLoad, U).vom_rate * dt
+    end
     return
 end
 
-# Each shift variable starts at zero and not at the load, so only a constant price per MWh
-# has a meaning.
-curve_cost(
-    ::OptimizationContainer,
+# The served load is at most the load plus the largest limit of the shift up.
+get_variable_cost_bounds(
+    container::OptimizationContainer,
+    ::Type{RealizedShiftedLoad},
     d::PSY.ShiftablePowerLoad,
-    ::PSY.OfferCurveCost,
-    ::Type{<:VariableType},
     ::Type{PowerLoadShift},
-) = throw(
-    ArgumentError(
-        "PowerLoadShift does not support the offer of $(PSY.get_name(d)). " *
-        "Use a LoadCost with a LinearCurve.",
-    ),
-)
-_priced_curve(
-    ::Type{PowerLoadShift},
-    ::PSY.Component,
-    curve::PSY.CostCurve{PSY.LinearCurve},
-    scale::Float64,
-) = (curve, scale)
-_priced_curve(::Type{PowerLoadShift}, d::PSY.Component, curve, ::Float64) = throw(
-    ArgumentError(
-        "PowerLoadShift supports only a LinearCurve. The LoadCost of $(PSY.get_name(d)) " *
-        "has another curve.",
-    ),
+) = (
+    min = 0.0,
+    max = PSY.get_max_active_power(d, u"SU") + _max_shift_up(container, d),
 )
 
-### Special Method to skip VOM cost on ShiftUpActivePowerVariable ###
-function add_variable_cost!(
-    container::OptimizationContainer,
-    ::Type{U},
-    devices::Vector{T},
-    ::Type{V},
-) where {T <: PSY.ShiftablePowerLoad, U <: ShiftUpActivePowerVariable, V <: PowerLoadShift}
-    IOM.add_curve_cost!(
-        container, U, devices, V; multiplier = objective_function_multiplier(U, V),
-    ) do d
-        cost = curve_cost(container, d, U, V)
-        return IOM.CurveCost(cost.sense, cost.curve, cost.scale, 0.0)
-    end
-    return
+# A model with no shift up series has no parameter for the limit.
+function _max_shift_up(container::OptimizationContainer, d::D) where {D <: PSY.Component}
+    has_container_key(container, ShiftUpActivePowerTimeSeriesParameter, D) || return 0.0
+    name = PSY.get_name(d)
+    limit = get_parameter(container, ShiftUpActivePowerTimeSeriesParameter, D)
+    values = IOM.get_parameter_column_values(limit, name)
+    return maximum(values .* get_multiplier_array(limit)[name, :].data)
 end

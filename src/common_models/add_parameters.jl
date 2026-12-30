@@ -339,15 +339,26 @@ function get_cost_series_key(::Type{ShutdownCostParameter}, device::PSY.Componen
 end
 
 function get_cost_series_key(::Type{IncrementalCostAtMinParameter}, device::PSY.Device)
-    op_cost = PSY.get_operation_cost(device)
-    IS.@assert_op op_cost isa TS_OFFER_CURVE_COST_TYPES
-    return IS.get_initial_input(PSY.get_value_curve(get_output_offer_curves(op_cost)))
+    return _cost_at_min_key(
+        device, get_output_offer_curves(PSY.get_operation_cost(device)))
 end
 
 function get_cost_series_key(::Type{DecrementalCostAtMinParameter}, device::PSY.Device)
-    op_cost = PSY.get_operation_cost(device)
-    IS.@assert_op op_cost isa TS_OFFER_CURVE_COST_TYPES
-    return IS.get_initial_input(PSY.get_value_curve(get_input_offer_curves(op_cost)))
+    return _cost_at_min_key(
+        device, get_input_offer_curves(PSY.get_operation_cost(device)))
+end
+
+function _cost_at_min_key(device::PSY.Device, curve::PSY.CostCurve)
+    key = IS.get_initial_input(PSY.get_value_curve(curve))
+    isnothing(key) && throw(
+        IS.ConflictingInputsError(
+            "The time series cost curve of $(nameof(typeof(device))) " *
+            "$(PSY.get_name(device)) has no initial_input. A formulation with an " *
+            "OnVariable needs the cost at the first breakpoint: set initial_input to the " *
+            "key of a time series.",
+        ),
+    )
+    return key
 end
 
 function get_cost_series_key(

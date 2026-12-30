@@ -702,9 +702,18 @@ Unlike thermal units, logical units do not log the "Multi-start costs detected" 
 | `FixedOutput`                  | none                                           | none — the time-series parameter is wired straight into the balance                                                                                                                                         |
 
 Both dispatch formulations support all eleven network models. The renewable variable
-cost enters the objective with a positive sign. The curtailment cost enters the objective as
-`curtailment_cost · (available − dispatched)` and is reported in `CurtailmentCostExpression`
-(`CostCurve{LinearCurve}` only).
+cost enters the objective with a positive sign.
+
+The `curtailment_cost` is a curve ``C`` of the curtailed power, the available limit minus the
+dispatched power:
+
+```math
+\sum_t C(\text{limit}_t - p_t) \, \Delta t
+```
+
+``C`` can be a linear, quadratic or piecewise curve, and its VOM cost applies to the same power.
+The curtailed power is the `CurtailedPower` expression. The cost is reported in
+`CurtailmentCostExpression`. A time series curtailment curve is an error.
 
 Note that `RenewableConstantPowerFactor` emits **no** `ReactivePowerVariableLimitsConstraint` at
 all — the power-factor equality replaces it.
@@ -856,6 +865,16 @@ the only shunt formulation available under `LPACCNetwork`.
 The demand of a `StaticPowerLoad` is its time-series parameter, which is positive for consumption. A load
 without a series uses its `active_power` and `reactive_power` (ZIP loads: their constant,
 impedance and current parts) at each time step, and the build gives a warning.
+
+The curve of a `LoadCost` is the benefit ``B`` of the consumed power. `PowerLoadShift` prices the
+served load, `RealizedShiftedLoad`, and charges the VOM cost on the load that moves:
+
+```math
+\sum_t \left[ -B(\text{load}_t + p^\text{up}_t - p^\text{down}_t) + \text{VOM} \cdot p^\text{down}_t \right] \Delta t
+```
+
+``B`` can be a linear, quadratic, piecewise, offer or time series curve. The value of the unshifted
+load is a constant in the objective. The served load cannot go above the last breakpoint of ``B``.
 
 The `ActivePowerBalance ← RealizedShiftedLoad` wiring for `PowerLoadShift` is implemented for any
 `<:AbstractNetworkFormulation`, via the same `_balance_expression_targets` dispatch every other
@@ -1152,10 +1171,23 @@ commitment.
 The cost *sense* selects the delta family. Generation offers use `IncrementalOffer`. The charging
 side of storage, the import side of a `Source`, and controllable loads use `DecrementalOffer`
 (negative objective sign). Operating reserve demand curves are also decremental, because a
-willingness-to-pay curve is concave. A plain time series `CostCurve` that is not an offer uses
-`CostCurveSense` and the `PiecewiseLinearBlockCostCurve` variables. Only the dispatch
-formulations of thermal, renewable and hydro units support it; unit commitment, controllable
-loads and `StorageCost` throw an `ArgumentError`.
+willingness-to-pay curve is concave. A plain time series `CostCurve` of a generator uses
+`CostCurveSense` and the `PiecewiseLinearBlockCostCurve` variables. The curve of a `LoadCost`
+is a benefit, so it uses `DecrementalOffer`.
+
+Thermal, renewable and hydro dispatch, thermal unit commitment and the controllable load
+formulations support a plain time series `CostCurve`. With an `OnVariable`, the cost at the first
+breakpoint ``P_1`` comes from the `initial_input` series of the curve and goes on that variable:
+
+```math
+\pm \sum_t \left[ \sum_k m_{k,t} \delta_{k,t} + (C_t(P_1) + \text{fixed}) \, u_t \right] \Delta t
+```
+
+The sign is negative for a load. These cases are errors:
+
+  - a formulation with an `OnVariable` and a curve without `initial_input`;
+  - a benefit curve that is not concave;
+  - hydro unit commitment and `StorageCost`.
 
 ### The curve range also bounds power
 
@@ -1173,6 +1205,13 @@ For example, a unit with limits of 65 to 170 MW and an offer from 100 to 150 MW 
 A curve can cover part of the unit range on purpose, so the build gives no warning.
 If the two ranges do not meet, the unit has no feasible power while it is on.
 A dispatch formulation that keeps the unit on is then infeasible, for example when a renewable forecast is below ``P_1``.
+
+The same rule applies to two other curves:
+
+  - A curtailment curve limits the curtailed power to the range of the curve.
+  - The served load of `PowerLoadShift` must stay in the range of its curve.
+
+If no power satisfies the range and the other limits, the model is infeasible.
 
 Some models have no offset for the start of the curve:
 

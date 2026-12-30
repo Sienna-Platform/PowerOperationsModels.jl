@@ -186,6 +186,11 @@ pwl_offset_kind(
 # Dispatch has no OnVariable: the blocks start at the offer's first breakpoint.
 pwl_offset_kind(
     ::Type{<:PSY.ControllableLoad},
+    ::Type{RealizedShiftedLoad},
+    ::Type{PowerLoadShift},
+) = ConstantPWLOffset()
+pwl_offset_kind(
+    ::Type{<:PSY.ControllableLoad},
     ::Type{ActivePowerVariable},
     ::Type{PowerLoadDispatch},
 ) = ConstantPWLOffset()
@@ -223,10 +228,10 @@ pwl_offset_kind(
 ) = NoPWLOffset()
 
 """
-    get_pwl_priced_variable(sense, ::Type{T}, ::Type{F}) -> Type{<:VariableType}
+    get_pwl_priced_variable(sense, ::Type{T}, ::Type{F}) -> Type
 
-Return the power variable that the PWL cost curve of `sense` prices for component type `T`
-with device formulation `F`. The link row of the block constraint holds this variable.
+Return the power variable or expression that the PWL cost curve of `sense` prices. `T` is the
+component type and `F` is the device formulation. The link row of the block constraint holds it.
 """
 function get_pwl_priced_variable(
     sense::IOM.AbstractPiecewiseLinearCostSense,
@@ -265,6 +270,11 @@ get_pwl_priced_variable(
     ::Type{<:PSY.ControllableLoad},
     ::Type{<:Union{PowerLoadDispatch, PowerLoadInterruption}},
 ) = ActivePowerVariable
+get_pwl_priced_variable(
+    ::DecrementalOffer,
+    ::Type{<:PSY.ShiftablePowerLoad},
+    ::Type{PowerLoadShift},
+) = RealizedShiftedLoad
 get_pwl_priced_variable(
     ::IncrementalOffer,
     ::Type{<:PSY.Storage},
@@ -309,6 +319,6 @@ offer_sense(
     ::Type{<:Union{ImportExportSourceDispatch, AbstractStorageFormulation}},
 ) = DecrementalOffer()
 offer_sense(
-    ::Type{<:VariableType},
+    ::Type,
     ::Type{<:AbstractControllablePowerLoadFormulation},
 ) = DecrementalOffer()

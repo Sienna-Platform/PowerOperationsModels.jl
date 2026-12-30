@@ -686,6 +686,7 @@ end
         (dec, PSY.InterruptiblePowerLoad, POM.PowerLoadDispatch, IOM.ActivePowerVariable),
         (dec, PSY.InterruptiblePowerLoad, POM.PowerLoadInterruption,
             IOM.ActivePowerVariable),
+        (dec, PSY.ShiftablePowerLoad, POM.PowerLoadShift, POM.RealizedShiftedLoad),
         (inc, PSY.EnergyReservoirStorage, POM.StorageDispatchWithReserves,
             POM.ActivePowerOutVariable),
         (dec, PSY.EnergyReservoirStorage, POM.StorageDispatchWithReserves,
@@ -696,8 +697,6 @@ end
     for (sense, T, F, expected) in cases
         @test POM.get_pwl_priced_variable(sense, T, F) === expected
     end
-    @test_throws ArgumentError POM.get_pwl_priced_variable(
-        dec, PSY.ShiftablePowerLoad, POM.PowerLoadShift)
 end
 
 # The link row of the block offer must hold the variable that `get_pwl_priced_variable`
@@ -1006,45 +1005,76 @@ end
           objective_values[ThermalCompactDispatch]
 end
 
-@testset "PowerLoadShift rejects a cost that is not a constant price" begin
+@testset "PowerLoadShift prices the served load" begin
     sys = _shiftable_load_system()
     load = get_component(ShiftablePowerLoad, sys, "shiftable_load")
-    container = build_test_container(sys, 1:1)
-    shift_variables = (ShiftUpActivePowerVariable, ShiftDownActivePowerVariable)
-    up, down = [
-        add_jump_var!(container, V, ShiftablePowerLoad, "shiftable_load", 1) for
-        V in shift_variables
-    ]
-    offer = MarketBidCost(;
-        start_up = (hot = 0.0, warm = 0.0, cold = 0.0),
-        shut_down = LinearCurve(0.0),
-        decremental_offer_curves = CostCurve(
-            PiecewiseIncrementalCurve(0.0, [0.0, 200.0], [100.0]), PSY.NU),
-    )
-    points = LoadCost(;
-        variable_operation_cost = CostCurve(
-            PiecewisePointCurve([(0.0, 0.0), (50.0, 5000.0), (200.0, 12500.0)])),
-        fixed = 0.0,
-    )
-    for (cost, message) in
-        ((offer, "does not support the offer"), (points, "supports only a LinearCurve"))
-        set_operation_cost!(load, cost)
-        for V in shift_variables
-            @test_throws message POM.add_variable_cost!(
-                container, V, [load], PowerLoadShift)
+    # A load of 100 MW and 20 MW. The model moves `moved` MW from step 1 to step 2.
+    function shift_container()
+        container = build_test_container(sys, 1:2)
+        shifts = [
+            add_jump_var!(container, V, ShiftablePowerLoad, "shiftable_load", t) for
+            V in (ShiftUpActivePowerVariable, ShiftDownActivePowerVariable), t in 1:2
+        ]
+        served = IOM.add_expression_container!(
+            container, RealizedShiftedLoad, ShiftablePowerLoad, ["shiftable_load"], 1:2,
+        )
+        for (t, demand) in enumerate((1.0, 0.2))
+            served["shiftable_load", t] = demand + shifts[1, t] - shifts[2, t]
         end
+        POM.objective_function!(
+            container, [load], DeviceModel(ShiftablePowerLoad, PowerLoadShift),
+            CopperPlateNetwork)
+        cost = IOM.get_invariant_terms(IOM.get_objective_expression(container))
+        return container, shifts, cost
+    end
+    function moved_cost(moved)
+        container, shifts, cost = shift_container()
+        for (shift, value) in zip(shifts, (0.0, moved / 100.0, moved / 100.0, 0.0))
+            JuMP.fix(shift, value; force = true)
+        end
+        jump_model = IOM.get_jump_model(container)
+        JuMP.@objective(jump_model, Min, cost)
+        JuMP.set_optimizer(jump_model, HiGHS_optimizer)
+        JuMP.optimize!(jump_model)
+        return JuMP.objective_value(jump_model)
     end
 
-    # A price of 25 $/MWh and a VOM of 1 $/MWh on 100 MVA: -2500 up and 2500 + 100 down.
-    linear = LoadCost(;
-        variable_operation_cost = CostCurve(LinearCurve(25.0), PSY.NU, LinearCurve(1.0)),
-        fixed = 0.0,
-    )
-    set_operation_cost!(load, linear)
-    for V in shift_variables
-        POM.add_variable_cost!(container, V, [load], PowerLoadShift)
+    # The benefit is 150 $/MWh to 40 MW, 140 to 70 MW and 120 to 200 MW.
+    # B(100) + B(20) = 13800 + 3000 and B(80) + B(40) = 11400 + 6000.
+    x, slopes = [0.0, 40.0, 70.0, 200.0], [150.0, 140.0, 120.0]
+    blocks = CostCurve(PiecewiseIncrementalCurve(0.0, x, slopes), PSY.NU)
+    offer = MarketBidCost(;
+        start_up = (hot = 0.0, warm = 0.0, cold = 0.0),
+        shut_down = LinearCurve(0.0), decremental_offer_curves = blocks)
+    for cost in (offer, LoadCost(; variable_operation_cost = blocks, fixed = 0.0))
+        set_operation_cost!(load, cost)
+        @test moved_cost(0.0) ≈ -16800.0
+        @test moved_cost(20.0) ≈ -17400.0
     end
-    invariant = IOM.get_invariant_terms(IOM.get_objective_expression(container))
-    @test JuMP.coefficient(invariant, up) ≈ -2500.0
-    @test JuMP.coefficient(invariant, down) ≈ 2600.0
+    # B(p) = 150 p - 0.1 p^2.
+    set_operation_cost!(
+        load,
+        LoadCost(;
+            variable_operation_cost = CostCurve(QuadraticCurve(-0.1, 150.0, 0.0), PSY.NU),
+            fixed = 0.0),
+    )
+    @test moved_cost(0.0) ≈ -16960.0
+    @test moved_cost(20.0) ≈ -17200.0
+
+    # A price of 25 $/MWh and a VOM of 1 $/MWh on 100 MVA: -2500 up and 2500 + 100 down.
+    # The demand of 120 MWh is worth 3000 $.
+    set_operation_cost!(
+        load,
+        LoadCost(;
+            variable_operation_cost = CostCurve(
+                LinearCurve(25.0),
+                PSY.NU,
+                LinearCurve(1.0),
+            ),
+            fixed = 0.0),
+    )
+    _, shifts, cost = shift_container()
+    @test all(JuMP.coefficient(cost, up) ≈ -2500.0 for up in shifts[1, :])
+    @test all(JuMP.coefficient(cost, down) ≈ 2600.0 for down in shifts[2, :])
+    @test JuMP.constant(cost) ≈ -3000.0
 end

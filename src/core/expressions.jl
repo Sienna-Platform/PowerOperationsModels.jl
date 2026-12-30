@@ -41,6 +41,12 @@ the `ActivePowerTimeSeriesParameter` value, plus `ShiftUpActivePowerVariable`, m
 struct RealizedShiftedLoad <: ExpressionType end
 
 """
+Curtailed active power of a renewable unit with a `curtailment_cost`: its limit minus
+`ActivePowerVariable`.
+"""
+struct CurtailedPower <: ExpressionType end
+
+"""
 Active power that one device adds to `ActivePowerBalance`, indexed `[device name, time]`. The
 sign is the sign of the balance term: an injection is positive. The container exists only
 when a power flow evaluator of the template reads it.
@@ -174,6 +180,7 @@ should_write_resulting_value(::Type{DCCurrentBalance}) = true
 should_write_resulting_value(::Type{PTDFBranchFlow}) = true
 should_write_resulting_value(::Type{BThetaBranchFlow}) = true
 should_write_resulting_value(::Type{RealizedShiftedLoad}) = true
+should_write_resulting_value(::Type{CurtailedPower}) = true
 
 should_write_resulting_value(::Type{HydroServedReserveUpExpression}) = true
 should_write_resulting_value(::Type{HydroServedReserveDownExpression}) = true
@@ -188,3 +195,4 @@ convert_output_to_natural_units(::Type{PostContingencyBranchFlow}) = true
 convert_output_to_natural_units(::Type{PTDFBranchFlow}) = true
 convert_output_to_natural_units(::Type{BThetaBranchFlow}) = true
 convert_output_to_natural_units(::Type{RealizedShiftedLoad}) = true
+convert_output_to_natural_units(::Type{CurtailedPower}) = true

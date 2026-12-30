@@ -37,6 +37,14 @@ get_variable_cost_bounds(
     ::Type{<:AbstractDeviceFormulation},
 ) = PSY.get_active_power_limits(c, u"SU")
 
+# The curtailed power is between zero and the limit of the dispatch.
+get_variable_cost_bounds(
+    ::Type{CurtailedPower},
+    d::PSY.RenewableGen,
+    ::Type{F},
+) where {F <: AbstractDeviceFormulation} =
+    (min = 0.0, max = get_variable_upper_bound(ActivePowerVariable, d, F))
+
 # These types have no active power limits: read the variable bounds.
 get_variable_cost_bounds(
     ::Type{T},
@@ -57,9 +65,9 @@ get_variable_cost_bounds(
 # functions read one device and give its rate, with the sign and the step length.
 #################################################################################
 
-# Renewables can give a `curtailment_cost`: the price of the available power that is not
-# dispatched in each time step, `price * dt * (offer_max(t) - dispatch(t))`. It goes to
-# `CurtailmentCostExpression`, which is not a part of `ProductionCostExpression`.
+# Renewables can give a `curtailment_cost`: the cost `C(u)` of the curtailed power
+# `u = offer_max(t) - dispatch(t)`. It goes to `CurtailmentCostExpression`, which is not a part
+# of `ProductionCostExpression`.
 function add_curtailment_cost!(
     container::OptimizationContainer,
     ::Type{T},
@@ -70,36 +78,49 @@ function add_curtailment_cost!(
     V <: PSY.RenewableGen,
     U <: AbstractDeviceFormulation,
 }
+    priced = [d for d in devices if _has_curtailment_cost(PSY.get_operation_cost(d))]
+    isempty(priced) && return
+    IOM.add_unused_limit!(
+        container, CurtailedPower, T, ActivePowerTimeSeriesParameter, priced, U)
+    IOM.add_curve_cost!(container, CurtailedPower, priced, U) do d
+        curve = PSY.get_curtailment_cost(PSY.get_operation_cost(d))
+        IS.is_time_series_backed(curve) && throw(
+            ArgumentError(
+                "The curtailment_cost of $(PSY.get_name(d)) is a time series curve. " *
+                "Use a static curve.",
+            ),
+        )
+        scale = units_scaling_multiplier(container, d, curve)
+        merged = _with_vom_rate(curve)
+        return IOM.CurveCost(CurtailmentCostSense(), merged, scale, 0.0)
+    end
+    # The VOM cost of the curve is a part of the curtailment cost.
     dt = IOM.get_resolution_in_hours(container)
-    IOM.add_unused_limit_cost!(
-        container, T, ActivePowerTimeSeriesParameter, devices, U, CurtailmentCostExpression,
+    IOM.add_linear_cost!(
+        container, CurtailedPower, priced, U, CurtailmentCostExpression,
     ) do d
-        return curtailment_rate(container, d, PSY.get_operation_cost(d)) * dt
+        curve = PSY.get_curtailment_cost(PSY.get_operation_cost(d))
+        return _separate_vom_rate(curve, units_scaling_multiplier(container, d, curve)) * dt
     end
     return
 end
 
-curtailment_rate(::OptimizationContainer, ::PSY.RenewableGen, ::PSY.OperationalCost) = 0.0
-curtailment_rate(
-    container::OptimizationContainer,
-    d::PSY.RenewableGen,
-    cost::PSY.RenewableGenerationCost,
-) = curtailment_rate(container, d, PSY.get_curtailment_cost(cost))
-function curtailment_rate(
-    container::OptimizationContainer,
-    d::PSY.RenewableGen,
-    curve::PSY.CostCurve{PSY.LinearCurve},
-)
-    term = PSY.get_proportional_term(PSY.get_function_data(PSY.get_value_curve(curve)))
-    scale = units_scaling_multiplier(container, d, curve)
-    return get_proportional_cost_per_system_unit(term, scale) + _vom_rate(curve, scale)
-end
-curtailment_rate(::OptimizationContainer, d::PSY.RenewableGen, ::PSY.CostCurve) = throw(
-    ArgumentError(
-        "The curtailment_cost of $(PSY.get_name(d)) is not a LinearCurve. " *
-        "PowerOperationsModels supports only a LinearCurve.",
+# A linear curve takes its VOM rate into its own rate, so the model adds one term and not two.
+_with_vom_rate(curve::PSY.CostCurve) = curve
+_with_vom_rate(curve::PSY.CostCurve{PSY.LinearCurve}) = PSY.CostCurve(
+    PSY.LinearCurve(
+        IS.get_proportional_term(IS.get_value_curve(curve)) +
+        IS.get_proportional_term(IS.get_vom_cost(curve)),
     ),
+    PSY.get_power_units(curve),
 )
+
+_separate_vom_rate(curve::PSY.CostCurve, scale::Float64) = _vom_rate(curve, scale)
+_separate_vom_rate(::PSY.CostCurve{PSY.LinearCurve}, ::Float64) = 0.0
+
+_has_curtailment_cost(::PSY.OperationalCost) = false
+_has_curtailment_cost(cost::PSY.RenewableGenerationCost) =
+    PSY.get_curtailment_cost(cost) != _ZERO_COST_CURVE
 
 function add_start_up_cost!(
     container::OptimizationContainer,
@@ -175,6 +196,34 @@ on_cost_rate(
     scale::Float64,
 ) where {F <: AbstractDeviceFormulation} =
     proportional_cost(cost, OnVariable, d, F) * scale
+on_cost_rate(
+    cost::Union{PSY.ThermalGenerationCost, PSY.LoadCost},
+    d::PSY.Component,
+    ::Type{F},
+    scale::Float64,
+) where {F <: AbstractDeviceFormulation} =
+    _curve_on_cost_rate(PSY.get_variable_operation_cost(cost), cost, d, F, scale)
+
+_curve_on_cost_rate(
+    ::PSY.ProductionVariableCostCurve,
+    cost::PSY.OperationalCost,
+    d::PSY.Component,
+    ::Type{F},
+    scale::Float64,
+) where {F <: AbstractDeviceFormulation} =
+    proportional_cost(cost, OnVariable, d, F) * scale
+# A time series curve gives the cost at its first breakpoint as a series.
+function _curve_on_cost_rate(
+    curve::PSY.CostCurve{<:PSY.TimeSeriesPiecewiseIncrementalCurve},
+    cost::PSY.OperationalCost,
+    d::PSY.Component,
+    ::Type{<:AbstractDeviceFormulation},
+    scale::Float64,
+)
+    constant = PSY.get_constant_term(PSY.get_vom_cost(curve)) + PSY.get_fixed(cost)
+    return IOM.ParameterRate(
+        _cost_at_min_param(_onvar_offer_direction(d)), scale, Base.Fix1(+, constant))
+end
 on_cost_rate(
     ::PSY.MarketBidTimeSeriesCost,
     d::PSY.Component,
@@ -273,7 +322,7 @@ curve_cost(
     d::PSY.Component,
     ::Type{U},
     ::Type{F},
-) where {U <: VariableType, F <: AbstractDeviceFormulation} =
+) where {U <: Union{VariableType, ExpressionType}, F <: AbstractDeviceFormulation} =
     curve_cost(container, d, PSY.get_operation_cost(d), U, F)
 
 function curve_cost(
@@ -282,7 +331,7 @@ function curve_cost(
     cost::PSY.OperationalCost,
     ::Type{U},
     ::Type{F},
-) where {U <: VariableType, F <: AbstractDeviceFormulation}
+) where {U <: Union{VariableType, ExpressionType}, F <: AbstractDeviceFormulation}
     check_energy_input_cost_units("$(nameof(typeof(d))) $(PSY.get_name(d))", cost)
     curve = variable_cost(cost, U, typeof(d), F)
     multiplier = units_scaling_multiplier(container, d, curve)
@@ -305,7 +354,7 @@ function curve_cost(
     cost::PSY.OfferCurveCost,
     ::Type{U},
     ::Type{F},
-) where {U <: VariableType, F <: AbstractDeviceFormulation}
+) where {U <: Union{VariableType, ExpressionType}, F <: AbstractDeviceFormulation}
     sense = offer_sense(U, F)
     curve = get_offer_curves(sense, cost)
     scale = units_scaling_multiplier(container, d, curve)
@@ -322,6 +371,11 @@ cost_sense(
     ::PSY.OperationalCost,
     ::PSY.CostCurve{<:PSY.TimeSeriesPiecewiseIncrementalCurve},
 ) = CostCurveSense()
+# The curve of a load is its benefit: it is a demand offer.
+cost_sense(
+    ::PSY.LoadCost,
+    ::PSY.CostCurve{<:PSY.TimeSeriesPiecewiseIncrementalCurve},
+) = DecrementalOffer()
 
 # The VOM cost of one system base unit of power for one hour.
 # `scale` is the system base power in the power units of `curve`.
@@ -363,7 +417,7 @@ end
 
 variable_cost(
     cost::PSY.OperationalCost,
-    ::Type{<:VariableType},
+    ::Type,
     ::Type{<:PSY.Component},
     ::Type{<:AbstractDeviceFormulation},
 ) = PSY.get_variable_operation_cost(cost)

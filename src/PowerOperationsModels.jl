@@ -1074,6 +1074,7 @@ export InterfaceTotalFlow
 export PTDFBranchFlow
 export BThetaBranchFlow
 export RealizedShiftedLoad
+export CurtailedPower
 export ActivePowerBalanceContribution
 export ReactivePowerBalanceContribution
 export EnergyBalanceExpression
