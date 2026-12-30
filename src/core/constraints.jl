@@ -322,7 +322,10 @@ struct FrequencyResponseConstraint <: ConstraintType end
 """
 Equality-constrains a branch's flow according to its network model. Under `StaticBranchBounds`
 flow is stored as a variable, for use in feed-forwards; under `StaticBranch` it is an expression
-(`BThetaBranchFlow` on DCP, `PTDFBranchFlow` on PTDF) and no such variable is created.
+(`BThetaBranchFlow` on DCP, `PTDFBranchFlow` on PTDF) and no such variable is created. The one
+exception is a branch that security-constrained reserves monitor on a PTDF network: it gets a
+`FlowActivePowerVariable` and a `NetworkFlowConstraint` row, both with meta `"G1"`, that tie the
+variable to `PTDFBranchFlow`.
 For more information check [Branch Formulations](@ref PowerSystems.Branch-Formulations).
 
 The specified constraint depends on the network model chosen. The most common application is the StaticBranch in a PTDF Network Model:

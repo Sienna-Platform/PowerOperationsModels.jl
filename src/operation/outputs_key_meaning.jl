@@ -269,8 +269,12 @@ const _NETWORK_FLOW_METAS = merge(
     _MetaTable(
         "vr_to" => Dict("voltage" => "real", "terminal" => "to"),
         "vi_to" => Dict("voltage" => "imaginary", "terminal" => "to"),
+        _G1_META => Dict("relation" => "definition"),
     ),
 )
+
+# The pre-contingency flow that the G-1 post-contingency flows start from.
+const _FLOW_VARIABLE_METAS = _MetaTable(_G1_META => Dict("relation" => "definition"))
 
 # A flow slack carries the qualifiers of the row it relaxes.
 const _FLOW_SLACK_METAS = merge(
@@ -350,6 +354,11 @@ IOM.output_key_meaning(
     key::IOM.ConstraintKey{NetworkFlowConstraint},
 ) =
     _table_meaning(key, _NETWORK_FLOW_METAS)
+
+IOM.output_key_meaning(
+    ::_PowerOperationModel,
+    key::IOM.VariableKey{FlowActivePowerVariable},
+) = _table_meaning(key, _FLOW_VARIABLE_METAS)
 
 IOM.output_key_meaning(
     ::_PowerOperationModel,
