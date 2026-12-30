@@ -338,7 +338,7 @@ end
 
 @testset "get_cost_series_key asserts on static-cost devices" begin
     # The startup and shutdown methods assert `op_cost isa TS_OFFER_CURVE_COST_TYPES`.
-    # The two cost-at-minimum methods assert that the curve holds a time series.
+    # The two cost-at-minimum methods throw if the curve holds no time series.
     # IOM's filter keeps the precondition true in production; the guards are here to
     # catch any future caller that bypasses the filter. This test confirms they actually
     # fire instead of error-ing later with a confusing MethodError in a PSY accessor.
@@ -354,12 +354,10 @@ end
     sys = one_bus_one_thermal(static_mbc; name = _PP_THERMAL_NAME)
     gen = PSY.get_component(PSY.ThermalStandard, sys, _PP_THERMAL_NAME)
 
-    for P in (
-        IOM.StartupCostParameter,
-        IOM.ShutdownCostParameter,
-        POM.IncrementalCostAtMinParameter,
-        POM.DecrementalCostAtMinParameter,
-    )
+    for P in (IOM.StartupCostParameter, IOM.ShutdownCostParameter)
         @test_throws AssertionError get_cost_series_key(P, gen)
+    end
+    for P in (POM.IncrementalCostAtMinParameter, POM.DecrementalCostAtMinParameter)
+        @test_throws IS.ConflictingInputsError get_cost_series_key(P, gen)
     end
 end

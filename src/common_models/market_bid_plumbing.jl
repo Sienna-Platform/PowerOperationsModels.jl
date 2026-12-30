@@ -447,10 +447,8 @@ function process_cost_parameters!(
         incremental || _check_empty_offer(container, device, IncrementalOffer(), "supply")
         decremental || _check_empty_offer(container, device, DecrementalOffer(), "demand")
     end
-    devices = [
-        d for d in devices_in if
-        _has_market_bid_cost(d) || _has_ts_cost_curve(d) || _has_parameter_time_series(d)
-    ]
+    devices =
+        [d for d in devices_in if _has_ts_cost_curve(d) || _has_parameter_time_series(d)]
     isempty(devices) && return
 
     for param in (

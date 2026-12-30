@@ -1,6 +1,6 @@
 @testset "Parallel-branch multiplier rows are populated per-branch (no NaN)" begin
     # Regression coverage for the multiplier-axis bug where parallel branches
-    # sharing a time series key had their multipliers written to the wrong row
+    # sharing a series key had their multipliers written to the wrong row
     # of the device-name-keyed multiplier array, leaving the other branch's row
     # at the construction-time NaN fill.
     line_device_model = DeviceModel(

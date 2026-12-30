@@ -628,8 +628,6 @@ end
             JuMP.objective_value(IOM.get_jump_model(IOM.get_optimization_container(m)))
             for m in (quad, linear)
         ]
-        @info "compact comparison: $formulation $price $objectives, \
-            $(length(expected["objective"])) objective terms, $(length(expected)) entries"
         @test objectives[1] ≈ objectives[2]
 
         _, status, log_text, name = _solve_compact_model(

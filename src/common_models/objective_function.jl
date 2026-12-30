@@ -91,8 +91,7 @@ function add_curtailment_cost!(
             ),
         )
         scale = units_scaling_multiplier(container, d, curve)
-        merged = _with_vom_rate(curve)
-        return IOM.CurveCost(CurtailmentCostSense(), merged, scale, 0.0)
+        return IOM.CurveCost(CurtailmentCostSense(), curve, scale, 0.0)
     end
     # The VOM cost of the curve is a part of the curtailment cost.
     dt = IOM.get_resolution_in_hours(container)
@@ -100,23 +99,10 @@ function add_curtailment_cost!(
         container, CurtailedPower, priced, U, CurtailmentCostExpression,
     ) do d
         curve = PSY.get_curtailment_cost(PSY.get_operation_cost(d))
-        return _separate_vom_rate(curve, units_scaling_multiplier(container, d, curve)) * dt
+        return _vom_rate(curve, units_scaling_multiplier(container, d, curve)) * dt
     end
     return
 end
-
-# A linear curve takes its VOM rate into its own rate, so the model adds one term and not two.
-_with_vom_rate(curve::PSY.CostCurve) = curve
-_with_vom_rate(curve::PSY.CostCurve{PSY.LinearCurve}) = PSY.CostCurve(
-    PSY.LinearCurve(
-        IS.get_proportional_term(IS.get_value_curve(curve)) +
-        IS.get_proportional_term(IS.get_vom_cost(curve)),
-    ),
-    PSY.get_power_units(curve),
-)
-
-_separate_vom_rate(curve::PSY.CostCurve, scale::Float64) = _vom_rate(curve, scale)
-_separate_vom_rate(::PSY.CostCurve{PSY.LinearCurve}, ::Float64) = 0.0
 
 _has_curtailment_cost(::PSY.OperationalCost) = false
 _has_curtailment_cost(cost::PSY.RenewableGenerationCost) =

@@ -229,6 +229,17 @@ end
         model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
         mock_construct_device!(model, DeviceModel(T, FixedOutput))
         moi_tests(model, 0, 0, 0, 0, 0, false)
+        container = IOM.get_optimization_container(model)
+        for P in (
+            POM.IncrementalPiecewiseLinearSlopeParameter,
+            POM.DecrementalPiecewiseLinearSlopeParameter,
+            POM.IncrementalPiecewiseLinearBreakpointParameter,
+            POM.DecrementalPiecewiseLinearBreakpointParameter,
+            POM.IncrementalCostAtMinParameter,
+            POM.DecrementalCostAtMinParameter,
+        )
+            @test !IOM.has_container_key(container, P, T)
+        end
     end
 end
 

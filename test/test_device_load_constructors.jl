@@ -1012,6 +1012,48 @@ _shiftable_load_balance_row(::NetworkModel, container, bus) =
     end
 end
 
+@testset "A ShiftablePowerLoad without a shift up series can have a quadratic cost" begin
+    sys, _ = _build_shiftable_load_system(;
+        prepare! = (sys, a) -> begin
+            b = ShiftablePowerLoad(;
+                name = "second_load",
+                available = true,
+                bus = PSY.get_bus(a),
+                active_power = PSY.get_active_power(a, u"SU"),
+                active_power_limits = PSY.get_active_power_limits(a, u"SU"),
+                reactive_power = PSY.get_reactive_power(a, u"SU"),
+                max_active_power = PSY.get_max_active_power(a, u"SU"),
+                max_reactive_power = PSY.get_max_reactive_power(a, u"SU"),
+                base_power = PSY.get_base_power(a, u"NU"),
+                load_balance_time_horizon = 1,
+                operation_cost = LoadCost(;
+                    variable_operation_cost = CostCurve(
+                        QuadraticCurve(-0.01, 150.0, 0.0), PSY.NU),
+                    fixed = 0.0,
+                ),
+                input_basis = u"CU",
+            )
+            PSY.add_component!(sys, b)
+            PSY.copy_time_series!(b, a)
+            PSY.remove_time_series!(
+                sys, SingleTimeSeries, b, "shift_up_max_active_power")
+        end,
+    )
+    template = get_thermal_dispatch_template_network(
+        NetworkModel(CopperPlateNetwork; use_slacks = true))
+    set_device_model!(template, ShiftablePowerLoad, PowerLoadShift)
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    bound(name) =
+        POM.get_variable_cost_bounds(
+            container, RealizedShiftedLoad,
+            get_component(ShiftablePowerLoad, sys, name), PowerLoadShift).max
+    @test bound("shiftable_load") ≈ 2.0
+    @test bound("second_load") == Inf
+end
+
 @testset "Unoffered controllable load: pinned at zero, up-reserve range from its limits" begin
     for formulation in (PowerLoadDispatch, PowerLoadInterruption)
         sys = PSB.build_system(PSITestSystems, "c_sys5_il"; add_reserves = true)

@@ -1324,25 +1324,37 @@ end
     end
 end
 
+# A series curve with a cost of 100 $/h plus 2 $/h at each step at its first breakpoint.
+# The slopes rise 1 $/MWh at each step, and `fixed` is 11 $/h.
+function _set_committed_curve!(sys, comp, breakpoints, slopes; vom = LinearCurve(0.0))
+    series = _plain_ts_curve!(sys, comp, breakpoints, slopes)
+    at_min = PSY.add_time_series!(
+        sys, comp, make_deterministic_ts(sys, "at_min", 100.0, 2.0, 0.0))
+    curve = PSY.make_market_bid_ts_curve(
+        IS.get_time_series_key(PSY.get_value_curve(series)), at_min, IS.NaturalUnit())
+    cost = deepcopy(PSY.get_operation_cost(comp))
+    PSY.set_variable_operation_cost!(
+        cost, PSY.CostCurve(PSY.get_value_curve(curve), IS.NaturalUnit(), vom))
+    PSY.set_fixed!(cost, 11.0)
+    PSY.set_operation_cost!(comp, cost)
+    return
+end
+
+# A unit of `c_sys5_uc` with 10 and 30 $/MWh from `min + 10` MW.
+function _committed_series_unit(; vom = LinearCurve(0.0))
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
+    gen = get_component(ThermalStandard, sys, "Park City")
+    limits = PSY.get_active_power_limits(gen, u"NU")
+    start = limits.min + 10.0
+    _set_committed_curve!(
+        sys, gen, [start, start + 40.0, limits.max], [10.0, 30.0]; vom = vom)
+    return sys, gen, start
+end
+
 # The `OnVariable` pays the cost at the first breakpoint and `fixed`. The blocks pay the
 # slopes. `sign` is -1 for the benefit of a load. `first_point` is the first breakpoint less
 # the minimum of a compact unit, on the system base.
-function _check_committed_curve(
-    sys,
-    comp::C,
-    F,
-    ts_curve,
-    at_min,
-    sign,
-    first_point,
-) where {C}
-    curve = PSY.make_market_bid_ts_curve(
-        IS.get_time_series_key(PSY.get_value_curve(ts_curve)), at_min, IS.NaturalUnit(),
-    )
-    cost = deepcopy(PSY.get_operation_cost(comp))
-    PSY.set_variable_operation_cost!(cost, curve)
-    PSY.set_fixed!(cost, 11.0)
-    PSY.set_operation_cost!(comp, cost)
+function _check_committed_curve(sys, comp::C, F, sign, first_point) where {C}
     device_models = if C == ThermalStandard
         ((ThermalStandard, F),)
     else
@@ -1374,48 +1386,15 @@ function _check_committed_curve(
 end
 
 @testset "plain time series CostCurve with an OnVariable" begin
-    for F in (ThermalBasicUnitCommitment, ThermalCompactUnitCommitment)
-        sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
-        gen = get_component(ThermalStandard, sys, "Park City")
-        limits = PSY.get_active_power_limits(gen, u"NU")
-        start = limits.min + 10.0
-        curve = _plain_ts_curve!(sys, gen, [start, start + 40.0, limits.max], [10.0, 30.0])
-        at_min = PSY.add_time_series!(
-            sys, gen, make_deterministic_ts(sys, "at_min", 100.0, 2.0, 0.0))
-        anchor = F == ThermalCompactUnitCommitment ? limits.min : 0.0
-        _check_committed_curve(sys, gen, F, curve, at_min, 1.0, (start - anchor) / 100.0)
-    end
+    sys, gen, start = _committed_series_unit()
+    _check_committed_curve(sys, gen, ThermalBasicUnitCommitment, 1.0, start / 100.0)
+    # The compact variable starts at the minimum, 10 MW below the curve.
+    sys, gen, _ = _committed_series_unit()
+    _check_committed_curve(sys, gen, ThermalCompactUnitCommitment, 1.0, 0.1)
     sys = PSB.build_system(PSITestSystems, "c_sys5_il")
     load = get_component(InterruptiblePowerLoad, sys, "IloadBus4")
-    curve = _plain_ts_curve!(sys, load, [5.0, 50.0, 100.0], [10.0, 5.0])
-    at_min = PSY.add_time_series!(
-        sys, load, make_deterministic_ts(sys, "at_min", 100.0, 2.0, 0.0))
-    _check_committed_curve(sys, load, PowerLoadInterruption, curve, at_min, -1.0, 0.05)
-end
-
-# A unit of `c_sys5_uc` with a series curve from `min + 10` MW: 10 and 30 $/MWh, the first
-# slope 1 $/MWh higher at each step, and a cost of 100 $/h plus 2 $/h at each step there.
-function _committed_series_unit(; vom = LinearCurve(0.0), mode = nothing)
-    sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
-    gen = get_component(ThermalStandard, sys, "Park City")
-    limits = PSY.get_active_power_limits(gen, u"NU")
-    start = limits.min + 10.0
-    series = _plain_ts_curve!(sys, gen, [start, start + 40.0, limits.max], [10.0, 30.0])
-    at_min = PSY.add_time_series!(
-        sys, gen, make_deterministic_ts(sys, "at_min", 100.0, 2.0, 0.0))
-    cost = deepcopy(PSY.get_operation_cost(gen))
-    PSY.set_variable_operation_cost!(
-        cost,
-        PSY.CostCurve(
-            PSY.get_value_curve(
-                PSY.make_market_bid_ts_curve(
-                    IS.get_time_series_key(PSY.get_value_curve(series)), at_min,
-                    IS.NaturalUnit())),
-            IS.NaturalUnit(), vom),
-    )
-    PSY.set_fixed!(cost, 11.0)
-    PSY.set_operation_cost!(gen, cost)
-    return sys, gen, start
+    _set_committed_curve!(sys, load, [5.0, 50.0, 100.0], [10.0, 5.0])
+    _check_committed_curve(sys, load, PowerLoadInterruption, -1.0, 0.05)
 end
 
 @testset "plain time series CostCurve of a commitment unit with a VOM cost" begin

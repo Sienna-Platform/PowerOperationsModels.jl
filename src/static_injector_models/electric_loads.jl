@@ -1115,11 +1115,13 @@ get_variable_cost_bounds(
     max = PSY.get_max_active_power(d, u"SU") + _max_shift_up(container, d),
 )
 
-# A model with no shift up series has no parameter for the limit.
+# A load can have no shift up series.
 function _max_shift_up(container::OptimizationContainer, d::D) where {D <: PSY.Component}
-    has_container_key(container, ShiftUpActivePowerTimeSeriesParameter, D) || return 0.0
+    P = ShiftUpActivePowerTimeSeriesParameter
     name = PSY.get_name(d)
-    limit = get_parameter(container, ShiftUpActivePowerTimeSeriesParameter, D)
+    # Without a shift up series, the shift up has no upper limit.
+    name in get_parameter_component_names(container, P, D) || return Inf
+    limit = get_parameter(container, P, D)
     values = IOM.get_parameter_column_values(limit, name)
     return maximum(values .* get_multiplier_array(limit)[name, :].data)
 end
