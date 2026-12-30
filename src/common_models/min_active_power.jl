@@ -298,8 +298,8 @@ end
 
 """
 Minimum active power of `d` at each time step as its ramp rows and their initial condition
-read it: [`min_active_power_values`](@ref), with the minimum at each step where `d` is out of
-service replaced as `_in_service_minimum` describes.
+read it: [`min_active_power_values`](@ref), with the minimum at step 1 replaced as
+`_in_service_minimum` describes where `d` is out of service there.
 """
 function ramp_minimum_values(
     container::OptimizationContainer,
@@ -315,22 +315,13 @@ function ramp_minimum_values(
     )
 end
 
-# The ramp rows allow a shutdown at step `t` to drop by the minimum at `t`. At a step where
-# the unit is out of service, the minimum is the one it shuts down from: that of the last
-# in-service step before it. Before the first in-service step, as at an outage from the
-# first step, it is the first in-service minimum. A unit out at every step keeps `pmin`.
+# The first ramp row and the initial condition read the minimum at step 1. Where the unit is
+# out there, it is the first in-service minimum, the one it shuts down from.
 function _in_service_minimum(pmin::Vector{Float64}, status_row::Vector{Float64})
     first_in = findfirst(!iszero, status_row)
-    isnothing(first_in) && return pmin
+    (isnothing(first_in) || isone(first_in)) && return pmin
     values = copy(pmin)
-    previous = pmin[first_in]
-    for t in eachindex(values)
-        if iszero(status_row[t])
-            values[t] = previous
-        else
-            previous = values[t]
-        end
-    end
+    values[1] = pmin[first_in]
     return values
 end
 
