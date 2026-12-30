@@ -618,6 +618,38 @@ end
     end
 end
 
+@testset "The benefit of a piecewise load curve is the value of the curve" begin
+    # At 25 MW: slope 4 gives 100 $/h (the line from end to end gives 637.5), slope 47 gives 1175.
+    rising = [(x = 0.0, y = 0.0), (x = 50.0, y = 200.0), (x = 100.0, y = 2550.0)]
+    falling = [(x = 0.0, y = 0.0), (x = 50.0, y = 2350.0), (x = 100.0, y = 2550.0)]
+    for F in (PowerLoadDispatch, PowerLoadInterruption),
+        (points, benefit, n_sos2) in ((rising, 100.0, 24), (falling, 1175.0, 0))
+
+        sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_il"))
+        load = get_component(InterruptiblePowerLoad, sys, "IloadBus4")
+        set_operation_cost!(
+            load,
+            LoadCost(;
+                variable_operation_cost = CostCurve(PiecewisePointCurve(points)),
+                fixed = 0.0,
+            ),
+        )
+        model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
+        mock_construct_device!(model, DeviceModel(InterruptiblePowerLoad, F))
+        container = IOM.get_optimization_container(model)
+        jump_model = IOM.get_jump_model(container)
+        @test JuMP.num_constraints(
+            jump_model, Vector{JuMP.VariableRef}, MOI.SOS2{Float64}) == n_sos2
+        p = IOM.get_variable(container, ActivePowerVariable, InterruptiblePowerLoad)
+        JuMP.fix(p["IloadBus4", 1], 0.25; force = true)
+        JuMP.set_optimizer(jump_model, HiGHS_optimizer)
+        JuMP.optimize!(jump_model)
+        cost = IOM.get_expression(
+            container, ProductionCostExpression, InterruptiblePowerLoad)
+        @test JuMP.value(cost["IloadBus4", 1]) ≈ -benefit
+    end
+end
+
 @testset "PowerLoadDispatch constant power factor uses Q/P = q_max/p_max" begin
     c_sys5_il = PSB.build_system(PSITestSystems, "c_sys5_il")
     load = get_component(InterruptiblePowerLoad, c_sys5_il, "IloadBus4")

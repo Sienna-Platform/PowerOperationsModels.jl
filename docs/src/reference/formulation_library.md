@@ -1143,7 +1143,7 @@ There are **two** piecewise-linear cost formulations, and which one you get is d
 | Linking constraint | `PiecewiseLinearCostConstraint`: ``p = \sum_i \lambda_i P_i``           | block-offer constraint: ``p = \sum_k \delta_k + P_1 u``                                                           |
 | Normalization      | `PiecewiseLinearCostNormalizationConstraint`: ``\sum_i \lambda_i = u``  | none                                                                                                              |
 | Segment bounds     | none                                                                    | ``\delta_k \le P_{k+1} - P_k``                                                                                    |
-| SOS2               | **only when the curve is non-convex** — then the problem becomes a MILP | **never** — the segment-width bounds enforce ordering, so even a non-convex curve stays an LP                     |
+| SOS2               | **only when the signed curve is not convex** (a cost curve that is not convex, or a benefit curve that is not concave): the problem becomes a MILP | **never** — the segment-width bounds enforce ordering, so even a non-convex curve stays an LP                     |
 
 The lambda normalization couples to the commitment status: its right-hand side is `1.0` with no
 commitment, the `OnStatusParameter` for a compact dispatch, or the `OnVariable` for a unit
