@@ -466,6 +466,39 @@ end
     end
 end
 
+@testset "A compact unit takes no quadratic fuel curve, also with a zero term" begin
+    template = POM.PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
+    set_device_model!(template, PSY.ThermalStandard, ThermalCompactDispatch)
+    set_device_model!(template, PSY.PowerLoad, StaticPowerLoad)
+    value_curve = PSY.QuadraticCurve(0.0, 10.0, 0.0)
+    for price in (:constant, :series, :money)
+        sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
+        unit = first(get_components(PSY.ThermalStandard, sys))
+        if price == :money
+            curve = PSY.CostCurve(value_curve, PSY.SU)
+            expected = IOM.ModelBuildStatus.BUILT
+        else
+            if price == :series
+                fuel_price = _add_fuel_cost_series!(sys, unit)
+            else
+                fuel_price = 3.0
+            end
+            curve = PSY.EnergyInputCurve(
+                value_curve, PSY.MMBtu, fuel_price, u"USD" / PSY.MMBtu,
+                PSY.EnergyInputType.FUEL)
+            expected = IOM.ModelBuildStatus.FAILED
+        end
+        PSY.set_operation_cost!(unit, _static_cost(curve))
+        output_dir = mktempdir(; cleanup = true)
+        model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+        @test build!(model; output_dir = output_dir) == expected
+        log_text = read(joinpath(output_dir, "operation_problem.log"), String)
+        @test occursin(
+            "$(PSY.get_name(unit)) has a quadratic input curve", log_text) ==
+              (price != :money)
+    end
+end
+
 ################################### Unit Commitment tests ##################################
 @testset "Thermal UC With DC - PF" begin
     bin_variable_keys = [
