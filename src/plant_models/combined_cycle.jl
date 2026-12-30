@@ -542,7 +542,7 @@ function has_constant_commitment(
     is_must_run(device) && return true
     formulation = get_formulation(devices_template[nameof(D)])
     commits =
-        IOM.uses_commitment_variables(D) && IOM.uses_commitment_formulation(formulation)
+        IOM.uses_commitment_variables(D, formulation)
     return !commits && !has_container_key(container, OnStatusParameter, D)
 end
 

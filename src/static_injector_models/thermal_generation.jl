@@ -146,7 +146,6 @@ _reads_fuel_cost_parameter(curve::PSY.EnergyInputCurve) = IS.is_time_series_back
 _reads_fuel_cost_parameter(::PSY.ProductionVariableCostCurve) = false
 _reads_fuel_cost_parameter(::PSY.OperationalCost) = false
 
-IOM.uses_commitment_variables(::Type{<:PSY.ThermalGen}) = true
 
 # MarketBidCost (static + time-series) on/off costs are generic: see
 # common_models/market_bid_overrides.jl and `on_cost_rate`.
@@ -1380,7 +1379,10 @@ _get_initial_condition_type(
     ::Type{ThermalCompactDispatch},
 ) = DeviceAboveMinPower
 
-IOM.uses_commitment_formulation(::Type{<:AbstractThermalUnitCommitment}) = true
+IOM.uses_commitment_variables(
+    ::Type{<:PSY.ThermalGen},
+    ::Type{<:AbstractThermalUnitCommitment},
+) = true
 
 # An outage takes a unit whose commitment is a constant from at least its minimum to zero. Its
 # ramp rows can bind at that drop even when its ramp limits cover the range from its minimum

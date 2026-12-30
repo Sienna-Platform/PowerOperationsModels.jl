@@ -450,8 +450,10 @@ objective_function_multiplier(::Type{<:Union{HydroWaterShortageVariable, HydroWa
 objective_function_multiplier(::Type{WaterSpillageVariable}, ::Type{HydroReservoirWater})=OBJECTIVE_FUNCTION_POSITIVE
 objective_function_multiplier(::Type{HydroEnergySpillageVariable}, ::Type{HydroReservoirEnergy})=OBJECTIVE_FUNCTION_POSITIVE
 
-IOM.uses_commitment_variables(::Type{<:PSY.HydroGen}) = true
-IOM.uses_commitment_formulation(::Type{<:AbstractHydroUnitCommitment}) = true
+IOM.uses_commitment_variables(
+    ::Type{<:PSY.HydroGen},
+    ::Type{<:AbstractHydroUnitCommitment},
+) = true
 
 variable_cost(::Nothing, ::Type{ActivePowerVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroReservoirFormulation})=0.0
 

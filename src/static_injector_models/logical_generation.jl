@@ -238,7 +238,10 @@ initial_condition_default(
 ) = max(0.0, initial_active_power(d) - first(ramp_minimum_values(container, d)))
 
 # From static_injector_models/thermal_generation.jl
-IOM.uses_commitment_variables(::Type{<:PSY.LogicalGenerationUnit}) = true
+IOM.uses_commitment_variables(
+    ::Type{<:PSY.LogicalGenerationUnit},
+    ::Type{<:AbstractLogicalUnitCommitment},
+) = true
 
 # From static_injector_models/thermal_generation.jl
 function get_min_max_bounds(
@@ -259,7 +262,6 @@ function get_min_max_bounds(
 end
 
 # From static_injector_models/thermal_generation.jl
-IOM.uses_commitment_formulation(::Type{<:AbstractLogicalUnitCommitment}) = true
 
 # From common_models/add_parameters.jl
 
