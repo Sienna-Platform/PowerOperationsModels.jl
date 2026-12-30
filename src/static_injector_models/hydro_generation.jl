@@ -1022,7 +1022,7 @@ function get_min_max_bounds(
     ::Type{<:ReactivePowerVariableLimitsConstraint},
     ::Type{<:AbstractHydroUnitCommitment},
 )
-    return PSY.get_reactive_power_limits(x, u"SU")
+    return _commitment_reactive_limits(x)
 end
 
 function get_min_max_bounds(
@@ -3301,6 +3301,18 @@ get_min_max_bounds(
     ::Type{<:AbstractHydroPumpFormulation},
 ) = PSY.get_reactive_power_limits(x, u"SU")
 
+get_min_max_bounds(
+    x::PSY.HydroPumpTurbine,
+    ::Type{<:ReactivePowerVariableLimitsConstraint},
+    ::Type{HydroPumpEnergyCommitment},
+) = _commitment_reactive_limits(x)
+
+# `IOM.uses_commitment_formulation` is false for this formulation, but it has an `OnVariable`.
+_devices_with_reactive_row(
+    devices::Vector{<:PSY.Device},
+    ::Type{HydroPumpEnergyCommitment},
+) = devices
+
 function add_constraints!(
     container::OptimizationContainer,
     T::Type{ReactivePowerVariableLimitsConstraint},
@@ -3314,6 +3326,24 @@ function add_constraints!(
     X <: AbstractNetworkFormulation,
 }
     add_range_constraints!(container, T, U, devices, model, X)
+    return
+end
+
+# `OnVariable` is one while the unit generates and while it pumps, so this row is valid with
+# and without the `"reservation"` attribute.
+function add_constraints!(
+    container::OptimizationContainer,
+    T::Type{ReactivePowerVariableLimitsConstraint},
+    U::Type{ReactivePowerVariable},
+    devices::Vector{V},
+    model::DeviceModel{V, W},
+    ::NetworkModel{X},
+) where {
+    V <: PSY.HydroPumpTurbine,
+    W <: HydroPumpEnergyCommitment,
+    X <: AbstractNetworkFormulation,
+}
+    add_semicontinuous_range_constraints!(container, T, U, devices, model, X)
     return
 end
 

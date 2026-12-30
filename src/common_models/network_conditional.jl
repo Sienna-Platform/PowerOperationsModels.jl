@@ -42,6 +42,45 @@ _maybe_add_reactive_power_variables!(
     _var_types,
 ) where {D <: PSY.Device, F} = nothing
 
+_reactive_limit_min(::Nothing) = nothing
+_reactive_limit_min(limits::PSY.MinMax) = limits.min
+_reactive_limit_max(::Nothing) = nothing
+_reactive_limit_max(limits::PSY.MinMax) = limits.max
+
+_has_reactive_limits(d::PSY.Device) =
+    !isnothing(PSY.get_reactive_power_limits(d, u"SU"))
+
+# The reactive row of a commitment formulation also sets the reactive power of an off unit to
+# zero, so every unit has a row there.
+function _devices_with_reactive_row(
+    devices::Vector{<:PSY.Device},
+    ::Type{F},
+) where {F <: AbstractDeviceFormulation}
+    if IOM.uses_commitment_formulation(F)
+        return devices
+    end
+    return filter(_has_reactive_limits, devices)
+end
+
+# The reactive limits of a unit in a commitment formulation. The rating limits the apparent
+# power, so it also limits the reactive power of a unit without reactive power limits.
+_commitment_reactive_limits(d::PSY.Device) =
+    _commitment_reactive_limits(PSY.get_reactive_power_limits(d, u"SU"), d)
+_commitment_reactive_limits(limits::PSY.MinMax, ::PSY.Device) = limits
+function _commitment_reactive_limits(::Nothing, d::PSY.Device)
+    rating = PSY.get_rating(d, u"SU")
+    if rating <= 0.0
+        throw(
+            IS.ConflictingInputsError(
+                "$(nameof(typeof(d))) $(PSY.get_name(d)) has no reactive_power_limits and " *
+                "its rating is $rating. A commitment formulation needs reactive power " *
+                "limits or a positive rating.",
+            ),
+        )
+    end
+    return (min = -rating, max = rating)
+end
+
 """
 Add a reactive-power-related constraint for a device on AC networks.
 """
@@ -67,7 +106,9 @@ _maybe_add_reactive_power_constraints!(
 """
 Variable-typed form: adds a reactive-power constraint built from a specific
 variable (the 6-arg `add_constraints!` form) on AC networks; no-op on
-active-power-only networks. A device without `reactive_power_limits` gets no row.
+active-power-only networks. A device without `reactive_power_limits` gets no row, except in a
+commitment formulation, where its rating is the limit. The constraint container exists also
+when no device has a row, so that a request for its duals is valid.
 """
 function _maybe_add_reactive_power_constraints!(
     container::OptimizationContainer,
@@ -77,11 +118,13 @@ function _maybe_add_reactive_power_constraints!(
     constraint_type::Type{<:ConstraintType},
     variable_type::Type{<:VariableType},
 ) where {D <: PSY.Device, F}
-    # A device without reactive power limits gets no row: its reactive power is free.
-    limited = filter(d -> !isnothing(PSY.get_reactive_power_limits(d, u"SU")), devices)
-    isempty(limited) && return
     add_constraints!(
-        container, constraint_type, variable_type, limited, model, network_model,
+        container,
+        constraint_type,
+        variable_type,
+        _devices_with_reactive_row(devices, F),
+        model,
+        network_model,
     )
     return
 end
