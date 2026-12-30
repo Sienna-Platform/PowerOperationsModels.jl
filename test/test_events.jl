@@ -285,23 +285,44 @@ end
 
 @testset "Event series must be at the emulation resolution, on one grid" begin
     sys = PSB.build_system(PSB.PSITestSystems, "c_sys5_uc"; force_build = true)
-    alta, brighton = (PSY.get_component(PSY.ThermalStandard, sys, n) for
-     n in ("Alta", "Brighton"))
+    thermal(name) = PSY.get_component(PSY.ThermalStandard, sys, name)
     resolution = first(PSY.get_time_series_resolutions(sys))
-    check(res) = POM._check_event_series(sys, PSY.FixedForcedOutage, "outage_profile", res)
-
-    attach_fixed_forced_outage!(sys, alta; outage_profile = zeros(8))
-    @test isnothing(check(resolution))
-    @test_throws IS.ConflictingInputsError check(resolution / 2)
-
-    attach_fixed_forced_outage!(sys, brighton; outage_profile = zeros(8))
-    @test isnothing(check(resolution))
-    attach_fixed_forced_outage!(
-        sys,
-        PSY.get_component(PSY.ThermalStandard, sys, "Park City");
-        outage_profile = zeros(6),
+    t0 = PSY.get_forecast_initial_timestamp(sys)
+    name = "outage_profile"
+    series(res, len) = PSY.SingleTimeSeries(;
+        name = name,
+        data = TimeSeries.TimeArray(range(t0; length = len, step = res), zeros(len)),
     )
-    @test_throws IS.ConflictingInputsError check(resolution)
+    em = fixed_outage_event()
+    check_mapped(res = resolution) =
+        POM._check_mapped_event_series(sys, em, name, res)
+    check_grid() = POM._check_event_series_grid(sys, name, resolution)
+
+    alta = attach_fixed_forced_outage!(sys, thermal("Alta"); outage_profile = zeros(8))
+    fill_event_model!(em, sys)
+    @test isnothing(check_mapped())
+    @test isnothing(check_grid())
+    @test_throws IS.ConflictingInputsError check_mapped(resolution / 2)
+
+    # An outage that the model does not apply can have the series at another resolution.
+    unmapped = PSY.FixedForcedOutage(; outage_status = 0.0)
+    PSY.add_supplemental_attribute!(sys, thermal("Brighton"), unmapped)
+    PSY.add_time_series!(sys, unmapped, series(resolution / 2, 16))
+    @test isnothing(check_mapped())
+    @test isnothing(check_grid())
+
+    # The reader holds the series of all owners, also of another contingency type.
+    other = PSY.GeometricDistributionForcedOutage(;
+        mean_time_to_recovery = 1.0, outage_transition_probability = 0.1)
+    PSY.add_supplemental_attribute!(sys, thermal("Park City"), other)
+    PSY.add_time_series!(sys, other, series(resolution, 6))
+    @test isnothing(check_mapped())
+    @test_throws IS.ConflictingInputsError check_grid()
+
+    # Two series of one event that differ only in features.
+    PSY.add_time_series!(sys, alta, series(resolution, 8);
+        features = Dict{String, Any}("scenario" => "b"))
+    @test_throws IS.ConflictingInputsError check_mapped()
 end
 
 @testset "Events excluded from initialization problem" begin

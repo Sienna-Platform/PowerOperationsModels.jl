@@ -1559,65 +1559,77 @@ function _build_device_model_events!(template::PowerOperationsProblemTemplate)
 end
 
 # A simulation reads the event series through the readers of the emulation model. A reader
-# holds the `SingleTimeSeries` of one name at the resolution of the model, on one time grid.
+# holds every `SingleTimeSeries` of one name at the resolution of the model, of all owners.
+# It needs one time grid, and it cannot select one of two series of an owner.
 _check_event_series(::IOM.AbstractOptimizationModel) = nothing
 
 function _check_event_series(model::EmulationModel)
     sys = get_system(model)
     resolution = get_resolution(get_settings(model))
+    names = Set{String}()
     for event_model in get_event_models(get_template(model)),
         key in sort!(collect(keys(event_model.timeseries_mapping)))
 
         _has_timeseries_name(event_model, key) || continue
-        _check_event_series(
-            sys,
-            get_event_type(event_model),
-            _timeseries_name(event_model, key),
-            resolution,
+        name = _timeseries_name(event_model, key)
+        _check_mapped_event_series(sys, event_model, name, resolution)
+        push!(names, name)
+    end
+    for name in sort!(collect(names))
+        _check_event_series_grid(sys, name, resolution)
+    end
+    return
+end
+
+# Each event that the model applies needs one series `name` at `resolution`.
+function _check_mapped_event_series(
+    sys::PSY.System,
+    event_model::EventModel,
+    name::String,
+    resolution::Dates.Period,
+)
+    mapped = get_attribute_device_map(event_model)
+    for event in PSY.get_supplemental_attributes(get_event_type(event_model), sys)
+        haskey(mapped, IS.get_id(event)) || continue
+        rows = IS.list_time_series_metadata(
+            event; time_series_type = IS.SingleTimeSeries, name = name)
+        count(md -> IS.get_resolution(md) == resolution, rows) == 1 && continue
+        stored = Dates.canonicalize.(IS.get_resolution.(rows))
+        throw(
+            IS.ConflictingInputsError(
+                "$(summary(event)): the emulation model reads the event series " *
+                "\"$name\" at the resolution $(Dates.canonicalize(resolution)). The " *
+                "event must have one series of this name at that resolution. The " *
+                "resolutions of its series \"$name\": $(join(stored, ", ")).",
+            ),
         )
     end
     return
 end
 
-function _check_event_series(
+# The grid of the series of all owners, because one reader holds them all.
+function _check_event_series_grid(
     sys::PSY.System,
-    ::Type{T},
     name::String,
     resolution::Dates.Period,
-) where {T <: PSY.Contingency}
-    grids = Dict{Tuple{Dates.DateTime, Int}, T}()
-    for event in PSY.get_supplemental_attributes(T, sys)
-        rows = IS.list_time_series_metadata(
-            event; time_series_type = IS.SingleTimeSeries, name = name)
-        isempty(rows) && continue
-        read = filter(md -> IS.get_resolution(md) == resolution, rows)
-        if isempty(read)
-            stored = Dates.canonicalize.(IS.get_resolution.(rows))
-            throw(
-                IS.ConflictingInputsError(
-                    "$(summary(event)): the event series \"$name\" has the resolution " *
-                    "$(join(stored, ", ")), but the emulation model reads it at " *
-                    "$(Dates.canonicalize(resolution)).",
-                ),
-            )
-        end
-        md = first(read)
-        grids[(IS.get_initial_timestamp(md), IS.get_length(md))] = event
-    end
-    if length(grids) > 1
-        found = [
-            "$(summary(event)): $(len) steps from $(start)" for
-            ((start, len), event) in sort!(collect(grids); by = first)
-        ]
-        throw(
-            IS.ConflictingInputsError(
-                "The event series \"$name\" of $(nameof(T)) must have one initial " *
-                "timestamp and one length at the resolution " *
-                "$(Dates.canonicalize(resolution)). Found: $(join(found, "; ")).",
-            ),
-        )
-    end
-    return
+)
+    rows = IS.list_time_series_metadata(
+        sys;
+        time_series_type = IS.SingleTimeSeries,
+        name = name,
+        resolution = resolution,
+    )
+    grids =
+        sort!(unique!([(IS.get_initial_timestamp(md), IS.get_length(md)) for md in rows]))
+    length(grids) <= 1 && return
+    found = ["$len steps from $start" for (start, len) in grids]
+    throw(
+        IS.ConflictingInputsError(
+            "The event series \"$name\" must have one initial timestamp and one length " *
+            "at the resolution $(Dates.canonicalize(resolution)), for all the components " *
+            "and outages that have a series of this name. Found: $(join(found, "; ")).",
+        ),
+    )
 end
 
 function _validate_event_timeseries_data(
