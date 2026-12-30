@@ -1575,8 +1575,9 @@ function _check_event_series(model::EmulationModel)
         _check_mapped_event_series(sys, event_model, name, resolution)
         push!(names, name)
     end
+    initial_time = get_initial_time(get_settings(model))
     for name in sort!(collect(names))
-        _check_event_series_grid(sys, name, resolution)
+        _check_event_series_grid(sys, name, resolution, initial_time)
     end
     return
 end
@@ -1607,11 +1608,13 @@ function _check_mapped_event_series(
     return
 end
 
-# The grid of the series of all owners, because one reader holds them all.
+# The grid of the series of all owners, because one reader holds them all. The model reads
+# at its initial time plus a whole number of steps.
 function _check_event_series_grid(
     sys::PSY.System,
     name::String,
     resolution::Dates.Period,
+    initial_time::Dates.DateTime,
 )
     rows = IS.list_time_series_metadata(
         sys;
@@ -1621,15 +1624,30 @@ function _check_event_series_grid(
     )
     grids =
         sort!(unique!([(IS.get_initial_timestamp(md), IS.get_length(md)) for md in rows]))
-    length(grids) <= 1 && return
-    found = ["$len steps from $start" for (start, len) in grids]
-    throw(
-        IS.ConflictingInputsError(
-            "The event series \"$name\" must have one initial timestamp and one length " *
-            "at the resolution $(Dates.canonicalize(resolution)), for all the components " *
-            "and outages that have a series of this name. Found: $(join(found, "; ")).",
-        ),
-    )
+    isempty(grids) && return
+    if length(grids) > 1
+        found = ["$len steps from $start" for (start, len) in grids]
+        throw(
+            IS.ConflictingInputsError(
+                "The event series \"$name\" must have one initial timestamp and one " *
+                "length at the resolution $(Dates.canonicalize(resolution)), for all the " *
+                "components and outages that have a series of this name. Found: " *
+                "$(join(found, "; ")).",
+            ),
+        )
+    end
+    start = first(only(grids))
+    offset = Dates.Millisecond(initial_time - start) % Dates.Millisecond(resolution)
+    if !iszero(offset)
+        throw(
+            IS.ConflictingInputsError(
+                "The event series \"$name\" starts at $start with the resolution " *
+                "$(Dates.canonicalize(resolution)), so it has no value at the times that " *
+                "the emulation model reads from $initial_time.",
+            ),
+        )
+    end
+    return
 end
 
 function _validate_event_timeseries_data(

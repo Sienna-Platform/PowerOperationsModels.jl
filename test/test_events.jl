@@ -296,13 +296,17 @@ end
     em = fixed_outage_event()
     check_mapped(res = resolution) =
         POM._check_mapped_event_series(sys, em, name, res)
-    check_grid() = POM._check_event_series_grid(sys, name, resolution)
+    check_grid(initial_time = t0) =
+        POM._check_event_series_grid(sys, name, resolution, initial_time)
 
     alta = attach_fixed_forced_outage!(sys, thermal("Alta"); outage_profile = zeros(8))
     fill_event_model!(em, sys)
     @test isnothing(check_mapped())
     @test isnothing(check_grid())
     @test_throws IS.ConflictingInputsError check_mapped(resolution / 2)
+    # The model reads at whole steps from its initial time.
+    @test isnothing(check_grid(t0 + 2 * resolution))
+    @test_throws IS.ConflictingInputsError check_grid(t0 + Dates.Minute(1))
 
     # An outage that the model does not apply can have the series at another resolution.
     unmapped = PSY.FixedForcedOutage(; outage_status = 0.0)
