@@ -43,15 +43,9 @@ function _add_parameters!(
         PSY.get_name.(devices),
         time_steps,
     )
-    for (i, d) in enumerate(devices)
-        set_parameter_row!(
-            container,
-            T,
-            parameter_container,
-            i,
-            get_initial_parameter_value(T, d, event_model),
-            get_parameter_multiplier(T, d, event_model),
-        )
+    set_parameter_rows!(container, T, parameter_container, devices) do d
+        return get_initial_parameter_value(T, d, event_model) =>
+            get_parameter_multiplier(T, d, event_model)
     end
     return
 end

@@ -477,15 +477,9 @@ function _add_objective_function_parameters!(
         data_type = _get_expected_time_series_eltype(T),
     )
 
-    for (i, s) in enumerate(series)
-        set_parameter_row!(
-            container,
-            T,
-            param_container,
-            i,
-            _initial_cost_parameter_values(T, container, s),
-            get_multiplier_value(T, get_owner(s), W),
-        )
+    set_parameter_rows!(container, T, param_container, series) do s
+        return _initial_cost_parameter_values(T, container, s) =>
+            get_multiplier_value(T, get_owner(s), W)
     end
     return
 end
@@ -530,15 +524,8 @@ function _add_scalar_parameters!(
         get_time_steps(container);
         meta = meta,
     )
-    for (i, d) in enumerate(devices)
-        set_parameter_row!(
-            container,
-            T,
-            parameter_container,
-            i,
-            initial_value(d),
-            get_parameter_multiplier(T, d, W),
-        )
+    set_parameter_rows!(container, T, parameter_container, devices) do d
+        return initial_value(d) => get_parameter_multiplier(T, d, W)
     end
     return
 end
@@ -677,8 +664,8 @@ function _add_parameters!(
     )
     multiplier = get_parameter_multiplier(T, S, W)
     ini_val = get_initial_parameter_value(T, S, W)
-    for i in eachindex(names)
-        set_parameter_row!(container, T, parameter_container, i, ini_val, multiplier)
+    set_parameter_rows!(container, T, parameter_container, names) do _
+        return ini_val => multiplier
     end
     return
 end

@@ -3481,15 +3481,8 @@ function _add_parameters!(
             [time_steps[end]],
         )
     # The container has one time step: the last one.
-    for (i, d) in enumerate(devices)
-        set_parameter_row!(
-            container,
-            T,
-            parameter_container,
-            i,
-            mult * get_initial_parameter_value(T, d, W),
-            1.0,
-        )
+    set_parameter_rows!(container, T, parameter_container, devices) do d
+        return mult * get_initial_parameter_value(T, d, W) => 1.0
     end
     return
 end
@@ -3515,15 +3508,8 @@ function _add_parameters!(
     key = ExpressionKey{TotalHydroFlowRateReservoirOutgoing, D}("")
     parameter_container =
         add_variable_value_parameter_container!(container, T, D, key, names, time_steps)
-    for (i, d) in enumerate(devices)
-        set_parameter_row!(
-            container,
-            T,
-            parameter_container,
-            i,
-            mult * get_initial_parameter_value(T, d, W),
-            1.0,
-        )
+    set_parameter_rows!(container, T, parameter_container, devices) do d
+        return mult * get_initial_parameter_value(T, d, W) => 1.0
     end
     return
 end
