@@ -1099,6 +1099,33 @@ function objective_function!(
     return
 end
 
+# Each shift variable starts at zero and not at the load, so only a constant price per MWh
+# has a meaning.
+curve_cost(
+    ::OptimizationContainer,
+    d::PSY.ShiftablePowerLoad,
+    ::PSY.OfferCurveCost,
+    ::Type{<:VariableType},
+    ::Type{PowerLoadShift},
+) = throw(
+    ArgumentError(
+        "PowerLoadShift does not support the offer of $(PSY.get_name(d)). " *
+        "Use a LoadCost with a LinearCurve.",
+    ),
+)
+_priced_curve(
+    ::Type{PowerLoadShift},
+    ::PSY.Component,
+    curve::PSY.CostCurve{PSY.LinearCurve},
+    scale::Float64,
+) = (curve, scale)
+_priced_curve(::Type{PowerLoadShift}, d::PSY.Component, curve, ::Float64) = throw(
+    ArgumentError(
+        "PowerLoadShift supports only a LinearCurve. The LoadCost of $(PSY.get_name(d)) " *
+        "has another curve.",
+    ),
+)
+
 ### Special Method to skip VOM cost on ShiftUpActivePowerVariable ###
 function add_variable_cost!(
     container::OptimizationContainer,

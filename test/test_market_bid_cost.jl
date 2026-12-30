@@ -1005,3 +1005,46 @@ end
     @test objective_values[ThermalStandardDispatch] ≈
           objective_values[ThermalCompactDispatch]
 end
+
+@testset "PowerLoadShift rejects a cost that is not a constant price" begin
+    sys = _shiftable_load_system()
+    load = get_component(ShiftablePowerLoad, sys, "shiftable_load")
+    container = build_test_container(sys, 1:1)
+    shift_variables = (ShiftUpActivePowerVariable, ShiftDownActivePowerVariable)
+    up, down = [
+        add_jump_var!(container, V, ShiftablePowerLoad, "shiftable_load", 1) for
+        V in shift_variables
+    ]
+    offer = MarketBidCost(;
+        start_up = (hot = 0.0, warm = 0.0, cold = 0.0),
+        shut_down = LinearCurve(0.0),
+        decremental_offer_curves = CostCurve(
+            PiecewiseIncrementalCurve(0.0, [0.0, 200.0], [100.0]), PSY.NU),
+    )
+    points = LoadCost(;
+        variable_operation_cost = CostCurve(
+            PiecewisePointCurve([(0.0, 0.0), (50.0, 5000.0), (200.0, 12500.0)])),
+        fixed = 0.0,
+    )
+    for (cost, message) in
+        ((offer, "does not support the offer"), (points, "supports only a LinearCurve"))
+        set_operation_cost!(load, cost)
+        for V in shift_variables
+            @test_throws message POM.add_variable_cost!(
+                container, V, [load], PowerLoadShift)
+        end
+    end
+
+    # A price of 25 $/MWh and a VOM of 1 $/MWh on 100 MVA: -2500 up and 2500 + 100 down.
+    linear = LoadCost(;
+        variable_operation_cost = CostCurve(LinearCurve(25.0), PSY.NU, LinearCurve(1.0)),
+        fixed = 0.0,
+    )
+    set_operation_cost!(load, linear)
+    for V in shift_variables
+        POM.add_variable_cost!(container, V, [load], PowerLoadShift)
+    end
+    invariant = IOM.get_invariant_terms(IOM.get_objective_expression(container))
+    @test JuMP.coefficient(invariant, up) ≈ -2500.0
+    @test JuMP.coefficient(invariant, down) ≈ 2600.0
+end
