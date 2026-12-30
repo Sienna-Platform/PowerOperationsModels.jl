@@ -154,7 +154,6 @@ import InfrastructureOptimizationModels:
 
 # Market bid cost: import IOM functions that POM extends with device-specific methods
 import InfrastructureOptimizationModels:
-    _consider_parameter,
     # Internal utilities used by market bid overrides and proportional_cost
     is_time_variant,
     apply_maybe_across_time_series,

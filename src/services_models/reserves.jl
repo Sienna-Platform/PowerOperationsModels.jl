@@ -621,25 +621,15 @@ function add_reserves_variable_cost!(
     U <: VariableType,
     V <: Union{StepwiseCostReserve, GroupStepwiseCostReserve},
 }
-    _add_reserves_variable_cost_to_objective!(container, U, service, V)
-    return
-end
-
-function _add_reserves_variable_cost_to_objective!(
-    container::OptimizationContainer,
-    ::Type{T},
-    component::PSY.AbstractReserve,
-    ::Type{U},
-) where {T <: VariableType, U <: Union{StepwiseCostReserve, GroupStepwiseCostReserve}}
-    @debug "PWL Variable Cost" _group = LOG_GROUP_COST_FUNCTIONS PSY.get_name(component)
-    dir = _reserve_offer_direction(component)
-    IS.@assert_op objective_function_multiplier(T, U) == IOM.get_objective_sign(dir)
+    @debug "PWL Variable Cost" _group = LOG_GROUP_COST_FUNCTIONS PSY.get_name(service)
+    dir = _reserve_offer_direction(service)
+    IS.@assert_op objective_function_multiplier(U, V) == IOM.get_objective_sign(dir)
     # A time series curve is checked at each time step when its parameter is filled.
-    if !_ordc_is_ts(component)
-        _validate_pwl_cost_curve(dir, component, PSY.get_variable(component))
+    if !_ordc_is_ts(service)
+        _validate_pwl_cost_curve(dir, service, PSY.get_variable(service))
     end
-    IOM.add_curve_cost!(container, T, [component], U) do s
-        return curve_cost(container, s, T, U)
+    IOM.add_curve_cost!(container, U, [service], V) do s
+        return curve_cost(container, s, U, V)
     end
     return
 end

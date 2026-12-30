@@ -39,10 +39,41 @@ proportional_cost(
 ) = get_initial_input(_onvar_offer_direction(comp), comp)
 
 #################################################################################
-# Section 2: _consider_parameter — compact commitment startup
+# Section 2: _consider_parameter
+# Whether a cost parameter is added, from the variables in the container.
 # Compact/multi-start formulations have HotStart/WarmStart/ColdStart variables
 # in addition to the normal StartVariable.
 #################################################################################
+
+_consider_parameter(
+    ::Type{<:StartupCostParameter},
+    container::OptimizationContainer,
+    ::DeviceModel{T, D},
+) where {T, D} = has_container_key(container, StartVariable, T)
+
+_consider_parameter(
+    ::Type{<:ShutdownCostParameter},
+    container::OptimizationContainer,
+    ::DeviceModel{T, D},
+) where {T, D} = has_container_key(container, StopVariable, T)
+
+_consider_parameter(
+    ::Type{<:AbstractCostAtMinParameter},
+    container::OptimizationContainer,
+    ::DeviceModel{T, D},
+) where {T, D} = has_container_key(container, OnVariable, T)
+
+_consider_parameter(
+    ::Type{<:AbstractPiecewiseLinearSlopeParameter},
+    ::OptimizationContainer,
+    ::DeviceModel{T, D},
+) where {T, D} = true
+
+_consider_parameter(
+    ::Type{<:AbstractPiecewiseLinearBreakpointParameter},
+    ::OptimizationContainer,
+    ::DeviceModel{T, D},
+) where {T, D} = true
 
 _consider_parameter(
     ::Type{StartupCostParameter},

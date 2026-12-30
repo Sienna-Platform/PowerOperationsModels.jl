@@ -150,9 +150,6 @@ _has_parameter_time_series(device::PSY.StaticInjection) =
 _has_parameter_time_series(::TS_OFFER_CURVE_COST_TYPES) = true
 _has_parameter_time_series(::PSY.OperationalCost) = false
 
-# Mirrors IOM's TS-cost predicate so validate_occ_component can short-circuit on TS types.
-IOM._is_time_series_cost(::PSY.MarketBidTimeSeriesCost) = true
-
 # `PSY.StartUpStages` is a plain NamedTuple: the static, non-time-series `start_up` field
 # of a MarketBidCost. IOM's generic predicate delegates to `IS.is_time_series_backed`,
 # which has no method for it, so state the answer here where PSY types are in scope.
@@ -314,7 +311,7 @@ function validate_occ_component(
 )
     op_cost = PSY.get_operation_cost(device)
     # TS types are validated at parameter population time
-    IOM._is_time_series_cost(op_cost) && return
+    _has_parameter_time_series(op_cost) && return
     _validate_startup_cost(PSY.get_start_up(op_cost), device)
     return
 end
@@ -325,7 +322,7 @@ function validate_occ_component(
 )
     op_cost = PSY.get_operation_cost(device)
     # TS types are validated at parameter population time
-    IOM._is_time_series_cost(op_cost) && return
+    _has_parameter_time_series(op_cost) && return
     _validate_shutdown_cost(PSY.get_shut_down(op_cost), device)
     return
 end
@@ -376,7 +373,7 @@ function _process_occ_parameters_helper(
     model::DeviceModel{D},
     devices::Vector{D},
 ) where {P <: ParameterType, D <: PSY.StaticInjection}
-    if IOM._consider_parameter(P, container, model)
+    if _consider_parameter(P, container, model)
         ts_devices = [d for d in devices if _has_parameter_time_series(d)]
         (length(ts_devices) > 0) && add_parameters!(container, P, ts_devices, model)
     end
