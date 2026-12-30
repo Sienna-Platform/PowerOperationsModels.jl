@@ -337,7 +337,8 @@ end
 end
 
 @testset "get_cost_series_key asserts on static-cost devices" begin
-    # Each OCC `get_cost_series_key` method asserts `op_cost isa TS_OFFER_CURVE_COST_TYPES`.
+    # The startup and shutdown methods assert `op_cost isa TS_OFFER_CURVE_COST_TYPES`.
+    # The two cost-at-minimum methods assert that the curve holds a time series.
     # IOM's filter keeps the precondition true in production; the guards are here to
     # catch any future caller that bypasses the filter. This test confirms they actually
     # fire instead of error-ing later with a confusing MethodError in a PSY accessor.

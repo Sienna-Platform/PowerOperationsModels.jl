@@ -349,6 +349,7 @@ function get_cost_series_key(::Type{DecrementalCostAtMinParameter}, device::PSY.
 end
 
 function _cost_at_min_key(device::PSY.Device, curve::PSY.CostCurve)
+    @assert IS.is_time_series_backed(curve) "The cost curve of $(nameof(typeof(device))) $(PSY.get_name(device)) holds no time series."
     key = IS.get_initial_input(PSY.get_value_curve(curve))
     isnothing(key) && throw(
         IS.ConflictingInputsError(
