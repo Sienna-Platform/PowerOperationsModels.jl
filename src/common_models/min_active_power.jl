@@ -24,7 +24,7 @@ function _per_step_minimum(
         return fill(static_min, length(get_time_steps(container)))
     param_container = get_parameter(container, P, V)
     name = PSY.get_name(d)
-    haskey(get_attributes(param_container).component_name_to_ts_uuid, name) ||
+    name in IOM.get_component_names(get_attributes(param_container)) ||
         return fill(static_min, length(get_time_steps(container)))
     values = get_parameter_column_refs(param_container, name)
     return values.data .* get_multiplier_array(param_container)[name, :].data
@@ -41,7 +41,7 @@ function _step_minimum(
     has_container_key(container, P, V) || return static_min
     param_container = get_parameter(container, P, V)
     name = PSY.get_name(d)
-    haskey(get_attributes(param_container).component_name_to_ts_uuid, name) ||
+    name in IOM.get_component_names(get_attributes(param_container)) ||
         return static_min
     return get_parameter_column_refs(param_container, name)[t] *
            get_multiplier_array(param_container)[name, t]
@@ -117,7 +117,7 @@ function _check_below_upper_series(
     has_container_key(container, ActivePowerTimeSeriesParameter, V) || return
     param_container = get_parameter(container, ActivePowerTimeSeriesParameter, V)
     name = PSY.get_name(d)
-    haskey(get_attributes(param_container).component_name_to_ts_uuid, name) || return
+    name in IOM.get_component_names(get_attributes(param_container)) || return
     upper = IOM.jump_fixed_value.(get_parameter_column_refs(param_container, name))
     multiplier = get_multiplier_array(param_container)[name, :]
     status_row = _status_row(get_component_statuses(container, V), name, eachindex(values))

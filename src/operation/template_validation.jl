@@ -113,6 +113,7 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
     # monitored-name maps this check reads.
     _check_monitored_components(template.branches, system)
     _build_device_model_events!(template)
+    _check_event_series(model)
     return
 end
 
@@ -1553,6 +1554,98 @@ function _build_device_model_events!(template::PowerOperationsProblemTemplate)
             end
             IOM.set_event_model!(device_model, key, event_model)
         end
+    end
+    return
+end
+
+# A simulation reads the event series through the readers of the emulation model. A reader
+# holds every `SingleTimeSeries` of one name at the resolution of the model, of all owners.
+# It needs one time grid, and it cannot select one of two series of an owner.
+_check_event_series(::IOM.AbstractOptimizationModel) = nothing
+
+function _check_event_series(model::EmulationModel)
+    sys = get_system(model)
+    resolution = get_resolution(get_settings(model))
+    names = Set{String}()
+    for event_model in get_event_models(get_template(model)),
+        key in sort!(collect(keys(event_model.timeseries_mapping)))
+
+        _has_timeseries_name(event_model, key) || continue
+        name = _timeseries_name(event_model, key)
+        _check_mapped_event_series(sys, event_model, name, resolution)
+        push!(names, name)
+    end
+    initial_time = get_initial_time(get_settings(model))
+    for name in sort!(collect(names))
+        _check_event_series_grid(sys, name, resolution, initial_time)
+    end
+    return
+end
+
+# Each event that the model applies needs one series `name` at `resolution`.
+function _check_mapped_event_series(
+    sys::PSY.System,
+    event_model::EventModel,
+    name::String,
+    resolution::Dates.Period,
+)
+    mapped = get_attribute_device_map(event_model)
+    for event in PSY.get_supplemental_attributes(get_event_type(event_model), sys)
+        haskey(mapped, IS.get_id(event)) || continue
+        rows = IS.list_time_series_metadata(
+            event; time_series_type = IS.SingleTimeSeries, name = name)
+        count(md -> IS.get_resolution(md) == resolution, rows) == 1 && continue
+        stored = Dates.canonicalize.(IS.get_resolution.(rows))
+        throw(
+            IS.ConflictingInputsError(
+                "$(summary(event)): the emulation model reads the event series " *
+                "\"$name\" at the resolution $(Dates.canonicalize(resolution)). The " *
+                "event must have one series of this name at that resolution. The " *
+                "resolutions of its series \"$name\": $(join(stored, ", ")).",
+            ),
+        )
+    end
+    return
+end
+
+# The grid of the series of all owners, because one reader holds them all. The model reads
+# at its initial time plus a whole number of steps.
+function _check_event_series_grid(
+    sys::PSY.System,
+    name::String,
+    resolution::Dates.Period,
+    initial_time::Dates.DateTime,
+)
+    rows = IS.list_time_series_metadata(
+        sys;
+        time_series_type = IS.SingleTimeSeries,
+        name = name,
+        resolution = resolution,
+    )
+    grids =
+        sort!(unique!([(IS.get_initial_timestamp(md), IS.get_length(md)) for md in rows]))
+    isempty(grids) && return
+    if length(grids) > 1
+        found = ["$len steps from $start" for (start, len) in grids]
+        throw(
+            IS.ConflictingInputsError(
+                "The event series \"$name\" must have one initial timestamp and one " *
+                "length at the resolution $(Dates.canonicalize(resolution)), for all the " *
+                "components and outages that have a series of this name. Found: " *
+                "$(join(found, "; ")).",
+            ),
+        )
+    end
+    start = first(only(grids))
+    offset = Dates.Millisecond(initial_time - start) % Dates.Millisecond(resolution)
+    if !iszero(offset)
+        throw(
+            IS.ConflictingInputsError(
+                "The event series \"$name\" starts at $start with the resolution " *
+                "$(Dates.canonicalize(resolution)), so it has no value at the times that " *
+                "the emulation model reads from $initial_time.",
+            ),
+        )
     end
     return
 end
