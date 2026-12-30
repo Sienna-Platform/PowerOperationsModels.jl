@@ -301,7 +301,7 @@ function get_pwl_anchor_points(
 end
 
 #################################################################################
-# Section 6: The offer sides of source, storage and load. A source and a storage offer
+# Section 5: The offer sides of source, storage and load. A source and a storage offer
 # supply on their output and demand on their input. A load only offers demand.
 #################################################################################
 

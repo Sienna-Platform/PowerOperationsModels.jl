@@ -261,8 +261,6 @@ function get_min_max_bounds(
     return PSY.get_reactive_power_limits(device, u"SU")
 end
 
-# From static_injector_models/thermal_generation.jl
-
 # From common_models/add_parameters.jl
 
 _param_to_vars(::Type{StartupCostParameter}, ::Type{<:AbstractLogicalUnitFormulation}) =
@@ -889,7 +887,6 @@ function add_constraints!(
     _add_status_gated_ramp_constraints!(container, T, devices, model, W)
     return
 end
-skip_proportional_cost(d::PSY.LogicalGenerationUnit) = is_must_run(d)
 
 # From static_injector_models/thermalgeneration_constructor.jl
 #! format: off

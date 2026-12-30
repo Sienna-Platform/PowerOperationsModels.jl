@@ -541,8 +541,7 @@ function has_constant_commitment(
 ) where {D <: PSY.ThermalGen}
     is_must_run(device) && return true
     formulation = get_formulation(devices_template[nameof(D)])
-    commits =
-        IOM.uses_commitment_variables(D, formulation)
+    commits = IOM.uses_commitment_variables(D, formulation)
     return !commits && !has_container_key(container, OnStatusParameter, D)
 end
 

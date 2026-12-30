@@ -91,7 +91,7 @@ function _add_reserve_offer_parameter!(
     param_container = add_cost_function_parameter_container!(
         container, P, U, (PiecewiseLinearBlockReserveOffer,), names, tranche_axis,
         time_steps; meta = service_name)
-    set_parameter_rows!(c -> c => 1.0, container, P, param_container, curves)
+    set_parameter_rows!(c -> (c => 1.0), container, P, param_container, curves)
     return
 end
 

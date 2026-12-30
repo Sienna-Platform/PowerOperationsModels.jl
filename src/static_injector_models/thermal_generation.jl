@@ -146,7 +146,6 @@ _reads_fuel_cost_parameter(curve::PSY.EnergyInputCurve) = IS.is_time_series_back
 _reads_fuel_cost_parameter(::PSY.ProductionVariableCostCurve) = false
 _reads_fuel_cost_parameter(::PSY.OperationalCost) = false
 
-
 # MarketBidCost (static + time-series) on/off costs are generic: see
 # common_models/market_bid_overrides.jl and `on_cost_rate`.
 
@@ -2018,8 +2017,6 @@ function add_constraints!(
     end
     return
 end
-
-skip_proportional_cost(d::PSY.ThermalGen) = is_must_run(d)
 
 ########################### Objective Function Calls#############################################
 # These functions are custom implementations of the cost data. In the file objective_functions.jl there are default implementations. Define these only if needed.

@@ -2882,9 +2882,7 @@ function add_to_objective_function!(
     return
 end
 
-skip_proportional_cost(d::PSY.HydroPumpTurbine) = is_must_run(d)
-# A budget slack is a decision also for a must-run unit.
-skip_proportional_cost(::PSY.HydroPumpTurbine, ::Type{HydroBudgetSlackVariable}) = false
+skip_proportional_cost(d::PSY.HydroPumpTurbine, ::Type{OnVariable}) = is_must_run(d)
 
 function proportional_cost(
     cost::PSY.HydroGenerationCost,
