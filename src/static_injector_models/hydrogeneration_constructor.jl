@@ -50,7 +50,6 @@ function construct_device!(
     devices = get_device_cache(model)
 
     add_parameters!(container, ActivePowerTimeSeriesParameter, devices, model)
-    process_cost_parameters!(container, devices, model)
 
     # Expression
     add_to_expression!(
@@ -88,7 +87,6 @@ function construct_device!(
     devices = get_device_cache(model)
 
     add_parameters!(container, ActivePowerTimeSeriesParameter, devices, model)
-    process_cost_parameters!(container, devices, model)
 
     # Expression
     add_to_expression!(

@@ -363,9 +363,13 @@ get_cost_series_key(
     service::PSY.AbstractReserve,
 ) = IS.get_time_series_key(PSY.get_variable(service))
 
-# The series that the cost of each device reads for the parameter `P`. The fuel cost series
-# is named by the model, the other cost series by a key that the cost holds.
-_find_cost_series(
+"""
+    find_cost_series(container, ::Type{P}, components, model)
+
+The series that the cost of each component reads for the parameter `P`. The fuel cost series
+is named by the `model`, the other cost series by a key that the cost holds.
+"""
+find_cost_series(
     container::OptimizationContainer,
     ::Type{P},
     devices,
@@ -376,7 +380,7 @@ _find_cost_series(
     IS.TimeSeriesKey[get_cost_series_key(P, d) for d in devices],
 )
 
-_find_cost_series(
+find_cost_series(
     container::OptimizationContainer,
     ::Type{FuelCostParameter},
     devices,
@@ -457,7 +461,7 @@ function _add_objective_function_parameters!(
     model::Union{DeviceModel, ServiceModel},
 ) where {T <: ObjectiveFunctionParameter}
     W = get_formulation(model)
-    series = _find_cost_series(container, T, devices, model)
+    series = find_cost_series(container, T, devices, model)
     isempty(series) && return
 
     param_container = add_cost_function_parameter_container!(

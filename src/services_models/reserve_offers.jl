@@ -108,7 +108,6 @@ function _reserve_offer_parameters!(
     service_name = PSY.get_name(service)
     pair = IOM.ComponentPairKey{D, SR}
     slope_key = ParameterKey(IncrementalPiecewiseLinearSlopeParameter, pair, service_name)
-    bp_key = ParameterKey(IncrementalPiecewiseLinearBreakpointParameter, pair, service_name)
     if should_add_parameter(container, slope_key)
         # The most blocks in any window, so later windows fit the build.
         series = require_series(container, offering, service_name)
@@ -121,7 +120,28 @@ function _reserve_offer_parameters!(
             IncrementalPiecewiseLinearBreakpointParameter, pair, service_name, names,
             IOM.make_tranche_axis(n + 1), curves)
     end
-    return get_parameter_array(container, slope_key), get_parameter_array(container, bp_key)
+    return
+end
+
+"""
+    reserve_offer_cost(container, service, component) -> IOM.CurveCost
+
+The offer of `component` for `service`, from the offer parameters. The build and the update
+between the windows of a simulation use it.
+"""
+function reserve_offer_cost(
+    container::OptimizationContainer,
+    service::SR,
+    d::D,
+) where {SR <: PSY.Service, D <: PSY.Component}
+    name = PSY.get_name(service)
+    pair = IOM.ComponentPairKey{D, SR}
+    curve = IOM.ParameterCurve(
+        get_parameter(container, IncrementalPiecewiseLinearBreakpointParameter, pair, name),
+        get_parameter(container, IncrementalPiecewiseLinearSlopeParameter, pair, name))
+    return IOM.CurveCost(
+        ReserveOffer(name), curve,
+        units_scaling_multiplier(container, d, _RESERVE_OFFER_UNITS), 0.0)
 end
 
 # Price every contributing device that offers into `service` by its offer curve; returns the set of
@@ -153,15 +173,12 @@ function add_reserve_offer_costs!(
     for (device_type, devices) in get_contributing_devices_map(model, service_name)
         offering = [d for d in devices if _has_reserve_offer(d, service)]
         isempty(offering) && continue
-        slopes, breakpoints =
-            _reserve_offer_parameters!(container, device_type, service, offering)
+        _reserve_offer_parameters!(container, device_type, service, offering)
         IOM.add_curve_cost!(
             container, ActivePowerReserveVariable, offering, service) do d
             # Blocks are keyed by service name, so a same-name offer would overwrite them.
             _offered_services_by_name(d)
-            return IOM.CurveCost(
-                ReserveOffer(service_name), IOM.ParameterCurve(breakpoints, slopes),
-                units_scaling_multiplier(container, d, _RESERVE_OFFER_UNITS), 0.0)
+            return reserve_offer_cost(container, service, d)
         end
         union!(offered, ((device_type, PSY.get_name(d)) for d in offering))
     end

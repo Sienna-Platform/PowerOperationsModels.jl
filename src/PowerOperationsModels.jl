@@ -161,7 +161,6 @@ import InfrastructureOptimizationModels:
     _validate_eltype,
     objective_function_multiplier,
     has_service_model,
-    add_pwl_cost_term!,
     get_pwl_anchor_points,
     get_pwl_offset_multipliers,
     has_pwl_offset,

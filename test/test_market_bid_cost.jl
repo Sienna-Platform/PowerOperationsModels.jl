@@ -208,11 +208,28 @@ end
     load = PSY.get_component(PSY.InterruptiblePowerLoad, sys, _LOAD_NAME)
 
     container = build_test_container(sys, 1:1)
-    add_jump_var!(
-        container, IOM.ActivePowerVariable, PSY.InterruptiblePowerLoad, _LOAD_NAME, 1)
+    model = DeviceModel(PSY.InterruptiblePowerLoad, POM.PowerLoadDispatch)
+    @test_throws "is not allowed to participate as a supply" POM.process_cost_parameters!(
+        container, [load], model, false, true)
+end
 
-    @test_throws ArgumentError POM.add_variable_cost!(
-        container, IOM.ActivePowerVariable, [load], POM.PowerLoadDispatch)
+@testset "FixedOutput takes a two-sided bid" begin
+    side(slope) = PSY.CostCurve(
+        PSY.PiecewiseIncrementalCurve(0.0, [0.0, 1.0], [slope]), PSY.SU)
+    cost = PSY.MarketBidCost(;
+        incremental_offer_curves = side(5.0),
+        decremental_offer_curves = side(3.0),
+    )
+    for (T, system_name) in (
+        (PSY.RenewableDispatch, "c_sys5_re"),
+        (PSY.HydroDispatch, "c_sys5_hy"),
+    )
+        sys = deepcopy(PSB.build_system(PSITestSystems, system_name))
+        set_operation_cost!(first(PSY.get_components(T, sys)), cost)
+        model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
+        mock_construct_device!(model, DeviceModel(T, FixedOutput))
+        moi_tests(model, 0, 0, 0, 0, 0, false)
+    end
 end
 
 @testset "ThermalStandard + ThermalBasicUnitCommitment + static MBC" begin

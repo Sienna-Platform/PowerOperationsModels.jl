@@ -234,10 +234,6 @@ end
     # one with static MBC (scalar cost object). The orchestrator is expected to add
     # parameter entries only for the TS device; the static device should be filtered
     # out by IOM's `_has_parameter_time_series` gate without firing the OCC assertion.
-    #
-    # Scope limited to `incremental = false, decremental = false` so only the scalar
-    # Startup/Shutdown params run: PWL slope/breakpoint population isn't wired up in
-    # POM yet (`_unwrap_for_param` / `calc_additional_axes` overloads live in PSI).
     sys, gen_ts = _build_mbtsc_thermal_system(; name = "thermal_ts")
     bus2 = _add_simple_bus!(sys; number = 2, name = "bus2",
         bustype = PSY.ACBusTypes.PQ)
@@ -245,10 +241,6 @@ end
         minimum_energy_offer = PSY.LinearCurve(0.0),
         start_up = (hot = 999.0, warm = 999.0, cold = 999.0),
         shut_down = PSY.LinearCurve(999.0),
-        incremental_offer_curves = PSY.CostCurve(
-            PSY.PiecewiseIncrementalCurve(0.0, [0.0, 1.0], [1.0])),
-        decremental_offer_curves = PSY.CostCurve(
-            PSY.PiecewiseIncrementalCurve(0.0, [0.0, 1.0], [1.0])),
     )
     _add_simple_thermal_standard!(sys, bus2, static_mbc; name = "thermal_static")
 
@@ -269,7 +261,7 @@ end
         end
     end
 
-    POM.process_cost_parameters!(container, devs, _PP_MODEL, false, false)
+    POM.process_cost_parameters!(container, devs, _PP_MODEL, true, true)
 
     for P in (IOM.StartupCostParameter, IOM.ShutdownCostParameter)
         param_arr = IOM.get_parameter_array(container, P, PSY.ThermalStandard)

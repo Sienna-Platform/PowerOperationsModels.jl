@@ -638,11 +638,23 @@ function _add_reserves_variable_cost_to_objective!(
     if !_ordc_is_ts(component)
         _validate_pwl_cost_curve(dir, component, PSY.get_variable(component))
     end
-    curve = get_pwl_cost_curve(dir, component)
-    add_pwl_cost_term!(
-        dir, container, component, T, U, curve,
-        units_scaling_multiplier(container, component, curve))
+    IOM.add_curve_cost!(container, T, [component], U) do s
+        return curve_cost(container, s, T, U)
+    end
     return
+end
+
+# A demand curve has no VOM cost.
+function curve_cost(
+    container::OptimizationContainer,
+    service::PSY.AbstractReserve,
+    ::Type{ServiceRequirementVariable},
+    ::Type{<:Union{StepwiseCostReserve, GroupStepwiseCostReserve}},
+)
+    dir = _reserve_offer_direction(service)
+    curve = get_pwl_cost_curve(dir, service)
+    return IOM.CurveCost(
+        dir, curve, units_scaling_multiplier(container, service, curve), 0.0)
 end
 
 """

@@ -1073,7 +1073,7 @@ function add_variable_cost!(
     IOM.add_curve_cost!(
         container, U, devices, V; multiplier = objective_function_multiplier(U, V),
     ) do d
-        cost = curve_cost(container, d, PSY.get_operation_cost(d), U, V)
+        cost = curve_cost(container, d, U, V)
         return IOM.CurveCost(cost.sense, cost.curve, cost.scale, 0.0)
     end
     return

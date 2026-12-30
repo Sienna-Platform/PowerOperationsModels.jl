@@ -491,15 +491,6 @@ function _process_cost_curve_parameters!(
     return
 end
 
-# A FixedOutput device has no cost in the model, so it needs no cost curve parameters.
-function _process_cost_curve_parameters!(
-    ::OptimizationContainer,
-    ::Union{Vector{D}, IS.FlattenIteratorWrapper{D}},
-    ::DeviceModel{D, FixedOutput},
-) where {D <: PSY.Device}
-    return
-end
-
 """
 Add the parameters of the time series cost curves of `devices_in`. A plain time series
 `CostCurve` gets the [`CostCurveSense`](@ref) parameters. The function validates a
@@ -518,6 +509,8 @@ function process_cost_parameters!(
     isempty(devices) && return
     for device in devices
         validate_market_bid_cost(device, incremental, decremental)
+        incremental || _check_empty_offer(container, device, IncrementalOffer(), "supply")
+        decremental || _check_empty_offer(container, device, DecrementalOffer(), "demand")
     end
 
     for param in (
@@ -551,21 +544,23 @@ end
 #################################################################################
 
 # The offer sense that prices `U`. Most formulations only offer supply.
-function offer_sense(
+offer_sense(::Type{<:VariableType}, ::Type{<:AbstractDeviceFormulation}) =
+    IncrementalOffer()
+
+# A device that offers on one side holds no quantity on the other side. A one-sided bid can
+# store an inert series there, so the predicate reads the series.
+function _check_empty_offer(
     container::OptimizationContainer,
-    d::PSY.Component,
-    cost::PSY.OfferCurveCost,
-    ::Type{<:VariableType},
-    ::Type{<:AbstractDeviceFormulation},
+    device::PSY.StaticInjection,
+    sense::OfferDirection,
+    side::String,
 )
-    # The build-context predicate reads a time series curve: a one-sided bid can store an
-    # inert series on its other side.
-    if IOM.is_nontrivial_curve(container, d, get_input_offer_curves(cost))
+    if IOM.is_nontrivial_curve(container, device, get_pwl_cost_curve(sense, device))
         throw(
             ArgumentError(
-                "Component $(PSY.get_name(d)) is not allowed to participate as a demand.",
+                "Component $(PSY.get_name(device)) is not allowed to participate as a $side.",
             ),
         )
     end
-    return IncrementalOffer()
+    return
 end

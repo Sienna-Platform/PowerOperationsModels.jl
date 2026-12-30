@@ -235,7 +235,7 @@ function add_variable_cost!(
         multiplier = objective_function_multiplier(U, F),
         skip_empty_curves = _has_two_offer_sides(U, D),
     ) do d
-        return curve_cost(container, d, PSY.get_operation_cost(d), U, F)
+        return curve_cost(container, d, U, F)
     end
     return
 end
@@ -246,6 +246,20 @@ _has_two_offer_sides(
     ::Type{<:Union{ActivePowerOutVariable, ActivePowerInVariable}},
     ::Type{<:Union{PSY.Source, PSY.Storage}},
 ) = true
+
+"""
+    curve_cost(container, component, ::Type{U}, ::Type{F}) -> IOM.CurveCost
+
+The curve that prices the variable `U` of `component` with the formulation `F`. The build and
+the update between the windows of a simulation read it.
+"""
+curve_cost(
+    container::OptimizationContainer,
+    d::PSY.Component,
+    ::Type{U},
+    ::Type{F},
+) where {U <: VariableType, F <: AbstractDeviceFormulation} =
+    curve_cost(container, d, PSY.get_operation_cost(d), U, F)
 
 function curve_cost(
     container::OptimizationContainer,
@@ -277,7 +291,7 @@ function curve_cost(
     ::Type{U},
     ::Type{F},
 ) where {U <: VariableType, F <: AbstractDeviceFormulation}
-    sense = offer_sense(container, d, cost, U, F)
+    sense = offer_sense(U, F)
     curve = get_offer_curves(sense, cost)
     scale = units_scaling_multiplier(container, d, curve)
     return IOM.CurveCost(sense, curve, scale, _vom_rate(curve, scale))

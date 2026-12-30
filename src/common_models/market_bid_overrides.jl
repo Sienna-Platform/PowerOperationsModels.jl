@@ -220,7 +220,6 @@ _has_pwl_offset(::NoPWLOffset) = false
 
 Return the power variable that the PWL cost curve of `sense` prices for component type `T`
 with device formulation `F`. The link row of the block constraint holds this variable.
-The build gives the same variable to `add_pwl_cost_term!`.
 """
 function get_pwl_priced_variable(
     sense::IOM.AbstractPiecewiseLinearCostSense,
@@ -279,6 +278,11 @@ get_pwl_priced_variable(
     ::Type{<:PSY.Source},
     ::Type{ImportExportSourceDispatch},
 ) = ActivePowerInVariable
+get_pwl_priced_variable(
+    ::DecrementalOffer,
+    ::Type{<:PSY.AbstractReserve},
+    ::Type{<:Union{StepwiseCostReserve, GroupStepwiseCostReserve}},
+) = ServiceRequirementVariable
 
 """
     get_pwl_anchor_points(container, component, ::Type{U}) -> Vector{Float64}
@@ -410,48 +414,10 @@ end
 #################################################################################
 
 offer_sense(
-    ::OptimizationContainer,
-    ::PSY.Source,
-    ::IEC_TYPES,
-    ::Type{ActivePowerOutVariable},
-    ::Type{ImportExportSourceDispatch},
-) = IncrementalOffer()
-offer_sense(
-    ::OptimizationContainer,
-    ::PSY.Source,
-    ::IEC_TYPES,
     ::Type{ActivePowerInVariable},
-    ::Type{ImportExportSourceDispatch},
+    ::Type{<:Union{ImportExportSourceDispatch, AbstractStorageFormulation}},
 ) = DecrementalOffer()
 offer_sense(
-    ::OptimizationContainer,
-    ::PSY.Storage,
-    ::PSY.OfferCurveCost,
-    ::Type{ActivePowerOutVariable},
-    ::Type{<:AbstractStorageFormulation},
-) = IncrementalOffer()
-offer_sense(
-    ::OptimizationContainer,
-    ::PSY.Storage,
-    ::PSY.OfferCurveCost,
-    ::Type{ActivePowerInVariable},
-    ::Type{<:AbstractStorageFormulation},
-) = DecrementalOffer()
-
-function offer_sense(
-    container::OptimizationContainer,
-    d::PSY.Component,
-    cost::PSY.OfferCurveCost,
     ::Type{<:VariableType},
     ::Type{<:AbstractControllablePowerLoadFormulation},
-)
-    # See the generic method for why this predicate reads the series.
-    if IOM.is_nontrivial_curve(container, d, get_output_offer_curves(cost))
-        throw(
-            ArgumentError(
-                "Component $(PSY.get_name(d)) is not allowed to participate as a supply.",
-            ),
-        )
-    end
-    return DecrementalOffer()
-end
+) = DecrementalOffer()
