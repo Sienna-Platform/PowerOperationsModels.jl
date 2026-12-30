@@ -23,9 +23,8 @@ IOM.get_block_constraint(::ReserveOffer) = ReserveOfferLinkingConstraint
 IOM.get_block_width_constraint(::Type{ReserveOfferLinkingConstraint}) =
     ReserveOfferBlockWidthConstraint
 IOM.get_objective_sign(::ReserveOffer) = IOM.OBJECTIVE_FUNCTION_POSITIVE
-expected_curvature(::ReserveOffer) = "convex"
 
-function throw_pwl_curvature_error(
+function IOM.throw_pwl_curvature_error(
     sense::ReserveOffer,
     component::PSY.Component,
     suffix::String,
@@ -34,7 +33,7 @@ function throw_pwl_curvature_error(
         ArgumentError(
             "Reserve offer curve of $(nameof(typeof(component))) " *
             "$(PSY.get_name(component)) for $(sense.service_name) " *
-            "is non-$(expected_curvature(sense))$suffix",
+            "is non-convex$suffix",
         ),
     )
 end

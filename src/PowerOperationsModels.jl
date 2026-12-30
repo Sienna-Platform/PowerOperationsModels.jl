@@ -402,6 +402,8 @@ include("utils/print.jl")
 # Import private/internal helpers (use import to avoid undeclared warning)
 import InfrastructureOptimizationModels:
     get_param_eltype,
+    validate_pwl_cost_series,
+    throw_pwl_curvature_error,
     CONTAINER_KEY_EMPTY_META
 
 # Import high-frequency IOM internals used throughout operation lifecycle code.

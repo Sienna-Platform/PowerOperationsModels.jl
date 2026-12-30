@@ -2212,6 +2212,8 @@ end
 
 # `ThermalDispatchNoMin` lets the power reach zero, so its point curve starts at zero output.
 # It cannot use SOS2: the curve must be convex and must not decrease.
+# This method is the exception to the limit POM -> IOM -> POM. The formulation is specific to
+# power systems, so the cost data must change here before IOM can price the curve.
 function _priced_curve(
     ::Type{ThermalDispatchNoMin},
     d::PSY.ThermalGen,

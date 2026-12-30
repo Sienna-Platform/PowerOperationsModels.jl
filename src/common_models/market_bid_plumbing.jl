@@ -183,25 +183,6 @@ function _validate_import_export_curve(curve::IS.CostCurve{IS.PiecewiseIncrement
     return
 end
 
-expected_curvature(::IncrementalOffer) = "convex"
-expected_curvature(::DecrementalOffer) = "concave"
-expected_curvature(::CostCurveSense) = "convex"
-
-"Throw an `ArgumentError` for a PWL cost curve whose curvature does not fit `dir`."
-function throw_pwl_curvature_error(
-    dir::IOM.AbstractPiecewiseLinearCostSense,
-    component::PSY.Component,
-    suffix::String,
-)
-    throw(
-        ArgumentError(
-            "$(uppercasefirst(string(dir))) cost curve for " *
-            "$(nameof(typeof(component))) $(PSY.get_name(component)) " *
-            "is non-$(expected_curvature(dir))$suffix",
-        ),
-    )
-end
-
 """
     validate_pwl_cost_curve(dir, device)
 
@@ -223,26 +204,6 @@ function _validate_pwl_cost_curve(
     data = IS.get_function_data(IS.get_value_curve(curve))
     if !IOM.validate_pwl_cost_data(dir, data)
         throw_pwl_curvature_error(dir, component, "")
-    end
-    return
-end
-
-"""
-    validate_pwl_cost_series(dir, component, series)
-
-Check that each curve in `series` has the curvature that the objective needs for `dir`.
-`series` has one curve for each time step. Throw `ArgumentError` for the first time step
-with a wrong curvature.
-"""
-function validate_pwl_cost_series(
-    dir::IOM.AbstractPiecewiseLinearCostSense,
-    component::PSY.Component,
-    series::AbstractVector{IS.PiecewiseStepData},
-)
-    for (t, data) in enumerate(series)
-        if !IOM.validate_pwl_cost_data(dir, data)
-            throw_pwl_curvature_error(dir, component, " at time step $t")
-        end
     end
     return
 end

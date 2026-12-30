@@ -2824,25 +2824,26 @@ function add_to_expression!(
     W <: AbstractDeviceFormulation,
 }
     IOM.add_curve_to_expression!(container, T, U, devices, W) do d
-        return _energy_input_curve(container, d, T)
+        return _energy_input_curve(container, d)
     end
     return
 end
 
-# The curve that fills `T`, or a zero curve.
+# The energy input curve of the device, or a zero curve.
+_energy_input_curve(container::OptimizationContainer, d::PSY.Component) =
+    _energy_input_curve(container, d, _get_cost_if_exists(PSY.get_operation_cost(d)))
+
 function _energy_input_curve(
     container::OptimizationContainer,
     d::PSY.Component,
-    ::Type{T},
-) where {T <: EnergyInputConsumptionExpression}
-    curve = _get_cost_if_exists(PSY.get_operation_cost(d))
-    if _fills_consumption_expression(curve, T)
-        return IOM.CurveCost(
-            IOM.DirectCostSense(), curve,
-            units_scaling_multiplier(container, d, curve), 0.0)
-    end
-    return IOM.CurveCost(IOM.DirectCostSense(), zero(PSY.CostCurve), 1.0, 0.0)
+    curve::PSY.EnergyInputCurve,
+)
+    return IOM.CurveCost(
+        IOM.DirectCostSense(), curve, units_scaling_multiplier(container, d, curve), 0.0)
 end
+
+_energy_input_curve(::OptimizationContainer, ::PSY.Component, _) =
+    IOM.CurveCost(IOM.DirectCostSense(), zero(PSY.CostCurve), 1.0, 0.0)
 
 function add_to_expression!(
     container::OptimizationContainer,

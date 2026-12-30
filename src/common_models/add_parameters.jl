@@ -486,29 +486,18 @@ function _add_objective_function_parameters!(
         data_type = _get_expected_time_series_eltype(T),
     )
 
-    set_parameter_rows!(container, T, param_container, series) do s
-        return _initial_cost_parameter_values(T, container, s) =>
-            get_multiplier_value(T, get_owner(s), W)
+    set_parameter_rows!(
+        container, T, param_container, series; sense = _checked_sense(T),
+    ) do s, values
+        return values => get_multiplier_value(T, get_owner(s), W)
     end
     return
 end
 
-_initial_cost_parameter_values(
-    ::Type{<:ObjectiveFunctionParameter},
-    container::OptimizationContainer,
-    series::ModelSeries,
-) = read_model_window!(container, series)
-
 # Slopes and breakpoints share one series. Check it once, on the breakpoint parameter.
-function _initial_cost_parameter_values(
-    ::Type{T},
-    container::OptimizationContainer,
-    series::ModelSeries,
-) where {T <: AbstractPiecewiseLinearBreakpointParameter}
-    values = read_model_window!(container, series)
-    validate_pwl_cost_series(get_pwl_cost_sense(T), get_owner(series), values)
-    return values
-end
+_checked_sense(::Type) = nothing
+_checked_sense(::Type{T}) where {T <: AbstractPiecewiseLinearBreakpointParameter} =
+    get_pwl_cost_sense(T)
 
 #################################################################################
 # _add_parameters! for scalar parameters
