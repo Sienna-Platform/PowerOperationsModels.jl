@@ -250,14 +250,10 @@ function _generate_test_hvdc_sys()
         if g.name == "Park City-2"
             new_prop_term = new_prop_term + 5.0
         end
-        new_quad_cost = QuadraticCurve(
-            get_quadratic_term(val_curve),
-            new_prop_term,
-            get_constant_term(val_curve),
-        )
+        new_curve = LinearCurve(new_prop_term, get_constant_term(val_curve))
         new_op_cost = ThermalGenerationCost(
             CostCurve(
-                new_quad_cost,
+                new_curve,
                 PSY.get_power_units(op_cost.variable_operation_cost),
                 op_cost.variable_operation_cost.vom_cost,
             ),

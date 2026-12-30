@@ -26,8 +26,7 @@ function _build_converter_sys(;
         val_curve = get_value_curve(PSY.get_variable_operation_cost(op_cost))
         new_op_cost = ThermalGenerationCost(
             CostCurve(
-                QuadraticCurve(
-                    get_quadratic_term(val_curve),
+                LinearCurve(
                     2.0 * get_proportional_term(val_curve),
                     get_constant_term(val_curve),
                 ),
