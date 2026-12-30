@@ -545,37 +545,104 @@ end
     end
 end
 
-@testset "A compact unit takes no quadratic fuel curve, also with a zero term" begin
-    template = POM.PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
-    set_device_model!(template, PSY.ThermalStandard, ThermalCompactDispatch)
+# One solved model of `c_sys5_uc` in which the first unit has `value_curve`.
+function _solve_compact_model(formulation, value_curve, price)
+    # The slacks keep a dispatch with all units on feasible.
+    template = POM.PowerOperationsProblemTemplate(
+        NetworkModel(CopperPlateNetwork; use_slacks = true))
+    set_device_model!(template, PSY.ThermalStandard, formulation)
     set_device_model!(template, PSY.PowerLoad, StaticPowerLoad)
-    value_curve = PSY.QuadraticCurve(0.0, 10.0, 0.0)
-    for price in (:constant, :series, :money)
-        sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
-        unit = first(get_components(PSY.ThermalStandard, sys))
-        if price == :money
-            curve = PSY.CostCurve(value_curve, PSY.SU)
-            expected = IOM.ModelBuildStatus.BUILT
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
+    unit = first(get_components(PSY.ThermalStandard, sys))
+    if price == :money
+        curve = PSY.CostCurve(value_curve, PSY.SU)
+    else
+        if price == :series
+            fuel_price = _add_fuel_cost_series!(sys, unit)
         else
-            if price == :series
-                fuel_price = _add_fuel_cost_series!(sys, unit)
-            else
-                fuel_price = 3.0
-            end
-            curve = PSY.EnergyInputCurve(
-                value_curve, PSY.MMBtu, fuel_price, u"USD" / PSY.MMBtu,
-                PSY.EnergyInputType.FUEL)
-            expected = IOM.ModelBuildStatus.FAILED
+            fuel_price = 3.0
         end
-        PSY.set_operation_cost!(unit, _static_cost(curve))
-        output_dir = mktempdir(; cleanup = true)
-        model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
-        @test build!(model; output_dir = output_dir) == expected
-        log_text = read(joinpath(output_dir, "operation_problem.log"), String)
-        @test occursin(
-            "$(PSY.get_name(unit)) has a quadratic input curve", log_text) ==
-              (price != :money)
+        curve = PSY.EnergyInputCurve(
+            value_curve, PSY.MMBtu, fuel_price, u"USD" / PSY.MMBtu,
+            PSY.EnergyInputType.FUEL)
     end
+    PSY.set_operation_cost!(unit, _static_cost(curve))
+    output_dir = mktempdir(; cleanup = true)
+    model = DecisionModel(
+        template, sys; optimizer = HiGHS_optimizer, store_variable_names = true)
+    status = build!(model; output_dir = output_dir)
+    if status == IOM.ModelBuildStatus.BUILT
+        solve!(model; output_dir = output_dir)
+    end
+    log_text = read(joinpath(output_dir, "operation_problem.log"), String)
+    return model, status, log_text, PSY.get_name(unit)
+end
+
+_named_terms(x::JuMP.AffExpr) =
+    Dict(JuMP.name(v) => c for (v, c) in x.terms if !iszero(c))
+
+function _named_terms(x::JuMP.QuadExpr)
+    @test all(iszero, values(x.terms))
+    return _named_terms(x.aff)
+end
+
+# The objective and the fuel and cost expressions of the thermal units, by name.
+function _model_terms(model)
+    container = IOM.get_optimization_container(model)
+    terms = Dict{Any, Any}(
+        "objective" => _named_terms(
+            JuMP.objective_function(IOM.get_jump_model(container))))
+    for E in (FuelConsumptionExpression, IOM.FuelCostExpression,
+        IOM.ProductionCostExpression)
+        # A money curve has no consumption expression.
+        IOM.has_container_key(container, E, PSY.ThermalStandard) || continue
+        entries = IOM.get_expression(container, E, PSY.ThermalStandard)
+        for name in axes(entries, 1), t in axes(entries, 2)
+            x = entries[name, t]
+            terms[(E, name, t)] = (_named_terms(x), JuMP.constant(x))
+        end
+    end
+    return terms
+end
+
+@testset "A compact unit uses a zero term quadratic curve as a linear curve" begin
+    zero_term = PSY.QuadraticCurve(0.0, 10.0, 5.0)
+    warning = "is a QuadraticCurve with a zero quadratic term"
+    for formulation in (ThermalCompactDispatch, ThermalCompactUnitCommitment),
+        price in (:constant, :series, :money)
+
+        quad, status, log_text, name =
+            _solve_compact_model(formulation, zero_term, price)
+        @test status == IOM.ModelBuildStatus.BUILT
+        # The other units of `c_sys5_uc` also have a zero quadratic term.
+        unit_warning = "The cost curve of $name $warning"
+        @test count(unit_warning, log_text) == 1
+        linear, _, linear_log, _ =
+            _solve_compact_model(formulation, PSY.LinearCurve(10.0, 5.0), price)
+        @test !occursin(unit_warning, linear_log)
+        expected = _model_terms(linear)
+        actual = _model_terms(quad)
+        @test keys(actual) == keys(expected)
+        @test isempty([k for k in keys(expected) if actual[k] != expected[k]])
+        objectives = [
+            JuMP.objective_value(IOM.get_jump_model(IOM.get_optimization_container(m)))
+            for m in (quad, linear)
+        ]
+        @info "compact comparison: $formulation $price $objectives, \
+            $(length(expected["objective"])) objective terms, $(length(expected)) entries"
+        @test objectives[1] ≈ objectives[2]
+
+        _, status, log_text, name = _solve_compact_model(
+            formulation, PSY.QuadraticCurve(1.0, 10.0, 5.0), price)
+        @test status == IOM.ModelBuildStatus.FAILED
+        @test occursin(name, log_text)
+        @test occursin("quadratic", log_text)
+    end
+    # A formulation with `ActivePowerVariable` gives no warning.
+    _, status, log_text, _ =
+        _solve_compact_model(ThermalBasicDispatch, zero_term, :constant)
+    @test status == IOM.ModelBuildStatus.BUILT
+    @test !occursin(warning, log_text)
 end
 
 ################################### Unit Commitment tests ##################################
