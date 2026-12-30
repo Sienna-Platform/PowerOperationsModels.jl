@@ -995,7 +995,7 @@ end
 
 function _built_recurrent_model(template, sys)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
-    _container(model).built_for_recurrent_solves = true
+    IOM.set_built_for_recurrent_solves!(_container(model), true)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     return model
@@ -1089,7 +1089,7 @@ end
         # of the model's own build may free them.
         template, sys = _uc_with_contingency()
         model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
-        _container(model).built_for_recurrent_solves = recurrent
+        IOM.set_built_for_recurrent_solves!(_container(model), recurrent)
         _build_through_initialization!(model, _solve_a_post_contingency_row!)
         @test isfile(IOM.get_initial_conditions_file(model))
         @test _holds_contingency_caches(POM.get_contingency_matrix(_network_model(model)))
