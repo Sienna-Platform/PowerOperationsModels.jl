@@ -308,6 +308,42 @@ end
     end
 end
 
+@testset "An average rate curve is priced as its points and warns one time" begin
+    breakpoints = [10.0, 50.0, 100.0]
+    # The points (10, 100), (50, 400) and (100, 1200): 800 at 75 MW.
+    points = PSY.PiecewisePointCurve([(10.0, 100.0), (50.0, 400.0), (100.0, 1200.0)])
+    value_curves = (
+        (points, 0),
+        (PSY.PiecewiseIncrementalCurve(100.0, breakpoints, [7.5, 16.0]), 0),
+        (PSY.PiecewiseAverageCurve(100.0, breakpoints, [8.0, 12.0]), 1),
+    )
+    fuel_curve(value_curve) = PSY.EnergyInputCurve(
+        value_curve, PSY.MMBtu, 1.0, u"USD" / PSY.MMBtu, PSY.EnergyInputType.FUEL)
+    for F in (ThermalBasicUnitCommitment, ThermalDispatchNoMin),
+        make_curve in (PSY.CostCurve, fuel_curve),
+        (value_curve, n_warnings) in value_curves
+
+        sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
+        unit = get_component(PSY.ThermalStandard, sys, "Solitude")
+        PSY.set_active_power_limits!(unit, (min = 0.1u"SU", max = 1.0u"SU"))
+        PSY.set_operation_cost!(unit, _static_cost(make_curve(value_curve)))
+        model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
+        logs, _ = Test.collect_test_logs(; min_level = Logging.Warn) do
+            mock_construct_device!(model, DeviceModel(ThermalStandard, F))
+        end
+        message = "The cost curve of Solitude gives average rates"
+        @test count(l -> occursin(message, string(l.message)), logs) == n_warnings
+        container = IOM.get_optimization_container(model)
+        jump_model = IOM.get_jump_model(container)
+        p = IOM.get_variable(container, ActivePowerVariable, ThermalStandard)
+        JuMP.fix(p["Solitude", 1], 0.75; force = true)
+        JuMP.set_optimizer(jump_model, HiGHS_optimizer)
+        JuMP.optimize!(jump_model)
+        cost = IOM.get_expression(container, ProductionCostExpression, ThermalStandard)
+        @test JuMP.value(cost["Solitude", 1]) ≈ 800.0
+    end
+end
+
 @testset "A thermal unit whose EnergyInputCurve takes heat prices its heat" begin
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
     unit = first(get_components(PSY.ThermalStandard, sys))

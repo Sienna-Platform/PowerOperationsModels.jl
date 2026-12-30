@@ -189,6 +189,7 @@ _onvar_cost(curve::PSY.CostCurve{<:Union{PSY.LinearCurve, PSY.QuadraticCurve}}) 
     IS.get_constant_term(IS.get_function_data(IS.get_value_curve(curve)))
 _onvar_cost(::PSY.CostCurve{<:PSY.PiecewisePointCurve}) = 0.0
 _onvar_cost(::PSY.CostCurve{<:PSY.PiecewiseIncrementalCurve}) = 0.0
+_onvar_cost(::PSY.CostCurve{<:PSY.PiecewiseAverageCurve}) = 0.0
 _onvar_cost(
     ::PSY.EnergyInputCurve{
         <:Union{
@@ -196,6 +197,7 @@ _onvar_cost(
             PSY.QuadraticCurve,
             PSY.PiecewisePointCurve,
             PSY.PiecewiseIncrementalCurve,
+            PSY.PiecewiseAverageCurve,
         },
     },
 ) = 0.0

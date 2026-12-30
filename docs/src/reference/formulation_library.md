@@ -1136,13 +1136,13 @@ model carries a service model, the sum nets in served regulation reserves
 There are **two** piecewise-linear cost formulations, and which one you get is decided by the
 *shape of the cost data*, not by a flag:
 
-|                    | Lambda (convex combination)                                             | Delta (incremental block offer)                                                                                   |
-|:------------------ |:----------------------------------------------------------------------- |:----------------------------------------------------------------------------------------------------------------- |
-| Triggered by       | `PiecewisePointCurve` — absolute (power, cost) breakpoints              | `PiecewiseIncrementalCurve` / `PiecewiseAverageCurve` — per-segment slopes                                        |
-| Variable           | `PiecewiseLinearCostVariable` (``\lambda \in [0,1]``)                   | `PiecewiseLinearBlockIncrementalOffer` / `…DecrementalOffer` / `PiecewiseLinearBlockCostCurve` (``\delta \ge 0``) |
-| Linking constraint | `PiecewiseLinearCostConstraint`: ``p = \sum_i \lambda_i P_i``           | block-offer constraint: ``p = \sum_k \delta_k + P_1 u``                                                           |
-| Normalization      | `PiecewiseLinearCostNormalizationConstraint`: ``\sum_i \lambda_i = u``  | none                                                                                                              |
-| Segment bounds     | none                                                                    | ``\delta_k \le P_{k+1} - P_k``                                                                                    |
+|                    | Lambda (convex combination)                                                                                                                        | Delta (incremental block offer)                                                                                   |
+|:------------------ |:-------------------------------------------------------------------------------------------------------------------------------------------------- |:----------------------------------------------------------------------------------------------------------------- |
+| Triggered by       | `PiecewisePointCurve` — absolute (power, cost) breakpoints                                                                                         | `PiecewiseIncrementalCurve` / `PiecewiseAverageCurve` — per-segment slopes                                        |
+| Variable           | `PiecewiseLinearCostVariable` (``\lambda \in [0,1]``)                                                                                              | `PiecewiseLinearBlockIncrementalOffer` / `…DecrementalOffer` / `PiecewiseLinearBlockCostCurve` (``\delta \ge 0``) |
+| Linking constraint | `PiecewiseLinearCostConstraint`: ``p = \sum_i \lambda_i P_i``                                                                                      | block-offer constraint: ``p = \sum_k \delta_k + P_1 u``                                                           |
+| Normalization      | `PiecewiseLinearCostNormalizationConstraint`: ``\sum_i \lambda_i = u``                                                                             | none                                                                                                              |
+| Segment bounds     | none                                                                                                                                               | ``\delta_k \le P_{k+1} - P_k``                                                                                    |
 | SOS2               | **only when the signed curve is not convex** (a cost curve that is not convex, or a benefit curve that is not concave): the problem becomes a MILP | **never** — the segment-width bounds enforce ordering, so even a non-convex curve stays an LP                     |
 
 The lambda normalization couples to the commitment status: its right-hand side is `1.0` with no

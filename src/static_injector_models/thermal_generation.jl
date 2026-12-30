@@ -2235,11 +2235,12 @@ function _priced_curve(
         PSY.PiecewiseAverageCurve,
     },
 }
-    data = IOM.get_piecewise_pointcurve_per_system_unit(
-        _point_data(PSY.get_value_curve(curve)), scale)
+    value_curve = PSY.get_value_curve(curve)
     # A curve with only zero costs adds nothing to the model.
-    iszero(PSY.get_y_coords(data)) && return (curve, scale)
+    iszero(PSY.get_y_coords(_point_data(value_curve))) && return (curve, scale)
     name = PSY.get_name(d)
+    data = IOM.get_piecewise_pointcurve_per_system_unit(
+        IOM.get_point_data(name, value_curve), scale)
     slopes = PSY.get_slopes(data)
     if any(slopes .< 0) || !PSY.is_convex(data)
         throw(
