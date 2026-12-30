@@ -534,6 +534,67 @@ end
     POM.close_parameter_store!(store)
 end
 
+@testset "copy_cost_time_series! copies the cost series at the run resolution" begin
+    t0 = Dates.DateTime(2024, 1, 1)
+    function system_with_costs(resolutions)
+        sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"))
+        gen = first(get_components(PSY.ThermalStandard, sys))
+        # Hourly prices start at 101. The prices at each other resolution start at 1.
+        for resolution in resolutions
+            base = resolution == Dates.Hour(1) ? 100.0 : 0.0
+            data = Dict(t0 + Dates.Hour(k) => collect(base .+ (1:24) .+ k) for k in 0:2)
+            PSY.add_time_series!(
+                sys,
+                gen,
+                PSY.Deterministic(;
+                    name = "fuel_cost", data = data, resolution = resolution,
+                    interval = Dates.Hour(1),
+                ),
+            )
+        end
+        # The cost names the 5 minute series.
+        md = only(
+            IS.list_time_series_metadata(
+                gen; name = "fuel_cost", resolution = Dates.Minute(5)),
+        )
+        PSY.set_operation_cost!(
+            gen,
+            PSY.ThermalGenerationCost(
+                PSY.EnergyInputCurve(
+                    PSY.LinearCurve(1.0),
+                    PSY.MMBtu,
+                    IS.get_time_series_key(md),
+                    u"USD" / PSY.MMBtu,
+                    PSY.EnergyInputType.FUEL,
+                ),
+                0.0, 0.0, 0.0,
+            ),
+        )
+        return sys, gen
+    end
+    hourly_run = POM.RunWindows(t0, 2, 12, Dates.Hour(1), Dates.Hour(1))
+
+    sys, gen = system_with_costs((Dates.Hour(1), Dates.Minute(5)))
+    store = POM.ParameterTimeSeriesStore()
+    POM.copy_cost_time_series!(store, sys, hourly_run)
+    copied_md = only(
+        IS.list_time_series_metadata(
+            store.store; owner_id = IS.get_id(gen), name = "fuel_cost",
+        ),
+    )
+    copied = IS.get_time_series(store.store, IS.get_time_series_key(copied_md))
+    @test IS.get_data(copied)[t0] == collect(101.0:112.0)
+    @test IS.get_data(copied)[t0 + Dates.Hour(1)] == collect(102.0:113.0)
+    POM.close_parameter_store!(store)
+
+    # No series at the run resolution.
+    sys, _ = system_with_costs((Dates.Minute(5),))
+    store = POM.ParameterTimeSeriesStore()
+    @test_throws IS.ConflictingInputsError POM.copy_cost_time_series!(
+        store, sys, hourly_run)
+    POM.close_parameter_store!(store)
+end
+
 # Two fuel costs that differ only in features. The cost of `gen` names the one with "y".
 function _two_fuel_costs_system()
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"))

@@ -435,6 +435,37 @@ _rewindows(::IS.TimeSeriesMetadata, ::RunWindows) = false
 _rewindows(::IS.TimeSeriesMetadata{<:IS.Forecast}, windows::RunWindows) =
     windows.horizon_count >= 2
 
+# The row that the model read for the cost `md` of `c`. The model finds a cost series by its
+# name at the resolution of the run. The key of the cost can name another resolution.
+function _run_cost_row(c::PSY.Component, md::IS.TimeSeriesMetadata, windows::RunWindows)
+    IS.get_resolution(md) == windows.resolution && return md
+    name = IS.get_name(md)
+    rows = filter(
+        row -> IS.get_features(row) == IS.get_features(md),
+        IS.list_time_series_metadata(
+            c;
+            time_series_type = IS.get_time_series_type(md),
+            name = name,
+            resolution = windows.resolution,
+        ),
+    )
+    if length(rows) > 1
+        filter!(row -> IS.get_interval(row) == windows.interval, rows)
+    end
+    if length(rows) != 1
+        throw(
+            IS.ConflictingInputsError(
+                "$(summary(c)): the cost names the series \"$name\" at the resolution " *
+                "$(Dates.canonicalize(IS.get_resolution(md))). The run has the resolution " *
+                "$(Dates.canonicalize(windows.resolution)), and the component has " *
+                "$(length(rows)) series \"$name\" of this type to export at that " *
+                "resolution. It must have one.",
+            ),
+        )
+    end
+    return only(rows)
+end
+
 # Where the windows of the cost `md` of `c` come from. A reader selects by the association
 # id: an owner can have forecasts that differ only in features.
 function _cost_source(reader_of, c, md::IS.TimeSeriesMetadata)
@@ -547,7 +578,7 @@ function copy_cost_time_series!(
             (haskey(key_map, original_id) || haskey(forecasts, original_id)) && continue
             md = IS.get_time_series_metadata(c, key)
             if _rewindows(md, windows)
-                forecasts[original_id] = (c, md)
+                forecasts[original_id] = (c, _run_cost_row(c, md, windows))
             else
                 new_key = _add_row!(store, c, IS.get_time_series(c, key))
                 key_map[original_id] = IS.get_association_id(new_key)
