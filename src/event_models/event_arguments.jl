@@ -266,10 +266,16 @@ function _add_outage_offset!(
         targets = _balance_expression_targets(container, B, network_model, d)
         demand = _status_row(status, name, time_steps)
         demand .*= _static_demand(P, d, StaticPowerLoad)
-        for t in time_steps
-            _apply_term_to_targets!(targets, demand[t], 1.0, t)
-            _apply_term_to_targets!(targets, available[name, t], -demand[t], t)
-        end
+        _add_offset_terms!(targets, available, name, demand, time_steps)
+    end
+    return
+end
+
+# Function barrier: the types of the targets and of the arrays are known only at run time.
+function _add_offset_terms!(targets, available, name, demand, time_steps)
+    for t in time_steps
+        _apply_term_to_targets!(targets, demand[t], 1.0, t)
+        _apply_term_to_targets!(targets, available[name, t], -demand[t], t)
     end
     return
 end

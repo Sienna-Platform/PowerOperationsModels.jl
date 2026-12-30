@@ -599,16 +599,6 @@ initial_condition_variable(
     d::PSY.LogicalGenerationUnit,
     ::AbstractLogicalUnitFormulation,
 ) = OnVariable()
-function proportional_cost(
-    cost::PSY.ThermalGenerationCost,
-    ::Type{OnVariable},
-    ::PSY.LogicalGenerationUnit,
-    ::Type{<:AbstractLogicalUnitFormulation},
-)
-    return _onvar_cost(PSY.get_variable_operation_cost(cost)) +
-           PSY.get_constant_term(PSY.get_vom_cost(PSY.get_variable_operation_cost(cost))) +
-           PSY.get_fixed(cost)
-end
 _reads_fuel_cost_parameter(d::PSY.LogicalGenerationUnit) =
     _reads_fuel_cost_parameter(PSY.get_operation_cost(d))
 objective_function_multiplier(

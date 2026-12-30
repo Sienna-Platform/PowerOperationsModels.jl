@@ -483,8 +483,6 @@ function _add_objective_function_parameters!(
         String[PSY.get_name(get_owner(s)) for s in series],
         calc_additional_axes(T, series, model)...,
         get_time_steps(container);
-        sos_variable = SOSStatusVariable.NO_VARIABLE,
-        uses_compact_power = false,
         data_type = _get_expected_time_series_eltype(T),
     )
 

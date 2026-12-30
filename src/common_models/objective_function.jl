@@ -187,20 +187,27 @@ on_cost_rate(
 # energy input.
 _onvar_cost(curve::PSY.CostCurve{<:Union{PSY.LinearCurve, PSY.QuadraticCurve}}) =
     IS.get_constant_term(IS.get_function_data(IS.get_value_curve(curve)))
-_onvar_cost(::PSY.CostCurve{<:PSY.PiecewisePointCurve}) = 0.0
-_onvar_cost(::PSY.CostCurve{<:PSY.PiecewiseIncrementalCurve}) = 0.0
-_onvar_cost(::PSY.CostCurve{<:PSY.PiecewiseAverageCurve}) = 0.0
 _onvar_cost(
-    ::PSY.EnergyInputCurve{
+    ::PSY.CostCurve{
         <:Union{
-            PSY.LinearCurve,
-            PSY.QuadraticCurve,
             PSY.PiecewisePointCurve,
             PSY.PiecewiseIncrementalCurve,
             PSY.PiecewiseAverageCurve,
         },
     },
 ) = 0.0
+_onvar_cost(::PSY.EnergyInputCurve) = 0.0
+
+function proportional_cost(
+    cost::Union{PSY.ThermalGenerationCost, PSY.LoadCost},
+    ::Type{OnVariable},
+    ::PSY.Component,
+    ::Type{<:AbstractDeviceFormulation},
+)
+    curve = PSY.get_variable_operation_cost(cost)
+    return _onvar_cost(curve) + PSY.get_constant_term(PSY.get_vom_cost(curve)) +
+           PSY.get_fixed(cost)
+end
 
 _ramp_slack_cost_expression(::Type{<:PSY.ThermalGen}) = FixedCostExpression
 _ramp_slack_cost_expression(::Type{<:PSY.HydroGen}) = ProductionCostExpression
@@ -307,15 +314,14 @@ end
 
 # A plain time series PWL CostCurve is a curve of blocks. The parameter step rejects the
 # formulations that this sense does not support.
-cost_sense(cost::PSY.OperationalCost, ::PSY.ProductionVariableCostCurve) =
-    _direct_sense(cost)
+cost_sense(::PSY.OperationalCost, ::PSY.ProductionVariableCostCurve) =
+    IOM.DirectCostSense()
+# Only an `EnergyInputCurve` has an input at zero output.
+cost_sense(::PSY.HydroGenerationCost, ::PSY.EnergyInputCurve) = HydroCostSense()
 cost_sense(
     ::PSY.OperationalCost,
     ::PSY.CostCurve{<:PSY.TimeSeriesPiecewiseIncrementalCurve},
 ) = CostCurveSense()
-
-_direct_sense(::PSY.OperationalCost) = IOM.DirectCostSense()
-_direct_sense(::PSY.HydroGenerationCost) = HydroCostSense()
 
 # The VOM cost of one system base unit of power for one hour.
 # `scale` is the system base power in the power units of `curve`.

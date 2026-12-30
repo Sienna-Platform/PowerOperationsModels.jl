@@ -133,10 +133,6 @@ initial_condition_variable(::InitialTimeDurationOff, d::PSY.ThermalGen, ::Abstra
 
 ########################Objective Function##################################################
 # TODO: Decide what is the cost for OnVariable, if fixed or constant term in variable
-function proportional_cost(cost::PSY.ThermalGenerationCost, ::Type{OnVariable}, ::PSY.ThermalGen, ::Type{<:AbstractThermalFormulation})
-    return _onvar_cost(PSY.get_variable_operation_cost(cost)) + PSY.get_constant_term(PSY.get_vom_cost(PSY.get_variable_operation_cost(cost))) + PSY.get_fixed(cost)
-end
-
 # Only a time-series-backed `EnergyInputCurve` reads `FuelCostParameter`, so only its unit gets a row.
 _reads_fuel_cost_parameter(d::PSY.ThermalGen) =
     _reads_fuel_cost_parameter(PSY.get_operation_cost(d))
@@ -145,9 +141,6 @@ _reads_fuel_cost_parameter(cost::PSY.ThermalGenerationCost) =
 _reads_fuel_cost_parameter(curve::PSY.EnergyInputCurve) = IS.is_time_series_backed(curve)
 _reads_fuel_cost_parameter(::PSY.ProductionVariableCostCurve) = false
 _reads_fuel_cost_parameter(::PSY.OperationalCost) = false
-
-# MarketBidCost (static + time-series) on/off costs are generic: see
-# common_models/market_bid_overrides.jl and `on_cost_rate`.
 
 objective_function_multiplier(::Type{<:VariableType}, ::Type{<:AbstractThermalFormulation})=OBJECTIVE_FUNCTION_POSITIVE
 
@@ -2217,10 +2210,6 @@ function zero_output_value(data::PSY.PiecewiseLinearData)
     return first(PSY.get_y_coords(data)) - first(PSY.get_slopes(data)) * x_first
 end
 
-# An incremental or average rate curve is priced as its points.
-_point_data(curve::PSY.PiecewisePointCurve) = PSY.get_function_data(curve)
-_point_data(curve) = PSY.get_function_data(IS.InputOutputCurve(curve))
-
 # `ThermalDispatchNoMin` lets the power reach zero, so its point curve starts at zero output.
 # It cannot use SOS2: the curve must be convex and must not decrease.
 function _priced_curve(
@@ -2235,12 +2224,13 @@ function _priced_curve(
         PSY.PiecewiseAverageCurve,
     },
 }
-    value_curve = PSY.get_value_curve(curve)
-    # A curve with only zero costs adds nothing to the model.
-    iszero(PSY.get_y_coords(_point_data(value_curve))) && return (curve, scale)
     name = PSY.get_name(d)
-    data = IOM.get_piecewise_pointcurve_per_system_unit(
-        IOM.get_point_data(name, value_curve), scale)
+    points = IOM.get_point_data(name, PSY.get_value_curve(curve))
+    # A curve with only zero costs adds nothing to the model. An average rate curve goes on
+    # as points, so that it warns one time only.
+    iszero(PSY.get_y_coords(points)) &&
+        return (create_temporary_cost_function_in_system_per_unit(curve, points), 1.0)
+    data = IOM.get_piecewise_pointcurve_per_system_unit(points, scale)
     slopes = PSY.get_slopes(data)
     if any(slopes .< 0) || !PSY.is_convex(data)
         throw(

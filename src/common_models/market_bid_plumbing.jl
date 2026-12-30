@@ -139,9 +139,6 @@ _has_ts_cost_curve(::PSY.StaticInjection, cost::PSY.StorageCost) =
 _is_ts_pwl_curve(::PSY.CostCurve{<:PSY.TimeSeriesPiecewiseIncrementalCurve}) = true
 _is_ts_pwl_curve(::IS.ProductionVariableCostCurve) = false
 
-_has_offer_curve_cost(device::IS.InfrastructureSystemsComponent) =
-    _has_market_bid_cost(device) || _has_import_export_cost(device)
-
 # With the static/TS type split, time-series parameters are determined by cost type:
 # TS cost types always have time-series parameters; static types never do.
 _has_parameter_time_series(device::PSY.StaticInjection) =

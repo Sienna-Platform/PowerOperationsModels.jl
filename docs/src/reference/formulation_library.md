@@ -1133,12 +1133,12 @@ model carries a service model, the sum nets in served regulation reserves
 
 ## [Piecewise-linear cost](@id pwl_cost)
 
-There are **two** piecewise-linear cost formulations, and which one you get is decided by the
-*shape of the cost data*, not by a flag:
+There are **two** piecewise-linear cost formulations. The *role of the curve* selects one, not
+only its shape:
 
 |                    | Lambda (convex combination)                                                                                                                        | Delta (incremental block offer)                                                                                   |
 |:------------------ |:-------------------------------------------------------------------------------------------------------------------------------------------------- |:----------------------------------------------------------------------------------------------------------------- |
-| Triggered by       | `PiecewisePointCurve` — absolute (power, cost) breakpoints                                                                                         | `PiecewiseIncrementalCurve` / `PiecewiseAverageCurve` — per-segment slopes                                        |
+| Triggered by       | Point, incremental and average rate curves of a cost                                                                                               | Offers, demand curves and time series `CostCurve`s                                                                |
 | Variable           | `PiecewiseLinearCostVariable` (``\lambda \in [0,1]``)                                                                                              | `PiecewiseLinearBlockIncrementalOffer` / `…DecrementalOffer` / `PiecewiseLinearBlockCostCurve` (``\delta \ge 0``) |
 | Linking constraint | `PiecewiseLinearCostConstraint`: ``p = \sum_i \lambda_i P_i``                                                                                      | block-offer constraint: ``p = \sum_k \delta_k + P_1 u``                                                           |
 | Normalization      | `PiecewiseLinearCostNormalizationConstraint`: ``\sum_i \lambda_i = u``                                                                             | none                                                                                                              |
@@ -1177,7 +1177,7 @@ A dispatch formulation that keeps the unit on is then infeasible, for example wh
 Some models have no offset for the start of the curve:
 
   - A storage offer must start at zero. Any other start is an `ArgumentError`.
-  - `ThermalDispatchNoMin` ignores ``P_{min}``, so power can reach zero. A market offer or a plain time series `CostCurve` must start at zero. A static `PiecewisePointCurve` that
+  - `ThermalDispatchNoMin` ignores ``P_{min}``, so power can reach zero. A market offer or a plain time series `CostCurve` must start at zero. A static point, incremental or average rate curve that
     starts above zero is extended to zero with a warning, and the build fails if the cost at zero is
     negative.
 

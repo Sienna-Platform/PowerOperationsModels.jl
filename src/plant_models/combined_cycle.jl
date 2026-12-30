@@ -561,7 +561,6 @@ function commitment_term(
         get_formulation(devices_template[nameof(D)]),
         device,
         t;
-        on_var_type = typeof(get_default_on_variable(device)),
         commitment_first = true,
     )
 end
@@ -600,8 +599,7 @@ function exhaust_on_status(
         container,
         get_formulation(devices_template[nameof(D)]),
         ct,
-        t;
-        on_var_type = typeof(get_default_on_variable(ct)),
+        t,
     )
 end
 

@@ -138,8 +138,7 @@ end
 
 """
 Thermal generators and logical generation units get the full constituent decomposition.
-Constituent expressions auto-propagate into `ProductionCostExpression` (see IOM
-`_propagate_to_production_cost!`),
+Constituent expressions auto-propagate into `ProductionCostExpression`,
 so we register the aggregate as well as the parts. `FuelConsumptionExpression` is added
 for the devices whose `EnergyInputCurve` takes `FUEL`, and `HeatConsumptionExpression` with
 `HeatCostExpression` for those that take `HEAT`.
@@ -224,8 +223,7 @@ end
 """
 Cost-expression container for reserve services, e.g. `ProductionCostExpression` for an
 operating reserve demand curve: one dense `(service_name, time)` container per service type,
-the same shape as the device `ProductionCostExpression`. The IOM PWL cost driver writes to
-it through `add_cost_to_expression!(container, ProductionCostExpression, cost, C, name, t)`.
+the same shape as the device `ProductionCostExpression`.
 """
 function add_expressions!(
     container::OptimizationContainer,

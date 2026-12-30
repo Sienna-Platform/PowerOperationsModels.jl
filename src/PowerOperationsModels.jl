@@ -161,8 +161,6 @@ import InfrastructureOptimizationModels:
     objective_function_multiplier,
     has_service_model,
     get_pwl_anchor_points,
-    get_pwl_offset_multipliers,
-    has_pwl_offset,
     pwl_offset_kind,
     PWLOffsetKind,
     NoPWLOffset,
@@ -225,8 +223,7 @@ import InfrastructureOptimizationModels:
     StartupCostParameter,
     ShutdownCostParameter
 
-# Note: add_feedforward_arguments!, add_feedforward_constraints!,
-# get_default_on_variable, get_default_off_variable are defined in POM, not IOM
+# Note: add_feedforward_arguments! and add_feedforward_constraints! are defined in POM
 # Note: ABSOLUTE_TOLERANCE is defined in POM's definitions.jl
 # Note: TimeDurationOn and TimeDurationOff are defined in POM, not IOM
 

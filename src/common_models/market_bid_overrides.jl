@@ -64,13 +64,12 @@ _consider_parameter(
 ) where {T, D} = has_container_key(container, OnVariable, T)
 
 _consider_parameter(
-    ::Type{<:AbstractPiecewiseLinearSlopeParameter},
-    ::OptimizationContainer,
-    ::DeviceModel{T, D},
-) where {T, D} = true
-
-_consider_parameter(
-    ::Type{<:AbstractPiecewiseLinearBreakpointParameter},
+    ::Type{
+        <:Union{
+            AbstractPiecewiseLinearSlopeParameter,
+            AbstractPiecewiseLinearBreakpointParameter,
+        },
+    },
     ::OptimizationContainer,
     ::DeviceModel{T, D},
 ) where {T, D} = true

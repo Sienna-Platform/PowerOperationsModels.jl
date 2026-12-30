@@ -329,18 +329,25 @@ function _add_constant_power_factor_contribution!(
         name = PSY.get_name(d)
         if _has_constant_reactive_power(d, W, names_with_series)
             q = _constant_reactive_power(d, W)
-            status_row = _status_row(status, name, time_steps)
-            available = _outage_availability(container, d, time_steps)
-            for t in time_steps
-                add_proportional_to_jump_expression!(
-                    reactive[name, t], available[t], status_row[t] * q)
-            end
+            _add_constant_q!(
+                reactive, name, time_steps,
+                _outage_availability(container, d, time_steps),
+                _status_row(status, name, time_steps), q)
             continue
         end
         ratio = _load_reactive_to_active_ratio(d)
         for t in time_steps
             add_proportional_to_jump_expression!(reactive[name, t], active[name, t], ratio)
         end
+    end
+    return
+end
+
+# Function barrier: the containers give the arrays with abstract types.
+function _add_constant_q!(reactive, name, time_steps, available, status_row, q::Float64)
+    for t in time_steps
+        add_proportional_to_jump_expression!(
+            reactive[name, t], available[t], status_row[t] * q)
     end
     return
 end
@@ -1073,17 +1080,6 @@ function add_to_objective_function!(
     add_variable_cost!(container, ActivePowerVariable, priced, U)
     add_proportional_cost!(container, OnVariable, devices, U)
     return
-end
-
-function proportional_cost(
-    cost::PSY.LoadCost,
-    ::Type{OnVariable},
-    ::PSY.ControllableLoad,
-    ::Type{PowerLoadInterruption},
-)
-    return _onvar_cost(PSY.get_variable_operation_cost(cost)) +
-           PSY.get_constant_term(PSY.get_vom_cost(PSY.get_variable_operation_cost(cost))) +
-           PSY.get_fixed(cost)
 end
 
 ########## PowerLoadShift Formulation Costs ###############
