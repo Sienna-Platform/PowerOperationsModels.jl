@@ -284,21 +284,6 @@ get_pwl_priced_variable(
     ::Type{<:Union{StepwiseCostReserve, GroupStepwiseCostReserve}},
 ) = ServiceRequirementVariable
 
-"""
-    get_pwl_anchor_points(container, component, ::Type{U}) -> Vector{Float64}
-
-Power that the first breakpoint of the offer curve is measured from, for each time step.
-It is zero, or the minimum power for `PowerAboveMinimumVariable`, which holds only the
-output above the minimum.
-"""
-function get_pwl_anchor_points(
-    container::OptimizationContainer,
-    ::PSY.Component,
-    ::Type{<:VariableType},
-)::Vector{Float64}
-    return zeros(length(get_time_steps(container)))
-end
-
 function get_pwl_anchor_points(
     container::OptimizationContainer,
     component::PSY.Component,
