@@ -292,7 +292,7 @@ end
     @test Set(axes(IOM.get_multiplier_array(param_container))[1]) ==
           Set(["Reserve1", "Reserve11"])
 
-    # Both services resolve to that single row through the name -> uuid map.
+    # Both services resolve to that single row through the name -> series key map.
     vals1 = jump_value.(IOM.get_parameter_column_refs(param_container, "Reserve1"))
     vals11 = jump_value.(IOM.get_parameter_column_refs(param_container, "Reserve11"))
     @test vals1 == vals11
