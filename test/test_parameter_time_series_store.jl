@@ -604,6 +604,55 @@ end
           (Dates.Minute(5), collect(1.0:24.0))
 end
 
+@testset "copy_cost_time_series! copies the cost series at the run interval" begin
+    t0 = Dates.DateTime(2024, 1, 1)
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"))
+    gen = first(get_components(PSY.ThermalStandard, sys))
+    # The 24 h forecast has the price 100. The 1 h forecast, which the cost names, has 1.
+    for (price, interval, count) in
+        ((100.0, Dates.Hour(24), 2), (1.0, Dates.Hour(1), 25))
+        data = Dict(t0 + (k - 1) * interval => fill(price, 24) for k in 1:count)
+        PSY.add_time_series!(
+            sys,
+            gen,
+            PSY.Deterministic(;
+                name = "fuel_cost", data = data, resolution = Dates.Hour(1),
+                interval = interval,
+            ),
+        )
+    end
+    md = only(
+        filter(
+            m -> IS.get_interval(m) == Dates.Hour(1),
+            IS.list_time_series_metadata(gen; name = "fuel_cost"),
+        ),
+    )
+    PSY.set_operation_cost!(
+        gen,
+        PSY.ThermalGenerationCost(
+            PSY.EnergyInputCurve(
+                PSY.LinearCurve(1.0),
+                PSY.MMBtu,
+                IS.get_time_series_key(md),
+                u"USD" / PSY.MMBtu,
+                PSY.EnergyInputType.FUEL,
+            ),
+            0.0, 0.0, 0.0,
+        ),
+    )
+    store = POM.ParameterTimeSeriesStore()
+    POM.copy_cost_time_series!(
+        store, sys, POM.RunWindows(t0, 2, 24, Dates.Hour(1), Dates.Hour(24)))
+    row = only(
+        IS.list_time_series_metadata(
+            store.store; owner_id = IS.get_id(gen), name = "fuel_cost",
+        ),
+    )
+    copied = IS.get_time_series(store.store, IS.get_time_series_key(row))
+    @test IS.get_data(copied)[t0] == fill(100.0, 24)
+    POM.close_parameter_store!(store)
+end
+
 # Two fuel costs that differ only in features. The cost of `gen` names the one with "y".
 function _two_fuel_costs_system()
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"))

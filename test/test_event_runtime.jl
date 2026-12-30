@@ -98,6 +98,24 @@ end
           resolution
 end
 
+@testset "Time to recover reads the outage profile at the container resolution" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
+    thermal = first(PSY.get_components(PSY.ThermalStandard, sys))
+    outage = attach_fixed_forced_outage!(sys, thermal; outage_profile = [0.0, 1.0, 0.0])
+    t0 = PSY.get_forecast_initial_timestamp(sys)
+    PSY.add_time_series!(
+        sys,
+        outage,
+        PSY.SingleTimeSeries(;
+            name = "outage_profile",
+            data = TimeSeries.TimeArray(
+                range(t0; length = 36, step = Minute(5)), zeros(36)),
+        ),
+    )
+    container = build_test_container(sys, 1:1)
+    @test time_to_recover(container, outage, fixed_outage_event(), t0) == Hour(1)
+end
+
 @testset "Geometric outage occurrence is a Bernoulli draw on the rng" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
     thermal = first(PSY.get_components(PSY.ThermalStandard, sys))

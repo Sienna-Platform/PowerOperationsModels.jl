@@ -435,14 +435,18 @@ _rewindows(::IS.TimeSeriesMetadata, ::RunWindows) = false
 _rewindows(::IS.TimeSeriesMetadata{<:IS.Forecast}, windows::RunWindows) =
     windows.horizon_count >= 2
 
-# The rows that the export can read the windows of the cost `md` of `c` from. The model
-# finds a cost series by its name at the resolution of the run, with any features, and the
-# key of the cost can name another resolution. The result is not one row for a cost that is
-# not a forecast, and for a cost that the model cannot read, such as the cost of a component
-# that is not in the model.
+# The rows that the export can read the windows of the cost `md` of `c` from. It selects by
+# the name of the key at the resolution of the run, with any features, then by the interval
+# of the run. The key can name another resolution or interval. Static series and a fuel name
+# of the DeviceModel are not covered. The result is not one row for a cost that is not a
+# forecast, and for a cost that the model cannot read, such as the cost of a component that
+# is not in the model.
 function _run_cost_rows(c::PSY.Component, md::IS.TimeSeriesMetadata, windows::RunWindows)
     _rewindows(md, windows) || return IS.TimeSeriesMetadata[]
-    IS.get_resolution(md) == windows.resolution && return IS.TimeSeriesMetadata[md]
+    same_resolution = IS.get_resolution(md) == windows.resolution
+    if same_resolution && IS.get_interval(md) == windows.interval
+        return IS.TimeSeriesMetadata[md]
+    end
     rows = IS.list_time_series_metadata(
         c;
         time_series_type = IS.get_time_series_type(md),
@@ -451,6 +455,10 @@ function _run_cost_rows(c::PSY.Component, md::IS.TimeSeriesMetadata, windows::Ru
     )
     if length(rows) > 1
         filter!(row -> IS.get_interval(row) == windows.interval, rows)
+    end
+    # A single window has a zero interval, so no row can have the interval of the run.
+    if length(rows) != 1 && same_resolution
+        return IS.TimeSeriesMetadata[md]
     end
     return rows
 end

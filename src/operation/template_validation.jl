@@ -1609,7 +1609,7 @@ function _check_mapped_event_series(
 end
 
 # The grid of the series of all owners, because one reader holds them all. The model reads
-# at its initial time plus a whole number of steps.
+# at its initial time plus a whole number of steps, and needs a value at the first one.
 function _check_event_series_grid(
     sys::PSY.System,
     name::String,
@@ -1638,12 +1638,13 @@ function _check_event_series_grid(
     end
     start = first(only(grids))
     offset = Dates.Millisecond(initial_time - start) % Dates.Millisecond(resolution)
-    if !iszero(offset)
+    if start > initial_time || !iszero(offset)
         throw(
             IS.ConflictingInputsError(
                 "The event series \"$name\" starts at $start with the resolution " *
-                "$(Dates.canonicalize(resolution)), so it has no value at the times that " *
-                "the emulation model reads from $initial_time.",
+                "$(Dates.canonicalize(resolution)). The emulation model reads from " *
+                "$initial_time. The series must start at that time, or a whole number " *
+                "of steps before it.",
             ),
         )
     end

@@ -307,6 +307,8 @@ end
     # The model reads at whole steps from its initial time.
     @test isnothing(check_grid(t0 + 2 * resolution))
     @test_throws IS.ConflictingInputsError check_grid(t0 + Dates.Minute(1))
+    # A series that starts after the model has no value at the first step.
+    @test_throws IS.ConflictingInputsError check_grid(t0 - resolution)
 
     # An outage that the model does not apply can have the series at another resolution.
     unmapped = PSY.FixedForcedOutage(; outage_status = 0.0)
@@ -327,6 +329,50 @@ end
     PSY.add_time_series!(sys, alta, series(resolution, 8);
         features = Dict{String, Any}("scenario" => "b"))
     @test_throws IS.ConflictingInputsError check_mapped()
+end
+
+@testset "An emulation model needs the event series at its resolution" begin
+    function build_emulation(step)
+        sys = deepcopy(
+            PSB.build_system(
+                PSB.PSITestSystems, "c_sys5_uc"; add_single_time_series = true),
+        )
+        outage = PSY.FixedForcedOutage(; outage_status = 0.0)
+        PSY.add_supplemental_attribute!(
+            sys, PSY.get_component(PSY.ThermalStandard, sys, "Alta"), outage)
+        t0 = Dates.DateTime(2024, 1, 1)
+        PSY.add_time_series!(
+            sys,
+            outage,
+            PSY.SingleTimeSeries(;
+                name = "outage_profile",
+                data = TimeSeries.TimeArray(
+                    range(t0; length = 48, step = step), zeros(48)),
+            ),
+        )
+        template = PowerOperationsProblemTemplate(CopperPlateNetwork)
+        set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
+        set_device_model!(template, PowerLoad, StaticPowerLoad)
+        em = fixed_outage_event()
+        set_event_model!(template, em)
+        fill_event_model!(em, sys)
+        model = EmulationModel(
+            template,
+            sys;
+            resolution = Dates.Hour(1),
+            optimizer = HiGHS_optimizer,
+            initialize_model = false,
+        )
+        return build!(
+            model;
+            executions = 4,
+            console_level = Logging.AboveMaxLevel,
+            output_dir = mktempdir(; cleanup = true),
+        )
+    end
+
+    @test build_emulation(Dates.Minute(5)) == IOM.ModelBuildStatus.FAILED
+    @test build_emulation(Dates.Hour(1)) == IOM.ModelBuildStatus.BUILT
 end
 
 @testset "Events excluded from initialization problem" begin

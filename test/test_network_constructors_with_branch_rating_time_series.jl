@@ -773,7 +773,7 @@ end
 
 @testset "Branches sharing one rating forecast share a parameter row" begin
     # Bulk `add_time_series!` stores one array for both lines, so both resolve to the same
-    # UUID. The UUID parameter axis must dedupe or JuMP rejects the repeated axis element.
+    # series key. The series key axis must dedupe or JuMP rejects the repeated axis element.
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     line_a = get_component(ACTransmission, sys, "1")
     line_b = get_component(ACTransmission, sys, "2")
