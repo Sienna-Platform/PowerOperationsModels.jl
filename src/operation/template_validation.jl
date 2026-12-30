@@ -1558,94 +1558,42 @@ function _build_device_model_events!(template::PowerOperationsProblemTemplate)
     return
 end
 
-# A simulation reads the event series through the readers of the emulation model. A reader
-# holds every `SingleTimeSeries` of one name at the resolution of the model, of all owners.
-# It needs one time grid, and it cannot select one of two series of an owner.
+# A simulation reads the event series through the readers of the emulation model, so the
+# build makes the first read of each series. The reader throws for a series that is not at
+# the resolution of the model, that is not on one time grid with the series of the same name
+# of all other owners, that has no value at the initial time, or that is one of two series
+# of the event.
 _check_event_series(::IOM.AbstractOptimizationModel) = nothing
 
 function _check_event_series(model::EmulationModel)
+    container = get_optimization_container(model)
     sys = get_system(model)
-    resolution = get_resolution(get_settings(model))
-    names = Set{String}()
-    for event_model in get_event_models(get_template(model)),
-        key in sort!(collect(keys(event_model.timeseries_mapping)))
-
-        _has_timeseries_name(event_model, key) || continue
-        name = _timeseries_name(event_model, key)
-        _check_mapped_event_series(sys, event_model, name, resolution)
-        push!(names, name)
-    end
     initial_time = get_initial_time(get_settings(model))
-    for name in sort!(collect(names))
-        _check_event_series_grid(sys, name, resolution, initial_time)
-    end
-    return
-end
-
-# Each event that the model applies needs one series `name` at `resolution`.
-function _check_mapped_event_series(
-    sys::PSY.System,
-    event_model::EventModel,
-    name::String,
-    resolution::Dates.Period,
-)
-    mapped = get_attribute_device_map(event_model)
-    for event in PSY.get_supplemental_attributes(get_event_type(event_model), sys)
-        haskey(mapped, IS.get_id(event)) || continue
-        rows = IS.list_time_series_metadata(
-            event; time_series_type = IS.SingleTimeSeries, name = name)
-        count(md -> IS.get_resolution(md) == resolution, rows) == 1 && continue
-        stored = Dates.canonicalize.(IS.get_resolution.(rows))
-        throw(
-            IS.ConflictingInputsError(
-                "$(summary(event)): the emulation model reads the event series " *
-                "\"$name\" at the resolution $(Dates.canonicalize(resolution)). The " *
-                "event must have one series of this name at that resolution. The " *
-                "resolutions of its series \"$name\": $(join(stored, ", ")).",
-            ),
+    for event_model in get_event_models(get_template(model))
+        mapped = get_attribute_device_map(event_model)
+        events = filter!(
+            event -> haskey(mapped, IS.get_id(event)),
+            collect(PSY.get_supplemental_attributes(get_event_type(event_model), sys)),
         )
-    end
-    return
-end
-
-# The grid of the series of all owners, because one reader holds them all. The model reads
-# at its initial time plus a whole number of steps.
-function _check_event_series_grid(
-    sys::PSY.System,
-    name::String,
-    resolution::Dates.Period,
-    initial_time::Dates.DateTime,
-)
-    rows = IS.list_time_series_metadata(
-        sys;
-        time_series_type = IS.SingleTimeSeries,
-        name = name,
-        resolution = resolution,
-    )
-    grids =
-        sort!(unique!([(IS.get_initial_timestamp(md), IS.get_length(md)) for md in rows]))
-    isempty(grids) && return
-    if length(grids) > 1
-        found = ["$len steps from $start" for (start, len) in grids]
-        throw(
-            IS.ConflictingInputsError(
-                "The event series \"$name\" must have one initial timestamp and one " *
-                "length at the resolution $(Dates.canonicalize(resolution)), for all the " *
-                "components and outages that have a series of this name. Found: " *
-                "$(join(found, "; ")).",
-            ),
-        )
-    end
-    start = first(only(grids))
-    offset = Dates.Millisecond(initial_time - start) % Dates.Millisecond(resolution)
-    if !iszero(offset)
-        throw(
-            IS.ConflictingInputsError(
-                "The event series \"$name\" starts at $start with the resolution " *
-                "$(Dates.canonicalize(resolution)), so it has no value at the times that " *
-                "the emulation model reads from $initial_time.",
-            ),
-        )
+        for key in sort!(collect(keys(event_model.timeseries_mapping)))
+            _has_timeseries_name(event_model, key) || continue
+            name = _timeseries_name(event_model, key)
+            for event in events
+                try
+                    _event_value_at(container, event, name, initial_time)
+                catch e
+                    throw(
+                        IS.ConflictingInputsError(
+                            "$(summary(event)): the emulation model cannot read the " *
+                            "event series \"$name\" at its initial time $initial_time " *
+                            "and its resolution " *
+                            "$(Dates.canonicalize(get_resolution(get_settings(model)))): " *
+                            sprint(showerror, e),
+                        ),
+                    )
+                end
+            end
+        end
     end
     return
 end

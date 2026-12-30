@@ -442,17 +442,19 @@ _rewindows(::IS.TimeSeriesMetadata{<:IS.Forecast}, windows::RunWindows) =
 # that is not in the model.
 function _run_cost_rows(c::PSY.Component, md::IS.TimeSeriesMetadata, windows::RunWindows)
     _rewindows(md, windows) || return IS.TimeSeriesMetadata[]
-    IS.get_resolution(md) == windows.resolution && return IS.TimeSeriesMetadata[md]
     rows = IS.list_time_series_metadata(
         c;
         time_series_type = IS.get_time_series_type(md),
         name = IS.get_name(md),
         resolution = windows.resolution,
     )
-    if length(rows) > 1
-        filter!(row -> IS.get_interval(row) == windows.interval, rows)
-    end
-    return rows
+    at_interval = filter(row -> IS.get_interval(row) == windows.interval, rows)
+    candidates = isempty(at_interval) ? rows : at_interval
+    # The key selects between rows that differ only in features.
+    id = IS.get_association_id(md)
+    any(row -> IS.get_association_id(row) == id, candidates) &&
+        return IS.TimeSeriesMetadata[md]
+    return candidates
 end
 
 # Where the windows of the cost `md` of `c` come from. A reader selects by the association

@@ -602,6 +602,40 @@ end
     # of the key is copied as it is.
     @test exported_cost(system_with_costs((Dates.Minute(5),))...) ==
           (Dates.Minute(5), collect(1.0:24.0))
+
+    # Hourly prices at two intervals, and the cost names the series at the other interval:
+    # the export reads the series at the interval of the run.
+    sys, gen = system_with_costs(both)
+    PSY.add_time_series!(
+        sys,
+        gen,
+        PSY.Deterministic(;
+            name = "fuel_cost",
+            data = Dict(t0 + Dates.Hour(2 * k) => collect(200.0 .+ (1:24)) for k in 0:2),
+            resolution = Dates.Hour(1),
+            interval = Dates.Hour(2),
+        ),
+    )
+    md = only(
+        filter!(
+            row -> IS.get_interval(row) == Dates.Hour(2),
+            IS.list_time_series_metadata(gen; name = "fuel_cost"),
+        ),
+    )
+    PSY.set_operation_cost!(
+        gen,
+        PSY.ThermalGenerationCost(
+            PSY.EnergyInputCurve(
+                PSY.LinearCurve(1.0),
+                PSY.MMBtu,
+                IS.get_time_series_key(md),
+                u"USD" / PSY.MMBtu,
+                PSY.EnergyInputType.FUEL,
+            ),
+            0.0, 0.0, 0.0,
+        ),
+    )
+    @test exported_cost(sys, gen) == (Dates.Hour(1), collect(101.0:112.0))
 end
 
 # Two fuel costs that differ only in features. The cost of `gen` names the one with "y".

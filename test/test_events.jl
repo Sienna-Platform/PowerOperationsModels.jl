@@ -283,50 +283,78 @@ end
           IOM.ModelBuildStatus.FAILED
 end
 
-@testset "Event series must be at the emulation resolution, on one grid" begin
-    sys = PSB.build_system(PSB.PSITestSystems, "c_sys5_uc"; force_build = true)
-    thermal(name) = PSY.get_component(PSY.ThermalStandard, sys, name)
-    resolution = first(PSY.get_time_series_resolutions(sys))
-    t0 = PSY.get_forecast_initial_timestamp(sys)
+@testset "An emulation build reads each event series at the initial time" begin
     name = "outage_profile"
-    series(res, len) = PSY.SingleTimeSeries(;
-        name = name,
-        data = TimeSeries.TimeArray(range(t0; length = len, step = res), zeros(len)),
-    )
-    em = fixed_outage_event()
-    check_mapped(res = resolution) =
-        POM._check_mapped_event_series(sys, em, name, res)
-    check_grid(initial_time = t0) =
-        POM._check_event_series_grid(sys, name, resolution, initial_time)
+    # `setup!(sys, t0, resolution, series)` adds to the system before the event model maps
+    # the outages; the function that it returns adds after.
+    function check(setup! = (_...) -> Returns(nothing))
+        sys = PSB.build_system(
+            PSB.PSITestSystems, "c_sys5_uc"; add_single_time_series = true)
+        resolution = first(PSY.get_time_series_resolutions(sys))
+        load = first(PSY.get_components(PSY.PowerLoad, sys))
+        t0 = first(
+            PSY.get_time_series_timestamps(
+                PSY.SingleTimeSeries, load, "max_active_power"),
+        )
+        series(start, res, len) = PSY.SingleTimeSeries(;
+            name = name,
+            data = TimeSeries.TimeArray(range(start; length = len, step = res), zeros(len)),
+        )
+        after_mapping! = setup!(sys, t0, resolution, series)
+        template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetwork))
+        em = fixed_outage_event()
+        set_event_model!(template, em)
+        fill_event_model!(em, sys)
+        after_mapping!()
+        model = EmulationModel(template, sys; optimizer = HiGHS_optimizer)
+        return POM._check_event_series(model)
+    end
+    thermal(sys, name) = PSY.get_component(PSY.ThermalStandard, sys, name)
+    function outage!(sys, device, ts; kwargs...)
+        outage = PSY.FixedForcedOutage(; outage_status = 0.0)
+        PSY.add_supplemental_attribute!(sys, thermal(sys, device), outage)
+        PSY.add_time_series!(sys, outage, ts; kwargs...)
+        return outage
+    end
 
-    alta = attach_fixed_forced_outage!(sys, thermal("Alta"); outage_profile = zeros(8))
-    fill_event_model!(em, sys)
-    @test isnothing(check_mapped())
-    @test isnothing(check_grid())
-    @test_throws IS.ConflictingInputsError check_mapped(resolution / 2)
-    # The model reads at whole steps from its initial time.
-    @test isnothing(check_grid(t0 + 2 * resolution))
-    @test_throws IS.ConflictingInputsError check_grid(t0 + Dates.Minute(1))
-
+    @test isnothing(check() do sys, t0, res, series
+        outage!(sys, "Alta", series(t0, res, 8))
+        return Returns(nothing)
+    end)
     # An outage that the model does not apply can have the series at another resolution.
-    unmapped = PSY.FixedForcedOutage(; outage_status = 0.0)
-    PSY.add_supplemental_attribute!(sys, thermal("Brighton"), unmapped)
-    PSY.add_time_series!(sys, unmapped, series(resolution / 2, 16))
-    @test isnothing(check_mapped())
-    @test isnothing(check_grid())
-
-    # The reader holds the series of all owners, also of another contingency type.
-    other = PSY.GeometricDistributionForcedOutage(;
-        mean_time_to_recovery = 1.0, outage_transition_probability = 0.1)
-    PSY.add_supplemental_attribute!(sys, thermal("Park City"), other)
-    PSY.add_time_series!(sys, other, series(resolution, 6))
-    @test isnothing(check_mapped())
-    @test_throws IS.ConflictingInputsError check_grid()
-
-    # Two series of one event that differ only in features.
-    PSY.add_time_series!(sys, alta, series(resolution, 8);
-        features = Dict{String, Any}("scenario" => "b"))
-    @test_throws IS.ConflictingInputsError check_mapped()
+    @test isnothing(check() do sys, t0, res, series
+        outage!(sys, "Alta", series(t0, res, 8))
+        return () -> outage!(sys, "Brighton", series(t0, res / 2, 16))
+    end)
+    @testset "$case" for (case, setup!) in [
+        "another resolution" =>
+            (sys, t0, res, series) -> outage!(sys, "Alta", series(t0, res / 2, 16)),
+        "starts after the initial time" =>
+            (sys, t0, res, series) -> outage!(sys, "Alta", series(t0 + res, res, 8)),
+        "off the steps of the model" =>
+            (sys, t0, res, series) ->
+                outage!(sys, "Alta", series(t0 - Dates.Minute(1), res, 8)),
+        "two grids in one reader" =>
+            (sys, t0, res, series) -> begin
+                outage!(sys, "Alta", series(t0, res, 8))
+                other = PSY.GeometricDistributionForcedOutage(;
+                    mean_time_to_recovery = 1.0, outage_transition_probability = 0.1,
+                )
+                PSY.add_supplemental_attribute!(sys, thermal(sys, "Park City"), other)
+                PSY.add_time_series!(sys, other, series(t0, res, 6))
+            end,
+        "two series that differ only in features" =>
+            (sys, t0, res, series) -> begin
+                alta = outage!(sys, "Alta", series(t0, res, 8))
+                PSY.add_time_series!(sys, alta, series(t0, res, 8);
+                    features = Dict{String, Any}("scenario" => "b"))
+            end,
+    ]
+        @test_throws IS.ConflictingInputsError check() do args...
+            setup!(args...)
+            return Returns(nothing)
+        end
+    end
 end
 
 @testset "Events excluded from initialization problem" begin
