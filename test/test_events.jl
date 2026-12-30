@@ -283,6 +283,27 @@ end
           IOM.ModelBuildStatus.FAILED
 end
 
+@testset "Event series must be at the emulation resolution, on one grid" begin
+    sys = PSB.build_system(PSB.PSITestSystems, "c_sys5_uc"; force_build = true)
+    alta, brighton = (PSY.get_component(PSY.ThermalStandard, sys, n) for
+     n in ("Alta", "Brighton"))
+    resolution = first(PSY.get_time_series_resolutions(sys))
+    check(res) = POM._check_event_series(sys, PSY.FixedForcedOutage, "outage_profile", res)
+
+    attach_fixed_forced_outage!(sys, alta; outage_profile = zeros(8))
+    @test isnothing(check(resolution))
+    @test_throws IS.ConflictingInputsError check(resolution / 2)
+
+    attach_fixed_forced_outage!(sys, brighton; outage_profile = zeros(8))
+    @test isnothing(check(resolution))
+    attach_fixed_forced_outage!(
+        sys,
+        PSY.get_component(PSY.ThermalStandard, sys, "Park City");
+        outage_profile = zeros(6),
+    )
+    @test_throws IS.ConflictingInputsError check(resolution)
+end
+
 @testset "Events excluded from initialization problem" begin
     sys = PSB.build_system(PSB.PSITestSystems, "c_sys5_uc")
     thermal = first(PSY.get_components(PSY.ThermalStandard, sys))

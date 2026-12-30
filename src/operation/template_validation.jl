@@ -113,6 +113,7 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
     # monitored-name maps this check reads.
     _check_monitored_components(template.branches, system)
     _build_device_model_events!(template)
+    _check_event_series(model)
     return
 end
 
@@ -1553,6 +1554,68 @@ function _build_device_model_events!(template::PowerOperationsProblemTemplate)
             end
             IOM.set_event_model!(device_model, key, event_model)
         end
+    end
+    return
+end
+
+# A simulation reads the event series through the readers of the emulation model. A reader
+# holds the `SingleTimeSeries` of one name at the resolution of the model, on one time grid.
+_check_event_series(::IOM.AbstractOptimizationModel) = nothing
+
+function _check_event_series(model::EmulationModel)
+    sys = get_system(model)
+    resolution = get_resolution(get_settings(model))
+    for event_model in get_event_models(get_template(model)),
+        key in sort!(collect(keys(event_model.timeseries_mapping)))
+
+        _has_timeseries_name(event_model, key) || continue
+        _check_event_series(
+            sys,
+            get_event_type(event_model),
+            _timeseries_name(event_model, key),
+            resolution,
+        )
+    end
+    return
+end
+
+function _check_event_series(
+    sys::PSY.System,
+    ::Type{T},
+    name::String,
+    resolution::Dates.Period,
+) where {T <: PSY.Contingency}
+    grids = Dict{Tuple{Dates.DateTime, Int}, T}()
+    for event in PSY.get_supplemental_attributes(T, sys)
+        rows = IS.list_time_series_metadata(
+            event; time_series_type = IS.SingleTimeSeries, name = name)
+        isempty(rows) && continue
+        read = filter(md -> IS.get_resolution(md) == resolution, rows)
+        if isempty(read)
+            stored = Dates.canonicalize.(IS.get_resolution.(rows))
+            throw(
+                IS.ConflictingInputsError(
+                    "$(summary(event)): the event series \"$name\" has the resolution " *
+                    "$(join(stored, ", ")), but the emulation model reads it at " *
+                    "$(Dates.canonicalize(resolution)).",
+                ),
+            )
+        end
+        md = first(read)
+        grids[(IS.get_initial_timestamp(md), IS.get_length(md))] = event
+    end
+    if length(grids) > 1
+        found = [
+            "$(summary(event)): $(len) steps from $(start)" for
+            ((start, len), event) in sort!(collect(grids); by = first)
+        ]
+        throw(
+            IS.ConflictingInputsError(
+                "The event series \"$name\" of $(nameof(T)) must have one initial " *
+                "timestamp and one length at the resolution " *
+                "$(Dates.canonicalize(resolution)). Found: $(join(found, "; ")).",
+            ),
+        )
     end
     return
 end
