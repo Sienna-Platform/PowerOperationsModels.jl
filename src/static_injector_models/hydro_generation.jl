@@ -52,9 +52,7 @@ get_variable_multiplier(::Type{ActivePowerOutVariable}, d::Type{<:PSY.HydroGen},
 get_variable_binary(::Type{OnVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroReservoirFormulation}) = true
 get_variable_binary(::Type{OnVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroUnitCommitment}) = true
 
-############## WaterSpillageVariable, HydroGen ####################
-get_variable_binary(::Type{WaterSpillageVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroFormulation}) = false
-get_variable_lower_bound(::Type{WaterSpillageVariable}, d::PSY.HydroGen, ::Type{<:AbstractHydroFormulation}) = 0.0
+############## Spillage, HydroReservoir ####################
 get_variable_binary(::Type{WaterSpillageVariable}, ::Type{<:PSY.HydroReservoir}, ::Type{HydroReservoirWater}) = false
 get_variable_binary(::Type{HydroEnergySpillageVariable}, ::Type{<:PSY.HydroReservoir}, ::Type{HydroReservoirEnergy}) = false
 _spillage_lower_bound(limits::PSY.MinMax) = limits.min
