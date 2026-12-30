@@ -283,6 +283,98 @@ end
           IOM.ModelBuildStatus.FAILED
 end
 
+@testset "Event series must be at the emulation resolution, on one grid" begin
+    sys = PSB.build_system(PSB.PSITestSystems, "c_sys5_uc"; force_build = true)
+    thermal(name) = PSY.get_component(PSY.ThermalStandard, sys, name)
+    resolution = first(PSY.get_time_series_resolutions(sys))
+    t0 = PSY.get_forecast_initial_timestamp(sys)
+    name = "outage_profile"
+    series(res, len) = PSY.SingleTimeSeries(;
+        name = name,
+        data = TimeSeries.TimeArray(range(t0; length = len, step = res), zeros(len)),
+    )
+    em = fixed_outage_event()
+    check_mapped(res = resolution) =
+        POM._check_mapped_event_series(sys, em, name, res)
+    check_grid(initial_time = t0) =
+        POM._check_event_series_grid(sys, name, resolution, initial_time)
+
+    alta = attach_fixed_forced_outage!(sys, thermal("Alta"); outage_profile = zeros(8))
+    fill_event_model!(em, sys)
+    @test isnothing(check_mapped())
+    @test isnothing(check_grid())
+    @test_throws IS.ConflictingInputsError check_mapped(resolution / 2)
+    # The model reads at whole steps from its initial time.
+    @test isnothing(check_grid(t0 + 2 * resolution))
+    @test_throws IS.ConflictingInputsError check_grid(t0 + Dates.Minute(1))
+    # A series that starts after the model has no value at the first step.
+    @test_throws IS.ConflictingInputsError check_grid(t0 - resolution)
+
+    # An outage that the model does not apply can have the series at another resolution.
+    unmapped = PSY.FixedForcedOutage(; outage_status = 0.0)
+    PSY.add_supplemental_attribute!(sys, thermal("Brighton"), unmapped)
+    PSY.add_time_series!(sys, unmapped, series(resolution / 2, 16))
+    @test isnothing(check_mapped())
+    @test isnothing(check_grid())
+
+    # The reader holds the series of all owners, also of another contingency type.
+    other = PSY.GeometricDistributionForcedOutage(;
+        mean_time_to_recovery = 1.0, outage_transition_probability = 0.1)
+    PSY.add_supplemental_attribute!(sys, thermal("Park City"), other)
+    PSY.add_time_series!(sys, other, series(resolution, 6))
+    @test isnothing(check_mapped())
+    @test_throws IS.ConflictingInputsError check_grid()
+
+    # Two series of one event that differ only in features.
+    PSY.add_time_series!(sys, alta, series(resolution, 8);
+        features = Dict{String, Any}("scenario" => "b"))
+    @test_throws IS.ConflictingInputsError check_mapped()
+end
+
+@testset "An emulation model needs the event series at its resolution" begin
+    function build_emulation(step)
+        sys = deepcopy(
+            PSB.build_system(
+                PSB.PSITestSystems, "c_sys5_uc"; add_single_time_series = true),
+        )
+        outage = PSY.FixedForcedOutage(; outage_status = 0.0)
+        PSY.add_supplemental_attribute!(
+            sys, PSY.get_component(PSY.ThermalStandard, sys, "Alta"), outage)
+        t0 = Dates.DateTime(2024, 1, 1)
+        PSY.add_time_series!(
+            sys,
+            outage,
+            PSY.SingleTimeSeries(;
+                name = "outage_profile",
+                data = TimeSeries.TimeArray(
+                    range(t0; length = 48, step = step), zeros(48)),
+            ),
+        )
+        template = PowerOperationsProblemTemplate(CopperPlateNetwork)
+        set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
+        set_device_model!(template, PowerLoad, StaticPowerLoad)
+        em = fixed_outage_event()
+        set_event_model!(template, em)
+        fill_event_model!(em, sys)
+        model = EmulationModel(
+            template,
+            sys;
+            resolution = Dates.Hour(1),
+            optimizer = HiGHS_optimizer,
+            initialize_model = false,
+        )
+        return build!(
+            model;
+            executions = 4,
+            console_level = Logging.AboveMaxLevel,
+            output_dir = mktempdir(; cleanup = true),
+        )
+    end
+
+    @test build_emulation(Dates.Minute(5)) == IOM.ModelBuildStatus.FAILED
+    @test build_emulation(Dates.Hour(1)) == IOM.ModelBuildStatus.BUILT
+end
+
 @testset "Events excluded from initialization problem" begin
     sys = PSB.build_system(PSB.PSITestSystems, "c_sys5_uc")
     thermal = first(PSY.get_components(PSY.ThermalStandard, sys))

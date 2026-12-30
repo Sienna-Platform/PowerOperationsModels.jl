@@ -262,7 +262,7 @@ end
 
 @testset "Services sharing one requirement forecast share a parameter row" begin
     # Bulk `add_time_series!` stores one array for both services, so both resolve to the same
-    # UUID. The UUID parameter axis must dedupe or JuMP rejects the repeated axis element.
+    # series key. The series key axis must dedupe or JuMP rejects the repeated axis element.
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true))
     r1 = PSY.get_component(OnlineReserve{ReserveUp}, sys, "Reserve1")
     r11 = PSY.get_component(OnlineReserve{ReserveUp}, sys, "Reserve11")
@@ -292,7 +292,7 @@ end
     @test Set(axes(IOM.get_multiplier_array(param_container))[1]) ==
           Set(["Reserve1", "Reserve11"])
 
-    # Both services resolve to that single row through the name -> uuid map.
+    # Both services resolve to that single row through the name -> series key map.
     vals1 = jump_value.(IOM.get_parameter_column_refs(param_container, "Reserve1"))
     vals11 = jump_value.(IOM.get_parameter_column_refs(param_container, "Reserve11"))
     @test vals1 == vals11

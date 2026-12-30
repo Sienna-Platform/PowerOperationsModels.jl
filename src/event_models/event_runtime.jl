@@ -160,14 +160,20 @@ How long the outage beginning at `current_time` lasts, as a `Dates.Period`.
     PowerSystems docstring. Pass `Dates.Hour` to reproduce PSI's behavior.
 """
 function time_to_recover(
-    ::OptimizationContainer,
+    container::OptimizationContainer,
     event::PSY.FixedForcedOutage,
     event_model::EventModel,
     current_time::Dates.DateTime;
     mttr_units = Dates.Minute,
 )
     name = _timeseries_name(event_model, :outage_status)
-    ts = PSY.get_time_series(IS.SingleTimeSeries, event, name; start_time = current_time)
+    ts = PSY.get_time_series(
+        IS.SingleTimeSeries,
+        event,
+        name;
+        start_time = current_time,
+        resolution = IOM.get_resolution(container),
+    )
     values = IS.get_time_series_values(event, ts; start_time = current_time)
     resolution = IS.get_resolution(ts)
     # `values[1]` is the step at `current_time` and `values[2]` is where the outage
