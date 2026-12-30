@@ -265,6 +265,49 @@ end
     end
 end
 
+@testset "A fuel price series prices a unit when a quadratic curve is in the model" begin
+    fuel_curve(value_curve, price) = PSY.EnergyInputCurve(
+        value_curve, PSY.MMBtu, price, u"USD" / PSY.MMBtu, PSY.EnergyInputType.FUEL)
+    # The base power is 100 MW: 0.05 p^2 + p is 500 and 100 per unit of price.
+    for (value_curve, quadratic) in
+        ((PSY.QuadraticCurve(0.05, 1.0, 3.0), 500.0), (PSY.LinearCurve(1.0, 3.0), 0.0))
+        sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
+        series_unit = get_component(PSY.ThermalStandard, sys, "Park City")
+        fixed_unit = get_component(PSY.ThermalStandard, sys, "Alta")
+        key = _add_fuel_cost_series!(sys, series_unit)
+        PSY.set_operation_cost!(series_unit, _static_cost(fuel_curve(value_curve, key)))
+        PSY.set_operation_cost!(
+            fixed_unit,
+            _static_cost(fuel_curve(PSY.QuadraticCurve(0.02, 1.0, 0.0), 2.0)),
+        )
+        template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
+        # HiGHS does not solve a quadratic objective with binary variables.
+        set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
+        set_device_model!(template, PowerLoad, StaticPowerLoad)
+        model = DecisionModel(
+            template, sys;
+            optimizer = HiGHS_optimizer, horizon = _SHORT_HORIZON,
+            initialize_model = false,
+        )
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+        container = IOM.get_optimization_container(model)
+        objective = JuMP.objective_function(IOM.get_jump_model(container))
+        power = IOM.get_variable(container, ActivePowerVariable, ThermalStandard)
+        for t in 1:2
+            # The series of the first window is 11, 12, ...
+            price = 10.0 + t
+            p = power["Park City", t]
+            @test JuMP.coefficient(objective, p, p) ≈ quadratic * price
+            @test JuMP.coefficient(objective, p) ≈ 100.0 * price
+            # 0.02 * 100^2 * 2
+            p = power["Alta", t]
+            @test JuMP.coefficient(objective, p, p) ≈ 400.0
+        end
+        @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    end
+end
+
 @testset "A thermal unit whose EnergyInputCurve takes heat prices its heat" begin
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
     unit = first(get_components(PSY.ThermalStandard, sys))
