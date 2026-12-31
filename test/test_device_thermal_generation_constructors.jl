@@ -2111,6 +2111,77 @@ end
           IOM.ModelBuildStatus.BUILT
 end
 
+# The balance rows a device enters, as `(expression, row key)` pairs, per network model.
+_compact_on_rows(container, ::Type{AreaBalanceNetwork}, d) = (
+    (IOM.get_expression(container, ActivePowerBalance, PSY.Area), _area_name(d)),
+)
+_compact_on_rows(container, ::Type{AreaPTDFNetwork}, d) = (
+    (IOM.get_expression(container, ActivePowerBalance, PSY.Area), _area_name(d)),
+    (
+        IOM.get_expression(container, ActivePowerBalance, PSY.ACBus),
+        PSY.get_number(PSY.get_bus(d)),
+    ),
+)
+function _compact_on_rows(container, ::Type{PTDFNetwork}, d)
+    system = IOM.get_expression(container, ActivePowerBalance, PSY.System)
+    return (
+        (system, first(axes(system, 1))),
+        (
+            IOM.get_expression(container, ActivePowerBalance, PSY.ACBus),
+            PSY.get_number(PSY.get_bus(d)),
+        ),
+    )
+end
+_area_name(d) = PSY.get_name(PSY.get_area(PSY.get_bus(d)))
+
+@testset "Compact unit commitment OnVariable enters the balance rows of $network" for network in
+                                                                                      (
+    AreaBalanceNetwork, AreaPTDFNetwork, PTDFNetwork,
+)
+    sys = deepcopy(PSB.build_system(PSB.PSISystems, "two_area_pjm_DA"))
+    transform_single_time_series!(sys, Hour(24), Hour(1))
+    units = sort!(collect(PSY.get_components(PSY.ThermalStandard, sys)); by = PSY.get_name)
+    # The PSB limits have zero minimums, so give each unit its own.
+    for (i, d) in enumerate(units)
+        PSY.set_active_power_limits!(
+            d,
+            (
+                min = 0.05 * i * u"SU",
+                max = PSY.get_active_power_limits(d, u"SU").max * u"SU",
+            ),
+        )
+    end
+    # One must-run unit in each area, so that every area row has a different constant.
+    must_run = [first(filter(d -> _area_name(d) == a, units)) for a in ("Area1", "Area2")]
+    for d in must_run
+        PSY.set_commitment_mode!(d, PSY.CommitmentModes.MUST_RUN)
+    end
+    model = DecisionModel(MockOperationProblem, network, sys)
+    mock_construct_device!(
+        model, DeviceModel(PSY.ThermalStandard, ThermalCompactUnitCommitment),
+    )
+    container = IOM.get_optimization_container(model)
+    on = IOM.get_variable(container, OnVariable, PSY.ThermalStandard)
+    p_min(d) = PSY.get_active_power_limits(d, u"SU").min
+    for d in units
+        name = PSY.get_name(d)
+        if d in must_run
+            @test name ∉ axes(on, 1)
+            continue
+        end
+        for (expression, row) in _compact_on_rows(container, network, d), t in 1:2
+            @test JuMP.coefficient(expression[row, t], on[name, t]) ≈ p_min(d)
+        end
+    end
+    rows(d) = _compact_on_rows(container, network, d)
+    for (j, (expression, _)) in enumerate(rows(first(units))), row in axes(expression, 1)
+        expected = sum((p_min(d) for d in must_run if rows(d)[j][2] == row); init = 0.0)
+        for t in 1:2
+            @test JuMP.constant(expression[row, t]) ≈ expected
+        end
+    end
+end
+
 @testset "Multi-start trajectory rows use total power" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_pglib")
     container = _mock_container(sys, ThermalMultiStart, ThermalMultiStartUnitCommitment)
