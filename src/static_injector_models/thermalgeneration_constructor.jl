@@ -270,13 +270,13 @@ function construct_device!(
             network_model,
         )
     end
-    add_constraints!(
+    _maybe_add_reactive_power_constraints!(
         container,
-        ReactivePowerVariableLimitsConstraint,
-        ReactivePowerVariable,
         devices,
         device_model,
         network_model,
+        ReactivePowerVariableLimitsConstraint,
+        ReactivePowerVariable,
     )
     add_constraints!(container, CommitmentConstraint, devices, device_model, network_model)
     add_constraints!(
@@ -680,13 +680,13 @@ function construct_device!(
         network_model,
     )
 
-    add_constraints!(
+    _maybe_add_reactive_power_constraints!(
         container,
-        ReactivePowerVariableLimitsConstraint,
-        ReactivePowerVariable,
         devices,
         device_model,
         network_model,
+        ReactivePowerVariableLimitsConstraint,
+        ReactivePowerVariable,
     )
     add_constraints!(container, RampConstraint, devices, device_model, network_model)
 
@@ -960,13 +960,13 @@ function construct_device!(
         network_model,
     )
 
-    add_constraints!(
+    _maybe_add_reactive_power_constraints!(
         container,
-        ReactivePowerVariableLimitsConstraint,
-        ReactivePowerVariable,
         devices,
         device_model,
         network_model,
+        ReactivePowerVariableLimitsConstraint,
+        ReactivePowerVariable,
     )
 
     add_feedforward_constraints!(container, sys, device_model, devices)
@@ -1302,13 +1302,13 @@ function construct_device!(
         )
     end
 
-    add_constraints!(
+    _maybe_add_reactive_power_constraints!(
         container,
-        ReactivePowerVariableLimitsConstraint,
-        ReactivePowerVariable,
         devices,
         device_model,
         network_model,
+        ReactivePowerVariableLimitsConstraint,
+        ReactivePowerVariable,
     )
     add_constraints!(container, CommitmentConstraint, devices, device_model, network_model)
     add_constraints!(

@@ -945,6 +945,51 @@ end
     @test occursin("ThreeWindingTransformer $(T3W_NAME) has the branch_rating series", log)
 end
 
+@testset "A reduced arc with two windings of one transformer has one member" begin
+    sys = _sys5_with_3w()
+    PSY.remove_component!(PSY.PowerLoad, sys, "Load_Bus3WT")
+    PSY.remove_component!(PSY.ThermalStandard, sys, "Gen_Bus3WT_1")
+    PSY.remove_component!(PSY.ThermalStandard, sys, "Gen_Bus3WT")
+    transformer = get_component(PSY.ThreeWindingTransformer, sys, T3W_NAME)
+    PSY.set_available!(PSY.get_circuits(transformer)[3], false)
+    PSY.set_available!(get_component(PSY.ACBus, sys, "Bus3WT_2"), false)
+    # nodeB is not adjacent to nodeD, so the reduction removes the star bus.
+    _tie_t3w_terminal!(sys, 1; to = "nodeB")
+    data = SortedDict(
+        it => fill(100.0, 24) for it in PSY.get_forecast_initial_times(sys)
+    )
+    PSY.add_time_series!(
+        sys,
+        transformer,
+        PSY.Deterministic(
+            "branch_rating", data, Hour(1);
+            PSB.natural_units("apparent_power", "MVA")...,
+        ),
+    )
+    template = get_thermal_dispatch_template_network(
+        NetworkModel(
+            PTDFNetwork;
+            network_source = SystemNetworkSource(
+                NetworkReduction[PNM.DegreeTwoReduction()],
+            ),
+        ),
+    )
+    set_device_model!(
+        template,
+        DeviceModel(
+            PSY.ThreeWindingTransformer,
+            StaticBranch;
+            time_series_names = Dict(BranchRatingTimeSeriesParameter => "branch_rating"),
+        ),
+    )
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    output_dir = mktempdir(; cleanup = true)
+    @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.FAILED
+    log = read(joinpath(output_dir, "operation_problem.log"), String)
+    @test occursin("ThreeWindingTransformer $(T3W_NAME) has the branch_rating series", log)
+    @test !occursin("supports the series of one member", log)
+end
+
 @testset "Rating series of any time series type pins the branch buses" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     line = get_component(Line, sys, "1")

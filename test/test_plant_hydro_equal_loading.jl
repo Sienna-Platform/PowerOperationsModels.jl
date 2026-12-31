@@ -212,7 +212,7 @@ function _build_with_event_outage(template, sys, outaged)
     fill_event_model!(event, sys)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     # Event parameters are JuMP parameters, and so fixable, only in recurrent-solve mode.
-    IOM.get_optimization_container(model).built_for_recurrent_solves = true
+    IOM.set_built_for_recurrent_solves!(model, true)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           ModelBuildStatus.BUILT
     container = IOM.get_optimization_container(model)

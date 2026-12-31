@@ -265,12 +265,12 @@ function add_balance_contribution_expressions!(
     if !any(_needs_balance_contributions, evaluators)
         return
     end
-    load_reactive = any(_needs_load_reactive_power, evaluators)
+    reactive_needed = any(_needs_reactive_power, evaluators)
     network_model = get_network_model(template)
     for model in values(get_device_models(template))
         validate_available_devices(model, sys) || continue
         _add_balance_contribution_expressions!(
-            container, model, network_model, load_reactive,
+            container, model, network_model, reactive_needed,
         )
     end
     for model in values(get_plant_models(template))
@@ -290,7 +290,7 @@ function _add_balance_contribution_expressions!(
     container::OptimizationContainer,
     model::DeviceModel{V},
     ::NetworkModel{N},
-    load_reactive::Bool,
+    reactive_needed::Bool,
 ) where {V <: PSY.StaticInjection, N <: AbstractNetworkFormulation}
     time_steps = get_time_steps(container)
     names = PSY.get_name.(get_device_cache(model))
@@ -298,7 +298,8 @@ function _add_balance_contribution_expressions!(
         container, ActivePowerBalanceContribution, V, names, time_steps,
     )
     # Shunts are not `StaticLoad`: the power flow takes their admittance from the System.
-    if network_has_reactive_power(N) || (load_reactive && V <: PSY.StaticLoad)
+    if network_has_reactive_power(N) ||
+       (reactive_needed && _has_reactive_contribution(V))
         add_expression_container!(
             container, ReactivePowerBalanceContribution, V, names, time_steps,
         )
@@ -312,5 +313,103 @@ function _add_balance_contribution_expressions!(
     ::NetworkModel,
     ::Bool,
 )
+    return
+end
+
+# A generator injects its System reactive power setpoint into the power flow when its network
+# model has no reactive balance. The trait selects the rows of a POM expression at build time,
+# when PowerFlows can be absent. Such a network model drops the synchronous condenser models, so
+# the power flow update adds the condenser setpoints.
+_injects_system_reactive(::Type{<:PSY.Device}) = false
+_injects_system_reactive(::Type{<:PSY.Generator}) = true
+_injects_system_reactive(::Type{<:PSY.LogicalGenerationUnit}) = true
+_injects_system_reactive(::Type{<:PSY.Storage}) = true
+_injects_system_reactive(::Type{<:PSY.Source}) = true
+
+# The devices whose reactive power an AC power flow reads when the network model has no reactive
+# balance: the loads, and the devices that inject their System setpoint.
+_has_reactive_contribution(::Type{V}) where {V <: PSY.StaticInjection} =
+    _injects_system_reactive(V)
+_has_reactive_contribution(::Type{<:PSY.StaticLoad}) = true
+
+# The on status of `d` at each step: the status schedule for a must-run unit or a unit without
+# commitment, otherwise its `OnVariable`, or its `OnStatusParameter` scaled by the schedule.
+function _on_status_row(
+    container::OptimizationContainer,
+    d::V,
+    time_steps,
+) where {V <: PSY.StaticInjection}
+    name = PSY.get_name(d)
+    if !is_must_run(d) && has_container_key(container, OnVariable, V)
+        return _status_column(get_variable(container, OnVariable, V), name, time_steps)
+    end
+    status_row = _status_row(get_component_statuses(container, V), name, time_steps)
+    if is_must_run(d) || !has_container_key(container, OnStatusParameter, V)
+        return status_row
+    end
+    return _scaled_status_column(
+        get_parameter_array(container, OnStatusParameter, V),
+        status_row,
+        name,
+        time_steps,
+    )
+end
+
+"""
+Add the System reactive power setpoint of generators to their `ReactivePowerBalanceContribution`
+on a network model without a reactive balance, for the AC power flow evaluators that read it.
+The term is the setpoint times the on status. The power flow update applies the outage
+availability and the zero active power rule.
+Call it after every device `ArgumentConstructStage`.
+"""
+function add_generator_reactive_contributions!(
+    container::OptimizationContainer,
+    template::PowerOperationsProblemTemplate,
+)
+    network_model = get_network_model(template)
+    for model in values(get_device_models(template))
+        _add_generator_reactive_contribution!(container, model, network_model)
+    end
+    return
+end
+
+_add_generator_reactive_contribution!(
+    ::OptimizationContainer,
+    ::DeviceModel,
+    ::NetworkModel,
+) = nothing
+
+function _add_generator_reactive_contribution!(
+    container::OptimizationContainer,
+    model::DeviceModel{V},
+    ::NetworkModel{<:AbstractActivePowerNetwork},
+) where {V <: PSY.StaticInjection}
+    if !_injects_system_reactive(V) ||
+       !has_container_key(container, ReactivePowerBalanceContribution, V)
+        return
+    end
+    reactive = get_expression(container, ReactivePowerBalanceContribution, V)
+    time_steps = get_time_steps(container)
+    for d in get_device_cache(model)
+        on = _on_status_row(container, d, time_steps)
+        # Zero is only a start value here. PowerFlows solves the reactive power at a PV or REF
+        # bus. At a PQ bus, its data build throws an error that names a device with no setpoint.
+        setpoint = _value_or(PSY.get_reactive_power_setpoint(d, u"SU"), 0.0)
+        _add_reactive_setpoint!(reactive, PSY.get_name(d), on, setpoint, time_steps)
+    end
+    return
+end
+
+# Function barrier: the element type of `on` depends on the formulation.
+function _add_reactive_setpoint!(
+    reactive,
+    name::String,
+    on::Vector,
+    setpoint::Float64,
+    time_steps,
+)
+    for t in time_steps
+        add_proportional_to_jump_expression!(reactive[name, t], on[t], setpoint)
+    end
     return
 end

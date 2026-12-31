@@ -535,9 +535,10 @@ _static_arc_rating(
     branch::PSY.ACTransmission,
 ) = _emergency_rating(branch)
 
-# The branches of a reduction entry. A three-winding circuit gives its transformer.
+# The branches of a reduction entry, each one time. A three-winding circuit gives its
+# transformer, and one entry can hold two circuits of the same transformer.
 _entry_members(entry) =
-    PSY.ACTransmission[_member_component(b) for b in PNM.leaf_components(entry)]
+    unique(PSY.ACTransmission[_member_component(b) for b in PNM.leaf_components(entry)])
 
 # An operational-limit time series is the limit itself, converted to system base by its units
 # labels.

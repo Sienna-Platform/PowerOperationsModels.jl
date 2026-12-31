@@ -176,18 +176,23 @@ end
 =#
 
 # A "fuel_cost" Deterministic shaped like the load forecast of `sys`.
-function _add_fuel_cost_series!(sys::PSY.System, unit::PSY.ThermalStandard)
+function _add_fuel_cost_series!(
+    sys::PSY.System,
+    unit::PSY.ThermalStandard;
+    name = "fuel_cost",
+    scale = 1.0,
+)
     load = first(get_components(PSY.PowerLoad, sys))
     load_ts = PSY.get_time_series(PSY.Deterministic, load, "max_active_power")
     data = OrderedDict(
-        dt => Float64.(10 * i .+ eachindex(v)) for
+        dt => scale .* Float64.(10 * i .+ eachindex(v)) for
         (i, (dt, v)) in enumerate(PSY.get_data(load_ts))
     )
     return PSY.add_time_series!(
         sys,
         unit,
         PSY.Deterministic(;
-            name = "fuel_cost",
+            name = name,
             data = data,
             resolution = IS.get_resolution(load_ts),
             interval = IS.get_interval(load_ts),
@@ -342,6 +347,47 @@ end
         cost = IOM.get_expression(container, ProductionCostExpression, ThermalStandard)
         @test JuMP.value(cost["Solitude", 1]) ≈ 800.0
     end
+end
+
+@testset "The fuel cost series of the cost and of the DeviceModel must agree" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
+    unit = first(get_components(PSY.ThermalStandard, sys))
+    name = PSY.get_name(unit)
+    _add_fuel_cost_series!(sys, unit)
+    key = _add_fuel_cost_series!(sys, unit; name = "fuel_cost_high", scale = 2.0)
+    PSY.set_operation_cost!(
+        unit,
+        _static_cost(
+            PSY.EnergyInputCurve(
+                PSY.LinearCurve(1.0, 5.0), PSY.MMBtu, key,
+                u"USD" / PSY.MMBtu, PSY.EnergyInputType.FUEL,
+            ),
+        ),
+    )
+
+    model = DecisionModel(
+        get_thermal_standard_uc_template(), sys; optimizer = HiGHS_optimizer,
+    )
+    output_dir = mktempdir(; cleanup = true)
+    @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.FAILED
+    log = read(joinpath(output_dir, "operation_problem.log"), String)
+    @test occursin("Set FuelCostParameter =>", log)
+
+    template = get_thermal_standard_uc_template()
+    set_device_model!(
+        template,
+        DeviceModel(
+            ThermalStandard,
+            ThermalStandardUnitCommitment;
+            time_series_names = Dict(FuelCostParameter => "fuel_cost_high"),
+        ),
+    )
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    values = IOM.get_parameter_array(
+        IOM.get_optimization_container(model), FuelCostParameter, ThermalStandard)
+    @test [values[name, t] for t in 1:24] == 2.0 .* (11:34)
 end
 
 @testset "A thermal unit whose EnergyInputCurve takes heat prices its heat" begin

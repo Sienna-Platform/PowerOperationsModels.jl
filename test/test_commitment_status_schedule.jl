@@ -70,7 +70,7 @@ function _status_uc_model(
         template, sys;
         optimizer = HiGHS_optimizer, store_variable_names = true, initialize_model,
         kwargs..., model_kwargs...)
-    IOM.get_optimization_container(model).built_for_recurrent_solves = recurrent
+    IOM.set_built_for_recurrent_solves!(model, recurrent)
     return model
 end
 

@@ -614,6 +614,10 @@ All nine thermal formulations implement both a `<:AbstractNetworkFormulation` an
 eleven network models are supported. The active-power method simply omits `ReactivePowerVariable`,
 the `ReactivePowerBalance` wiring, and `ReactivePowerVariableLimitsConstraint`.
 
+A thermal unit with `reactive_power_limits = nothing` has free reactive power in a dispatch
+formulation. In a unit commitment formulation its limits are `-rating` to `rating` while it is
+on, and its reactive power is zero while it is off.
+
 Metas on thermal keys: `"lb"`/`"ub"` (range limits), `"up"`/`"dn"` (ramp and duration), `"aux"`
 (the `CommitmentConstraint` start+stop ≤ 1 container), `"hot"`/`"warm"` (startup temperature), and
 `"ubon"`/`"uboff"` on the MultiStart range limits.
@@ -790,6 +794,9 @@ constraint on their `<:AbstractNetworkFormulation` path, and the turbine water-f
 `HydroTurbine`-specific methods for both stages, so they no longer fall through to the generic `HydroDispatchRunOfRiver` methods under an AC template.
 The `ReactivePowerVariableLimitsConstraint` row is the only reactive power limit of a hydro unit.
 A hydro unit with `reactive_power_limits = nothing` gets no row, so its reactive power is free.
+`HydroCommitmentRunOfRiver`, `HydroTurbineEnergyCommitment`, `HydroTurbineWaterLinearCommitment` and
+`HydroPumpEnergyCommitment` keep the row, because it also sets the reactive power of an off unit to
+zero. The limits are then the `rating` of the unit, `-rating` to `rating`.
 
 `"hydro_budget_interval"` splits `EnergyBudgetConstraint` and `WaterBudgetConstraint` into one
 row per window; it must be a fixed period and a multiple of the model resolution, and a last

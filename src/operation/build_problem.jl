@@ -185,6 +185,8 @@ function build_problem!(
         end
     end
 
+    add_generator_reactive_contributions!(container, template)
+
     TimerOutputs.@timeit BUILD_PROBLEMS_TIMER "Services" begin
         construct_services!(
             container,

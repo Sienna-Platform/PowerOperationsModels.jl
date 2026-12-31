@@ -649,9 +649,8 @@ end
     @test solve!(model) == IOM.RunStatus.FAILED
     log = read(joinpath(output_dir, IOM.PROBLEM_LOG_FILENAME), String)
     @test occursin("Decision Problem solve failed", log)
-    # The log escapes the separators of a Windows path.
-    @test occursin(basename(output_dir), log)
-    @test occursin("outputs.h5", log)
+    # The logged exception escapes the backslashes of a Windows path.
+    @test occursin(Regex(basename(output_dir) * raw"[\\/]+outputs\.h5"), log)
 end
 
 @testset "Failed bundle build keeps the previous bundle" begin
@@ -1059,6 +1058,11 @@ end
         model = DecisionModel(template, c_sys5; optimizer = HiGHS_optimizer)
         @test_throws IS.ConflictingInputsError POM.validate_template(model)
     end
+    attributes = Dict{String, Any}("device_filter" => x -> true)
+    @test_throws MethodError IOM.get_available_components(
+        DeviceModel(Line, StaticBranch; attributes = attributes),
+        c_sys5,
+    )
 end
 
 @testset "Test for isolated buses" begin

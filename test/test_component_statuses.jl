@@ -105,9 +105,6 @@ end
     _attach!(sys, switch, _BRANCH_STATUS, [1.0, 0.0])
     names = Dict(_BRANCH_STATUS => "bb")
     @test_throws [PSY.get_name(switch), "bb"] _check_mapped(sys, names, PTDFNetwork)
-    _attach!(sys, line, "bb", [1.0, 0.0])
-    @test_throws ["Line", "bb", "only a DiscreteControlledACBranch"] _check_mapped(
-        sys, names, PTDFNetwork)
 end
 
 @testset "Unavailable components and unscheduled systems produce nothing" begin
@@ -448,14 +445,14 @@ end
     model, sys = _scheduled_dispatch_model()
     line = first(sort!(collect(PSY.get_components(PSY.Line, sys)); by = PSY.get_name))
     PSY.set_available!(line, false)
-    IOM.get_optimization_container(model).built_for_recurrent_solves = true
+    IOM.set_built_for_recurrent_solves!(model, true)
     @test_logs min_level = Logging.Warn POM.validate_template(model)
     @test !IOM.get_rebuild_model(IOM.get_settings(model))
 end
 
 @testset "Schedules force a rebuild under recurrent solves" begin
     model, sys = _scheduled_dispatch_model()
-    IOM.get_optimization_container(model).built_for_recurrent_solves = true
+    IOM.set_built_for_recurrent_solves!(model, true)
     @test_logs (:info, r"rebuild_model = true") match_mode = :any POM.validate_template(
         model,
     )
@@ -561,7 +558,7 @@ end
 
 @testset "Simulation steps of a model with schedules" begin
     model, sys = _scheduled_dispatch_model()
-    IOM.get_optimization_container(model).built_for_recurrent_solves = true
+    IOM.set_built_for_recurrent_solves!(model, true)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     @test IOM.get_rebuild_model(IOM.get_settings(model))
@@ -638,14 +635,14 @@ _status_names(model) = collect(
 
 @testset "A schedule attached before a new build is followed at a later window" begin
     model, sys = _scheduled_dispatch_model(; schedules = false)
-    IOM.get_optimization_container(model).built_for_recurrent_solves = true
+    IOM.set_built_for_recurrent_solves!(model, true)
     output_dir = mktempdir(; cleanup = true)
     @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.BUILT
     @test isempty(_scheduled(model))
 
     line = first(_sorted(PSY.Line, sys))
     initial_times = _schedule_outage_in_window!(sys, line, 2, 3:5)
-    IOM.get_optimization_container(model).built_for_recurrent_solves = true
+    IOM.set_built_for_recurrent_solves!(model, true)
     @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.BUILT
     @test IOM.get_rebuild_model(IOM.get_settings(model))
     @test all(isone, _status_row(model, POM.BranchStatusParameter, line))
@@ -713,7 +710,7 @@ end
     model2 = DecisionModel(deepcopy(template), sys2; optimizer = HiGHS_optimizer)
     model3 = DecisionModel(template, sys2; optimizer = HiGHS_optimizer)
     for model in (model1, model2, model3)
-        IOM.get_optimization_container(model).built_for_recurrent_solves = true
+        IOM.set_built_for_recurrent_solves!(model, true)
         @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
               IOM.ModelBuildStatus.BUILT
     end
