@@ -423,7 +423,6 @@ end
 
 ########################Objective Function##################################################
 proportional_cost(cost::Nothing, ::Type{ActivePowerVariable}, ::PSY.HydroGen, ::Type{<:AbstractHydroFormulation})=0.0
-proportional_cost(cost::PSY.OperationalCost, ::Type{OnVariable}, ::PSY.HydroGen, ::Type{<:AbstractHydroFormulation})=PSY.get_fixed(cost)
 proportional_cost(cost::PSY.OperationalCost, ::Type{HydroEnergySurplusVariable}, ::PSY.HydroGen, ::Type{<:AbstractHydroReservoirFormulation})=0.0
 proportional_cost(cost::PSY.OperationalCost, ::Type{HydroEnergyShortageVariable}, ::PSY.HydroGen, ::Type{<:AbstractHydroReservoirFormulation})=0.0
 proportional_cost(cost::PSY.HydroReservoirCost, ::Type{HydroEnergySurplusVariable}, ::PSY.HydroReservoir, ::Type{<:AbstractHydroReservoirFormulation})=PSY.get_level_surplus_cost(cost)
@@ -449,8 +448,10 @@ objective_function_multiplier(::Type{<:Union{HydroWaterShortageVariable, HydroWa
 objective_function_multiplier(::Type{WaterSpillageVariable}, ::Type{HydroReservoirWater})=OBJECTIVE_FUNCTION_POSITIVE
 objective_function_multiplier(::Type{HydroEnergySpillageVariable}, ::Type{HydroReservoirEnergy})=OBJECTIVE_FUNCTION_POSITIVE
 
-IOM.uses_commitment_variables(::Type{<:PSY.HydroGen}) = true
-IOM.uses_commitment_formulation(::Type{<:AbstractHydroUnitCommitment}) = true
+IOM.uses_commitment_variables(
+    ::Type{<:PSY.HydroGen},
+    ::Type{<:AbstractHydroUnitCommitment},
+) = true
 
 variable_cost(::Nothing, ::Type{ActivePowerVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroReservoirFormulation})=0.0
 
@@ -2879,30 +2880,16 @@ function add_to_objective_function!(
     return
 end
 
-skip_proportional_cost(d::PSY.HydroPumpTurbine) = is_must_run(d)
+skip_proportional_cost(d::PSY.HydroPumpTurbine, ::Type{OnVariable}) = is_must_run(d)
 
-# The OnVariable `add_proportional_cost!` forwarder (thermal + hydro) lives in
-# common_models/objective_function.jl: it routes through
-# `add_proportional_cost_maybe_time_variant!`, which dispatches MBC/
-# MarketBidTimeSeriesCost to the generic OnVariable methods in
-# common_models/market_bid_overrides.jl (Section 1b), and static HydroGenerationCost
-# to the 6-arg method just below.
-#
-# Non-MBC path: HydroGenerationCost's OnVariable rate is always static (no EnergyInputCurve-onvar
-# term is modeled for hydro, unlike thermal) - just the fixed cost, matching the static
-# 4-arg behavior but through the 6-arg signature `add_proportional_cost_maybe_time_variant!`
-# requires.
 function proportional_cost(
-    ::OptimizationContainer,
     cost::PSY.HydroGenerationCost,
     ::Type{OnVariable},
     ::PSY.HydroGen,
     ::Type{<:AbstractHydroFormulation},
-    ::Int,
 )
     return PSY.get_fixed(cost)
 end
-IOM.is_time_variant_proportional(::PSY.HydroGenerationCost) = false
 
 # Hydro dispatch has no OnVariable: the blocks start at the offer's first breakpoint.
 # Commitment gets the OnVariable offset from the Generator default.
@@ -3035,18 +3022,8 @@ function add_proportional_cost!(
 }
     scale = _hydro_cost_scale(container, U, V)
     multiplier = objective_function_multiplier(U, V)
-    for d in devices
-        op_cost_data = PSY.get_operation_cost(d)
-        cost_term = proportional_cost(op_cost_data, U, d, V)
-        iszero(cost_term) && continue
-        rate = cost_term * multiplier * scale
-        name = PSY.get_name(d)
-        variable = get_variable(container, U, T)
-        for t in axes(variable)[2]
-            IOM.add_cost_term_invariant!(
-                container, variable[name, t], rate, ProductionCostExpression, T, name, t,
-            )
-        end
+    IOM.add_linear_cost!(container, U, devices, V, ProductionCostExpression) do d
+        return proportional_cost(PSY.get_operation_cost(d), U, d, V) * multiplier * scale
     end
     return
 end
@@ -3057,21 +3034,15 @@ function add_proportional_cost!(
     container::OptimizationContainer,
     ::Type{U},
     devices::Vector{T},
-    model::DeviceModel{T, <:AbstractHydroFormulation},
+    model::DeviceModel{T, F},
 ) where {
     T <: PSY.Component,
     U <: Union{HydroBalanceShortageVariable, HydroBalanceSurplusVariable},
+    F <: AbstractHydroFormulation,
 }
     rate = get_slack_penalty(model) * get_global_normalization_constant(container)
-    variable = get_variable(container, U, T)
-    for d in devices
-        name = PSY.get_name(d)
-        for t in axes(variable)[2]
-            IOM.add_cost_term_invariant!(
-                container, variable[name, t], rate, ProductionCostExpression, T, name, t,
-            )
-        end
-    end
+    IOM.add_linear_cost!(
+        _ -> rate, container, U, devices, F, ProductionCostExpression)
     return
 end
 
@@ -3081,19 +3052,14 @@ function add_proportional_cost!(
     container::OptimizationContainer,
     ::Type{HydroBudgetSlackVariable},
     devices::Vector{T},
-    model::DeviceModel{T},
-) where {T <: PSY.Component}
+    model::DeviceModel{T, F},
+) where {T <: PSY.Component, F <: AbstractDeviceFormulation}
     rate = get_slack_penalty(model) * get_global_normalization_constant(container)
-    variable = get_variable(container, HydroBudgetSlackVariable, T)
-    window_ends = last.(_hydro_budget_windows(container, model))
-    for d in devices
-        name = PSY.get_name(d)
-        for t in window_ends
-            IOM.add_cost_term_invariant!(
-                container, variable[name, t], rate, ProductionCostExpression, T, name, t,
-            )
-        end
-    end
+    IOM.add_linear_cost!(
+        _ -> rate, container, HydroBudgetSlackVariable, devices, F,
+        ProductionCostExpression;
+        time_steps = last.(_hydro_budget_windows(container, model)),
+    )
     return
 end
 
@@ -3305,7 +3271,7 @@ get_min_max_bounds(
     ::Type{HydroPumpEnergyCommitment},
 ) = _commitment_reactive_limits(x)
 
-# `IOM.uses_commitment_formulation` is false for this formulation, but it has an `OnVariable`.
+# `IOM.uses_commitment_variables` is false for this formulation, but it has an `OnVariable`.
 _devices_with_reactive_row(
     devices::Vector{<:PSY.Device},
     ::Type{HydroPumpEnergyCommitment},
@@ -3541,15 +3507,8 @@ function _add_parameters!(
             [time_steps[end]],
         )
     # The container has one time step: the last one.
-    for (i, d) in enumerate(devices)
-        set_parameter_row!(
-            container,
-            T,
-            parameter_container,
-            i,
-            mult * get_initial_parameter_value(T, d, W),
-            1.0,
-        )
+    set_parameter_rows!(container, T, parameter_container, devices) do d
+        return mult * get_initial_parameter_value(T, d, W) => 1.0
     end
     return
 end
@@ -3575,15 +3534,8 @@ function _add_parameters!(
     key = ExpressionKey{TotalHydroFlowRateReservoirOutgoing, D}("")
     parameter_container =
         add_variable_value_parameter_container!(container, T, D, key, names, time_steps)
-    for (i, d) in enumerate(devices)
-        set_parameter_row!(
-            container,
-            T,
-            parameter_container,
-            i,
-            mult * get_initial_parameter_value(T, d, W),
-            1.0,
-        )
+    set_parameter_rows!(container, T, parameter_container, devices) do d
+        return mult * get_initial_parameter_value(T, d, W) => 1.0
     end
     return
 end

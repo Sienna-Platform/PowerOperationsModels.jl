@@ -64,14 +64,43 @@ function add_parameters!(
     W <: AbstractDeviceFormulation,
 }
     ts_name = get_time_series_names(model)[T]
-    # Unlike a service, a device can lack the series, so only an empty result is an error.
+    # Unlike a service, a device can lack the series.
     series = find_series(container, devices, ts_name)
     if isempty(series)
-        error(
-            "No devices with time series $ts_name found for $D devices. Check DeviceModel time_series_names field.",
-        )
+        _check_no_series(T, devices, W, ts_name)
     end
     _add_series_parameters!(container, T, series, model)
+    return
+end
+
+function _check_no_series(
+    ::Type{<:TimeSeriesParameter},
+    ::Vector{D},
+    ::Type{<:AbstractDeviceFormulation},
+    ts_name::String,
+) where {D <: PSY.Component}
+    error(
+        "No devices with time series $ts_name found for $D devices. Check DeviceModel time_series_names field.",
+    )
+end
+
+# Static loads without a series take their power values, each with its own warning. A name
+# that the user set and that no load has is an error.
+function _check_no_series(
+    ::Type{T},
+    devices::Vector{D},
+    ::Type{StaticPowerLoad},
+    ts_name::String,
+) where {T <: TimeSeriesParameter, D <: PSY.ElectricLoad}
+    default_names = get_default_time_series_names(D, StaticPowerLoad)
+    if !isempty(devices) && get(default_names, T, nothing) != ts_name
+        throw(
+            IS.ConflictingInputsError(
+                "No $(nameof(D)) has the time series $ts_name for $(nameof(T)). " *
+                "Correct time_series_names in the DeviceModel.",
+            ),
+        )
+    end
     return
 end
 
@@ -328,15 +357,32 @@ function get_cost_series_key(::Type{ShutdownCostParameter}, device::PSY.Componen
 end
 
 function get_cost_series_key(::Type{IncrementalCostAtMinParameter}, device::PSY.Device)
-    op_cost = PSY.get_operation_cost(device)
-    IS.@assert_op op_cost isa TS_OFFER_CURVE_COST_TYPES
-    return IS.get_initial_input(PSY.get_value_curve(get_output_offer_curves(op_cost)))
+    return _cost_at_min_key(
+        device, get_output_offer_curves(PSY.get_operation_cost(device)))
 end
 
 function get_cost_series_key(::Type{DecrementalCostAtMinParameter}, device::PSY.Device)
-    op_cost = PSY.get_operation_cost(device)
-    IS.@assert_op op_cost isa TS_OFFER_CURVE_COST_TYPES
-    return IS.get_initial_input(PSY.get_value_curve(get_input_offer_curves(op_cost)))
+    return _cost_at_min_key(
+        device, get_input_offer_curves(PSY.get_operation_cost(device)))
+end
+
+function _cost_at_min_key(device::PSY.Device, curve::PSY.CostCurve)
+    IS.is_time_series_backed(curve) || throw(
+        IS.ConflictingInputsError(
+            "The cost curve of $(nameof(typeof(device))) $(PSY.get_name(device)) " *
+            "holds no time series.",
+        ),
+    )
+    key = IS.get_initial_input(PSY.get_value_curve(curve))
+    isnothing(key) && throw(
+        IS.ConflictingInputsError(
+            "The time series cost curve of $(nameof(typeof(device))) " *
+            "$(PSY.get_name(device)) has no initial_input. A formulation with an " *
+            "OnVariable needs the cost at the first breakpoint: set initial_input to the " *
+            "key of a time series. The initialization model has an OnVariable too.",
+        ),
+    )
+    return key
 end
 
 function get_cost_series_key(
@@ -369,9 +415,13 @@ get_cost_series_key(::Type{FuelCostParameter}, device::PSY.Component) =
         PSY.get_variable_operation_cost(PSY.get_operation_cost(device)),
     )
 
-# The series that the cost of each device reads for the parameter `P`, by the key that the
-# cost holds. The fuel cost name of the model must agree with it.
-_find_cost_series(
+"""
+    find_cost_series(container, ::Type{P}, components, model)
+
+The series that the cost of each component reads for the parameter `P`, by the key that the
+cost holds. The fuel cost name of the `model` must agree with it.
+"""
+find_cost_series(
     container::OptimizationContainer,
     ::Type{P},
     devices,
@@ -382,9 +432,8 @@ _find_cost_series(
     IS.TimeSeriesKey[get_cost_series_key(P, d) for d in devices],
 )
 
-# A simulation updates the fuel cost by the name in the DeviceModel, so that name must be
-# the name of the series that the cost holds.
-function _find_cost_series(
+# The name of the DeviceModel must be the name of the series that the cost holds.
+function find_cost_series(
     container::OptimizationContainer,
     ::Type{FuelCostParameter},
     devices,
@@ -402,9 +451,9 @@ function _find_cost_series(
         throw(
             IS.ConflictingInputsError(
                 "The cost of $(summary(get_owner(s))) reads the fuel cost series " *
-                "\"$key_name\", but the DeviceModel names \"$name\". Set " *
-                "FuelCostParameter => \"$key_name\" in the `time_series_names` of the " *
-                "DeviceModel, or change the series of the cost.",
+                "\"$key_name\", but the DeviceModel names \"$name\". All units of a " *
+                "device type must read one series name: the one that " *
+                "FuelCostParameter has in the `time_series_names` of the DeviceModel.",
             ),
         )
     end
@@ -485,7 +534,7 @@ function _add_objective_function_parameters!(
     model::Union{DeviceModel, ServiceModel},
 ) where {T <: ObjectiveFunctionParameter}
     W = get_formulation(model)
-    series = _find_cost_series(container, T, devices, model)
+    series = find_cost_series(container, T, devices, model)
     isempty(series) && return
 
     param_container = add_cost_function_parameter_container!(
@@ -496,40 +545,21 @@ function _add_objective_function_parameters!(
         String[PSY.get_name(get_owner(s)) for s in series],
         calc_additional_axes(T, series, model)...,
         get_time_steps(container);
-        sos_variable = SOSStatusVariable.NO_VARIABLE,
-        uses_compact_power = false,
         data_type = _get_expected_time_series_eltype(T),
     )
 
-    for (i, s) in enumerate(series)
-        set_parameter_row!(
-            container,
-            T,
-            param_container,
-            i,
-            _initial_cost_parameter_values(T, container, s),
-            get_multiplier_value(T, get_owner(s), W),
-        )
+    set_parameter_rows!(
+        container, T, param_container, series; sense = _checked_sense(T),
+    ) do s, values
+        return values => get_multiplier_value(T, get_owner(s), W)
     end
     return
 end
 
-_initial_cost_parameter_values(
-    ::Type{<:ObjectiveFunctionParameter},
-    container::OptimizationContainer,
-    series::ModelSeries,
-) = read_model_window!(container, series)
-
 # Slopes and breakpoints share one series. Check it once, on the breakpoint parameter.
-function _initial_cost_parameter_values(
-    ::Type{T},
-    container::OptimizationContainer,
-    series::ModelSeries,
-) where {T <: AbstractPiecewiseLinearBreakpointParameter}
-    values = read_model_window!(container, series)
-    _validate_pwl_cost_series(get_pwl_cost_sense(T), get_owner(series), values)
-    return values
-end
+_checked_sense(::Type) = nothing
+_checked_sense(::Type{T}) where {T <: AbstractPiecewiseLinearBreakpointParameter} =
+    get_pwl_cost_sense(T)
 
 #################################################################################
 # _add_parameters! for scalar parameters
@@ -554,15 +584,8 @@ function _add_scalar_parameters!(
         get_time_steps(container);
         meta = meta,
     )
-    for (i, d) in enumerate(devices)
-        set_parameter_row!(
-            container,
-            T,
-            parameter_container,
-            i,
-            initial_value(d),
-            get_parameter_multiplier(T, d, W),
-        )
+    set_parameter_rows!(container, T, parameter_container, devices) do d
+        return initial_value(d) => get_parameter_multiplier(T, d, W)
     end
     return
 end
@@ -701,8 +724,8 @@ function _add_parameters!(
     )
     multiplier = get_parameter_multiplier(T, S, W)
     ini_val = get_initial_parameter_value(T, S, W)
-    for i in eachindex(names)
-        set_parameter_row!(container, T, parameter_container, i, ini_val, multiplier)
+    set_parameter_rows!(container, T, parameter_container, names) do _
+        return ini_val => multiplier
     end
     return
 end

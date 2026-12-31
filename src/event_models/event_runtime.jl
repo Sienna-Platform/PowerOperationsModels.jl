@@ -297,7 +297,8 @@ the device is out, zero otherwise. Added to the balance expression alongside the
 device's own time series term, it cancels that term for the duration of the outage.
 
 `injection` is the value the device's time-series parameter contributes to the balance,
-so the same function serves the active and reactive offsets.
+so the same function serves the active and reactive offsets. For a load, pass the
+negated parameter value.
 """
 # The pre-port PSI runtime wrote the offset only on the step an outage began
 # (`status == 1 && countdown == 1`), an artifact of stepping one interval at a time.

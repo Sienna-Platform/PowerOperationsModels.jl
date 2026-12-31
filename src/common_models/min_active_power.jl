@@ -20,14 +20,9 @@ function _per_step_minimum(
     d::V,
     static_min::Float64,
 )::Vector{Float64} where {P <: AbstractMinActivePowerParameter, V <: PSY.Component}
-    has_container_key(container, P, V) ||
+    has_min_active_power_series(container, P, d) ||
         return fill(static_min, length(get_time_steps(container)))
-    param_container = get_parameter(container, P, V)
-    name = PSY.get_name(d)
-    name in IOM.get_component_names(get_attributes(param_container)) ||
-        return fill(static_min, length(get_time_steps(container)))
-    values = get_parameter_column_refs(param_container, name)
-    return values.data .* get_multiplier_array(param_container)[name, :].data
+    return get_lhs_parameter_values(container, IOM.ParameterKey(P, V), PSY.get_name(d))
 end
 
 # One step of `_per_step_minimum`, without building the whole horizon.
@@ -38,11 +33,9 @@ function _step_minimum(
     static_min::Float64,
     t::Int,
 )::Float64 where {P <: AbstractMinActivePowerParameter, V <: PSY.Component}
-    has_container_key(container, P, V) || return static_min
+    has_min_active_power_series(container, P, d) || return static_min
     param_container = get_parameter(container, P, V)
     name = PSY.get_name(d)
-    name in IOM.get_component_names(get_attributes(param_container)) ||
-        return static_min
     return get_parameter_column_refs(param_container, name)[t] *
            get_multiplier_array(param_container)[name, t]
 end
@@ -114,10 +107,10 @@ function _check_below_upper_series(
     values::Vector{Float64},
 ) where {V <: PSY.Component}
     haskey(get_time_series_names(model), ActivePowerTimeSeriesParameter) || return
-    has_container_key(container, ActivePowerTimeSeriesParameter, V) || return
-    param_container = get_parameter(container, ActivePowerTimeSeriesParameter, V)
     name = PSY.get_name(d)
-    name in IOM.get_component_names(get_attributes(param_container)) || return
+    name in get_parameter_component_names(container, ActivePowerTimeSeriesParameter, V) ||
+        return
+    param_container = get_parameter(container, ActivePowerTimeSeriesParameter, V)
     upper = IOM.jump_fixed_value.(get_parameter_column_refs(param_container, name))
     multiplier = get_multiplier_array(param_container)[name, :]
     status_row = _status_row(get_component_statuses(container, V), name, eachindex(values))

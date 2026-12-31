@@ -1328,21 +1328,51 @@ end
     @test parts_sum ≈ total
 end
 
+# The System writer overwrites the fields of the export System, so the split reads the
+# fields of the model's System.
+@testset "The PSS/E export splits a ZIP load without a series that is out at some steps" begin
+    system = build_system(PSITestSystems, "c_sys5_uc"; force_build = true)
+    load = _add_zip_load!(system)
+    remove_time_series!(system, Deterministic, load, "max_active_power")
+    _schedule_outage!(system, load, _out_at(3:5))
+    template = _psse_export_template(NetworkModel(PTDFNetwork))
+    set_device_model!(template, StandardLoad, StaticPowerLoad)
+    model = _build_psse_export_model(template, system, HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          ModelBuildStatus.BUILT
+    @test solve!(model) == RunStatus.SUCCESSFULLY_FINALIZED
+
+    container = get_optimization_container(model)
+    evaluation = only(values(get_evaluation_data(container)))
+    exported = get_component(StandardLoad, _psse_export_system(container), "zip_load")
+    ext = Base.get_extension(PowerOperationsModels, :PowerFlowsExt)
+    for t in get_time_steps(container)
+        ext.update_pf_data!(evaluation, container, system, t)
+        in_service = Float64(!(t in 3:5))
+        @test get_constant_active_power(exported, u"SU") ≈ 0.2 * in_service
+        @test get_current_active_power(exported, u"SU") ≈ 0.1 * in_service
+        @test get_impedance_active_power(exported, u"SU") ≈ 0.3 * in_service
+    end
+end
+
+_active_zip_fractions(load) = POM.zip_fractions(
+    POM.zip_load_parts(POM.ActivePowerTimeSeriesParameter, load), load)
+
 @testset "A ZIP load whose parts cancel has no split" begin
     system = build_system(PSITestSystems, "c_sys5_uc")
     load = _add_zip_load!(system)
     load.max_impedance_active_power = -0.3
     load.max_current_active_power = 0.1
     load.max_constant_active_power = 0.2
-    @test_throws ErrorException POM.zip_fractions(POM.ActivePowerTimeSeriesParameter, load)
+    @test_throws ErrorException _active_zip_fractions(load)
     load.max_impedance_active_power = -0.1
     load.max_current_active_power = -0.2
     load.max_constant_active_power = 0.3
-    @test_throws ErrorException POM.zip_fractions(POM.ActivePowerTimeSeriesParameter, load)
+    @test_throws ErrorException _active_zip_fractions(load)
     load.max_impedance_active_power = 0.3
     load.max_current_active_power = 0.1
     load.max_constant_active_power = 0.2
-    fractions = POM.zip_fractions(POM.ActivePowerTimeSeriesParameter, load)
+    fractions = _active_zip_fractions(load)
     @test fractions.constant_power ≈ 1 / 3
     @test fractions.constant_current ≈ 1 / 6
     @test fractions.constant_impedance ≈ 1 / 2
@@ -1377,7 +1407,7 @@ end
     ext = Base.get_extension(PowerOperationsModels, :PowerFlowsExt)
     for t in get_time_steps(container)
         ext._write_contribution!(
-            container, shunt, ext.PFReactiveQuantity(), 0.0, 100.0, t,
+            container, system, shunt, ext.PFReactiveQuantity(), 0.0, 100.0, t,
         )
         @test get_admittance_setting(shunt) ≈ susceptance["shunt_cap", t]
     end
@@ -1479,7 +1509,13 @@ const _PF_INJECTION_ARRAYS = (
 
     last_step = last(get_time_steps(container))
     ext = Base.get_extension(PowerOperationsModels, :PowerFlowsExt)
-    ext.update_pf_system!(system, container, _system_writer_input_map(container), last_step)
+    ext.update_pf_system!(
+        system,
+        system,
+        container,
+        _system_writer_input_map(container),
+        last_step,
+    )
     expected = PFS.PowerFlowData(ACPowerFlow(; correct_bustypes = true), system)
     for name in _PF_INJECTION_ARRAYS
         written = getproperty(data, name)[:, last_step]
@@ -1860,6 +1896,95 @@ _ac_pf_template() = get_template_dispatch_with_network(
               withdrawal / 6
         @test data.bus_active_power_constant_impedance_withdrawals[bus_ix, t] ≈
               withdrawal / 2
+    end
+end
+
+# The balance uses the reactive power fields of a load with a zero `max_active_power`, so
+# the split uses them too.
+@testset "DC network splits the reactive power of a zero-maximum ZIP load" begin
+    system = build_system(PSITestSystems, "c_sys5_uc"; force_build = true)
+    load = _add_zip_load!(system)
+    set_max_constant_active_power!(load, 0.0 * u"SU")
+    set_max_current_active_power!(load, 0.0 * u"SU")
+    set_max_impedance_active_power!(load, 0.0 * u"SU")
+    set_constant_reactive_power!(load, 0.01 * u"SU")
+    set_current_reactive_power!(load, 0.02 * u"SU")
+    set_impedance_reactive_power!(load, 0.03 * u"SU")
+    # A zero active series: the load has no active parts to split it.
+    forecast = get_time_series(Deterministic, load, "max_active_power")
+    zero_data = SortedDict(t => zero(v) for (t, v) in PSY.get_data(forecast))
+    remove_time_series!(system, Deterministic, load, "max_active_power")
+    add_time_series!(
+        system,
+        load,
+        Deterministic(;
+            name = "max_active_power",
+            data = zero_data,
+            resolution = PSY.get_resolution(forecast),
+            PSB.component_base("active_power")...,
+        ),
+    )
+    set_max_constant_reactive_power!(load, 0.1 * u"SU")
+    set_max_current_reactive_power!(load, 0.1 * u"SU")
+    set_max_impedance_reactive_power!(load, 0.1 * u"SU")
+    template = _ac_pf_template()
+    set_device_model!(template, StandardLoad, StaticPowerLoad)
+    model = DecisionModel(template, system; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          ModelBuildStatus.BUILT
+    @test solve!(model) == RunStatus.SUCCESSFULLY_FINALIZED
+    container = get_optimization_container(model)
+
+    data = get_inner_data(only(values(get_evaluation_data(container))))
+    bus_ix = PFS.get_bus_lookup(data)[get_number(get_bus(load))]
+    for t in get_time_steps(container)
+        @test data.bus_reactive_power_withdrawals[bus_ix, t] ≈ 0.01
+        @test data.bus_reactive_power_constant_current_withdrawals[bus_ix, t] ≈ 0.02
+        @test data.bus_reactive_power_constant_impedance_withdrawals[bus_ix, t] ≈ 0.03
+    end
+end
+
+# A ZIP load without a series has its power fields, not its `max_*` fields, in the power flow.
+@testset "AC PF in the loop splits a ZIP load without a series by its power fields" begin
+    system = build_system(PSITestSystems, "c_sys5_uc")
+    bus = get_component(ACBus, system, "nodeA")
+    zip_load = StandardLoad(;
+        name = "zip_load",
+        available = true,
+        bus = bus,
+        base_power = 100.0,
+        constant_active_power = 0.2,
+        current_active_power = 0.1,
+        impedance_active_power = 0.3,
+        constant_reactive_power = 0.02,
+        current_reactive_power = 0.01,
+        impedance_reactive_power = 0.03,
+        max_constant_active_power = 0.4,
+        max_current_active_power = 0.4,
+        max_impedance_active_power = 0.4,
+        max_constant_reactive_power = 0.1,
+        max_current_reactive_power = 0.1,
+        max_impedance_reactive_power = 0.1,
+        input_basis = u"CU",
+    )
+    add_component!(system, zip_load)
+    template = _ac_pf_template()
+    set_device_model!(template, StandardLoad, StaticPowerLoad)
+    model = DecisionModel(template, system; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          ModelBuildStatus.BUILT
+    @test solve!(model) == RunStatus.SUCCESSFULLY_FINALIZED
+    container = get_optimization_container(model)
+
+    data = get_inner_data(only(values(get_evaluation_data(container))))
+    ix = PFS.get_bus_lookup(data)[get_number(bus)]
+    for t in get_time_steps(container)
+        @test data.bus_active_power_withdrawals[ix, t] ≈ 0.2
+        @test data.bus_active_power_constant_current_withdrawals[ix, t] ≈ 0.1
+        @test data.bus_active_power_constant_impedance_withdrawals[ix, t] ≈ 0.3
+        @test data.bus_reactive_power_withdrawals[ix, t] ≈ 0.02
+        @test data.bus_reactive_power_constant_current_withdrawals[ix, t] ≈ 0.01
+        @test data.bus_reactive_power_constant_impedance_withdrawals[ix, t] ≈ 0.03
     end
 end
 

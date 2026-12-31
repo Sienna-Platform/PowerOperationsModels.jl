@@ -36,12 +36,10 @@ _static_iec(import_xs, import_ys, export_xs, export_ys) = PSY.ImportExportCost(;
     add_jump_var!(container, IOM.ActivePowerOutVariable, PSY.Source, _SOURCE_NAME, 1)
     add_jump_var!(container, IOM.ActivePowerInVariable, PSY.Source, _SOURCE_NAME, 1)
 
-    POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerOutVariable, source, cost, POM.ImportExportSourceDispatch,
-    )
-    POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerInVariable, source, cost, POM.ImportExportSourceDispatch,
-    )
+    POM.add_variable_cost!(
+        container, IOM.ActivePowerOutVariable, [source], POM.ImportExportSourceDispatch)
+    POM.add_variable_cost!(
+        container, IOM.ActivePowerInVariable, [source], POM.ImportExportSourceDispatch)
 
     # Import side: IncrementalOffer sign = +1.
     @test pwl_delta_coefs(
@@ -79,12 +77,10 @@ end
     add_jump_var!(container, IOM.ActivePowerOutVariable, PSY.Source, _SOURCE_NAME, 1)
     add_jump_var!(container, IOM.ActivePowerInVariable, PSY.Source, _SOURCE_NAME, 1)
 
-    POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerOutVariable, source, cost, POM.ImportExportSourceDispatch,
-    )
-    POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerInVariable, source, cost, POM.ImportExportSourceDispatch,
-    )
+    POM.add_variable_cost!(
+        container, IOM.ActivePowerOutVariable, [source], POM.ImportExportSourceDispatch)
+    POM.add_variable_cost!(
+        container, IOM.ActivePowerInVariable, [source], POM.ImportExportSourceDispatch)
 
     # Import slope coefficient = +(6 × 100) × 0.25 = +150.
     @test pwl_delta_coefs(
@@ -116,12 +112,10 @@ end
     add_jump_var!(container, IOM.ActivePowerOutVariable, PSY.Source, _SOURCE_NAME, 1)
     add_jump_var!(container, IOM.ActivePowerInVariable, PSY.Source, _SOURCE_NAME, 1)
 
-    POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerOutVariable, source, cost, POM.ImportExportSourceDispatch,
-    )
-    POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerInVariable, source, cost, POM.ImportExportSourceDispatch,
-    )
+    POM.add_variable_cost!(
+        container, IOM.ActivePowerOutVariable, [source], POM.ImportExportSourceDispatch)
+    POM.add_variable_cost!(
+        container, IOM.ActivePowerInVariable, [source], POM.ImportExportSourceDispatch)
 
     @test IOM.has_container_key(
         container, POM.PiecewiseLinearBlockIncrementalOffer, PSY.Source,
@@ -238,12 +232,10 @@ end
         1:2;
         dir = POM.DecrementalOffer())
 
-    POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerOutVariable, source, cost, POM.ImportExportSourceDispatch,
-    )
-    POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerInVariable, source, cost, POM.ImportExportSourceDispatch,
-    )
+    POM.add_variable_cost!(
+        container, IOM.ActivePowerOutVariable, [source], POM.ImportExportSourceDispatch)
+    POM.add_variable_cost!(
+        container, IOM.ActivePowerInVariable, [source], POM.ImportExportSourceDispatch)
 
     variant = IOM.get_variant_terms(IOM.get_objective_expression(container))
     incr_pwl = IOM.get_variable(
@@ -272,4 +264,41 @@ end
     @test pwl_delta_widths(
         container, POM.DecrementalOffer(), PSY.Source, _SOURCE_NAME, 2,
     ) ≈ [0.5, 0.3]
+end
+
+@testset "Source + ImportExportSourceDispatch: the VOM cost must be zero" begin
+    static_side(vom) = PSY.CostCurve(
+        PSY.PiecewiseIncrementalCurve(0.0, [0.0, 1.0], [2.0]),
+        PSY.SU,
+        PSY.LinearCurve(vom),
+    )
+    series_side(vom) = PSY.CostCurve(
+        PSY.get_value_curve(stub_ts_offer_curve()), PSY.SU, PSY.LinearCurve(vom))
+    function process(cost)
+        sys = one_bus_one_source(cost; name = _SOURCE_NAME)
+        source = PSY.get_component(PSY.Source, sys, _SOURCE_NAME)
+        return POM.process_import_export_parameters!(
+            build_test_container(sys, 1:1),
+            [source],
+            DeviceModel(PSY.Source, POM.ImportExportSourceDispatch),
+        )
+    end
+
+    for (import_vom, export_vom) in ((7.0, 0.0), (0.0, 7.0))
+        for (cost_type, side) in (
+            (PSY.ImportExportCost, static_side),
+            (PSY.ImportExportTimeSeriesCost, series_side),
+        )
+            cost = cost_type(;
+                import_offer_curves = side(import_vom),
+                export_offer_curves = side(export_vom),
+            )
+            @test_throws "For ImportExportCost, VOM cost must be zero." process(cost)
+        end
+    end
+    zero_cost = PSY.ImportExportCost(;
+        import_offer_curves = static_side(0.0),
+        export_offer_curves = static_side(0.0),
+    )
+    @test isnothing(process(zero_cost))
 end

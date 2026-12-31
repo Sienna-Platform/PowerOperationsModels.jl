@@ -234,10 +234,6 @@ end
     # one with static MBC (scalar cost object). The orchestrator is expected to add
     # parameter entries only for the TS device; the static device should be filtered
     # out by IOM's `_has_parameter_time_series` gate without firing the OCC assertion.
-    #
-    # Scope limited to `incremental = false, decremental = false` so only the scalar
-    # Startup/Shutdown params run: PWL slope/breakpoint population isn't wired up in
-    # POM yet (`_unwrap_for_param` / `calc_additional_axes` overloads live in PSI).
     sys, gen_ts = _build_mbtsc_thermal_system(; name = "thermal_ts")
     bus2 = _add_simple_bus!(sys; number = 2, name = "bus2",
         bustype = PSY.ACBusTypes.PQ)
@@ -245,10 +241,6 @@ end
         minimum_energy_offer = PSY.LinearCurve(0.0),
         start_up = (hot = 999.0, warm = 999.0, cold = 999.0),
         shut_down = PSY.LinearCurve(999.0),
-        incremental_offer_curves = PSY.CostCurve(
-            PSY.PiecewiseIncrementalCurve(0.0, [0.0, 1.0], [1.0])),
-        decremental_offer_curves = PSY.CostCurve(
-            PSY.PiecewiseIncrementalCurve(0.0, [0.0, 1.0], [1.0])),
     )
     _add_simple_thermal_standard!(sys, bus2, static_mbc; name = "thermal_static")
 
@@ -269,7 +261,7 @@ end
         end
     end
 
-    POM.process_cost_parameters!(container, devs, _PP_MODEL, false, false)
+    POM.process_cost_parameters!(container, devs, _PP_MODEL, true, true)
 
     for P in (IOM.StartupCostParameter, IOM.ShutdownCostParameter)
         param_arr = IOM.get_parameter_array(container, P, PSY.ThermalStandard)
@@ -345,7 +337,8 @@ end
 end
 
 @testset "get_cost_series_key asserts on static-cost devices" begin
-    # Each OCC `get_cost_series_key` method asserts `op_cost isa TS_OFFER_CURVE_COST_TYPES`.
+    # The startup and shutdown methods assert `op_cost isa TS_OFFER_CURVE_COST_TYPES`.
+    # The two cost-at-minimum methods throw if the curve holds no time series.
     # IOM's filter keeps the precondition true in production; the guards are here to
     # catch any future caller that bypasses the filter. This test confirms they actually
     # fire instead of error-ing later with a confusing MethodError in a PSY accessor.
@@ -361,12 +354,10 @@ end
     sys = one_bus_one_thermal(static_mbc; name = _PP_THERMAL_NAME)
     gen = PSY.get_component(PSY.ThermalStandard, sys, _PP_THERMAL_NAME)
 
-    for P in (
-        IOM.StartupCostParameter,
-        IOM.ShutdownCostParameter,
-        POM.IncrementalCostAtMinParameter,
-        POM.DecrementalCostAtMinParameter,
-    )
+    for P in (IOM.StartupCostParameter, IOM.ShutdownCostParameter)
         @test_throws AssertionError get_cost_series_key(P, gen)
+    end
+    for P in (POM.IncrementalCostAtMinParameter, POM.DecrementalCostAtMinParameter)
+        @test_throws IS.ConflictingInputsError get_cost_series_key(P, gen)
     end
 end

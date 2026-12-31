@@ -148,7 +148,7 @@ function check_no_event_offset(
     return
 end
 
-# A static load: its time series parameter, whose multiplier already carries the minus sign.
+# A static load.
 function add_member_power!(
     expr::JuMP.AffExpr,
     container::OptimizationContainer,
@@ -162,10 +162,11 @@ function add_member_power!(
     parameter = member_load_parameter(container, D, name)
     multiplier = get_multiplier_array(parameter)
     status = get_component_status(get_component_statuses(container, D), name, t)
+    withdrawal = get_variable_multiplier(ActivePowerVariable, D, StaticPowerLoad)
     add_proportional_to_jump_expression!(
         expr,
         get_parameter_column_refs(parameter, name)[t],
-        sign * status * multiplier[name, t],
+        sign * withdrawal * status * multiplier[name, t],
     )
     return
 end

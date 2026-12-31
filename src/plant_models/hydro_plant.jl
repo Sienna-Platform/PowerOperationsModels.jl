@@ -370,7 +370,7 @@ end
 function has_commitment_variables(devices_template::DevicesModelContainer)
     D = PSY.HydroTurbine
     formulation = get_formulation(devices_template[nameof(D)])
-    return IOM.uses_commitment_variables(D) && IOM.uses_commitment_formulation(formulation)
+    return IOM.uses_commitment_variables(D, formulation)
 end
 
 """

@@ -312,6 +312,7 @@ IOM.writes_output_dataset(::Type{SteamHeatDrawConstraint}) = false
 # Expressions
 ################################################################################
 @output_kind BThetaBranchFlow "ActivePower"
+@output_kind CurtailedPower "ActivePower"
 @output_kind DCCurrentBalance "CurrentFlow"
 @output_kind EnergyBalanceExpression "ElectricalEnergy"
 @output_kind HydroServedReserveDownExpression "ActivePower"

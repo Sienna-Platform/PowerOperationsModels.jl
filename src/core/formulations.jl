@@ -111,7 +111,8 @@ Formulation type to enable (continuous) load interruption dispatch
 struct PowerLoadDispatch <: AbstractControllablePowerLoadFormulation end
 
 """
-Formulation type to enable load shifting
+Formulation type to enable load shifting. The curve of the `LoadCost` prices the served load
+`load + up - down`. The VOM cost applies to the shift down only.
 """
 struct PowerLoadShift <: AbstractControllablePowerLoadFormulation end
 

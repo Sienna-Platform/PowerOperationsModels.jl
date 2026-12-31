@@ -11,7 +11,7 @@ _units_eq_profile(mid, amplitude) =
 # (parameter, component type, name, series name, quantity, natural unit, sign, profile)
 const _UNITS_EQ_CASES = (
     (ActivePowerTimeSeriesParameter, PowerLoad, "Bus4", "max_active_power",
-        "active_power", "MW", -1.0, _units_eq_profile(330.0, 60.0)),
+        "active_power", "MW", 1.0, _units_eq_profile(330.0, 60.0)),
     (ActivePowerTimeSeriesParameter, RenewableDispatch, "WindBusA", "max_active_power",
         "active_power", "MW", 1.0, _units_eq_profile(70.0, 30.0)),
     (ActivePowerTimeSeriesParameter, ThermalStandard, "Solitude", "max_active_power",
@@ -151,7 +151,7 @@ end
 
 # (component type, name, formulation, sign, reactive-to-active ratio set by `_set_reactive_ratios!`)
 const _UNITS_EQ_REACTIVE_CASES = (
-    (PowerLoad, "Bus4", StaticPowerLoad, -1.0, 0.3),
+    (PowerLoad, "Bus4", StaticPowerLoad, 1.0, 0.3),
     (RenewableDispatch, "WindBusA", FixedOutput, 1.0, 0.75),
     (ThermalStandard, "Solitude", FixedOutput, 1.0, 0.5),
 )

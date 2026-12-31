@@ -40,10 +40,9 @@ time_series_quantity(
     ::PSY.LoadZone,
     ::Type{LoadZoneDistribution},
 ) = :ActivePower
-# The multiplier carries the sign: the zonal load is a withdrawal.
-get_multiplier_value(
-    ::Type{ActivePowerTimeSeriesParameter},
-    ::PSY.LoadZone,
+get_variable_multiplier(
+    ::Type{<:VariableType},
+    ::Type{PSY.LoadZone},
     ::Type{LoadZoneDistribution},
 ) = -1.0
 
@@ -412,8 +411,10 @@ function _write_zone_total!(
 )
     targets = _zone_bus_balance_targets(container, network_model, bus, name)
     time_steps = get_time_steps(container)
+    withdrawal =
+        get_variable_multiplier(ActivePowerVariable, PSY.LoadZone, LoadZoneDistribution)
     _apply_ts_terms_to_targets!(
-        targets, refs, multiplier, ones(length(time_steps)), name, time_steps,
+        targets, refs, multiplier, fill(withdrawal, length(time_steps)), name, time_steps,
     )
     return
 end
@@ -515,7 +516,9 @@ function _distribute_zone_load!(
     name::String,
 )
     time_steps = get_time_steps(container)
-    zone_load = Float64[multiplier[name, t] for t in time_steps]
+    withdrawal =
+        get_variable_multiplier(ActivePowerVariable, PSY.LoadZone, LoadZoneDistribution)
+    zone_load = Float64[withdrawal * multiplier[name, t] for t in time_steps]
     for (i, bus_no) in enumerate(axes(factors, 1))
         targets = _zone_bus_balance_targets(container, network_model, buses[bus_no], name)
         _apply_factor_terms!(targets, refs, view(factors.data, i, :), zone_load, time_steps)

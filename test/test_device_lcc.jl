@@ -268,3 +268,26 @@ end
         @test JuMP.coefficient(f, inv[lcc_name, t]) == -1.0
     end
 end
+
+@testset "Feedforwards build rows on an LCC line" begin
+    V = POM.HVDCRectifierActivePowerVariable
+    for (FF, C, suffix) in (
+        (UpperBoundFeedforward, FeedforwardUpperBoundConstraint, "ub"),
+        (FixValueFeedforward, FeedforwardFixValueConstraint, ""),
+    )
+        template = get_thermal_dispatch_template_network(NetworkModel(ACPNetwork))
+        set_device_model!(template, TwoTerminalLCCLine, HVDCTwoTerminalLCC)
+        set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
+        attach_feedforward!(
+            IOM.get_model(template, TwoTerminalLCCLine),
+            FF(; component_type = TwoTerminalLCCLine, source = V, affected_values = [V]))
+        model = DecisionModel(
+            template, _sys5_with_lcc(); optimizer = ipopt_optimizer, horizon = Hour(2))
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+        rows = IOM.get_constraint(
+            IOM.get_optimization_container(model),
+            IOM.ConstraintKey(C, TwoTerminalLCCLine, "$(nameof(V))$(suffix)"))
+        @test length(rows) == 2
+    end
+end

@@ -26,40 +26,53 @@ _has_market_bid_cost(::PSY.PowerLoad) = false
 _onvar_offer_direction(::PSY.Generator) = IncrementalOffer()
 _onvar_offer_direction(::PSY.ControllableLoad) = DecrementalOffer()
 
-_cost_at_min_param(::IncrementalOffer) = IncrementalCostAtMinParameter()
-_cost_at_min_param(::DecrementalOffer) = DecrementalCostAtMinParameter()
+_cost_at_min_param(::IncrementalOffer) = IncrementalCostAtMinParameter
+_cost_at_min_param(::DecrementalOffer) = DecrementalCostAtMinParameter
 
-# Static MarketBidCost: read initial_input directly from the offer curve.
+# Static MarketBidCost: read initial_input directly from the offer curve. The time-series
+# cost reads it from the cost-at-min parameter (see `on_cost_rate`).
 proportional_cost(
-    ::OptimizationContainer,
     ::PSY.MarketBidCost,
     ::Type{OnVariable},
-    comp::Union{PSY.Generator, PSY.ControllableLoad},
+    comp::Union{PSY.Generator, PSY.ControllableLoad, PSY.LogicalGenerationUnit},
     ::Type{<:AbstractDeviceFormulation},
-    ::Int,
 ) = get_initial_input(_onvar_offer_direction(comp), comp)
 
-# Time-series MarketBidCost: read from parameter container populated by add_parameters!.
-function proportional_cost(
-    container::OptimizationContainer,
-    ::PSY.MarketBidTimeSeriesCost,
-    ::Type{OnVariable},
-    comp::T,
-    ::Type{<:AbstractDeviceFormulation},
-    t::Int,
-) where {T <: Union{PSY.Generator, PSY.ControllableLoad}}
-    param = _cost_at_min_param(_onvar_offer_direction(comp))
-    name = get_name(comp)
-    param_arr = get_parameter_array(container, param, T)
-    param_mult = get_parameter_multiplier_array(container, param, T)
-    return param_arr[name, t] * param_mult[name, t]
-end
-
 #################################################################################
-# Section 2: _consider_parameter — compact commitment startup
+# Section 2: _consider_parameter
+# Whether a cost parameter is added, from the variables in the container.
 # Compact/multi-start formulations have HotStart/WarmStart/ColdStart variables
 # in addition to the normal StartVariable.
 #################################################################################
+
+_consider_parameter(
+    ::Type{<:StartupCostParameter},
+    container::OptimizationContainer,
+    ::DeviceModel{T, D},
+) where {T, D} = has_container_key(container, StartVariable, T)
+
+_consider_parameter(
+    ::Type{<:ShutdownCostParameter},
+    container::OptimizationContainer,
+    ::DeviceModel{T, D},
+) where {T, D} = has_container_key(container, StopVariable, T)
+
+_consider_parameter(
+    ::Type{<:AbstractCostAtMinParameter},
+    container::OptimizationContainer,
+    ::DeviceModel{T, D},
+) where {T, D} = has_container_key(container, OnVariable, T)
+
+_consider_parameter(
+    ::Type{
+        <:Union{
+            AbstractPiecewiseLinearSlopeParameter,
+            AbstractPiecewiseLinearBreakpointParameter,
+        },
+    },
+    ::OptimizationContainer,
+    ::DeviceModel{T, D},
+) where {T, D} = true
 
 _consider_parameter(
     ::Type{StartupCostParameter},
@@ -148,10 +161,8 @@ end
 #################################################################################
 # Section 4: pwl_offset_kind
 # How the link row of the PWL block constraint holds the start of the curve.
+# A service formulation (for example StepwiseCostReserve) keeps the IOM default: no offset.
 #################################################################################
-
-# A service formulation (for example StepwiseCostReserve) has no offset.
-pwl_offset_kind(::Type, ::Type{<:VariableType}, ::Type) = NoPWLOffset()
 
 # On/off commitment: the offset is the first breakpoint times the OnVariable.
 pwl_offset_kind(
@@ -173,6 +184,11 @@ pwl_offset_kind(
 ) = OnVariablePWLOffset()
 
 # Dispatch has no OnVariable: the blocks start at the offer's first breakpoint.
+pwl_offset_kind(
+    ::Type{<:PSY.ControllableLoad},
+    ::Type{RealizedShiftedLoad},
+    ::Type{PowerLoadShift},
+) = ConstantPWLOffset()
 pwl_offset_kind(
     ::Type{<:PSY.ControllableLoad},
     ::Type{ActivePowerVariable},
@@ -212,32 +228,10 @@ pwl_offset_kind(
 ) = NoPWLOffset()
 
 """
-    has_pwl_offset(::Type{T}, ::Type{U}, ::Type{D}) -> Bool
+    get_pwl_priced_variable(sense, ::Type{T}, ::Type{F}) -> Type
 
-Return true when the link row of the PWL cost curve has an offset. The offset holds the start
-of the curve. A row with no offset needs a curve that starts at the anchor point.
-"""
-function has_pwl_offset(
-    ::Type{T},
-    ::Type{U},
-    ::Type{D},
-)::Bool where {
-    T <: PSY.Component,
-    U <: VariableType,
-    D <: Union{AbstractDeviceFormulation, AbstractServiceFormulation},
-}
-    return _has_pwl_offset(pwl_offset_kind(T, U, D))
-end
-
-_has_pwl_offset(::PWLOffsetKind) = true
-_has_pwl_offset(::NoPWLOffset) = false
-
-"""
-    get_pwl_priced_variable(sense, ::Type{T}, ::Type{F}) -> Type{<:VariableType}
-
-Return the power variable that the PWL cost curve of `sense` prices for component type `T`
-with device formulation `F`. The link row of the block constraint holds this variable.
-The build gives the same variable to `add_pwl_cost_term!`.
+Return the power variable or expression that the PWL cost curve of `sense` prices. `T` is the
+component type and `F` is the device formulation. The link row of the block constraint holds it.
 """
 function get_pwl_priced_variable(
     sense::IOM.AbstractPiecewiseLinearCostSense,
@@ -277,6 +271,11 @@ get_pwl_priced_variable(
     ::Type{<:Union{PowerLoadDispatch, PowerLoadInterruption}},
 ) = ActivePowerVariable
 get_pwl_priced_variable(
+    ::DecrementalOffer,
+    ::Type{<:PSY.ShiftablePowerLoad},
+    ::Type{PowerLoadShift},
+) = RealizedShiftedLoad
+get_pwl_priced_variable(
     ::IncrementalOffer,
     ::Type{<:PSY.Storage},
     ::Type{<:AbstractStorageFormulation},
@@ -296,21 +295,11 @@ get_pwl_priced_variable(
     ::Type{<:PSY.Source},
     ::Type{ImportExportSourceDispatch},
 ) = ActivePowerInVariable
-
-"""
-    get_pwl_anchor_points(container, component, ::Type{U}) -> Vector{Float64}
-
-Power that the first breakpoint of the offer curve is measured from, for each time step.
-It is zero, or the minimum power for `PowerAboveMinimumVariable`, which holds only the
-output above the minimum.
-"""
-function get_pwl_anchor_points(
-    container::OptimizationContainer,
-    ::PSY.Component,
-    ::Type{<:VariableType},
-)::Vector{Float64}
-    return zeros(length(get_time_steps(container)))
-end
+get_pwl_priced_variable(
+    ::DecrementalOffer,
+    ::Type{<:PSY.AbstractReserve},
+    ::Type{<:Union{StepwiseCostReserve, GroupStepwiseCostReserve}},
+) = ServiceRequirementVariable
 
 function get_pwl_anchor_points(
     container::OptimizationContainer,
@@ -320,222 +309,16 @@ function get_pwl_anchor_points(
     return min_active_power_values(container, component)
 end
 
-"""
-    get_pwl_offset_multipliers(container, component, ::Type{U}, ::Type{D})
-
-Multiplier of the offset of the link row, for each time step: the `OnVariable` of the
-unit, its `OnStatusParameter`, ones for a constant offset, or zeros for a row with no
-offset. The multiplier is zero at the steps where the component status is inactive. The
-build and the offset update read it, so they cannot disagree.
-"""
-function get_pwl_offset_multipliers(
-    container::OptimizationContainer,
-    component::T,
-    ::Type{U},
-    ::Type{D},
-) where {
-    T <: PSY.Component,
-    U <: VariableType,
-    D <: Union{AbstractDeviceFormulation, AbstractServiceFormulation},
-}
-    return _apply_component_statuses(
-        _kind_multipliers(pwl_offset_kind(T, U, D), container, component),
-        IOM.get_component_statuses(container, T),
-        PSY.get_name(component),
-        get_time_steps(container),
-    )
-end
-
-_apply_component_statuses(
-    multipliers::Vector,
-    ::IOM.AllComponentsActive,
-    ::String,
-    ::UnitRange{Int},
-) = multipliers
-
-function _apply_component_statuses(
-    multipliers::Vector,
-    statuses::IOM.ComponentStatusArray,
-    name::String,
-    time_steps::UnitRange{Int},
-)
-    return [
-        IOM.get_component_status(statuses, name, t) * multipliers[i] for
-        (i, t) in enumerate(time_steps)
-    ]
-end
-
-function _kind_multipliers(
-    ::NoPWLOffset,
-    container::OptimizationContainer,
-    ::PSY.Component,
-)
-    return zeros(length(get_time_steps(container)))
-end
-
-function _kind_multipliers(
-    ::ConstantPWLOffset,
-    container::OptimizationContainer,
-    component::T,
-) where {T <: PSY.Component}
-    time_steps = get_time_steps(container)
-    # An OnStatusParameter (for example from a SemiContinuousFeedforward) can switch
-    # the unit off. A unit that is not in its axis is always on.
-    if !has_container_key(container, OnStatusParameter, T)
-        return ones(length(time_steps))
-    end
-    return _pwl_offset_multipliers(
-        get_parameter_array(container, OnStatusParameter, T),
-        PSY.get_name(component),
-        time_steps,
-    )
-end
-
-function _kind_multipliers(
-    ::OnVariablePWLOffset,
-    container::OptimizationContainer,
-    component::T,
-) where {T <: PSY.Component}
-    # The OnVariable container holds only the units that are not must-run. A unit that
-    # is not in its axis is must-run and always on.
-    return _pwl_offset_multipliers(
-        get_variable(container, OnVariable, T),
-        PSY.get_name(component),
-        get_time_steps(container),
-    )
-end
-
-# Function barrier: the container gives `status` with an abstract type.
-function _pwl_offset_multipliers(
-    status::DenseAxisArray{M, 2},
-    name::String,
-    time_steps::UnitRange{Int},
-) where {M <: JuMPOrFloat}
-    if !(name in axes(status, 1))
-        return ones(length(time_steps))
-    end
-    multipliers = Vector{M}(undef, length(time_steps))
-    for (i, t) in enumerate(time_steps)
-        multipliers[i] = status[name, t]
-    end
-    return multipliers
-end
-
 #################################################################################
-# Section 6: Source ImportExport — both incremental and decremental offers
+# Section 5: The offer sides of source, storage and load. A source and a storage offer
+# supply on their output and demand on their input. A load only offers demand.
 #################################################################################
 
-function add_variable_cost_to_objective!(
-    container::OptimizationContainer,
-    ::Type{ActivePowerOutVariable},
-    component::PSY.Source,
-    cost_function::IEC_TYPES,
-    ::Type{ImportExportSourceDispatch},
-)
-    IOM.is_nontrivial_curve(get_output_offer_curves(cost_function)) || return
-    add_pwl_cost_term!(
-        IncrementalOffer(),
-        container,
-        component,
-        ActivePowerOutVariable,
-        ImportExportSourceDispatch,
-    )
-    return
-end
-
-function add_variable_cost_to_objective!(
-    container::OptimizationContainer,
+offer_sense(
     ::Type{ActivePowerInVariable},
-    component::PSY.Source,
-    cost_function::IEC_TYPES,
-    ::Type{ImportExportSourceDispatch},
-)
-    IOM.is_nontrivial_curve(get_input_offer_curves(cost_function)) || return
-    add_pwl_cost_term!(
-        DecrementalOffer(),
-        container,
-        component,
-        ActivePowerInVariable,
-        ImportExportSourceDispatch,
-    )
-    return
-end
-
-#################################################################################
-# Section 6b: Storage — discharge is an incremental (supply) offer, charge is a
-# decremental (demand) offer. Certain market resources bid both sides, so the storage
-# objective (storage_models.jl `add_to_objective_function!`) calls
-# `add_variable_cost!` for ActivePowerOutVariable AND ActivePowerInVariable.
-# Mirrors the Source ImportExport pair above.
-#################################################################################
-function add_variable_cost_to_objective!(
-    container::OptimizationContainer,
-    ::Type{ActivePowerOutVariable},
-    component::PSY.Storage,
-    cost_function::PSY.OfferCurveCost,
-    ::Type{U},
-) where {U <: AbstractStorageFormulation}
-    IOM.is_nontrivial_curve(get_output_offer_curves(cost_function)) || return
-    add_pwl_cost_term!(
-        IncrementalOffer(),
-        container,
-        component,
-        ActivePowerOutVariable,
-        U,
-    )
-    return
-end
-
-function add_variable_cost_to_objective!(
-    container::OptimizationContainer,
-    ::Type{ActivePowerInVariable},
-    component::PSY.Storage,
-    cost_function::PSY.OfferCurveCost,
-    ::Type{U},
-) where {U <: AbstractStorageFormulation}
-    IOM.is_nontrivial_curve(get_input_offer_curves(cost_function)) || return
-    add_pwl_cost_term!(
-        DecrementalOffer(),
-        container,
-        component,
-        ActivePowerInVariable,
-        U,
-    )
-    return
-end
-
-#################################################################################
-# Section 7: Load formulation — decremental offers only
-#################################################################################
-
-function add_variable_cost_to_objective!(
-    container::OptimizationContainer,
-    ::Type{T},
-    component::PSY.Component,
-    cost_function::PSY.OfferCurveCost,
-    ::Type{U},
-) where {T <: VariableType, U <: AbstractControllablePowerLoadFormulation}
-    component_name = PSY.get_name(component)
-    @debug "Market Bid" _group = LOG_GROUP_COST_FUNCTIONS component_name
-    # Build-context form: the 1-argument predicate is presence-only and reports every
-    # time-series-backed side as nontrivial, so it rejects the inert all-zero-span series a
-    # one-sided bid stores on its unoffered side.
-    if IOM.is_nontrivial_curve(container, component, get_output_offer_curves(cost_function))
-        throw(
-            ArgumentError(
-                "Component $(component_name) is not allowed to participate as a supply.",
-            ),
-        )
-    end
-    add_pwl_cost_term!(
-        DecrementalOffer(),
-        container,
-        component,
-        T,
-        U,
-    )
-    return
-end
-
-_vom_offer_direction(::Type{<:AbstractControllablePowerLoadFormulation}) =
-    DecrementalOffer()
+    ::Type{<:Union{ImportExportSourceDispatch, AbstractStorageFormulation}},
+) = DecrementalOffer()
+offer_sense(
+    ::Type,
+    ::Type{<:AbstractControllablePowerLoadFormulation},
+) = DecrementalOffer()

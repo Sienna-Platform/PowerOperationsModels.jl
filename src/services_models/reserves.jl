@@ -621,25 +621,30 @@ function add_reserves_variable_cost!(
     U <: VariableType,
     V <: Union{StepwiseCostReserve, GroupStepwiseCostReserve},
 }
-    _add_reserves_variable_cost_to_objective!(container, U, service, V)
+    @debug "PWL Variable Cost" _group = LOG_GROUP_COST_FUNCTIONS PSY.get_name(service)
+    dir = _reserve_offer_direction(service)
+    IS.@assert_op objective_function_multiplier(U, V) == IOM.get_objective_sign(dir)
+    # A time series curve is checked at each time step when its parameter is filled.
+    if !_ordc_is_ts(service)
+        _validate_pwl_cost_curve(dir, service, PSY.get_variable(service))
+    end
+    IOM.add_curve_cost!(container, U, [service], V) do s
+        return curve_cost(container, s, U, V)
+    end
     return
 end
 
-function _add_reserves_variable_cost_to_objective!(
+# A demand curve has no VOM cost.
+function curve_cost(
     container::OptimizationContainer,
-    ::Type{T},
-    component::PSY.AbstractReserve,
-    ::Type{U},
-) where {T <: VariableType, U <: Union{StepwiseCostReserve, GroupStepwiseCostReserve}}
-    @debug "PWL Variable Cost" _group = LOG_GROUP_COST_FUNCTIONS PSY.get_name(component)
-    dir = _reserve_offer_direction(component)
-    IS.@assert_op objective_function_multiplier(T, U) == IOM.get_objective_sign(dir)
-    # A time series curve is checked at each time step when its parameter is filled.
-    if !_ordc_is_ts(component)
-        _validate_pwl_cost_curve(dir, component, PSY.get_variable(component))
-    end
-    add_pwl_cost_term!(dir, container, component, T, U)
-    return
+    service::PSY.AbstractReserve,
+    ::Type{ServiceRequirementVariable},
+    ::Type{<:Union{StepwiseCostReserve, GroupStepwiseCostReserve}},
+)
+    dir = _reserve_offer_direction(service)
+    curve = get_pwl_cost_curve(dir, service)
+    return IOM.CurveCost(
+        dir, curve, units_scaling_multiplier(container, service, curve), 0.0)
 end
 
 """
@@ -677,18 +682,10 @@ function add_reserves_proportional_cost!(
     V <: AbstractReservesFormulation,
     D <: PSY.Component,
 }
-    service_name = PSY.get_name(service)
-    reserve_variable = get_variable(container, U, IOM.ComponentPairKey{D, T})
     cost = DEFAULT_RESERVE_COST / get_global_normalization_constant(container)
-    for d in contributing_devices
-        name = PSY.get_name(d)
-        (D, name) in skip_devices && continue
-        for t in get_time_steps(container)
-            add_to_objective_invariant_expression!(
-                container,
-                cost * reserve_variable[(service_name, name, t)],
-            )
-        end
+    IOM.add_linear_cost!(container, U, contributing_devices, service) do d
+        (D, PSY.get_name(d)) in skip_devices && return 0.0
+        return cost
     end
     return
 end

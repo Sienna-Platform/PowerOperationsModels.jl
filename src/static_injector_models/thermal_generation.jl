@@ -133,13 +133,6 @@ initial_condition_variable(::InitialTimeDurationOff, d::PSY.ThermalGen, ::Abstra
 
 ########################Objective Function##################################################
 # TODO: Decide what is the cost for OnVariable, if fixed or constant term in variable
-function proportional_cost(::OptimizationContainer, cost::PSY.ThermalGenerationCost, ::Type{OnVariable}, ::PSY.ThermalGen, ::Type{<:AbstractThermalFormulation}, ::Int)
-    return _onvar_cost(PSY.get_variable_operation_cost(cost)) + PSY.get_constant_term(PSY.get_vom_cost(PSY.get_variable_operation_cost(cost))) + PSY.get_fixed(cost)
-end
-# The OnVariable rate is the constant term of a `CostCurve`, the VOM constant and `fixed`; none is
-# a time series.
-IOM.is_time_variant_proportional(::PSY.ThermalGenerationCost) = false
-
 # Only a time-series-backed `EnergyInputCurve` reads `FuelCostParameter`, so only its unit gets a row.
 _reads_fuel_cost_parameter(d::PSY.ThermalGen) =
     _reads_fuel_cost_parameter(PSY.get_operation_cost(d))
@@ -149,20 +142,9 @@ _reads_fuel_cost_parameter(curve::PSY.EnergyInputCurve) = IS.is_time_series_back
 _reads_fuel_cost_parameter(::PSY.ProductionVariableCostCurve) = false
 _reads_fuel_cost_parameter(::PSY.OperationalCost) = false
 
-IOM.uses_commitment_variables(::Type{<:PSY.ThermalGen}) = true
-
-# MarketBidCost (static + time-series) proportional_cost/is_time_variant_proportional are generic —
-# see common_models/market_bid_overrides.jl.
-
 objective_function_multiplier(::Type{<:VariableType}, ::Type{<:AbstractThermalFormulation})=OBJECTIVE_FUNCTION_POSITIVE
 
 # Startup cost interpretations!
-# Validators: check that the types match (formulation is optional) and redirect to the simpler methods
-start_up_cost(cost, ::Type{<:PSY.ThermalGen}, ::Type{T}, ::Type{<:Union{AbstractThermalFormulation, Nothing}} = Nothing) where {T <: StartVariable} =
-    start_up_cost(cost, T)
-start_up_cost(cost, ::Type{<:PSY.ThermalMultiStart}, ::Type{T}, ::Type{ThermalMultiStartUnitCommitment} = ThermalMultiStartUnitCommitment) where {T <: MultiStartVariable} =
-    start_up_cost(cost, T)
-
 # Implementations: given a single number, tuple, or PSY.StartUpStages and a variable, do the right thing
 # Single number to anything
 start_up_cost(cost::Float64, ::Type{StartVariable}) = cost
@@ -180,11 +162,6 @@ start_up_cost(cost::PSY.StartUpStages, ::Type{WarmStartVariable}) = cost.warm
 start_up_cost(cost::PSY.StartUpStages, ::Type{HotStartVariable}) = cost.hot
 # TODO in the opposite case, do we want to get the maximum or the hot?
 start_up_cost(cost::PSY.StartUpStages, ::Type{StartVariable}) = maximum(cost)
-
-# The no-load input of these curves is booked and priced as energy input.
-_onvar_cost(
-    ::PSY.EnergyInputCurve{<:Union{PSY.LinearCurve, PSY.QuadraticCurve, PSY.PiecewisePointCurve, PSY.PiecewiseIncrementalCurve}},
-) = 0.0
 
 #! format: on
 function initialization_formulation(
@@ -499,7 +476,7 @@ function _min_power_series(
     d::PSY.ThermalGen,
 ) where {F <: Union{AbstractCompactUnitCommitment, ThermalCompactDispatch}}
     pmin = min_active_power_values(container, d)
-    status = _compact_on_status(container, d, F)
+    status = IOM.get_on_status_row(container, F, d; commitment_first = true)
     terms = Vector{JuMP.AffExpr}(undef, length(pmin))
     for t in eachindex(pmin)
         terms[t] = JuMP.AffExpr(0.0)
@@ -1394,7 +1371,10 @@ _get_initial_condition_type(
     ::Type{ThermalCompactDispatch},
 ) = DeviceAboveMinPower
 
-IOM.uses_commitment_formulation(::Type{<:AbstractThermalUnitCommitment}) = true
+IOM.uses_commitment_variables(
+    ::Type{<:PSY.ThermalGen},
+    ::Type{<:AbstractThermalUnitCommitment},
+) = true
 
 # An outage takes a unit whose commitment is a constant from at least its minimum to zero. Its
 # ramp rows can bind at that drop even when its ramp limits cover the range from its minimum
@@ -2031,11 +2011,6 @@ function add_constraints!(
     return
 end
 
-# proportional cost: connects to common implementation in IOM
-# The OnVariable `add_proportional_cost!` forwarder (thermal + hydro) lives in
-# common_models/objective_function.jl.
-skip_proportional_cost(d::PSY.ThermalGen) = is_must_run(d)
-
 ########################### Objective Function Calls#############################################
 # These functions are custom implementations of the cost data. In the file objective_functions.jl there are default implementations. Define these only if needed.
 
@@ -2235,83 +2210,48 @@ function zero_output_value(data::PSY.PiecewiseLinearData)
     return first(PSY.get_y_coords(data)) - first(PSY.get_slopes(data)) * x_first
 end
 
-"""
-Add PWL cost terms for ThermalDispatchNoMin formulation.
-Rejects non-convex or negative-slope PWL data since ThermalDispatchNoMin
-cannot use SOS-2 formulations.
-"""
-function IOM.add_pwl_term_lambda!(
-    container::IOM.OptimizationContainer,
-    component::T,
-    cost_function::Union{
-        PSY.CostCurve{PSY.PiecewisePointCurve},
-        PSY.EnergyInputCurve{PSY.PiecewisePointCurve},
+# `ThermalDispatchNoMin` lets the power reach zero, so its point curve starts at zero output.
+# It cannot use SOS2: the curve must be convex and must not decrease.
+# This method is the exception to the limit POM -> IOM -> POM. The formulation is specific to
+# power systems, so the cost data must change here before IOM can price the curve.
+function _priced_curve(
+    ::Type{ThermalDispatchNoMin},
+    d::PSY.ThermalGen,
+    curve::Union{PSY.CostCurve{C}, PSY.EnergyInputCurve{C}},
+    scale::Float64,
+) where {
+    C <: Union{
+        PSY.PiecewisePointCurve,
+        PSY.PiecewiseIncrementalCurve,
+        PSY.PiecewiseAverageCurve,
     },
-    ::Type{U},
-    ::Type{V},
-    units_scaling_multiplier::Float64,
-) where {T <: PSY.ThermalGen, U <: IOM.VariableType, V <: ThermalDispatchNoMin}
-    name = PSY.get_name(component)
-    value_curve = PSY.get_value_curve(cost_function)
-    cost_component = PSY.get_function_data(value_curve)
-    data = IOM.get_piecewise_pointcurve_per_system_unit(
-        cost_component,
-        units_scaling_multiplier,
-    )
-    @debug "PWL cost function detected for device $(name) using $V"
+}
+    name = PSY.get_name(d)
+    points = IOM.get_point_data(name, PSY.get_value_curve(curve))
+    # A curve with only zero costs adds nothing to the model. An average rate curve goes on
+    # as points, so that it warns one time only.
+    iszero(PSY.get_y_coords(points)) &&
+        return (create_temporary_cost_function_in_system_per_unit(curve, points), 1.0)
+    data = IOM.get_piecewise_pointcurve_per_system_unit(points, scale)
     slopes = PSY.get_slopes(data)
     if any(slopes .< 0) || !PSY.is_convex(data)
         throw(
             IS.InvalidValue(
-                "The PWL cost data provided for generator $(name) is not compatible with $U.",
+                "The PWL cost data provided for generator $(name) is not compatible with $ThermalDispatchNoMin.",
             ),
         )
     end
-
-    # Compact PWL data does not exist anymore
-    x_coords = PSY.get_x_coords(data)
-    if x_coords[1] != 0.0
-        y_coords = PSY.get_y_coords(data)
-        x_first = round(x_coords[1]; digits = 3)
-        y_first = round(y_coords[1]; digits = 3)
-        slope_first = round(slopes[1]; digits = 3)
+    if !iszero(first(PSY.get_x_coords(data)))
+        x_first = round(first(PSY.get_x_coords(data)); digits = 3)
+        y_first = round(first(PSY.get_y_coords(data)); digits = 3)
+        slope_first = round(first(slopes); digits = 3)
         y_zero = round(zero_output_value(data); digits = 3)
         @warn(
             "PWL has no 0.0 intercept for generator $(name). First point is given at (x = $(x_first), y = $(y_first)). Adding a first intercept at (x = 0.0, y = $(y_zero)) to have equal initial slope $(slope_first)"
         )
     end
-    data = pwl_breakpoints(data, name, V)
-
-    time_steps = IOM.get_time_steps(container)
-    pwl_cost_expressions = Vector{JuMP.AffExpr}(undef, time_steps[end])
-    break_points = PSY.get_x_coords(data)
-    sos_val = IOM._get_sos_value(container, V, component)
-    temp_cost_function =
-        create_temporary_cost_function_in_system_per_unit(cost_function, data)
-    for t in time_steps
-        IOM.add_pwl_variables_lambda!(container, T, name, t, data)
-        power_var = IOM.get_variable(container, U, T)[name, t]
-        IOM._add_pwl_constraint_standard!(
-            container,
-            component,
-            break_points,
-            sos_val,
-            t,
-            power_var,
-        )
-        pwl_cost =
-            IOM.get_pwl_cost_expression_lambda(
-                container,
-                component,
-                t,
-                temp_cost_function,
-                U,
-                V,
-                1.0, # `temp_cost_function` is on the system base
-            )
-        pwl_cost_expressions[t] = pwl_cost
-    end
-    return pwl_cost_expressions
+    breakpoints = pwl_breakpoints(data, name, ThermalDispatchNoMin)
+    return (create_temporary_cost_function_in_system_per_unit(curve, breakpoints), 1.0)
 end
 
 """

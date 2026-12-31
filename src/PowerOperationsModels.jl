@@ -115,24 +115,12 @@ import InfrastructureOptimizationModels:
     # Device/formulation attribute defaults (IOM has stubs, POM specializes)
     get_default_attributes,
     get_default_time_series_names,
-    # proportional cost
-    proportional_cost,
-    is_time_variant_proportional,
-    add_proportional_cost!,
-    add_proportional_cost_maybe_time_variant!,
+    # Which proportional costs are fixed
     skip_proportional_cost,
-    # variable cost
-    add_variable_cost!,
     # Network model instantiation (POM extends for concrete network formulations)
     instantiate_network_model!,
     # Parameter addition (POM provides concrete implementations)
     add_parameters!,
-    # Per-device cost hooks (IOM has error defaults, POM reads the PSY operation cost)
-    add_variable_cost_per_device!,
-    add_start_up_cost_per_device!,
-    add_shut_down_cost_per_device!,
-    add_proportional_cost_per_device!,
-    add_proportional_cost_maybe_time_variant_per_device!,
     # Build-pipeline extension points (IOM declares stubs, POM extends)
     calculate_aux_variable_value!,
     is_from_evaluator,
@@ -149,15 +137,12 @@ import InfrastructureOptimizationModels:
     is_solved,
     reset_evaluations!,
     # Functions POM extends with new methods
-    _onvar_cost,
     add_cost_to_expression!,
     add_linear_ramp_constraints!,
     add_service_variables!,
-    add_proportional_cost_invariant!,
     requires_initialization,
     get_min_max_bounds,
     get_variable_cost_bounds,
-    start_up_cost,
     _get_initial_condition_type,
     set_ic_quantity!,
     update_container_parameter_values!,
@@ -169,22 +154,21 @@ import InfrastructureOptimizationModels:
 
 # Market bid cost: import IOM functions that POM extends with device-specific methods
 import InfrastructureOptimizationModels:
-    _consider_parameter,
-    add_variable_cost_to_objective!,
     # Internal utilities used by market bid overrides and proportional_cost
     is_time_variant,
     apply_maybe_across_time_series,
     _validate_eltype,
     objective_function_multiplier,
     has_service_model,
-    add_pwl_cost_term!,
     get_pwl_anchor_points,
-    get_pwl_offset_multipliers,
-    has_pwl_offset,
+    pwl_offset_kind,
+    PWLOffsetKind,
+    NoPWLOffset,
+    ConstantPWLOffset,
+    OnVariablePWLOffset,
     add_constraint_dual!,
     _calculate_dual_variable_value!,
     add_dual_container!,
-    variable_cost,
     # Extend IOM interface functions so POM methods are added to the same functions
     get_device_models,
     get_branch_models,
@@ -239,8 +223,7 @@ import InfrastructureOptimizationModels:
     StartupCostParameter,
     ShutdownCostParameter
 
-# Note: add_feedforward_arguments!, add_feedforward_constraints!,
-# get_default_on_variable, get_default_off_variable are defined in POM, not IOM
+# Note: add_feedforward_arguments! and add_feedforward_constraints! are defined in POM
 # Note: ABSOLUTE_TOLERANCE is defined in POM's definitions.jl
 # Note: TimeDurationOn and TimeDurationOff are defined in POM, not IOM
 
@@ -419,6 +402,8 @@ include("utils/print.jl")
 # Import private/internal helpers (use import to avoid undeclared warning)
 import InfrastructureOptimizationModels:
     get_param_eltype,
+    validate_pwl_cost_series,
+    throw_pwl_curvature_error,
     CONTAINER_KEY_EMPTY_META
 
 # Import high-frequency IOM internals used throughout operation lifecycle code.
@@ -948,6 +933,8 @@ export IncrementalOffer
 export DecrementalOffer
 export CostCurveSense
 export get_pwl_cost_sense
+export ReserveOffer
+export validate_pwl_cost_series
 export IncrementalCostAtMinParameter
 export DecrementalCostAtMinParameter
 export IncrementalPiecewiseLinearSlopeParameter
@@ -1086,6 +1073,7 @@ export InterfaceTotalFlow
 export PTDFBranchFlow
 export BThetaBranchFlow
 export RealizedShiftedLoad
+export CurtailedPower
 export ActivePowerBalanceContribution
 export ReactivePowerBalanceContribution
 export EnergyBalanceExpression

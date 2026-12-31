@@ -1242,19 +1242,17 @@ end
         @test occursin("It must start at 0.0", log)
     end
 
-    @testset "unit commitment: $F" for F in
-                                       (
+    @testset "unit commitment without initial_input: $F" for F in
+                                                             (
         ThermalBasicUnitCommitment,
         ThermalCompactUnitCommitment,
     )
         sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
         gen, _ = _thermal_with_plain_curve!(sys)
         log = _build_failure_log(sys, ((ThermalStandard, F),))
-        @test occursin("ArgumentError", log)
         @test occursin(
-            "A time series PWL cost curve is not supported for " *
-            "ThermalStandard $(PSY.get_name(gen)): the formulation prices the curve " *
-            "at minimum power",
+            "The time series cost curve of ThermalStandard $(PSY.get_name(gen)) has no " *
+            "initial_input",
             log,
         )
     end
@@ -1306,23 +1304,136 @@ end
         )
     end
 
-    @testset "controllable load: $F" for (F, detail) in (
-        (PowerLoadDispatch, "PowerLoadDispatch has a negative objective sign"),
-        (PowerLoadInterruption, "the formulation prices the curve at minimum power"),
+    @testset "controllable load: $F" for (F, slopes, message) in (
+        (PowerLoadDispatch, [5.0, 10.0],
+            "Decremental cost curve for InterruptiblePowerLoad IloadBus4 is non-concave " *
+            "at time step 1. The slopes of a benefit must not rise."),
+        (PowerLoadInterruption, [10.0, 5.0],
+            "The time series cost curve of InterruptiblePowerLoad IloadBus4 has no " *
+            "initial_input"),
     )
         sys = PSB.build_system(PSITestSystems, "c_sys5_il")
-        load = first(PSY.get_components(InterruptiblePowerLoad, sys))
+        load = get_component(InterruptiblePowerLoad, sys, "IloadBus4")
         p_max = PSY.get_max_active_power(load, u"NU")
-        curve = _plain_ts_curve!(sys, load, [0.0, p_max / 2, p_max], [5.0, 10.0])
+        curve = _plain_ts_curve!(sys, load, [0.0, p_max / 2, p_max], slopes)
         _set_plain_cost!(load, curve)
         log = _build_failure_log(
             sys, ((ThermalStandard, ThermalBasicDispatch), (InterruptiblePowerLoad, F)),
         )
-        @test occursin("ArgumentError", log)
-        @test occursin(
-            "A time series PWL cost curve is not supported for " *
-            "InterruptiblePowerLoad $(PSY.get_name(load)): $detail",
-            log,
-        )
+        @test occursin(message, log)
+    end
+end
+
+# A series curve with a cost of 100 $/h plus 2 $/h at each step at its first breakpoint.
+# The slopes rise 1 $/MWh at each step, and `fixed` is 11 $/h.
+function _set_committed_curve!(sys, comp, breakpoints, slopes; vom = LinearCurve(0.0))
+    series = _plain_ts_curve!(sys, comp, breakpoints, slopes)
+    at_min = PSY.add_time_series!(
+        sys, comp, make_deterministic_ts(sys, "at_min", 100.0, 2.0, 0.0))
+    curve = PSY.make_market_bid_ts_curve(
+        IS.get_time_series_key(PSY.get_value_curve(series)), at_min, IS.NaturalUnit())
+    cost = deepcopy(PSY.get_operation_cost(comp))
+    PSY.set_variable_operation_cost!(
+        cost, PSY.CostCurve(PSY.get_value_curve(curve), IS.NaturalUnit(), vom))
+    PSY.set_fixed!(cost, 11.0)
+    PSY.set_operation_cost!(comp, cost)
+    return
+end
+
+# A unit of `c_sys5_uc` with 10 and 30 $/MWh from `min + 10` MW.
+function _committed_series_unit(; vom = LinearCurve(0.0))
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
+    gen = get_component(ThermalStandard, sys, "Park City")
+    limits = PSY.get_active_power_limits(gen, u"NU")
+    start = limits.min + 10.0
+    _set_committed_curve!(
+        sys, gen, [start, start + 40.0, limits.max], [10.0, 30.0]; vom = vom)
+    return sys, gen, start
+end
+
+# The `OnVariable` pays the cost at the first breakpoint and `fixed`. The blocks pay the
+# slopes. `sign` is -1 for the benefit of a load. `first_point` is the first breakpoint less
+# the minimum of a compact unit, on the system base.
+function _check_committed_curve(sys, comp::C, F, sign, first_point) where {C}
+    device_models = if C == ThermalStandard
+        ((ThermalStandard, F),)
+    else
+        ((ThermalStandard, ThermalBasicDispatch), (C, F))
+    end
+    model = _plain_model(sys, device_models)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    sense = if IOM.OBJECTIVE_FUNCTION_POSITIVE == sign
+        POM.CostCurveSense()
+    else
+        POM.DecrementalOffer()
+    end
+    name = PSY.get_name(comp)
+    objective = IOM.get_variant_terms(IOM.get_objective_expression(container))
+    blocks = IOM.get_variable(container, IOM.get_block_variable(sense), C)
+    links = IOM.get_constraint(container, IOM.get_block_constraint(sense), C)
+    on = IOM.get_variable(container, OnVariable, C)
+    # The series: 100 $/h plus 2 $/h at each step, and a first slope that rises 1 $/MWh.
+    for t in 1:3
+        @test JuMP.coefficient(objective, on[name, t]) ≈
+              sign * (100.0 + 2.0 * (t - 1) + 11.0)
+        first_slope = 10.0 + (t - 1)
+        @test JuMP.coefficient(objective, blocks[(name, 1, t)]) ≈ sign * 100.0 * first_slope
+        @test JuMP.normalized_coefficient(links[name, t], on[name, t]) ≈ -first_point
+    end
+    return
+end
+
+@testset "plain time series CostCurve with an OnVariable" begin
+    sys, gen, start = _committed_series_unit()
+    _check_committed_curve(sys, gen, ThermalBasicUnitCommitment, 1.0, start / 100.0)
+    # The compact variable starts at the minimum, 10 MW below the curve.
+    sys, gen, _ = _committed_series_unit()
+    _check_committed_curve(sys, gen, ThermalCompactUnitCommitment, 1.0, 0.1)
+    sys = PSB.build_system(PSITestSystems, "c_sys5_il")
+    load = get_component(InterruptiblePowerLoad, sys, "IloadBus4")
+    _set_committed_curve!(sys, load, [5.0, 50.0, 100.0], [10.0, 5.0])
+    _check_committed_curve(sys, load, PowerLoadInterruption, -1.0, 0.05)
+end
+
+@testset "plain time series CostCurve of a commitment unit with a VOM cost" begin
+    sys, gen, _ = _committed_series_unit(; vom = LinearCurve(3.0, 2.0))
+    model = _plain_model(sys, ((ThermalStandard, ThermalBasicUnitCommitment),))
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    name = PSY.get_name(gen)
+    objective = IOM.get_objective_expression(container)
+    p = IOM.get_variable(container, ActivePowerVariable, ThermalStandard)
+    on = IOM.get_variable(container, OnVariable, ThermalStandard)
+    vom = IOM.get_expression(container, POM.VOMCostExpression, ThermalStandard)
+    for t in 1:3
+        # 3 $/MWh * 100 MVA on the power, and the 2 $/h constant term with the status.
+        @test JuMP.coefficient(vom[name, t], p[name, t]) ≈ 300.0
+        @test JuMP.coefficient(IOM.get_invariant_terms(objective), p[name, t]) ≈ 300.0
+        @test JuMP.coefficient(IOM.get_variant_terms(objective), on[name, t]) ≈
+              100.0 + 2.0 * (t - 1) + 11.0 + 2.0
+    end
+end
+
+@testset "plain time series CostCurve of a must-run unit" begin
+    sys, gen, start = _committed_series_unit()
+    PSY.set_commitment_mode!(gen, PSY.CommitmentModes.MUST_RUN)
+    model = _plain_model(sys, ((ThermalStandard, ThermalBasicUnitCommitment),))
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    name = PSY.get_name(gen)
+    p = IOM.get_variable(container, ActivePowerVariable, ThermalStandard)
+    for t in 1:3
+        JuMP.fix(p[name, t], (start + 20.0) / 100.0; force = true)
+    end
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    cost = IOM.get_expression(container, POM.ProductionCostExpression, ThermalStandard)
+    for t in 1:3
+        # The cost at the first breakpoint, `fixed`, and 20 MW of the first block.
+        @test JuMP.value(cost[name, t]) ≈
+              100.0 + 2.0 * (t - 1) + 11.0 + 20.0 * (10.0 + (t - 1))
     end
 end

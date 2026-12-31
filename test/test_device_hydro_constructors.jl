@@ -4605,28 +4605,25 @@ end
         @test !POM.requires_initialization(F())
     end
 
-    # The hydro OnVariable proportional cost must route through the market-bid-aware
-    # maybe-time-variant path (like thermal UC), not IOM's static path whose
-    # `PSY.get_fixed(cost)` does not exist for market bid costs and used to error the
-    # HydroCommitmentRunOfRiver + market-bid objective build.
+    # The hydro on/off cost of a market bid is the initial input of its offer, not the
+    # `fixed` cost of a generation cost, which a market bid does not have.
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hy")
+    hydro = deepcopy(first(PSY.get_components(PSY.HydroDispatch, sys)))
+    offer = PSY.MarketBidCost(;
+        incremental_offer_curves = PSY.CostCurve(
+            PSY.PiecewiseIncrementalCurve(2.5, [0.0, 1.0], [3.0]),
+            PSY.NU,
+        ),
+    )
+    PSY.set_operation_cost!(hydro, offer)
+    @test POM.on_cost_rate(offer, hydro, HydroCommitmentRunOfRiver, 2.0) == 5.0
     @test hasmethod(
         POM.add_proportional_cost!,
         Tuple{
             POM.OptimizationContainer,
             Type{POM.OnVariable},
-            IS.FlattenIteratorWrapper{PSY.HydroDispatch},
+            Vector{PSY.HydroDispatch},
             Type{POM.HydroCommitmentRunOfRiver},
-        },
-    )
-    @test hasmethod(
-        POM.proportional_cost,
-        Tuple{
-            POM.OptimizationContainer,
-            PSY.MarketBidCost,
-            Type{POM.OnVariable},
-            PSY.HydroDispatch,
-            Type{POM.HydroCommitmentRunOfRiver},
-            Int,
         },
     )
 end
@@ -5585,4 +5582,28 @@ end
     )
     model = _build_hydro_ramp_model(case, sys, device_model)
     _test_ramp_slacks(model, HydroPumpTurbine, PSY.get_name(unit))
+end
+
+@testset "A budget slack of a must-run pump turbine is priced" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_hy_pump_turbine_energy")
+    pump = deepcopy(only(PSY.get_components(PSY.HydroPumpTurbine, sys)))
+    PSY.set_commitment_mode!(pump, PSY.CommitmentModes.MUST_RUN)
+    @test IOM.skip_proportional_cost(pump, OnVariable)
+    @test !IOM.skip_proportional_cost(pump, HydroBudgetSlackVariable)
+
+    penalty = 1000.0
+    name = PSY.get_name(pump)
+    container = build_test_container(sys, 1:24)
+    for t in 1:24
+        add_jump_var!(container, HydroBudgetSlackVariable, HydroPumpTurbine, name, t)
+    end
+    model = DeviceModel(
+        HydroPumpTurbine,
+        HydroPumpEnergyDispatch;
+        use_slacks = true,
+        slack_penalty = penalty,
+    )
+    POM.add_proportional_cost!(container, HydroBudgetSlackVariable, [pump], model)
+    @test obj_coef(container, HydroBudgetSlackVariable, HydroPumpTurbine, name, 24) ==
+          penalty * IOM.get_global_normalization_constant(container)
 end

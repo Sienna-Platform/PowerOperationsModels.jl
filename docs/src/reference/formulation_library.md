@@ -706,9 +706,19 @@ Unlike thermal units, logical units do not log the "Multi-start costs detected" 
 | `FixedOutput`                  | none                                           | none — the time-series parameter is wired straight into the balance                                                                                                                                         |
 
 Both dispatch formulations support all eleven network models. The renewable variable
-cost enters the objective with a positive sign. The curtailment cost enters the objective as
-`curtailment_cost · (available − dispatched)` and is reported in `CurtailmentCostExpression`
-(`CostCurve{LinearCurve}` only).
+cost enters the objective with a positive sign.
+
+The `curtailment_cost` is a curve ``C`` of the curtailed power, the available limit minus the
+dispatched power:
+
+```math
+\sum_t C(\text{limit}_t - p_t) \, \Delta t
+```
+
+``C`` can be a linear, quadratic or piecewise curve, and its VOM cost applies to the same power.
+The constant term of a linear or quadratic curve is not in the objective or in the cost expression.
+The curtailed power is the `CurtailedPower` expression. The cost is reported in
+`CurtailmentCostExpression`. A time series curtailment curve is an error.
 
 Note that `RenewableConstantPowerFactor` emits **no** `ReactivePowerVariableLimitsConstraint` at
 all — the power-factor equality replaces it.
@@ -844,7 +854,7 @@ consumption is *increased* by downward reserve.
 
 | Formulation                         | Device                                     | Variables                                                                              | Constraints                                                                                                                                                    |
 |:----------------------------------- |:------------------------------------------ |:-------------------------------------------------------------------------------------- |:-------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `StaticPowerLoad`                   | `PSY.ElectricLoad`                         | none                                                                                   | none — the time-series parameter goes straight into the balance (multiplier −1)                                                                                |
+| `StaticPowerLoad`                   | `PSY.ElectricLoad`                         | none                                                                                   | none — the balance subtracts the demand (see below)                                                                                                            |
 | `PowerLoadDispatch`                 | controllable load                          | `ActivePowerVariable`, `ReactivePowerVariable`                                         | `ActivePowerVariableTimeSeriesLimitsConstraint`; reactive limits are a constant-power-factor equality                                                          |
 | `PowerLoadInterruption`             | controllable load                          | as above **+ binary `OnVariable`**                                                     | as above **+ the binary linking constraint** (`meta = "binary"`)                                                                                               |
 | `PowerLoadShift`                    | `PSY.ShiftablePowerLoad`                   | `ShiftUp`/`ShiftDownActivePowerVariable`                                               | `ShiftedActivePowerBalanceConstraint` (optional `"additional"` meta), `RealizedShiftedLoadMinimumBoundConstraint`, shift limits, `NonAnticipativityConstraint` |
@@ -859,6 +869,22 @@ gate and rejected on `LPACCNetwork` by template validation. `FixedShuntAdmittanc
 non-dispatched ``q = b_\text{nominal} V^2`` (`SwitchedAdmittance`: ``\operatorname{imag}(Y)``;
 `FACTSControlDevice`: the reactive-power setpoint) and builds on all four reactive networks — it is
 the only shunt formulation available under `LPACCNetwork`.
+
+The demand of a `StaticPowerLoad` is its time-series parameter, which is positive for consumption. A load
+without a series uses its `active_power` and `reactive_power` (ZIP loads: their constant,
+impedance and current parts) at each time step, and the build gives a warning. If you set a name in
+`time_series_names` that is not the default name, and no load of the type has that series, the
+build stops with an error.
+
+The curve of a `LoadCost` is the benefit ``B`` of the consumed power. `PowerLoadShift` prices the
+served load, `RealizedShiftedLoad`, and charges the VOM cost on the load that moves:
+
+```math
+\sum_t \left[ -B(\text{load}_t + p^\text{up}_t - p^\text{down}_t) + \text{VOM} \cdot p^\text{down}_t \right] \Delta t
+```
+
+``B`` can be a linear, quadratic, piecewise, offer or time series curve. The value of the unshifted
+load is a constant in the objective. The served load cannot go above the last breakpoint of ``B``.
 
 The `ActivePowerBalance ← RealizedShiftedLoad` wiring for `PowerLoadShift` is implemented for any
 `<:AbstractNetworkFormulation`, via the same `_balance_expression_targets` dispatch every other
@@ -1136,17 +1162,17 @@ model carries a service model, the sum nets in served regulation reserves
 
 ## [Piecewise-linear cost](@id pwl_cost)
 
-There are **two** piecewise-linear cost formulations, and which one you get is decided by the
-*shape of the cost data*, not by a flag:
+There are **two** piecewise-linear cost formulations. The *role of the curve* selects one, not
+only its shape:
 
-|                    | Lambda (convex combination)                                             | Delta (incremental block offer)                                                                                   |
-|:------------------ |:----------------------------------------------------------------------- |:----------------------------------------------------------------------------------------------------------------- |
-| Triggered by       | `PiecewisePointCurve` — absolute (power, cost) breakpoints              | `PiecewiseIncrementalCurve` / `PiecewiseAverageCurve` — per-segment slopes                                        |
-| Variable           | `PiecewiseLinearCostVariable` (``\lambda \in [0,1]``)                   | `PiecewiseLinearBlockIncrementalOffer` / `…DecrementalOffer` / `PiecewiseLinearBlockCostCurve` (``\delta \ge 0``) |
-| Linking constraint | `PiecewiseLinearCostConstraint`: ``p = \sum_i \lambda_i P_i``           | block-offer constraint: ``p = \sum_k \delta_k + P_1 u``                                                           |
-| Normalization      | `PiecewiseLinearCostNormalizationConstraint`: ``\sum_i \lambda_i = u``  | none                                                                                                              |
-| Segment bounds     | none                                                                    | ``\delta_k \le P_{k+1} - P_k``                                                                                    |
-| SOS2               | **only when the curve is non-convex** — then the problem becomes a MILP | **never** — the segment-width bounds enforce ordering, so even a non-convex curve stays an LP                     |
+|                    | Lambda (convex combination)                                                                                                                        | Delta (incremental block offer)                                                                                   |
+|:------------------ |:-------------------------------------------------------------------------------------------------------------------------------------------------- |:----------------------------------------------------------------------------------------------------------------- |
+| Triggered by       | Point, incremental and average rate curves of a cost                                                                                               | Offers, demand curves and time series `CostCurve`s                                                                |
+| Variable           | `PiecewiseLinearCostVariable` (``\lambda \in [0,1]``)                                                                                              | `PiecewiseLinearBlockIncrementalOffer` / `…DecrementalOffer` / `PiecewiseLinearBlockCostCurve` (``\delta \ge 0``) |
+| Linking constraint | `PiecewiseLinearCostConstraint`: ``p = \sum_i \lambda_i P_i``                                                                                      | block-offer constraint: ``p = \sum_k \delta_k + P_1 u``                                                           |
+| Normalization      | `PiecewiseLinearCostNormalizationConstraint`: ``\sum_i \lambda_i = u``                                                                             | none                                                                                                              |
+| Segment bounds     | none                                                                                                                                               | ``\delta_k \le P_{k+1} - P_k``                                                                                    |
+| SOS2               | **only when the signed curve is not convex** (a cost curve that is not convex, or a benefit curve that is not concave): the problem becomes a MILP | **never** — the segment-width bounds enforce ordering, so even a non-convex curve stays an LP                     |
 
 The lambda normalization couples to the commitment status: its right-hand side is `1.0` with no
 commitment, the `OnStatusParameter` for a compact dispatch, or the `OnVariable` for a unit
@@ -1155,10 +1181,23 @@ commitment.
 The cost *sense* selects the delta family. Generation offers use `IncrementalOffer`. The charging
 side of storage, the import side of a `Source`, and controllable loads use `DecrementalOffer`
 (negative objective sign). Operating reserve demand curves are also decremental, because a
-willingness-to-pay curve is concave. A plain time series `CostCurve` that is not an offer uses
-`CostCurveSense` and the `PiecewiseLinearBlockCostCurve` variables. Only the dispatch
-formulations of thermal, renewable and hydro units support it; unit commitment, controllable
-loads and `StorageCost` throw an `ArgumentError`.
+willingness-to-pay curve is concave. A plain time series `CostCurve` of a generator uses
+`CostCurveSense` and the `PiecewiseLinearBlockCostCurve` variables. The curve of a `LoadCost`
+is a benefit, so it uses `DecrementalOffer`.
+
+Thermal, renewable and hydro dispatch, thermal unit commitment and the controllable load
+formulations support a plain time series `CostCurve`. With an `OnVariable`, the cost at the first
+breakpoint ``P_1`` comes from the `initial_input` series of the curve and goes on that variable:
+
+```math
+\pm \sum_t \left[ \sum_k m_{k,t} \delta_{k,t} + (C_t(P_1) + \text{fixed}) \, u_t \right] \Delta t
+```
+
+The sign is negative for a load. These cases are errors:
+
+  - a formulation with an `OnVariable` and a curve without `initial_input`;
+  - a benefit curve that is not concave;
+  - hydro unit commitment and `StorageCost`.
 
 ### The curve range also bounds power
 
@@ -1177,10 +1216,17 @@ A curve can cover part of the unit range on purpose, so the build gives no warni
 If the two ranges do not meet, the unit has no feasible power while it is on.
 A dispatch formulation that keeps the unit on is then infeasible, for example when a renewable forecast is below ``P_1``.
 
+The same rule applies to two other curves:
+
+  - A curtailment curve limits the curtailed power to the range of the curve.
+  - The served load of `PowerLoadShift` must stay in the range of its curve.
+
+If no power satisfies the range and the other limits, the model is infeasible.
+
 Some models have no offset for the start of the curve:
 
   - A storage offer must start at zero. Any other start is an `ArgumentError`.
-  - `ThermalDispatchNoMin` ignores ``P_{min}``, so power can reach zero. A market offer or a plain time series `CostCurve` must start at zero. A static `PiecewisePointCurve` that
+  - `ThermalDispatchNoMin` ignores ``P_{min}``, so power can reach zero. A market offer or a plain time series `CostCurve` must start at zero. A static point, incremental or average rate curve that
     starts above zero is extended to zero with a warning, and the build fails if the cost at zero is
     negative.
 

@@ -97,7 +97,7 @@ _nodal_constant(model, bus, t) = JuMP.constant(
         demand = ref_mult[name, t] * refs[t]
         @test !iszero(demand)
         if t in 3:5
-            shift = -demand
+            shift = demand
         else
             shift = 0.0
         end
@@ -447,7 +447,7 @@ end
     _schedule_outage!(sys, load, _out_at(3:5))
     model = _built_model(template(), sys)
     ref = _built_model(template(), _sys_with_static_load())
-    demand = PSY.get_max_active_power(load, u"SU")
+    demand = PSY.get_active_power(load, u"SU")
     @test demand > 0.0
     if net == PTDFNetwork
         bus = PSY.get_number(PSY.get_bus(load))

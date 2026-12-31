@@ -2551,6 +2551,7 @@ function construct_device!(
         network_model,
     )
     add_hvdc_operational_flow_limit_constraints!(container, devices, device_model)
+    add_feedforward_constraints!(container, sys, device_model, devices)
     return
 end
 

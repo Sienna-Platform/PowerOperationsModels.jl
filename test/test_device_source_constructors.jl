@@ -320,3 +320,53 @@ end
         end
     end
 end
+
+@testset "ImportExportSourceDispatch limits the export by -min" begin
+    for (limits, max_in) in (
+            ((min = -1.0, max = 0.4), 1.0),
+            ((min = -1.0, max = 0.0), 1.0),
+            ((min = 0.2, max = 0.4), 0.0),
+        ), reservation in (false, true)
+        sys = make_5_bus_with_import_export(; add_single_time_series = false)
+        source = first(get_components(Source, sys))
+        PSY.set_active_power_limits!(
+            source, (min = limits.min * u"SU", max = limits.max * u"SU"))
+        model = DecisionModel(MockOperationProblem, CopperPlateNetwork, sys)
+        mock_construct_device!(
+            model,
+            DeviceModel(
+                Source,
+                ImportExportSourceDispatch;
+                attributes = Dict("reservation" => reservation),
+            ),
+        )
+        container = IOM.get_optimization_container(model)
+        name = PSY.get_name(source)
+        p_in = IOM.get_variable(container, ActivePowerInVariable, Source)[name, 1]
+        @test JuMP.upper_bound(p_in) == max_in
+        in_row = IOM.get_constraint(
+            container, InputActivePowerVariableLimitsConstraint, Source, "ub")[
+            name,
+            1,
+        ]
+        @test JuMP.normalized_coefficient(in_row, p_in) == 1.0
+        @test JuMP.normalized_rhs(in_row) == max_in
+        out_row = IOM.get_constraint(
+            container, ActivePowerVariableLimitsConstraint, Source, "ub")[
+            name,
+            1,
+        ]
+        if reservation
+            # in <= max_in * (1 - r), out <= limits.max * r
+            r = IOM.get_variable(container, ReservationVariable, Source)[name, 1]
+            @test JuMP.normalized_coefficient(in_row, r) == max_in
+            @test JuMP.normalized_coefficient(out_row, r) == -limits.max
+        else
+            @test JuMP.normalized_rhs(out_row) == limits.max
+        end
+        jump_model = IOM.get_jump_model(container)
+        JuMP.set_optimizer(jump_model, HiGHS_optimizer)
+        JuMP.optimize!(jump_model)
+        @test JuMP.termination_status(jump_model) == MOI.OPTIMAL
+    end
+end

@@ -30,26 +30,20 @@ units_scaling_multiplier(
     curve::IS.ProductionVariableCostCurve,
 ) = units_scaling_multiplier(container, component, IS.get_power_units(curve))
 
-# Price the VOM cost of `cost_data` on the variable `T` of `component`.
-function _add_vom_cost!(
-    container::OptimizationContainer,
-    ::Type{T},
-    component::PSY.Component,
-    cost_data::IS.ProductionVariableCostCurve,
-) where {T <: VariableType}
-    multiplier = units_scaling_multiplier(container, component, cost_data)
-    vom_term = IS.get_proportional_term(IS.get_vom_cost(cost_data))
-    IOM.add_proportional_cost_invariant!(
-        container, T, component, vom_term, multiplier, 1.0, VOMCostExpression)
-    return
-end
-
 # The quadratic cost check reads the bounds of the active power variable.
 get_variable_cost_bounds(
     ::Type{<:VariableType},
     c::PSY.Component,
     ::Type{<:AbstractDeviceFormulation},
 ) = PSY.get_active_power_limits(c, u"SU")
+
+# The curtailed power is between zero and the limit of the dispatch.
+get_variable_cost_bounds(
+    ::Type{CurtailedPower},
+    d::PSY.RenewableGen,
+    ::Type{F},
+) where {F <: AbstractDeviceFormulation} =
+    (min = 0.0, max = get_variable_upper_bound(ActivePowerVariable, d, F))
 
 # These types have no active power limits: read the variable bounds.
 get_variable_cost_bounds(
@@ -67,419 +61,14 @@ get_variable_cost_bounds(
 )
 
 #################################################################################
-# Compact linear cost: the offset `slope * Pmin_t * u_t`
-# The compact power is `Pmin_t * u_t + dp_t`. The generic IOM method prices `slope * dp_t`.
-# These methods add `slope * Pmin_t * u_t` to the same cost expression. The time series
-# fuel path already prices `FuelConsumptionExpression`, which has this term.
+# Linear costs. IOM has the loops over the devices and the time steps: these
+# functions read one device and give its rate, with the sign and the step length.
 #################################################################################
 
-# The on status at each step: the injector status for a must-run unit, which is committed
-# whenever it is in service; otherwise the unit's own `OnVariable` under a commitment
-# formulation. The status source is resolved once per unit and its column filled behind a
-# function barrier.
-function _compact_on_status(
-    container::OptimizationContainer,
-    d::V,
-    ::Type{<:AbstractCompactUnitCommitment},
-) where {V <: PSY.ThermalGen}
-    name = PSY.get_name(d)
-    time_steps = get_time_steps(container)
-    is_must_run(d) &&
-        return _status_row(get_component_statuses(container, V), name, time_steps)
-    return _status_column(get_variable(container, OnVariable, V), name, time_steps)
-end
-
-# Without a commitment variable, the on status is the `OnStatusParameter` scaled by the
-# injector status when the container holds the parameter, and the injector status otherwise
-# or for a must-run unit. The parameter array holds numbers, or variables in a model built
-# for recurrent solves.
-function _compact_on_status(
-    container::OptimizationContainer,
-    d::V,
-    ::Type{ThermalCompactDispatch},
-) where {V <: PSY.ThermalGen}
-    name = PSY.get_name(d)
-    time_steps = get_time_steps(container)
-    status_row = _status_row(get_component_statuses(container, V), name, time_steps)
-    if is_must_run(d) || !has_container_key(container, OnStatusParameter, V)
-        return status_row
-    end
-    return _scaled_status_column(
-        get_parameter_array(container, OnStatusParameter, V),
-        status_row,
-        name,
-        time_steps,
-    )
-end
-
-function _status_column(values, name::String, time_steps)
-    return [values[name, t] for t in time_steps]
-end
-
-function _scaled_status_column(
-    values,
-    status_row::Vector{Float64},
-    name::String,
-    time_steps,
-)
-    return [status_row[t] * values[name, t] for t in time_steps]
-end
-
-function _add_min_power_proportional_cost!(
-    container::OptimizationContainer,
-    d::V,
-    ::Type{U},
-    cost_term::Float64,
-    units_scaling_multiplier::Float64,
-    multiplier::Float64,
-    ::Type{E},
-) where {V <: PSY.ThermalGen, U <: AbstractDeviceFormulation, E <: ExpressionType}
-    iszero(cost_term) && return
-    cost_per_unit =
-        get_proportional_cost_per_system_unit(cost_term, units_scaling_multiplier)
-    dt = Dates.value(get_resolution(container)) / MILLISECONDS_IN_HOUR
-    rate = cost_per_unit * multiplier * dt
-    name = PSY.get_name(d)
-    pmin = min_active_power_values(container, d)
-    status = _compact_on_status(container, d, U)
-    for t in get_time_steps(container)
-        iszero(pmin[t]) && continue
-        IOM.add_cost_term_invariant!(
-            container, status[t], rate * pmin[t], E, V, name, t)
-    end
-    return
-end
-
-# The offset term is linear in the status. A quadratic term would need `(Pmin_t u_t + dp_t)^2`.
-function _check_compact_quadratic_term(name::String, data::IS.LinearFunctionData)
-    return
-end
-
-function _check_compact_quadratic_term(name::String, data::IS.QuadraticFunctionData)
-    if abs(IS.get_quadratic_term(data)) >= eps()
-        throw(
-            IS.ConflictingInputsError(
-                "Quadratic Cost Curves are not compatible with Compact formulations: \
-                $name has a nonzero quadratic term.",
-            ),
-        )
-    end
-    return
-end
-
-# The generic IOM method prices `slope * dp_t`. The methods below add the offset term.
-function _add_generic_variable_cost!(
-    container::OptimizationContainer,
-    ::Type{T},
-    component::IS.InfrastructureSystemsComponent,
-    cost_function,
-    ::Type{U},
-    units_scaling_multiplier::Float64,
-) where {T <: PowerAboveMinimumVariable, U <: AbstractDeviceFormulation}
-    invoke(
-        add_variable_cost_to_objective!,
-        Tuple{
-            OptimizationContainer,
-            Type{T},
-            IS.InfrastructureSystemsComponent,
-            typeof(cost_function),
-            Type{U},
-            Float64,
-        },
-        container, T, component, cost_function, U, units_scaling_multiplier,
-    )
-    return
-end
-
-function _add_compact_cost_curve!(
-    container::OptimizationContainer,
-    ::Type{T},
-    component::V,
-    cost_function::PSY.CostCurve,
-    ::Type{U},
-    units_scaling_multiplier::Float64,
-) where {
-    T <: PowerAboveMinimumVariable,
-    V <: PSY.ThermalGen,
-    U <: AbstractDeviceFormulation,
-}
-    data = IS.get_function_data(IS.get_value_curve(cost_function))
-    _check_compact_quadratic_term(PSY.get_name(component), data)
-    _add_generic_variable_cost!(
-        container, T, component, cost_function, U, units_scaling_multiplier)
-    _add_min_power_proportional_cost!(
-        container,
-        component,
-        U,
-        IS.get_proportional_term(data),
-        units_scaling_multiplier,
-        objective_function_multiplier(T, U),
-        FuelCostExpression,
-    )
-    return
-end
-
-function _add_compact_fuel_curve!(
-    container::OptimizationContainer,
-    ::Type{T},
-    component::V,
-    cost_function::PSY.EnergyInputCurve,
-    ::Type{U},
-    units_scaling_multiplier::Float64,
-) where {
-    T <: PowerAboveMinimumVariable,
-    V <: PSY.ThermalGen,
-    U <: AbstractDeviceFormulation,
-}
-    data = IS.get_function_data(IS.get_value_curve(cost_function))
-    _check_compact_quadratic_term(PSY.get_name(component), data)
-    _add_generic_variable_cost!(
-        container, T, component, cost_function, U, units_scaling_multiplier)
-    # A time series fuel cost is priced by `FuelConsumptionExpression`: no offset term here.
-    if !IS.is_time_series_backed(cost_function)
-        _add_min_power_proportional_cost!(
-            container,
-            component,
-            U,
-            IS.get_proportional_term(data),
-            units_scaling_multiplier,
-            IS.get_energy_input_cost(cost_function),
-            IOM.energy_input_cost_expression(cost_function),
-        )
-    end
-    return
-end
-
-# The generic method (below) prices `vom * dp_t`. This method adds the VOM cost of `Pmin_t * u_t`.
-function add_vom_cost_to_objective!(
-    container::OptimizationContainer,
-    ::Type{T},
-    component::V,
-    op_cost::PSY.ThermalGenerationCost,
-    ::Type{U},
-) where {
-    T <: PowerAboveMinimumVariable,
-    V <: PSY.ThermalGen,
-    U <: Union{AbstractCompactUnitCommitment, ThermalCompactDispatch},
-}
-    variable_cost_data = IOM.variable_cost(op_cost, T, V, U)
-    _add_vom_cost!(container, T, component, variable_cost_data)
-    _add_min_power_proportional_cost!(
-        container,
-        component,
-        U,
-        IS.get_proportional_term(IS.get_vom_cost(variable_cost_data)),
-        units_scaling_multiplier(container, component, variable_cost_data),
-        1.0,
-        VOMCostExpression,
-    )
-    return
-end
-
-function add_variable_cost_to_objective!(
-    container::OptimizationContainer,
-    ::Type{T},
-    component::V,
-    cost_function::PSY.CostCurve{IS.LinearCurve},
-    ::Type{U},
-    units_scaling_multiplier::Float64,
-) where {
-    T <: PowerAboveMinimumVariable,
-    V <: PSY.ThermalGen,
-    U <: Union{AbstractCompactUnitCommitment, ThermalCompactDispatch},
-}
-    _add_compact_cost_curve!(
-        container,
-        T,
-        component,
-        cost_function,
-        U,
-        units_scaling_multiplier,
-    )
-    return
-end
-
-function add_variable_cost_to_objective!(
-    container::OptimizationContainer,
-    ::Type{T},
-    component::V,
-    cost_function::PSY.CostCurve{IS.QuadraticCurve},
-    ::Type{U},
-    units_scaling_multiplier::Float64,
-) where {
-    T <: PowerAboveMinimumVariable,
-    V <: PSY.ThermalGen,
-    U <: Union{AbstractCompactUnitCommitment, ThermalCompactDispatch},
-}
-    _add_compact_cost_curve!(
-        container,
-        T,
-        component,
-        cost_function,
-        U,
-        units_scaling_multiplier,
-    )
-    return
-end
-
-function add_variable_cost_to_objective!(
-    container::OptimizationContainer,
-    ::Type{T},
-    component::V,
-    cost_function::PSY.EnergyInputCurve{IS.LinearCurve},
-    ::Type{U},
-    units_scaling_multiplier::Float64,
-) where {
-    T <: PowerAboveMinimumVariable,
-    V <: PSY.ThermalGen,
-    U <: Union{AbstractCompactUnitCommitment, ThermalCompactDispatch},
-}
-    _add_compact_fuel_curve!(
-        container,
-        T,
-        component,
-        cost_function,
-        U,
-        units_scaling_multiplier,
-    )
-    return
-end
-
-function add_variable_cost_to_objective!(
-    container::OptimizationContainer,
-    ::Type{T},
-    component::V,
-    cost_function::PSY.EnergyInputCurve{IS.QuadraticCurve},
-    ::Type{U},
-    units_scaling_multiplier::Float64,
-) where {
-    T <: PowerAboveMinimumVariable,
-    V <: PSY.ThermalGen,
-    U <: Union{AbstractCompactUnitCommitment, ThermalCompactDispatch},
-}
-    _add_compact_fuel_curve!(
-        container,
-        T,
-        component,
-        cost_function,
-        U,
-        units_scaling_multiplier,
-    )
-    return
-end
-
-#################################################################################
-# Curtailment cost for renewable generation
-# Renewables can specify a `curtailment_cost`
-# field on their operation cost. It is the dollar value of available power that is not
-# dispatched in each time step:
-#     cost(t) = price * dt * (offer_max(t) - dispatch(t))
-# Routed to `CurtailmentCostExpression` (a direct `CostExpressions` subtype, not a
-# `ConstituentCostExpression`), so it is reported standalone and does NOT propagate
-# into `ProductionCostExpression`.
-#################################################################################
-
-_curtailment_unit(d::PSY.RenewableGen) = d
-_availability_parameter(::Type{<:PSY.RenewableGen}) = ActivePowerTimeSeriesParameter
-
-# Resolve the operating-point upper bound for a renewable at time t. Falls back to the
-# static max_active_power when no time-series parameter has been registered.
-function _renewable_offer_max(
-    container::OptimizationContainer,
-    component::C,
-    name::String,
-    t::Int,
-) where {C <: PSY.RenewableGen}
-    unit = _curtailment_unit(component)
-    P = _availability_parameter(C)
-    has_container_key(container, P, C) ||
-        return PSY.get_max_active_power(unit, u"SU")
-    param_container = get_parameter(container, P, C)
-    multiplier = get_multiplier_array(param_container)
-    # The container can exist for type `C` while this particular device has no
-    # time-series entry (mixed TS / no-TS devices of the same type). Fall back to
-    # the static max in that case rather than indexing into a missing row.
-    name ∈ axes(multiplier, 1) ||
-        return PSY.get_max_active_power(unit, u"SU")
-    return get_parameter_column_refs(param_container, name)[t] * multiplier[name, t]
-end
-
-# Cost-curve-shape dispatch. LinearCurve is the supported case; other shapes are
-# silently skipped (PSI's PR only implemented the LinearCurve branch).
-function _add_curtailment_cost!(
-    container::OptimizationContainer,
-    ::Type{T},
-    component::C,
-    cost_function::PSY.CostCurve{PSY.LinearCurve},
-    ::Type{U},
-) where {
-    T <: VariableType,
-    C <: PSY.RenewableGen,
-    U <: AbstractDeviceFormulation,
-}
-    value_curve = PSY.get_value_curve(cost_function)
-    cost_component = PSY.get_function_data(value_curve)
-    proportional_term = PSY.get_proportional_term(cost_component)
-    iszero(proportional_term) && return
-
-    multiplier = units_scaling_multiplier(
-        container, _curtailment_unit(component), cost_function)
-    proportional_term_per_unit =
-        get_proportional_cost_per_system_unit(proportional_term, multiplier)
-    resolution = get_resolution(container)
-    dt = Dates.value(resolution) / MILLISECONDS_IN_HOUR
-    name = PSY.get_name(component)
-    dispatch_vars = get_variable(container, T, C)
-
-    rate = proportional_term_per_unit * dt
-    time_steps = get_time_steps(container)
-    status_row = _status_row(get_component_statuses(container, C), name, time_steps)
-    for t in time_steps
-        # An out unit offers nothing, so it has nothing to curtail.
-        iszero(status_row[t]) && continue
-        offer_max = _renewable_offer_max(container, component, name, t)
-        dispatch = dispatch_vars[name, t]
-        IOM.add_cost_term_invariant!(
-            container, offer_max - dispatch, rate,
-            CurtailmentCostExpression, C, name, t,
-        )
-    end
-    return
-end
-
-# Other cost-curve shapes don't have a defined curtailment-cost computation here;
-# treat as no-op rather than erroring so renewables with PWL/other costs still build.
-_add_curtailment_cost!(
-    ::OptimizationContainer, ::Type{<:VariableType},
-    ::PSY.RenewableGen,
-    ::PSY.OperationalCost, ::Type{<:AbstractDeviceFormulation}) = nothing
-
-#################################################################################
-# Unit-commitment OnVariable proportional cost
-#################################################################################
-
-# Covers thermal + hydro UC OnVariable costs: route through the time-variant-capable
-# path so MarketBidCost/MarketBidTimeSeriesCost dispatch to the generic OnVariable
-# methods in common_models/market_bid_overrides.jl, while static *GenerationCost types
-# resolve to the 6-arg `proportional_cost` methods in the device files.
-# ControllableLoad/PowerLoadInterruption has its own forwarder in
-# static_injector_models/electric_loads.jl.
-add_proportional_cost!(
-    container::OptimizationContainer,
-    ::Type{U},
-    devices::Vector{T},
-    ::Type{V},
-) where {
-    U <: OnVariable,
-    T <: Union{PSY.ThermalGen, PSY.HydroGen},
-    V <: Union{AbstractThermalFormulation, AbstractHydroFormulation},
-} = add_proportional_cost_maybe_time_variant!(container, U, devices, V)
-
-"""
-Iterate the device set and route the `curtailment_cost` of each renewable into
-`CurtailmentCostExpression`. Devices whose operation cost has no `curtailment_cost` field, or
-where the field is `nothing`, are skipped.
-"""
+# Renewables can give a `curtailment_cost`: the cost `C(u)` of the curtailed power
+# `u = offer_max(t) - dispatch(t)`. It goes to `CurtailmentCostExpression`, which is not a part
+# of `ProductionCostExpression`. The constant term of a linear or quadratic curve is not in the
+# objective or in the cost expression.
 function add_curtailment_cost!(
     container::OptimizationContainer,
     ::Type{T},
@@ -490,14 +79,170 @@ function add_curtailment_cost!(
     V <: PSY.RenewableGen,
     U <: AbstractDeviceFormulation,
 }
-    for d in devices
-        op_cost_data = PSY.get_operation_cost(_curtailment_unit(d))
-        hasproperty(op_cost_data, :curtailment_cost) || continue
-        cost_function = PSY.get_curtailment_cost(op_cost_data)
-        isnothing(cost_function) && continue
-        _add_curtailment_cost!(container, T, d, cost_function, U)
+    priced = [d for d in devices if _has_curtailment_cost(PSY.get_operation_cost(d))]
+    isempty(priced) && return
+    IOM.add_unused_limit!(
+        container, CurtailedPower, T, ActivePowerTimeSeriesParameter, priced, U)
+    IOM.add_curve_cost!(container, CurtailedPower, priced, U) do d
+        curve = PSY.get_curtailment_cost(PSY.get_operation_cost(d))
+        IS.is_time_series_backed(curve) && throw(
+            ArgumentError(
+                "The curtailment_cost of $(PSY.get_name(d)) is a time series curve. " *
+                "Use a static curve.",
+            ),
+        )
+        scale = units_scaling_multiplier(container, d, curve)
+        return IOM.CurveCost(CurtailmentCostSense(), curve, scale, 0.0)
+    end
+    # The VOM cost of the curve is a part of the curtailment cost.
+    dt = IOM.get_resolution_in_hours(container)
+    IOM.add_linear_cost!(
+        container, CurtailedPower, priced, U, CurtailmentCostExpression,
+    ) do d
+        curve = PSY.get_curtailment_cost(PSY.get_operation_cost(d))
+        return _vom_rate(curve, units_scaling_multiplier(container, d, curve)) * dt
     end
     return
+end
+
+_has_curtailment_cost(::PSY.OperationalCost) = false
+_has_curtailment_cost(cost::PSY.RenewableGenerationCost) =
+    PSY.get_curtailment_cost(cost) != _ZERO_COST_CURVE
+
+function add_start_up_cost!(
+    container::OptimizationContainer,
+    ::Type{U},
+    devices::Vector{D},
+    ::Type{F},
+) where {U <: VariableType, D <: PSY.Component, F <: AbstractDeviceFormulation}
+    multiplier = objective_function_multiplier(U, F)
+    IOM.add_linear_cost!(container, U, devices, F, StartUpCostExpression) do d
+        # Else IOM books this cost at each step: a must-run unit has no such variable.
+        is_must_run(d) && return 0.0
+        return start_up_rate(PSY.get_operation_cost(d), U, multiplier)
+    end
+    return
+end
+
+start_up_rate(
+    cost::PSY.OperationalCost,
+    ::Type{U},
+    multiplier::Float64,
+) where {U <: VariableType} = start_up_cost(PSY.get_start_up(cost), U) * multiplier
+start_up_rate(
+    ::PSY.MarketBidTimeSeriesCost,
+    ::Type{U},
+    multiplier::Float64,
+) where {U <: VariableType} =
+    IOM.ParameterRate(StartupCostParameter, multiplier, Base.Fix2(start_up_cost, U))
+
+function add_shut_down_cost!(
+    container::OptimizationContainer,
+    ::Type{U},
+    devices::Vector{D},
+    ::Type{F},
+) where {U <: VariableType, D <: PSY.Component, F <: AbstractDeviceFormulation}
+    multiplier = objective_function_multiplier(U, F)
+    IOM.add_linear_cost!(container, U, devices, F, ShutDownCostExpression) do d
+        # Else IOM books this cost at each step: a must-run unit has no such variable.
+        is_must_run(d) && return 0.0
+        return shut_down_rate(PSY.get_operation_cost(d), multiplier)
+    end
+    return
+end
+
+shut_down_rate(cost::PSY.OperationalCost, multiplier::Float64) =
+    _shut_down_value(PSY.get_shut_down(cost)) * multiplier
+shut_down_rate(::PSY.MarketBidTimeSeriesCost, multiplier::Float64) =
+    IOM.ParameterRate(ShutdownCostParameter, multiplier)
+
+# The shut-down cost is a number or a `LinearCurve` whose proportional term is the cost.
+_shut_down_value(x::Float64) = x
+_shut_down_value(x::IS.LinearCurve) = IS.get_proportional_term(x)
+
+# The on/off cost is a rate per hour.
+function add_proportional_cost!(
+    container::OptimizationContainer,
+    ::Type{OnVariable},
+    devices::Vector{D},
+    ::Type{F},
+) where {D <: PSY.Component, F <: AbstractDeviceFormulation}
+    scale =
+        objective_function_multiplier(OnVariable, F) *
+        IOM.get_resolution_in_hours(container)
+    IOM.add_linear_cost!(container, OnVariable, devices, F, FixedCostExpression) do d
+        return on_cost_rate(PSY.get_operation_cost(d), d, F, scale)
+    end
+    return
+end
+
+on_cost_rate(
+    cost::PSY.OperationalCost,
+    d::PSY.Component,
+    ::Type{F},
+    scale::Float64,
+) where {F <: AbstractDeviceFormulation} =
+    proportional_cost(cost, OnVariable, d, F) * scale
+on_cost_rate(
+    cost::Union{PSY.ThermalGenerationCost, PSY.LoadCost},
+    d::PSY.Component,
+    ::Type{F},
+    scale::Float64,
+) where {F <: AbstractDeviceFormulation} =
+    _curve_on_cost_rate(PSY.get_variable_operation_cost(cost), cost, d, F, scale)
+
+_curve_on_cost_rate(
+    ::PSY.ProductionVariableCostCurve,
+    cost::PSY.OperationalCost,
+    d::PSY.Component,
+    ::Type{F},
+    scale::Float64,
+) where {F <: AbstractDeviceFormulation} =
+    proportional_cost(cost, OnVariable, d, F) * scale
+# A time series curve gives the cost at its first breakpoint as a series.
+function _curve_on_cost_rate(
+    curve::PSY.CostCurve{<:PSY.TimeSeriesPiecewiseIncrementalCurve},
+    cost::PSY.OperationalCost,
+    d::PSY.Component,
+    ::Type{<:AbstractDeviceFormulation},
+    scale::Float64,
+)
+    constant = PSY.get_constant_term(PSY.get_vom_cost(curve)) + PSY.get_fixed(cost)
+    return IOM.ParameterRate(
+        _cost_at_min_param(_onvar_offer_direction(d)), scale, Base.Fix1(+, constant))
+end
+on_cost_rate(
+    ::PSY.MarketBidTimeSeriesCost,
+    d::PSY.Component,
+    ::Type{<:AbstractDeviceFormulation},
+    scale::Float64,
+) = IOM.ParameterRate(_cost_at_min_param(_onvar_offer_direction(d)), scale)
+
+# The constant term of a curve: the cost at zero output in \$/h. Point and incremental curves
+# hold it in their points, and the no-load input of an `EnergyInputCurve` is priced as
+# energy input.
+_onvar_cost(curve::PSY.CostCurve{<:Union{PSY.LinearCurve, PSY.QuadraticCurve}}) =
+    IS.get_constant_term(IS.get_function_data(IS.get_value_curve(curve)))
+_onvar_cost(
+    ::PSY.CostCurve{
+        <:Union{
+            PSY.PiecewisePointCurve,
+            PSY.PiecewiseIncrementalCurve,
+            PSY.PiecewiseAverageCurve,
+        },
+    },
+) = 0.0
+_onvar_cost(::PSY.EnergyInputCurve) = 0.0
+
+function proportional_cost(
+    cost::Union{PSY.ThermalGenerationCost, PSY.LoadCost},
+    ::Type{OnVariable},
+    ::PSY.Component,
+    ::Type{<:AbstractDeviceFormulation},
+)
+    curve = PSY.get_variable_operation_cost(cost)
+    return _onvar_cost(curve) + PSY.get_constant_term(PSY.get_vom_cost(curve)) +
+           PSY.get_fixed(cost)
 end
 
 _ramp_slack_cost_expression(::Type{<:PSY.ThermalGen}) = FixedCostExpression
@@ -520,61 +265,110 @@ function add_proportional_cost!(
     },
 }
     rate = get_slack_penalty(model) * IOM.get_resolution_in_hours(container)
-    variable = get_variable(container, T, U)
-    expression = _ramp_slack_cost_expression(U)
-    for d in devices
-        name = PSY.get_name(d)
-        for t in get_time_steps(container)
-            IOM.add_cost_term_invariant!(
-                container, variable[name, t], rate, expression, U, name, t,
-            )
-        end
+    IOM.add_linear_cost!(
+        _ -> rate, container, T, devices, F, _ramp_slack_cost_expression(U))
+    return
+end
+
+#################################################################################
+# Cost curves. IOM has the loop over the devices and builds the curve: `curve_cost`
+# reads one device and gives the curve that prices its variable `U`.
+#################################################################################
+
+function add_variable_cost!(
+    container::OptimizationContainer,
+    ::Type{U},
+    devices::Vector{D},
+    ::Type{F},
+) where {U <: VariableType, D <: PSY.Component, F <: AbstractDeviceFormulation}
+    IOM.add_curve_cost!(
+        container, U, devices, F;
+        multiplier = objective_function_multiplier(U, F),
+        skip_empty_curves = _has_two_offer_sides(U, D),
+    ) do d
+        return curve_cost(container, d, U, F)
     end
     return
 end
 
-#################################################################################
-# Per-device cost hooks: read the PSY operation cost and call the IOM value functions
-#################################################################################
+# A source and a storage offer on two variables. A side with no quantity adds no rows.
+_has_two_offer_sides(::Type{<:VariableType}, ::Type{<:PSY.Component}) = false
+_has_two_offer_sides(
+    ::Type{<:Union{ActivePowerOutVariable, ActivePowerInVariable}},
+    ::Type{<:Union{PSY.Source, PSY.Storage}},
+) = true
 
-function add_variable_cost_to_objective!(
+"""
+    curve_cost(container, component, ::Type{U}, ::Type{F}) -> IOM.CurveCost
+
+The curve that prices the variable `U` of `component` with the formulation `F`. The build and
+the update between the windows of a simulation read it.
+"""
+curve_cost(
     container::OptimizationContainer,
-    ::Type{T},
-    component::C,
-    op_cost::PSY.OperationalCost,
+    d::PSY.Component,
     ::Type{U},
-) where {T <: VariableType, C <: PSY.Component, U <: AbstractDeviceFormulation}
-    variable_cost_data = variable_cost(op_cost, T, C, U)
-    multiplier = units_scaling_multiplier(container, component, variable_cost_data)
-    add_variable_cost_to_objective!(
-        container, T, component, variable_cost_data, U, multiplier)
-    return
+    ::Type{F},
+) where {U <: Union{VariableType, ExpressionType}, F <: AbstractDeviceFormulation} =
+    curve_cost(container, d, PSY.get_operation_cost(d), U, F)
+
+function curve_cost(
+    container::OptimizationContainer,
+    d::PSY.Component,
+    cost::PSY.OperationalCost,
+    ::Type{U},
+    ::Type{F},
+) where {U <: Union{VariableType, ExpressionType}, F <: AbstractDeviceFormulation}
+    check_energy_input_cost_units("$(nameof(typeof(d))) $(PSY.get_name(d))", cost)
+    curve = variable_cost(cost, U, typeof(d), F)
+    multiplier = units_scaling_multiplier(container, d, curve)
+    priced, scale = _priced_curve(F, d, curve, multiplier)
+    return IOM.CurveCost(
+        cost_sense(cost, curve), priced, scale, _vom_rate(curve, multiplier))
 end
 
-# A plain time series PWL CostCurve uses CostCurveSense. The parameter step rejects the
+# The curve that the formulation prices, and the system base power in its power units.
+_priced_curve(
+    ::Type{<:AbstractDeviceFormulation},
+    ::PSY.Component,
+    curve,
+    scale::Float64,
+) = (curve, scale)
+
+function curve_cost(
+    container::OptimizationContainer,
+    d::PSY.Component,
+    cost::PSY.OfferCurveCost,
+    ::Type{U},
+    ::Type{F},
+) where {U <: Union{VariableType, ExpressionType}, F <: AbstractDeviceFormulation}
+    sense = offer_sense(U, F)
+    curve = get_offer_curves(sense, cost)
+    scale = units_scaling_multiplier(container, d, curve)
+    return IOM.CurveCost(sense, curve, scale, _vom_rate(curve, scale))
+end
+
+# A plain time series PWL CostCurve is a curve of blocks. The parameter step rejects the
 # formulations that this sense does not support.
-function IOM.add_variable_cost_to_objective!(
-    container::OptimizationContainer,
-    ::Type{T},
-    component::PSY.Component,
-    curve::PSY.CostCurve{<:PSY.TimeSeriesPiecewiseIncrementalCurve},
-    ::Type{U},
-    units_scaling_multiplier::Float64,
-) where {T <: VariableType, U <: AbstractDeviceFormulation}
-    add_pwl_cost_term!(
-        CostCurveSense(), container, component, T, U, curve, units_scaling_multiplier)
-    return
-end
+cost_sense(::PSY.OperationalCost, ::PSY.ProductionVariableCostCurve) =
+    IOM.DirectCostSense()
+# Only an `EnergyInputCurve` has an input at zero output.
+cost_sense(::PSY.HydroGenerationCost, ::PSY.EnergyInputCurve) = HydroCostSense()
+cost_sense(
+    ::PSY.OperationalCost,
+    ::PSY.CostCurve{<:PSY.TimeSeriesPiecewiseIncrementalCurve},
+) = CostCurveSense()
+# The curve of a load is its benefit: it is a demand offer.
+cost_sense(
+    ::PSY.LoadCost,
+    ::PSY.CostCurve{<:PSY.TimeSeriesPiecewiseIncrementalCurve},
+) = DecrementalOffer()
 
-function add_vom_cost_to_objective!(
-    container::OptimizationContainer,
-    ::Type{T},
-    component::C,
-    op_cost::PSY.OperationalCost,
-    ::Type{U},
-) where {T <: VariableType, C <: PSY.Component, U <: AbstractDeviceFormulation}
-    _add_vom_cost!(container, T, component, variable_cost(op_cost, T, C, U))
-    return
+# The VOM cost of one system base unit of power for one hour.
+# `scale` is the system base power in the power units of `curve`.
+function _vom_rate(curve::PSY.ProductionVariableCostCurve, scale::Float64)
+    return get_proportional_cost_per_system_unit(
+        IS.get_proportional_term(IS.get_vom_cost(curve)), scale)
 end
 
 # Interim refusal until POM converts price units at ingestion (#577): an energy input price
@@ -608,191 +402,9 @@ function check_energy_input_cost_units(owner::String, curve::PSY.EnergyInputCurv
     return
 end
 
-# Book the no-load input `c * dt * on` of linear and quadratic energy input curves. A fixed
-# price is applied here; the variable cost step applies a time series price.
-add_no_load_energy_input!(
-    ::OptimizationContainer,
-    ::PSY.Component,
-    ::PSY.OperationalCost,
-    ::Type{<:AbstractDeviceFormulation},
-) = nothing
-
-function add_no_load_energy_input!(
-    container::OptimizationContainer,
-    d::PSY.Component,
-    cost::PSY.ThermalGenerationCost,
-    ::Type{U},
-) where {U <: AbstractDeviceFormulation}
-    _add_no_load_energy_input!(container, d, PSY.get_variable_operation_cost(cost), U)
-    return
-end
-
-_add_no_load_energy_input!(
-    ::OptimizationContainer,
-    ::PSY.Component,
-    ::PSY.ProductionVariableCostCurve,
-    ::Type{<:AbstractDeviceFormulation},
-) = nothing
-
-function _add_no_load_energy_input!(
-    container::OptimizationContainer,
-    d::T,
-    curve::PSY.EnergyInputCurve{<:Union{PSY.LinearCurve, PSY.QuadraticCurve}},
-    ::Type{U},
-) where {T <: PSY.Component, U <: AbstractDeviceFormulation}
-    constant = PSY.get_constant_term(PSY.get_function_data(PSY.get_value_curve(curve)))
-    iszero(constant) && return
-    rate = constant * IOM.get_resolution_in_hours(container)
-    name = PSY.get_name(d)
-    on_var_type = typeof(get_default_on_variable(d))
-    on_status = [
-        IOM.get_on_status(container, U, d, t; on_var_type, commitment_first = true) for
-        t in get_time_steps(container)
-    ]
-    _book_no_load_input!(
-        container, on_status, rate, IOM.energy_input_consumption_expression(curve), T, name,
-    )
-    IS.is_time_series_backed(curve) && return
-    _price_no_load_input!(
-        container, on_status, rate * PSY.get_energy_input_cost(curve),
-        IOM.energy_input_cost_expression(curve), T, name)
-    return
-end
-
-# Function barriers: the element type of `on_status` and the expression type `E` are known
-# only at run time.
-function _book_no_load_input!(
-    container::OptimizationContainer,
-    on_status::Vector,
-    rate::Float64,
-    ::Type{E},
-    ::Type{T},
-    name::String,
-) where {E <: EnergyInputConsumptionExpression, T <: PSY.Component}
-    for (t, on) in zip(get_time_steps(container), on_status)
-        IOM.add_cost_term_to_expression!(container, on, rate, E, T, name, t)
-    end
-    return
-end
-
-function _price_no_load_input!(
-    container::OptimizationContainer,
-    on_status::Vector,
-    rate::Float64,
-    ::Type{E},
-    ::Type{T},
-    name::String,
-) where {E <: IOM.CostExpressions, T <: PSY.Component}
-    for (t, on) in zip(get_time_steps(container), on_status)
-        IOM.add_cost_term_invariant!(container, on, rate, E, T, name, t)
-    end
-    return
-end
-
-function add_variable_cost_per_device!(
-    container::OptimizationContainer,
-    ::Type{U},
-    d::PSY.Component,
-    ::Type{V},
-) where {U <: VariableType, V <: AbstractDeviceFormulation}
-    op_cost = PSY.get_operation_cost(d)
-    check_energy_input_cost_units("$(nameof(typeof(d))) $(PSY.get_name(d))", op_cost)
-    # A time series price applies to the whole consumption, so book the no-load input first.
-    add_no_load_energy_input!(container, d, op_cost, V)
-    add_variable_cost_to_objective!(container, U, d, op_cost, V)
-    add_vom_cost_to_objective!(container, U, d, op_cost, V)
-    return
-end
-
-function add_start_up_cost_per_device!(
-    container::OptimizationContainer,
-    ::Type{U},
-    d::PSY.Component,
-    ::Type{V},
-) where {U <: VariableType, V <: AbstractDeviceFormulation}
-    _add_start_up_cost!(container, U, d, PSY.get_operation_cost(d), V)
-    return
-end
-
-function _add_start_up_cost!(
-    container::OptimizationContainer,
-    ::Type{U},
-    d::PSY.Component,
-    op_cost::PSY.OperationalCost,
-    ::Type{V},
-) where {U <: VariableType, V <: AbstractDeviceFormulation}
-    IOM.add_start_up_cost_to_objective!(container, U, d, PSY.get_start_up(op_cost), V)
-    return
-end
-
-function _add_start_up_cost!(
-    container::OptimizationContainer,
-    ::Type{U},
-    d::PSY.Component,
-    ::PSY.MarketBidTimeSeriesCost,
-    ::Type{V},
-) where {U <: VariableType, V <: AbstractDeviceFormulation}
-    IOM.add_start_up_cost_time_series_to_objective!(container, U, d, V)
-    return
-end
-
-function add_shut_down_cost_per_device!(
-    container::OptimizationContainer,
-    ::Type{U},
-    d::PSY.Component,
-    ::Type{V},
-) where {U <: VariableType, V <: AbstractDeviceFormulation}
-    _add_shut_down_cost!(container, U, d, PSY.get_operation_cost(d), V)
-    return
-end
-
-function _add_shut_down_cost!(
-    container::OptimizationContainer,
-    ::Type{U},
-    d::PSY.Component,
-    op_cost::PSY.OperationalCost,
-    ::Type{V},
-) where {U <: VariableType, V <: AbstractDeviceFormulation}
-    IOM.add_shut_down_cost_to_objective!(container, U, d, PSY.get_shut_down(op_cost), V)
-    return
-end
-
-function _add_shut_down_cost!(
-    container::OptimizationContainer,
-    ::Type{U},
-    d::PSY.Component,
-    ::PSY.MarketBidTimeSeriesCost,
-    ::Type{V},
-) where {U <: VariableType, V <: AbstractDeviceFormulation}
-    IOM.add_shut_down_cost_time_series_to_objective!(container, U, d, V)
-    return
-end
-
-function add_proportional_cost_per_device!(
-    container::OptimizationContainer,
-    ::Type{U},
-    d::PSY.Component,
-    ::Type{V},
-) where {U <: VariableType, V <: AbstractDeviceFormulation}
-    IOM.add_proportional_cost_to_objective!(
-        container, U, d, PSY.get_operation_cost(d), V)
-    return
-end
-
-function add_proportional_cost_maybe_time_variant_per_device!(
-    container::OptimizationContainer,
-    ::Type{U},
-    d::PSY.Component,
-    ::Type{V},
-) where {U <: VariableType, V <: AbstractDeviceFormulation}
-    IOM.add_proportional_cost_maybe_time_variant_to_objective!(
-        container, U, d, PSY.get_operation_cost(d), V)
-    return
-end
-
 variable_cost(
     cost::PSY.OperationalCost,
-    ::Type{<:VariableType},
+    ::Type,
     ::Type{<:PSY.Component},
     ::Type{<:AbstractDeviceFormulation},
 ) = PSY.get_variable_operation_cost(cost)

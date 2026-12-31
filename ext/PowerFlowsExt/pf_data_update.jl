@@ -218,13 +218,12 @@ function _load_parts(::PFS.PowerFlowData, ::PFQuantity, ::PSY.ElectricLoad, row)
     )
 end
 
-function _load_parts(::PFS.PowerFlowData, quantity::PFQuantity, load::POM.ZipLoad, row)
-    parameter = _zip_parameter(quantity)
+function _zip_load_arrays(load::POM.ZipLoad, parts, row)
     constant_power = zeros(length(row))
     constant_current = zeros(length(row))
     constant_impedance = zeros(length(row))
     for t in eachindex(row)
-        amounts = POM.split_zip_value(parameter, load, Float64(row[t]))
+        amounts = POM.split_zip_value(parts, load, Float64(row[t]))
         constant_power[t] = amounts.constant_power
         constant_current[t] = amounts.constant_current
         constant_impedance[t] = amounts.constant_impedance
@@ -271,6 +270,28 @@ _add_pf_power!(
     load::PSY.ElectricLoad,
     row,
 ) = _add_pf_load_row!(pf_data, quantity, load, row)
+
+_add_pf_contribution!(
+    pf_data::PFS.PowerFlowData,
+    ::OptimizationContainer,
+    quantity::PFQuantity,
+    comp::PSY.Component,
+    row,
+) = _add_pf_power!(pf_data, quantity, comp, row)
+
+# The ZIP shares depend on the model of the load, so this path reads the container.
+function _add_pf_contribution!(
+    pf_data::PFS.PowerFlowData,
+    container::OptimizationContainer,
+    quantity::PFQuantity,
+    load::POM.ZipLoad,
+    row,
+)
+    parameter = _zip_parameter(quantity)
+    parts = POM.zip_share_parts(container, parameter, load)
+    _add_pf_load!(pf_data, quantity, load, _zip_load_arrays(load, parts, row))
+    return
+end
 
 # `update_pf_data!` writes the admittance of a switched shunt from the susceptance variable or
 # the System.
@@ -357,8 +378,9 @@ function _write_value_to_pf_data!(
     quantity = _contribution_quantity(T)
     for (i, name) in enumerate(axes(result, 1))
         if haskey(component_map, name)
-            _add_pf_power!(
+            _add_pf_contribution!(
                 pf_data,
+                container,
                 quantity,
                 PSY.get_component(U, sys, name),
                 view(result.data, i, :),
@@ -623,6 +645,7 @@ end
 # singleton `quantity` dispatches the field writes in `_apply_component_contribution!`.
 function _write_component_contributions!(
     sys::PSY.System,
+    ::PSY.System,
     container::OptimizationContainer,
     ::Val{category},
     key::OptimizationContainerKey{T, U},
@@ -644,6 +667,7 @@ end
 # uses.
 function _write_component_contributions!(
     sys::PSY.System,
+    model_sys::PSY.System,
     container::OptimizationContainer,
     ::Val,
     key::OptimizationContainerKey{T, U},
@@ -659,7 +683,8 @@ function _write_component_contributions!(
     for (device_id, device_name) in component_map
         comp = PSY.get_component(U, sys, device_name)
         _write_contribution!(
-            container, comp, quantity, result[device_id, time_step], sys_base, time_step,
+            container, model_sys, comp, quantity, result[device_id, time_step], sys_base,
+            time_step,
         )
     end
     return
@@ -667,6 +692,7 @@ end
 
 function _write_contribution!(
     ::OptimizationContainer,
+    ::PSY.System,
     comp::PSY.Component,
     quantity::PFQuantity,
     value::Float64,
@@ -698,16 +724,21 @@ function _set_zip_field!(load::POM.ZipLoad, ::PFReactiveQuantity, amounts)
     return
 end
 
-# The contribution is the total of the three ZIP parts. Each part gets its share.
+# The contribution is the total of the three ZIP parts. Each part gets its share. This function
+# overwrites the fields of `load`, so it reads the shares from the model's System.
 function _write_contribution!(
-    ::OptimizationContainer,
+    container::OptimizationContainer,
+    model_sys::PSY.System,
     load::POM.ZipLoad,
     quantity::Union{PFActiveQuantity, PFReactiveQuantity},
     value::Float64,
     sys_base::Float64,
     ::Int,
 )
-    amounts = POM.split_zip_value(_zip_parameter(quantity), load, value)
+    parameter = _zip_parameter(quantity)
+    model_load = PSY.get_component(typeof(load), model_sys, PSY.get_name(load))
+    parts = POM.zip_share_parts(container, parameter, model_load)
+    amounts = POM.split_zip_value(parts, load, value)
     sign = _system_sign(load)
     _set_zip_field!(
         load,
@@ -721,6 +752,7 @@ end
 # variable, and its System admittance is the value that the model uses.
 function _write_contribution!(
     container::OptimizationContainer,
+    ::PSY.System,
     shunt::PSY.SwitchedAdmittance,
     ::PFReactiveQuantity,
     ::Float64,
@@ -739,6 +771,7 @@ end
 
 function update_pf_system!(
     sys::PSY.System,
+    model_sys::PSY.System,
     container::OptimizationContainer,
     input_map::Dict{Symbol, <:Dict{OptimizationContainerKey, <:Any}},
     time_step::Int,
@@ -747,7 +780,7 @@ function update_pf_system!(
         @debug "Writing $category to (possibly internal) System"
         for (key, component_map) in inputs
             _write_component_contributions!(
-                sys, container, Val(category), key, component_map, time_step)
+                sys, model_sys, container, Val(category), key, component_map, time_step)
         end
     end
     return
@@ -762,11 +795,12 @@ starting with 1.
 function update_pf_data!(
     pf_e_data::PowerFlowEvaluationData{PFS.PSSEExporter},
     container::OptimizationContainer,
+    sys::PSY.System,
     time_step::Int,
 )
     pf_data = IOM.get_inner_data(pf_e_data)
     input_map = get_input_key_map(pf_e_data)
-    update_pf_system!(PFS.get_system(pf_data), container, input_map, time_step)
+    update_pf_system!(PFS.get_system(pf_data), sys, container, input_map, time_step)
     if !isnothing(pf_data.step)
         outer_step, _... = pf_data.step
         # time_step == 1 means we have rolled over to a new outer step

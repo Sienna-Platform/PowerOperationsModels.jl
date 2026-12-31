@@ -375,7 +375,7 @@ function _reactive_outage_bound(::Nothing, device::PSY.StaticInjection)
 end
 
 _get_reactive_power_upper_bound(device::PSY.ElectricLoad) =
-    PSY.get_max_reactive_power(device, u"SU")^2
+    _max_reactive_power(device)^2
 
 #################################################################################
 # Hydro (ported from HydroPowerSimulations src/contingency_model.jl)

@@ -528,6 +528,29 @@ end
     end
 end
 
+@testset "a load without a series has no power during its outage on PTDF" begin
+    sys = build_system(PSITestSystems, "c_sys5_uc"; force_build = true)
+    load = get_component(PowerLoad, sys, "Bus2")
+    remove_time_series!(sys, Deterministic, load, "max_active_power")
+    set_active_power!(load, 0.5 * u"SU")
+    set_reactive_power!(load, 0.2 * u"SU")
+    model, status, _ = build_outage_model(
+        sys, load; template = _ac_contribution_template(), recurrent = true)
+    @test status == IOM.ModelBuildStatus.BUILT
+    container = get_optimization_container(model)
+    available = IOM.get_parameter_array(container, AvailableStatusParameter(), PowerLoad)
+    for (expression_type, value) in (
+        (POM.ActivePowerBalanceContribution, -0.5),
+        (POM.ReactivePowerBalanceContribution, -0.2),
+    )
+        expression = IOM.get_expression(container, expression_type, PowerLoad)
+        for t in axes(expression, 2)
+            @test JuMP.coefficient(expression["Bus2", t], available["Bus2", t]) ≈ value
+            @test JuMP.constant(expression["Bus2", t]) ≈ 0.0 atol = 1e-12
+        end
+    end
+end
+
 _set_reactive_setpoints!(sys, ::Type{V}, value) where {V} =
     foreach(d -> PSY.set_reactive_power_setpoint!(d, value * u"SU"), get_components(V, sys))
 

@@ -111,8 +111,8 @@ end
     load_forecast =
         IOM.get_multiplier_array(load_parameter)[_PLANT_MEMBER_NAMES.load, 1] *
         IOM.get_parameter_column_refs(load_parameter, _PLANT_MEMBER_NAMES.load)[1]
-    @test load_forecast < 0.0
-    @test balance.set.value ≈ -load_forecast
+    @test load_forecast > 0.0
+    @test balance.set.value ≈ load_forecast
     # Each award is held on the two sides, and each side's row carries its own share.
     held_out =
         IOM.get_variable(container, POM.HybridPCCReserveVariable{POM.DischargeSide}, P)
@@ -188,7 +188,7 @@ end
         takes = JuMP.value(charge[battery, t] + down_in[battery, t] - up_in[battery, t])
         load = load_multiplier[_PLANT_MEMBER_NAMES.load, t] * load_refs[t]
         flow = JuMP.value(p_out[name, t]) - JuMP.value(p_in[name, t])
-        @test isapprox(flow, gives - takes + load; atol = 1e-6)
+        @test isapprox(flow, gives - takes - load; atol = 1e-6)
         held = sum(
             (JuMP.value(v) for (k, v) in held_in.data if k[1] == name && k[3] == t);
             init = 0.0)

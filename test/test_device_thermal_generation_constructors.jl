@@ -270,6 +270,85 @@ end
     end
 end
 
+@testset "A fuel price series prices a unit when a quadratic curve is in the model" begin
+    fuel_curve(value_curve, price) = PSY.EnergyInputCurve(
+        value_curve, PSY.MMBtu, price, u"USD" / PSY.MMBtu, PSY.EnergyInputType.FUEL)
+    # The base power is 100 MW: 0.05 p^2 + p is 500 and 100 per unit of price.
+    for (value_curve, quadratic) in
+        ((PSY.QuadraticCurve(0.05, 1.0, 3.0), 500.0), (PSY.LinearCurve(1.0, 3.0), 0.0))
+        sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
+        series_unit = get_component(PSY.ThermalStandard, sys, "Park City")
+        fixed_unit = get_component(PSY.ThermalStandard, sys, "Alta")
+        key = _add_fuel_cost_series!(sys, series_unit)
+        PSY.set_operation_cost!(series_unit, _static_cost(fuel_curve(value_curve, key)))
+        PSY.set_operation_cost!(
+            fixed_unit,
+            _static_cost(fuel_curve(PSY.QuadraticCurve(0.02, 1.0, 0.0), 2.0)),
+        )
+        template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
+        # HiGHS does not solve a quadratic objective with binary variables.
+        set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
+        set_device_model!(template, PowerLoad, StaticPowerLoad)
+        model = DecisionModel(
+            template, sys;
+            optimizer = HiGHS_optimizer, horizon = _SHORT_HORIZON,
+            initialize_model = false,
+        )
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+        container = IOM.get_optimization_container(model)
+        objective = JuMP.objective_function(IOM.get_jump_model(container))
+        power = IOM.get_variable(container, ActivePowerVariable, ThermalStandard)
+        for t in 1:2
+            # The series of the first window is 11, 12, ...
+            price = 10.0 + t
+            p = power["Park City", t]
+            @test JuMP.coefficient(objective, p, p) ≈ quadratic * price
+            @test JuMP.coefficient(objective, p) ≈ 100.0 * price
+            # 0.02 * 100^2 * 2
+            p = power["Alta", t]
+            @test JuMP.coefficient(objective, p, p) ≈ 400.0
+        end
+        @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    end
+end
+
+@testset "An average rate curve is priced as its points and warns one time" begin
+    breakpoints = [10.0, 50.0, 100.0]
+    # The points (10, 100), (50, 400) and (100, 1200): 800 at 75 MW.
+    points = PSY.PiecewisePointCurve([(10.0, 100.0), (50.0, 400.0), (100.0, 1200.0)])
+    value_curves = (
+        (points, 0),
+        (PSY.PiecewiseIncrementalCurve(100.0, breakpoints, [7.5, 16.0]), 0),
+        (PSY.PiecewiseAverageCurve(100.0, breakpoints, [8.0, 12.0]), 1),
+    )
+    fuel_curve(value_curve) = PSY.EnergyInputCurve(
+        value_curve, PSY.MMBtu, 1.0, u"USD" / PSY.MMBtu, PSY.EnergyInputType.FUEL)
+    for F in (ThermalBasicUnitCommitment, ThermalDispatchNoMin),
+        make_curve in (PSY.CostCurve, fuel_curve),
+        (value_curve, n_warnings) in value_curves
+
+        sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
+        unit = get_component(PSY.ThermalStandard, sys, "Solitude")
+        PSY.set_active_power_limits!(unit, (min = 0.1u"SU", max = 1.0u"SU"))
+        PSY.set_operation_cost!(unit, _static_cost(make_curve(value_curve)))
+        model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
+        logs, _ = Test.collect_test_logs(; min_level = Logging.Warn) do
+            mock_construct_device!(model, DeviceModel(ThermalStandard, F))
+        end
+        message = "The cost curve of Solitude gives average rates"
+        @test count(l -> occursin(message, string(l.message)), logs) == n_warnings
+        container = IOM.get_optimization_container(model)
+        jump_model = IOM.get_jump_model(container)
+        p = IOM.get_variable(container, ActivePowerVariable, ThermalStandard)
+        JuMP.fix(p["Solitude", 1], 0.75; force = true)
+        JuMP.set_optimizer(jump_model, HiGHS_optimizer)
+        JuMP.optimize!(jump_model)
+        cost = IOM.get_expression(container, ProductionCostExpression, ThermalStandard)
+        @test JuMP.value(cost["Solitude", 1]) ≈ 800.0
+    end
+end
+
 @testset "The fuel cost series of the cost and of the DeviceModel must agree" begin
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
     unit = first(get_components(PSY.ThermalStandard, sys))
@@ -292,7 +371,7 @@ end
     output_dir = mktempdir(; cleanup = true)
     @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.FAILED
     log = read(joinpath(output_dir, "operation_problem.log"), String)
-    @test occursin("Set FuelCostParameter =>", log)
+    @test occursin("must read one series name", log)
 
     template = get_thermal_standard_uc_template()
     set_device_model!(
@@ -414,6 +493,39 @@ end
     end
 end
 
+@testset "ThermalDispatchNoMin: a point curve with only zero costs adds only the VOM cost" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
+    curve = PSY.CostCurve(
+        PSY.PiecewisePointCurve([(10.0, 0.0), (50.0, 0.0), (100.0, 0.0)]),
+        PSY.NU,
+        PSY.LinearCurve(2.0),
+    )
+    for unit in get_components(PSY.ThermalStandard, sys)
+        PSY.set_operation_cost!(unit, _static_cost(curve))
+    end
+    template = get_thermal_dispatch_template_network()
+    set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
+    model = DecisionModel(
+        template, sys; optimizer = HiGHS_optimizer, initialize_model = false)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    @test !IOM.has_container_key(
+        container, IOM.PiecewiseLinearCostVariable, ThermalStandard)
+    @test !IOM.has_container_key(
+        container, IOM.PiecewiseLinearCostConstraint, ThermalStandard)
+    @test !IOM.has_container_key(
+        container, IOM.PiecewiseLinearCostNormalizationConstraint, ThermalStandard)
+    power = IOM.get_variable(container, ActivePowerVariable, ThermalStandard)
+    vom = IOM.get_expression(container, VOMCostExpression, ThermalStandard)
+    objective = JuMP.objective_function(IOM.get_jump_model(container))
+    # 2 USD/MWh on a system base of 100 MW for 1 h.
+    for name in axes(power, 1), t in IOM.get_time_steps(container)
+        @test JuMP.coefficient(vom[name, t], power[name, t]) ≈ 200.0
+        @test JuMP.coefficient(objective, power[name, t]) ≈ 200.0
+    end
+end
+
 @testset "No-load fuel of a quadratic curve is booked and paid under dispatch" begin
     with, without = (
         _no_load_container(ThermalStandardDispatch, PSY.QuadraticCurve(0.05, 1.0, c);
@@ -477,6 +589,104 @@ end
         )
         @test occursin("Sienna-Platform/PowerOperationsModels.jl#577", log_text)
     end
+end
+
+# One solved model of `c_sys5_uc` in which the first unit has `value_curve`.
+function _solve_compact_model(formulation, value_curve, price)
+    # The slacks keep a dispatch with all units on feasible.
+    template = POM.PowerOperationsProblemTemplate(
+        NetworkModel(CopperPlateNetwork; use_slacks = true))
+    set_device_model!(template, PSY.ThermalStandard, formulation)
+    set_device_model!(template, PSY.PowerLoad, StaticPowerLoad)
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
+    unit = first(get_components(PSY.ThermalStandard, sys))
+    if price == :money
+        curve = PSY.CostCurve(value_curve, PSY.SU)
+    else
+        if price == :series
+            fuel_price = _add_fuel_cost_series!(sys, unit)
+        else
+            fuel_price = 3.0
+        end
+        curve = PSY.EnergyInputCurve(
+            value_curve, PSY.MMBtu, fuel_price, u"USD" / PSY.MMBtu,
+            PSY.EnergyInputType.FUEL)
+    end
+    PSY.set_operation_cost!(unit, _static_cost(curve))
+    output_dir = mktempdir(; cleanup = true)
+    model = DecisionModel(
+        template, sys; optimizer = HiGHS_optimizer, store_variable_names = true)
+    status = build!(model; output_dir = output_dir)
+    if status == IOM.ModelBuildStatus.BUILT
+        solve!(model; output_dir = output_dir)
+    end
+    log_text = read(joinpath(output_dir, "operation_problem.log"), String)
+    return model, status, log_text, PSY.get_name(unit)
+end
+
+_named_terms(x::JuMP.AffExpr) =
+    Dict(JuMP.name(v) => c for (v, c) in x.terms if !iszero(c))
+
+function _named_terms(x::JuMP.QuadExpr)
+    @test all(iszero, values(x.terms))
+    return _named_terms(x.aff)
+end
+
+# The objective and the fuel and cost expressions of the thermal units, by name.
+function _model_terms(model)
+    container = IOM.get_optimization_container(model)
+    terms = Dict{Any, Any}(
+        "objective" => _named_terms(
+            JuMP.objective_function(IOM.get_jump_model(container))))
+    for E in (FuelConsumptionExpression, IOM.FuelCostExpression,
+        IOM.ProductionCostExpression)
+        # A money curve has no consumption expression.
+        IOM.has_container_key(container, E, PSY.ThermalStandard) || continue
+        entries = IOM.get_expression(container, E, PSY.ThermalStandard)
+        for name in axes(entries, 1), t in axes(entries, 2)
+            x = entries[name, t]
+            terms[(E, name, t)] = (_named_terms(x), JuMP.constant(x))
+        end
+    end
+    return terms
+end
+
+@testset "A compact unit uses a zero term quadratic curve as a linear curve" begin
+    zero_term = PSY.QuadraticCurve(0.0, 10.0, 5.0)
+    warning = "is a QuadraticCurve with a zero quadratic term"
+    for formulation in (ThermalCompactDispatch, ThermalCompactUnitCommitment),
+        price in (:constant, :series, :money)
+
+        quad, status, log_text, name =
+            _solve_compact_model(formulation, zero_term, price)
+        @test status == IOM.ModelBuildStatus.BUILT
+        # The other units of `c_sys5_uc` also have a zero quadratic term.
+        unit_warning = "The cost curve of $name $warning"
+        @test count(unit_warning, log_text) == 1
+        linear, _, linear_log, _ =
+            _solve_compact_model(formulation, PSY.LinearCurve(10.0, 5.0), price)
+        @test !occursin(unit_warning, linear_log)
+        expected = _model_terms(linear)
+        actual = _model_terms(quad)
+        @test keys(actual) == keys(expected)
+        @test isempty([k for k in keys(expected) if actual[k] != expected[k]])
+        objectives = [
+            JuMP.objective_value(IOM.get_jump_model(IOM.get_optimization_container(m)))
+            for m in (quad, linear)
+        ]
+        @test objectives[1] ≈ objectives[2]
+
+        _, status, log_text, name = _solve_compact_model(
+            formulation, PSY.QuadraticCurve(1.0, 10.0, 5.0), price)
+        @test status == IOM.ModelBuildStatus.FAILED
+        @test occursin(name, log_text)
+        @test occursin("quadratic", log_text)
+    end
+    # A formulation with `ActivePowerVariable` gives no warning.
+    _, status, log_text, _ =
+        _solve_compact_model(ThermalBasicDispatch, zero_term, :constant)
+    @test status == IOM.ModelBuildStatus.BUILT
+    @test !occursin(warning, log_text)
 end
 
 ################################### Unit Commitment tests ##################################
@@ -2572,4 +2782,37 @@ end
             @test haskey(duals, key)
         end
     end
+end
+
+@testset "All units of a device type must read one fuel cost series name" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
+    units = collect(get_components(PSY.ThermalStandard, sys))[1:2]
+    for (unit, series_name) in zip(units, ["gas_price", "coal_price"])
+        key = _add_fuel_cost_series!(sys, unit; name = series_name)
+        PSY.set_operation_cost!(
+            unit,
+            _static_cost(
+                PSY.EnergyInputCurve(
+                    PSY.LinearCurve(1.0, 5.0), PSY.MMBtu, key,
+                    u"USD" / PSY.MMBtu, PSY.EnergyInputType.FUEL,
+                ),
+            ),
+        )
+    end
+    template = get_thermal_standard_uc_template()
+    set_device_model!(
+        template,
+        DeviceModel(
+            ThermalStandard,
+            ThermalStandardUnitCommitment;
+            time_series_names = Dict(FuelCostParameter => "gas_price"),
+        ),
+    )
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    output_dir = mktempdir(; cleanup = true)
+    @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.FAILED
+    log = read(joinpath(output_dir, "operation_problem.log"), String)
+    @test occursin("$(PSY.get_name(units[2])) reads the fuel cost series", log)
+    @test occursin("coal_price", log)
+    @test occursin("must read one series name", log)
 end

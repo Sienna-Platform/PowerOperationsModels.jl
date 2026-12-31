@@ -26,12 +26,78 @@ function zip_load_parts(::Type{ReactivePowerTimeSeriesParameter}, d::ZipLoad)
     )
 end
 
+# The parts of the power fields: a load without a series consumes them.
+function zip_static_parts(::Type{ActivePowerTimeSeriesParameter}, d::ZipLoad)
+    return (
+        PSY.get_constant_active_power(d, u"SU"),
+        PSY.get_impedance_active_power(d, u"SU"),
+        PSY.get_current_active_power(d, u"SU"),
+    )
+end
+
+function zip_static_parts(::Type{ReactivePowerTimeSeriesParameter}, d::ZipLoad)
+    return (
+        PSY.get_constant_reactive_power(d, u"SU"),
+        PSY.get_impedance_reactive_power(d, u"SU"),
+        PSY.get_current_reactive_power(d, u"SU"),
+    )
+end
+
+_static_demand(
+    ::Type{ActivePowerTimeSeriesParameter},
+    d::ZipLoad,
+    ::Type{StaticPowerLoad},
+) = sum(zip_static_parts(ActivePowerTimeSeriesParameter, d))
+_static_demand(
+    ::Type{ReactivePowerTimeSeriesParameter},
+    d::ZipLoad,
+    ::Type{StaticPowerLoad},
+) = sum(zip_static_parts(ReactivePowerTimeSeriesParameter, d))
+
+# The parts that give the ZIP shares of the consumption of `d`. A load with a series or a
+# dispatch variable has the shares of its `max_*` fields. Other loads use their power fields.
+function zip_share_parts(
+    container::OptimizationContainer,
+    ::Type{U},
+    d::D,
+) where {U <: TimeSeriesParameter, D <: ZipLoad}
+    if has_container_key(container, ActivePowerVariable, D) ||
+       _follows_series(container, U, d)
+        return zip_load_parts(U, d)
+    end
+    return zip_static_parts(U, d)
+end
+
+_follows_series(
+    container::OptimizationContainer,
+    ::Type{ActivePowerTimeSeriesParameter},
+    d::D,
+) where {D <: ZipLoad} =
+    PSY.get_name(d) in
+    get_parameter_component_names(container, ActivePowerTimeSeriesParameter, D)
+
+# Without a reactive parameter (DC networks), the reactive power follows the active power,
+# unless it is constant.
+function _follows_series(
+    container::OptimizationContainer,
+    ::Type{ReactivePowerTimeSeriesParameter},
+    d::D,
+) where {D <: ZipLoad}
+    if has_container_key(container, ReactivePowerTimeSeriesParameter, D)
+        return PSY.get_name(d) in get_parameter_component_names(
+            container, ReactivePowerTimeSeriesParameter, D)
+    end
+    names_with_series =
+        get_parameter_component_names(container, ActivePowerTimeSeriesParameter, D)
+    return !_has_constant_reactive_power(d, StaticPowerLoad, names_with_series)
+end
+
 const ZIP_PARTS_RELATIVE_TOLERANCE = 1e-9
 
-# Share of each ZIP part in the total of the `max_*` parts. `zip_load_parts` has the order
-# (power, impedance, current). The result names each part, so no caller maps by position.
-function zip_fractions(::Type{U}, d::ZipLoad) where {U <: TimeSeriesParameter}
-    constant, impedance, current = zip_load_parts(U, d)
+# Share of each ZIP part in the total. The parts have the order (power, impedance, current).
+# The result names each part, so no caller maps by position.
+function zip_fractions(parts::NTuple{3, Float64}, d::ZipLoad)
+    constant, impedance, current = parts
     total = constant + impedance + current
     scale = abs(constant) + abs(impedance) + abs(current)
     if abs(total) <= ZIP_PARTS_RELATIVE_TOLERANCE * scale || iszero(scale)
@@ -49,15 +115,11 @@ end
 
 # Splits `value` into the three ZIP amounts. A load with no parts and a zero value has zero
 # amounts.
-function split_zip_value(
-    ::Type{U},
-    d::ZipLoad,
-    value::Float64,
-) where {U <: TimeSeriesParameter}
-    if all(iszero, zip_load_parts(U, d)) && iszero(value)
+function split_zip_value(parts::NTuple{3, Float64}, d::ZipLoad, value::Float64)
+    if all(iszero, parts) && iszero(value)
         return (constant_power = 0.0, constant_current = 0.0, constant_impedance = 0.0)
     end
-    fractions = zip_fractions(U, d)
+    fractions = zip_fractions(parts, d)
     return (
         constant_power = value * fractions.constant_power,
         constant_current = value * fractions.constant_current,
@@ -66,13 +128,7 @@ function split_zip_value(
 end
 
 # PSY has no `get_max_reactive_power` for these loads.
-function _unscheduled_load_multiplier(
-    ::Type{ReactivePowerTimeSeriesParameter},
-    d::ZipLoad,
-    ::Type{StaticPowerLoad},
-)
-    return -sum(zip_load_parts(ReactivePowerTimeSeriesParameter, d))
-end
+_max_reactive_power(d::ZipLoad) = sum(zip_load_parts(ReactivePowerTimeSeriesParameter, d))
 
 _static_active_power(d::ZipLoad) = sum(zip_load_parts(ActivePowerTimeSeriesParameter, d))
 
@@ -179,6 +235,7 @@ function record_zip_load_term!(
     ::Type{<:TimeSeriesParameter},
     ::PSY.ElectricLoad,
     _,
+    _,
 )
     return
 end
@@ -188,27 +245,33 @@ function record_zip_load_term!(
     ::Type{U},
     d::ZipLoad,
     injection::AbstractVector,
+    parts_of::F,
 ) where {
     N <: AbstractNetworkFormulation,
     U <: Union{ActivePowerTimeSeriesParameter, ReactivePowerTimeSeriesParameter},
+    F,
 }
-    _record_zip_load_term!(zip_load_support(N), network_model, U, d, injection)
+    _record_zip_load_term!(zip_load_support(N), network_model, U, d, injection, parts_of)
     return
 end
 
 # |V| = 1 here: the balance expression is exact.
-function _record_zip_load_term!(::NoVoltageZip, ::NetworkModel, ::Type, ::ZipLoad, _)
+function _record_zip_load_term!(::NoVoltageZip, ::NetworkModel, ::Type, ::ZipLoad, _, _)
     return
 end
 
 function _record_zip_load_term!(
     ::ConstantPowerZip,
     network_model::NetworkModel,
-    ::Type,
+    ::Type{U},
     d::ZipLoad,
     _,
-)
-    record_unmodeled_zip_load!(network_model, d)
+    parts_of::F,
+) where {U <: TimeSeriesParameter, F}
+    _, impedance, current = parts_of(U, d)
+    if !iszero(impedance) || !iszero(current)
+        push!(_zip_unmodeled_loads(network_model), PSY.get_name(d))
+    end
     return
 end
 
@@ -218,12 +281,14 @@ function _record_zip_load_term!(
     ::Type{U},
     d::ZipLoad,
     injection::AbstractVector,
-) where {U <: TimeSeriesParameter}
-    _, impedance, current = zip_load_parts(U, d)
+    parts_of::F,
+) where {U <: TimeSeriesParameter, F}
+    parts = parts_of(U, d)
+    _, impedance, current = parts
     if iszero(impedance) && iszero(current)
         return
     end
-    fractions = zip_fractions(U, d)
+    fractions = zip_fractions(parts, d)
     bus_number = PNM.get_mapped_bus_number(
         get_network_reduction(network_model),
         PSY.get_bus(d),
@@ -327,7 +392,7 @@ function calculate_aux_variable_value!(
     pairs = _bus_name_number_pairs(system, network_model)
     bus_names = Dict{Int, String}(n => name for (name, n) in pairs)
     # No parameter exists when every load uses its static value instead of the series.
-    injection = if has_container_key(container, U, D)
+    demand = if has_container_key(container, U, D)
         IOM.calculate_parameter_values(get_parameter(container, U, D))
     else
         nothing
@@ -335,7 +400,7 @@ function calculate_aux_variable_value!(
     _calculate_zip_load_consumption!(
         get_aux_variable(container, T, D),
         U,
-        injection,
+        demand,
         _solved_voltage_magnitude(container, network_model),
         bus_names,
         get_network_reduction(network_model),
@@ -345,36 +410,43 @@ function calculate_aux_variable_value!(
     return
 end
 
-_injection_names(::Nothing) = Set{String}()
-_injection_names(injection::DenseAxisArray{Float64, 2}) = Set{String}(axes(injection, 1))
+_series_names(::Nothing) = Set{String}()
+_series_names(demand::DenseAxisArray{Float64, 2}) = Set{String}(axes(demand, 1))
 
 # Function barrier: the containers above are not inferable.
 function _calculate_zip_load_consumption!(
     consumption::DenseAxisArray{Float64, 2},
     ::Type{U},
-    injection::Union{Nothing, DenseAxisArray{Float64, 2}},
+    demand::Union{Nothing, DenseAxisArray{Float64, 2}},
     voltage::DenseAxisArray{Float64, 2},
     bus_names::Dict{Int, String},
     reduction::PNM.NetworkReductionData,
     system::PSY.System,
     ::Type{D},
 ) where {U <: TimeSeriesParameter, D <: ZipLoad}
-    has_series = _injection_names(injection)
+    has_series = _series_names(demand)
     for name in axes(consumption, 1)
         d = PSY.get_component(D, system, name)
-        constant, impedance, current = zip_load_parts(U, d)
+        follows_series = name in has_series
+        # Loads whose series is not in the parameter use their power fields, as in the
+        # balance.
+        parts = if follows_series
+            zip_load_parts(U, d)
+        else
+            zip_static_parts(U, d)
+        end
+        constant, impedance, current = parts
         total = constant + impedance + current
+        unscheduled = total
         if iszero(total) # A load with no parts consumes nothing; avoid 0/0.
             total = 1.0
         end
         bus = bus_names[PNM.get_mapped_bus_number(reduction, PSY.get_bus(d))]
         for t in axes(consumption, 2)
-            # Loads whose series is not in the parameter use their static value, as in
-            # the balance.
-            p0 = if name in has_series
-                -injection[name, t]
+            p0 = if follows_series
+                demand[name, t]
             else
-                -_unscheduled_load_multiplier(U, d, StaticPowerLoad)
+                unscheduled
             end
             v = voltage[bus, t]
             factor = (constant + impedance * v^2 + current * v) / total

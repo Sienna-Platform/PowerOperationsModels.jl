@@ -82,8 +82,8 @@ end
     isempty(offenders) || @info "Instance-typed methods" offenders
 end
 
-@testset "Cost hooks take the component type where IOM passes a type" begin
-    for m in methods(IOM.variable_cost)
+@testset "variable_cost takes the component type" begin
+    for m in methods(POM.variable_cost)
         parentmodule(m) === POM || continue
         component_arg = _upper_bound(Base.unwrap_unionall(m.sig).parameters[4])
         @test component_arg <: Type
@@ -94,7 +94,7 @@ end
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     g = first(PSY.get_components(PSY.ThermalStandard, sys))
     cost = PSY.get_operation_cost(g)
-    @test IOM.variable_cost(
+    @test POM.variable_cost(
         cost, ActivePowerVariable, PSY.ThermalStandard, ThermalBasicDispatch,
     ) === PSY.get_variable_operation_cost(cost)
 end

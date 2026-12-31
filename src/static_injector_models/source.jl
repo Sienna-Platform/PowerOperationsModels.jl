@@ -11,7 +11,7 @@ get_variable_binary(::Type{ActivePowerInVariable}, ::Type{<:PSY.Source}, ::Type{
 get_variable_binary(::Type{ActivePowerOutVariable}, ::Type{<:PSY.Source}, ::Type{<:AbstractSourceFormulation}) = false
 get_variable_lower_bound(::Type{ActivePowerInVariable}, d::PSY.Source, ::Type{<:AbstractSourceFormulation}) = 0.0
 get_variable_lower_bound(::Type{ActivePowerOutVariable}, d::PSY.Source, ::Type{<:AbstractSourceFormulation}) = 0.0
-get_variable_upper_bound(::Type{ActivePowerInVariable}, d::PSY.Source, ::Type{<:AbstractSourceFormulation}) = -PSY.get_active_power_limits(d, u"SU").min
+get_variable_upper_bound(::Type{ActivePowerInVariable}, d::PSY.Source, ::Type{<:AbstractSourceFormulation}) = max(0.0, -PSY.get_active_power_limits(d, u"SU").min)
 get_variable_upper_bound(::Type{ActivePowerOutVariable}, d::PSY.Source, ::Type{<:AbstractSourceFormulation}) = PSY.get_active_power_limits(d, u"SU").max
 
 ############## ReactivePowerVariable, Source ####################
@@ -74,7 +74,8 @@ function get_min_max_bounds(
     ::Type{InputActivePowerVariableLimitsConstraint},
     ::Type{<:AbstractSourceFormulation},
 )
-    return PSY.get_active_power_limits(device, u"SU")  # TODO do we need a new field in PSY for this -- input active power limits?
+    # The limits are for the net injection, so the largest withdrawal is `-min`.
+    return (min = 0.0, max = max(0.0, -PSY.get_active_power_limits(device, u"SU").min))
 end
 
 function get_min_max_bounds(

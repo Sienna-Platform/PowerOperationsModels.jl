@@ -43,12 +43,10 @@ _storage_mbc(inc_xs, inc_ys, dec_xs, dec_ys) = PSY.MarketBidCost(;
     add_jump_var!(
         container, IOM.ActivePowerInVariable, PSY.EnergyReservoirStorage, "storage1", 1)
 
-    POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerOutVariable, storage, cost,
-        POM.StorageDispatchWithReserves)
-    POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerInVariable, storage, cost,
-        POM.StorageDispatchWithReserves)
+    POM.add_variable_cost!(
+        container, IOM.ActivePowerOutVariable, [storage], POM.StorageDispatchWithReserves)
+    POM.add_variable_cost!(
+        container, IOM.ActivePowerInVariable, [storage], POM.StorageDispatchWithReserves)
 
     # Discharge side: IncrementalOffer sign = +1, dt = 1 hr, SYSTEM_BASE => coefficient == slope.
     @test pwl_delta_coefs(
@@ -90,12 +88,10 @@ end
     add_jump_var!(
         container, IOM.ActivePowerInVariable, PSY.EnergyReservoirStorage, "storage1", 1)
 
-    POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerOutVariable, storage, cost,
-        POM.StorageDispatchWithReserves)
-    POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerInVariable, storage, cost,
-        POM.StorageDispatchWithReserves)
+    POM.add_variable_cost!(
+        container, IOM.ActivePowerOutVariable, [storage], POM.StorageDispatchWithReserves)
+    POM.add_variable_cost!(
+        container, IOM.ActivePowerInVariable, [storage], POM.StorageDispatchWithReserves)
 
     # Discharge slope coefficient = +(40 × 100) × 0.25 = +1000.
     @test pwl_delta_coefs(
@@ -148,12 +144,10 @@ end
         1:2;
         dir = POM.DecrementalOffer())
 
-    POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerOutVariable, storage, cost,
-        POM.StorageDispatchWithReserves)
-    POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerInVariable, storage, cost,
-        POM.StorageDispatchWithReserves)
+    POM.add_variable_cost!(
+        container, IOM.ActivePowerOutVariable, [storage], POM.StorageDispatchWithReserves)
+    POM.add_variable_cost!(
+        container, IOM.ActivePowerInVariable, [storage], POM.StorageDispatchWithReserves)
 
     variant = IOM.get_variant_terms(IOM.get_objective_expression(container))
     incr_pwl = IOM.get_variable(
@@ -212,12 +206,10 @@ end
     add_jump_var!(
         container, IOM.ActivePowerInVariable, PSY.EnergyReservoirStorage, "storage1", 1)
 
-    POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerOutVariable, storage, cost,
-        POM.StorageDispatchWithReserves)
-    POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerInVariable, storage, cost,
-        POM.StorageDispatchWithReserves)
+    POM.add_variable_cost!(
+        container, IOM.ActivePowerOutVariable, [storage], POM.StorageDispatchWithReserves)
+    POM.add_variable_cost!(
+        container, IOM.ActivePowerInVariable, [storage], POM.StorageDispatchWithReserves)
 
     # Discharge side present.
     @test pwl_delta_coefs(
@@ -241,8 +233,8 @@ end
         storage = PSY.get_component(PSY.EnergyReservoirStorage, sys, "storage1")
         container = build_test_container(sys, 1:1)
         add_jump_var!(container, V, PSY.EnergyReservoirStorage, "storage1", 1)
-        @test_throws "It must start at 0.0" POM.add_variable_cost_to_objective!(
-            container, V, storage, cost, POM.StorageDispatchWithReserves)
+        @test_throws "It must start at 0.0" POM.add_variable_cost!(
+            container, V, [storage], POM.StorageDispatchWithReserves)
     end
 
     # Time-series offers are checked per step: only t = 2 starts above zero.
@@ -261,7 +253,137 @@ end
         reshape([[0.0, 0.25, 1.0], [0.1, 0.35, 0.8]], 1, 2),
         1:2;
         dir = POM.IncrementalOffer())
-    @test_throws "It must start at 0.0" POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerOutVariable, storage, cost,
-        POM.StorageDispatchWithReserves)
+    @test_throws "It must start at 0.0" POM.add_variable_cost!(
+        container, IOM.ActivePowerOutVariable, [storage], POM.StorageDispatchWithReserves)
+end
+
+@testset "EnergyReservoirStorage: each side pays the VOM cost of its own offer" begin
+    side(slope, vom) = PSY.CostCurve(
+        PSY.PiecewiseIncrementalCurve(0.0, [0.0, 100.0], [slope]),
+        PSY.NU,
+        PSY.LinearCurve(vom),
+    )
+    cost = PSY.MarketBidCost(;
+        incremental_offer_curves = side(40.0, 7.0),
+        decremental_offer_curves = side(25.0, 5.0),
+    )
+    sys = one_bus_one_storage(cost; name = "storage1")
+    storage = PSY.get_component(PSY.EnergyReservoirStorage, sys, "storage1")
+    container = build_test_container(sys, 1:1)
+    # $/MWh * 100 MVA * 1 h. Both VOM costs have a positive sign.
+    for (V, expected) in
+        ((IOM.ActivePowerOutVariable, 700.0), (IOM.ActivePowerInVariable, 500.0))
+        variable =
+            add_jump_var!(container, V, PSY.EnergyReservoirStorage, "storage1", 1)
+        POM.add_variable_cost!(
+            container, V, [storage], POM.StorageDispatchWithReserves)
+        invariant = IOM.get_invariant_terms(IOM.get_objective_expression(container))
+        @test JuMP.coefficient(invariant, variable) ≈ expected
+    end
+end
+
+@testset "EnergyReservoirStorage: a time series offer pays its VOM cost" begin
+    stub = stub_ts_offer_curve(; power_units = PSY.NU)
+    side(vom) = PSY.CostCurve(
+        PSY.get_value_curve(stub), PSY.NU, PSY.LinearCurve(vom))
+    cost = PSY.MarketBidTimeSeriesCost(;
+        minimum_energy_offer = _stub_linear_curve(),
+        start_up = _stub_startup_key(_next_stub_ts_id()),
+        shut_down = _stub_linear_curve(),
+        incremental_offer_curves = side(7.0),
+        decremental_offer_curves = side(5.0),
+    )
+    sys = one_bus_one_storage(cost; name = "storage1")
+    storage = PSY.get_component(PSY.EnergyReservoirStorage, sys, "storage1")
+    container = build_test_container(sys, 1:2)
+    expression = IOM.add_expression_container!(
+        container, IOM.VOMCostExpression, PSY.EnergyReservoirStorage, ["storage1"], 1:2,
+    )
+    for dir in (POM.IncrementalOffer(), POM.DecrementalOffer())
+        setup_delta_pwl_parameters!(
+            container, PSY.EnergyReservoirStorage, ["storage1"],
+            reshape([[40.0], [44.0]], 1, 2),
+            reshape([[0.0, 100.0], [0.0, 100.0]], 1, 2),
+            1:2; dir = dir)
+    end
+    # $/MWh * 100 MVA * 1 h.
+    for (V, expected) in
+        ((IOM.ActivePowerOutVariable, 700.0), (IOM.ActivePowerInVariable, 500.0))
+        variables = [
+            add_jump_var!(container, V, PSY.EnergyReservoirStorage, "storage1", t) for
+            t in 1:2
+        ]
+        POM.add_variable_cost!(
+            container, V, [storage], POM.StorageDispatchWithReserves)
+        invariant = IOM.get_invariant_terms(IOM.get_objective_expression(container))
+        for t in 1:2
+            @test JuMP.coefficient(invariant, variables[t]) ≈ expected
+            @test JuMP.coefficient(expression["storage1", t], variables[t]) ≈ expected
+        end
+    end
+end
+
+@testset "A plain time series CostCurve pays its VOM cost" begin
+    curve = PSY.CostCurve(
+        PSY.get_value_curve(stub_ts_offer_curve()), PSY.NU, PSY.LinearCurve(7.0))
+    sys = PSB.build_system(PSITestSystems, "c_linear_cost_test")
+    unit = get_component(ThermalStandard, sys, "Test Unit")
+    container = build_test_container(sys, 1:1)
+    priced = POM.curve_cost(
+        container, unit,
+        PSY.ThermalGenerationCost(;
+            variable_operation_cost = curve, fixed = 0.0, start_up = 0.0,
+            shut_down = 0.0),
+        IOM.ActivePowerVariable, POM.ThermalBasicDispatch)
+    @test priced.vom_rate ≈ 700.0
+end
+
+@testset "EnergyReservoirStorage: no cost data prices the regularization variables" begin
+    side(slope, vom) = PSY.CostCurve(
+        PSY.PiecewiseIncrementalCurve(0.0, [0.0, 100.0], [slope]),
+        PSY.NU,
+        PSY.LinearCurve(vom),
+    )
+    costs = (
+        PSY.StorageCost(),
+        PSY.MarketBidCost(; incremental_offer_curves = side(40.0, 7.0)),
+        PSY.MarketBidCost(;
+            incremental_offer_curves = side(40.0, 7.0),
+            decremental_offer_curves = side(25.0, 5.0),
+        ),
+    )
+    # 0.001 $/p.u.h times the step length.
+    for cost in costs, (minutes, expected) in ((60, 0.001), (15, 0.00025))
+        sys = one_bus_one_storage(cost; name = "storage1")
+        storage = PSY.get_component(PSY.EnergyReservoirStorage, sys, "storage1")
+        container = build_test_container(sys, 1:1; resolution = Dates.Minute(minutes))
+        for V in
+            (StorageRegularizationVariableCharge, StorageRegularizationVariableDischarge)
+            variable =
+                add_jump_var!(container, V, PSY.EnergyReservoirStorage, "storage1", 1)
+            POM.add_variable_cost!(
+                container, V, [storage], POM.StorageDispatchWithReserves)
+            invariant = IOM.get_invariant_terms(IOM.get_objective_expression(container))
+            @test JuMP.coefficient(invariant, variable) ≈ expected
+        end
+        @test isempty(IOM.get_constraints(container))
+    end
+
+    sys = PSB.build_system(PSITestSystems, "c_sys5_bat")
+    for d in PSY.get_components(PSY.EnergyReservoirStorage, sys)
+        PSY.set_operation_cost!(d, last(costs))
+    end
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
+    set_device_model!(
+        template,
+        DeviceModel(
+            EnergyReservoirStorage,
+            StorageDispatchWithReserves;
+            attributes = Dict{String, Any}("regularization" => true),
+        ),
+    )
+    set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) == ModelBuildStatus.BUILT
+    @test solve!(model) == RunStatus.SUCCESSFULLY_FINALIZED
 end

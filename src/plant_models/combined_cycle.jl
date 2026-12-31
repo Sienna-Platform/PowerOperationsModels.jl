@@ -541,8 +541,7 @@ function has_constant_commitment(
 ) where {D <: PSY.ThermalGen}
     is_must_run(device) && return true
     formulation = get_formulation(devices_template[nameof(D)])
-    commits =
-        IOM.uses_commitment_variables(D) && IOM.uses_commitment_formulation(formulation)
+    commits = IOM.uses_commitment_variables(D, formulation)
     return !commits && !has_container_key(container, OnStatusParameter, D)
 end
 
@@ -562,7 +561,6 @@ function commitment_term(
         get_formulation(devices_template[nameof(D)]),
         device,
         t;
-        on_var_type = typeof(get_default_on_variable(device)),
         commitment_first = true,
     )
 end
@@ -601,8 +599,7 @@ function exhaust_on_status(
         container,
         get_formulation(devices_template[nameof(D)]),
         ct,
-        t;
-        on_var_type = typeof(get_default_on_variable(ct)),
+        t,
     )
 end
 

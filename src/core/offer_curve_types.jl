@@ -17,18 +17,17 @@ struct DecrementalOffer <: OfferDirection end
 "Cost sense of a plain time series `CostCurve` that is not an offer. The cost enters the objective with a positive sign."
 struct CostCurveSense <: IOM.AbstractPiecewiseLinearCostSense end
 
+"The sense of a hydro cost curve: it does not price the input at zero output."
+struct HydroCostSense <: IOM.AbstractDirectCostSense end
+IOM.prices_input_at_zero(::HydroCostSense) = false
+
+"The sense of a `curtailment_cost`: its cost goes to `CurtailmentCostExpression`."
+struct CurtailmentCostSense <: IOM.AbstractDirectCostSense end
+IOM.get_curve_cost_expression(::CurtailmentCostSense) = CurtailmentCostExpression
+
 Base.string(::IncrementalOffer) = "incremental"
 Base.string(::DecrementalOffer) = "decremental"
 Base.string(::CostCurveSense) = "plain"
-
-# How the link row of the PWL block constraint holds the start of the curve.
-abstract type PWLOffsetKind end
-# The row has no offset: the curve starts at the anchor point.
-struct NoPWLOffset <: PWLOffsetKind end
-# The offset is the first breakpoint, always on (or gated by an OnStatusParameter).
-struct ConstantPWLOffset <: PWLOffsetKind end
-# The offset is the first breakpoint times the OnVariable.
-struct OnVariablePWLOffset <: PWLOffsetKind end
 
 #################################################################################
 # Parameter types: cost at minimum power

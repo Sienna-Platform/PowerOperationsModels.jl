@@ -618,6 +618,38 @@ end
     end
 end
 
+@testset "The benefit of a piecewise load curve is the value of the curve" begin
+    # At 25 MW: slope 4 gives 100 $/h (the line from end to end gives 637.5), slope 47 gives 1175.
+    rising = [(x = 0.0, y = 0.0), (x = 50.0, y = 200.0), (x = 100.0, y = 2550.0)]
+    falling = [(x = 0.0, y = 0.0), (x = 50.0, y = 2350.0), (x = 100.0, y = 2550.0)]
+    for F in (PowerLoadDispatch, PowerLoadInterruption),
+        (points, benefit, n_sos2) in ((rising, 100.0, 24), (falling, 1175.0, 0))
+
+        sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_il"))
+        load = get_component(InterruptiblePowerLoad, sys, "IloadBus4")
+        set_operation_cost!(
+            load,
+            LoadCost(;
+                variable_operation_cost = CostCurve(PiecewisePointCurve(points)),
+                fixed = 0.0,
+            ),
+        )
+        model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
+        mock_construct_device!(model, DeviceModel(InterruptiblePowerLoad, F))
+        container = IOM.get_optimization_container(model)
+        jump_model = IOM.get_jump_model(container)
+        @test JuMP.num_constraints(
+            jump_model, Vector{JuMP.VariableRef}, MOI.SOS2{Float64}) == n_sos2
+        p = IOM.get_variable(container, ActivePowerVariable, InterruptiblePowerLoad)
+        JuMP.fix(p["IloadBus4", 1], 0.25; force = true)
+        JuMP.set_optimizer(jump_model, HiGHS_optimizer)
+        JuMP.optimize!(jump_model)
+        cost = IOM.get_expression(
+            container, ProductionCostExpression, InterruptiblePowerLoad)
+        @test JuMP.value(cost["IloadBus4", 1]) ≈ -benefit
+    end
+end
+
 @testset "PowerLoadDispatch constant power factor uses Q/P = q_max/p_max" begin
     c_sys5_il = PSB.build_system(PSITestSystems, "c_sys5_il")
     load = get_component(InterruptiblePowerLoad, c_sys5_il, "IloadBus4")
@@ -978,6 +1010,63 @@ _shiftable_load_balance_row(::NetworkModel, container, bus) =
 
         @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     end
+end
+
+@testset "PowerLoadShift needs an offer with a quantity" begin
+    template = get_thermal_dispatch_template_network()
+    set_device_model!(template, ShiftablePowerLoad, PowerLoadShift)
+    zero_cost = LoadCost(; variable_operation_cost = zero(CostCurve), fixed = 0.0)
+    for (cost, status) in (
+        (MarketBidCost(nothing), IOM.ModelBuildStatus.FAILED),
+        (zero_cost, IOM.ModelBuildStatus.BUILT),
+    )
+        sys, load = _build_shiftable_load_system()
+        PSY.set_operation_cost!(load, cost)
+        model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) == status
+    end
+end
+
+@testset "A ShiftablePowerLoad without a shift up series can have a quadratic cost" begin
+    sys, _ = _build_shiftable_load_system(;
+        prepare! = (sys, a) -> begin
+            b = ShiftablePowerLoad(;
+                name = "second_load",
+                available = true,
+                bus = PSY.get_bus(a),
+                active_power = PSY.get_active_power(a, u"SU"),
+                active_power_limits = PSY.get_active_power_limits(a, u"SU"),
+                reactive_power = PSY.get_reactive_power(a, u"SU"),
+                max_active_power = PSY.get_max_active_power(a, u"SU"),
+                max_reactive_power = PSY.get_max_reactive_power(a, u"SU"),
+                base_power = PSY.get_base_power(a, u"NU"),
+                load_balance_time_horizon = 1,
+                operation_cost = LoadCost(;
+                    variable_operation_cost = CostCurve(
+                        QuadraticCurve(-0.01, 150.0, 0.0), PSY.NU),
+                    fixed = 0.0,
+                ),
+                input_basis = u"CU",
+            )
+            PSY.add_component!(sys, b)
+            PSY.copy_time_series!(b, a)
+            PSY.remove_time_series!(
+                sys, SingleTimeSeries, b, "shift_up_max_active_power")
+        end,
+    )
+    template = get_thermal_dispatch_template_network(
+        NetworkModel(CopperPlateNetwork; use_slacks = true))
+    set_device_model!(template, ShiftablePowerLoad, PowerLoadShift)
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    bound(name) =
+        POM.get_variable_cost_bounds(
+            container, RealizedShiftedLoad,
+            get_component(ShiftablePowerLoad, sys, name), PowerLoadShift).max
+    @test bound("shiftable_load") ≈ 2.0
+    @test bound("second_load") == Inf
 end
 
 @testset "Unoffered controllable load: pinned at zero, up-reserve range from its limits" begin
@@ -1477,5 +1566,376 @@ end
             end
         end
         @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    end
+end
+
+@testset "MotorLoad enters the reactive balance of every AC network" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"))
+    bus = PSY.get_bus(get_component(PowerLoad, sys, "Bus2"))
+    add_component!(
+        sys,
+        MotorLoad(;
+            name = "motor",
+            available = true,
+            bus = bus,
+            active_power = 0.3,
+            reactive_power = 0.1,
+            base_power = 100.0,
+            rating = 0.4,
+            max_active_power = 0.3,
+            reactive_power_limits = nothing,
+            input_basis = u"CU",
+        ),
+    )
+    for network in (ACPNetwork, ACRNetwork, IVRNetwork, LPACCNetwork)
+        model = DecisionModel(MockOperationProblem, network, sys)
+        mock_construct_device!(model, DeviceModel(MotorLoad, StaticPowerLoad))
+        container = IOM.get_optimization_container(model)
+        active = IOM.get_expression(container, POM.ActivePowerBalance, ACBus)
+        reactive = IOM.get_expression(container, POM.ReactivePowerBalance, ACBus)
+        for t in 1:24
+            # The component base equals the system base (100 MVA).
+            @test JuMP.constant(active[PSY.get_number(bus), t]) ≈ -0.3
+            @test JuMP.constant(reactive[PSY.get_number(bus), t]) ≈ -0.1
+        end
+    end
+end
+
+function _interruptible_standard_load_system()
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"))
+    load = get_component(PowerLoad, sys, "Bus2")
+    zip_load = InterruptibleStandardLoad(;
+        name = "zip_bus2",
+        available = true,
+        bus = PSY.get_bus(load),
+        base_power = 200.0,
+        operation_cost = LoadCost(;
+            variable_operation_cost = CostCurve(LinearCurve(30.0)), fixed = 0.0),
+        max_constant_active_power = 0.5,
+        max_impedance_active_power = 0.3,
+        max_current_active_power = 0.2,
+        max_constant_reactive_power = 0.1,
+        max_impedance_reactive_power = 0.06,
+        max_current_reactive_power = 0.04,
+        input_basis = u"CU",
+    )
+    add_component!(sys, zip_load)
+    copy_time_series!(zip_load, load)
+    return sys
+end
+
+@testset "A controllable InterruptibleStandardLoad builds on AC networks" begin
+    sys = _interruptible_standard_load_system()
+    for F in (PowerLoadDispatch, PowerLoadInterruption), network in (ACPNetwork, ACRNetwork)
+        model = DecisionModel(MockOperationProblem, network, sys)
+        mock_construct_device!(
+            model, DeviceModel(InterruptibleStandardLoad, F); add_event_model = true,
+            built_for_recurrent_solves = true)
+        container = IOM.get_optimization_container(model)
+        p = IOM.get_variable(container, ActivePowerVariable, InterruptibleStandardLoad)
+        q = IOM.get_variable(container, ReactivePowerVariable, InterruptibleStandardLoad)
+        row = IOM.get_constraint(
+            container, ReactivePowerVariableLimitsConstraint, InterruptibleStandardLoad,
+        )
+        outage = IOM.get_constraint(
+            container, ReactivePowerOutageConstraint, InterruptibleStandardLoad, "ub")
+        for t in 1:24
+            # Component base 200 MVA, system base 100 MVA: q_max = 2 * (0.1 + 0.06 + 0.04) = 0.4,
+            # p_max = 2 * (0.5 + 0.3 + 0.2) = 2.0, q / p = 0.2.
+            @test JuMP.lower_bound(q["zip_bus2", t]) == 0.0
+            @test JuMP.upper_bound(q["zip_bus2", t]) ≈ 0.4
+            @test JuMP.normalized_coefficient(row["zip_bus2", t], p["zip_bus2", t]) ≈ -0.2
+        end
+        status = IOM.get_parameter_array(
+            container, AvailableStatusParameter, InterruptibleStandardLoad)
+        @test length(outage) == 24
+        for t in 1:24
+            # q^2 <= 0.4^2 * status
+            row_func = JuMP.constraint_object(outage["zip_bus2", t]).func
+            @test JuMP.coefficient(row_func, status["zip_bus2", t]) ≈ -0.16
+        end
+    end
+end
+
+@testset "A static load under a controllable formulation stays a withdrawal" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5")
+    for (network, balances) in (
+        (ACPNetwork, (POM.ActivePowerBalance, POM.ReactivePowerBalance)),
+        (DCPNetwork, (POM.ActivePowerBalance,)),
+    )
+        constants = map((StaticPowerLoad, PowerLoadDispatch, PowerLoadInterruption)) do F
+            model = DecisionModel(MockOperationProblem, network, sys)
+            mock_construct_device!(
+                model, DeviceModel(PowerLoad, F); add_event_model = true)
+            container = IOM.get_optimization_container(model)
+            @test IOM.has_container_key(container, AvailableStatusParameter, PowerLoad)
+            return map(balances) do E
+                JuMP.constant.(IOM.get_expression(container, E, ACBus).data)
+            end
+        end
+        @test any(<(0.0), constants[1][1])
+        @test constants[2] == constants[1]
+        @test constants[3] == constants[1]
+    end
+end
+
+@testset "A static load under a controllable formulation warns one time" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5")
+    model = DecisionModel(MockOperationProblem, ACPNetwork, sys)
+    logs, _ = Test.collect_test_logs(; min_level = Logging.Warn) do
+        mock_construct_device!(model, DeviceModel(PowerLoad, PowerLoadDispatch))
+    end
+    # Both stages change the model; only one warns.
+    @test count(l -> occursin("only applies to", string(l.message)), logs) == 1
+end
+
+# Outputs store the parameter times its multiplier: it is the demand of the load.
+function _load_parameter_values(network, sys, formulation, parameter, ::Type{D}) where {D}
+    model = DecisionModel(MockOperationProblem, network, sys)
+    mock_construct_device!(model, DeviceModel(D, formulation))
+    container = IOM.get_optimization_container(model)
+    return IOM.calculate_parameter_values(IOM.get_parameter(container, parameter, D))
+end
+
+@testset "A load series parameter holds the demand for each formulation" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_il"; force_build = true)
+    il = first(get_components(InterruptiblePowerLoad, sys))
+    set_max_reactive_power!(il, 0.5 * get_max_active_power(il, u"SU") * u"SU")
+    static, dispatch, interruption =
+        map((StaticPowerLoad, PowerLoadDispatch, PowerLoadInterruption)) do F
+            _load_parameter_values(
+                DCPNetwork, sys, F, ActivePowerTimeSeriesParameter,
+                InterruptiblePowerLoad)
+        end
+    @test all(>(0.0), static.data)
+    @test static.data == dispatch.data
+    @test static.data == interruption.data
+    reactive = _load_parameter_values(
+        ACPNetwork, sys, StaticPowerLoad, ReactivePowerTimeSeriesParameter,
+        InterruptiblePowerLoad)
+    @test all(>(0.0), reactive.data)
+end
+
+@testset "A load that feeds power in keeps its negative demand" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5"; force_build = true)
+    load = get_component(PowerLoad, sys, "Bus3")
+    forecast = get_time_series(Deterministic, load, "max_active_power")
+    negated = SortedDict(t => -v for (t, v) in PSY.get_data(forecast))
+    remove_time_series!(sys, Deterministic, load, "max_active_power")
+    add_time_series!(
+        sys,
+        load,
+        Deterministic(;
+            name = "max_active_power",
+            data = negated,
+            resolution = PSY.get_resolution(forecast),
+            PSB.component_base("active_power")...,
+        ),
+    )
+    model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
+    mock_construct_device!(model, DeviceModel(PowerLoad, StaticPowerLoad))
+    container = IOM.get_optimization_container(model)
+    demand = IOM.calculate_parameter_values(
+        IOM.get_parameter(container, ActivePowerTimeSeriesParameter, PowerLoad))
+    @test all(<(0.0), demand["Bus3", :])
+    balance = IOM.get_expression(container, POM.ActivePowerBalance, ACBus)
+    for t in IOM.get_time_steps(container)
+        @test JuMP.constant(balance[get_number(get_bus(load)), t]) ≈ -demand["Bus3", t]
+    end
+end
+
+function _add_zip_load_with_series!(sys, bus_number)
+    other = StandardLoad(;
+        name = "zip_load_with_series",
+        available = true,
+        bus = first(b for b in get_components(ACBus, sys) if get_number(b) == bus_number),
+        base_power = 100.0,
+        max_constant_active_power = 0.1,
+        input_basis = u"CU",
+    )
+    add_component!(sys, other)
+    copy_time_series!(other, get_component(PowerLoad, sys, "Bus3"))
+    return
+end
+
+function _add_zip_load_without_series!(sys)
+    bus = first(b for b in get_components(ACBus, sys) if get_number(b) == 1)
+    zip_load = StandardLoad(;
+        name = "zip_load",
+        available = true,
+        bus = bus,
+        base_power = 100.0,
+        constant_active_power = 0.1,
+        impedance_active_power = 0.2,
+        current_active_power = 0.05,
+        constant_reactive_power = 0.01,
+        impedance_reactive_power = 0.02,
+        current_reactive_power = 0.03,
+        max_constant_active_power = 1.0,
+        max_impedance_active_power = 1.0,
+        max_current_active_power = 1.0,
+        max_constant_reactive_power = 1.0,
+        max_impedance_reactive_power = 1.0,
+        max_current_reactive_power = 1.0,
+        input_basis = u"CU",
+    )
+    add_component!(sys, zip_load)
+    return zip_load
+end
+
+# Active and reactive power differ from the maximum in each load.
+function _system_without_load_series()
+    sys = PSB.build_system(PSITestSystems, "c_sys5"; force_build = true)
+    load = get_component(PowerLoad, sys, "Bus2")
+    remove_time_series!(sys, Deterministic, load, "max_active_power")
+    set_active_power!(load, 0.7 * u"SU")
+    set_reactive_power!(load, 0.2 * u"SU")
+    zip_load = _add_zip_load_without_series!(sys)
+    # A second ZIP load has the series.
+    _add_zip_load_with_series!(sys, 5)
+    return sys, load, zip_load
+end
+
+@testset "A load without a time series takes its active and reactive power" begin
+    sys, load, zip_load = _system_without_load_series()
+    for (D, device, p, q) in
+        ((PowerLoad, load, 0.7, 0.2), (StandardLoad, zip_load, 0.1 + 0.2 + 0.05, 0.06))
+        model = DecisionModel(MockOperationProblem, ACPNetwork, sys)
+        message(quantity, value) =
+            "Load $(get_name(device)) has no time series max_active_power. The model " *
+            "uses its $quantity power of $value per unit (system base) at each time step."
+        @test_logs(
+            (:warn, message("active", round(p; sigdigits = 6))),
+            (:warn, message("reactive", round(q; sigdigits = 6))),
+            match_mode = :any,
+            mock_construct_device!(model, DeviceModel(D, StaticPowerLoad)),
+        )
+        container = IOM.get_optimization_container(model)
+        bus = get_number(get_bus(device))
+        t = first(IOM.get_time_steps(container))
+        for (balance, value) in
+            ((POM.ActivePowerBalance, p), (POM.ReactivePowerBalance, q))
+            # The device is the only load of its type on the bus.
+            @test JuMP.constant(
+                IOM.get_expression(container, balance, ACBus)[bus, t],
+            ) ≈ -value
+        end
+    end
+    # The voltage dependence uses the shares of the same fields.
+    model = DecisionModel(MockOperationProblem, ACPNetwork, sys)
+    mock_construct_device!(model, DeviceModel(StandardLoad, StaticPowerLoad))
+    network_model = IOM.get_network_model(IOM.get_template(model))
+    term = only(
+        POM.zip_load_terms_by_bus(network_model, ActivePowerTimeSeriesParameter)[1],
+    )
+    @test POM.zip_impedance_fraction(term) ≈ 0.2 / 0.35
+    @test POM.zip_current_fraction(term) ≈ 0.05 / 0.35
+end
+
+@testset "A load type with no series takes its active and reactive power" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_re"; force_build = true)
+    loads = collect(get_components(PowerLoad, sys))
+    for (i, load) in enumerate(loads)
+        remove_time_series!(sys, Deterministic, load, "max_active_power")
+        set_active_power!(load, 0.1i * u"SU")
+        set_reactive_power!(load, 0.01i * u"SU")
+    end
+    zip_load = _add_zip_load_without_series!(sys)
+    p_total = sum(get_active_power(load, u"SU") for load in loads)
+    q_total = sum(get_reactive_power(load, u"SU") for load in loads)
+    zip_p = 0.1 + 0.2 + 0.05
+    zip_q = 0.01 + 0.02 + 0.03
+    for network in (CopperPlateNetwork, DCPNetwork, ACPNetwork)
+        model = DecisionModel(MockOperationProblem, network, sys)
+        message =
+            "Load $(get_name(loads[1])) has no time series max_active_power. The model " *
+            "uses its active power of 0.1 per unit (system base) at each time step."
+        @test_logs (:warn, message) match_mode = :any mock_construct_device!(
+            model, DeviceModel(PowerLoad, StaticPowerLoad))
+        mock_construct_device!(model, DeviceModel(StandardLoad, StaticPowerLoad))
+        container = IOM.get_optimization_container(model)
+        @test !IOM.has_container_key(
+            container, ActivePowerTimeSeriesParameter, PowerLoad)
+    end
+
+    for (network, optimizer, component, balances) in (
+        (
+            CopperPlateNetwork,
+            HiGHS_optimizer,
+            System,
+            ((POM.ActivePowerBalance, p_total + zip_p),),
+        ),
+        (DCPNetwork, HiGHS_optimizer, ACBus, ((POM.ActivePowerBalance, p_total + zip_p),)),
+        (
+            ACPNetwork,
+            ipopt_optimizer,
+            ACBus,
+            (
+                (POM.ActivePowerBalance, p_total + zip_p),
+                (POM.ReactivePowerBalance, q_total + zip_q),
+            ),
+        ),
+    )
+        template = PowerOperationsProblemTemplate(NetworkModel(network))
+        set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
+        set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
+        set_device_model!(template, PowerLoad, StaticPowerLoad)
+        set_device_model!(template, StandardLoad, StaticPowerLoad)
+        set_device_model!(template, Line, StaticBranch)
+        model = DecisionModel(template, sys; optimizer = optimizer)
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+        container = IOM.get_optimization_container(model)
+        t = first(IOM.get_time_steps(container))
+        for (balance, value) in balances
+            expression = IOM.get_expression(container, balance, component)
+            total = sum(JuMP.constant(expression[i, t]) for i in axes(expression, 1))
+            @test total ≈ -value
+        end
+        if network != ACPNetwork
+            @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+        end
+    end
+end
+
+# Build status of `c_sys5_re` with the load model `load_model`, without the series that
+# `add_series!` does not add again.
+function _build_without_load_series(load_model, add_series! = sys -> nothing)
+    sys = PSB.build_system(PSITestSystems, "c_sys5_re"; force_build = true)
+    for load in get_components(PowerLoad, sys)
+        remove_time_series!(sys, Deterministic, load, "max_active_power")
+    end
+    add_series!(sys)
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
+    set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
+    set_device_model!(template, load_model)
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    return build!(
+        model;
+        output_dir = mktempdir(; cleanup = true),
+        console_level = Logging.AboveMaxLevel,
+    )
+end
+
+@testset "A series name of the user that no static load has stops the build" begin
+    names = Dict(ActivePowerTimeSeriesParameter => "p_load")
+    named = DeviceModel(PowerLoad, StaticPowerLoad; time_series_names = names)
+    @test _build_without_load_series(named) == IOM.ModelBuildStatus.FAILED
+    add_series!(sys) = PSY.add_time_series!(
+        sys,
+        get_component(PowerLoad, sys, "Bus2"),
+        Deterministic(
+            "p_load",
+            SortedDict(
+                it => collect(1.0:24.0) for it in PSY.get_forecast_initial_times(sys)
+            ),
+            Hour(1);
+            PSB.natural_units("active_power", "MW")...,
+        ),
+    )
+    @test _build_without_load_series(named, add_series!) == IOM.ModelBuildStatus.BUILT
+    for formulation in (StaticPowerLoad, PowerLoadDispatch)
+        @test _build_without_load_series(DeviceModel(PowerLoad, formulation)) ==
+              IOM.ModelBuildStatus.BUILT
     end
 end

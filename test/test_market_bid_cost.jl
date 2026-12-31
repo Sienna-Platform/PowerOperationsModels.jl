@@ -44,8 +44,8 @@ _decr_mbc(initial_input::Float64, xs::Vector{Float64}, slopes::Vector{Float64}) 
     add_jump_var!(
         container, IOM.ActivePowerVariable, PSY.InterruptiblePowerLoad, _LOAD_NAME, 1)
 
-    POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerVariable, load, cost, POM.PowerLoadDispatch)
+    POM.add_variable_cost!(
+        container, IOM.ActivePowerVariable, [load], POM.PowerLoadDispatch)
 
     # Decremental sign = -1, dt = 1 hr, SYSTEM_BASE ⇒ coefficient == -slope.
     @test pwl_delta_coefs(
@@ -70,8 +70,8 @@ end
     add_jump_var!(
         container, IOM.ActivePowerVariable, PSY.InterruptiblePowerLoad, _LOAD_NAME, 1)
 
-    POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerVariable, load, cost, POM.PowerLoadDispatch)
+    POM.add_variable_cost!(
+        container, IOM.ActivePowerVariable, [load], POM.PowerLoadDispatch)
 
     @test pwl_delta_coefs(
         container, POM.DecrementalOffer(), PSY.InterruptiblePowerLoad, _LOAD_NAME, 1,
@@ -104,8 +104,8 @@ end
         slopes_mat, breakpoints_mat, 1:2;
         dir = POM.DecrementalOffer())
 
-    POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerVariable, load, cost, POM.PowerLoadDispatch)
+    POM.add_variable_cost!(
+        container, IOM.ActivePowerVariable, [load], POM.PowerLoadDispatch)
 
     variant = IOM.get_variant_terms(IOM.get_objective_expression(container))
     pwl = IOM.get_variable(
@@ -128,26 +128,26 @@ end
     sys = one_bus_one_interruptible_load(cost)
     devs = collect(PSY.get_components(PSY.InterruptiblePowerLoad, sys))
 
-    container = build_test_container(sys, 1:1)
+    container = build_test_container(sys, 1:1; resolution = Dates.Minute(15))
     add_jump_var!(
         container, IOM.ActivePowerVariable, PSY.InterruptiblePowerLoad, _LOAD_NAME, 1)
     add_jump_var!(
         container, IOM.OnVariable, PSY.InterruptiblePowerLoad, _LOAD_NAME, 1)
 
-    IOM.add_variable_cost!(
+    POM.add_variable_cost!(
         container, IOM.ActivePowerVariable, devs, POM.PowerLoadInterruption)
     POM.add_proportional_cost!(
         container, IOM.OnVariable, devs, POM.PowerLoadInterruption)
 
-    # OnVariable: coefficient = initial_input × OBJECTIVE_FUNCTION_NEGATIVE = -2.0.
+    # OnVariable: initial_input ($/h) × OBJECTIVE_FUNCTION_NEGATIVE × 0.25 h = -0.5.
     @test obj_coef(
         container, IOM.OnVariable, PSY.InterruptiblePowerLoad, _LOAD_NAME, 1,
-    ) ≈ -2.0
+    ) ≈ -0.5
 
-    # PWL decremental: slope × sign × dt = -slope (dt=1, SYSTEM_BASE).
+    # PWL decremental: slope × sign × dt (dt=0.25, SYSTEM_BASE).
     @test pwl_delta_coefs(
         container, POM.DecrementalOffer(), PSY.InterruptiblePowerLoad, _LOAD_NAME, 1,
-    ) ≈ [-3.0, -7.0]
+    ) ≈ [-0.75, -1.75]
 end
 
 @testset "InterruptiblePowerLoad + PowerLoadInterruption + TS MBC" begin
@@ -175,7 +175,7 @@ end
         container, POM.DecrementalCostAtMinParameter, PSY.InterruptiblePowerLoad,
         [_LOAD_NAME], 1:2, reshape([2.5, 4.5], 1, 2))
 
-    IOM.add_variable_cost!(
+    POM.add_variable_cost!(
         container, IOM.ActivePowerVariable, devs, POM.PowerLoadInterruption)
     POM.add_proportional_cost!(
         container, IOM.OnVariable, devs, POM.PowerLoadInterruption)
@@ -208,11 +208,39 @@ end
     load = PSY.get_component(PSY.InterruptiblePowerLoad, sys, _LOAD_NAME)
 
     container = build_test_container(sys, 1:1)
-    add_jump_var!(
-        container, IOM.ActivePowerVariable, PSY.InterruptiblePowerLoad, _LOAD_NAME, 1)
+    model = DeviceModel(PSY.InterruptiblePowerLoad, POM.PowerLoadDispatch)
+    @test_throws "is not allowed to participate as a supply" POM.process_cost_parameters!(
+        container, [load], model, false, true)
+end
 
-    @test_throws ArgumentError POM.add_variable_cost_to_objective!(
-        container, IOM.ActivePowerVariable, load, cost, POM.PowerLoadDispatch)
+@testset "FixedOutput takes a two-sided bid" begin
+    side(slope) = PSY.CostCurve(
+        PSY.PiecewiseIncrementalCurve(0.0, [0.0, 1.0], [slope]), PSY.SU)
+    cost = PSY.MarketBidCost(;
+        incremental_offer_curves = side(5.0),
+        decremental_offer_curves = side(3.0),
+    )
+    for (T, system_name) in (
+        (PSY.RenewableDispatch, "c_sys5_re"),
+        (PSY.HydroDispatch, "c_sys5_hy"),
+    )
+        sys = deepcopy(PSB.build_system(PSITestSystems, system_name))
+        set_operation_cost!(first(PSY.get_components(T, sys)), cost)
+        model = DecisionModel(MockOperationProblem, DCPNetwork, sys)
+        mock_construct_device!(model, DeviceModel(T, FixedOutput))
+        moi_tests(model, 0, 0, 0, 0, 0, false)
+        container = IOM.get_optimization_container(model)
+        for P in (
+            POM.IncrementalPiecewiseLinearSlopeParameter,
+            POM.DecrementalPiecewiseLinearSlopeParameter,
+            POM.IncrementalPiecewiseLinearBreakpointParameter,
+            POM.DecrementalPiecewiseLinearBreakpointParameter,
+            POM.IncrementalCostAtMinParameter,
+            POM.DecrementalCostAtMinParameter,
+        )
+            @test !IOM.has_container_key(container, P, T)
+        end
+    end
 end
 
 @testset "ThermalStandard + ThermalBasicUnitCommitment + static MBC" begin
@@ -236,11 +264,11 @@ end
         add_jump_var!(container, V, PSY.ThermalStandard, _THERMAL_NAME, 1)
     end
 
-    IOM.add_variable_cost!(
+    POM.add_variable_cost!(
         container, IOM.ActivePowerVariable, devs, POM.ThermalBasicUnitCommitment)
-    IOM.add_start_up_cost!(
+    POM.add_start_up_cost!(
         container, IOM.StartVariable, devs, POM.ThermalBasicUnitCommitment)
-    IOM.add_shut_down_cost!(
+    POM.add_shut_down_cost!(
         container, IOM.StopVariable, devs, POM.ThermalBasicUnitCommitment)
     POM.add_proportional_cost!(
         container, IOM.OnVariable, devs, POM.ThermalBasicUnitCommitment)
@@ -295,11 +323,11 @@ end
         container, IOM.ShutdownCostParameter, PSY.ThermalStandard,
         [_THERMAL_NAME], 1:2, reshape([30.0, 45.0], 1, 2))
 
-    IOM.add_variable_cost!(
+    POM.add_variable_cost!(
         container, IOM.ActivePowerVariable, devs, POM.ThermalBasicUnitCommitment)
-    IOM.add_start_up_cost!(
+    POM.add_start_up_cost!(
         container, IOM.StartVariable, devs, POM.ThermalBasicUnitCommitment)
-    IOM.add_shut_down_cost!(
+    POM.add_shut_down_cost!(
         container, IOM.StopVariable, devs, POM.ThermalBasicUnitCommitment)
     POM.add_proportional_cost!(
         container, IOM.OnVariable, devs, POM.ThermalBasicUnitCommitment)
@@ -341,7 +369,7 @@ end
         [ms_name], 1:1, reshape([(50.0, 100.0, 150.0)], 1, 1))
 
     for V in (POM.HotStartVariable, POM.WarmStartVariable, POM.ColdStartVariable)
-        IOM.add_start_up_cost!(
+        POM.add_start_up_cost!(
             container, V, devs, POM.ThermalMultiStartUnitCommitment)
     end
 
@@ -385,7 +413,7 @@ end
         (POM.ThermalDispatchNoMin, 0.0),
     )
         container, devs = _dispatch_container(_thermal_offer(x1), F)
-        IOM.add_variable_cost!(container, IOM.ActivePowerVariable, devs, F)
+        POM.add_variable_cost!(container, IOM.ActivePowerVariable, devs, F)
         @test pwl_delta_coefs(
             container, POM.IncrementalOffer(), PSY.ThermalStandard, _THERMAL_NAME, 1,
         ) ≈ [3.0, 7.0]
@@ -405,7 +433,7 @@ end
 
 @testset "ThermalDispatchNoMin rejects offers starting above zero" begin
     container, devs = _dispatch_container(_thermal_offer(0.1), POM.ThermalDispatchNoMin)
-    @test_throws "It must start at 0.0" IOM.add_variable_cost!(
+    @test_throws "It must start at 0.0" POM.add_variable_cost!(
         container, IOM.ActivePowerVariable, devs, POM.ThermalDispatchNoMin)
 
     # Time-series offers are checked per step: only t = 2 starts above zero.
@@ -417,7 +445,7 @@ end
         reshape([[0.0, 0.5, 1.0], [0.2, 0.5, 1.0]], 1, 2),
         1:2;
         dir = POM.IncrementalOffer())
-    @test_throws "It must start at 0.0" IOM.add_variable_cost!(
+    @test_throws "It must start at 0.0" POM.add_variable_cost!(
         container, IOM.ActivePowerVariable, devs, POM.ThermalDispatchNoMin)
 end
 
@@ -641,11 +669,11 @@ end
     @test POM.pwl_offset_kind(T, V, POM.ThermalBasicUnitCommitment) isa
           POM.OnVariablePWLOffset
     @test POM.pwl_offset_kind(T, V, POM.ThermalDispatchNoMin) isa POM.NoPWLOffset
-    @test POM.has_pwl_offset(T, V, POM.ThermalBasicDispatch)
-    @test POM.has_pwl_offset(T, V, POM.ThermalBasicUnitCommitment)
-    @test !POM.has_pwl_offset(T, V, POM.ThermalDispatchNoMin)
+    @test IOM.has_pwl_offset(T, V, POM.ThermalBasicDispatch)
+    @test IOM.has_pwl_offset(T, V, POM.ThermalBasicUnitCommitment)
+    @test !IOM.has_pwl_offset(T, V, POM.ThermalDispatchNoMin)
     # A service formulation has no trait method: the fallbacks give no offset.
-    @test !POM.has_pwl_offset(
+    @test !IOM.has_pwl_offset(
         PSY.OnlineReserve{PSY.ReserveUp},
         POM.ServiceRequirementVariable,
         POM.StepwiseCostReserve,
@@ -669,6 +697,7 @@ end
         (dec, PSY.InterruptiblePowerLoad, POM.PowerLoadDispatch, IOM.ActivePowerVariable),
         (dec, PSY.InterruptiblePowerLoad, POM.PowerLoadInterruption,
             IOM.ActivePowerVariable),
+        (dec, PSY.ShiftablePowerLoad, POM.PowerLoadShift, POM.RealizedShiftedLoad),
         (inc, PSY.EnergyReservoirStorage, POM.StorageDispatchWithReserves,
             POM.ActivePowerOutVariable),
         (dec, PSY.EnergyReservoirStorage, POM.StorageDispatchWithReserves,
@@ -679,8 +708,6 @@ end
     for (sense, T, F, expected) in cases
         @test POM.get_pwl_priced_variable(sense, T, F) === expected
     end
-    @test_throws ArgumentError POM.get_pwl_priced_variable(
-        dec, PSY.ShiftablePowerLoad, POM.PowerLoadShift)
 end
 
 # The link row of the block offer must hold the variable that `get_pwl_priced_variable`
@@ -760,7 +787,8 @@ end
     container = build_test_container(sys, 1:1)
     for V in (IOM.ActivePowerOutVariable, IOM.ActivePowerInVariable)
         add_jump_var!(container, V, PSY.EnergyReservoirStorage, "storage1", 1)
-        POM.add_variable_cost_to_objective!(container, V, storage, cost, F)
+        POM.add_variable_cost!(
+            container, V, [storage], F)
     end
     for sense in (inc, dec)
         _check_priced_variable(container, sense, PSY.EnergyReservoirStorage, F, "storage1")
@@ -778,7 +806,8 @@ end
     container = build_test_container(sys, 1:1)
     for V in (IOM.ActivePowerOutVariable, IOM.ActivePowerInVariable)
         add_jump_var!(container, V, PSY.Source, "source1", 1)
-        POM.add_variable_cost_to_objective!(container, V, source, cost, F)
+        POM.add_variable_cost!(
+            container, V, [source], F)
     end
     for sense in (inc, dec)
         _check_priced_variable(container, sense, PSY.Source, F, "source1")
@@ -807,6 +836,43 @@ _named_thermal(name::String) = only(
         PSY.ThermalStandard, one_bus_one_thermal(_thermal_offer(0.1); name = name)),
 )
 
+@testset "A must-run unit books no start-up or shut-down cost" begin
+    cost = PSY.ThermalGenerationCost(;
+        variable_operation_cost = PSY.CostCurve(PSY.LinearCurve(10.0), PSY.NU),
+        fixed = 0.0,
+        start_up = 100.0,
+        shut_down = 30.0,
+    )
+    sys = one_bus_one_thermal(cost; name = _THERMAL_NAME)
+    unit = PSY.get_component(PSY.ThermalStandard, sys, _THERMAL_NAME)
+    PSY.set_commitment_mode!(unit, PSY.CommitmentModes.MUST_RUN)
+    T = PSY.ThermalStandard
+    expressions =
+        (
+            IOM.StartUpCostExpression,
+            IOM.ShutDownCostExpression,
+            IOM.ProductionCostExpression,
+        )
+
+    container = build_test_container(sys, 1:2)
+    # A must-run unit has no start or stop variable.
+    for V in (IOM.StartVariable, IOM.StopVariable)
+        IOM.add_variable_container!(container, V, T, String[], 1:2)
+    end
+    for E in expressions
+        IOM.add_expression_container!(container, E, T, [_THERMAL_NAME], 1:2)
+    end
+
+    POM.add_start_up_cost!(
+        container, IOM.StartVariable, [unit], POM.ThermalBasicUnitCommitment)
+    POM.add_shut_down_cost!(
+        container, IOM.StopVariable, [unit], POM.ThermalBasicUnitCommitment)
+
+    for E in expressions, t in 1:2
+        @test iszero(IOM.get_expression(container, E, T)[_THERMAL_NAME, t])
+    end
+end
+
 @testset "Offset multipliers of the link row" begin
     T = PSY.ThermalStandard
     V = IOM.ActivePowerVariable
@@ -819,18 +885,18 @@ _named_thermal(name::String) = only(
         _dispatch_container(_thermal_offer(0.1), POM.ThermalBasicDispatch, steps)
     thermal = only(devs)
     # No offset.
-    @test POM.get_pwl_offset_multipliers(
+    @test IOM.get_pwl_offset_multipliers(
         container, thermal, V, POM.ThermalDispatchNoMin) == zeros(2)
     # Constant offset and no on-status parameter: the unit is always on.
-    @test POM.get_pwl_offset_multipliers(
+    @test IOM.get_pwl_offset_multipliers(
         container, thermal, V, POM.ThermalBasicDispatch) == ones(2)
     # Constant offset with an on-status parameter: the status of the unit at each step.
     add_test_parameter!(
         container, IOM.OnStatusParameter, T, [_THERMAL_NAME], steps, [1.0 0.0])
-    @test POM.get_pwl_offset_multipliers(
+    @test IOM.get_pwl_offset_multipliers(
         container, thermal, V, POM.ThermalBasicDispatch) == [1.0, 0.0]
     # A unit that is not in the parameter axis is always on.
-    @test POM.get_pwl_offset_multipliers(
+    @test IOM.get_pwl_offset_multipliers(
         container, no_status, V, POM.ThermalBasicDispatch) == ones(2)
 
     # Recurrent build: the on-status parameter holds JuMP parameters.
@@ -838,7 +904,7 @@ _named_thermal(name::String) = only(
     status = [JuMP.@variable(IOM.get_jump_model(container)) for _ in steps]
     add_test_parameter!(
         container, IOM.OnStatusParameter, T, [_THERMAL_NAME], steps, reshape(status, 1, 2))
-    multipliers = POM.get_pwl_offset_multipliers(
+    multipliers = IOM.get_pwl_offset_multipliers(
         container, thermal, V, POM.ThermalBasicDispatch)
     @test typeof(multipliers) == Vector{JuMP.VariableRef}
     @test multipliers == status
@@ -847,12 +913,12 @@ _named_thermal(name::String) = only(
     container, _ =
         _dispatch_container(_thermal_offer(0.1), POM.ThermalBasicUnitCommitment, steps)
     on = [add_jump_var!(container, IOM.OnVariable, T, _THERMAL_NAME, t) for t in steps]
-    multipliers = POM.get_pwl_offset_multipliers(
+    multipliers = IOM.get_pwl_offset_multipliers(
         container, thermal, V, POM.ThermalBasicUnitCommitment)
     @test typeof(multipliers) == Vector{JuMP.VariableRef}
     @test multipliers == on
     # A must-run unit has no OnVariable: it is always on.
-    @test POM.get_pwl_offset_multipliers(
+    @test IOM.get_pwl_offset_multipliers(
         container, must_run, V, POM.ThermalBasicUnitCommitment) == ones(2)
 end
 
@@ -891,11 +957,135 @@ end
     # A time series curve has one curve for each time step. The error names the step.
     convex = PSY.PiecewiseStepData([0.0, 0.5, 1.0], rising)
     concave = PSY.PiecewiseStepData([0.0, 0.5, 1.0], falling)
-    @test_throws "is non-convex at time step 2" POM._validate_pwl_cost_series(
+    @test_throws "is non-convex at time step 2" POM.validate_pwl_cost_series(
         POM.IncrementalOffer(), thermal, [convex, concave])
-    @test_throws "is non-concave at time step 1" POM._validate_pwl_cost_series(
+    @test_throws "is non-concave at time step 1" POM.validate_pwl_cost_series(
         POM.DecrementalOffer(), load, [convex, concave])
     @test isnothing(
-        POM._validate_pwl_cost_series(POM.IncrementalOffer(), thermal, [convex, convex]),
+        POM.validate_pwl_cost_series(POM.IncrementalOffer(), thermal, [convex, convex]),
     )
+end
+
+@testset "Compact formulations: the VOM cost of an offer prices the minimum output" begin
+    # Limits of 50 MW and 170 MW, a system base of 100 MVA and hourly steps.
+    # VOM of 2 $/MWh: 200 $/p.u.h on the variable, and 2 * 50 = 100 $/h on the status.
+    cost = MarketBidCost(;
+        start_up = (hot = 0.0, warm = 0.0, cold = 0.0),
+        shut_down = LinearCurve(0.0),
+        incremental_offer_curves = CostCurve(
+            PiecewiseIncrementalCurve(0.0, [50.0, 170.0], [10.0]),
+            PSY.NU,
+            LinearCurve(2.0),
+        ),
+    )
+    objective_values = Dict{DataType, Float64}()
+    for F in (
+        ThermalBasicUnitCommitment, ThermalBasicCompactUnitCommitment,
+        ThermalStandardDispatch, ThermalCompactDispatch,
+    )
+        sys = PSB.build_system(PSITestSystems, "c_linear_cost_test")
+        set_operation_cost!(get_component(ThermalStandard, sys, "Test Unit"), cost)
+        template = PowerOperationsProblemTemplate(CopperPlateNetwork)
+        set_device_model!(template, PowerLoad, StaticPowerLoad)
+        set_device_model!(template, ThermalStandard, F)
+        model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              ModelBuildStatus.BUILT
+        @test solve!(model) == RunStatus.SUCCESSFULLY_FINALIZED
+        container = IOM.get_optimization_container(model)
+        objective_values[F] = JuMP.objective_value(IOM.get_jump_model(container))
+        vom = IOM.get_expression(container, IOM.VOMCostExpression, ThermalStandard)
+        if F == ThermalBasicCompactUnitCommitment
+            power = IOM.get_variable(container, PowerAboveMinimumVariable, ThermalStandard)
+            on = IOM.get_variable(container, OnVariable, ThermalStandard)
+            for t in IOM.get_time_steps(container)
+                @test JuMP.coefficient(vom["Test Unit", t], power["Test Unit", t]) ≈ 200.0
+                @test JuMP.coefficient(vom["Test Unit", t], on["Test Unit", t]) ≈ 100.0
+            end
+        elseif F == ThermalCompactDispatch
+            @test all(
+                JuMP.constant(vom["Test Unit", t]) ≈ 100.0 for
+                t in IOM.get_time_steps(container)
+            )
+        end
+    end
+    # A compact formulation is the same problem with another variable.
+    @test objective_values[ThermalBasicUnitCommitment] ≈
+          objective_values[ThermalBasicCompactUnitCommitment]
+    @test objective_values[ThermalStandardDispatch] ≈
+          objective_values[ThermalCompactDispatch]
+end
+
+@testset "PowerLoadShift prices the served load" begin
+    sys = _shiftable_load_system()
+    load = get_component(ShiftablePowerLoad, sys, "shiftable_load")
+    # A load of 100 MW and 20 MW. The model moves `moved` MW from step 1 to step 2.
+    function shift_container()
+        container = build_test_container(sys, 1:2)
+        shifts = [
+            add_jump_var!(container, V, ShiftablePowerLoad, "shiftable_load", t) for
+            V in (ShiftUpActivePowerVariable, ShiftDownActivePowerVariable), t in 1:2
+        ]
+        served = IOM.add_expression_container!(
+            container, RealizedShiftedLoad, ShiftablePowerLoad, ["shiftable_load"], 1:2,
+        )
+        for (t, demand) in enumerate((1.0, 0.2))
+            served["shiftable_load", t] = demand + shifts[1, t] - shifts[2, t]
+        end
+        POM.objective_function!(
+            container, [load], DeviceModel(ShiftablePowerLoad, PowerLoadShift),
+            CopperPlateNetwork)
+        cost = IOM.get_invariant_terms(IOM.get_objective_expression(container))
+        return container, shifts, cost
+    end
+    function moved_cost(moved)
+        container, shifts, cost = shift_container()
+        for (shift, value) in zip(shifts, (0.0, moved / 100.0, moved / 100.0, 0.0))
+            JuMP.fix(shift, value; force = true)
+        end
+        jump_model = IOM.get_jump_model(container)
+        JuMP.@objective(jump_model, Min, cost)
+        JuMP.set_optimizer(jump_model, HiGHS_optimizer)
+        JuMP.optimize!(jump_model)
+        return JuMP.objective_value(jump_model)
+    end
+
+    # The benefit is 150 $/MWh to 40 MW, 140 to 70 MW and 120 to 200 MW.
+    # B(100) + B(20) = 13800 + 3000 and B(80) + B(40) = 11400 + 6000.
+    x, slopes = [0.0, 40.0, 70.0, 200.0], [150.0, 140.0, 120.0]
+    blocks = CostCurve(PiecewiseIncrementalCurve(0.0, x, slopes), PSY.NU)
+    offer = MarketBidCost(;
+        start_up = (hot = 0.0, warm = 0.0, cold = 0.0),
+        shut_down = LinearCurve(0.0), decremental_offer_curves = blocks)
+    for cost in (offer, LoadCost(; variable_operation_cost = blocks, fixed = 0.0))
+        set_operation_cost!(load, cost)
+        @test moved_cost(0.0) ≈ -16800.0
+        @test moved_cost(20.0) ≈ -17400.0
+    end
+    # B(p) = 150 p - 0.1 p^2.
+    set_operation_cost!(
+        load,
+        LoadCost(;
+            variable_operation_cost = CostCurve(QuadraticCurve(-0.1, 150.0, 0.0), PSY.NU),
+            fixed = 0.0),
+    )
+    @test moved_cost(0.0) ≈ -16960.0
+    @test moved_cost(20.0) ≈ -17200.0
+
+    # A price of 25 $/MWh and a VOM of 1 $/MWh on 100 MVA: -2500 up and 2500 + 100 down.
+    # The demand of 120 MWh is worth 3000 $.
+    set_operation_cost!(
+        load,
+        LoadCost(;
+            variable_operation_cost = CostCurve(
+                LinearCurve(25.0),
+                PSY.NU,
+                LinearCurve(1.0),
+            ),
+            fixed = 0.0),
+    )
+    _, shifts, cost = shift_container()
+    @test all(JuMP.coefficient(cost, up) ≈ -2500.0 for up in shifts[1, :])
+    @test all(JuMP.coefficient(cost, down) ≈ 2600.0 for down in shifts[2, :])
+    @test JuMP.constant(cost) ≈ -3000.0
 end

@@ -11,11 +11,13 @@ get_variable_upper_bound(::Type{ActivePowerVariable}, d::PSY.ElectricLoad, ::Typ
 
 ########################### ReactivePowerVariable, ElectricLoad ####################################
 
+_max_reactive_power(d::PSY.ElectricLoad) = PSY.get_max_reactive_power(d, u"SU")
+
 get_variable_binary(::Type{ReactivePowerVariable}, ::Type{<:PSY.ElectricLoad}, ::Type{<:AbstractLoadFormulation}) = false
 
 # A capacitive load has a negative max_reactive_power: the range is [q_max, 0].
-get_variable_lower_bound(::Type{ReactivePowerVariable}, d::PSY.ElectricLoad, ::Type{<:AbstractLoadFormulation}) = min(0.0, PSY.get_max_reactive_power(d, u"SU"))
-get_variable_upper_bound(::Type{ReactivePowerVariable}, d::PSY.ElectricLoad, ::Type{<:AbstractLoadFormulation}) = max(0.0, PSY.get_max_reactive_power(d, u"SU"))
+get_variable_lower_bound(::Type{ReactivePowerVariable}, d::PSY.ElectricLoad, ::Type{<:AbstractLoadFormulation}) = min(0.0, _max_reactive_power(d))
+get_variable_upper_bound(::Type{ReactivePowerVariable}, d::PSY.ElectricLoad, ::Type{<:AbstractLoadFormulation}) = max(0.0, _max_reactive_power(d))
 
 ########################### ReactivePowerVariable, ElectricLoad ####################################
 
@@ -27,13 +29,9 @@ time_series_quantity(::Type{<:TimeSeriesParameter}, ::PSY.ElectricLoad, ::Type{S
 time_series_quantity(::Type{ReactivePowerTimeSeriesParameter}, ::PSY.ElectricLoad, ::Type{StaticPowerLoad}) = :ReactivePower
 reactive_to_active_ratio(d::PSY.ElectricLoad, ::Type{StaticPowerLoad}) = _load_reactive_to_active_ratio(d)
 time_series_quantity(::Type{<:TimeSeriesParameter}, ::PSY.ElectricLoad, ::Type{<:AbstractControllablePowerLoadFormulation}) = :ActivePower
-# A static load is a withdrawal.
-get_multiplier_value(::Type{<:TimeSeriesParameter}, ::PSY.ElectricLoad, ::Type{StaticPowerLoad}) = -1.0
-
-# The value a load without a series takes at a fraction of 1.0 (see `_add_load_ts_parameter_to_balance!`).
-_unscheduled_load_multiplier(::Type{<:TimeSeriesParameter}, d::PSY.ElectricLoad, ::Type{StaticPowerLoad}) = -1*PSY.get_max_active_power(d, u"SU")
-_unscheduled_load_multiplier(::Type{ReactivePowerTimeSeriesParameter}, d::PSY.ElectricLoad, ::Type{StaticPowerLoad}) = -1*PSY.get_max_reactive_power(d, u"SU")
-_unscheduled_load_multiplier(::Type{<:TimeSeriesParameter}, d::PSY.ElectricLoad, ::Type{<:AbstractControllablePowerLoadFormulation}) = PSY.get_max_active_power(d, u"SU")
+# The demand of a load without a series.
+_static_demand(::Type{<:TimeSeriesParameter}, d::PSY.ElectricLoad, ::Type{StaticPowerLoad}) = PSY.get_active_power(d, u"SU")
+_static_demand(::Type{ReactivePowerTimeSeriesParameter}, d::PSY.ElectricLoad, ::Type{StaticPowerLoad}) = PSY.get_reactive_power(d, u"SU")
 
 function _load_reactive_to_active_ratio(d::PSY.ElectricLoad)
     max_active = PSY.get_max_active_power(d, u"SU")
@@ -43,7 +41,7 @@ function _load_reactive_to_active_ratio(d::PSY.ElectricLoad)
             "reactive-to-active power ratio is undefined.",
         )
     end
-    return PSY.get_max_reactive_power(d, u"SU") / max_active
+    return _max_reactive_power(d) / max_active
 end
 
 ########################### ActivePowerVariable lower bound, PowerLoadDispatch ####################################
@@ -135,29 +133,10 @@ get_multiplier_value(::Type{<:AbstractPiecewiseLinearBreakpointParameter}, ::PSY
 
 
 ########################Objective Function##################################################
-proportional_cost(cost::Nothing, ::Type{OnVariable}, ::PSY.ElectricLoad, ::Type{<:AbstractControllablePowerLoadFormulation})=1.0
-proportional_cost(cost::PSY.OperationalCost, ::Type{OnVariable}, ::PSY.ElectricLoad, ::Type{<:AbstractControllablePowerLoadFormulation})=PSY.get_fixed(cost)
 
 objective_function_multiplier(::Type{<:VariableType}, ::Type{<:AbstractControllablePowerLoadFormulation})=OBJECTIVE_FUNCTION_NEGATIVE
-objective_function_multiplier(::Type{ShiftUpActivePowerVariable}, ::Type{PowerLoadShift})=OBJECTIVE_FUNCTION_NEGATIVE
-objective_function_multiplier(::Type{ShiftDownActivePowerVariable}, ::Type{PowerLoadShift})=OBJECTIVE_FUNCTION_POSITIVE
 
 #! format: on
-
-# proportional cost: connects to common implementation in IOM
-# see also the thermal + hydro forwarder in common_models/objective_function.jl
-add_proportional_cost!(
-    container::OptimizationContainer,
-    ::Type{U},
-    devices::Vector{T},
-    ::Type{PowerLoadInterruption},
-) where {U <: OnVariable, T <: PSY.ControllableLoad} =
-    add_proportional_cost_maybe_time_variant!(
-        container,
-        U,
-        devices,
-        PowerLoadInterruption,
-    )
 
 function get_default_time_series_names(
     ::Type{<:PSY.ElectricLoad},
@@ -273,22 +252,36 @@ end
 function _controllable_load_q_to_p(d::PSY.ElectricLoad)
     p_max = PSY.get_max_active_power(d, u"SU")
     iszero(p_max) && return 0.0
-    return PSY.get_max_reactive_power(d, u"SU") / p_max
+    return _max_reactive_power(d) / p_max
 end
 
 # True when a static load maps a series of its own for reactive power.
 _maps_reactive_series(::DeviceModel) = false
-function _maps_reactive_series(model::DeviceModel{<:PSY.ElectricLoad, StaticPowerLoad})
+_maps_reactive_series(model::DeviceModel{<:PSY.ElectricLoad, StaticPowerLoad}) =
+    _names_reactive_series(model)
+
+function _names_reactive_series(model::DeviceModel{<:PSY.ElectricLoad})
     names = get_time_series_names(model)
     haskey(names, ReactivePowerTimeSeriesParameter) || return false
     return names[ReactivePowerTimeSeriesParameter] !=
            get(names, ActivePowerTimeSeriesParameter, nothing)
 end
 
-# A static load with no active power keeps its static reactive power.
-_reactive_power_at_zero_active(d::PSY.ElectricLoad, ::Type{StaticPowerLoad}) =
-    _unscheduled_load_multiplier(ReactivePowerTimeSeriesParameter, d, StaticPowerLoad)
-_reactive_power_at_zero_active(::PSY.ElectricLoad, ::Type{<:AbstractLoadFormulation}) = 0.0
+# A static load keeps its static reactive power if it has no active power profile to follow:
+# no series, or a `max_active_power` of zero.
+_has_constant_reactive_power(
+    d::PSY.ElectricLoad,
+    ::Type{StaticPowerLoad},
+    names_with_series,
+) =
+    !(PSY.get_name(d) in names_with_series) || iszero(_static_active_power(d))
+_has_constant_reactive_power(d::PSY.ElectricLoad, ::Type{<:AbstractLoadFormulation}, _) =
+    iszero(_static_active_power(d))
+
+_constant_reactive_power(d::V, ::Type{StaticPowerLoad}) where {V <: PSY.ElectricLoad} =
+    get_variable_multiplier(ReactivePowerVariable, V, StaticPowerLoad) *
+    _static_demand(ReactivePowerTimeSeriesParameter, d, StaticPowerLoad)
+_constant_reactive_power(::PSY.ElectricLoad, ::Type{<:AbstractLoadFormulation}) = 0.0
 
 """
 Add the reactive power of loads that an AC power flow reads on a network model without a
@@ -328,14 +321,16 @@ function _add_constant_power_factor_contribution!(
     reactive = get_expression(container, ReactivePowerBalanceContribution, V)
     status = get_component_statuses(container, V)
     time_steps = get_time_steps(container)
+    names_with_series =
+        get_parameter_component_names(container, ActivePowerTimeSeriesParameter, V)
     for d in devices
         name = PSY.get_name(d)
-        if iszero(_static_active_power(d))
-            q = _reactive_power_at_zero_active(d, W)
-            status_row = _status_row(status, name, time_steps)
-            for t in time_steps
-                add_proportional_to_jump_expression!(reactive[name, t], status_row[t], q)
-            end
+        if _has_constant_reactive_power(d, W, names_with_series)
+            q = _constant_reactive_power(d, W)
+            _add_constant_q!(
+                reactive, name, time_steps,
+                _outage_availability(container, d, time_steps),
+                _status_row(status, name, time_steps), q)
             continue
         end
         ratio = _load_reactive_to_active_ratio(d)
@@ -344,6 +339,35 @@ function _add_constant_power_factor_contribution!(
         end
     end
     return
+end
+
+# Function barrier: the containers give the arrays with abstract types.
+function _add_constant_q!(reactive, name, time_steps, available, status_row, q::Float64)
+    for t in time_steps
+        add_proportional_to_jump_expression!(
+            reactive[name, t], available[t], status_row[t] * q)
+    end
+    return
+end
+
+# Only a `PowerLoad` has an outage offset, so only its constant reactive power follows the
+# availability.
+_outage_availability(::OptimizationContainer, ::PSY.ElectricLoad, time_steps) =
+    ones(length(time_steps))
+
+function _outage_availability(
+    container::OptimizationContainer,
+    d::PSY.PowerLoad,
+    time_steps,
+)
+    if has_container_key(container, AvailableStatusParameter, PSY.PowerLoad)
+        available =
+            get_parameter_array(container, AvailableStatusParameter(), PSY.PowerLoad)
+        if PSY.get_name(d) in axes(available, 1)
+            return available[PSY.get_name(d), :]
+        end
+    end
+    return ones(length(time_steps))
 end
 
 # A motor load has its own constant reactive power.
@@ -1056,29 +1080,29 @@ function add_to_objective_function!(
     return
 end
 
-# code repetition: basically copy-paste from thermal_generation.jl, just change types
-# and incremental to decremental.
-function proportional_cost(
-    ::OptimizationContainer,
-    cost::PSY.LoadCost,
-    ::Type{OnVariable},
-    ::PSY.ControllableLoad,
-    ::Type{PowerLoadInterruption},
-    ::Int,
-)
-    return _onvar_cost(PSY.get_variable_operation_cost(cost)) +
-           PSY.get_constant_term(PSY.get_vom_cost(PSY.get_variable_operation_cost(cost))) +
-           PSY.get_fixed(cost)
-end
-
-# The OnVariable rate is the constant term of the `CostCurve`, the VOM constant and `fixed`;
-# none is a time series.
-IOM.is_time_variant_proportional(::PSY.LoadCost) = false
-
-# MarketBidCost (static + time-series) proportional_cost/is_time_variant_proportional are generic —
-# see common_models/market_bid_overrides.jl.
-
 ########## PowerLoadShift Formulation Costs ###############
+# The curve prices the served load `load + up - down`. The VOM cost is a cost of each MWh
+# that moves: it is on the shift down only.
+
+# An offer without quantity has zero width, but PowerLoadShift must serve the load.
+_validate_shift_offer(::OptimizationContainer, ::PSY.Component, ::PSY.OperationalCost) =
+    nothing
+function _validate_shift_offer(
+    container::OptimizationContainer,
+    d::PSY.Component,
+    cost::MBC_TYPES,
+)
+    if _is_costless_offer(container, d, cost)
+        throw(
+            IS.ConflictingInputsError(
+                "The offer of $(nameof(typeof(d))) $(PSY.get_name(d)) has no quantity. " *
+                "PowerLoadShift must serve the load. Set a demand offer curve with a " *
+                "quantity, or use a LoadCost.",
+            ),
+        )
+    end
+    return
+end
 
 function objective_function!(
     container::OptimizationContainer,
@@ -1086,21 +1110,42 @@ function objective_function!(
     ::DeviceModel{T, U},
     ::Type{<:AbstractNetworkFormulation},
 ) where {T <: PSY.ShiftablePowerLoad, U <: PowerLoadShift}
-    add_variable_cost!(container, ShiftUpActivePowerVariable, devices, U)
-    add_variable_cost!(container, ShiftDownActivePowerVariable, devices, U)
+    for d in devices
+        _validate_shift_offer(container, d, PSY.get_operation_cost(d))
+    end
+    IOM.add_curve_cost!(
+        container, RealizedShiftedLoad, devices, U; multiplier = OBJECTIVE_FUNCTION_NEGATIVE,
+    ) do d
+        cost = curve_cost(container, d, RealizedShiftedLoad, U)
+        return IOM.CurveCost(cost.sense, cost.curve, cost.scale, 0.0)
+    end
+    dt = IOM.get_resolution_in_hours(container)
+    IOM.add_linear_cost!(
+        container, ShiftDownActivePowerVariable, devices, U, VOMCostExpression,
+    ) do d
+        return curve_cost(container, d, RealizedShiftedLoad, U).vom_rate * dt
+    end
     return
 end
 
-### Special Method to skip VOM cost on ShiftUpActivePowerVariable ###
-function add_variable_cost!(
+# The served load is at most the load plus the largest limit of the shift up.
+get_variable_cost_bounds(
     container::OptimizationContainer,
-    ::Type{U},
-    devices::Vector{T},
-    ::Type{V},
-) where {T <: PSY.ShiftablePowerLoad, U <: ShiftUpActivePowerVariable, V <: PowerLoadShift}
-    for d in devices
-        op_cost_data = PSY.get_operation_cost(d)
-        add_variable_cost_to_objective!(container, U, d, op_cost_data, V)
-    end
-    return
+    ::Type{RealizedShiftedLoad},
+    d::PSY.ShiftablePowerLoad,
+    ::Type{PowerLoadShift},
+) = (
+    min = 0.0,
+    max = PSY.get_max_active_power(d, u"SU") + _max_shift_up(container, d),
+)
+
+# A load can have no shift up series.
+function _max_shift_up(container::OptimizationContainer, d::D) where {D <: PSY.Component}
+    P = ShiftUpActivePowerTimeSeriesParameter
+    name = PSY.get_name(d)
+    # Without a shift up series, the shift up has no upper limit.
+    name in get_parameter_component_names(container, P, D) || return Inf
+    limit = get_parameter(container, P, D)
+    values = IOM.get_parameter_column_values(limit, name)
+    return maximum(values .* get_multiplier_array(limit)[name, :].data)
 end
