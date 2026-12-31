@@ -675,7 +675,7 @@ function _gated_hydro_ramp_model(online::Bool)
         optimizer = HiGHS_optimizer,
         initialize_model = false,
     )
-    IOM.get_optimization_container(model).built_for_recurrent_solves = true
+    IOM.set_built_for_recurrent_solves!(model, true)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     return model, PSY.get_name(unit)
@@ -2210,8 +2210,7 @@ end
         )
     power_var = IOM.get_variable(container, ActivePowerVariable, PSY.HydroTurbine)
     param = IOM.get_parameter_array(container, HydroUsageLimitParameter, PSY.HydroTurbine)
-    resolution = IOM.get_resolution(container)
-    fraction_of_hour = Dates.value(Dates.Minute(resolution)) / POM.MINUTES_IN_HOUR
+    fraction_of_hour = IOM.get_resolution_in_hours(container)
 
     names = JuMP.axes(con)[1]
     @test !isempty(names)
@@ -2255,7 +2254,7 @@ end
     set_device_model!(template, PSY.PowerLoad, StaticPowerLoad)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer, rebuild_model = true)
     container = IOM.get_optimization_container(model)
-    container.built_for_recurrent_solves = true
+    IOM.set_built_for_recurrent_solves!(container, true)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     meta = "$(nameof(OnVariable))"
@@ -2320,7 +2319,7 @@ end
     set_device_model!(template, device_model)
     model = DecisionModel(template, sys; optimizer = ipopt_optimizer, rebuild_model = true)
     container = IOM.get_optimization_container(model)
-    container.built_for_recurrent_solves = true
+    IOM.set_built_for_recurrent_solves!(container, true)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
 

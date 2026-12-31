@@ -48,7 +48,7 @@ function _ic_reactive_template(network)
     set_device_model!(
         template, DeviceModel(InterconnectingConverter, VoltageControlConverter),
     )
-    set_hvdc_network_formulation!(template, VoltageDispatchHVDCNetwork)
+    set_hvdc_network_model!(template, VoltageDispatchHVDCNetwork)
     return template
 end
 

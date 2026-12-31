@@ -202,8 +202,7 @@ function _mock_prepare!(
             PNM.get_branch_catalog(mock_ybus),
         ),
     )
-    IOM.get_optimization_container(problem).built_for_recurrent_solves =
-        built_for_recurrent_solves
+    IOM.set_built_for_recurrent_solves!(problem, built_for_recurrent_solves)
     return
 end
 

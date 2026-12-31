@@ -120,7 +120,8 @@ _pf_array(
     ::PFLCCVSCRole,
 ) = PFS.get_bus_lcc_vsc_power(pfd)
 _pf_bus_state_array(pfd::PFS.PowerFlowData, ::PFAngleQuantity) = pfd.bus_angles
-_pf_bus_state_array(pfd::PFS.PowerFlowData, ::PFMagnitudeQuantity) = pfd.bus_magnitude
+_pf_bus_state_array(pfd::PFS.PowerFlowData, ::PFMagnitudeQuantity) =
+    PFS.get_bus_magnitude(pfd)
 
 # Function barrier: `category`, `T` (entry type) and `U` (component type) are compile-time
 # constants here, so `pf_contribution` resolves statically and the resulting singleton
@@ -140,9 +141,37 @@ function _write_value_to_pf_data!(
     if _pf_writes_voltage(c.quantity)
         _write_pf_array!(_pf_bus_state_array(pf_data, c.quantity), true, c.sign,
             component_map, container, result)
+        _write_voltage_targets!(pf_data, c.quantity, values(component_map))
     else
         _write_pf_array!(_pf_array(pf_data, c.quantity, c.role), false, c.sign,
             component_map, container, result)
+    end
+    return
+end
+
+_write_voltage_targets!(::PFS.PowerFlowData, ::PFQuantity, _) = nothing
+
+# The magnitude of a PV or REF bus is a target, and an AC solve reads the target from the voltage
+# setpoint. At a PQ bus the magnitude is only a start value.
+function _write_voltage_targets!(
+    pf_data::PFS.ACPowerFlowData,
+    ::PFMagnitudeQuantity,
+    bus_rows,
+)
+    magnitude = PFS.get_bus_magnitude(pf_data)
+    setpoint = PFS.get_bus_voltage_setpoint(pf_data)
+    bus_type = PFS.get_bus_type(pf_data)
+    for row in bus_rows, t in axes(magnitude, 2)
+        if bus_type[row, t] in (PSY.ACBusTypes.PV, PSY.ACBusTypes.REF)
+            setpoint[row, t] = magnitude[row, t]
+        end
+    end
+    # A bus without a voltage setpoint in the System has its target now.
+    bus_lookup = PFS.get_bus_lookup(pf_data)
+    for bus_number in PFS.get_unscheduled_buses(pf_data)
+        if bus_lookup[bus_number] in bus_rows
+            PFS.mark_scheduled!(pf_data, bus_number)
+        end
     end
     return
 end
@@ -250,6 +279,66 @@ _add_pf_power!(::PFS.PowerFlowData, ::PFActiveQuantity, ::PSY.SwitchedAdmittance
 _add_pf_power!(::PFS.PowerFlowData, ::PFReactiveQuantity, ::PSY.SwitchedAdmittance, _) =
     nothing
 
+_contribution_result(
+    container::OptimizationContainer,
+    key::OptimizationContainerKey{T, U},
+) where {T, U} = lookup_value(container, key)
+
+# The expression is the System reactive power setpoint times the on status. An outage event
+# multiplies it by the availability. A generator has no reactive power at zero active power, also
+# when it is on. Storage and a source keep the setpoint. These products are no model expressions,
+# so they are formed from the values here. The copy keeps the cached values unchanged.
+function _contribution_result(
+    container::OptimizationContainer,
+    key::OptimizationContainerKey{POM.ReactivePowerBalanceContribution, U},
+) where {U}
+    result = lookup_value(container, key)
+    if has_container_key(container, POM.ReactivePowerBalance, PSY.ACBus) ||
+       !POM._injects_system_reactive(U)
+        return result
+    end
+    has_available = has_container_key(container, POM.AvailableStatusParameter, U)
+    if !has_available && !_zero_reactive_without_active(U)
+        return result
+    end
+    scaled = JuMP.Containers.DenseAxisArray(copy(result.data), axes(result)...)
+    if has_available
+        available = lookup_value(container, POM.AvailableStatusParameter, U)
+        _scale_by_availability!(scaled, available)
+    end
+    if _zero_reactive_without_active(U)
+        active_key = IOM.ExpressionKey(POM.ActivePowerBalanceContribution, U)
+        _zero_without_active!(scaled, lookup_value(container, active_key))
+    end
+    return scaled
+end
+
+_zero_reactive_without_active(::Type{<:PSY.Device}) = false
+_zero_reactive_without_active(::Type{<:PSY.Generator}) = true
+_zero_reactive_without_active(::Type{<:PSY.LogicalGenerationUnit}) = true
+
+# The loop matches by name: `available` holds only the devices with an outage event, so its rows
+# are not the rows of `scaled`.
+function _scale_by_availability!(scaled, available)
+    for name in axes(available, 1), t in axes(available, 2)
+        scaled[name, t] *= available[name, t]
+    end
+    return
+end
+
+# Solver noise in the active power counts as zero: 1e-6 per unit is far below the smallest plant.
+# A pumping unit has negative active power and keeps its setpoint.
+const ZERO_ACTIVE_POWER = 1e-6
+
+function _zero_without_active!(scaled, active)
+    for name in axes(active, 1), t in axes(active, 2)
+        if abs(active[name, t]) <= ZERO_ACTIVE_POWER
+            scaled[name, t] = 0.0
+        end
+    end
+    return
+end
+
 # Row `i` of `result.data` is the net injection of device `i` at every time step. The call passes
 # a view of that row to PowerFlows. Only mapped devices are written: a plant member's power
 # reaches PowerFlows through the plant row.
@@ -264,7 +353,7 @@ function _write_value_to_pf_data!(
     T <: Union{POM.ActivePowerBalanceContribution, POM.ReactivePowerBalanceContribution},
     U,
 }
-    result = lookup_value(container, key)
+    result = _contribution_result(container, key)
     quantity = _contribution_quantity(T)
     for (i, name) in enumerate(axes(result, 1))
         if haskey(component_map, name)
@@ -406,6 +495,31 @@ function _add_switched_admittance!(pf_data, sa, modeled::Dict{String, Vector{Flo
     return
 end
 
+# A network model without a reactive balance drops the condenser device models, so no
+# contribution holds the condenser setpoints. At a PQ bus the power flow reads them.
+_add_condenser_reactive_setpoints!(
+    ::PFS.PowerFlowData,
+    ::OptimizationContainer,
+    ::PSY.System,
+) = nothing
+
+function _add_condenser_reactive_setpoints!(
+    pf_data::PFS.ACPowerFlowData,
+    container::OptimizationContainer,
+    sys::PSY.System,
+)
+    if has_container_key(container, POM.ReactivePowerBalance, PSY.ACBus)
+        return
+    end
+    steps = length(get_time_steps(container))
+    for sc in PSY.get_available_components(PSY.SynchronousCondenser, sys)
+        # The data build of PowerFlows rejects a missing setpoint at a PQ bus.
+        setpoint = POM._value_or(PSY.get_reactive_power_setpoint(sc, u"SU"), 0.0)
+        PFS.add_reactive_power!(pf_data, sc, fill(setpoint, steps))
+    end
+    return
+end
+
 function update_pf_data!(
     pf_e_data::PowerFlowEvaluationData{<:PFS.PowerFlowData},
     container::OptimizationContainer,
@@ -417,6 +531,7 @@ function update_pf_data!(
     for sc in PSY.get_available_components(PSY.SynchronousCondenser, sys)
         PFS.add_active_power_losses!(pf_data, sc)
     end
+    _add_condenser_reactive_setpoints!(pf_data, container, sys)
     input_map = get_input_key_map(pf_e_data)
     # `clear_injection_data!` does not reset the HVDC arrays. Zero the ones that the optimized
     # HVDC flows below write, so that the System power is not counted a second time.
@@ -537,7 +652,7 @@ function _write_component_contributions!(
     T <: Union{POM.ActivePowerBalanceContribution, POM.ReactivePowerBalanceContribution},
     U,
 }
-    result = lookup_value(container, key)
+    result = _contribution_result(container, key)
     quantity = _contribution_quantity(T)
     sys_base = IOM.get_global_normalization_constant(container)
     for (device_id, device_name) in component_map

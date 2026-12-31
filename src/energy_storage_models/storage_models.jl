@@ -16,8 +16,8 @@ get_variable_multiplier(::Type{ActivePowerOutVariable}, d::Type{<:PSY.Storage}, 
 
 ########################### ReactivePowerVariable, Storage #################################
 get_variable_binary(::Type{ReactivePowerVariable}, ::Type{<:PSY.Storage}, ::Type{<:AbstractStorageFormulation}) = false
-get_variable_lower_bound(::Type{ReactivePowerVariable}, d::PSY.Storage, ::Type{<:AbstractStorageFormulation}) = PSY.get_reactive_power_limits(d, u"SU").min
-get_variable_upper_bound(::Type{ReactivePowerVariable}, d::PSY.Storage, ::Type{<:AbstractStorageFormulation}) = PSY.get_reactive_power_limits(d, u"SU").max
+get_variable_lower_bound(::Type{ReactivePowerVariable}, d::PSY.Storage, ::Type{<:AbstractStorageFormulation}) = _reactive_limit_min(PSY.get_reactive_power_limits(d, u"SU"))
+get_variable_upper_bound(::Type{ReactivePowerVariable}, d::PSY.Storage, ::Type{<:AbstractStorageFormulation}) = _reactive_limit_max(PSY.get_reactive_power_limits(d, u"SU"))
 get_variable_multiplier(::Type{ReactivePowerVariable}, d::Type{<:PSY.Storage}, ::Type{<:AbstractStorageFormulation}) = 1.0
 
 ############## EnergyVariable, Storage ####################
@@ -786,8 +786,7 @@ function add_energybalance_with_reserves!(
     network_model::NetworkModel{X},
 ) where {V <: PSY.Storage, X <: AbstractNetworkFormulation}
     time_steps = get_time_steps(container)
-    resolution = get_resolution(container)
-    fraction_of_hour = Dates.value(Dates.Minute(resolution)) / MINUTES_IN_HOUR
+    fraction_of_hour = IOM.get_resolution_in_hours(container)
     names = [PSY.get_name(x) for x in devices]
     initial_conditions = get_initial_condition(container, InitialEnergyLevel(), V)
     energy_var = get_variable(container, EnergyVariable, V)
@@ -868,8 +867,7 @@ function add_energybalance_without_reserves!(
     network_model::NetworkModel{X},
 ) where {V <: PSY.Storage, X <: AbstractNetworkFormulation}
     time_steps = get_time_steps(container)
-    resolution = get_resolution(container)
-    fraction_of_hour = Dates.value(Dates.Minute(resolution)) / MINUTES_IN_HOUR
+    fraction_of_hour = IOM.get_resolution_in_hours(container)
     names = [PSY.get_name(x) for x in devices]
     initial_conditions = get_initial_condition(container, InitialEnergyLevel(), V)
     energy_var = get_variable(container, EnergyVariable, V)
@@ -1386,7 +1384,7 @@ function add_constraints!(
 }
     time_steps = get_time_steps(container)
     resolution = get_resolution(container)
-    fraction_of_hour = Dates.value(Dates.Minute(resolution)) / MINUTES_IN_HOUR
+    fraction_of_hour = IOM.get_resolution_in_hours(container)
     names = [PSY.get_name(x) for x in devices]
     initial_conditions = get_initial_condition(container, InitialEnergyLevel(), V)
     energy_var = get_variable(container, EnergyVariable, V)
@@ -1527,7 +1525,7 @@ function add_constraints!(
 }
     time_steps = get_time_steps(container)
     resolution = get_resolution(container)
-    fraction_of_hour = Dates.value(Dates.Minute(resolution)) / MINUTES_IN_HOUR
+    fraction_of_hour = IOM.get_resolution_in_hours(container)
     names = [PSY.get_name(x) for x in devices]
     initial_conditions = get_initial_condition(container, InitialEnergyLevel(), V)
     energy_var = get_variable(container, EnergyVariable, V)
@@ -1743,8 +1741,7 @@ function add_cycling_charge_without_reserves!(
     ::NetworkModel{X},
 ) where {V <: PSY.EnergyReservoirStorage, X <: AbstractNetworkFormulation}
     time_steps = get_time_steps(container)
-    resolution = get_resolution(container)
-    fraction_of_hour = Dates.value(Dates.Minute(resolution)) / MINUTES_IN_HOUR
+    fraction_of_hour = IOM.get_resolution_in_hours(container)
     names = [PSY.get_name(x) for x in devices]
 
     powerin_var = get_variable(container, ActivePowerInVariable, V)
@@ -1778,8 +1775,7 @@ function add_cycling_charge_with_reserves!(
     ::NetworkModel{X},
 ) where {V <: PSY.EnergyReservoirStorage, X <: AbstractNetworkFormulation}
     time_steps = get_time_steps(container)
-    resolution = get_resolution(container)
-    fraction_of_hour = Dates.value(Dates.Minute(resolution)) / MINUTES_IN_HOUR
+    fraction_of_hour = IOM.get_resolution_in_hours(container)
     names = [PSY.get_name(x) for x in devices]
 
     powerin_var = get_variable(container, ActivePowerInVariable, V)
@@ -1835,8 +1831,7 @@ function add_cycling_discharge_without_reserves!(
     ::NetworkModel{X},
 ) where {V <: PSY.EnergyReservoirStorage, X <: AbstractNetworkFormulation}
     time_steps = get_time_steps(container)
-    resolution = get_resolution(container)
-    fraction_of_hour = Dates.value(Dates.Minute(resolution)) / MINUTES_IN_HOUR
+    fraction_of_hour = IOM.get_resolution_in_hours(container)
     names = [PSY.get_name(x) for x in devices]
     powerout_var = get_variable(container, ActivePowerOutVariable, V)
     slack_var = get_variable(container, StorageDischargeCyclingSlackVariable, V)
@@ -1871,8 +1866,7 @@ function add_cycling_discharge_with_reserves!(
     ::NetworkModel{X},
 ) where {V <: PSY.EnergyReservoirStorage, X <: AbstractNetworkFormulation}
     time_steps = get_time_steps(container)
-    resolution = get_resolution(container)
-    fraction_of_hour = Dates.value(Dates.Minute(resolution)) / MINUTES_IN_HOUR
+    fraction_of_hour = IOM.get_resolution_in_hours(container)
     names = [PSY.get_name(x) for x in devices]
     powerout_var = get_variable(container, ActivePowerOutVariable, V)
     slack_var = get_variable(container, StorageDischargeCyclingSlackVariable, V)
@@ -2129,8 +2123,7 @@ function calculate_aux_variable_value!(
     ::PowerSolveContext,
 ) where {T <: PSY.Storage}
     time_steps = get_time_steps(container)
-    resolution = get_resolution(container)
-    fraction_of_hour = Dates.value(Dates.Minute(resolution)) / MINUTES_IN_HOUR
+    fraction_of_hour = IOM.get_resolution_in_hours(container)
     p_variable_output = lookup_value(container, ActivePowerOutVariable, T)
     aux_variable_container = get_aux_variable(container, StorageEnergyOutput, T)
     device_names = axes(aux_variable_container, 1)

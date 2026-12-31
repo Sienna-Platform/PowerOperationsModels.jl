@@ -156,7 +156,7 @@ end
     set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
     set_device_model!(template, DeviceModel(InterconnectingConverter, LosslessConverter))
     set_device_model!(template, DeviceModel(TModelHVDCLine, LosslessLine))
-    set_hvdc_network_formulation!(template, TransportHVDCNetwork)
+    set_hvdc_network_model!(template, TransportHVDCNetwork)
 
     ps_model = DecisionModel(
         template, sys; store_variable_names = true, optimizer = HiGHS_optimizer,
@@ -221,15 +221,27 @@ end
     set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
     set_device_model!(template, DeviceModel(InterconnectingConverter, LosslessConverter))
     set_device_model!(template, DeviceModel(TModelHVDCLine, LosslessLine))
-    set_hvdc_network_formulation!(template, TransportHVDCNetwork)
+    set_hvdc_network_model!(
+        template,
+        HVDCNetworkModel(
+            TransportHVDCNetwork;
+            use_slacks = true,
+            slack_penalty = 5.0e4,
+            duals = [NodalBalanceActiveConstraint],
+        ),
+    )
 
     ps_model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     @test build!(ps_model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     @test solve!(ps_model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     # The initial-conditions build rebuilds the template and must keep the HVDC choice.
-    @test get_hvdc_network_formulation(POM.get_initial_conditions_template(ps_model)) ===
-          TransportHVDCNetwork
+    ic_hvdc_model =
+        get_hvdc_network_model(POM.get_initial_conditions_template(ps_model))
+    @test typeof(ic_hvdc_model) == HVDCNetworkModel{TransportHVDCNetwork}
+    @test POM.get_use_slacks(ic_hvdc_model)
+    @test POM.get_slack_penalty(ic_hvdc_model) == 5.0e4
+    @test isempty(POM.get_duals(ic_hvdc_model))
 
     network_model = IOM.get_network_model(IOM.get_template(ps_model))
     looked_up = IOM.get_available_components(network_model, ACBus, sys)

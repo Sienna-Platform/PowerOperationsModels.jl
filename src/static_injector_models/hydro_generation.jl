@@ -52,9 +52,7 @@ get_variable_multiplier(::Type{ActivePowerOutVariable}, d::Type{<:PSY.HydroGen},
 get_variable_binary(::Type{OnVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroReservoirFormulation}) = true
 get_variable_binary(::Type{OnVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroUnitCommitment}) = true
 
-############## WaterSpillageVariable, HydroGen ####################
-get_variable_binary(::Type{WaterSpillageVariable}, ::Type{<:PSY.HydroGen}, ::Type{<:AbstractHydroFormulation}) = false
-get_variable_lower_bound(::Type{WaterSpillageVariable}, d::PSY.HydroGen, ::Type{<:AbstractHydroFormulation}) = 0.0
+############## Spillage, HydroReservoir ####################
 get_variable_binary(::Type{WaterSpillageVariable}, ::Type{<:PSY.HydroReservoir}, ::Type{HydroReservoirWater}) = false
 get_variable_binary(::Type{HydroEnergySpillageVariable}, ::Type{<:PSY.HydroReservoir}, ::Type{HydroReservoirEnergy}) = false
 _spillage_lower_bound(limits::PSY.MinMax) = limits.min
@@ -1022,7 +1020,7 @@ function get_min_max_bounds(
     ::Type{<:ReactivePowerVariableLimitsConstraint},
     ::Type{<:AbstractHydroUnitCommitment},
 )
-    return PSY.get_reactive_power_limits(x, u"SU")
+    return _commitment_reactive_limits(x)
 end
 
 function get_min_max_bounds(
@@ -1305,8 +1303,7 @@ function add_constraints!(
     X <: AbstractNetworkFormulation,
 }
     time_steps = get_time_steps(container)
-    resolution = get_resolution(container)
-    fraction_of_hour = Dates.value(Dates.Minute(resolution)) / MINUTES_IN_HOUR
+    fraction_of_hour = IOM.get_resolution_in_hours(container)
     cascades = _energy_cascades(devices)
     cascade_names = Set{String}()
     for members in cascades, d in members
@@ -1409,8 +1406,7 @@ function _add_cascade_energy_balance!(
 ) where {V <: PSY.HydroReservoir, W <: HydroReservoirEnergy}
     isempty(cascades) && return
     time_steps = get_time_steps(container)
-    resolution = get_resolution(container)
-    fraction_of_hour = Dates.value(Dates.Minute(resolution)) / MINUTES_IN_HOUR
+    fraction_of_hour = IOM.get_resolution_in_hours(container)
     initial_levels = Dict(
         PSY.get_name(IOM.get_component(ic)) => get_value(ic) for ic in initial_conditions
     )
@@ -1939,8 +1935,7 @@ function add_constraints!(
     W <: AbstractHydroFormulation,
     X <: AbstractNetworkFormulation,
 }
-    resolution = get_resolution(container)
-    fraction_of_hour = Dates.value(Dates.Minute(resolution)) / MINUTES_IN_HOUR
+    fraction_of_hour = IOM.get_resolution_in_hours(container)
     time_steps = get_time_steps(container)
     names = [PSY.get_name(d) for d in devices]
     constraint =
@@ -2843,8 +2838,7 @@ function calculate_aux_variable_value!(
     ::PowerSolveContext,
 ) where {T <: PSY.HydroGen}
     time_steps = get_time_steps(container)
-    resolution = get_resolution(container)
-    fraction_of_hour = Dates.value(Dates.Minute(resolution)) / MINUTES_IN_HOUR
+    fraction_of_hour = IOM.get_resolution_in_hours(container)
     p_variable_output = lookup_value(container, ActivePowerVariable, T)
     served_up = if has_container_key(container, HydroServedReserveUpExpression, T)
         lookup_value(container, HydroServedReserveUpExpression, T)
@@ -3305,6 +3299,18 @@ get_min_max_bounds(
     ::Type{<:AbstractHydroPumpFormulation},
 ) = PSY.get_reactive_power_limits(x, u"SU")
 
+get_min_max_bounds(
+    x::PSY.HydroPumpTurbine,
+    ::Type{<:ReactivePowerVariableLimitsConstraint},
+    ::Type{HydroPumpEnergyCommitment},
+) = _commitment_reactive_limits(x)
+
+# `IOM.uses_commitment_formulation` is false for this formulation, but it has an `OnVariable`.
+_devices_with_reactive_row(
+    devices::Vector{<:PSY.Device},
+    ::Type{HydroPumpEnergyCommitment},
+) = devices
+
 function add_constraints!(
     container::OptimizationContainer,
     T::Type{ReactivePowerVariableLimitsConstraint},
@@ -3318,6 +3324,24 @@ function add_constraints!(
     X <: AbstractNetworkFormulation,
 }
     add_range_constraints!(container, T, U, devices, model, X)
+    return
+end
+
+# `OnVariable` is one while the unit generates and while it pumps, so this row is valid with
+# and without the `"reservation"` attribute.
+function add_constraints!(
+    container::OptimizationContainer,
+    T::Type{ReactivePowerVariableLimitsConstraint},
+    U::Type{ReactivePowerVariable},
+    devices::Vector{V},
+    model::DeviceModel{V, W},
+    ::NetworkModel{X},
+) where {
+    V <: PSY.HydroPumpTurbine,
+    W <: HydroPumpEnergyCommitment,
+    X <: AbstractNetworkFormulation,
+}
+    add_semicontinuous_range_constraints!(container, T, U, devices, model, X)
     return
 end
 
@@ -3503,8 +3527,7 @@ function _add_parameters!(
     #@debug "adding" T D U _group = LOG_GROUP_OPTIMIZATION_CONTAINER
     names = [PSY.get_name(device) for device in devices]
     time_steps = get_time_steps(container)
-    resolution = get_resolution(container)
-    fraction_of_hour = Dates.value(Dates.Minute(resolution)) / MINUTES_IN_HOUR
+    fraction_of_hour = IOM.get_resolution_in_hours(container)
     HOURS_IN_DAY = 24
     mult = fraction_of_hour * length(time_steps) / HOURS_IN_DAY
     key = AuxVarKey{HydroEnergyOutput, D}("")
@@ -3549,8 +3572,7 @@ function _add_parameters!(
     #@debug "adding" T D U _group = LOG_GROUP_OPTIMIZATION_CONTAINER
     names = [PSY.get_name(device) for device in devices]
     time_steps = get_time_steps(container)
-    resolution = get_resolution(container)
-    fraction_of_hour = Dates.value(Dates.Minute(resolution)) / MINUTES_IN_HOUR
+    fraction_of_hour = IOM.get_resolution_in_hours(container)
     HOURS_IN_DAY = 24
     mult = fraction_of_hour * length(time_steps) / HOURS_IN_DAY
     key = ExpressionKey{TotalHydroFlowRateReservoirOutgoing, D}("")

@@ -768,7 +768,7 @@ end
         NetworkModel(PTDFNetwork; attributes = LZ_ATTRIBUTES),
     )
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer, rebuild_model = false)
-    IOM.get_optimization_container(model).built_for_recurrent_solves = true
+    IOM.set_built_for_recurrent_solves!(model, true)
     output_dir = mktempdir(; cleanup = true)
     @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.BUILT
     @test IOM.get_rebuild_model(IOM.get_settings(model))

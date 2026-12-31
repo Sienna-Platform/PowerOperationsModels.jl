@@ -2566,8 +2566,7 @@ function _build_pc_rating_ts_model(
         ),
     )
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
-    IOM.get_optimization_container(model).built_for_recurrent_solves =
-        built_for_recurrent_solves
+    IOM.set_built_for_recurrent_solves!(model, built_for_recurrent_solves)
     status = build!(model; output_dir = mktempdir(; cleanup = true))
     return model, status
 end

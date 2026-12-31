@@ -170,8 +170,10 @@ function reset!(model::DecisionModel{<:GenericPowerDecisionProblem})
             _system_kwargs(sys)...,
         ),
     )
-    get_optimization_container(model).built_for_recurrent_solves =
-        was_built_for_recurrent_solves
+    set_built_for_recurrent_solves!(
+        get_optimization_container(model),
+        was_built_for_recurrent_solves,
+    )
     internal = get_internal(model)
     IOM.set_initial_conditions_model_container!(internal, nothing)
     IOM.empty_time_series_cache!(model)

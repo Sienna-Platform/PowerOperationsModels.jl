@@ -286,8 +286,8 @@ get_power_flow_model(ev::PowerFlowEvaluator) = ev.model
 _needs_balance_contributions(::IOM.AbstractEvaluator) = false
 _needs_balance_contributions(::PowerFlowEvaluator) = true
 
-# Whether the evaluator reads the reactive power of loads. An AC power flow does.
-_needs_load_reactive_power(::IOM.AbstractEvaluator) = false
+# Whether the evaluator reads the reactive power of loads and generators. An AC power flow does.
+_needs_reactive_power(::IOM.AbstractEvaluator) = false
 
 function _check_power_flow_loaded(::PowerFlowEvaluator)
     error(

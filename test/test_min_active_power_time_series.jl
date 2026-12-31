@@ -57,7 +57,7 @@ function _min_power_uc_model(
         rebuild_model,
         initialize_model,
     )
-    IOM.get_optimization_container(model).built_for_recurrent_solves = recurrent
+    IOM.set_built_for_recurrent_solves!(model, recurrent)
     return model
 end
 

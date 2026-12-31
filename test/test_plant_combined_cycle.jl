@@ -991,7 +991,7 @@ end
     PSY.set_available!(get_component(PSY.ThermalStandard, sys, "Sundance"), false)
     model = DecisionModel(template, sys; optimizer = _CC_ZERO_GAP_HIGHS)
     # Parameters become fixed variables, so the test can set Park City's feedforward to 0.
-    IOM.get_optimization_container(model).built_for_recurrent_solves = true
+    IOM.set_built_for_recurrent_solves!(model, true)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     container = IOM.get_optimization_container(model)
