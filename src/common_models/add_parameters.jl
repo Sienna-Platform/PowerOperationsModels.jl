@@ -363,8 +363,14 @@ get_cost_series_key(
     service::PSY.AbstractReserve,
 ) = IS.get_time_series_key(PSY.get_variable(service))
 
-# The series that the cost of each device reads for the parameter `P`. The fuel cost series
-# is named by the model, the other cost series by a key that the cost holds.
+# An `EnergyInputCurve` can hold two keys: one for its value curve and one for its price.
+get_cost_series_key(::Type{FuelCostParameter}, device::PSY.Component) =
+    PSY.get_energy_input_cost_time_series(
+        PSY.get_variable_operation_cost(PSY.get_operation_cost(device)),
+    )
+
+# The series that the cost of each device reads for the parameter `P`, by the key that the
+# cost holds. The fuel cost name of the model must agree with it.
 _find_cost_series(
     container::OptimizationContainer,
     ::Type{P},
@@ -376,12 +382,34 @@ _find_cost_series(
     IS.TimeSeriesKey[get_cost_series_key(P, d) for d in devices],
 )
 
-_find_cost_series(
+# A simulation updates the fuel cost by the name in the DeviceModel, so that name must be
+# the name of the series that the cost holds.
+function _find_cost_series(
     container::OptimizationContainer,
     ::Type{FuelCostParameter},
     devices,
     model::DeviceModel,
-) = find_series(container, devices, get_time_series_names(model)[FuelCostParameter])
+)
+    name = get_time_series_names(model)[FuelCostParameter]
+    series = find_series_by_key(
+        container,
+        devices,
+        IS.TimeSeriesKey[get_cost_series_key(FuelCostParameter, d) for d in devices],
+    )
+    for s in series
+        key_name = IS.get_name(s.metadata)
+        key_name == name && continue
+        throw(
+            IS.ConflictingInputsError(
+                "The cost of $(summary(get_owner(s))) reads the fuel cost series " *
+                "\"$key_name\", but the DeviceModel names \"$name\". Set " *
+                "FuelCostParameter => \"$key_name\" in the `time_series_names` of the " *
+                "DeviceModel, or change the series of the cost.",
+            ),
+        )
+    end
+    return series
+end
 
 #################################################################################
 # _get_expected_time_series_eltype — for ObjectiveFunctionParameter

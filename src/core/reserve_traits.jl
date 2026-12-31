@@ -51,9 +51,9 @@ _is_offline(::PSY.AbstractReserve) = false
 Whether a reserve's `requirement` is scaled by an attached requirement time series.
 
 Resolves the series name from the `ServiceModel`'s `time_series_names` (a user can override the
-name there), and deliberately does not pin the series' concrete `TimeSeriesData` type
-(`Deterministic` in recurrent solves, `SingleTimeSeries` otherwise). Returns `false` when the
-model declares no requirement series name (the formulation carries no requirement parameter).
+name there). It does not check the series type, because the model selects the series that it
+reads. Returns `false` when the model declares no requirement series name (the formulation
+carries no requirement parameter).
 """
 function _has_ts_requirement(model::ServiceModel, s::PSY.AbstractReserve)
     ts_names = get_time_series_names(model)

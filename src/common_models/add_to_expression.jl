@@ -330,7 +330,6 @@ function _add_load_ts_parameter_to_balance!(
 ) where {T <: ExpressionType, U <: TimeSeriesParameter, V <: PSY.ElectricLoad, W}
     names_with_series = get_parameter_component_names(container, U, V)
     ts_name = get_time_series_names(model)[U]
-    ts_type = get_default_time_series_type(container)
     time_steps = get_time_steps(container)
     status = get_component_statuses(container, V)
     for d in devices
@@ -360,7 +359,7 @@ function _add_load_ts_parameter_to_balance!(
             )
         else
             if isempty(find_series(container, [d], ts_name))
-                @warn "Device $(name) does not have time series of type $(ts_type) with name $(ts_name). Using default value of 1.0 for all time steps."
+                @warn "Device $(name) does not have a time series with name $(ts_name). Using default value of 1.0 for all time steps."
             end
             fallback_multiplier = _unscheduled_load_multiplier(U, d, W)
             for t in time_steps

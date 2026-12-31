@@ -105,9 +105,6 @@ end
     _attach!(sys, switch, _BRANCH_STATUS, [1.0, 0.0])
     names = Dict(_BRANCH_STATUS => "bb")
     @test_throws [PSY.get_name(switch), "bb"] _check_mapped(sys, names, PTDFNetwork)
-    _attach!(sys, line, "bb", [1.0, 0.0])
-    @test_throws ["Line", "bb", "only a DiscreteControlledACBranch"] _check_mapped(
-        sys, names, PTDFNetwork)
 end
 
 @testset "Unavailable components and unscheduled systems produce nothing" begin

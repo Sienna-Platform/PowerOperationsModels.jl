@@ -1059,6 +1059,11 @@ end
         model = DecisionModel(template, c_sys5; optimizer = HiGHS_optimizer)
         @test_throws IS.ConflictingInputsError POM.validate_template(model)
     end
+    attributes = Dict{String, Any}("device_filter" => x -> true)
+    @test_throws MethodError IOM.get_available_components(
+        DeviceModel(Line, StaticBranch; attributes = attributes),
+        c_sys5,
+    )
 end
 
 @testset "Test for isolated buses" begin

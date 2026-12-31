@@ -437,10 +437,9 @@ _rewindows(::IS.TimeSeriesMetadata{<:IS.Forecast}, windows::RunWindows) =
 
 # The rows that the export can read the windows of the cost `md` of `c` from. It selects by
 # the name of the key at the resolution of the run, with any features, then by the interval
-# of the run. The key can name another resolution or interval. Static series and a fuel name
-# of the DeviceModel are not covered. The result is not one row for a cost that is not a
-# forecast, and for a cost that the model cannot read, such as the cost of a component that
-# is not in the model.
+# of the run. The key can name another resolution or interval. Static series are not covered.
+# The result is not one row for a cost that is not a forecast, and for a cost that the model
+# cannot read, such as the cost of a component that is not in the model.
 function _run_cost_rows(c::PSY.Component, md::IS.TimeSeriesMetadata, windows::RunWindows)
     _rewindows(md, windows) || return IS.TimeSeriesMetadata[]
     same_resolution = IS.get_resolution(md) == windows.resolution

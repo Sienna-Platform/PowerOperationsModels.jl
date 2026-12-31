@@ -396,8 +396,6 @@ _selected_ids(model::Union{DeviceModel, ServiceModel}, sys::PSY.System) =
     _selected_ids(get_attribute(model, _filter_key(model)), sys)
 _selected_ids(selector::IS.ComponentSelector, sys::PSY.System) =
     Set{Int}(IS.get_id(c) for c in PSY.get_components(selector, sys))
-# Not a selector: `validate_template` rejects the model.
-_selected_ids(_, ::PSY.System) = Set{Int}()
 
 function _component_filter(model::Union{DeviceModel, ServiceModel}, sys::PSY.System)
     _has_filter(model) && return _SelectedIds(_selected_ids(model, sys))

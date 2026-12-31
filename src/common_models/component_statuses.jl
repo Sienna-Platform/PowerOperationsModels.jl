@@ -24,7 +24,8 @@ read. The owners default to the components of `sys` that have a series of the de
 model gives the owners of the series that its `time_series_names` setting selects.
 Availabilities are read at the time of the call.
 
-A `BRANCH_STATUS_SCHEDULE` series on a device that is not a switch is an error.
+A `BRANCH_STATUS_SCHEDULE` series on a device that is not a switch is an error. The error
+names the series `branch_status_name`.
 """
 function topology_schedule_components(
     sys::PSY.System,
@@ -36,12 +37,13 @@ function topology_schedule_components(
         sys,
         BRANCH_STATUS_SCHEDULE,
     ),
+    branch_status_name::String = BRANCH_STATUS_SCHEDULE,
 )
     components = PSY.Component[]
     scheduled_switches = PSY.DiscreteControlledACBranch[]
     scheduled_branches = PSY.ACTransmission[]
     foreach(
-        owner -> _check_branch_status_owner(sys, owner, BRANCH_STATUS_SCHEDULE),
+        owner -> _check_branch_status_owner(sys, owner, branch_status_name),
         switched_owners,
     )
     for device in unique(IS.get_id, Iterators.flatten((available_owners, switched_owners)))
@@ -73,15 +75,6 @@ function _check_mapped_schedules(
     sys::PSY.System,
 )
     names = get_time_series_names(get_settings(container))
-    # `topology_schedule_components` makes this check later, but its error gives the default
-    # name, not the name in the data.
-    if haskey(names, BRANCH_STATUS_SCHEDULE)
-        stored_name = names[BRANCH_STATUS_SCHEDULE]
-        foreach(
-            owner -> _check_branch_status_owner(sys, owner, stored_name),
-            get_series_owners(container, BRANCH_STATUS_SCHEDULE),
-        )
-    end
     for (name, reads) in (
         (AVAILABLE_SCHEDULE, _reads_status),
         (BRANCH_STATUS_SCHEDULE, _reads_branch_status),
@@ -118,6 +111,11 @@ _container_schedules(sys::PSY.System, container::OptimizationContainer) =
         sys,
         get_series_owners(container, AVAILABLE_SCHEDULE),
         get_series_owners(container, BRANCH_STATUS_SCHEDULE),
+        get(
+            get_time_series_names(get_settings(container)),
+            BRANCH_STATUS_SCHEDULE,
+            BRANCH_STATUS_SCHEDULE,
+        ),
     )
 
 # The members of `available`, a `topology_schedule_components` result, whose schedules

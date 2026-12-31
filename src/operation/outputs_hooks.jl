@@ -258,17 +258,6 @@ _member_component(branch::PSY.ACTransmission) = branch
 _member_component(circuit::PNM.ThreeWindingTransformerCircuit) =
     PNM.get_transformer(circuit)
 
-function _aggregate_members(aggregate::PNM.AbstractReductionAggregate)
-    members = IS.InfrastructureSystemsType[]
-    for leaf in PNM.leaf_components(aggregate)
-        member = _member_component(leaf)
-        if !any(m -> m === member, members)
-            push!(members, member)
-        end
-    end
-    return members
-end
-
 _add_aggregate_row!(::_AggregateMembers, ::PSY.ACTransmission, ::String) = nothing
 
 function _add_aggregate_row!(
@@ -276,7 +265,7 @@ function _add_aggregate_row!(
     aggregate::PNM.AbstractReductionAggregate,
     name::String,
 )
-    members[name] = _aggregate_members(aggregate)
+    members[name] = _entry_members(aggregate)
     return
 end
 
