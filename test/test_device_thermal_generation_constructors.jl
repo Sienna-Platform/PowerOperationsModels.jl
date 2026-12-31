@@ -371,7 +371,7 @@ end
     output_dir = mktempdir(; cleanup = true)
     @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.FAILED
     log = read(joinpath(output_dir, "operation_problem.log"), String)
-    @test occursin("Set FuelCostParameter =>", log)
+    @test occursin("must read one series name", log)
 
     template = get_thermal_standard_uc_template()
     set_device_model!(
@@ -2782,4 +2782,37 @@ end
             @test haskey(duals, key)
         end
     end
+end
+
+@testset "All units of a device type must read one fuel cost series name" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
+    units = collect(get_components(PSY.ThermalStandard, sys))[1:2]
+    for (unit, series_name) in zip(units, ["gas_price", "coal_price"])
+        key = _add_fuel_cost_series!(sys, unit; name = series_name)
+        PSY.set_operation_cost!(
+            unit,
+            _static_cost(
+                PSY.EnergyInputCurve(
+                    PSY.LinearCurve(1.0, 5.0), PSY.MMBtu, key,
+                    u"USD" / PSY.MMBtu, PSY.EnergyInputType.FUEL,
+                ),
+            ),
+        )
+    end
+    template = get_thermal_standard_uc_template()
+    set_device_model!(
+        template,
+        DeviceModel(
+            ThermalStandard,
+            ThermalStandardUnitCommitment;
+            time_series_names = Dict(FuelCostParameter => "gas_price"),
+        ),
+    )
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    output_dir = mktempdir(; cleanup = true)
+    @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.FAILED
+    log = read(joinpath(output_dir, "operation_problem.log"), String)
+    @test occursin("$(PSY.get_name(units[2])) reads the fuel cost series", log)
+    @test occursin("coal_price", log)
+    @test occursin("must read one series name", log)
 end

@@ -53,10 +53,10 @@ _has_reactive_limits(d::PSY.Device) =
 # The reactive row of a commitment formulation also sets the reactive power of an off unit to
 # zero, so every unit has a row there.
 function _devices_with_reactive_row(
-    devices::Vector{<:PSY.Device},
+    devices::Vector{D},
     ::Type{F},
-) where {F <: AbstractDeviceFormulation}
-    if IOM.uses_commitment_formulation(F)
+) where {D <: PSY.Device, F <: AbstractDeviceFormulation}
+    if IOM.uses_commitment_variables(D, F)
         return devices
     end
     return filter(_has_reactive_limits, devices)

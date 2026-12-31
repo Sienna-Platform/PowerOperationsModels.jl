@@ -3271,7 +3271,7 @@ get_min_max_bounds(
     ::Type{HydroPumpEnergyCommitment},
 ) = _commitment_reactive_limits(x)
 
-# `IOM.uses_commitment_formulation` is false for this formulation, but it has an `OnVariable`.
+# `IOM.uses_commitment_variables` is false for this formulation, but it has an `OnVariable`.
 _devices_with_reactive_row(
     devices::Vector{<:PSY.Device},
     ::Type{HydroPumpEnergyCommitment},

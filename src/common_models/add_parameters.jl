@@ -451,9 +451,9 @@ function find_cost_series(
         throw(
             IS.ConflictingInputsError(
                 "The cost of $(summary(get_owner(s))) reads the fuel cost series " *
-                "\"$key_name\", but the DeviceModel names \"$name\". Set " *
-                "FuelCostParameter => \"$key_name\" in the `time_series_names` of the " *
-                "DeviceModel, or change the series of the cost.",
+                "\"$key_name\", but the DeviceModel names \"$name\". All units of a " *
+                "device type must read one series name: the one that " *
+                "FuelCostParameter has in the `time_series_names` of the DeviceModel.",
             ),
         )
     end

@@ -341,15 +341,15 @@ function _on_status_row(
 ) where {V <: PSY.StaticInjection}
     name = PSY.get_name(d)
     if !is_must_run(d) && has_container_key(container, OnVariable, V)
-        return _status_column(get_variable(container, OnVariable, V), name, time_steps)
+        return IOM._variable_row(get_variable(container, OnVariable, V), name, time_steps)
     end
-    status_row = _status_row(get_component_statuses(container, V), name, time_steps)
+    statuses = get_component_statuses(container, V)
     if is_must_run(d) || !has_container_key(container, OnStatusParameter, V)
-        return status_row
+        return _status_row(statuses, name, time_steps)
     end
-    return _scaled_status_column(
+    return IOM._parameter_status_row(
         get_parameter_array(container, OnStatusParameter, V),
-        status_row,
+        statuses,
         name,
         time_steps,
     )

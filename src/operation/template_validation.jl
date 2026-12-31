@@ -50,7 +50,7 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
     # A DC model without an AC power flow reads no load reactive power.
     if network_has_reactive_power(network_formulation) ||
        any(
-        _needs_load_reactive_power,
+        _needs_reactive_power,
         values(IOM.get_evaluators(IOM.get_evaluations(template))),
     )
         foreach(
