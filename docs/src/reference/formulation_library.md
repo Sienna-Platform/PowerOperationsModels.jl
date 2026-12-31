@@ -865,7 +865,9 @@ the only shunt formulation available under `LPACCNetwork`.
 
 The demand of a `StaticPowerLoad` is its time-series parameter, which is positive for consumption. A load
 without a series uses its `active_power` and `reactive_power` (ZIP loads: their constant,
-impedance and current parts) at each time step, and the build gives a warning.
+impedance and current parts) at each time step, and the build gives a warning. If you set a name in
+`time_series_names` that is not the default name, and no load of the type has that series, the
+build stops with an error.
 
 The curve of a `LoadCost` is the benefit ``B`` of the consumed power. `PowerLoadShift` prices the
 served load, `RealizedShiftedLoad`, and charges the VOM cost on the load that moves:

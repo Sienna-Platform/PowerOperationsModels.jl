@@ -67,14 +67,15 @@ function add_parameters!(
     # Unlike a service, a device can lack the series.
     series = find_series(container, devices, ts_name)
     if isempty(series)
-        _check_no_series(D, W, ts_name)
+        _check_no_series(T, devices, W, ts_name)
     end
     _add_series_parameters!(container, T, series, model)
     return
 end
 
 function _check_no_series(
-    ::Type{D},
+    ::Type{<:TimeSeriesParameter},
+    ::Vector{D},
     ::Type{<:AbstractDeviceFormulation},
     ts_name::String,
 ) where {D <: PSY.Component}
@@ -83,8 +84,25 @@ function _check_no_series(
     )
 end
 
-# Each static load without a series takes its power value, and gets its own warning.
-_check_no_series(::Type{<:PSY.ElectricLoad}, ::Type{StaticPowerLoad}, ::String) = nothing
+# Static loads without a series take their power values, each with its own warning. A name
+# that the user set and that no load has is an error.
+function _check_no_series(
+    ::Type{T},
+    devices::Vector{D},
+    ::Type{StaticPowerLoad},
+    ts_name::String,
+) where {T <: TimeSeriesParameter, D <: PSY.ElectricLoad}
+    default_names = get_default_time_series_names(D, StaticPowerLoad)
+    if !isempty(devices) && get(default_names, T, nothing) != ts_name
+        throw(
+            IS.ConflictingInputsError(
+                "No $(nameof(D)) has the time series $ts_name for $(nameof(T)). " *
+                "Correct time_series_names in the DeviceModel.",
+            ),
+        )
+    end
+    return
+end
 
 # Per-type operating reserve demand curve (ORDC) PWL cost params: all the type's services
 # share one container (names axis + tranche axis).

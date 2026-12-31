@@ -1897,3 +1897,45 @@ end
         end
     end
 end
+
+# Build status of `c_sys5_re` with the load model `load_model`, without the series that
+# `add_series!` does not add again.
+function _build_without_load_series(load_model, add_series! = sys -> nothing)
+    sys = PSB.build_system(PSITestSystems, "c_sys5_re"; force_build = true)
+    for load in get_components(PowerLoad, sys)
+        remove_time_series!(sys, Deterministic, load, "max_active_power")
+    end
+    add_series!(sys)
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
+    set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
+    set_device_model!(template, load_model)
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    return build!(
+        model;
+        output_dir = mktempdir(; cleanup = true),
+        console_level = Logging.AboveMaxLevel,
+    )
+end
+
+@testset "A series name of the user that no static load has stops the build" begin
+    names = Dict(ActivePowerTimeSeriesParameter => "p_load")
+    named = DeviceModel(PowerLoad, StaticPowerLoad; time_series_names = names)
+    @test _build_without_load_series(named) == IOM.ModelBuildStatus.FAILED
+    add_series!(sys) = PSY.add_time_series!(
+        sys,
+        get_component(PowerLoad, sys, "Bus2"),
+        Deterministic(
+            "p_load",
+            SortedDict(
+                it => collect(1.0:24.0) for it in PSY.get_forecast_initial_times(sys)
+            ),
+            Hour(1);
+            PSB.natural_units("active_power", "MW")...,
+        ),
+    )
+    @test _build_without_load_series(named, add_series!) == IOM.ModelBuildStatus.BUILT
+    for formulation in (StaticPowerLoad, PowerLoadDispatch)
+        @test _build_without_load_series(DeviceModel(PowerLoad, formulation)) ==
+              IOM.ModelBuildStatus.BUILT
+    end
+end
