@@ -157,13 +157,13 @@ function construct_device!(
         model,
         network_model,
     )
-    add_constraints!(
+    _maybe_add_reactive_power_constraints!(
         container,
-        ReactivePowerVariableLimitsConstraint,
-        ReactivePowerVariable,
         devices,
         model,
         network_model,
+        ReactivePowerVariableLimitsConstraint,
+        ReactivePowerVariable,
     )
     add_constraints!(container, ImportExportBudgetConstraint, devices, model, network_model)
 

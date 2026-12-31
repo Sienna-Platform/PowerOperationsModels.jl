@@ -837,7 +837,6 @@ export WaterVolumeTargetConstraint
 export ActivePowerPumpReservationConstraint
 export HydroPumpReservationCommitmentConstraint
 export ActivePowerPumpVariableLimitsConstraint
-export EnergyCapacityTimeSeriesLimitsConstraint
 export EnergyBudgetConstraint
 export WaterBudgetConstraint
 export ReservoirLevelLimitConstraint

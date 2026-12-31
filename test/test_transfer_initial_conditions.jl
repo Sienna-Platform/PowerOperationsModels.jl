@@ -1,7 +1,7 @@
 # A parameter-valued initial condition, as in a recurrent solve, is what lets the transfer
 # change the built model.
 function _build_recurrent_target!(target)
-    IOM.get_optimization_container(target).built_for_recurrent_solves = true
+    IOM.set_built_for_recurrent_solves!(target, true)
     @test build!(target; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     return target
@@ -134,7 +134,7 @@ function _constant_ic_target(target::DecisionModel, recurrent::Bool)
     @test build!(source; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     @test solve!(source) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-    IOM.get_optimization_container(target).built_for_recurrent_solves = recurrent
+    IOM.set_built_for_recurrent_solves!(target, recurrent)
     @test build!(target; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     return source, target

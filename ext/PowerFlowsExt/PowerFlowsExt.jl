@@ -64,7 +64,7 @@ mutable struct PowerFlowEvaluationData{T <: PFS.PowerFlowContainer} <:
     is_solved::Bool
 end
 
-POM._needs_load_reactive_power(::POM.PowerFlowEvaluator{<:PFS.AbstractACPowerFlow}) = true
+POM._needs_reactive_power(::POM.PowerFlowEvaluator{<:PFS.AbstractACPowerFlow}) = true
 
 check_network_reduction(::PFS.SystemPowerFlowContainer) = nothing
 
