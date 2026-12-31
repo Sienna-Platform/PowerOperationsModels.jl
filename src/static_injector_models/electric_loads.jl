@@ -1083,12 +1083,36 @@ end
 ########## PowerLoadShift Formulation Costs ###############
 # The curve prices the served load `load + up - down`. The VOM cost is a cost of each MWh
 # that moves: it is on the shift down only.
+
+# An offer without quantity has zero width, but PowerLoadShift must serve the load.
+_validate_shift_offer(::OptimizationContainer, ::PSY.Component, ::PSY.OperationalCost) =
+    nothing
+function _validate_shift_offer(
+    container::OptimizationContainer,
+    d::PSY.Component,
+    cost::MBC_TYPES,
+)
+    if _is_costless_offer(container, d, cost)
+        throw(
+            IS.ConflictingInputsError(
+                "The offer of $(nameof(typeof(d))) $(PSY.get_name(d)) has no quantity. " *
+                "PowerLoadShift must serve the load. Set a demand offer curve with a " *
+                "quantity, or use a LoadCost.",
+            ),
+        )
+    end
+    return
+end
+
 function objective_function!(
     container::OptimizationContainer,
     devices::Vector{T},
     ::DeviceModel{T, U},
     ::Type{<:AbstractNetworkFormulation},
 ) where {T <: PSY.ShiftablePowerLoad, U <: PowerLoadShift}
+    for d in devices
+        _validate_shift_offer(container, d, PSY.get_operation_cost(d))
+    end
     IOM.add_curve_cost!(
         container, RealizedShiftedLoad, devices, U; multiplier = OBJECTIVE_FUNCTION_NEGATIVE,
     ) do d

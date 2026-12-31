@@ -361,7 +361,7 @@ function _cost_at_min_key(device::PSY.Device, curve::PSY.CostCurve)
             "The time series cost curve of $(nameof(typeof(device))) " *
             "$(PSY.get_name(device)) has no initial_input. A formulation with an " *
             "OnVariable needs the cost at the first breakpoint: set initial_input to the " *
-            "key of a time series.",
+            "key of a time series. The initialization model has an OnVariable too.",
         ),
     )
     return key

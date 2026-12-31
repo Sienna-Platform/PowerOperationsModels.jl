@@ -67,7 +67,8 @@ get_variable_cost_bounds(
 
 # Renewables can give a `curtailment_cost`: the cost `C(u)` of the curtailed power
 # `u = offer_max(t) - dispatch(t)`. It goes to `CurtailmentCostExpression`, which is not a part
-# of `ProductionCostExpression`.
+# of `ProductionCostExpression`. The constant term of a linear or quadratic curve is not in the
+# objective or in the cost expression.
 function add_curtailment_cost!(
     container::OptimizationContainer,
     ::Type{T},

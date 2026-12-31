@@ -712,6 +712,7 @@ dispatched power:
 ```
 
 ``C`` can be a linear, quadratic or piecewise curve, and its VOM cost applies to the same power.
+The constant term of a linear or quadratic curve is not in the objective or in the cost expression.
 The curtailed power is the `CurtailedPower` expression. The cost is reported in
 `CurtailmentCostExpression`. A time series curtailment curve is an error.
 

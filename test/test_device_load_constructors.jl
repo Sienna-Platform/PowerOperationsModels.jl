@@ -1012,6 +1012,21 @@ _shiftable_load_balance_row(::NetworkModel, container, bus) =
     end
 end
 
+@testset "PowerLoadShift needs an offer with a quantity" begin
+    template = get_thermal_dispatch_template_network()
+    set_device_model!(template, ShiftablePowerLoad, PowerLoadShift)
+    zero_cost = LoadCost(; variable_operation_cost = zero(CostCurve), fixed = 0.0)
+    for (cost, status) in (
+        (MarketBidCost(nothing), IOM.ModelBuildStatus.FAILED),
+        (zero_cost, IOM.ModelBuildStatus.BUILT),
+    )
+        sys, load = _build_shiftable_load_system()
+        PSY.set_operation_cost!(load, cost)
+        model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) == status
+    end
+end
+
 @testset "A ShiftablePowerLoad without a shift up series can have a quadratic cost" begin
     sys, _ = _build_shiftable_load_system(;
         prepare! = (sys, a) -> begin
