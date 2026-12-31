@@ -176,7 +176,7 @@ end
 end
 
 @testset "PWL slope/breakpoint params populated from MBC offer-curve TS" begin
-    # Exercises the device-side `_get_time_series_name` / `calc_additional_axes` overloads
+    # Exercises the device-side `get_cost_series_key` / `calc_additional_axes` methods
     # for time-varying offer curves: incremental params read the incremental curve,
     # decremental the decremental curve; slope params size to the tranche count and
     # breakpoint params to tranches + 1. The helper attaches incremental [25, 30] and
@@ -344,8 +344,8 @@ end
     end
 end
 
-@testset "_get_time_series_name asserts on static-cost devices" begin
-    # Each OCC `_get_time_series_name` method asserts `op_cost isa TS_OFFER_CURVE_COST_TYPES`.
+@testset "get_cost_series_key asserts on static-cost devices" begin
+    # Each OCC `get_cost_series_key` method asserts `op_cost isa TS_OFFER_CURVE_COST_TYPES`.
     # IOM's filter keeps the precondition true in production; the guards are here to
     # catch any future caller that bypasses the filter. This test confirms they actually
     # fire instead of error-ing later with a confusing MethodError in a PSY accessor.
@@ -367,6 +367,6 @@ end
         POM.IncrementalCostAtMinParameter,
         POM.DecrementalCostAtMinParameter,
     )
-        @test_throws AssertionError POM._get_time_series_name(P, gen, _PP_MODEL)
+        @test_throws AssertionError get_cost_series_key(P, gen)
     end
 end

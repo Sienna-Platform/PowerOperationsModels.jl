@@ -773,7 +773,7 @@ end
 
 @testset "Branches sharing one rating forecast share a parameter row" begin
     # Bulk `add_time_series!` stores one array for both lines, so both resolve to the same
-    # UUID. The UUID parameter axis must dedupe or JuMP rejects the repeated axis element.
+    # series key. The series key axis must dedupe or JuMP rejects the repeated axis element.
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     line_a = get_component(ACTransmission, sys, "1")
     line_b = get_component(ACTransmission, sys, "2")
@@ -945,6 +945,51 @@ end
     @test occursin("ThreeWindingTransformer $(T3W_NAME) has the branch_rating series", log)
 end
 
+@testset "A reduced arc with two windings of one transformer has one member" begin
+    sys = _sys5_with_3w()
+    PSY.remove_component!(PSY.PowerLoad, sys, "Load_Bus3WT")
+    PSY.remove_component!(PSY.ThermalStandard, sys, "Gen_Bus3WT_1")
+    PSY.remove_component!(PSY.ThermalStandard, sys, "Gen_Bus3WT")
+    transformer = get_component(PSY.ThreeWindingTransformer, sys, T3W_NAME)
+    PSY.set_available!(PSY.get_circuits(transformer)[3], false)
+    PSY.set_available!(get_component(PSY.ACBus, sys, "Bus3WT_2"), false)
+    # nodeB is not adjacent to nodeD, so the reduction removes the star bus.
+    _tie_t3w_terminal!(sys, 1; to = "nodeB")
+    data = SortedDict(
+        it => fill(100.0, 24) for it in PSY.get_forecast_initial_times(sys)
+    )
+    PSY.add_time_series!(
+        sys,
+        transformer,
+        PSY.Deterministic(
+            "branch_rating", data, Hour(1);
+            PSB.natural_units("apparent_power", "MVA")...,
+        ),
+    )
+    template = get_thermal_dispatch_template_network(
+        NetworkModel(
+            PTDFNetwork;
+            network_source = SystemNetworkSource(
+                NetworkReduction[PNM.DegreeTwoReduction()],
+            ),
+        ),
+    )
+    set_device_model!(
+        template,
+        DeviceModel(
+            PSY.ThreeWindingTransformer,
+            StaticBranch;
+            time_series_names = Dict(BranchRatingTimeSeriesParameter => "branch_rating"),
+        ),
+    )
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    output_dir = mktempdir(; cleanup = true)
+    @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.FAILED
+    log = read(joinpath(output_dir, "operation_problem.log"), String)
+    @test occursin("ThreeWindingTransformer $(T3W_NAME) has the branch_rating series", log)
+    @test !occursin("supports the series of one member", log)
+end
+
 @testset "Rating series of any time series type pins the branch buses" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     line = get_component(Line, sys, "1")
@@ -975,4 +1020,174 @@ end
     absent_buses = Set{Int}()
     POM._pin_time_series_branch_buses!(absent_buses, absent_model, sys)
     @test isempty(absent_buses)
+
+    # No flow limit, but a radial or degree-two reduction must still keep the buses.
+    template = get_thermal_dispatch_template_network(NetworkModel(DCPNetwork))
+    set_device_model!(
+        template,
+        DeviceModel(
+            Line,
+            StaticBranchUnbounded;
+            time_series_names = Dict(BranchRatingTimeSeriesParameter => "branch_rating"),
+        ),
+    )
+    POM.finalize_template!(template, sys)
+    unbounded_buses = Set{Int}()
+    POM._pin_time_series_branch_buses!(
+        unbounded_buses,
+        only(
+            m for m in values(IOM.get_branch_models(template)) if
+            IOM.get_component_type(m) == Line
+        ),
+        sys,
+    )
+    @test unbounded_buses == buses
+end
+
+@testset "Two branch types on one arc read their own rating series" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5")
+    line = get_component(Line, sys, "1")
+    add_equivalent_ac_transmission_with_parallel_circuits!(
+        sys, line, PSY.Line, PSY.TwoWindingTransformer)
+    cases = (
+        (Line, "1", "line_rating", 0.9),
+        (TwoWindingTransformer, "1_copy", "transformer_rating", 0.7),
+    )
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
+    for (D, name, ts_name, factor) in cases
+        add_branch_rating_time_series_to_system!(
+            sys, [name], 2, fill(factor, 24);
+            initial_date = "2024-01-01", ts_name = ts_name)
+        set_device_model!(
+            template,
+            DeviceModel(D, StaticBranch;
+                time_series_names = Dict(BranchRatingTimeSeriesParameter => ts_name)),
+        )
+    end
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    container = IOM.get_optimization_container(model)
+    for (D, name, _, factor) in cases
+        parameter = IOM.get_parameter(container, BranchRatingTimeSeriesParameter, D)
+        values = IOM.jump_value.(IOM.get_parameter_array(parameter).data)
+        rating = branch_rating_su(get_component(D, sys, name)) * get_base_power(sys, u"NU")
+        @test all(values .≈ factor * rating)
+    end
+end
+
+# Line "1" and transformer "1_copy" are parallel. Only the Line model is certain to name
+# the rating series.
+function _parallel_arc()
+    sys = deepcopy(
+        PSB.build_system(PSITestSystems, "c_sys5_uc"; add_single_time_series = true))
+    PSY.transform_single_time_series!(sys, Hour(24), Hour(24))
+    add_equivalent_ac_transmission_with_parallel_circuits!(
+        sys, get_component(Line, sys, "1"), PSY.Line, PSY.TwoWindingTransformer)
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
+    set_device_model!(
+        template,
+        DeviceModel(Line, StaticBranch;
+            time_series_names = Dict(BranchRatingTimeSeriesParameter => "branch_rating")),
+    )
+    set_device_model!(
+        template,
+        DeviceModel(TwoWindingTransformer, StaticBranch;
+            time_series_names = Dict{Type{<:IOM.ParameterType}, String}()),
+    )
+    return sys, template
+end
+
+# A rating series of line "1" that a decision model and an emulator read.
+function _add_readable_rating!(sys)
+    load = first(PSY.get_components(PSY.PowerLoad, sys))
+    stamps = TimeSeries.timestamp(
+        PSY.get_time_series_array(PSY.SingleTimeSeries, load, "max_active_power"))
+    PSY.add_time_series!(
+        sys,
+        get_component(Line, sys, "1"),
+        PSY.SingleTimeSeries("branch_rating", TimeArray(stamps, fill(0.9, length(stamps)));
+            PSB.component_base("apparent_power")...),
+    )
+    PSY.transform_single_time_series!(sys, Hour(24), Hour(24))
+    return
+end
+
+function _build_arc(sys, template, ::Type{M}) where {M}
+    model = M(template, sys; optimizer = HiGHS_optimizer)
+    status = _build_for_log(model)
+    return status, _read_build_log(model)
+end
+
+@testset "A rating series of an arc member that the $M cannot read" for M in (
+    DecisionModel, EmulationModel,
+)
+    # No member of the arc has a series that the model can read.
+    sys, template = _parallel_arc()
+    _add_unreadable!(
+        sys,
+        get_component(TwoWindingTransformer, sys, "1_copy"),
+        "branch_rating",
+    )
+    status, log = _build_arc(sys, template, M)
+    @test status == IOM.ModelBuildStatus.FAILED
+    @test occursin("1_copy", log)
+    @test occursin("branch_rating", log)
+    @test occursin("The model reads", log)
+
+    # A readable series of another member does not hide the unreadable one.
+    sys, template = _parallel_arc()
+    _add_readable_rating!(sys)
+    _add_unreadable!(
+        sys,
+        get_component(TwoWindingTransformer, sys, "1_copy"),
+        "branch_rating",
+    )
+    status, log = _build_arc(sys, template, M)
+    @test status == IOM.ModelBuildStatus.FAILED
+    @test occursin("1_copy", log)
+    @test occursin("The model reads", log)
+end
+
+# Counts the store probes of one line for a series name.
+const _LINE_SERIES_PROBES = Ref(0)
+
+@testset "The store queries do not grow with the number of rated branches" begin
+    function probes(rated)
+        sys = PSB.build_system(PSITestSystems, "c_sys5")
+        add_branch_rating_time_series_to_system!(
+            sys, rated, 2, ones(24); initial_date = "2024-01-01")
+        template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
+        set_device_model!(
+            template,
+            DeviceModel(Line, StaticBranch;
+                time_series_names = Dict(
+                    BranchRatingTimeSeriesParameter => "branch_rating",
+                )),
+        )
+        model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+        _LINE_SERIES_PROBES[] = 0
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+        return _LINE_SERIES_PROBES[]
+    end
+    counting = @eval function PSY.has_time_series(
+        line::PSY.Line,
+        ::Type{T},
+        name::String,
+    ) where {T <: IS.TimeSeriesData}
+        _LINE_SERIES_PROBES[] += 1
+        return invoke(
+            PSY.has_time_series,
+            Tuple{IS.TimeSeriesOwners, Type{T}, String},
+            line,
+            T,
+            name,
+        )
+    end
+    try
+        @test probes(["1"]) == probes(["1", "2", "3"]) == 0
+    finally
+        Base.delete_method(only(methods(PSY.has_time_series, (PSY.Line, Type, String))))
+    end
 end

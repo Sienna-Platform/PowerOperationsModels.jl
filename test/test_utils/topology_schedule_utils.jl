@@ -105,6 +105,31 @@ end
 
 _sorted(T, sys) = sort!(collect(PSY.get_components(T, sys)); by = PSY.get_name)
 
+# Attaches the hourly series `name` with `values` from `start` to `component`.
+function _attach!(
+    sys,
+    component,
+    name,
+    values;
+    start = Dates.DateTime("2024-01-01T00:00:00"),
+)
+    stamps = collect(start:Dates.Hour(1):(start + Dates.Hour(length(values) - 1)))
+    PSY.add_time_series!(
+        sys,
+        component,
+        PSY.SingleTimeSeries(; name = name, data = TimeSeries.TimeArray(stamps, values)),
+    )
+    return
+end
+
+# A series type that no model reads.
+function _add_unreadable!(sys, component, name)
+    stamps = [Dates.DateTime("2024-01-01"), Dates.DateTime("2024-01-01T05:00:00")]
+    series = PSY.NonSequentialTimeSeries(name, TimeSeries.TimeArray(stamps, [1.0, 0.5]))
+    PSY.add_time_series!(sys, component, series)
+    return
+end
+
 # A copy of `sys` with `names` of type `T` unavailable: the reference for one step.
 function _system_without(builder, T, names)
     sys = builder()
@@ -251,6 +276,12 @@ function _unescape_exception_line(line)
     return replace(line, _STRING_LITERAL => literal -> Meta.parse(literal)::String)
 end
 
+# `build_model!` has no `catch`, so a test sees the error of the build.
+function _build_model!(model)
+    IOM.set_output_dir!(model, mktempdir(; cleanup = true))
+    return POM.build_model!(model)
+end
+
 function _build_for_log(model)
     return build!(
         model;
@@ -325,7 +356,6 @@ function _rebuild!(model, sys)
         container,
         IOM.get_template(model),
         sys,
-        IOM.get_schedule_catalog!(model),
     )
     return container
 end

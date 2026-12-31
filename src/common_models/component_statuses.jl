@@ -1,171 +1,214 @@
 """
 Name of the time series that schedules a device's `available` field: 1.0 when available,
-0.0 when not.
+0.0 when not. The model keyword `time_series_names` can give another name.
 """
 const AVAILABLE_SCHEDULE = "available"
 
 """
 Name of the time series that schedules a switch's `branch_status` field: 1.0 when `CLOSED`,
-0.0 when `OPEN`. Only a `PSY.DiscreteControlledACBranch` carries it.
+0.0 when `OPEN`. Only a `PSY.DiscreteControlledACBranch` carries it. The model keyword
+`time_series_names` can give another name.
 """
 const BRANCH_STATUS_SCHEDULE = "branch_status"
 
 IOM.get_system_uuid(sys::PSY.System) = PSY.get_system_uuid(sys)
 
 """
-    IOM.schedule_candidates(sys::PSY.System) -> Vector{IS.InfrastructureSystemsComponent}
-
-Every device of `sys`, available or not, that carries an [`AVAILABLE_SCHEDULE`](@ref) time
-series or, for switches, a [`BRANCH_STATUS_SCHEDULE`](@ref) time series; the series' values
-are never read. A model keeps the result in its `IOM.ScheduleCatalog`; pass it to
-[`topology_schedule_components`](@ref) to derive the scheduled components without probing
-the time series store again, for instance after availabilities change.
-
-A `BRANCH_STATUS_SCHEDULE` series on a device that is not a switch is an error raised by
-this scan; the `candidates` form of [`topology_schedule_components`](@ref) does not check
-for it.
-"""
-function IOM.schedule_candidates(sys::PSY.System)
-    candidates = IS.InfrastructureSystemsComponent[]
-    for device in PSY.get_components(PSY.Device, sys)
-        if _has_branch_status_schedule(device) ||
-           PSY.has_time_series(device, AVAILABLE_SCHEDULE)
-            push!(candidates, device)
-        end
-    end
-    return candidates
-end
-
-"""
     topology_schedule_components(sys::PSY.System)
-    topology_schedule_components(sys::PSY.System, candidates)
+    topology_schedule_components(sys::PSY.System, available_owners, switched_owners)
 
-Collect the scheduled components of `sys`: the available members of `candidates`, which
-default to `IOM.schedule_candidates(sys)`. With `candidates` given, the time series
-store is probed only to tell which candidate switches carry a branch status series;
-availabilities are read at the time of the call.
+Collect the scheduled components of `sys`: the available devices that have an
+[`AVAILABLE_SCHEDULE`](@ref) series (`available_owners`) or, for switches, a
+[`BRANCH_STATUS_SCHEDULE`](@ref) series (`switched_owners`). The series' values are never
+read. The owners default to the components of `sys` that have a series of the default name; a
+model gives the owners of the series that its `time_series_names` setting selects.
+Availabilities are read at the time of the call.
 
-Returns a [`ScheduledComponents`](@ref) holding every available candidate.
-
-A `BRANCH_STATUS_SCHEDULE` series on a device that is not a switch is an error.
+A `BRANCH_STATUS_SCHEDULE` series on a device that is not a switch is an error. The error
+names the series `branch_status_name`.
 """
-topology_schedule_components(sys::PSY.System) =
-    topology_schedule_components(sys, IOM.schedule_candidates(sys))
-
 function topology_schedule_components(
-    ::PSY.System,
-    candidates::AbstractVector{<:IS.InfrastructureSystemsComponent},
+    sys::PSY.System,
+    available_owners::AbstractVector{<:IS.InfrastructureSystemsComponent} = get_schedule_owners(
+        sys,
+        AVAILABLE_SCHEDULE,
+    ),
+    switched_owners::AbstractVector{<:IS.InfrastructureSystemsComponent} = get_schedule_owners(
+        sys,
+        BRANCH_STATUS_SCHEDULE,
+    ),
+    branch_status_name::String = BRANCH_STATUS_SCHEDULE,
 )
     components = PSY.Component[]
     scheduled_switches = PSY.DiscreteControlledACBranch[]
     scheduled_branches = PSY.ACTransmission[]
-    for device in candidates
-        PSY.get_available(device) || continue
+    foreach(
+        owner -> _check_branch_status_owner(sys, owner, branch_status_name),
+        switched_owners,
+    )
+    for device in unique(IS.get_id, Iterators.flatten((available_owners, switched_owners)))
+        _is_scheduled(sys, device) || continue
         push!(components, device)
         _push_scheduled_branch!(scheduled_branches, device)
+    end
+    for device in switched_owners
+        _is_scheduled(sys, device) || continue
         _push_scheduled_switch!(scheduled_switches, device)
     end
     return ScheduledComponents(components, scheduled_switches, scheduled_branches)
 end
 
 """
-    scheduled_components(model)
+    get_schedule_owners(sys::PSY.System, name)
 
-[`topology_schedule_components`](@ref) of the model's system from the model's
-`IOM.ScheduleCatalog`: the scheduled components available now, the scheduled switches and
-the scheduled branches. `components` leaves out the static injectors whose type has no
-device model in the model's template, so their schedules are never read.
+The components of `sys` that have a series `name`, in the order of their ids. They are the
+owner arguments of [`topology_schedule_components`](@ref). Give the names that the
+`time_series_names` setting of the model maps the schedules to.
 """
-scheduled_components(model::IOM.AbstractOptimizationModel) = scheduled_components(
-    get_template(model),
-    get_system(model),
-    IOM.get_schedule_catalog!(model),
-)
+get_schedule_owners(sys::PSY.System, name::String) = IS.InfrastructureSystemsComponent[
+    IS.get_component(sys, id) for id in sort!(collect(get_series_owner_ids(sys, name)))
+]
 
-# The scheduled components of `sys` from the candidates of `catalog`, available now and read
-# by `template`.
-scheduled_components(
+function _check_mapped_schedules(
+    container::OptimizationContainer,
     template::PowerOperationsProblemTemplate,
     sys::PSY.System,
-    catalog::IOM.ScheduleCatalog,
-) = scheduled_components(
-    template,
-    topology_schedule_components(sys, IOM.get_candidates(catalog)),
 )
+    names = get_time_series_names(get_settings(container))
+    for (name, reads) in (
+        (AVAILABLE_SCHEDULE, _reads_status),
+        (BRANCH_STATUS_SCHEDULE, _reads_branch_status),
+    )
+        haskey(names, name) || continue
+        owners = filter(c -> reads(template, sys, c), get_schedule_owners(sys, name))
+        # Only for its error: a component with only the default name would lose its
+        # schedule.
+        find_series(container, owners, name)
+    end
+    return
+end
+
+# True for a device that can have a schedule now: a masked device is not in the network.
+_is_scheduled(::PSY.System, ::IS.InfrastructureSystemsComponent) = false
+_is_scheduled(sys::PSY.System, device::PSY.Device) =
+    PSY.get_available(device) && PSY.is_attached(device, sys)
+
+"""
+    scheduled_components(model)
+
+[`topology_schedule_components`](@ref) of the series that `model` reads: the scheduled
+components available now, the scheduled switches and the scheduled branches. `components`
+leaves out the static injectors whose type has no device model in the model's template, so
+their schedules are never read.
+"""
+scheduled_components(model::IOM.AbstractOptimizationModel) = _schedules_for_template(
+    get_template(model),
+    _container_schedules(get_system(model), get_optimization_container(model)),
+)
+
+_container_schedules(sys::PSY.System, container::OptimizationContainer) =
+    topology_schedule_components(
+        sys,
+        get_series_owners(container, AVAILABLE_SCHEDULE),
+        get_series_owners(container, BRANCH_STATUS_SCHEDULE),
+        get(
+            get_time_series_names(get_settings(container)),
+            BRANCH_STATUS_SCHEDULE,
+            BRANCH_STATUS_SCHEDULE,
+        ),
+    )
 
 # The members of `available`, a `topology_schedule_components` result, whose schedules
 # `template` reads.
-function scheduled_components(
+function _schedules_for_template(
     template::PowerOperationsProblemTemplate,
     available::ScheduledComponents,
 )
     return ScheduledComponents(
-        filter(c -> _reads_schedule(template, c), get_scheduled_components(available)),
+        filter(
+            c -> _reads_status_values(template, c),
+            get_scheduled_components(available),
+        ),
         get_scheduled_switches(available),
         get_scheduled_branches(available),
     )
 end
 
+# A network without branches does not read the schedule of an AC branch.
+_reads_status_values(
+    template::PowerOperationsProblemTemplate,
+    component::IS.InfrastructureSystemsComponent,
+) = _reads_schedule(template, component)
+_reads_status_values(
+    template::PowerOperationsProblemTemplate,
+    ::PSY.ACTransmission,
+) = branches_modeled(get_network_formulation(template))
+
 _push_scheduled_branch!(_, ::IS.InfrastructureSystemsComponent) = nothing
 _push_scheduled_branch!(branches, branch::PSY.ACTransmission) = push!(branches, branch)
 
 _push_scheduled_switch!(_, ::IS.InfrastructureSystemsComponent) = nothing
+_push_scheduled_switch!(switches, switch::PSY.DiscreteControlledACBranch) =
+    push!(switches, switch)
 
-function _push_scheduled_switch!(switches, switch::PSY.DiscreteControlledACBranch)
-    _has_branch_status_schedule(switch) && push!(switches, switch)
-    return
-end
-
-_has_branch_status_schedule(switch::PSY.DiscreteControlledACBranch) =
-    PSY.has_time_series(switch, BRANCH_STATUS_SCHEDULE)
-
-function _has_branch_status_schedule(device::PSY.Device)
-    PSY.has_time_series(device, BRANCH_STATUS_SCHEDULE) || return false
+_check_branch_status_owner(
+    ::PSY.System,
+    ::IS.InfrastructureSystemsComponent,
+    ::String,
+) = nothing
+_check_branch_status_owner(
+    ::PSY.System,
+    ::PSY.DiscreteControlledACBranch,
+    ::String,
+) = nothing
+# A masked device is not in the network.
+function _check_branch_status_owner(sys::PSY.System, device::PSY.Device, name::String)
+    PSY.is_attached(device, sys) || return
     throw(
         IS.ConflictingInputsError(
-            "$(nameof(typeof(device))) $(PSY.get_name(device)) carries a \"$(BRANCH_STATUS_SCHEDULE)\" time series, but only a DiscreteControlledACBranch has a branch status; schedule its outages with an \"$(AVAILABLE_SCHEDULE)\" time series.",
+            "$(nameof(typeof(device))) $(PSY.get_name(device)) carries a \"$(name)\" time series, but only a DiscreteControlledACBranch has a branch status; schedule its outages with an availability schedule.",
         ),
     )
 end
 
-"""
-    StatusWindow(T, initial_time, len, resolution, interval)
-
-The time steps a status computation covers: `len` steps of `resolution` starting at
-`initial_time` of a model reading series of type `T` (forecasts for decision models,
-`SingleTimeSeries` for emulation models). `resolution` and `interval` are the model's
-settings: `IOM.UNSET_RESOLUTION` reads the series' only resolution, and `IOM.UNSET_INTERVAL`
-the forecast's only interval. Only forecast reads use the interval.
-"""
-struct StatusWindow{T <: IS.TimeSeriesData}
-    initial_time::Dates.DateTime
-    len::Int
-    resolution::Dates.Millisecond
-    interval::Dates.Millisecond
-end
-
-StatusWindow(
-    ::Type{T},
-    initial_time::Dates.DateTime,
-    len::Int,
-    resolution::Dates.Period,
-    interval::Dates.Period,
-) where {T <: IS.TimeSeriesData} = StatusWindow{T}(
-    initial_time,
-    len,
-    Dates.Millisecond(resolution),
-    Dates.Millisecond(interval),
+# No `DeviceModel` or `ServiceModel` gives these names, so the template lists them.
+IOM.get_mappable_series_names(template::PowerOperationsProblemTemplate) = (
+    AVAILABLE_SCHEDULE,
+    BRANCH_STATUS_SCHEDULE,
+    _net_interchange_names(get_network_model(template))...,
 )
 
-_series_type(::StatusWindow{T}) where {T} = T
-_schedule_resolution(window::StatusWindow) = _to_is_resolution(window.resolution)
-_schedule_interval(window::StatusWindow{<:IS.Forecast}) = _to_is_interval(window.interval)
-_schedule_interval(::StatusWindow) = nothing
+_net_interchange_names(::NetworkModel) = ()
+_net_interchange_names(::NetworkModel{<:Union{AreaBalanceNetwork, AreaPTDFNetwork}}) =
+    (SCHEDULED_NET_INTERCHANGE_TS_NAME,)
+
+_reads_status(
+    template::PowerOperationsProblemTemplate,
+    sys::PSY.System,
+    component::IS.InfrastructureSystemsComponent,
+) =
+    _is_scheduled(sys, component) && _is_status_component(component) &&
+    _reads_status_values(template, component)
+
+# Only a switch has a branch status.
+_reads_branch_status(
+    ::PowerOperationsProblemTemplate,
+    ::PSY.System,
+    ::IS.InfrastructureSystemsComponent,
+) = false
+_reads_branch_status(
+    template::PowerOperationsProblemTemplate,
+    sys::PSY.System,
+    switch::PSY.DiscreteControlledACBranch,
+) = _reads_status(template, sys, switch)
 
 """
-    compute_component_statuses(components, window)
+    compute_component_statuses(container, components, initial_time)
 
-Status of each of `components` at each step of `window`: 1.0 in service, 0.0 out.
+Status of each of `components` at each time step of `container`, from `initial_time`: 1.0 in
+service, 0.0 out. Schedules are read through the time series readers of `container`, at its
+resolution and interval, so components whose schedules share stored data read it once per
+window.
 Only available devices carrying a [`AVAILABLE_SCHEDULE`](@ref) or, for a switch, a
 [`BRANCH_STATUS_SCHEDULE`](@ref) time series are included.
 A device is out where its availability series is 0; a switch is also out where its branch
@@ -175,33 +218,28 @@ ignored with a warning, and their series are never read. Returns `(branches, inj
 dictionaries.
 """
 function compute_component_statuses(
+    container::OptimizationContainer,
     components::AbstractVector{<:PSY.Component},
-    window::StatusWindow,
+    initial_time::Dates.DateTime,
 )
-    branches = Dict{PSY.Component, Vector{Float64}}()
-    injectors = Dict{PSY.Component, Vector{Float64}}()
-    for component in components
-        _add_component_status!(branches, injectors, component, window)
-    end
+    foreach(_warn_ignored_schedule, filter(!_is_status_component, components))
+    status_components = filter(_is_status_component, components)
+    switches = PSY.DiscreteControlledACBranch[]
+    foreach(c -> _push_scheduled_switch!(switches, c), status_components)
+    statuses = Dict{PSY.Component, Vector{Float64}}(
+        c => ones(length(get_time_steps(container))) for c in status_components
+    )
+    _apply_schedules!(
+        statuses, container, status_components, AVAILABLE_SCHEDULE, initial_time)
+    branch_status_series = _apply_schedules!(
+        statuses, container, switches, BRANCH_STATUS_SCHEDULE, initial_time)
+    _apply_unscheduled_open_switches!(statuses, switches, branch_status_series)
+    branches = filter(p -> _is_scheduled_branch(first(p)), statuses)
+    injectors = filter(p -> !_is_scheduled_branch(first(p)), statuses)
     return branches, injectors
 end
 
-function _add_component_status!(branches, _, branch::PSY.Branch, window::StatusWindow)
-    branches[branch] = _component_status(branch, window)
-    return
-end
-
-function _add_component_status!(
-    _,
-    injectors,
-    injector::PSY.StaticInjection,
-    window::StatusWindow,
-)
-    injectors[injector] = _component_status(injector, window)
-    return
-end
-
-function _add_component_status!(_, _, component::PSY.Component, ::StatusWindow)
+function _warn_ignored_schedule(component::PSY.Component)
     message =
         "$(typeof(component)) $(PSY.get_name(component)) carries an availability " *
         "schedule, but schedules only apply to branches and static injectors; it is ignored."
@@ -210,349 +248,62 @@ function _add_component_status!(_, _, component::PSY.Component, ::StatusWindow)
     return
 end
 
-function _component_status(component::PSY.Component, window::StatusWindow)
-    status = ones(window.len)
-    _apply_schedule!(status, component, AVAILABLE_SCHEDULE, window)
-    _apply_branch_status_schedule!(status, component, window)
-    _apply_unscheduled_open_switch!(status, component)
-    return status
+# Sets the status to 0 at the steps where the schedule `name` of a component is 0. Returns
+# the series.
+function _apply_schedules!(
+    statuses,
+    container::OptimizationContainer,
+    components::Vector,
+    name::String,
+    initial_time::Dates.DateTime,
+)
+    schedules = find_series(container, components, name)
+    for series in schedules
+        component = get_owner(series)
+        values = read_model_window!(container, series, initial_time)
+        _apply_status_values!(
+            statuses[component],
+            values,
+            component,
+            IS.get_name(get_metadata(series)),
+            initial_time,
+            get_resolution(container),
+        )
+    end
+    return schedules
 end
 
-_apply_unscheduled_open_switch!(_, ::PSY.Component) = nothing
-
-function _apply_unscheduled_open_switch!(status, switch::PSY.DiscreteControlledACBranch)
-    PSY.get_branch_status(switch) == PSY.DiscreteControlledBranchStatus.OPEN || return
-    PSY.has_time_series(switch, BRANCH_STATUS_SCHEDULE) && return
-    fill!(status, 0.0)
+# An `OPEN` switch without a branch status series is not in the network.
+function _apply_unscheduled_open_switches!(statuses, switches, branch_status_series)
+    scheduled = Set(IS.get_id(get_owner(series)) for series in branch_status_series)
+    for switch in switches
+        PSY.get_branch_status(switch) == PSY.DiscreteControlledBranchStatus.OPEN ||
+            continue
+        IS.get_id(switch) in scheduled && continue
+        fill!(statuses[switch], 0.0)
+    end
     return
 end
 
-# Sets the steps where the schedule `name` of `component` is 0 out; a component without that
-# series is left as it is.
-function _apply_schedule!(status, component, name::String, window::StatusWindow)
-    PSY.has_time_series(component, name) || return
-    values = _schedule_values(component, name, window)
+# Function barrier: the reader gives the values without a concrete type.
+function _apply_status_values!(
+    status,
+    values,
+    component,
+    name::String,
+    initial_time::Dates.DateTime,
+    resolution,
+)
     for t in eachindex(status)
-        if iszero(values[t])
+        value = values[t]
+        if !_is_binary(value)
+            _throw_not_binary(value, component, name, initial_time + (t - 1) * resolution)
+        end
+        if iszero(value)
             status[t] = 0.0
         end
     end
     return
-end
-
-_apply_branch_status_schedule!(_, ::PSY.Component, ::StatusWindow) = nothing
-_apply_branch_status_schedule!(
-    status,
-    switch::PSY.DiscreteControlledACBranch,
-    window::StatusWindow,
-) = _apply_schedule!(status, switch, BRANCH_STATUS_SCHEDULE, window)
-
-# The first and last timestamps a read of the schedule `series` starting at `initial_time`
-# can cover.
-function _schedule_coverage(
-    metadata::IS.TimeSeriesMetadata{<:IS.SingleTimeSeries},
-    ::Dates.DateTime,
-    ::String,
-)
-    return IS.get_initial_timestamp(metadata), _last_timestamp(metadata)
-end
-
-# A forecast is read from the one window that starts at the read's initial time, so the read
-# is covered from that time to the end of the window's horizon. The status before a window
-# is a sample of the previous window, so the windows must start a whole number of steps
-# apart.
-function _schedule_coverage(
-    metadata::IS.TimeSeriesMetadata{<:IS.Forecast},
-    initial_time::Dates.DateTime,
-    series::String,
-)
-    first_time = IS.get_initial_timestamp(metadata)
-    interval = IS.get_interval(metadata)
-    resolution = IS.get_resolution(metadata)
-    if IS.get_count(metadata) > 1 &&
-       !iszero(Dates.Millisecond(interval) % Dates.Millisecond(resolution))
-        throw(
-            IS.ConflictingInputsError(
-                "$series has windows starting every $(Dates.canonicalize(interval)) at a \
-                 resolution of $(Dates.canonicalize(resolution)). Schedule forecasts need \
-                 an interval that is a whole number of resolution steps, so that the step \
-                 before each window is a sample of the previous one.",
-            ),
-        )
-    end
-    last_window = first_time + (IS.get_count(metadata) - 1) * interval
-    # A single-window forecast has a zero interval, so the grid test needs the first window
-    # handled on its own.
-    starts_window =
-        initial_time == first_time || (
-            first_time < initial_time <= last_window && iszero(
-                Dates.Millisecond(initial_time - first_time) %
-                Dates.Millisecond(interval),
-            )
-        )
-    if !starts_window
-        windows = if IS.get_count(metadata) == 1
-            "has one window, at $first_time"
-        else
-            "has windows starting every $(Dates.canonicalize(interval)) from " *
-            "$first_time to $last_window"
-        end
-        throw(
-            IS.ConflictingInputsError(
-                "$series $windows, but the model reads from $initial_time.",
-            ),
-        )
-    end
-    return initial_time,
-    initial_time + IS.get_horizon(metadata) - IS.get_resolution(metadata)
-end
-
-function _schedule_values(component, name::String, window::StatusWindow)
-    ts_type = _series_type(window)
-    resolution = _schedule_resolution(window)
-    interval = _schedule_interval(window)
-    owner = "$(nameof(typeof(component))) \"$(PSY.get_name(component))\""
-    if !PSY.has_time_series(component, ts_type, name)
-        throw(
-            IS.ConflictingInputsError(
-                "$owner has no $(nameof(ts_type)) time series named \"$name\".",
-            ),
-        )
-    end
-    metadata = IS.get_time_series_metadata(
-        ts_type,
-        component,
-        name;
-        resolution = resolution,
-        interval = interval,
-    )
-    series = "Time series \"$name\" of $owner"
-    available_first, available_last =
-        _schedule_coverage(metadata, window.initial_time, series)
-    required_last =
-        window.initial_time + (window.len - 1) * IS.get_resolution(metadata)
-    if window.initial_time < available_first || required_last > available_last
-        throw(
-            IS.ConflictingInputsError(
-                "$series covers $available_first to $available_last, but the model " *
-                "reads $(window.initial_time) to $required_last.",
-            ),
-        )
-    end
-    values = convert(
-        Vector{Float64},
-        IS.get_time_series_values(
-            ts_type,
-            component,
-            name;
-            start_time = window.initial_time,
-            len = window.len,
-            resolution = resolution,
-            interval = interval,
-        ),
-    )::Vector{Float64}
-    for v in values
-        if !_is_binary(v)
-            throw(
-                IS.ConflictingInputsError(
-                    "Time series \"$name\" of $owner has value $v; schedules must be " *
-                    "0 or 1.",
-                ),
-            )
-        end
-    end
-    return values
-end
-
-"""
-    has_status_before_window(component, window) -> Bool
-
-Whether the injector status of `component` at the step before `window` starts is known. A
-component without an availability schedule is in service there; a schedule decides wherever
-it has a value at that step, which it does not before the first window of a run.
-"""
-has_status_before_window(component::PSY.StaticInjection, window::StatusWindow)::Bool =
-    _has_status(_step_before_window(component, window))
-
-"""
-    status_before_window(component, window) -> Float64
-
-Injector status of `component` at the step before `window` starts, from its availability
-schedule: 1.0 in service, 0.0 out. A component without the schedule is in service. Throws
-where [`has_status_before_window`](@ref) is false.
-"""
-status_before_window(component::PSY.StaticInjection, window::StatusWindow)::Float64 =
-    _status(_step_before_window(component, window), component, window)
-
-# The step before a window, as the availability schedule of a component sees it: a component
-# without the schedule, one whose schedule has no series of the window's type, or a schedule
-# with its metadata and the timestamp of that step. Built with one metadata read, so a caller
-# that checks `_has_status` before `_status` reads the store once.
-struct _UnscheduledStep end
-struct _UnreadableStep end
-struct _ScheduledStep{M <: IS.TimeSeriesMetadata}
-    metadata::M
-    time::Dates.DateTime
-end
-
-function _step_before_window(component::PSY.StaticInjection, window::StatusWindow)
-    PSY.has_time_series(component, AVAILABLE_SCHEDULE) || return _UnscheduledStep()
-    PSY.has_time_series(component, _series_type(window), AVAILABLE_SCHEDULE) ||
-        return _UnreadableStep()
-    metadata = _schedule_metadata(component, AVAILABLE_SCHEDULE, window)
-    return _ScheduledStep(metadata, _step_before(metadata, window))
-end
-
-_has_status(::_UnscheduledStep) = true
-_has_status(::_UnreadableStep) = false
-_has_status(step::_ScheduledStep) = _has_value_at(step.metadata, step.time)
-
-_status(::_UnscheduledStep, _, ::StatusWindow) = 1.0
-
-function _status(::_UnreadableStep, component, window::StatusWindow)
-    throw(
-        ArgumentError(
-            "$(nameof(typeof(component))) \"$(PSY.get_name(component))\" has no \
-             $(nameof(_series_type(window))) series named \"$(AVAILABLE_SCHEDULE)\", so \
-             its status before $(window.initial_time) is not known. Check \
-             has_status_before_window first.",
-        ),
-    )
-end
-
-function _status(step::_ScheduledStep, component, window::StatusWindow)
-    if !_has_status(step)
-        throw(
-            ArgumentError(
-                "Time series \"$(AVAILABLE_SCHEDULE)\" of $(nameof(typeof(component))) \
-                 \"$(PSY.get_name(component))\" has no value at $(step.time), the step \
-                 before $(window.initial_time). Check has_status_before_window first.",
-            ),
-        )
-    end
-    value = _schedule_value_at(
-        step.metadata, component, AVAILABLE_SCHEDULE, step.time, window)
-    _check_binary_schedule_value(value, component, AVAILABLE_SCHEDULE, step.time)
-    return value
-end
-
-_schedule_metadata(component, name::String, window::StatusWindow) =
-    IS.get_time_series_metadata(
-        _series_type(window),
-        component,
-        name;
-        resolution = _schedule_resolution(window),
-        interval = _schedule_interval(window),
-    )
-
-_step_before(metadata::IS.TimeSeriesMetadata, window::StatusWindow) =
-    (window.initial_time - IS.get_resolution(metadata))::Dates.DateTime
-
-function _check_binary_schedule_value(
-    value::Float64,
-    component,
-    name::String,
-    time::Dates.DateTime,
-)
-    _is_binary(value) && return
-    owner = "$(nameof(typeof(component))) \"$(PSY.get_name(component))\""
-    throw(
-        IS.ConflictingInputsError(
-            "Time series \"$name\" of $owner has value $value at $time; schedules must " *
-            "be 0 or 1.",
-        ),
-    )
-end
-
-# The last timestamp of a single time series.
-_last_timestamp(metadata::IS.TimeSeriesMetadata{<:IS.SingleTimeSeries}) =
-    IS.get_initial_timestamp(metadata) +
-    (IS.get_length(metadata) - 1) * IS.get_resolution(metadata)
-
-_has_value_at(
-    metadata::IS.TimeSeriesMetadata{<:IS.SingleTimeSeries},
-    time::Dates.DateTime,
-) =
-    IS.get_initial_timestamp(metadata) <= time <= _last_timestamp(metadata)
-
-function _schedule_value_at(
-    metadata::IS.TimeSeriesMetadata{<:IS.SingleTimeSeries},
-    component,
-    name::String,
-    time::Dates.DateTime,
-    window::StatusWindow,
-)
-    values = IS.get_time_series_values(
-        _series_type(window),
-        component,
-        name;
-        start_time = time,
-        len = 1,
-        resolution = _schedule_resolution(window),
-    )
-    return Float64(only(values))
-end
-
-# A forecast is read from the latest window that starts at or before `time`, which is the
-# window of the previous step of a rolling simulation. Returns that window's start and the
-# position of `time` in it, counted from 0.
-function _forecast_window_position(
-    metadata::IS.TimeSeriesMetadata{<:IS.Forecast},
-    time::Dates.DateTime,
-)
-    first_time = IS.get_initial_timestamp(metadata)
-    resolution = Dates.Millisecond(IS.get_resolution(metadata))
-    interval = Dates.Millisecond(IS.get_interval(metadata))
-    count = IS.get_count(metadata)
-    elapsed = Dates.Millisecond(time - first_time)
-    # A single-window forecast has a zero interval, so its only window is the first.
-    k = 0
-    if count > 1
-        k = min(count - 1, fld(Dates.value(elapsed), Dates.value(interval)))
-    end
-    start = first_time + k * interval
-    offset = Dates.value(Dates.Millisecond(time - start)) ÷ Dates.value(resolution)
-    return start, offset
-end
-
-function _has_value_at(metadata::IS.TimeSeriesMetadata{<:IS.Forecast}, time::Dates.DateTime)
-    time < IS.get_initial_timestamp(metadata) && return false
-    _, offset = _forecast_window_position(metadata, time)
-    resolution = Dates.Millisecond(IS.get_resolution(metadata))
-    steps =
-        Dates.value(Dates.Millisecond(IS.get_horizon(metadata))) ÷ Dates.value(resolution)
-    return offset < steps
-end
-
-function _schedule_value_at(
-    metadata::IS.TimeSeriesMetadata{<:IS.Forecast},
-    component,
-    name::String,
-    time::Dates.DateTime,
-    window::StatusWindow,
-)
-    start, offset = _forecast_window_position(metadata, time)
-    values = IS.get_time_series_values(
-        _series_type(window),
-        component,
-        name;
-        start_time = start,
-        len = offset + 1,
-        resolution = _schedule_resolution(window),
-        interval = _schedule_interval(window),
-    )
-    return Float64(last(values))
-end
-
-function status_window(container::OptimizationContainer, initial_time::Dates.DateTime)
-    settings = get_settings(container)
-    return StatusWindow(
-        get_default_time_series_type(container),
-        initial_time,
-        length(get_time_steps(container)),
-        get_resolution(settings),
-        get_interval(settings),
-    )
 end
 
 function fill_component_status_parameters!(
@@ -561,7 +312,7 @@ function fill_component_status_parameters!(
     initial_time::Dates.DateTime,
 )
     branches, injectors =
-        compute_component_statuses(components, status_window(container, initial_time))
+        compute_component_statuses(container, components, initial_time)
     _write_status_parameters!(container, BranchStatusParameter, branches)
     _write_status_parameters!(container, InjectorStatusParameter, injectors)
     return
@@ -669,4 +420,14 @@ _is_status_component(::PSY.Branch) = true
 _is_status_component(::PSY.StaticInjection) = true
 _is_status_component(::PSY.Component) = false
 
-_is_binary(value::Float64) = iszero(value) || isone(value)
+_is_binary(value::Real) = iszero(value) || isone(value)
+
+function _throw_not_binary(value, component, name::String, time::Dates.DateTime)
+    throw(
+        IS.ConflictingInputsError(
+            "Time series \"$name\" of $(nameof(typeof(component))) \
+             \"$(PSY.get_name(component))\" has value $value at $time; \
+             schedules must be 0 or 1.",
+        ),
+    )
+end

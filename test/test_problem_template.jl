@@ -150,3 +150,54 @@ end
         @test !IOM.convert_output_to_natural_units(S)
     end
 end
+
+@testset "A branch series that the model does not read does not stop the build" begin
+    off = Dict{String, Any}(POM.APPLY_OPERATIONAL_FLOW_LIMITS_KEY => false)
+    limit = "operational_flow_limit_from_to"
+    rated = DeviceModel(
+        PSY.Line,
+        StaticBranchUnbounded;
+        time_series_names = Dict(BranchRatingTimeSeriesParameter => "branch_rating"),
+    )
+    # The forecast and the static series have one name.
+    function ambiguous_model(name, network, device_model)
+        sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
+        line = first(PSY.get_components(PSY.Line, sys))
+        starts = PSY.get_forecast_initial_times(sys)
+        data = SortedDict(t => ones(24) for t in starts)
+        PSY.add_time_series!(sys, line, PSY.Deterministic(name, data, Hour(1)))
+        stamps = collect(range(first(starts); step = Hour(1), length = 48))
+        PSY.add_time_series!(
+            sys, line, PSY.SingleTimeSeries(name, TimeArray(stamps, ones(48))))
+        template = get_thermal_dispatch_template_network(NetworkModel(network))
+        set_device_model!(template, device_model)
+        return DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    end
+
+    for (name, network, device_model) in (
+        (limit, DCPNetwork, DeviceModel(PSY.Line, StaticBranch; attributes = off)),
+        (limit, CopperPlateNetwork, DeviceModel(PSY.Line, StaticBranch)),
+        (limit, DCPNetwork, DeviceModel(PSY.Line, StaticBranchUnbounded)),
+        ("branch_rating", DCPNetwork, rated),
+    )
+        model = ambiguous_model(name, network, device_model)
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+    end
+
+    for (name, device_model) in (
+        (limit, DeviceModel(PSY.Line, StaticBranch)),
+        (
+            "branch_rating",
+            DeviceModel(
+                PSY.Line,
+                StaticBranch;
+                time_series_names = Dict(
+                    BranchRatingTimeSeriesParameter => "branch_rating"),
+            ),
+        ),
+    )
+        @test_throws IS.ConflictingInputsError _build_model!(
+            ambiguous_model(name, DCPNetwork, device_model))
+    end
+end

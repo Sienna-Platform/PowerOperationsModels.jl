@@ -5,8 +5,6 @@ concrete PowerNetworkMatrices types. `core/network_model.jl` defines the tracker
 
 get_variable_dict(reduction_tracker::BranchReductionOptimizationTracker) =
     reduction_tracker.variable_dict
-get_parameter_dict(reduction_tracker::BranchReductionOptimizationTracker) =
-    reduction_tracker.parameter_dict
 get_constraint_dict(reduction_tracker::BranchReductionOptimizationTracker) =
     reduction_tracker.constraint_dict
 get_expression_dict(reduction_tracker::BranchReductionOptimizationTracker) =
@@ -23,7 +21,6 @@ Base.isempty(
     reduction_tracker::BranchReductionOptimizationTracker,
 ) =
     isempty(reduction_tracker.variable_dict) &&
-    isempty(reduction_tracker.parameter_dict) &&
     isempty(reduction_tracker.constraint_dict) &&
     isempty(reduction_tracker.constraint_map_by_type) &&
     isempty(reduction_tracker.expression_dict)
@@ -32,7 +29,6 @@ Base.empty!(
     reduction_tracker::BranchReductionOptimizationTracker,
 ) = begin
     empty!(reduction_tracker.variable_dict)
-    empty!(reduction_tracker.parameter_dict)
     empty!(reduction_tracker.constraint_dict)
     empty!(reduction_tracker.expression_dict)
     empty!(reduction_tracker.constraint_map_by_type)
@@ -45,15 +41,6 @@ function _make_empty_variable_tracker_dict(
 )
     return Dict{Tuple{Int, Int}, Vector{JuMP.VariableRef}}(
         arc_tuple => Vector{JuMP.VariableRef}(undef, num_steps),
-    )
-end
-
-function _make_empty_parameter_tracker_dict(
-    arc_tuple::Tuple{Int, Int},
-    num_steps::Int,
-)
-    return Dict{Tuple{Int, Int}, Vector{Union{Float64, JuMP.VariableRef}}}(
-        arc_tuple => Vector{Union{Float64, JuMP.VariableRef}}(undef, num_steps),
     )
 end
 
@@ -77,32 +64,6 @@ function search_for_reduced_branch_variable!(
         else
             variable_dict[T][arc_tuple] = Vector{JuMP.VariableRef}(undef, time_steps)
             return (false, variable_dict[T][arc_tuple])
-        end
-    end
-end
-
-"""Look up (or register) the tracker entry for `arc_tuple` and `ParameterType` T.
-Stores `Float64` values when `built_for_recurrent_solves` is `false`, or
-`JuMP.VariableRef` objects (JuMP parameters) when `true`, so that shared arcs
-across different branch types reuse the same underlying parameter object.
-Returns `(has_entry, tracker_vector)`."""
-function search_for_reduced_branch_parameter!(
-    tracker::BranchReductionOptimizationTracker,
-    arc_tuple::Tuple{Int, Int},
-    ::Type{T},
-) where {T <: ParameterType}
-    parameter_dict = tracker.parameter_dict
-    time_steps = get_number_of_steps(tracker)
-    if !haskey(parameter_dict, T)
-        parameter_dict[T] = _make_empty_parameter_tracker_dict(arc_tuple, time_steps)
-        return (false, parameter_dict[T][arc_tuple])
-    else
-        if haskey(parameter_dict[T], arc_tuple)
-            return (true, parameter_dict[T][arc_tuple])
-        else
-            parameter_dict[T][arc_tuple] =
-                Vector{Union{Float64, JuMP.VariableRef}}(undef, time_steps)
-            return (false, parameter_dict[T][arc_tuple])
         end
     end
 end
@@ -132,86 +93,6 @@ function search_for_reduced_branch_argument!(
     ::Type{T},
 ) where {T <: VariableType}
     return search_for_reduced_branch_variable!(tracker, arc_tuple, T)
-end
-
-function search_for_reduced_branch_argument!(
-    tracker::BranchReductionOptimizationTracker,
-    arc_tuple::Tuple{Int, Int},
-    ::Type{T},
-) where {T <: ParameterType}
-    return search_for_reduced_branch_parameter!(tracker, arc_tuple, T)
-end
-
-function get_branch_argument_parameter_axes(
-    branch_catalog::PNM.BranchCatalog,
-    ::Vector{T},
-    ::Type{V},
-    ts_name::String;
-    interval::Dates.Millisecond = IOM.UNSET_INTERVAL,
-    resolution::Dates.Millisecond = IOM.UNSET_RESOLUTION,
-) where {T <: IS.InfrastructureSystemsComponent, V <: IS.TimeSeriesData}
-    return get_branch_argument_parameter_axes(
-        branch_catalog,
-        T,
-        V,
-        ts_name;
-        interval = interval,
-        resolution = resolution,
-    )
-end
-
-"""
-Find the first device within a reduction entry that has the given time series.
-Delegates to PNM, which handles BranchesParallel, BranchesSeries,
-ThreeWindingTransformerCircuit, and plain ACTransmission entries.
-"""
-function get_branch_with_time_series(
-    branch::IS.InfrastructureSystemsComponent,
-    ::Type{V},
-    ts_name::String,
-) where {V <: IS.TimeSeriesData}
-    return PNM.get_device_with_time_series(branch, V, ts_name)
-end
-
-function get_branch_argument_parameter_axes(
-    branch_catalog::PNM.BranchCatalog,
-    ::Type{T},
-    ::Type{V},
-    ts_name::String;
-    interval::Dates.Millisecond = IOM.UNSET_INTERVAL,
-    resolution::Dates.Millisecond = IOM.UNSET_RESOLUTION,
-) where {T <: IS.InfrastructureSystemsComponent, V <: IS.TimeSeriesData}
-    is_interval = IOM._to_is_interval(interval)
-    is_resolution = IOM._to_is_resolution(resolution)
-    name_axis = Vector{String}()
-    ts_hash_axis = Vector{String}()
-    arc_map = get(PNM.get_name_to_arc_maps(branch_catalog), T, nothing)
-    isnothing(arc_map) && return name_axis, ts_hash_axis
-    devices_with_time_series = IS.InfrastructureSystemsComponent[]
-    for (name, arc) in arc_map
-        reduction_entry = PNM.get_reduction_entry(branch_catalog, arc)
-        device_with_time_series =
-            get_branch_with_time_series(reduction_entry, V, ts_name)
-        if !isnothing(device_with_time_series)
-            push!(name_axis, name)
-            push!(devices_with_time_series, device_with_time_series)
-        end
-    end
-    # One catalog query resolves the content hash of every branch's stored array;
-    # branches sharing an array share a hash, which is what keys the parameter rows.
-    hashes = IS.get_time_series_hashes(devices_with_time_series, V, ts_name;
-        interval = is_interval, resolution = is_resolution)
-    for (name, device) in zip(name_axis, devices_with_time_series)
-        ts_hash = get(hashes, IS.get_id(device), nothing)
-        if ts_hash === nothing
-            error(
-                "Time series $V:$ts_name for branch $name does not match " *
-                "interval=$interval, resolution=$resolution.",
-            )
-        end
-        push!(ts_hash_axis, ts_hash)
-    end
-    return name_axis, ts_hash_axis
 end
 
 function get_branch_argument_variable_axis(

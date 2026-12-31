@@ -1,9 +1,3 @@
-_to_is_interval(interval::Dates.Millisecond) =
-    interval == UNSET_INTERVAL ? nothing : interval
-
-_to_is_resolution(resolution::Dates.Millisecond) =
-    resolution == UNSET_RESOLUTION ? nothing : resolution
-
 function get_available_reservoirs(sys::PSY.System)
     # Materialized: the build path hands this straight to the `Vector`-typed builders.
     return collect(
@@ -73,62 +67,6 @@ initial conditions and the `OnVariable` warm start read this instead of the raw 
 function is_online(d::PSY.Component)
     status = PSY.get_status(d)
     return status == PSY.OperationalStates.ONLINE || status == PSY.OperationalStates.STARTUP
-end
-
-"""
-Metadata rows of the series `name` of `owner` that match the model resolution and interval.
-Returns no rows if `owner` has no such series at all. Throws if it has some, but none match.
-"""
-function list_model_series_metadata(
-    container::OptimizationContainer,
-    owner::IS.InfrastructureSystemsComponent,
-    ts_type::Type{<:IS.TimeSeriesData},
-    name::AbstractString,
-)::Vector{IS.TimeSeriesMetadata}
-    settings = get_settings(container)
-    resolution = get_resolution(settings)
-    interval = get_interval(settings)
-    matched = IS.list_time_series_metadata(
-        owner;
-        time_series_type = ts_type,
-        name = name,
-        resolution = _to_is_resolution(resolution),
-        interval = _to_is_interval(interval),
-    )
-    if isempty(matched)
-        available = IS.list_time_series_metadata(
-            owner; time_series_type = ts_type, name = name,
-        )
-        if !isempty(available)
-            throw(
-                IS.ConflictingInputsError(
-                    "$(summary(owner)): series $(name) has no $(ts_type) matching " *
-                    "resolution=$(resolution) interval=$(interval). Available: " *
-                    "$([(IS.get_resolution(md), IS.get_interval(md)) for md in available]).",
-                ),
-            )
-        end
-    end
-    return matched
-end
-
-"""
-The metadata of the series `name` of `owner` at the model resolution and interval.
-"""
-function get_model_series_metadata(
-    container::OptimizationContainer,
-    owner::IS.InfrastructureSystemsComponent,
-    ts_type::Type{<:IS.TimeSeriesData},
-    name::AbstractString,
-)::IS.TimeSeriesMetadata
-    settings = get_settings(container)
-    return IS.get_time_series_metadata(
-        ts_type,
-        owner,
-        name;
-        resolution = _to_is_resolution(get_resolution(settings)),
-        interval = _to_is_interval(get_interval(settings)),
-    )
 end
 
 # A power factor gives a finite Q/P ratio only when 0 < |pf| <= 1. NaN fails this test.

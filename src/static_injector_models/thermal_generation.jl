@@ -580,9 +580,9 @@ function add_constraints!(
     W <: AbstractCompactUnitCommitment,
     X <: AbstractNetworkFormulation,
 }
-    ts_name = get_time_series_names(model)[ActivePowerTimeSeriesParameter]
-    ts_type = get_default_time_series_type(container)
-    profiled = [d for d in devices if PSY.has_time_series(d, ts_type, ts_name)]
+    names_with_row = IOM.get_component_names(
+        get_attributes(get_parameter(container, ActivePowerTimeSeriesParameter, V)))
+    profiled = [d for d in devices if PSY.get_name(d) in names_with_row]
     isempty(profiled) && return
     _add_total_power_upper_bound!(
         container,
@@ -976,42 +976,10 @@ function IOM.unwrap_for_param(
     return _status_value_map(T)[_status_key(v)]
 end
 
-# Every stored window of a series as (window start, values). A device can carry more than
-# one series of that name; the resolution and the interval select the series of the model.
-function _status_series_windows(
-    ts_type::Type{<:PSY.AbstractDeterministic},
-    d::PSY.Component,
-    ts_name::String,
-    resolution::Union{Nothing, Dates.Period},
-    interval::Union{Nothing, Dates.Period},
-)
-    forecast = PSY.get_time_series(
-        ts_type, d, ts_name;
-        resolution = resolution, interval = interval,
-    )
-    return [
-        (it, IS.get_time_series_values(d, forecast; start_time = it)) for
-        it in IS.get_initial_times(forecast)
-    ]
-end
-
-function _status_series_windows(
-    ts_type::Type{<:PSY.StaticTimeSeries},
-    d::PSY.Component,
-    ts_name::String,
-    resolution::Union{Nothing, Dates.Period},
-    interval::Union{Nothing, Dates.Period},
-)
-    ts = PSY.get_time_series(
-        ts_type, d, ts_name;
-        resolution = resolution, interval = interval,
-    )
-    return [(IS.get_initial_timestamp(ts), IS.get_time_series_values(d, ts))]
-end
-
 """
-Read every stored window of the `T` series of each device that carries it, checking that each
-value belongs to its enum. A series stored only under a type the model does not read is an
+Read every window of the `T` series of each device that carries it, checking that each value
+belongs to its enum. A decision model reads its own windows. An emulation model reads the
+stored values. A series stored only under a type the model does not read is an
 error. A unit whose static `commitment_mode` is `MUST_RUN` has no `OnVariable`, so its series
 is ignored with a warning.
 """
@@ -1027,33 +995,20 @@ function _read_status_series(
     T <: StatusScheduleTimeSeriesParameter,
     V <: Union{PSY.ThermalGen, PSY.LogicalGenerationUnit},
 }
-    windows = Dict{String, Vector{Tuple{Dates.DateTime, Vector{Float64}}}}()
+    windows = Dict{String, Vector{<:Tuple{Dates.DateTime, AbstractVector{<:Real}}}}()
     ts_names = get_time_series_names(model)
     haskey(ts_names, T) || return windows
     ts_name = ts_names[T]
-    ts_type = get_default_time_series_type(container)
-    settings = get_settings(container)
-    resolution = _to_is_resolution(get_resolution(settings))
-    interval = _to_is_interval(get_interval(settings))
-    for d in devices
-        PSY.has_time_series(d, ts_name) || continue
-        name = PSY.get_name(d)
-        if !PSY.has_time_series(d, ts_type, ts_name)
-            throw(
-                IS.ConflictingInputsError(
-                    "$name carries a $(ts_name) time series, but not as $(ts_type), which \
-                    is what this model reads. Attach the series before calling \
-                    transform_single_time_series!, or add it directly as $(ts_type).",
-                ),
-            )
-        end
-        if is_must_run(d)
-            @warn "$name carries a $(ts_name) time series, but its commitment_mode is \
-                MUST_RUN, so it has no OnVariable to schedule; the series is ignored. Set \
-                commitment_mode to COMMITTED to apply it."
-            continue
-        end
-        device_windows = _status_series_windows(ts_type, d, ts_name, resolution, interval)
+    # `get_series_owners` does not check the series, so a bad series of a must-run unit
+    # gives only this warning.
+    for d in intersect(filter(is_must_run, devices), get_series_owners(container, ts_name))
+        @warn "$(PSY.get_name(d)) carries a $(ts_name) time series, but its \
+            commitment_mode is MUST_RUN, so it has no OnVariable to schedule; the series \
+            is ignored. Set commitment_mode to COMMITTED to apply it."
+    end
+    for series in find_series(container, filter(!is_must_run, devices), ts_name)
+        name = PSY.get_name(get_owner(series))
+        device_windows = get_model_windows(container, series)
         for (start, values) in device_windows, (t, v) in enumerate(values)
             _is_status_value(T, v) ||
                 throw(_status_value_error(T, v, " for $name, window $start, step $t"))
@@ -1076,7 +1031,7 @@ function _validate_offline_steps(status_windows::Dict, commitment_windows::Dict)
                     IS.ConflictingInputsError(
                         "$name: the status window at $start with $(length(status)) steps \
                         has no commitment_status window with the same start and length. \
-                        Both series must store the same windows.",
+                        Both series must give the same windows to the model.",
                     ),
                 )
             end
@@ -1102,7 +1057,7 @@ add_status_schedule_parameters!(::OptimizationContainer, ::Vector, ::DeviceModel
 """
 Add the [`CommitmentStatusTimeSeriesParameter`](@ref) and
 [`OperationalStatusTimeSeriesParameter`](@ref) for the devices that carry their series, after
-validating every stored window. Do nothing for a series no device carries.
+validating every window that the model reads. Do nothing for a series no device carries.
 """
 function add_status_schedule_parameters!(
     container::OptimizationContainer,

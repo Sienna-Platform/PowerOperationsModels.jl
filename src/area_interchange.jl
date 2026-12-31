@@ -97,7 +97,7 @@ function add_constraints!(
     )
 
     var_array = get_variable(container, FlowActivePowerVariable, PSY.AreaInterchange)
-    if !all(PSY.has_time_series.(devices))
+    if !has_container_key(container, FromToFlowLimitParameter, PSY.AreaInterchange)
         for device in devices
             ci_name = PSY.get_name(device)
             to_from_limit = PSY.get_flow_limits(device, u"SU").to_from

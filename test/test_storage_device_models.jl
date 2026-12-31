@@ -1163,12 +1163,17 @@ end
           0.5 * _storage_capacity_energy(static_bat)
 end
 
-@testset "Storage energy target: a series of the wrong type fails the build" begin
+@testset "Storage energy target: a series of the wrong type is refused" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_bat_ems")
     d = only(get_components(EnergyReservoirStorage, sys))
-    # Only the SingleTimeSeries remains; the model reads Deterministic.
+    # No decision model reads a NonSequentialTimeSeries.
     PSY.remove_time_series!(sys, Deterministic, d, "storage_target")
-    output_dir = mktempdir(; cleanup = true)
+    stamps = [first(PSY.get_forecast_initial_times(sys)) + Hour(t) for t in (0, 1, 3)]
+    PSY.add_time_series!(
+        sys,
+        d,
+        PSY.NonSequentialTimeSeries("storage_target", TimeArray(stamps, [0.1, 0.2, 0.3])),
+    )
     template = get_thermal_dispatch_template_network(CopperPlateNetwork)
     set_device_model!(
         template,
@@ -1179,10 +1184,19 @@ end
         ),
     )
     set_device_model!(template, RenewableDispatch, FixedOutput)
-    model = DecisionModel(template, sys)
-    @test build!(model; output_dir = output_dir) == ModelBuildStatus.FAILED
-    log = read(joinpath(output_dir, "operation_problem.log"), String)
-    @test occursin("Bat2 carries a storage_target time series", log)
+    @test_throws ["Bat2: series storage_target. The model reads"] _build_model!(
+        DecisionModel(template, sys))
+    # Without an energy target, the model does not read the series.
+    set_device_model!(
+        template,
+        DeviceModel(
+            EnergyReservoirStorage,
+            StorageDispatchWithReserves;
+            attributes = Dict{String, Any}("energy_target" => false),
+        ),
+    )
+    @test _build_for_log(DecisionModel(template, sys; optimizer = HiGHS_optimizer)) ==
+          IOM.ModelBuildStatus.BUILT
 end
 
 @testset "Test Storage Cycling Limits without Reserves" begin
@@ -1667,4 +1681,41 @@ end
         @test JuMP.normalized_coefficient(balance[name, t], discharge[name, t]) ≈
               0.025 / efficiency.out
     end
+end
+
+@testset "A series of a switched-off energy target is not checked" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_bat_ems")
+    battery = only(PSY.get_components(PSY.EnergyReservoirStorage, sys))
+    # The case has a forecast of "storage_target". A static series of the same name makes
+    # the series ambiguous for a model that reads it.
+    stamps = collect(
+        range(first(PSY.get_forecast_initial_times(sys)); step = Hour(1), length = 48),
+    )
+    PSY.add_time_series!(
+        sys,
+        battery,
+        PSY.SingleTimeSeries(
+            "storage_target",
+            TimeArray(stamps, fill(0.5, 48));
+            units = nothing,
+            quantity_kind = "energy",
+            per_unit_of = "storage_capacity",
+        ),
+    )
+    function model(energy_target)
+        template = get_thermal_dispatch_template_network(CopperPlateNetwork)
+        set_device_model!(
+            template,
+            DeviceModel(
+                EnergyReservoirStorage,
+                StorageDispatchWithReserves;
+                attributes = Dict{String, Any}("energy_target" => energy_target),
+            ),
+        )
+        set_device_model!(template, RenewableDispatch, FixedOutput)
+        return DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    end
+    @test build!(model(false); output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    @test_throws IS.ConflictingInputsError _build_model!(model(true))
 end

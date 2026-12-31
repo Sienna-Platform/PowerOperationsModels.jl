@@ -51,9 +51,9 @@ _is_offline(::PSY.AbstractReserve) = false
 Whether a reserve's `requirement` is scaled by an attached requirement time series.
 
 Resolves the series name from the `ServiceModel`'s `time_series_names` (a user can override the
-name there), and deliberately does not pin the series' concrete `TimeSeriesData` type
-(`Deterministic` in recurrent solves, `SingleTimeSeries` otherwise). Returns `false` when the
-model declares no requirement series name (the formulation carries no requirement parameter).
+name there). It does not check the series type, because the model selects the series that it
+reads. Returns `false` when the model declares no requirement series name (the formulation
+carries no requirement parameter).
 """
 function _has_ts_requirement(model::ServiceModel, s::PSY.AbstractReserve)
     ts_names = get_time_series_names(model)
@@ -228,7 +228,7 @@ end
 """
 Available maximum of `d` in each time step for the offline band: `mult[name, t] * ts_t` from
 its `ActivePowerTimeSeriesParameter`, scaled by its injector status, or `q_limit` (static
-`pmax`) in every step when `model` maps no such series or `d` has none.
+`pmax`) in every step when `model` names no such series or the parameter has no row for `d`.
 """
 function _offline_hourly_limit(
     container::OptimizationContainer,
@@ -238,14 +238,13 @@ function _offline_hourly_limit(
 ) where {V <: PSY.Device}
     time_steps = get_time_steps(container)
     fallback = fill(q_limit, length(time_steps))
-    ts_names = get_time_series_names(model)
-    haskey(ts_names, ActivePowerTimeSeriesParameter) || return fallback
-    ts_type = get_default_time_series_type(container)
-    IS.has_time_series(d, ts_type, ts_names[ActivePowerTimeSeriesParameter]) ||
-        return fallback
+    haskey(get_time_series_names(model), ActivePowerTimeSeriesParameter) || return fallback
+    # `get_parameter` throws for an absent parameter. A fallback here would hide the lost
+    # limit.
     param_container = get_parameter(container, ActivePowerTimeSeriesParameter, V)
-    mult = get_multiplier_array(param_container)
     name = PSY.get_name(d)
+    name in IOM.get_component_names(get_attributes(param_container)) || return fallback
+    mult = get_multiplier_array(param_container)
     param_col = get_parameter_column_refs(param_container, name)
     status_row = _status_row(get_component_statuses(container, V), name, time_steps)
     return [mult[name, t] * status_row[t] * param_col[t] for t in time_steps]

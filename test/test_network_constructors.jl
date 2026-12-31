@@ -126,8 +126,7 @@ end
         val_curve = get_value_curve(PSY.get_variable_operation_cost(op_cost))
         new_op_cost = ThermalGenerationCost(
             CostCurve(
-                QuadraticCurve(
-                    get_quadratic_term(val_curve),
+                LinearCurve(
                     2.0 * get_proportional_term(val_curve),
                     get_constant_term(val_curve),
                 ),
@@ -295,43 +294,71 @@ end
     end
 end
 
-function _area_interchange_limit_rows(; with_time_series)
+# `series_names` are the stored series of the interchange. Their values are not the static
+# limits, so a row shows which of the two the model reads.
+function _area_interchange_limit_model(series_names; model_kwargs...)
     sys = PSB.build_system(PSISystems, "two_area_pjm_DA")
     interchange = get_component(AreaInterchange, sys, "1_2")
     set_flow_limits!(interchange, (from_to = 100.0u"MW", to_from = 50.0u"MW"))
-    if with_time_series
-        load_ts = first(get_time_series_multiple(first(get_components(PowerLoad, sys))))
-        stamps = TimeSeries.timestamp(get_data(load_ts))
-        for (name, limit) in (("from_to_flow_limit", 100.0), ("to_from_flow_limit", 50.0))
-            add_time_series!(
-                sys,
-                interchange,
-                SingleTimeSeries(
-                    name,
-                    TimeArray(stamps, fill(limit, length(stamps)));
-                    PSB.natural_units("active_power", "MW")...,
-                ),
-            )
-        end
+    load_ts = first(get_time_series_multiple(first(get_components(PowerLoad, sys))))
+    stamps = TimeSeries.timestamp(get_data(load_ts))
+    for (name, limit) in zip(series_names, (75.0, 25.0))
+        add_time_series!(
+            sys,
+            interchange,
+            SingleTimeSeries(
+                name,
+                TimeArray(stamps, fill(limit, length(stamps)));
+                PSB.natural_units("active_power", "MW")...,
+            ),
+        )
     end
     transform_single_time_series!(sys, Hour(24), Hour(1))
     template = get_thermal_dispatch_template_network(NetworkModel(AreaBalanceNetwork))
-    set_device_model!(template, AreaInterchange, StaticBranch)
-    model = DecisionModel(template, sys; resolution = Hour(1), optimizer = HiGHS_optimizer)
+    set_device_model!(
+        template,
+        DeviceModel(AreaInterchange, StaticBranch; model_kwargs...),
+    )
+    return DecisionModel(template, sys; resolution = Hour(1), optimizer = HiGHS_optimizer)
+end
+
+function _area_interchange_limit_rows(series_names; model_kwargs...)
+    model = _area_interchange_limit_model(series_names; model_kwargs...)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     container = IOM.get_optimization_container(model)
     ub = IOM.get_constraint(container, FlowLimitConstraint, AreaInterchange, "ub")
     lb = IOM.get_constraint(container, FlowLimitConstraint, AreaInterchange, "lb")
-    return ub["1_2", 1], lb["1_2", 1]
+    return JuMP.constraint_object(ub["1_2", 1]).set,
+    JuMP.constraint_object(lb["1_2", 1]).set
 end
 
+const _FLOW_LIMIT_SERIES = ("from_to_flow_limit", "to_from_flow_limit")
+
 @testset "AreaInterchange flow limits follow from_to and to_from" begin
-    for with_time_series in (false, true)
-        ub, lb = _area_interchange_limit_rows(; with_time_series)
-        # The series hold the static limits, so both paths give the same rows.
-        @test JuMP.constraint_object(ub).set == MOI.LessThan(1.0)
-        @test JuMP.constraint_object(lb).set == MOI.GreaterThan(-0.5)
+    static_rows = (MOI.LessThan(1.0), MOI.GreaterThan(-0.5))
+    no_names = Dict{Type{<:POM.TimeSeriesParameter}, String}()
+    one_name = Dict{Type{<:POM.TimeSeriesParameter}, String}(
+        POM.FromToFlowLimitParameter => "from_to_flow_limit",
+    )
+    @test _area_interchange_limit_rows(()) == static_rows
+    @test _area_interchange_limit_rows(_FLOW_LIMIT_SERIES) ==
+          (MOI.LessThan(0.75), MOI.GreaterThan(-0.25))
+    @test _area_interchange_limit_rows((); time_series_names = no_names) == static_rows
+    @test _area_interchange_limit_rows(
+        _FLOW_LIMIT_SERIES;
+        time_series_names = no_names,
+    ) == static_rows
+    @test _area_interchange_limit_rows((); time_series_names = one_name) == static_rows
+end
+
+@testset "AreaInterchange series with other names fail the build" begin
+    model = _area_interchange_limit_model(("wrong_from_to", "wrong_to_from"))
+    output_dir = mktempdir(; cleanup = true)
+    @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.FAILED
+    log = read(joinpath(output_dir, "operation_problem.log"), String)
+    for text in ("1_2", "time_series_names", _FLOW_LIMIT_SERIES...)
+        @test occursin(text, log)
     end
 end
 

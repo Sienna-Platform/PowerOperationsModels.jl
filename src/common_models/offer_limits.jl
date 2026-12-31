@@ -27,9 +27,6 @@ const RESERVE_OFFER_LINKS_TS_NAME = "reserve_offer_links"
 
 _attribute_on(model::DeviceModel, key::String) = get_attribute(model, key) === true
 
-_get_time_series_name(::Type{ReserveOfferLinkParameter}, ::PSY.Component, ::DeviceModel) =
-    RESERVE_OFFER_LINKS_TS_NAME
-
 # Links are step indices: pure numbers, with no sign. Each family's own time series
 # declarations would otherwise apply, so these family-specific methods are more specific.
 for (D, F) in (
@@ -97,7 +94,12 @@ function _add_offer_limit_containers!(
         _require_numeric_params(
             container, "The \"$(LINKED_RESERVE_OFFERS_KEY)\" device model attribute",
         )
-        _add_offer_link_parameters!(container, sys, model)
+        links = find_series(
+            container,
+            collect(get_available_components(model, sys)),
+            RESERVE_OFFER_LINKS_TS_NAME,
+        )
+        _add_series_parameters!(container, ReserveOfferLinkParameter, links, model)
         add_constraints_container!(
             container, LinkedReserveOfferConstraint, D, String[], Int[], Int[];
             sparse = true,
@@ -169,8 +171,9 @@ function _warn_ignored_offer_links(
     model::DeviceModel{D},
 ) where {D <: PSY.Component}
     has_container_key(container, PiecewiseLinearBlockReserveOffer, D) || return
+    linked = get_series_owner_ids(sys, RESERVE_OFFER_LINKS_TS_NAME)
     for d in get_available_components(model, sys)
-        IS.has_time_series(d, IS.Deterministic, RESERVE_OFFER_LINKS_TS_NAME) || continue
+        IS.get_id(d) in linked || continue
         @warn "$(D) devices carry $(RESERVE_OFFER_LINKS_TS_NAME) series (first: " *
               "$(PSY.get_name(d))), ignored without the \"$(LINKED_RESERVE_OFFERS_KEY)\" " *
               "device model attribute."
@@ -184,30 +187,14 @@ _links_message(d) =
     "[time step, block, product] values with value_axes = [IS.TimeSeriesAxis(\"block\", " *
     "1:n), IS.TimeSeriesAxis(\"product\", service names)]."
 
-_links_metadata(container::OptimizationContainer, d::PSY.Component) =
-    list_model_series_metadata(
-        container, d, IS.Deterministic, RESERVE_OFFER_LINKS_TS_NAME,
-    )
-
-_has_offer_links(container::OptimizationContainer, d::PSY.Component) =
-    !isempty(_links_metadata(container, d))
-
 """
-Value axes of the `reserve_offer_links` series `d` owns, read from its metadata without
-loading data. Errors for a second series, axes other than `"block"` and `"product"` (service
-names), values other than Int64, or another resolution.
+Value axes of a `reserve_offer_links` series, read from its metadata without loading data.
+Errors for axes other than `"block"` and `"product"` (service names) and for values other
+than Int64.
 """
-function _links_value_axes(container::OptimizationContainer, d::PSY.Component)
-    rows = _links_metadata(container, d)
-    if length(rows) > 1
-        throw(
-            ArgumentError(
-                "$(PSY.get_name(d)) carries $(length(rows)) " *
-                "$(RESERVE_OFFER_LINKS_TS_NAME) series; keep one.",
-            ),
-        )
-    end
-    md = only(rows)
+function _links_value_axes(series::ModelSeries)
+    d = get_owner(series)
+    md = get_metadata(series)
     value_axes = IS.get_value_axes(md)
     _check_series_layout(value_axes, ["block", "product"], String, _links_message(d))
     _check_int_links(eltype(md), d)
@@ -221,26 +208,11 @@ _check_int_links(::Type, d) = throw(ArgumentError(_links_message(d)))
 # the 3-D fill setters, parameter writer and input recast have no 4-D methods, and every
 # solve writes the outputs bundle through them.
 function calc_additional_axes(
-    container::OptimizationContainer,
     ::Type{ReserveOfferLinkParameter},
-    devices::Vector{D},
-    ::DeviceModel{D, W},
-) where {D <: PSY.Component, W <: AbstractDeviceFormulation}
-    lengths = (IOM.get_value_length(_links_value_axes(container, d)) for d in devices)
-    return (1:maximum(lengths),)
-end
-
-function _add_offer_link_parameters!(
-    container::OptimizationContainer,
-    sys::PSY.System,
-    model::DeviceModel{D},
-) where {D <: PSY.Component}
-    owners = D[
-        d for d in get_available_components(model, sys) if _has_offer_links(container, d)
-    ]
-    isempty(owners) && return
-    add_parameters!(container, ReserveOfferLinkParameter, owners, model)
-    return
+    series::Vector{<:ModelSeries},
+    ::DeviceModel,
+)
+    return (1:maximum(s -> IOM.get_value_length(_links_value_axes(s)), series),)
 end
 
 _offered_services(cost::Union{PSY.MarketBidCost, PSY.MarketBidTimeSeriesCost}) =
@@ -314,7 +286,10 @@ function _offer_widths(
                 IOM.get_piecewise_curve_per_system_unit(
                     PSY.get_x_coords(data), PSY.get_y_coords(data), mult),
             ),
-        ) for data in _reserve_offer_series(container, d, service)
+        ) for data in _reserve_offer_series(
+            container,
+            only(require_series(container, [d], PSY.get_name(service))),
+        )
     ]
 end
 
@@ -336,9 +311,12 @@ function add_linked_reserve_offer_constraints!(
     blk = get_variable(container, PiecewiseLinearBlockReserveOffer, D)
     has_container_key(container, ReserveOfferLinkParameter, D) || return
     key = IOM.ParameterKey(ReserveOfferLinkParameter, D)
-    for d in get_available_components(model, sys)
-        IOM.has_lhs_parameter_component(container, key, PSY.get_name(d)) || continue
-        _add_linked_offer_rows!(container, rows, blk, key, d)
+    linked = [
+        d for d in get_available_components(model, sys) if
+        IOM.has_lhs_parameter_component(container, key, PSY.get_name(d))
+    ]
+    for series in require_series(container, linked, RESERVE_OFFER_LINKS_TS_NAME)
+        _add_linked_offer_rows!(container, rows, blk, key, series)
     end
     return
 end
@@ -348,10 +326,11 @@ function _add_linked_offer_rows!(
     rows::JuMP.Containers.SparseAxisArray,
     blk::JuMP.Containers.SparseAxisArray,
     key::IOM.ParameterKey{ReserveOfferLinkParameter, D},
-    d::D,
+    series::ModelSeries{D},
 ) where {D <: PSY.Component}
+    d = get_owner(series)
     name = PSY.get_name(d)
-    value_axes = _links_value_axes(container, d)
+    value_axes = _links_value_axes(series)
     links =
         IOM.get_lhs_parameter_values(container, key, name, value_axes)::Array{Float64, 3}
     # Product columns of the modeled services, with their step widths.

@@ -110,15 +110,15 @@ function validate_available_devices(
     return true
 end
 
-# `IOM.rebuild_model!` rebuilds a built model in place through this form, with the model's
-# schedule catalog.
+# `IOM.rebuild_model!` rebuilds a built model in place through this form.
 function build_problem!(
     container::OptimizationContainer,
     template::PowerOperationsProblemTemplate,
     sys::PSY.System,
-    catalog::IOM.ScheduleCatalog,
 )
-    build_problem!(container, template, sys, scheduled_components(template, sys, catalog))
+    build_problem!(
+        container, template, sys,
+        _schedules_for_template(template, _container_schedules(sys, container)))
     _log_post_contingency_islands(container, template, sys)
     return
 end

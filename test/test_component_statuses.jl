@@ -15,26 +15,39 @@ function _status_test_system()
     return sys, line, switch, gen
 end
 
-# Attaches the hourly series `name` with `values` from `start` to `component`.
-function _attach!(sys, component, name, values; start = _T0)
-    stamps = collect(start:Dates.Hour(1):(start + Dates.Hour(length(values) - 1)))
-    PSY.add_time_series!(
-        sys,
-        component,
-        PSY.SingleTimeSeries(; name = name, data = TimeSeries.TimeArray(stamps, values)),
+# The container and initial time of a model that reads `len` steps of `ts_type` series.
+function _window(
+    sys,
+    initial_time,
+    len;
+    ts_type = PSY.SingleTimeSeries,
+    resolution = Dates.Hour(1),
+    interval = IOM.UNSET_INTERVAL,
+)
+    settings = IOM.Settings(
+        sys;
+        horizon = Dates.Hour(len),
+        resolution = resolution,
+        interval = interval,
     )
-    return
+    container = IOM.OptimizationContainer(
+        settings, JuMP.Model(), ts_type; POM._system_kwargs(sys)...)
+    IOM.set_time_steps!(container, 1:len)
+    IOM.set_system!(IOM.get_time_series_reader_cache(container), sys)
+    return container, initial_time
 end
 
-_window(n) =
-    POM.StatusWindow(PSY.SingleTimeSeries, _T0, n, Dates.Hour(1), IOM.UNSET_INTERVAL)
+function _statuses(sys, (container, initial_time))
+    return POM.compute_component_statuses(
+        container,
+        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
+        initial_time,
+    )
+end
 
 function _status_error(sys, window)
     try
-        POM.compute_component_statuses(
-            POM.get_scheduled_components(POM.topology_schedule_components(sys)),
-            window,
-        )
+        _statuses(sys, window)
         return nothing
     catch e
         return e
@@ -45,10 +58,7 @@ end
     sys, line, _, gen = _status_test_system()
     _attach!(sys, line, _AVAILABLE, [1.0, 0.0, 0.0, 1.0])
     _attach!(sys, gen, _AVAILABLE, [1.0, 1.0, 0.0, 1.0])
-    branches, injectors = POM.compute_component_statuses(
-        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
-        _window(4),
-    )
+    branches, injectors = _statuses(sys, _window(sys, _T0, 4))
     @test branches[line] == [1.0, 0.0, 0.0, 1.0]
     @test injectors[gen] == [1.0, 1.0, 0.0, 1.0]
 end
@@ -57,64 +67,89 @@ end
     sys, _, switch, _ = _status_test_system()
     _attach!(sys, switch, _BRANCH_STATUS, [1.0, 0.0, 1.0, 1.0])
     _attach!(sys, switch, _AVAILABLE, [1.0, 1.0, 0.0, 1.0])
-    branches, _ = POM.compute_component_statuses(
-        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
-        _window(4),
-    )
+    branches, _ = _statuses(sys, _window(sys, _T0, 4))
     @test branches[switch] == [1.0, 0.0, 0.0, 1.0]
 end
 
 @testset "A branch_status series on a line is rejected" begin
     sys, line, _, _ = _status_test_system()
     _attach!(sys, line, _BRANCH_STATUS, [0.0, 0.0])
-    @test_throws IS.ConflictingInputsError POM.compute_component_statuses(
-        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
-        _window(2),
+    @test_throws IS.ConflictingInputsError _statuses(sys, _window(sys, _T0, 2))
+end
+
+function _check_mapped(sys, names, network)
+    settings = IOM.Settings(
+        sys;
+        horizon = Dates.Hour(2),
+        resolution = Dates.Hour(1),
+        time_series_names = names,
     )
+    container = IOM.OptimizationContainer(
+        settings, JuMP.Model(), PSY.SingleTimeSeries; POM._system_kwargs(sys)...)
+    IOM.set_system!(IOM.get_time_series_reader_cache(container), sys)
+    template = get_thermal_dispatch_template_network(NetworkModel(network))
+    set_device_model!(template, PSY.Line, StaticBranch)
+    return POM._check_mapped_schedules(container, template, sys)
+end
+
+@testset "A scheduled component without the mapped schedule name is an error" begin
+    sys, line, _, _ = _status_test_system()
+    _attach!(sys, line, _AVAILABLE, [1.0, 0.0])
+    names = Dict(_AVAILABLE => "available_actual")
+    @test_throws [PSY.get_name(line), "available_actual"] _check_mapped(
+        sys, names, PTDFNetwork)
+    # The network reads no branch schedule.
+    @test isnothing(_check_mapped(sys, names, CopperPlateNetwork))
+
+    sys, line, switch, _ = _status_test_system()
+    _attach!(sys, switch, _BRANCH_STATUS, [1.0, 0.0])
+    names = Dict(_BRANCH_STATUS => "bb")
+    @test_throws [PSY.get_name(switch), "bb"] _check_mapped(sys, names, PTDFNetwork)
 end
 
 @testset "Unavailable components and unscheduled systems produce nothing" begin
     sys, line, _, _ = _status_test_system()
     _attach!(sys, line, _AVAILABLE, [1.0, 1.0])
     PSY.set_available!(line, false)
-    branches, injectors = POM.compute_component_statuses(
-        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
-        _window(2),
-    )
+    branches, injectors = _statuses(sys, _window(sys, _T0, 2))
     @test isempty(branches) && isempty(injectors)
     sys2, _, _, _ = _status_test_system()
-    branches2, injectors2 = POM.compute_component_statuses(
-        POM.get_scheduled_components(POM.topology_schedule_components(sys2)),
-        _window(2),
-    )
+    branches2, injectors2 = _statuses(sys2, _window(sys2, _T0, 2))
     @test isempty(branches2) && isempty(injectors2)
 end
 
 @testset "Invalid schedule values and a schedule of another series type error" begin
     sys, line, _, _ = _status_test_system()
     _attach!(sys, line, _AVAILABLE, [1.0, 0.5])
-    err = _status_error(sys, _window(2))
+    err = _status_error(sys, _window(sys, _T0, 2))
     @test err isa IS.ConflictingInputsError
-    @test occursin("has value 0.5; schedules must be 0 or 1", err.msg)
+    @test occursin(
+        "has value 0.5 at $(_T0 + Dates.Hour(1)); schedules must be 0 or 1",
+        err.msg,
+    )
     sys2, line2, _, _ = _status_test_system()
     _attach!(sys2, line2, _AVAILABLE, [1.0, 1.0])
     forecast_window =
-        POM.StatusWindow(PSY.Deterministic, _T0, 2, Dates.Hour(1), Dates.Hour(1))
+        _window(sys2, _T0, 2; ts_type = PSY.Deterministic, interval = Dates.Hour(1))
     err2 = _status_error(sys2, forecast_window)
     @test err2 isa IS.ConflictingInputsError
-    @test occursin("has no Deterministic time series named \"$(_AVAILABLE)\"", err2.msg)
+    @test occursin("series $(_AVAILABLE). The model reads Deterministic", err2.msg)
+end
+
+@testset "A schedule stored as $(eltype(values))" for values in (
+    [1, 0, 1],
+    [true, false, true],
+)
+    sys, line, _, _ = _status_test_system()
+    _attach!(sys, line, _AVAILABLE, values)
+    branches, _ = _statuses(sys, _window(sys, _T0, 3))
+    @test branches[line] == [1.0, 0.0, 1.0]
 end
 
 @testset "A schedule shorter than the window names the series and both ranges" begin
     sys, line, _, _ = _status_test_system()
     _attach!(sys, line, _AVAILABLE, ones(3))
-    window = POM.StatusWindow(
-        PSY.SingleTimeSeries,
-        _T0 + Dates.Hour(1),
-        4,
-        Dates.Hour(1),
-        IOM.UNSET_INTERVAL,
-    )
+    window = _window(sys, _T0 + Dates.Hour(1), 4)
     err = _status_error(sys, window)
     @test err isa IS.ConflictingInputsError
     message = err.msg
@@ -129,7 +164,7 @@ end
 @testset "A schedule starting after the window is reported the same way" begin
     sys, line, _, _ = _status_test_system()
     _attach!(sys, line, _AVAILABLE, ones(4); start = _T0 + Dates.Hour(2))
-    err = _status_error(sys, _window(2))
+    err = _status_error(sys, _window(sys, _T0, 2))
     @test err isa IS.ConflictingInputsError
     @test occursin(
         "covers 2024-01-01T02:00:00 to 2024-01-01T05:00:00, but the model reads " *
@@ -150,33 +185,38 @@ function _status_test_system_with_forecast()
     return sys, line
 end
 
-_forecast_window(initial_time, len) =
-    POM.StatusWindow(PSY.Deterministic, initial_time, len, Dates.Hour(1), Dates.Hour(1))
+_forecast_window(sys, initial_time, len) = _window(
+    sys, initial_time, len; ts_type = PSY.Deterministic, interval = Dates.Hour(1))
 
-@testset "A forecast schedule shorter than the window names the series and both ranges" begin
+@testset "A forecast schedule shorter than the window names the series" begin
     sys, line = _status_test_system_with_forecast()
-    branches, _ = POM.compute_component_statuses(
-        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
-        _forecast_window(_T0, 3),
-    )
+    branches, _ = _statuses(sys, _forecast_window(sys, _T0, 3))
     @test branches[line] == ones(3)
-    for (initial_time, covered) in (
-        (_T0, "2024-01-01T00:00:00 to 2024-01-01T02:00:00"),
-        (_T0 + Dates.Hour(1), "2024-01-01T01:00:00 to 2024-01-01T03:00:00"),
+    # The reader of a decision model rejects the short horizon when it is built.
+    time_series = IOM.ModelTimeSeries{IOM.DecisionSeriesType}(
+        IS.ForecastParameters(;
+            horizon = Dates.Hour(4),
+            initial_timestamp = _T0,
+            interval = Dates.Hour(1),
+            count = 2,
+            resolution = Dates.Hour(1),
+        ),
     )
-        err = _status_error(sys, _forecast_window(initial_time, 4))
-        @test err isa IS.ConflictingInputsError
-        @test occursin("Time series \"$(_AVAILABLE)\" of Line", err.msg)
-        @test occursin(
-            "covers $covered, but the model reads $initial_time to " *
-            "$(initial_time + Dates.Hour(3))", err.msg)
-    end
+    err = _status_error(
+        sys,
+        _window(sys, _T0, 4; ts_type = time_series, interval = Dates.Hour(1)),
+    )
+    @test err isa IS.ConflictingInputsError
+    @test occursin(
+        "$(summary(line)): the Deterministic forecast $(_AVAILABLE) has the grid", err.msg)
+    @test occursin("horizon 3 hours", err.msg)
+    @test occursin("The reader needs the grid", err.msg)
 end
 
 @testset "A forecast schedule with no window at the model's initial time is reported" begin
     sys, _ = _status_test_system_with_forecast()
     for initial_time in (_T0 - Dates.Hour(1), _T0 + Dates.Hour(2))
-        err = _status_error(sys, _forecast_window(initial_time, 1))
+        err = _status_error(sys, _forecast_window(sys, initial_time, 1))
         @test err isa IS.ConflictingInputsError
         @test occursin(
             "has windows starting every 1 hour from 2024-01-01T00:00:00 to " *
@@ -197,12 +237,9 @@ end
             resolution = Dates.Hour(1),
         ),
     )
-    window(initial_time) = POM.StatusWindow(
-        PSY.Deterministic, initial_time, 3, Dates.Hour(1), Dates.Hour(0))
-    branches, _ = POM.compute_component_statuses(
-        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
-        window(_T0),
-    )
+    window(initial_time) = _window(
+        sys, initial_time, 3; ts_type = PSY.Deterministic, interval = Dates.Hour(0))
+    branches, _ = _statuses(sys, window(_T0))
     @test branches[line] == [1.0, 0.0, 1.0]
     err = _status_error(sys, window(_T0 + Dates.Hour(1)))
     @test err isa IS.ConflictingInputsError
@@ -211,6 +248,25 @@ end
         "2024-01-01T01:00:00",
         err.msg,
     )
+end
+
+@testset "The step before a window is read from a single-window forecast schedule" begin
+    sys, _, _, gen = _status_test_system()
+    PSY.add_time_series!(
+        sys,
+        gen,
+        PSY.Deterministic(;
+            name = _AVAILABLE,
+            data = SortedDict(_T0 => [0.0, 1.0, 1.0]),
+            resolution = Dates.Hour(1),
+        ),
+    )
+    # A model on a single window has no interval.
+    container, _ =
+        _window(sys, _T0 + Dates.Hour(1), 2; ts_type = PSY.Deterministic)
+    IOM.set_initial_time!(IOM.get_settings(container), _T0 + Dates.Hour(1))
+    scheduled = Set([PSY.get_name(gen)])
+    @test POM._status_before_horizon(container, gen, scheduled) == 0.0
 end
 
 # c_sys5_uc with every forecast rebuilt as three windows starting every 90 minutes at an hourly
@@ -258,15 +314,21 @@ function _off_grid_forecast_system()
 end
 
 @testset "A forecast schedule whose interval is not a multiple of its resolution is rejected" begin
-    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
-    set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
-    set_device_model!(template, PowerLoad, StaticPowerLoad)
-    model = DecisionModel(
-        template,
-        _off_grid_forecast_system();
-        optimizer = HiGHS_optimizer,
-        initial_time = _T0 + Dates.Minute(90),
-    )
+    function off_grid_model(formulation)
+        template = PowerOperationsProblemTemplate(CopperPlateNetwork)
+        set_device_model!(template, ThermalStandard, formulation)
+        set_device_model!(template, PowerLoad, StaticPowerLoad)
+        return DecisionModel(
+            template,
+            _off_grid_forecast_system();
+            optimizer = HiGHS_optimizer,
+            initial_time = _T0 + Dates.Minute(90),
+        )
+    end
+    # No row reads the step before the horizon.
+    @test _build_for_log(off_grid_model(ThermalBasicDispatch)) ==
+          IOM.ModelBuildStatus.BUILT
+    model = off_grid_model(ThermalStandardDispatch)
     @test _build_for_log(model) == IOM.ModelBuildStatus.FAILED
     # The log prints the error message with its quotes escaped.
     @test occursin(
@@ -279,19 +341,13 @@ end
     sys, _, switch, _ = _status_test_system()
     PSY.set_branch_status!(switch, PSY.DiscreteControlledBranchStatus.OPEN)
     _attach!(sys, switch, _AVAILABLE, [1.0, 0.0, 1.0])
-    branches, _ = POM.compute_component_statuses(
-        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
-        _window(3),
-    )
+    branches, _ = _statuses(sys, _window(sys, _T0, 3))
     @test branches[switch] == [0.0, 0.0, 0.0]
 
     sys2, _, switch2, _ = _status_test_system()
     PSY.set_branch_status!(switch2, PSY.DiscreteControlledBranchStatus.CLOSED)
     _attach!(sys2, switch2, _AVAILABLE, [1.0, 0.0, 1.0])
-    branches2, _ = POM.compute_component_statuses(
-        POM.get_scheduled_components(POM.topology_schedule_components(sys2)),
-        _window(3),
-    )
+    branches2, _ = _statuses(sys2, _window(sys2, _T0, 3))
     @test branches2[switch2] == [1.0, 0.0, 1.0]
 end
 
@@ -299,28 +355,8 @@ end
     sys, _, switch, _ = _status_test_system()
     PSY.set_branch_status!(switch, PSY.DiscreteControlledBranchStatus.OPEN)
     _attach!(sys, switch, _BRANCH_STATUS, [0.0, 1.0, 0.0])
-    branches, _ = POM.compute_component_statuses(
-        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
-        _window(3),
-    )
+    branches, _ = _statuses(sys, _window(sys, _T0, 3))
     @test branches[switch] == [0.0, 1.0, 0.0]
-end
-
-@testset "A window without a resolution reads the series' only resolution" begin
-    sys, line, _, _ = _status_test_system()
-    _attach!(sys, line, _AVAILABLE, [1.0, 0.0])
-    window = POM.StatusWindow(
-        PSY.SingleTimeSeries,
-        _T0,
-        2,
-        IOM.UNSET_RESOLUTION,
-        IOM.UNSET_INTERVAL,
-    )
-    branches, _ = POM.compute_component_statuses(
-        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
-        window,
-    )
-    @test branches[line] == [1.0, 0.0]
 end
 
 function _scheduled_dispatch_model(;
@@ -443,7 +479,6 @@ end
         container,
         IOM.get_template(model),
         IOM.get_system(model),
-        IOM.get_schedule_catalog!(model),
     )
     IOM.set_rebuild_model!(IOM.get_settings(container), false)
     kept = IOM.get_parameter_array(
@@ -495,58 +530,70 @@ function _two_simulation_steps!(model, sys)
     return
 end
 
-_catalog(model) = IOM.get_schedule_catalog(IOM.get_internal(model))
-_holds(components, component) = any(c -> c === component, components)
+# The catalog rows that `f` decodes.
+function _decoded_catalog_rows(f)
+    row_type = typeof(IS.InfraStore.JSON.parse("{}"))
+    count = Ref(0)
+    @eval IS.InfraStore function _decode_metadata(r::$row_type)
+        $count[] += 1
+        return invoke(_decode_metadata, Tuple{AbstractDict}, r)
+    end
+    try
+        Base.invokelatest(f)
+    finally
+        Base.delete_method(which(IS.InfraStore._decode_metadata, (row_type,)))
+    end
+    return count[]
+end
 
-@testset "A build stores the schedule catalog of its system on the model" begin
+_holds(components, component) = any(c -> c === component, components)
+_scheduled(model) = POM.get_scheduled_components(POM.scheduled_components(model))
+
+@testset "A build reads the schedules of its system" begin
     model, sys = _scheduled_dispatch_model()
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
-    catalog = _catalog(model)
-    @test IOM.get_catalog_system_uuid(catalog) == PSY.get_system_uuid(sys)
-    line = first(_sorted(PSY.Line, sys))
-    @test _holds(IOM.get_candidates(catalog), line)
-    @test !hasfield(POM.PowerOperationsProblemTemplate, :schedule_catalog)
+    @test _holds(_scheduled(model), first(_sorted(PSY.Line, sys)))
 end
 
-@testset "Simulation steps reuse the schedule catalog of the build" begin
+@testset "Simulation steps of a model with schedules" begin
     model, sys = _scheduled_dispatch_model()
     IOM.set_built_for_recurrent_solves!(model, true)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     @test IOM.get_rebuild_model(IOM.get_settings(model))
-    catalog = _catalog(model)
-    @test IOM.get_catalog_system_uuid(catalog) == PSY.get_system_uuid(sys)
-    _two_simulation_steps!(model, sys)
-    @test _catalog(model) === catalog
+    scheduled = _scheduled(model)
+    # The model keeps the catalog rows, so a step decodes none.
+    @test iszero(_decoded_catalog_rows(() -> _two_simulation_steps!(model, sys)))
+    # The counter counts a read.
+    @test _decoded_catalog_rows(
+        () -> IS.list_time_series_metadata(
+            first(_sorted(PSY.Line, sys))),
+    ) > 0
+    @test _scheduled(model) == scheduled
 end
 
-@testset "A model without schedules keeps one empty catalog across rebuilds" begin
+@testset "A model without schedules has none across rebuilds" begin
     model, sys = _scheduled_dispatch_model(; schedules = false)
     IOM.set_rebuild_model!(IOM.get_settings(model), true)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
-    catalog = _catalog(model)
-    @test IOM.get_catalog_system_uuid(catalog) == PSY.get_system_uuid(sys)
-    @test isempty(IOM.get_candidates(catalog))
+    @test isempty(_scheduled(model))
     _two_simulation_steps!(model, sys)
-    @test _catalog(model) === catalog
+    @test isempty(_scheduled(model))
 end
 
-@testset "Every build scans the system for schedules again" begin
+@testset "Every build reads the schedules of the system again" begin
     model, sys = _scheduled_dispatch_model()
     output_dir = mktempdir(; cleanup = true)
     @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.BUILT
-    first_catalog = _catalog(model)
     lines = _sorted(PSY.Line, sys)
-    @test _holds(POM.get_scheduled_components(POM.scheduled_components(model)), lines[1])
+    @test _holds(_scheduled(model), lines[1])
     _attach_forecast_schedule!(sys, lines[2], _AVAILABLE, h -> 1.0)
     PSY.set_available!(lines[1], false)
     @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.BUILT
-    @test _catalog(model) !== first_catalog
-    components = POM.get_scheduled_components(POM.scheduled_components(model))
-    @test !_holds(components, lines[1])
-    @test _holds(components, lines[2])
+    @test !_holds(_scheduled(model), lines[1])
+    @test _holds(_scheduled(model), lines[2])
 end
 
 # An availability schedule on `component` that is out at `out_steps` of the window starting
@@ -591,7 +638,7 @@ _status_names(model) = collect(
     IOM.set_built_for_recurrent_solves!(model, true)
     output_dir = mktempdir(; cleanup = true)
     @test build!(model; output_dir = output_dir) == IOM.ModelBuildStatus.BUILT
-    @test isempty(IOM.get_candidates(_catalog(model)))
+    @test isempty(_scheduled(model))
 
     line = first(_sorted(PSY.Line, sys))
     initial_times = _schedule_outage_in_window!(sys, line, 2, 3:5)
@@ -636,7 +683,7 @@ end
     line = first(_sorted(PSY.Line, sys))
     initial_times = _schedule_outage_in_window!(sys, line, 2, 3:5)
     PSY.set_available!(line, false)
-    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetwork))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
     IOM.set_rebuild_model!(IOM.get_settings(model), true)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
@@ -658,7 +705,7 @@ end
     line2 = last(_sorted(PSY.Line, sys2))
     initial_times = _schedule_outage_in_window!(sys1, line1, 2, 3:5)
     _schedule_outage_in_window!(sys2, line2, 2, 6:8)
-    template = get_thermal_dispatch_template_network(NetworkModel(CopperPlateNetwork))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     model1 = DecisionModel(template, sys1; optimizer = HiGHS_optimizer)
     model2 = DecisionModel(deepcopy(template), sys2; optimizer = HiGHS_optimizer)
     model3 = DecisionModel(template, sys2; optimizer = HiGHS_optimizer)
@@ -667,19 +714,15 @@ end
         @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
               IOM.ModelBuildStatus.BUILT
     end
-    catalogs = map(_catalog, (model1, model2, model3))
-    @test IOM.get_catalog_system_uuid(catalogs[1]) == PSY.get_system_uuid(sys1)
-    @test IOM.get_catalog_system_uuid(catalogs[2]) == PSY.get_system_uuid(sys2)
-    @test IOM.get_catalog_system_uuid(catalogs[3]) == PSY.get_system_uuid(sys2)
-    @test _holds(IOM.get_candidates(catalogs[1]), line1)
-    @test length(IOM.get_candidates(catalogs[1])) == 1
-    @test length(IOM.get_candidates(catalogs[3])) == 1
-    @test _holds(IOM.get_candidates(catalogs[3]), line2)
+    schedules = map(_scheduled, (model1, model2, model3))
+    @test only(schedules[1]) === line1
+    @test only(schedules[2]) === line2
+    @test only(schedules[3]) === line2
 
     for model in (model1, model2, model3)
         _step_to_window!(model, initial_times, 2)
     end
-    @test map(_catalog, (model1, model2, model3)) == catalogs
+    @test map(_scheduled, (model1, model2, model3)) == schedules
     row1 = _status_row(model1, POM.BranchStatusParameter, line1)
     @test all(iszero, row1[3:5])
     @test all(isone, row1[[1:2; 6:end]])
@@ -760,17 +803,15 @@ end
         line,
         PSY.Deterministic(; name = _AVAILABLE, data = data, resolution = resolution),
     )
-    window = POM.StatusWindow(
-        PSY.Deterministic,
+    window = _window(
+        sys,
         initial_times[2],
-        steps,
-        resolution,
-        initial_times[2] - initial_times[1],
+        steps;
+        ts_type = PSY.Deterministic,
+        resolution = resolution,
+        interval = initial_times[2] - initial_times[1],
     )
-    branches, _ = POM.compute_component_statuses(
-        POM.get_scheduled_components(POM.topology_schedule_components(sys)),
-        window,
-    )
+    branches, _ = _statuses(sys, window)
     expected = ones(steps)
     expected[2] = 0.0
     @test branches[line] == expected
@@ -896,4 +937,41 @@ end
         r"Time series \\?\"available\\?\" of RenewableDispatch",
         _read_build_log(modeled),
     )
+end
+
+@testset "A masked component stops no model" begin
+    sys = _c_sys5_uc()
+    line = first(_sorted(PSY.Line, sys))
+    _attach_forecast_schedule!(sys, line, _BRANCH_STATUS, _ -> 1.0)
+    IS.mask_component!(sys.data, line)
+    @test isempty(
+        POM.get_scheduled_components(POM.topology_schedule_components(sys)))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+end
+
+@testset "The series of a masked area is not read" begin
+    sys = deepcopy(PSB.build_system(PSISystems, "two_area_pjm_DA"))
+    PSY.transform_single_time_series!(sys, Dates.Hour(24), Dates.Hour(24))
+    # An area without buses: a masked area with buses has no balance for their devices.
+    area = PSY.Area(; name = "empty", input_basis = u"CU")
+    PSY.add_component!(sys, area)
+    stamps = [_T0, _T0 + Dates.Hour(5)]
+    PSY.add_time_series!(
+        sys,
+        area,
+        PSY.NonSequentialTimeSeries(
+            "scheduled_net_interchange", TimeSeries.TimeArray(stamps, [1.0, 0.0])),
+    )
+    model() = DecisionModel(
+        get_thermal_dispatch_template_network(NetworkModel(AreaBalanceNetwork)),
+        sys;
+        optimizer = HiGHS_optimizer,
+    )
+    @test_throws ["scheduled_net_interchange", "NonSequentialTimeSeries"] _build_model!(
+        model())
+    IS.mask_component!(sys.data, area)
+    @test _build_for_log(model()) == IOM.ModelBuildStatus.BUILT
 end

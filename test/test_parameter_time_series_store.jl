@@ -534,6 +534,246 @@ end
     POM.close_parameter_store!(store)
 end
 
+@testset "copy_cost_time_series! copies the cost series at the run resolution" begin
+    t0 = Dates.DateTime(2024, 1, 1)
+    # Hourly prices start at 101. The 5 minute prices start at 1. The cost names the
+    # 5 minute series.
+    function system_with_costs(resolutions; hourly_features = Dict{String, Any}())
+        sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"))
+        gen = first(get_components(PSY.ThermalStandard, sys))
+        for resolution in resolutions
+            is_hourly = resolution == Dates.Hour(1)
+            base = is_hourly ? 100.0 : 0.0
+            data = Dict(t0 + Dates.Hour(k) => collect(base .+ (1:24) .+ k) for k in 0:2)
+            PSY.add_time_series!(
+                sys,
+                gen,
+                PSY.Deterministic(;
+                    name = "fuel_cost", data = data, resolution = resolution,
+                    interval = Dates.Hour(1),
+                );
+                features = is_hourly ? hourly_features : Dict{String, Any}(),
+            )
+        end
+        md = only(
+            IS.list_time_series_metadata(
+                gen; name = "fuel_cost", resolution = Dates.Minute(5)),
+        )
+        PSY.set_operation_cost!(
+            gen,
+            PSY.ThermalGenerationCost(
+                PSY.EnergyInputCurve(
+                    PSY.LinearCurve(1.0),
+                    PSY.MMBtu,
+                    IS.get_time_series_key(md),
+                    u"USD" / PSY.MMBtu,
+                    PSY.EnergyInputType.FUEL,
+                ),
+                0.0, 0.0, 0.0,
+            ),
+        )
+        return sys, gen
+    end
+    function exported_cost(sys, gen)
+        store = POM.ParameterTimeSeriesStore()
+        POM.copy_cost_time_series!(
+            store, sys, POM.RunWindows(t0, 2, 12, Dates.Hour(1), Dates.Hour(1)))
+        md = only(
+            IS.list_time_series_metadata(
+                store.store; owner_id = IS.get_id(gen), name = "fuel_cost",
+            ),
+        )
+        copied = IS.get_time_series(store.store, IS.get_time_series_key(md))
+        result = (IS.get_resolution(copied), IS.get_data(copied)[t0])
+        POM.close_parameter_store!(store)
+        return result
+    end
+
+    both = (Dates.Hour(1), Dates.Minute(5))
+    @test exported_cost(system_with_costs(both)...) ==
+          (Dates.Hour(1), collect(101.0:112.0))
+
+    # The model does not select by features, so the features of the key do not matter.
+    @test exported_cost(
+        system_with_costs(both; hourly_features = Dict{String, Any}("s" => "b"))...,
+    ) == (Dates.Hour(1), collect(101.0:112.0))
+
+    # No series at the run resolution, as for a unit that is not in the model: the series
+    # of the key is copied as it is.
+    @test exported_cost(system_with_costs((Dates.Minute(5),))...) ==
+          (Dates.Minute(5), collect(1.0:24.0))
+end
+
+@testset "copy_cost_time_series! copies the cost series at the run interval" begin
+    t0 = Dates.DateTime(2024, 1, 1)
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"))
+    gen = first(get_components(PSY.ThermalStandard, sys))
+    # The 24 h forecast has the price 100. The 1 h forecast, which the cost names, has 1.
+    for (price, interval, count) in
+        ((100.0, Dates.Hour(24), 2), (1.0, Dates.Hour(1), 25))
+        data = Dict(t0 + (k - 1) * interval => fill(price, 24) for k in 1:count)
+        PSY.add_time_series!(
+            sys,
+            gen,
+            PSY.Deterministic(;
+                name = "fuel_cost", data = data, resolution = Dates.Hour(1),
+                interval = interval,
+            ),
+        )
+    end
+    md = only(
+        filter(
+            m -> IS.get_interval(m) == Dates.Hour(1),
+            IS.list_time_series_metadata(gen; name = "fuel_cost"),
+        ),
+    )
+    PSY.set_operation_cost!(
+        gen,
+        PSY.ThermalGenerationCost(
+            PSY.EnergyInputCurve(
+                PSY.LinearCurve(1.0),
+                PSY.MMBtu,
+                IS.get_time_series_key(md),
+                u"USD" / PSY.MMBtu,
+                PSY.EnergyInputType.FUEL,
+            ),
+            0.0, 0.0, 0.0,
+        ),
+    )
+    store = POM.ParameterTimeSeriesStore()
+    POM.copy_cost_time_series!(
+        store, sys, POM.RunWindows(t0, 2, 24, Dates.Hour(1), Dates.Hour(24)))
+    row = only(
+        IS.list_time_series_metadata(
+            store.store; owner_id = IS.get_id(gen), name = "fuel_cost",
+        ),
+    )
+    copied = IS.get_time_series(store.store, IS.get_time_series_key(row))
+    @test IS.get_data(copied)[t0] == fill(100.0, 24)
+    POM.close_parameter_store!(store)
+end
+
+# Two fuel costs that differ only in features. The cost of `gen` names the one with "y".
+function _two_fuel_costs_system()
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"))
+    gen = first(get_components(PSY.ThermalStandard, sys))
+    t0 = Dates.DateTime(2024, 1, 1)
+    for (s, price) in (("x", 1.0), ("y", 5.0))
+        data = Dict(t0 + Dates.Day(k) => fill(price + k, 24) for k in 0:1)
+        PSY.add_time_series!(
+            sys,
+            gen,
+            PSY.Deterministic(;
+                name = "fuel_cost", data = data, resolution = Dates.Hour(1),
+                interval = Dates.Hour(24),
+            );
+            features = Dict{String, Any}("s" => s),
+        )
+    end
+    md = only(
+        filter(
+            m -> IS.get_features(m)["s"] == "y",
+            IS.list_time_series_metadata(gen; name = "fuel_cost"),
+        ),
+    )
+    PSY.set_operation_cost!(
+        gen,
+        PSY.ThermalGenerationCost(
+            PSY.EnergyInputCurve(
+                PSY.LinearCurve(1.0),
+                PSY.MMBtu,
+                IS.get_time_series_key(md),
+                u"USD" / PSY.MMBtu,
+                PSY.EnergyInputType.FUEL,
+            ),
+            0.0, 0.0, 0.0,
+        ),
+    )
+    return sys, gen
+end
+
+@testset "copy_cost_time_series! copies the forecast that the cost names" begin
+    sys, gen = _two_fuel_costs_system()
+    t0 = Dates.DateTime(2024, 1, 1)
+    store = POM.ParameterTimeSeriesStore()
+    POM.copy_cost_time_series!(
+        store, sys, POM.RunWindows(t0, 2, 24, Dates.Hour(1), Dates.Hour(24)))
+    copied_md = only(
+        IS.list_time_series_metadata(
+            store.store; owner_id = IS.get_id(gen), name = "fuel_cost",
+        ),
+    )
+    copied = IS.get_data(
+        IS.get_time_series(store.store, IS.get_time_series_key(copied_md)),
+    )
+    @test copied[t0] == fill(5.0, 24)
+    @test copied[t0 + Dates.Day(1)] == fill(6.0, 24)
+    POM.close_parameter_store!(store)
+end
+
+@testset "An unused generator with two fuel cost forecasts does not stop a model" begin
+    sys, gen = _two_fuel_costs_system()
+    PSY.set_available!(gen, false)
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+end
+
+@testset "Two fuel cost forecasts of one name fail the build" begin
+    sys, gen = _two_fuel_costs_system()
+    template = get_thermal_dispatch_template_network(CopperPlateNetwork)
+    @test_throws [get_name(gen), "fuel_cost", "differ only in features"] _build_model!(
+        DecisionModel(template, sys; optimizer = HiGHS_optimizer))
+end
+
+# The single-window cost has a zero interval, so its grid differs from the other cost.
+@testset "Fuel cost forecasts with one and with two windows copy to the outputs" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
+    units = collect(get_components(PSY.ThermalStandard, sys))
+    t0 = Dates.DateTime(2024, 1, 1)
+    for (gen, windows) in zip(units, (1, 2))
+        PSY.add_time_series!(
+            sys,
+            gen,
+            PSY.Deterministic(;
+                name = "fuel_cost",
+                data = Dict(
+                    t0 + Dates.Day(k) => fill(3.0 + k, 24) for k in 0:(windows - 1)
+                ),
+                resolution = Dates.Hour(1),
+            ),
+        )
+        key = IS.get_time_series_key(
+            only(IS.list_time_series_metadata(gen; name = "fuel_cost")))
+        PSY.set_operation_cost!(
+            gen,
+            PSY.ThermalGenerationCost(
+                PSY.EnergyInputCurve(
+                    PSY.LinearCurve(1.0),
+                    PSY.MMBtu,
+                    key,
+                    u"USD" / PSY.MMBtu,
+                    PSY.EnergyInputType.FUEL,
+                ),
+                0.0, 0.0, 0.0,
+            ),
+        )
+    end
+    # The model reads the two-window grid, so it must not read the single-window cost.
+    PSY.set_available!(units[1], false)
+    model = DecisionModel(
+        get_thermal_dispatch_template_network(CopperPlateNetwork),
+        sys;
+        optimizer = HiGHS_optimizer,
+        interval = Dates.Day(1),
+    )
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+end
+
 @testset "copy_cost_time_series! copies a static cost verbatim" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5")
     gen = first(get_components(PSY.ThermalStandard, sys))
@@ -738,7 +978,7 @@ end
     @test POM.is_input_parameter(key, pc)
     d = POM.input_series_descriptor(c_sys5, container, key, pc)
     @test d.name == "max_active_power"
-    @test d.time_series_type <: PSY.Deterministic
+    @test d.time_series_type == IOM.DecisionSeriesType
     @test Set(keys(d.owners)) == Set(PSY.get_name.(get_components(PSY.PowerLoad, c_sys5)))
     @test isempty(d.unresolved)
     # Review Focus 3: a label that is not a component is reported, not fatal.

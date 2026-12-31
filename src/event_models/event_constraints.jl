@@ -82,13 +82,13 @@ function _load_floor_array(
 end
 
 # The minimum of a priced load follows the status: P >= min * status. The static
-# floor is 0 for these loads (see `get_min_max_bound_values`).
+# floor is 0 for these loads (see `ActivePowerVariableLimitsConstraint` in `electric_loads.jl`).
 function _add_outage_load_floor!(
     container::OptimizationContainer,
     devices_with_attributes::Vector{U},
     device_model::DeviceModel{U, PowerLoadDispatch},
 ) where {U <: PSY.ControllableLoad}
-    priced, _ = _partition_by_dispatch_basis(devices_with_attributes)
+    priced, _ = _partition_by_dispatch_basis(container, devices_with_attributes)
     floored = [d for d in priced if !iszero(_static_min_active_power(d))]
     isempty(floored) && return
     time_steps = get_time_steps(container)

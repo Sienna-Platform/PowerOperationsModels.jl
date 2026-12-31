@@ -1058,6 +1058,11 @@ end
         model = DecisionModel(template, c_sys5; optimizer = HiGHS_optimizer)
         @test_throws IS.ConflictingInputsError POM.validate_template(model)
     end
+    attributes = Dict{String, Any}("device_filter" => x -> true)
+    @test_throws MethodError IOM.get_available_components(
+        DeviceModel(Line, StaticBranch; attributes = attributes),
+        c_sys5,
+    )
 end
 
 @testset "Test for isolated buses" begin
@@ -1281,7 +1286,7 @@ end
         sys;
         optimizer = HiGHS_optimizer,
     )
-    @test IOM.get_initial_time(IOM.get_settings(model)) == IOM.UNSET_INI_TIME
+    @test IOM.get_initial_time(IOM.get_settings(model)) == first_time
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     container = IOM.get_optimization_container(model)
@@ -1303,26 +1308,214 @@ end
     sys_sts = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_single_time_series = true)
     load = first(PSY.get_components(PSY.PowerLoad, sys_sts))
     sts = PSY.get_time_series(PSY.SingleTimeSeries, load, "max_active_power")
-    settings = IOM.Settings(sys_sts; horizon = Dates.Hour(24), resolution = Dates.Hour(1))
-    container = IOM.OptimizationContainer(
-        settings,
-        JuMP.Model(),
-        PSY.SingleTimeSeries;
-        global_normalization_constant = PSY.get_base_power(sys_sts, u"NU"),
-        system_uuid = PSY.get_system_uuid(sys_sts),
+    emulation_model = EmulationModel(
+        get_thermal_dispatch_template_network(),
+        sys_sts;
+        optimizer = HiGHS_optimizer,
     )
-    @test IOM.get_initial_time(container) == IOM.UNSET_INI_TIME
-    IOM.init_optimization_container!(
-        container,
-        NetworkModel(CopperPlateNetwork),
-        sys_sts,
-        length(
-            IOM.get_available_components(
-                NetworkModel(CopperPlateNetwork),
-                IS.InfrastructureSystemsComponent,
-                sys_sts,
-            ),
+    container = IOM.get_optimization_container(emulation_model)
+    @test IOM.get_initial_time(container) == IS.get_initial_timestamp(sts)
+end
+
+# A load of c_sys5_uc with a constant profile of 0.25.
+function _add_quarter_load!(sys, name)
+    bus = PSY.get_bus(first(PSY.get_components(PSY.PowerLoad, sys)))
+    load = PSY.PowerLoad(;
+        name = name,
+        available = true,
+        bus = bus,
+        active_power = 1.0,
+        reactive_power = 0.0,
+        base_power = 100.0,
+        max_active_power = 1.0,
+        max_reactive_power = 0.0,
+        input_basis = u"CU",
+    )
+    PSY.add_component!(sys, load)
+    start = first(PSY.get_forecast_initial_times(sys))
+    data = Dict(start + Hour(24k) => fill(0.25, 24) for k in 0:1)
+    PSY.add_time_series!(
+        sys,
+        load,
+        PSY.Deterministic(
+            "max_active_power",
+            data,
+            Hour(1),
+            Hour(24);
+            units = nothing,
+            quantity_kind = "active_power",
+            per_unit_of = "base_power",
         ),
     )
-    @test IOM.get_initial_time(container) == IS.get_initial_timestamp(sts)
+    return load
+end
+
+@testset "A series that changes between the constructor and build! is read" begin
+    template = get_thermal_dispatch_template_network(
+        NetworkModel(CopperPlateNetwork; use_slacks = true),
+    )
+    function objective(sys, change!)
+        model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+        change!()
+        @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+              IOM.ModelBuildStatus.BUILT
+        @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+        return IOM.get_objective_value(OptimizationProblemOutputs(model))
+    end
+    base = PSB.build_system(PSITestSystems, "c_sys5_uc")
+    before = deepcopy(base)
+    _add_quarter_load!(before, "new")
+    expected = objective(before, () -> nothing)
+
+    added = deepcopy(base)
+    @test objective(added, () -> _add_quarter_load!(added, "new")) ≈ expected
+
+    replaced = deepcopy(before)
+    load = PSY.get_component(PSY.PowerLoad, replaced, "new")
+    function replace!()
+        PSY.remove_time_series!(replaced, PSY.Deterministic, load, "max_active_power")
+        start = first(PSY.get_forecast_initial_times(replaced))
+        PSY.add_time_series!(
+            replaced,
+            load,
+            PSY.Deterministic(
+                "max_active_power",
+                Dict(start + Hour(24k) => fill(0.5, 24) for k in 0:1),
+                Hour(1),
+                Hour(24);
+                units = nothing,
+                quantity_kind = "active_power",
+                per_unit_of = "base_power",
+            ),
+        )
+        return
+    end
+    @test objective(replaced, replace!) > expected
+
+    renumbered = deepcopy(before)
+    function renumber!()
+        load = PSY.get_component(PSY.PowerLoad, renumbered, "new")
+        IS.assign_new_id!(renumbered, load)
+        return
+    end
+    @test objective(renumbered, renumber!) ≈ expected
+end
+
+# Gives each load of `sys` the only forecast, with a constant `value` in each window.
+function _set_load_forecasts!(sys, value; windows = 2, horizon = 24, shift = Day(0))
+    loads = collect(PSY.get_components(PSY.PowerLoad, sys))
+    for load in loads
+        PSY.has_time_series(load) &&
+            PSY.remove_time_series!(sys, PSY.Deterministic, load, "max_active_power")
+    end
+    for load in loads
+        data = SortedDict(
+            DateTime(2024, 1, 1) + shift + Day(k) => fill(value, horizon) for
+            k in 0:(windows - 1)
+        )
+        PSY.add_time_series!(
+            sys,
+            load,
+            PSY.Deterministic(
+                "max_active_power",
+                data,
+                Hour(1),
+                Day(1);
+                units = nothing,
+                quantity_kind = "active_power",
+                per_unit_of = "base_power",
+            ),
+        )
+    end
+    return sys
+end
+
+function _thermal_load_system()
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"))
+    PSY.clear_time_series!(sys)
+    return sys
+end
+
+_copper_plate_model(sys; kwargs...) = DecisionModel(
+    get_thermal_dispatch_template_network(
+        NetworkModel(CopperPlateNetwork; use_slacks = true),
+    ),
+    sys;
+    optimizer = HiGHS_optimizer,
+    kwargs...,
+)
+
+function _build_with_log(model)
+    output_dir = mktempdir(; cleanup = true)
+    status = build!(model; output_dir = output_dir, console_level = Logging.AboveMaxLevel)
+    return status, read(joinpath(output_dir, "operation_problem.log"), String)
+end
+
+function _solved_objective(model)
+    @test first(_build_with_log(model)) == IOM.ModelBuildStatus.BUILT
+    @test solve!(model) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    return IOM.get_objective_value(OptimizationProblemOutputs(model))
+end
+
+@testset "An unread static series of another length does not stop a build" begin
+    sys = _thermal_load_system()
+    stamps(n) = collect(range(DateTime(2024, 1, 1); step = Hour(1), length = n))
+    for load in PSY.get_components(PSY.PowerLoad, sys)
+        series = PSY.SingleTimeSeries(
+            "max_active_power",
+            TimeArray(stamps(48), fill(0.5, 48));
+            units = nothing,
+            quantity_kind = "active_power",
+            per_unit_of = "base_power",
+        )
+        PSY.add_time_series!(sys, load, series)
+    end
+    generator = first(PSY.get_components(PSY.ThermalStandard, sys))
+    unread = PSY.SingleTimeSeries("unread", TimeArray(stamps(36), ones(36)))
+    for built_before in (false, true)
+        model = _copper_plate_model(sys; horizon = Hour(24), interval = Hour(24))
+        if built_before
+            @test first(_build_with_log(model)) == IOM.ModelBuildStatus.BUILT
+        end
+        PSY.add_time_series!(sys, generator, unread)
+        @test first(_build_with_log(model)) == IOM.ModelBuildStatus.BUILT
+        PSY.remove_time_series!(sys, PSY.SingleTimeSeries, generator, "unread")
+    end
+end
+
+@testset "A forecast with more windows is read with its new values" begin
+    expected = _solved_objective(
+        _copper_plate_model(_set_load_forecasts!(_thermal_load_system(), 0.25)),
+    )
+    for built_before in (false, true)
+        sys = _set_load_forecasts!(_thermal_load_system(), 0.5)
+        model = _copper_plate_model(sys)
+        if built_before
+            @test _solved_objective(model) > expected
+        end
+        _set_load_forecasts!(sys, 0.25; windows = 3)
+        @test _solved_objective(model) ≈ expected
+    end
+end
+
+@testset "A forecast that does not fit the windows of the model is an error ($label)" for (
+    label,
+    change,
+) in (
+    "other start" => (; shift = Day(1)),
+    "short horizon" => (; horizon = 12),
+)
+    for built_before in (false, true)
+        sys = _set_load_forecasts!(_thermal_load_system(), 0.5)
+        model = _copper_plate_model(sys)
+        if built_before
+            @test first(_build_with_log(model)) == IOM.ModelBuildStatus.BUILT
+        end
+        _set_load_forecasts!(sys, 0.5; change...)
+        for _ in 1:2
+            status, log = _build_with_log(model)
+            @test status == IOM.ModelBuildStatus.FAILED
+            @test occursin("max_active_power has the grid", log)
+        end
+    end
 end

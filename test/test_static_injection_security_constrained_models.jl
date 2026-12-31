@@ -1383,3 +1383,41 @@ end
         end
     end
 end
+
+# No thermal dispatch constructor adds the parameter. The limit must not fall back to the
+# static maximum with no error.
+@testset "G-1 rows do not drop a named series that no constructor added" begin
+    sys, _ = g1_system(;
+        before_transform = function (sys)
+            load = first(get_components(PSY.PowerLoad, sys))
+            stamps = TimeSeries.timestamp(
+                PSY.get_time_series_array(
+                    PSY.SingleTimeSeries, load, "max_active_power"),
+            )
+            series = TimeSeries.TimeArray(stamps, fill(0.4, length(stamps)))
+            for unit in get_components(ThermalStandard, sys)
+                PSY.add_time_series!(
+                    sys,
+                    unit,
+                    PSY.SingleTimeSeries(
+                        "max_active_power", series;
+                        PSB.component_base("active_power")...),
+                )
+            end
+        end,
+    )
+    template = g1_template(CopperPlateNetwork)
+    set_device_model!(
+        template,
+        DeviceModel(
+            ThermalStandard,
+            ThermalBasicDispatch;
+            time_series_names = Dict(
+                ActivePowerTimeSeriesParameter => "max_active_power"),
+        ),
+    )
+    model = g1_model(template, sys)
+    @test _build_for_log(model) == IOM.ModelBuildStatus.FAILED
+    @test occursin(
+        "ActivePowerTimeSeriesParameter__ThermalStandard", _read_build_log(model))
+end

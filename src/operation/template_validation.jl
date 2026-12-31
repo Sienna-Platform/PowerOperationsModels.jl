@@ -1,33 +1,5 @@
 const _TEMPLATE_VALIDATION_EXCLUSIONS = [PSY.Arc, PSY.Area, PSY.ACBus, PSY.LoadZone]
 
-# Reconcile the model's resolution setting against the resolutions present in the
-# system's time series: set it when unset and a single resolution exists, and error on
-# ambiguous (multiple-resolution) or unavailable resolutions. Shared by the DecisionModel
-# and EmulationModel `validate_time_series!` methods.
-function _reconcile_resolution!(settings, sys)
-    available_resolutions = PSY.get_time_series_resolutions(sys)
-    if get_resolution(settings) == IOM.UNSET_RESOLUTION &&
-       length(available_resolutions) != 1
-        throw(
-            IS.ConflictingInputsError(
-                "Data contains multiple resolutions, the resolution keyword argument must be added to the Model. Time Series Resolutions: $(available_resolutions)",
-            ),
-        )
-    elseif get_resolution(settings) != IOM.UNSET_RESOLUTION &&
-           length(available_resolutions) > 1
-        if get_resolution(settings) ∉ available_resolutions
-            throw(
-                IS.ConflictingInputsError(
-                    "Resolution $(get_resolution(settings)) is not available in the system data. Time Series Resolutions: $(available_resolutions)",
-                ),
-            )
-        end
-    else
-        IOM.set_resolution!(settings, first(available_resolutions))
-    end
-    return
-end
-
 function validate_template_impl!(model::IOM.AbstractOptimizationModel)
     template = get_template(model)
     settings = get_settings(model)
@@ -132,7 +104,6 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
     _check_security_constrained_phase_control(template.branches, network_model)
     _check_voltage_regulation_conflicts!(template, system, network_model)
     _check_branch_rating_time_series_formulation!(template.branches, system)
-    _check_lhs_time_series_types(model)
     scheduled = _check_topology_schedules(model)
     _resolve_lhs_rebuild!(model, scheduled)
     _warn_one_step_hydro_rows(template, settings)
@@ -142,6 +113,7 @@ function validate_template_impl!(model::IOM.AbstractOptimizationModel)
     # monitored-name maps this check reads.
     _check_monitored_components(template.branches, system)
     _build_device_model_events!(template)
+    _check_event_series(model)
     return
 end
 
@@ -510,9 +482,9 @@ function _any_component_has_branch_rating_ts(
     sys::PSY.System,
 ) where {P <: TimeSeriesParameter}
     haskey(get_time_series_names(device_model), P) || return false
-    ts_name = get_time_series_names(device_model)[P]
+    rated = get_series_owner_ids(sys, get_time_series_names(device_model)[P])
     return any(
-        c -> _has_rating_time_series(c, ts_name),
+        c -> IS.get_id(c) in rated,
         get_device_cache(device_model),
     )
 end
@@ -570,8 +542,9 @@ end
 function _first_lhs_parameter_component(model, system::PSY.System)
     for (P, ts_name) in get_time_series_names(model)
         P <: LeftHandSideTimeSeriesParameter || continue
+        owners = get_series_owner_ids(system, ts_name)
         for component in get_available_components(model, system)
-            PSY.has_time_series(component, ts_name) && return (component, P)
+            IS.get_id(component) in owners && return (component, P)
         end
     end
     return nothing
@@ -620,18 +593,16 @@ end
 # `scheduled_components`, computed once for the validation.
 function _check_topology_schedules(model::IOM.AbstractOptimizationModel)
     template = get_template(model)
-    available = topology_schedule_components(
-        get_system(model),
-        IOM.get_candidates(IOM.get_schedule_catalog!(model)),
-    )
+    sys = get_system(model)
+    container = get_optimization_container(model)
+    available = _container_schedules(sys, container)
     _warn_unmodeled_scheduled_injectors(template, available)
-    scheduled = scheduled_components(template, available)
     _check_topology_schedule_formulation(
         template,
         get_network_model(template),
-        get_scheduled_components(scheduled),
+        filter(c -> _reads_schedule(template, c), get_scheduled_components(available)),
     )
-    return scheduled
+    return _schedules_for_template(template, available)
 end
 
 function _check_topology_schedule_formulation(
@@ -643,7 +614,11 @@ function _check_topology_schedule_formulation(
     branches = [c for c in components if _is_scheduled_branch(c)]
     isempty(branches) && return
     _check_power_flow_evaluations(template, branches)
-    _check_topology_schedule_formulation(get_network_formulation(network_model), branches)
+    _warn_unread_branch_schedules(filter(c -> !_reads_status_values(template, c), branches))
+    _check_topology_schedule_formulation(
+        get_network_formulation(network_model),
+        filter(c -> _reads_status_values(template, c), branches),
+    )
     return
 end
 
@@ -700,10 +675,8 @@ _check_topology_schedule_formulation(
     ::Vector,
 ) = nothing
 
-function _check_topology_schedule_formulation(
-    ::Type{<:Union{CopperPlateNetwork, AreaBalanceNetwork}},
-    branches::Vector,
-)
+function _warn_unread_branch_schedules(branches::Vector)
+    isempty(branches) && return
     @warn "Branch schedules are ignored by this network formulation, which models no \
            branches; its subnetworks follow each branch's data, with open switches open: \
            $(join(PSY.get_name.(branches), ", "))" _group =
@@ -740,41 +713,6 @@ function _rebuild_message(found::Tuple)
     return "$(PSY.get_name(component)) carries a $(nameof(P)) time series, a \
             left-hand-side parameter"
 end
-
-# A left-hand-side parameter series stored under a time series type other than the one the
-# model reads would be skipped, silently replacing the profile with the scalar.
-function _check_lhs_time_series_types(model::IOM.AbstractOptimizationModel)
-    ts_type = get_default_time_series_type(get_optimization_container(model))
-    system = get_system(model)
-    template = get_template(model)
-    for component_model in Iterators.flatten((
-        values(get_service_models(template)),
-        values(get_device_models(template)),
-    ))
-        _check_lhs_time_series_types(component_model, system, ts_type)
-    end
-    _check_load_zone_time_series_types(get_network_model(template), system, ts_type)
-    return
-end
-
-function _check_lhs_time_series_types(component_model, system::PSY.System, ts_type)
-    for (P, ts_name) in get_time_series_names(component_model)
-        P <: LeftHandSideTimeSeriesParameter || continue
-        for component in get_available_components(component_model, system)
-            PSY.has_time_series(component, ts_name) || continue
-            PSY.has_time_series(component, ts_type, ts_name) && continue
-            throw(_time_series_type_mismatch(component, ts_name, ts_type))
-        end
-    end
-    return
-end
-
-# A component carries `ts_name` only under a time series type the model does not read.
-_time_series_type_mismatch(component, ts_name, ts_type) = IS.ConflictingInputsError(
-    "$(PSY.get_name(component)) carries a $(ts_name) time series, but not as $(ts_type), \
-    which is what this model reads. Attach the series before calling \
-    transform_single_time_series!, or add it directly as $(ts_type).",
-)
 
 # Whether an `AbstractSecurityConstrainedStaticBranch` has a `construct_device!`
 # path for this network model. The MODF post-contingency flow is a lossless
@@ -1616,6 +1554,99 @@ function _build_device_model_events!(template::PowerOperationsProblemTemplate)
             end
             IOM.set_event_model!(device_model, key, event_model)
         end
+    end
+    return
+end
+
+# A simulation reads the event series through the readers of the emulation model. A reader
+# holds every `SingleTimeSeries` of one name at the resolution of the model, of all owners.
+# It needs one time grid, and it cannot select one of two series of an owner.
+_check_event_series(::IOM.AbstractOptimizationModel) = nothing
+
+function _check_event_series(model::EmulationModel)
+    sys = get_system(model)
+    resolution = get_resolution(get_settings(model))
+    names = Set{String}()
+    for event_model in get_event_models(get_template(model)),
+        key in sort!(collect(keys(event_model.timeseries_mapping)))
+
+        _has_timeseries_name(event_model, key) || continue
+        name = _timeseries_name(event_model, key)
+        _check_mapped_event_series(sys, event_model, name, resolution)
+        push!(names, name)
+    end
+    initial_time = get_initial_time(get_settings(model))
+    for name in sort!(collect(names))
+        _check_event_series_grid(sys, name, resolution, initial_time)
+    end
+    return
+end
+
+# Each event that the model applies needs one series `name` at `resolution`.
+function _check_mapped_event_series(
+    sys::PSY.System,
+    event_model::EventModel,
+    name::String,
+    resolution::Dates.Period,
+)
+    mapped = get_attribute_device_map(event_model)
+    for event in PSY.get_supplemental_attributes(get_event_type(event_model), sys)
+        haskey(mapped, IS.get_id(event)) || continue
+        rows = IS.list_time_series_metadata(
+            event; time_series_type = IS.SingleTimeSeries, name = name)
+        count(md -> IS.get_resolution(md) == resolution, rows) == 1 && continue
+        stored = Dates.canonicalize.(IS.get_resolution.(rows))
+        throw(
+            IS.ConflictingInputsError(
+                "$(summary(event)): the emulation model reads the event series " *
+                "\"$name\" at the resolution $(Dates.canonicalize(resolution)). The " *
+                "event must have one series of this name at that resolution. The " *
+                "resolutions of its series \"$name\": $(join(stored, ", ")).",
+            ),
+        )
+    end
+    return
+end
+
+# The grid of the series of all owners, because one reader holds them all. The model reads
+# at its initial time plus a whole number of steps, and needs a value at the first one.
+function _check_event_series_grid(
+    sys::PSY.System,
+    name::String,
+    resolution::Dates.Period,
+    initial_time::Dates.DateTime,
+)
+    rows = IS.list_time_series_metadata(
+        sys;
+        time_series_type = IS.SingleTimeSeries,
+        name = name,
+        resolution = resolution,
+    )
+    grids =
+        sort!(unique!([(IS.get_initial_timestamp(md), IS.get_length(md)) for md in rows]))
+    isempty(grids) && return
+    if length(grids) > 1
+        found = ["$len steps from $start" for (start, len) in grids]
+        throw(
+            IS.ConflictingInputsError(
+                "The event series \"$name\" must have one initial timestamp and one " *
+                "length at the resolution $(Dates.canonicalize(resolution)), for all the " *
+                "components and outages that have a series of this name. Found: " *
+                "$(join(found, "; ")).",
+            ),
+        )
+    end
+    start = first(only(grids))
+    offset = Dates.Millisecond(initial_time - start) % Dates.Millisecond(resolution)
+    if start > initial_time || !iszero(offset)
+        throw(
+            IS.ConflictingInputsError(
+                "The event series \"$name\" starts at $start with the resolution " *
+                "$(Dates.canonicalize(resolution)). The emulation model reads from " *
+                "$initial_time. The series must start at that time, or a whole number " *
+                "of steps before it.",
+            ),
+        )
     end
     return
 end

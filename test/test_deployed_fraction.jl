@@ -186,12 +186,16 @@ end
 end
 
 @testset "A profile of the wrong time series type is rejected" begin
-    # Attached after the transform, the series exists only as a SingleTimeSeries, not as the
-    # forecast type the model reads. Silently falling back to the scalar would hide it.
+    # No decision model reads a NonSequentialTimeSeries. Silently falling back to the scalar
+    # would hide it.
     sys, reserve = _deployed_fraction_test_system()
-    _add_deployed_fraction_ts!(sys, reserve, collect(range(0.1, 0.8; length = 48)))
-    model = DecisionModel(_deployed_fraction_template(), sys; optimizer = HiGHS_optimizer)
-    @test_throws IS.ConflictingInputsError POM.validate_template(model)
+    stamps = [DateTime("2024-01-01") + Hour(t) for t in (0, 1, 3)]
+    PSY.add_time_series!(sys, reserve,
+        PSY.NonSequentialTimeSeries(
+            "deployed_fraction", TimeArray(stamps, [0.1, 0.2, 0.3])))
+    @test_throws IS.ConflictingInputsError _build_model!(
+        DecisionModel(
+            _deployed_fraction_template(), sys; optimizer = HiGHS_optimizer))
 end
 
 @testset "The deployed_fraction series name is overridable per ServiceModel" begin
@@ -329,4 +333,30 @@ end
     for hy_name in (get_name(hy), get_name(hy_copy)), t in IOM.get_time_steps(container)
         @test _served_up_coefficient(container, reserve, hy_name, t) ≈ 0.5 * profile[t]
     end
+end
+
+@testset "A conflict added after the constructor fails the build until it is removed" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
+    reserve = first(PSY.get_components(OnlineReserve{ReserveUp}, sys))
+    starts = PSY.get_forecast_initial_times(sys)
+    data = SortedDict(t => fill(0.1, 24) for t in starts)
+    PSY.add_time_series!(
+        sys, reserve, PSY.Deterministic("deployed_fraction", data, Hour(1)))
+    model = DecisionModel(
+        _deployed_fraction_template(), sys; optimizer = HiGHS_optimizer)
+    status() = build!(
+        model;
+        output_dir = mktempdir(; cleanup = true),
+        console_level = Logging.AboveMaxLevel,
+    )
+    _add_deployed_fraction_ts!(
+        sys,
+        reserve,
+        fill(0.1, 48);
+        initial_timestamp = first(starts),
+    )
+    @test status() == IOM.ModelBuildStatus.FAILED
+    PSY.remove_time_series!(sys, PSY.SingleTimeSeries, reserve, "deployed_fraction")
+    @test status() == IOM.ModelBuildStatus.BUILT
+    @test status() == IOM.ModelBuildStatus.BUILT
 end

@@ -3540,18 +3540,15 @@ function _add_parameters!(
             names,
             [time_steps[end]],
         )
-    jump_model = get_jump_model(container)
-    parent_mult = IOM.get_multiplier_array_data(parameter_container)
-    parent_param = IOM.get_parameter_array_data(parameter_container)
-    # Container was built with `[time_steps[end]]` as its time axis — a single column.
+    # The container has one time step: the last one.
     for (i, d) in enumerate(devices)
-        IOM._set_multiplier_at!(parent_mult, 1.0, i, 1)
-        IOM._set_parameter_at!(
-            parent_param,
-            jump_model,
-            mult * get_initial_parameter_value(T, d, W),
+        set_parameter_row!(
+            container,
+            T,
+            parameter_container,
             i,
-            1,
+            mult * get_initial_parameter_value(T, d, W),
+            1.0,
         )
     end
     return
@@ -3578,16 +3575,15 @@ function _add_parameters!(
     key = ExpressionKey{TotalHydroFlowRateReservoirOutgoing, D}("")
     parameter_container =
         add_variable_value_parameter_container!(container, T, D, key, names, time_steps)
-    jump_model = get_jump_model(container)
-    parent_mult = IOM.get_multiplier_array_data(parameter_container)
-    parent_param = IOM.get_parameter_array_data(parameter_container)
-
     for (i, d) in enumerate(devices)
-        IOM._set_multiplier_at!(parent_mult, 1.0, i)
-        ini_val = mult * get_initial_parameter_value(T, d, W)
-        for t in time_steps
-            IOM._set_parameter_at!(parent_param, jump_model, ini_val, i, t)
-        end
+        set_parameter_row!(
+            container,
+            T,
+            parameter_container,
+            i,
+            mult * get_initial_parameter_value(T, d, W),
+            1.0,
+        )
     end
     return
 end

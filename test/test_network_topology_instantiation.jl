@@ -355,3 +355,34 @@ end
     @test occursin("without a branch status schedule", log)
     @test occursin("spare", log)
 end
+
+@testset "The error of a prebuilt source shows the call for mapped names" begin
+    sys = deepcopy(
+        PSB.build_system(PSITestSystems, "c_sys5_uc_switch"; add_forecasts = true))
+    switch = PSY.get_component(PSY.DiscreteControlledACBranch, sys, "tie")
+    _attach_forecast_schedule!(sys, switch, "tie_status", _ -> 1.0)
+    names = Dict("branch_status" => "tie_status")
+    function build(scheduled)
+        model = DecisionModel(
+            _prebuilt_source_template(_scheduled_ybus(sys, scheduled)), sys;
+            optimizer = HiGHS_optimizer, time_series_names = names)
+        status = _build_for_log(model)
+        log = _read_unescaped_log(
+            joinpath(IOM.get_output_dir(model), IOM.PROBLEM_LOG_FILENAME))
+        return status, log
+    end
+    status, log = build(POM.topology_schedule_components(sys))
+    @test status == IOM.ModelBuildStatus.FAILED
+    @test occursin(
+        "get_schedule_owners(sys, status_name)",
+        log,
+    )
+    status, _ = build(
+        POM.topology_schedule_components(
+            sys,
+            get_schedule_owners(sys, "available"),
+            get_schedule_owners(sys, "tie_status"),
+        ),
+    )
+    @test status == IOM.ModelBuildStatus.BUILT
+end

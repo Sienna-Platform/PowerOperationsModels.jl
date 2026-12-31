@@ -31,49 +31,6 @@ initialization_formulation(
     ::IOM.AbstractOptimizationModel,
 ) = MaxInterfaceFlow
 
-# `add_parameters!` errors on a service without the time series, so filter first.
-function _add_interface_limit_parameters!(
-    container::OptimizationContainer,
-    ::Type{P},
-    interfaces::Vector{T},
-    model::ServiceModel{T, MaxInterfaceFlow},
-) where {P <: TimeSeriesParameter, T <: PSY.TransmissionInterface}
-    ts_names = get_time_series_names(model)
-    haskey(ts_names, P) || return
-    ts_type = get_default_time_series_type(container)
-    with_ts = filter(d -> _has_interface_limit_series(d, ts_type, ts_names[P]), interfaces)
-    isempty(with_ts) || add_parameters!(container, P, with_ts, model)
-    return
-end
-
-# A limit series of another type would otherwise fall back to the static limit silently.
-function _has_interface_limit_series(
-    interface::PSY.TransmissionInterface,
-    ts_type::Type{<:IS.TimeSeriesData},
-    ts_name::String,
-)
-    PSY.has_time_series(interface, ts_type, ts_name) && return true
-    metadata = IS.list_time_series_metadata(interface; name = ts_name)
-    isempty(metadata) && return false
-    found = join(unique(nameof.(IS.get_time_series_type.(metadata))), ", ")
-    throw(
-        IS.ConflictingInputsError(
-            "TransmissionInterface $(PSY.get_name(interface)) carries a $(ts_name) time \
-            series as $(found), but this model reads $(nameof(ts_type)).",
-        ),
-    )
-end
-
-function _has_interface_limit_parameter(
-    container::OptimizationContainer,
-    ::Type{P},
-    ::Type{T},
-    name::String,
-) where {P <: TimeSeriesParameter, T <: PSY.TransmissionInterface}
-    has_container_key(container, P, T) || return false
-    return name in axes(get_multiplier_array(get_parameter(container, P, T)), 1)
-end
-
 function add_constraints!(
     container::OptimizationContainer,
     ::Type{InterfaceFlowLimit},
@@ -97,7 +54,7 @@ function add_constraints!(
     int_name = PSY.get_name(interface)
     min_flow, max_flow = PSY.get_active_power_flow_limits(interface, u"SU")
     jump_model = get_jump_model(container)
-    if _has_interface_limit_parameter(container, MaxInterfaceFlowLimitParameter, T, int_name)
+    if int_name in get_parameter_component_names(container, MaxInterfaceFlowLimitParameter, T)
         param_container = get_parameter(container, MaxInterfaceFlowLimitParameter, T)
         param = get_parameter_column_refs(param_container, int_name)
         mult = get_multiplier_array(param_container)
@@ -113,7 +70,7 @@ function add_constraints!(
                 JuMP.@constraint(jump_model, expr[int_name, t] <= max_flow)
         end
     end
-    if _has_interface_limit_parameter(container, MinInterfaceFlowLimitParameter, T, int_name)
+    if int_name in get_parameter_component_names(container, MinInterfaceFlowLimitParameter, T)
         param_container = get_parameter(container, MinInterfaceFlowLimitParameter, T)
         param = get_parameter_column_refs(param_container, int_name)
         mult = get_multiplier_array(param_container)

@@ -15,113 +15,36 @@ function _add_net_interchange_parameters!(
     sys::PSY.System,
     network_model::NetworkModel{<:Union{AreaBalanceNetwork, AreaPTDFNetwork}},
 )
-    ts_type = get_default_time_series_type(container)
-    areas = filter(
-        a -> _has_net_interchange_series(a, ts_type),
+    should_add_parameter(
+        container,
+        ParameterKey(ScheduledNetInterchangeParameter, PSY.Area),
+    ) || return
+    series = find_series(
+        container,
         collect(get_available_components(network_model, PSY.Area, sys)),
+        SCHEDULED_NET_INTERCHANGE_TS_NAME,
     )
-    isempty(areas) && return
-    _add_net_interchange_series_parameter!(container, areas, ts_type)
+    # An area has no formulation.
+    factors = Float64[
+        time_series_unit_factor(
+            ScheduledNetInterchangeParameter,
+            get_owner(s),
+            Nothing,
+            get_metadata(s),
+        ) for s in series
+    ]
+    add_time_series_parameters!(
+        container,
+        ScheduledNetInterchangeParameter,
+        PSY.Area,
+        series,
+        factors,
+    )
     return
-end
-
-# A schedule series of another type would otherwise fall back to the fixed field silently.
-function _has_net_interchange_series(
-    area::PSY.Area,
-    ts_type::Type{<:IS.TimeSeriesData},
-)
-    ts_name = SCHEDULED_NET_INTERCHANGE_TS_NAME
-    PSY.has_time_series(area, ts_type, ts_name) && return true
-    metadata = IS.list_time_series_metadata(area; name = ts_name)
-    isempty(metadata) && return false
-    found = join(unique(nameof.(IS.get_time_series_type.(metadata))), ", ")
-    throw(
-        IS.ConflictingInputsError(
-            "Area $(PSY.get_name(area)) carries a $(ts_name) time series as $(found), \
-            but this model reads $(nameof(ts_type)).",
-        ),
-    )
 end
 
 time_series_quantity(::Type{ScheduledNetInterchangeParameter}, ::PSY.Area, ::Type) =
     :ActivePower
-
-function _add_net_interchange_series_parameter!(
-    container::OptimizationContainer,
-    areas::Vector{PSY.Area},
-    ::Type{V},
-) where {V <: Union{PSY.AbstractDeterministic, PSY.StaticTimeSeries}}
-    time_steps = get_time_steps(container)
-    ts_name = SCHEDULED_NET_INTERCHANGE_TS_NAME
-    model_interval = get_interval(get_settings(container))
-    model_resolution = get_resolution(get_settings(container))
-    ts_hashes_by_id = IS.get_time_series_hashes(
-        areas,
-        V,
-        ts_name;
-        resolution = _to_is_resolution(model_resolution),
-        interval = _to_is_interval(model_interval),
-    )
-    area_names = String[]
-    area_ts_hashes = Dict{String, String}()
-    initial_values = Dict{String, AbstractArray}()
-    for area in areas
-        name = PSY.get_name(area)
-        if !haskey(ts_hashes_by_id, IS.get_id(area))
-            error(
-                "Time series $(V):$(ts_name) for Area $name does not " *
-                "match resolution=$model_resolution interval=$model_interval.",
-            )
-        end
-        ts_hash = ts_hashes_by_id[IS.get_id(area)]
-        push!(area_names, name)
-        area_ts_hashes[name] = ts_hash
-        if !haskey(initial_values, ts_hash)
-            initial_values[ts_hash] = IOM.get_time_series_initial_values!(
-                container,
-                V,
-                area,
-                ts_name;
-                interval = model_interval,
-                resolution = model_resolution,
-            )
-        end
-    end
-
-    param_container = add_time_series_parameter_container!(
-        container,
-        ScheduledNetInterchangeParameter,
-        PSY.Area,
-        V,
-        ts_name,
-        collect(keys(initial_values)),
-        area_names,
-        (),
-        time_steps,
-    )
-    jump_model = get_jump_model(container)
-    parent_param = IOM.get_parameter_array_data(param_container)
-    param_instance = ScheduledNetInterchangeParameter()
-    for (i, (_, raw_ts_vals)) in enumerate(initial_values)
-        ts_vals = IOM.unwrap_for_param.((param_instance,), raw_ts_vals, ((),))
-        _set_parameter_series!(parent_param, jump_model, ts_vals, i, time_steps)
-    end
-    parent_mult = IOM.get_multiplier_array_data(param_container)
-    for (i, area) in enumerate(areas)
-        name = PSY.get_name(area)
-        md = get_model_series_metadata(container, area, V, ts_name)
-        # An area has no formulation.
-        factor =
-            time_series_unit_factor(ScheduledNetInterchangeParameter, area, Nothing, md)
-        IOM._set_multiplier_at!(parent_mult, factor, i)
-        IOM.add_component_name!(
-            IOM.get_attributes(param_container),
-            name,
-            area_ts_hashes[name],
-        )
-    end
-    return
-end
 
 # ---- Model stage: constraint ----
 
@@ -178,7 +101,8 @@ function _net_interchange_constraint(
     t::Int,
 )
     name = PSY.get_name(area)
-    if _has_net_interchange_series_parameter(container, name)
+    if name in
+       get_parameter_component_names(container, ScheduledNetInterchangeParameter, PSY.Area)
         param_container =
             get_parameter(container, ScheduledNetInterchangeParameter, PSY.Area)
         param = get_parameter_column_refs(param_container, name)
@@ -191,22 +115,16 @@ function _net_interchange_constraint(
     )
 end
 
-function _has_net_interchange_series_parameter(
-    container::OptimizationContainer,
-    name::String,
-)
-    has_container_key(container, ScheduledNetInterchangeParameter, PSY.Area) ||
-        return false
-    param_container = get_parameter(container, ScheduledNetInterchangeParameter, PSY.Area)
-    return name in axes(get_multiplier_array(param_container), 1)
-end
-
 _has_fixed_net_interchange(area::PSY.Area) =
     !isnothing(PSY.get_scheduled_net_interchange(area, u"SU"))
 
 function _has_net_interchange_schedule(container::OptimizationContainer, area::PSY.Area)
-    return _has_net_interchange_series_parameter(container, PSY.get_name(area)) ||
-           _has_fixed_net_interchange(area)
+    return PSY.get_name(area) in
+           get_parameter_component_names(
+        container,
+        ScheduledNetInterchangeParameter,
+        PSY.Area,
+    ) || _has_fixed_net_interchange(area)
 end
 
 # Area name => [(AreaInterchange name, sign)]. The sign is +1 where the area is the

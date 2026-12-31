@@ -27,6 +27,13 @@ end
 _add_factor_matrix!(sys, location, labels, columns; kwargs...) =
     PSY.add_time_series!(sys, location, _factor_matrix(sys, labels, columns; kwargs...))
 
+# The tests add zones after the build, so the cache must not hold older rows.
+function _bus_labels(container, sys, zone)
+    empty!(IOM.get_time_series_reader_cache(container))
+    series = only(IOM.find_series(container, [zone], POM.DISTRIBUTION_FACTOR_TS_NAME))
+    return POM._factor_bus_labels(series, POM._buses_by_number(sys))
+end
+
 # The zonal load as a fraction of the zone's peak, one value per step. The series stores
 # the fraction times the peak in MW.
 _zone_load_fraction(horizon) = [0.3 + 0.1 * (t % 4) for t in 1:horizon]
@@ -207,11 +214,7 @@ end
     PSY.add_component!(sys, zone)
     PSY.set_load_zone!(buses[3], zone)
     _add_factor_matrix!(sys, zone, PSY.get_number.(buses[3:4]), [0.5, 0.5])
-    @test_throws ArgumentError POM._factor_bus_labels(
-        container,
-        zone,
-        POM._buses_by_number(sys),
-    )
+    @test_throws ArgumentError _bus_labels(container, sys, zone)
 end
 
 @testset "Factor series must be one [time step, bus] matrix" begin
@@ -228,11 +231,7 @@ end
     )
     PSY.add_component!(sys, zone2)
     _add_factor_matrix!(sys, zone2, ["a", "b"], [0.5, 0.5])
-    @test_throws ArgumentError POM._factor_bus_labels(
-        container,
-        zone2,
-        POM._buses_by_number(sys),
-    )
+    @test_throws ArgumentError _bus_labels(container, sys, zone2)
     zone3 = PSY.LoadZone(;
         name = "LZ_NODE",
         peak_active_power = 1.0,
@@ -241,21 +240,13 @@ end
     )
     PSY.add_component!(sys, zone3)
     _add_factor_matrix!(sys, zone3, [n1, n2], [0.5, 0.5]; axis = "node")
-    @test_throws ArgumentError POM._factor_bus_labels(
-        container,
-        zone3,
-        POM._buses_by_number(sys),
-    )
+    @test_throws ArgumentError _bus_labels(container, sys, zone3)
     # A second series on the same zone is ambiguous.
     PSY.add_time_series!(
         sys, zone, _factor_matrix(sys, [n1, n2], [0.1, 0.9]);
         features = Dict("year" => 2030),
     )
-    @test_throws ArgumentError POM._factor_bus_labels(
-        container,
-        zone,
-        POM._buses_by_number(sys),
-    )
+    @test_throws ArgumentError _bus_labels(container, sys, zone)
 end
 
 @testset "A factor window at another resolution is an error" begin
@@ -271,11 +262,8 @@ end
     _add_factor_matrix!(
         sys, zone2, PSY.get_number.(zone_buses), [0.5, 0.5]; resolution = Minute(30),
     )
-    @test_throws IS.ConflictingInputsError POM._factor_bus_labels(
-        container,
-        zone2,
-        POM._buses_by_number(sys),
-    )
+    empty!(IOM.get_time_series_reader_cache(container))
+    @test_throws IS.ConflictingInputsError _bus_labels(container, sys, zone2)
 end
 
 @testset "A same-name factor series of another resolution is not the model's series" begin
@@ -286,10 +274,8 @@ end
         sys, zone, _factor_matrix(sys, numbers, [0.1, 0.9]; resolution = Minute(30));
         features = Dict("year" => 2030),
     )
-    ts_type = POM.get_default_time_series_type(container)
-    @test POM.has_distribution_factors(container, zone, ts_type)
-    @test POM._factor_bus_labels(container, zone, POM._buses_by_number(sys)) ==
-          sort(numbers)
+    empty!(IOM.get_time_series_reader_cache(container))
+    @test _bus_labels(container, sys, zone) == sort(numbers)
 end
 
 # `_build_zone_system` plus bus 99, a zone member on a radial line from the zone's first bus;
@@ -662,14 +648,14 @@ end
 
 @testset "A non-Bool attribute value is an error" begin
     sys, _, _ = _build_zone_system()
-    log = _build_failure_log(
-        sys,
+    template = get_thermal_dispatch_template_network(
         NetworkModel(
             PTDFNetwork;
             attributes = Dict{String, Any}("load_zone_distribution" => "true"),
         ),
     )
-    @test occursin("must be a Bool", log)
+    @test_throws "must be a Bool" _build_model!(
+        DecisionModel(template, sys; optimizer = HiGHS_optimizer))
 end
 
 @testset "CopperPlate: a zone that spans subnetworks is an error" begin
@@ -777,29 +763,28 @@ end
 end
 
 @testset "A factor series of another time series type is rejected" begin
-    # Attached as a SingleTimeSeries only, which the DecisionModel does not read.
+    # Attached as a NonSequentialTimeSeries only, which the DecisionModel does not read.
     sys, zone, zone_buses = _build_zone_system(; with_factors = false)
     forecast = _load_forecast(sys)
+    first_stamp = first(keys(PSY.get_data(forecast)))
+    stamps = range(first_stamp; step = PSY.get_resolution(forecast), length = 48)
     PSY.add_time_series!(
         sys,
         zone,
-        PSY.SingleTimeSeries(
+        PSY.NonSequentialTimeSeries(
             POM.DISTRIBUTION_FACTOR_TS_NAME,
-            first(keys(PSY.get_data(forecast))),
-            PSY.get_resolution(forecast),
-            repeat([0.6 0.4], 48, 1);
-            value_axes = [IS.TimeSeriesAxis("bus", PSY.get_number.(zone_buses))],
+            TimeArray(collect(stamps), fill(0.5, 48)),
         ),
     )
     template = get_thermal_dispatch_template_network(
         NetworkModel(PTDFNetwork; attributes = LZ_ATTRIBUTES),
     )
-    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
-    @test_throws IS.ConflictingInputsError POM.validate_template(model)
+    @test_throws IS.ConflictingInputsError _build_model!(
+        DecisionModel(template, sys; optimizer = HiGHS_optimizer))
 end
 
 @testset "A zonal load of another time series type is rejected" begin
-    # The DecisionModel reads forecasts; the zone's load exists only as a static series.
+    # The zone's load is only a NonSequentialTimeSeries, which the DecisionModel does not read.
     sys, zone, _ = _build_zone_system(; with_factors = false)
     forecast = _load_forecast(sys)
     PSY.remove_time_series!(sys, PSY.Deterministic, zone, POM.LOAD_ZONE_LOAD_TS_NAME)
@@ -807,16 +792,15 @@ end
     stamps = range(first_stamp; step = PSY.get_resolution(forecast), length = 48)
     PSY.add_time_series!(
         sys, zone,
-        PSY.SingleTimeSeries(;
-            name = POM.LOAD_ZONE_LOAD_TS_NAME,
-            data = TimeArray(collect(stamps), fill(0.5, 48)),
+        PSY.NonSequentialTimeSeries(
+            POM.LOAD_ZONE_LOAD_TS_NAME, TimeArray(collect(stamps), fill(0.5, 48)),
         ),
     )
     template = get_thermal_dispatch_template_network(
         NetworkModel(PTDFNetwork; attributes = LZ_ATTRIBUTES),
     )
-    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
-    @test_throws IS.ConflictingInputsError POM.validate_template(model)
+    @test_throws IS.ConflictingInputsError _build_model!(
+        DecisionModel(template, sys; optimizer = HiGHS_optimizer))
 end
 
 # c_sys5_uc with static series only, and the zone "LZ1" with a static load and 0.6/0.4
@@ -886,4 +870,51 @@ end
         @test JuMP.constant(nodal[LZ_ATTRIBUTES][n, 1]) -
               JuMP.constant(nodal[Dict{String, Any}()][n, 1]) ≈ -factor * peak * 0.5
     end
+end
+
+@testset "A zone load conflict after the constructor fails the build until removed" begin
+    sys, zone, _ = _build_zone_system()
+    template = get_thermal_dispatch_template_network(
+        NetworkModel(PTDFNetwork; attributes = LZ_ATTRIBUTES),
+    )
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer)
+    status() = build!(
+        model;
+        output_dir = mktempdir(; cleanup = true),
+        console_level = Logging.AboveMaxLevel,
+    )
+    start = first(PSY.get_forecast_initial_times(sys))
+    stamps = collect(range(start; step = Hour(1), length = 48))
+    PSY.add_time_series!(
+        sys,
+        zone,
+        PSY.SingleTimeSeries(;
+            name = POM.LOAD_ZONE_LOAD_TS_NAME,
+            data = TimeArray(stamps, ones(48)),
+            PSB.natural_units("active_power", "MW")...,
+        ),
+    )
+    @test status() == IOM.ModelBuildStatus.FAILED
+    PSY.remove_time_series!(
+        sys, PSY.SingleTimeSeries, zone, POM.LOAD_ZONE_LOAD_TS_NAME)
+    @test status() == IOM.ModelBuildStatus.BUILT
+    @test status() == IOM.ModelBuildStatus.BUILT
+end
+
+@testset "A factor series that the network does not need does not stop the build" begin
+    sys, zone, zone_buses = _build_zone_system()
+    stamps = collect(
+        range(
+            first(keys(PSY.get_data(_load_forecast(sys))));
+            step = Hour(1), length = 48),
+    )
+    # The forecast and the static series have one name.
+    PSY.add_time_series!(
+        sys,
+        zone,
+        PSY.SingleTimeSeries(
+            POM.DISTRIBUTION_FACTOR_TS_NAME, TimeArray(stamps, fill(0.5, 48))),
+    )
+    _build_lz_model(
+        sys, NetworkModel(CopperPlateNetwork; attributes = LZ_ATTRIBUTES))
 end

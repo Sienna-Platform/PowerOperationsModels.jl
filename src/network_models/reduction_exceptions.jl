@@ -143,10 +143,11 @@ function _pin_distribution_factor_buses!(
 )
     has_load_zone_distribution(network_model) || return
     _removes_buses_unmapped(get_network_source(network_model)) || return
+    loaded = get_series_owner_ids(sys, LOAD_ZONE_LOAD_TS_NAME)
     for zone in PSY.get_components(
         PSY.LoadZone, sys; subsystem_name = get_subsystem(network_model),
     )
-        PSY.has_time_series(zone, LOAD_ZONE_LOAD_TS_NAME) || continue
+        IS.get_id(zone) in loaded || continue
         members = get_member_buses(sys, zone)
         if length(members) == 1
             push!(buses, PSY.get_number(only(members)))
@@ -158,13 +159,6 @@ function _pin_distribution_factor_buses!(
         end
     end
     return
-end
-
-# The model names its rating series, so a series of that name on a device is the rating
-# series, whatever its time series type. The container, which fixes the type, does not
-# exist yet when the network reduction runs.
-function _has_rating_time_series(device::PSY.Component, ts_name::AbstractString)
-    return PSY.has_time_series(device, ts_name)
 end
 
 # A branch carrying a rating time series pins both its endpoints, so the
@@ -193,9 +187,11 @@ function _pin_time_series_branch_buses!(
     )
         haskey(ts_names, P) || continue
         _time_series_enforced(P, m) || continue
-        ts_name = ts_names[P]
+        # The model names its rating series, so a series of that name on a device is the
+        # rating series, whatever its type.
+        rated = get_series_owner_ids(sys, ts_names[P])
         for branch in PSY.get_available_components(T, sys)
-            _has_rating_time_series(branch, ts_name) || continue
+            IS.get_id(branch) in rated || continue
             _push_component_buses!(buses, branch)
         end
     end

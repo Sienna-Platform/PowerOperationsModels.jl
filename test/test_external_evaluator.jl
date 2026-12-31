@@ -216,7 +216,6 @@ end
         container,
         get_template(model),
         get_system(model),
-        IOM.get_schedule_catalog!(model),
     )
     IOM.solve_model!(model)
     @test IOM.get_run_status(model) == RunStatus.SUCCESSFULLY_FINALIZED

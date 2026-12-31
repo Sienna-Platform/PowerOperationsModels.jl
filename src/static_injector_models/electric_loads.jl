@@ -56,11 +56,12 @@ get_variable_lower_bound(::Type{ActivePowerVariable}, d::PSY.ControllableLoad, :
 
 # The variable is fixed at zero, so the semicontinuous row `P >= lb * on` must use zero too.
 function _semicontinuous_lower_bound(
+    container::OptimizationContainer,
     ::Type{ActivePowerVariable},
     d::PSY.ControllableLoad,
     ::Type{PowerLoadDispatch},
 )
-    if _is_costless_offer(d, PSY.get_operation_cost(d))
+    if _is_costless_offer(container, d, PSY.get_operation_cost(d))
         return 0.0
     end
     return _static_min_active_power(d)
@@ -75,7 +76,7 @@ function _validate_load_minimum_below_forecast(
     forecast = IOM.calculate_parameter_values(
         IOM.get_parameter(container, ActivePowerTimeSeriesParameter, L),
     )
-    priced, _ = _partition_by_dispatch_basis(devices)
+    priced, _ = _partition_by_dispatch_basis(container, devices)
     # A load without the forecast series has no forecast upper bound to conflict with.
     with_forecast = Set(axes(forecast, 1))
     for d in priced
@@ -452,6 +453,10 @@ end
 
 # `ActivePowerRangeExpressionLB` (= P - Σ r_up) >= min: an up award cannot take the load
 # below its minimum. Reached only when the load carries a reserve service.
+#
+# An unoffered load ignores `min` everywhere. Its power variable is fixed at 0 and its
+# up-reserve sheds from the full `max_active_power`. An event-covered load has a
+# status-gated floor instead (see `_add_outage_load_floor!`).
 function add_constraints!(
     container::OptimizationContainer,
     T::Type{ActivePowerVariableLimitsConstraint},
@@ -460,7 +465,16 @@ function add_constraints!(
     model::DeviceModel{V, W},
     ::NetworkModel{X},
 ) where {V <: PSY.ControllableLoad, W <: PowerLoadDispatch, X <: AbstractNetworkFormulation}
-    add_range_constraints!(container, T, U, devices, model, X)
+    _, unoffered = _partition_by_dispatch_basis(container, devices)
+    unoffered_names = Set(PSY.get_name.(unoffered))
+    function get_limits(d)
+        limits = get_min_max_bounds(d, T, W)
+        if PSY.get_name(d) in unoffered_names || _is_event_covered(model, d)
+            limits = (min = 0.0, max = limits.max)
+        end
+        return _static_limit_values(container, limits)
+    end
+    add_range_constraints!(container, T, U, devices, model, X; get_limits = get_limits)
     return
 end
 
@@ -470,22 +484,6 @@ get_min_max_bounds(
     ::Type{ActivePowerVariableLimitsConstraint},
     ::Type{PowerLoadDispatch},
 ) = (min = _static_min_active_power(d), max = PSY.get_max_active_power(d, u"SU"))
-
-# An unoffered load ignores `min` everywhere. Its power variable is fixed at 0 and its
-# up-reserve sheds from the full `max_active_power`. An event-covered load has a
-# status-gated floor instead (see `_add_outage_load_floor!`).
-function IOM.get_min_max_bound_values(
-    container::OptimizationContainer,
-    ::Type{ActivePowerVariableLimitsConstraint},
-    d::V,
-    model::DeviceModel{V, PowerLoadDispatch},
-) where {V <: PSY.ControllableLoad}
-    limits = get_min_max_bounds(d, ActivePowerVariableLimitsConstraint, PowerLoadDispatch)
-    if _is_costless_offer(d, PSY.get_operation_cost(d)) || _is_event_covered(model, d)
-        limits = (min = 0.0, max = limits.max)
-    end
-    return _static_limit_values(container, limits)
-end
 
 # `P + Σ r_down <= forecast`: down awards consume forecast headroom.
 function add_constraints!(
@@ -553,7 +551,7 @@ function add_constraints!(
     X <: AbstractNetworkFormulation,
 }
     if has_service_model(model)
-        priced, unoffered = _partition_by_dispatch_basis(devices)
+        priced, unoffered = _partition_by_dispatch_basis(container, devices)
         if !isempty(priced)
             _add_interruption_gate!(
                 container,
@@ -812,43 +810,31 @@ end
 # curves are trivial. A time-series curve is trivial if its series is inert in all windows. A
 # `fixed` cost is not an offer: it prices `OnVariable`.
 const _ZERO_COST_CURVE = zero(PSY.CostCurve)
-_is_costless_offer(::PSY.Component, cost::PSY.LoadCost) =
+_is_costless_offer(::OptimizationContainer, ::PSY.Component, cost::PSY.LoadCost) =
     PSY.get_variable_operation_cost(cost) == _ZERO_COST_CURVE
-function _is_costless_offer(d::PSY.Component, cost::MBC_TYPES)
-    return !_has_offer_in_any_window(d, get_input_offer_curves(cost)) &&
-           !_has_offer_in_any_window(d, get_output_offer_curves(cost))
-end
-_is_costless_offer(::PSY.Component, ::PSY.OperationalCost) = false
-
-_has_offer_in_any_window(::PSY.Component, curve) = IOM.is_nontrivial_curve(curve)
-
-# The pin holds for the full simulation, so a real bid in any later window makes the side an
-# offer. `!iszero` keeps a NaN-first curve as an offer, so the IOM build check rejects it.
-function _has_offer_in_any_window(
+function _is_costless_offer(
+    container::OptimizationContainer,
     d::PSY.Component,
-    curve::PSY.CostCurve{<:IS.TimeSeriesPiecewiseIncrementalCurve},
+    cost::MBC_TYPES,
 )
-    IOM.is_nontrivial_curve(curve) || return false
-    forecast = IS.get_time_series(d, IS.get_time_series_key(curve))
-    for it in IS.get_initial_times(forecast),
-        fd in IS.get_time_series_values(d, forecast; start_time = it)
-
-        x = IS.get_x_coords(fd)
-        if !iszero(last(x) - first(x))
-            return true
-        end
-    end
-    return false
+    # The pin holds for the full simulation, so a real bid in any later window makes the
+    # side an offer.
+    return !has_nontrivial_window(container, d, get_input_offer_curves(cost)) &&
+           !has_nontrivial_window(container, d, get_output_offer_curves(cost))
 end
+_is_costless_offer(::OptimizationContainer, ::PSY.Component, ::PSY.OperationalCost) = false
 
 """
 Split controllable loads into priced and unoffered loads.
 """
-function _partition_by_dispatch_basis(devices::Vector{L}) where {L}
+function _partition_by_dispatch_basis(
+    container::OptimizationContainer,
+    devices::Vector{L},
+) where {L}
     priced = L[]
     unoffered = L[]
     for d in devices
-        if _is_costless_offer(d, PSY.get_operation_cost(d))
+        if _is_costless_offer(container, d, PSY.get_operation_cost(d))
             push!(unoffered, d)
         else
             push!(priced, d)
@@ -865,7 +851,7 @@ function pin_unoffered_loads!(
     devices::Vector{L},
     ::Type{<:Union{PowerLoadDispatch, PowerLoadInterruption}},
 ) where {L <: PSY.ControllableLoad}
-    _, unoffered = _partition_by_dispatch_basis(devices)
+    _, unoffered = _partition_by_dispatch_basis(container, devices)
     variable = get_variable(container, ActivePowerVariable, L)
     for d in unoffered, t in get_time_steps(container)
         JuMP.fix(variable[PSY.get_name(d), t], 0.0; force = true)
@@ -985,10 +971,9 @@ function add_unoffered_up_reserve_constraints!(
     model::DeviceModel{L, <:AbstractControllablePowerLoadFormulation},
 ) where {L <: PSY.ControllableLoad}
     haskey(get_time_series_names(model), ActivePowerTimeSeriesParameter) || return
-    _, unoffered = _partition_by_dispatch_basis(devices)
-    ts_name = get_time_series_names(model)[ActivePowerTimeSeriesParameter]
-    ts_type = get_default_time_series_type(container)
-    forecasted = [d for d in unoffered if IS.has_time_series(d, ts_type, ts_name)]
+    _, unoffered = _partition_by_dispatch_basis(container, devices)
+    names = get_parameter_component_names(container, ActivePowerTimeSeriesParameter, L)
+    forecasted = filter(d -> PSY.get_name(d) in names, unoffered)
     param_container = get_parameter(container, ActivePowerTimeSeriesParameter, L)
     mult = get_multiplier_array(param_container)
     columns = Dict(
@@ -1011,7 +996,7 @@ function add_unoffered_outage_reserve_constraints!(
     container::OptimizationContainer,
     devices_with_attributes::Vector{L},
 ) where {L <: PSY.ControllableLoad}
-    _, unoffered = _partition_by_dispatch_basis(devices_with_attributes)
+    _, unoffered = _partition_by_dispatch_basis(container, devices_with_attributes)
     status = get_parameter_array(container, AvailableStatusParameter, L)
     _add_unoffered_up_reserve_bound!(
         container,
@@ -1037,7 +1022,7 @@ function add_reserve_range_expressions!(
     for T in (ActivePowerRangeExpressionLB, ActivePowerRangeExpressionUB)
         add_expressions!(container, T, devices, model)
     end
-    priced, unoffered = _partition_by_dispatch_basis(devices)
+    priced, unoffered = _partition_by_dispatch_basis(container, devices)
     _validate_unoffered_no_reserve_down(model, unoffered)
     for T in (ActivePowerRangeExpressionLB, ActivePowerRangeExpressionUB)
         add_to_expression!(container, T, ActivePowerVariable, priced, model, network_model)
@@ -1054,7 +1039,7 @@ function add_to_objective_function!(
     ::DeviceModel{T, U},
     ::Type{<:AbstractNetworkFormulation},
 ) where {T <: PSY.ControllableLoad, U <: PowerLoadDispatch}
-    priced, _ = _partition_by_dispatch_basis(devices)
+    priced, _ = _partition_by_dispatch_basis(container, devices)
     add_variable_cost!(container, ActivePowerVariable, priced, U)
     return
 end
@@ -1065,7 +1050,7 @@ function add_to_objective_function!(
     ::DeviceModel{T, U},
     ::Type{<:AbstractNetworkFormulation},
 ) where {T <: PSY.ControllableLoad, U <: PowerLoadInterruption}
-    priced, _ = _partition_by_dispatch_basis(devices)
+    priced, _ = _partition_by_dispatch_basis(container, devices)
     add_variable_cost!(container, ActivePowerVariable, priced, U)
     add_proportional_cost!(container, OnVariable, devices, U)
     return

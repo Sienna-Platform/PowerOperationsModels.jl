@@ -1346,6 +1346,25 @@ end
     _assert_unoffered_load_pinned(sys)
 end
 
+# A container of a decision model with one window at `start`.
+function _offer_container(sys, start)
+    settings = IOM.Settings(sys; horizon = Hour(1), resolution = Hour(1))
+    time_series = IOM.ModelTimeSeries{IOM.DecisionSeriesType}(
+        IS.ForecastParameters(;
+            horizon = Hour(1),
+            initial_timestamp = start,
+            interval = Hour(1),
+            count = 1,
+            resolution = Hour(1),
+        ),
+    )
+    container = IOM.OptimizationContainer(
+        settings, JuMP.Model(), time_series; POM._system_kwargs(sys)...)
+    IOM.set_initial_time!(IOM.get_settings(container), start)
+    IOM.set_system!(IOM.get_time_series_reader_cache(container), sys)
+    return container
+end
+
 @testset "Time-series market-bid load inert only in the first window stays priced" begin
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_il"; add_reserves = true))
     il = get_component(PSY.InterruptiblePowerLoad, sys, _IL_NAME)
@@ -1366,7 +1385,73 @@ end
         il,
         to_market_bid_ts_cost(sys, il, mbc; new_decremental_offer_curves = curve),
     )
-    @test !POM._is_costless_offer(il, PSY.get_operation_cost(il))
+    container = _offer_container(sys, DateTime("2024-01-01T00:00:00"))
+    @test !POM._is_costless_offer(container, il, PSY.get_operation_cost(il))
+end
+
+@testset "Static market bid that is nonzero only before the model grid is pinned" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_il"; add_reserves = true))
+    il = get_component(PSY.InterruptiblePowerLoad, sys, _IL_NAME)
+    mbc = MarketBidCost()
+    set_operation_cost!(il, mbc)
+    first_step = first(PSY.get_forecast_initial_times(sys))
+    stamps = collect(range(first_step - Hour(5); step = Hour(1), length = 77))
+    bids = fill(PiecewiseStepData([0.0, 0.0], [0.0]), length(stamps))
+    bids[1:5] .= Ref(PiecewiseStepData([0.0, 1.0], [30.0]))
+    series = SingleTimeSeries("decremental_offer_curves", TimeArray(stamps, bids))
+    curve = make_market_bid_ts_curve(add_time_series!(sys, il, series))
+    set_operation_cost!(
+        il,
+        to_market_bid_ts_cost(sys, il, mbc; new_decremental_offer_curves = curve),
+    )
+    cost = PSY.get_operation_cost(il)
+    costless(start) = POM._is_costless_offer(_offer_container(sys, start), il, cost)
+    @test !costless(first_step - Hour(1))
+    # A series with no step at or after the first model time is an error.
+    @test costless(last(stamps))
+    err = @test_throws IS.ConflictingInputsError costless(last(stamps) + Hour(1))
+    @test occursin("\"decremental_offer_curves\" of InterruptiblePowerLoad", err.value.msg)
+    _assert_unoffered_load_pinned(sys)
+end
+
+@testset "Reserve offers at two forecast intervals on one System" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true))
+    reserve = get_component(OnlineReserve{ReserveUp}, sys, "Reserve1")
+    g = first(
+        d for d in get_components(ThermalStandard, sys) if reserve in PSY.get_services(d)
+    )
+    set_operation_cost!(
+        g,
+        MarketBidCost(;
+            minimum_energy_offer = LinearCurve(0.0),
+            start_up = (hot = 0.0, warm = 0.0, cold = 0.0),
+            shut_down = LinearCurve(0.0),
+            incremental_offer_curves = make_market_bid_curve(
+                [0.0, PSY.get_max_active_power(g, u"NU")], [20.0], 0.0;
+                power_units = IS.NaturalUnit()),
+        ),
+    )
+    add_two_window_reserve_offer!(sys, reserve, g)
+    offers = fill(IS.PiecewiseStepData([0.0, 100.0], [10.0]), 24)
+    start = DateTime("2024-01-01T00:00:00")
+    PSY.add_time_series!(
+        sys,
+        g,
+        Deterministic(
+            PSY.get_name(reserve),
+            Dict(start + Hour(12 * k) => offers for k in 0:2),
+            Hour(1),
+        ),
+    )
+    template = get_thermal_dispatch_template_network()
+    set_service_model!(
+        template,
+        ServiceModel(OnlineReserve{ReserveUp}, RangeReserve; use_slacks = true),
+    )
+    model = DecisionModel(
+        template, sys; optimizer = HiGHS_optimizer, interval = Hour(24))
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          IOM.ModelBuildStatus.BUILT
 end
 
 @testset "Co-provision: two up-services share one shed headroom" begin

@@ -197,7 +197,6 @@ import InfrastructureOptimizationModels:
     set_device_model!,
     set_service_model!,
     finalize_template!,
-    validate_time_series!,
     validate_template,
     DecisionModel,
     EmulationModel,
@@ -205,6 +204,20 @@ import InfrastructureOptimizationModels:
     set_model!
 
 using InfrastructureOptimizationModels # TODO: use explicit imports.
+
+# IOM functions that POM calls but does not export.
+import InfrastructureOptimizationModels:
+    get_series_owner_ids,
+    get_series_owners,
+    get_max_tranches,
+    ModelSeries,
+    get_owner,
+    get_metadata,
+    find_series,
+    find_stored_series,
+    find_series_by_key,
+    require_series,
+    get_parameter_component_names
 
 # Cost expression and parameter types are imported explicitly so re-exports below are detected as
 # defined bindings in POM (Aqua.test_undefined_exports requirement).
@@ -294,7 +307,6 @@ include("common_models/converter_control.jl")
 
 # Market bid cost plumbing (PSY orchestration moved out of IOM). Must be included
 # before device-specific files that reference MBC_TYPES / IEC_TYPES.
-include("core/iom_psy_bridges.jl")
 include("common_models/market_bid_plumbing.jl")
 
 include("event_models/event_arguments.jl")
@@ -440,6 +452,7 @@ export DecisionModel
 export EmulationModel
 export PowerOperationsProblemTemplate
 export get_distribution_factors
+export get_schedule_owners
 export InitialCondition
 export AbstractPowerOperationProblem
 export AbstractPowerDecisionProblem
@@ -531,7 +544,6 @@ export set_network_model!
 export get_network_formulation
 export get_hvdc_network_model
 export set_hvdc_network_model!
-export validate_time_series!
 export init_optimization_container!
 export get_network_model
 export get_value
@@ -1086,6 +1098,7 @@ export PostContingencyTotalDeployment
 #################################################################################
 export ActivePowerTimeSeriesParameter
 export ReserveOfferLinkParameter
+export get_cost_series_key
 export ActivePowerOutTimeSeriesParameter
 export ActivePowerInTimeSeriesParameter
 export ReactivePowerTimeSeriesParameter

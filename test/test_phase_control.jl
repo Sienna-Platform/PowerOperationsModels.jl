@@ -370,7 +370,6 @@ end
         container,
         IOM.get_template(model),
         IOM.get_system(model),
-        IOM.get_schedule_catalog!(model),
     )
 
     alpha = IOM.get_variable(container, PhaseShifterAngle, T)

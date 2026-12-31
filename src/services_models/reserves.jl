@@ -254,22 +254,6 @@ function _sum_service_reserves!(
 end
 
 ################################## Reserve Requirement Constraint ##########################
-# The non-recurrent build reads the series directly, so it converts it with the same factor
-# the recurrent build stores in the parameter multiplier.
-function _requirement_series_factor(
-    container::OptimizationContainer,
-    service::PSY.AbstractReserve,
-    model::ServiceModel{<:PSY.AbstractReserve, F},
-) where {F}
-    md = get_model_series_metadata(
-        container,
-        service,
-        get_default_time_series_type(container),
-        get_time_series_names(model)[RequirementTimeSeriesParameter],
-    )
-    return time_series_multiplier(RequirementTimeSeriesParameter, service, F, md)
-end
-
 function add_constraints!(
     container::OptimizationContainer,
     T::Type{RequirementConstraint},
@@ -301,31 +285,14 @@ function add_constraints!(
     # A static reserve has the scalar `requirement` on the right-hand side. A time-varying
     # reserve uses its requirement series, converted to the system base, in place of it.
     if _has_ts_requirement(model, service)
-        if built_for_recurrent_solves(container)
-            param_container =
-                get_parameter(container, RequirementTimeSeriesParameter, SR)
-            param = get_parameter_column_refs(param_container, service_name)
-            multiplier = get_multiplier_array(param_container)
-            for t in time_steps
-                constraint[service_name, t] = JuMP.@constraint(
-                    jump_model,
-                    resource_expression[t] >= param[t] * multiplier[service_name, t]
-                )
-            end
-        else
-            ts_vector = IOM.get_time_series(
-                container,
-                service,
-                get_time_series_names(model)[RequirementTimeSeriesParameter];
-                interval = get_interval(get_settings(container)),
+        param_container = get_parameter(container, RequirementTimeSeriesParameter, SR)
+        param = get_parameter_column_refs(param_container, service_name)
+        multiplier = get_multiplier_array(param_container)
+        for t in time_steps
+            constraint[service_name, t] = JuMP.@constraint(
+                jump_model,
+                resource_expression[t] >= param[t] * multiplier[service_name, t]
             )
-            factor = _requirement_series_factor(container, service, model)
-            for t in time_steps
-                constraint[service_name, t] = JuMP.@constraint(
-                    jump_model,
-                    resource_expression[t] >= ts_vector[t] * factor
-                )
-            end
         end
     else
         for t in time_steps
@@ -366,38 +333,18 @@ function add_constraints!(
     requirement = _get_requirement(service)
     cap = requirement * max_participation_factor
     # Static reserve: constant participation cap. Time-varying reserve: scale by the requirement
-    # series (recurrent -> parameter, else -> the resolved time series).
+    # parameter.
     if _has_ts_requirement(model, service)
-        if built_for_recurrent_solves(container)
-            param_container =
-                get_parameter(container, RequirementTimeSeriesParameter, SR)
-            param = get_parameter_column_refs(param_container, service_name)
-            multiplier = get_multiplier_array(param_container)
-            for t in time_steps
-                scale = max_participation_factor * multiplier[service_name, t]
-                for d in contributing_devices
-                    name = PSY.get_name(d)
-                    cons[(service_name, name, t)] = JuMP.@constraint(
-                        jump_model,
-                        var_r[(service_name, name, t)] <= scale * param[t]
-                    )
-                end
-            end
-        else
-            ts_vector = IOM.get_time_series(
-                container,
-                service,
-                get_time_series_names(model)[RequirementTimeSeriesParameter];
-                interval = get_interval(get_settings(container)),
-            )
-            scale =
-                max_participation_factor *
-                _requirement_series_factor(container, service, model)
-            for t in time_steps, d in contributing_devices
+        param_container = get_parameter(container, RequirementTimeSeriesParameter, SR)
+        param = get_parameter_column_refs(param_container, service_name)
+        multiplier = get_multiplier_array(param_container)
+        for t in time_steps
+            scale = max_participation_factor * multiplier[service_name, t]
+            for d in contributing_devices
                 name = PSY.get_name(d)
                 cons[(service_name, name, t)] = JuMP.@constraint(
                     jump_model,
-                    var_r[(service_name, name, t)] <= scale * ts_vector[t]
+                    var_r[(service_name, name, t)] <= scale * param[t]
                 )
             end
         end

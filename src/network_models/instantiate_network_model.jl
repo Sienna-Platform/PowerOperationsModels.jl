@@ -2,7 +2,7 @@
 Concrete implementations of `instantiate_network_model!` for specific network formulations.
 
 A POM model instantiates its network through `_instantiate_network_model!`, passing the
-[`scheduled_components`](@ref) derived from the model's `IOM.ScheduleCatalog`. IOM's
+[`scheduled_components`](@ref) of the model. IOM's
 `instantiate_network_model!(network_model, branch_models, service_models, number_of_steps, sys)`
 remains available and scans the system itself. Each `_instantiate_network_model!` method
 handles the formulation-specific setup: computing PTDF/MODF matrices,
@@ -339,7 +339,11 @@ function _validate_prebuilt_topology(
              scheduled branches it reduced away: $(missing_buses)). Build its Ybus with \
              `PNM.Ybus(sys; closed_switches, irreducible_components)` from \
              `topology_schedule_components(sys)`: close its scheduled switches, select its \
-             scheduled branches as irreducible buses, and close no other switch.",
+             scheduled branches as irreducible buses, and close no other switch. A model \
+             with `time_series_names` needs `topology_schedule_components(sys, \
+             get_schedule_owners(sys, available_name), get_schedule_owners(sys, \
+             status_name))`, with the names that it maps \"$(AVAILABLE_SCHEDULE)\" and \
+             \"$(BRANCH_STATUS_SCHEDULE)\" to.",
         ),
     )
 end
@@ -484,7 +488,7 @@ function _instantiate_network_model!(
     return
 end
 
-# Without a model there is no schedule catalog, so the system is scanned here.
+# Without a model there are no settings, so the schedules have their default names.
 function IOM.instantiate_network_model!(
     model::NetworkModel,
     branch_models::BranchModelContainer,

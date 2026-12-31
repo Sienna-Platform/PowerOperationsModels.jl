@@ -272,12 +272,11 @@ function add_operational_flow_limit_arguments!(
 ) where {T <: PSY.ACTransmission}
     _operational_flow_limits_enabled(device_model) || return
     ts_names = get_time_series_names(device_model)
-    ts_type = get_default_time_series_type(container)
     for dir in (IOM.FromTo(), IOM.ToFrom())
         P = _operational_parameter(dir)
         haskey(ts_names, P) || continue
         ts_name = ts_names[P]
-        carriers = [d for d in devices if PSY.has_time_series(d, ts_type, ts_name)]
+        carriers = get_owner.(find_series(container, devices, ts_name))
         isempty(carriers) && continue
         _check_series_has_static_limit(T, carriers, ts_name)
         add_branch_parameters!(container, P, devices, device_model, network_model)
@@ -550,15 +549,23 @@ _operational_parameter(::IOM.ToFrom) = ToFromFlowLimitParameter
 _operational_direction(::Type{FromToFlowLimitParameter}) = IOM.FromTo()
 _operational_direction(::Type{ToFromFlowLimitParameter}) = IOM.ToFrom()
 
-_validate_branch_parameter_values(::Type{<:TimeSeriesParameter}, ::Type, ::String, _) =
-    nothing
+_validate_branch_series(
+    ::OptimizationContainer,
+    ::Type{<:TimeSeriesParameter},
+    ::Type,
+    ::String,
+    ::ModelSeries,
+) = nothing
 
-function _validate_branch_parameter_values(
+# Only the limit parameters read the window for a check.
+function _validate_branch_series(
+    container::OptimizationContainer,
     ::Type{P},
     ::Type{D},
     name::String,
-    values::AbstractVector{Float64},
+    series::ModelSeries,
 ) where {P <: Union{FromToFlowLimitParameter, ToFromFlowLimitParameter}, D}
+    values = read_model_window!(container, series)
     IOM.validate_directional_limit_values(D, name, _operational_direction(P), values)
     return
 end
